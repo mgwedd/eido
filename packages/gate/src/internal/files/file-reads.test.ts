@@ -9,12 +9,7 @@ import { openControlDb } from "../control-db"
 import { verifyChain } from "../audit"
 import { getConnectorHealth } from "../connector-health"
 import { SessionUnavailableError } from "../session-bridge/client"
-import {
-  auditRows,
-  loggedText,
-  setup,
-  signedFileRoots,
-} from "../test-fixtures"
+import { auditRows, loggedText, setup, signedFileRoots } from "../test-fixtures"
 import type { GateRequest } from "../http"
 import { FILES_CONNECTOR, createFileReads, fileReadRoute } from "./file-reads"
 import type { FileHelper } from "./file-helper"
