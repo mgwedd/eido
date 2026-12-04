@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ConnectorManifest, Intent } from "@eido/schemas"
 import { getPinnedManifest } from "./connectors"
+import { getConnectorHealth } from "./connector-health"
 import { verifyChain } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import { openControlDb } from "./control-db"
@@ -619,6 +620,102 @@ describe("executor", () => {
     expect(intentStatus(s.db, f.id)?.state).toBe("executed")
     expect(f.transport).toHaveBeenCalledTimes(2)
     expect(verifyChain(s.db).ok).toBe(true)
+  })
+
+  describe("session_unavailable marks the connector (#996)", () => {
+    /** The breaker's own columns: a mark must leave every one of them as it found them. */
+    const breaker = () =>
+      s.db
+        .prepare(
+          `SELECT health, consecutive_failures, next_attempt_at, probe_started_at,
+                  probe_lease_id, health_generation
+           FROM connectors WHERE name = 'mail'`
+        )
+        .get()
+    const mail = () =>
+      getConnectorHealth(s.db).find((entry) => entry.name === "mail")
+
+    it("marks the connector unavailable when an approved write finds the bridge down, then a later write clears it", async () => {
+      const f = fixture()
+      const before = breaker()
+      expect(mail()?.unavailable).toBeUndefined()
+      f.transport.mockRejectedValueOnce(wrapped(new SessionUnavailableError()))
+      expect(await f.executor.execute(f.id)).toEqual({
+        ok: false,
+        code: "session_unavailable",
+      })
+      expect(mail()).toMatchObject({
+        name: "mail",
+        health: "healthy",
+        consecutiveFailures: 0,
+        unavailable: "session_unavailable",
+      })
+      expect(mail()?.lastError).toBeUndefined()
+      expect(breaker()).toEqual(before)
+
+      expect((await f.executor.execute(f.id)).ok).toBe(true)
+      expect(mail()?.unavailable).toBeUndefined()
+      expect(mail()?.lastError).toBeUndefined()
+      expect(breaker()).toEqual(before)
+    })
+
+    it("leaves a degraded connector's failure count and backoff alone", async () => {
+      const f = fixture()
+      s.db
+        .prepare(
+          `UPDATE connectors SET health='degraded', consecutive_failures=2,
+             next_attempt_at='2000-01-01T00:00:00.000Z', last_error='timeout'
+           WHERE name='mail'`
+        )
+        .run()
+      const before = breaker()
+      f.transport.mockRejectedValueOnce(new SessionUnavailableError())
+      await f.executor.execute(f.id)
+      expect(mail()).toMatchObject({
+        health: "degraded",
+        consecutiveFailures: 2,
+        unavailable: "session_unavailable",
+      })
+      expect(breaker()).toEqual(before)
+    })
+
+    it("marks the connector when an Undo finds the bridge down, then a later Undo clears it", async () => {
+      const f = fixture()
+      await f.executor.execute(f.id)
+      f.transport.mockRejectedValueOnce(new SessionUnavailableError())
+      await f.executor.undo(f.id)
+      expect(mail()?.unavailable).toBe("session_unavailable")
+      expect((await f.executor.undo(f.id)).ok).toBe(true)
+      expect(mail()?.unavailable).toBeUndefined()
+    })
+
+    it.each([
+      ["may have been sent", () => new SessionBridgeOutcomeUnknownError()],
+      ["failed upstream", () => new Error("synthetic upstream error")],
+    ])(
+      "does not mark the connector for a write that %s",
+      async (_name, error) => {
+        const f = fixture()
+        f.transport.mockRejectedValueOnce(error())
+        await f.executor.execute(f.id)
+        expect(mail()?.unavailable).toBeUndefined()
+      }
+    )
+
+    it("a success does not wipe a breaker error the mark did not set", async () => {
+      const f = fixture()
+      f.transport.mockRejectedValueOnce(new SessionUnavailableError())
+      await f.executor.execute(f.id)
+      s.db
+        .prepare("UPDATE connectors SET last_error='timeout' WHERE name='mail'")
+        .run()
+      expect((await f.executor.execute(f.id)).ok).toBe(true)
+      expect(
+        s.db
+          .prepare("SELECT last_error FROM connectors WHERE name='mail'")
+          .get()?.["last_error"]
+      ).toBe("timeout")
+    })
   })
 
   describe("owner retry of an approved write (#913)", () => {

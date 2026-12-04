@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { Intent } from "@eido/schemas"
 import { createExecutor } from "../executor"
 import { propose } from "../intents"
+import { getConnectorHealth } from "../connector-health"
 import { issueNonce, verifyApproval } from "../approvals"
 import { verifyChain } from "../audit"
 import {
@@ -544,6 +545,61 @@ describe("native file executor lifecycle", () => {
       "execute",
     ])
     expect(verifyChain(f.db).ok).toBe(true)
+  })
+
+  describe("session_unavailable marks the files connector (#996)", () => {
+    const files = (f: { db: Setup["db"] }) =>
+      getConnectorHealth(f.db).find((entry) => entry.name === "files")
+
+    it("marks it for a write that finds the bridge down, then a later write clears it", async () => {
+      const f = await fixture()
+      const p = f.proposal(automatic[0])
+      f.helper.mockRejectedValueOnce(new SessionUnavailableError())
+      await f.executor.execute(p.intentId)
+      expect(files(f)).toMatchObject({
+        health: "healthy",
+        consecutiveFailures: 0,
+        unavailable: "session_unavailable",
+      })
+      expect((await f.executor.execute(p.intentId)).ok).toBe(true)
+      expect(files(f)?.unavailable).toBeUndefined()
+    })
+
+    it.each(["list", "restore"] as const)(
+      "marks it for an Undo whose %s finds the bridge down, then a later Undo clears it",
+      async (failing) => {
+        const f = await fixture()
+        const p = f.proposal({
+          kind: "file.delete",
+          args: { root: "docs", path: "a.txt" },
+        })
+        f.approve(p.intentId)
+        await f.executor.execute(p.intentId)
+        const implementation = f.helper.getMockImplementation()
+        if (!implementation) throw new Error("missing helper")
+        let down = true
+        f.helper.mockImplementation((request) =>
+          down && request.op === failing
+            ? Promise.reject(new SessionUnavailableError())
+            : implementation(request)
+        )
+        await f.executor.undo(p.intentId)
+        expect(files(f)?.unavailable).toBe("session_unavailable")
+        down = false
+        expect((await f.executor.undo(p.intentId)).ok).toBe(true)
+        expect(files(f)?.unavailable).toBeUndefined()
+      }
+    )
+
+    it("does not mark it for a write that may have been sent", async () => {
+      const f = await fixture()
+      const p = f.proposal(automatic[0])
+      f.helper.mockRejectedValueOnce(
+        helperFailed(new SessionBridgeOutcomeUnknownError())
+      )
+      await f.executor.execute(p.intentId)
+      expect(files(f)?.unavailable).toBeUndefined()
+    })
   })
 
   it("records a file write that timed out after sending as outcome unknown and never retries it", async () => {
