@@ -36,6 +36,7 @@ import {
   validateGatePermissionList,
   validateGateRepinPrepared,
   validateGateRepinResult,
+  validateGateRetryResult,
   validateGateUndoResult,
 } from "@eido/schemas"
 import type { GateIntentInjection } from "@eido/schemas"
@@ -117,6 +118,7 @@ type Options = {
   basePath?: string
   query?: URLSearchParams
   undo?: (id: string) => Promise<ExecutionResult>
+  execute?: (id: string) => Promise<ExecutionResult>
 }
 
 async function call(
@@ -126,7 +128,9 @@ async function call(
 ): Promise<Reply> {
   // One handler per test, as one gate process: the step-up elevations live in it.
   const handler =
-    options.basePath === undefined && options.undo === undefined
+    options.basePath === undefined &&
+    options.undo === undefined &&
+    options.execute === undefined
       ? (shared ??= phoneHandler({
           gate: () => state,
           allowedHosts: [HOST],
@@ -139,6 +143,7 @@ async function call(
           basePath: options.basePath ?? "",
           now: () => at,
           undo: options.undo,
+          execute: options.execute,
         })
   const host = options.host === undefined ? HOST : options.host
   const contentType =
@@ -1274,6 +1279,7 @@ describe("phoneHandler: session", () => {
     ["POST", "/approvals/x/decision"],
     ["POST", "/approvals/x/edit"],
     ["POST", "/executions/x/undo"],
+    ["POST", "/executions/x/retry"],
     ["GET", "/file-roots"],
     ["POST", "/file-roots/prepare"],
     ["POST", "/file-roots/complete"],
@@ -1624,10 +1630,14 @@ describe("phoneHandler: approvals", () => {
     return parsed.value
   }
 
-  async function approve(id: string): Promise<Reply> {
+  async function approve(
+    id: string,
+    execute?: (id: string) => Promise<ExecutionResult>
+  ): Promise<Reply> {
     const prepared = await prepare(id)
     return call("POST", `/approvals/${id}/decision`, {
       cookie,
+      execute,
       body: {
         intentId: id,
         decision: "approved",
@@ -1770,6 +1780,225 @@ describe("phoneHandler: approvals", () => {
     })
     const decided = await call("POST", `/approvals/${id}/nonce`, { cookie })
     expect([decided.status, code(decided)]).toEqual([409, "already_decided"])
+  })
+
+  describe("execution outcome of an approval (#913)", () => {
+    it("says executed when the write ran", async () => {
+      const id = pendingSend()
+      const reply = await approve(id, () =>
+        Promise.resolve({ ok: true, upstreamRef: null, result: null })
+      )
+      expect(reply.body).toEqual({
+        intentId: id,
+        state: "approved",
+        nudge: false,
+        execution: "executed",
+      })
+    })
+
+    it.each([
+      ["session_unavailable", "refused"],
+      ["connector_unavailable", "refused"],
+      ["outcome_unknown", "unknown"],
+      ["outcome_unresolved", "unknown"],
+      // The call had returned, so the write may have been sent and nothing was recorded for it.
+      ["changed_during_execution", "unknown"],
+    ] as const)("says %s means %s", async (executorCode, execution) => {
+      const id = pendingSend()
+      const reply = await approve(id, () =>
+        Promise.resolve({ ok: false, code: executorCode })
+      )
+      expect(validateGateDecisionResult(reply.body)).toEqual({
+        ok: true,
+        value: { intentId: id, state: "approved", nudge: false, execution },
+      })
+    })
+
+    it("says failed when the executor moved the intent to failed", async () => {
+      const id = pendingSend()
+      const reply = await approve(id, (intent) => {
+        s.db
+          .prepare("UPDATE intents SET state = 'failed' WHERE id = ?")
+          .run(intent)
+        return Promise.resolve({ ok: false, code: "upstream_error" })
+      })
+      expect(reply.body).toMatchObject({
+        state: "approved",
+        execution: "failed",
+      })
+    })
+
+    it("answers a retry with 409 while the decision's own execution is still running", async () => {
+      const id = pendingSend()
+      let release: () => void = () => undefined
+      const deciding = approve(
+        id,
+        () =>
+          new Promise((resolve) => {
+            release = () =>
+              resolve({ ok: true, upstreamRef: null, result: null })
+          })
+      )
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      const execute = vi.fn(() =>
+        Promise.resolve({ ok: true, upstreamRef: null, result: null } as const)
+      )
+      const raced = await call("POST", `/executions/${id}/retry`, {
+        cookie,
+        body: {},
+        execute,
+      })
+      expect([raced.status, code(raced)]).toEqual([409, "already_decided"])
+      expect(execute).not.toHaveBeenCalled()
+      release()
+      expect((await deciding).body).toMatchObject({ execution: "executed" })
+    })
+
+    it("leaves execution out when no executor is configured", async () => {
+      const id = pendingSend()
+      const reply = await approve(id)
+      expect(reply.body).toEqual({
+        intentId: id,
+        state: "approved",
+        nudge: false,
+      })
+    })
+  })
+
+  describe("POST /executions/:id/retry (#913)", () => {
+    function approvedIntent(): string {
+      const id = pendingSend()
+      s.db.prepare("UPDATE intents SET state = 'approved' WHERE id = ?").run(id)
+      return id
+    }
+    const retryCall = (
+      id: string,
+      options: {
+        body?: unknown
+        execute?: (id: string) => Promise<ExecutionResult>
+      } = {}
+    ) =>
+      call("POST", `/executions/${id}/retry`, {
+        cookie,
+        body: "body" in options ? options.body : {},
+        ...(options.execute === undefined ? {} : { execute: options.execute }),
+      })
+
+    it("runs the approved write and answers with the outcome", async () => {
+      const id = approvedIntent()
+      const ran: string[] = []
+      const reply = await retryCall(id, {
+        execute: (intent) => {
+          ran.push(intent)
+          return Promise.resolve({ ok: true, upstreamRef: null, result: null })
+        },
+      })
+      expect(reply.status).toBe(200)
+      expect(validateGateRetryResult(reply.body)).toEqual({
+        ok: true,
+        value: { id, execution: "executed" },
+      })
+      expect(ran).toEqual([id])
+    })
+
+    it("answers refused when the executor still cannot reach the bridge", async () => {
+      const id = approvedIntent()
+      const reply = await retryCall(id, {
+        execute: () =>
+          Promise.resolve({ ok: false, code: "session_unavailable" }),
+      })
+      expect(reply.body).toEqual({ id, execution: "refused" })
+    })
+
+    it.each(["pending", "rejected", "executed", "failed"])(
+      "409s an intent in state %s without running anything",
+      async (intentState) => {
+        const id = pendingSend()
+        s.db
+          .prepare("UPDATE intents SET state = ? WHERE id = ?")
+          .run(intentState, id)
+        const execute = vi.fn(() =>
+          Promise.resolve({
+            ok: true,
+            upstreamRef: null,
+            result: null,
+          } as const)
+        )
+        const reply = await retryCall(id, { execute })
+        expect([reply.status, code(reply)]).toEqual([409, "already_decided"])
+        expect(execute).not.toHaveBeenCalled()
+      }
+    )
+
+    it("404s an unknown intent", async () => {
+      const reply = await retryCall("nope", {
+        execute: () => Promise.reject(new Error("must not run")),
+      })
+      expect([reply.status, code(reply)]).toEqual([404, "not_found"])
+    })
+
+    it("400s an id longer than 64 characters", async () => {
+      const reply = await retryCall("x".repeat(65), {
+        execute: () => Promise.reject(new Error("must not run")),
+      })
+      expect([reply.status, code(reply)]).toEqual([400, "invalid_request"])
+    })
+
+    it.each([[{ force: true }], [[]], ["text"], [null]])(
+      "400s a body that is not an empty object (%j)",
+      async (body) => {
+        const id = approvedIntent()
+        const execute = vi.fn(() =>
+          Promise.resolve({
+            ok: true,
+            upstreamRef: null,
+            result: null,
+          } as const)
+        )
+        const reply = await retryCall(id, { body, execute })
+        expect([reply.status, code(reply)]).toEqual([400, "invalid_request"])
+        expect(execute).not.toHaveBeenCalled()
+      }
+    )
+
+    it("503s without an executor", async () => {
+      const id = approvedIntent()
+      const reply = await retryCall(id)
+      expect([reply.status, code(reply)]).toEqual([503, "unavailable"])
+    })
+
+    it("503s with a bounded message when the executor throws", async () => {
+      const id = approvedIntent()
+      const reply = await retryCall(id, {
+        execute: () => Promise.reject(new Error("secretmarker")),
+      })
+      expect([reply.status, code(reply)]).toEqual([503, "unavailable"])
+      expect(JSON.stringify(reply.body)).not.toContain("secretmarker")
+      const again = await retryCall(id, {
+        execute: () =>
+          Promise.resolve({ ok: true, upstreamRef: null, result: null }),
+      })
+      expect(again.status).toBe(200)
+    })
+
+    it("refuses a second retry of the same intent while the first is running", async () => {
+      const id = approvedIntent()
+      let release: () => void = () => undefined
+      const first = retryCall(id, {
+        execute: () =>
+          new Promise((resolve) => {
+            release = () =>
+              resolve({ ok: true, upstreamRef: null, result: null })
+          }),
+      })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const second = await retryCall(id, {
+        execute: () => Promise.reject(new Error("must not run")),
+      })
+      expect([second.status, code(second)]).toEqual([409, "already_decided"])
+      release()
+      expect((await first).status).toBe(200)
+    })
   })
 
   it("approves an intent signed over the prepared challenge", async () => {

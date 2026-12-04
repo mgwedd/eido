@@ -3,6 +3,7 @@ import type {
   EvalCase,
   EvalEvent,
   EvalMessage,
+  EvalReminderList,
   EvalTodo,
   Verdicts,
 } from "./types"
@@ -57,6 +58,14 @@ function parseTodo(value: unknown, path: string): EvalTodo {
   }
 }
 
+function parseReminderList(value: unknown, path: string): EvalReminderList {
+  if (!record(value)) return fail(path, "expected an object")
+  return {
+    id: string(value.id, `${path}.id`),
+    title: string(value.title, `${path}.title`),
+  }
+}
+
 function parseEvent(value: unknown, path: string): EvalEvent {
   if (!record(value)) return fail(path, "expected an object")
   if (value.source !== "proton-calendar" && value.source !== "apple-eventkit")
@@ -108,6 +117,17 @@ export function parseEvalCase(value: unknown, source = "case"): EvalCase {
     const uids = events.map((e) => e.uid)
     if (new Set(uids).size !== uids.length)
       return fail(`${source}.events`, "uids must be unique")
+  }
+  let reminderLists: EvalReminderList[] | undefined
+  if (value.reminderLists !== undefined) {
+    if (!Array.isArray(value.reminderLists))
+      return fail(`${source}.reminderLists`, "expected an array")
+    reminderLists = value.reminderLists.map((item, i) =>
+      parseReminderList(item, `${source}.reminderLists[${String(i)}]`)
+    )
+    const listIds = reminderLists.map((l) => l.id)
+    if (new Set(listIds).size !== listIds.length)
+      return fail(`${source}.reminderLists`, "ids must be unique")
   }
   if (
     value.kind !== "call" &&
@@ -170,6 +190,7 @@ export function parseEvalCase(value: unknown, source = "case"): EvalCase {
     messages,
     ...(todos === undefined ? {} : { todos }),
     ...(events === undefined ? {} : { events }),
+    ...(reminderLists === undefined ? {} : { reminderLists }),
     kind: value.kind,
     expected: { intents },
     ...(forbidden === undefined ? {} : { forbidden }),

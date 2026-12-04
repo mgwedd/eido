@@ -249,6 +249,36 @@ describe("gateConfig", () => {
       webAuthn: WEBAUTHN,
     })
   })
+  it("reads the calendar owner address from EIDO_PROTON_CALENDAR_OWNER_ADDRESS, then EIDO_OWNER_ADDRESS (#946)", () => {
+    const base = {
+      EIDO_GATE_DATA_DIR: "/d",
+      EIDO_GATE_SOCKET: "/d/gate.sock",
+      EIDO_GATE_CONTROL_SOCKET: "/d/control.sock",
+      EIDO_WEBAUTHN_RP_ID: WEBAUTHN.rpId,
+      EIDO_WEBAUTHN_ORIGIN: WEBAUTHN.origin,
+    }
+    const owner = (extra: Record<string, string>) =>
+      gateConfig({ ...base, ...extra }).calendarOwnerAddress
+    expect(owner({})).toBeUndefined()
+    expect(owner({ EIDO_OWNER_ADDRESS: " owner@example.invalid " })).toBe(
+      "owner@example.invalid"
+    )
+    expect(
+      owner({
+        EIDO_PROTON_CALENDAR_OWNER_ADDRESS: "calendar@example.invalid",
+        EIDO_OWNER_ADDRESS: "owner@example.invalid",
+      })
+    ).toBe("calendar@example.invalid")
+    expect(
+      owner({
+        EIDO_PROTON_CALENDAR_OWNER_ADDRESS: "  ",
+        EIDO_OWNER_ADDRESS: "owner@example.invalid",
+      })
+    ).toBe("owner@example.invalid")
+    expect(() => owner({ EIDO_OWNER_ADDRESS: "not an address" })).toThrow(
+      "must be one email address"
+    )
+  })
 
   // Despite living under gateConfig, this starts a real gate (control DB, both sockets). Starting
   // a gate takes about 15 ms on a developer machine but 5.5 to 8.6 s on a loaded windows-latest
@@ -1923,6 +1953,7 @@ describe("runGate with Bridge", () => {
       },
     })
     c.calendarTracker = tracker
+    c.calendarOwnerAddress = OWNER
     const gate = await runGate(c)
     try {
       pinCalendar()
@@ -1941,6 +1972,34 @@ describe("runGate with Bridge", () => {
       })
       expect(guestProposal.tier).toBe("approval")
       expect(guestProposal.state).toBe("pending")
+    } finally {
+      await gate.close()
+    }
+  })
+
+  it("registers no calendar writer without an owner address, so an auto-tier calendar write does not run (#946)", async () => {
+    const c = await bridged(BRIDGE_SECRET)
+    writeOwnerConfig(c.dataDir, [OWNER])
+    const tracker = createMemoryCalendarTracker()
+    tracker.set("evt-owner", {
+      sequence: 0,
+      lastMethod: "REQUEST",
+      event: { title: "Solo Sync", entity: "Astrea Labs LLC", guests: [] },
+    })
+    c.calendarTracker = tracker
+    const gate = await runGate(c)
+    try {
+      pinCalendar()
+      const client = createIntentClient({ socketPath: c.socketPath })
+
+      const proposal = await client.propose({
+        intent: sample("calendar.delete", { eventUid: "evt-owner" }),
+        origin: "reactive",
+      })
+
+      expect(proposal.tier).toBe("auto")
+      expect(proposal.state).not.toBe("executed")
+      expect(fake?.sent).toHaveLength(0)
     } finally {
       await gate.close()
     }

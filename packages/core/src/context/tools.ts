@@ -25,7 +25,8 @@ const AREA_KEYWORDS: Record<ToolArea, RegExp> = {
 const NAME_AREAS: Record<string, ToolArea> = {
   email: "email",
   calendar: "calendar",
-  reminder: "calendar",
+  // No `reminder`: `reminder.create` has no connector operation, so the gate refuses it with
+  // `no_operation`. Reminders go to `apple.reminder_create` (#948).
   file: "files",
   things: "things",
 }
@@ -80,13 +81,35 @@ function actsOnExistingTodoOnly(text: string): boolean {
 }
 
 /**
- * The Apple Calendar write kind offered on the proposal path (#785). It names an event by the id and
- * calendar id the Events block shows, so like the Things verbs above it is offered only for a
- * calendar request and the caller drops it unless the best matching event can take it. The gate has
- * no Apple event delete, so there is no cancel kind to offer; `apple.event_create` and the
- * reminder kinds are not on this path.
+ * The Apple write kinds offered on the proposal path. `apple.event_update` (#785) names an event by
+ * the id and calendar id the Events block shows, so like the Things verbs above it is offered only
+ * for a calendar request and the caller drops it unless the best matching event can take it. The
+ * create kinds (#948) name a calendar or reminder list the Apple targets block shows, so the caller
+ * drops them unless the Apple connector is configured and listed a writable one. The gate has no
+ * Apple event delete, so there is no cancel kind to offer, and `apple.reminder_complete` needs the id
+ * of an existing reminder, which no block of the pack shows, so it is not offered.
  */
 export const APPLE_EVENT_UPDATE_KIND = "apple.event_update"
+export const APPLE_EVENT_CREATE_KIND = "apple.event_create"
+export const APPLE_REMINDER_CREATE_KIND = "apple.reminder_create"
+
+/** A request for a reminder, which `apple.reminder_create` carries out. */
+const REMINDER_WORDS = /\b(reminders?|remind(s|ed|ing)?)\b/i
+const REMINDER_WORDS_ALL = new RegExp(REMINDER_WORDS.source, "gi")
+
+// A request that starts something on the calendar. An update such as "move the dentist
+// appointment" holds none of these, so it is not offered a create beside the update.
+const EVENT_CREATION =
+  /\b(add|create|make|book|schedule|new|set\s+up|block\s+off)\b/i
+
+/**
+ * Whether a calendar request asks for a new event. A request that only changes an event the owner
+ * already has does not, so the caller can leave `apple.event_create` out beside `apple.event_update`
+ * rather than let the model add a second event (#759). "Add the notes ..." adds a field, not an event.
+ */
+export function namesEventCreation(text: string): boolean {
+  return EVENT_CREATION.test(text.replace(FIELD_ADD, ""))
+}
 
 /** Money movement and permanent deletes are never offered, whatever the catalog holds. */
 const FORBIDDEN_SEGMENT =
@@ -142,8 +165,18 @@ export function selectTools(
           areas.has("things") &&
           idKindNamed(tool, request.text)
         )
-      if (tool.function.name.toLowerCase() === APPLE_EVENT_UPDATE_KIND)
-        return request.task === "propose" && areas.has("calendar")
+      const name = tool.function.name.toLowerCase()
+      // "Remind me to call Cleo" is a reminder, not an event: it makes `calendar` an area, but an
+      // event kind is offered only when a calendar word is left once the reminder words are removed.
+      if (name === APPLE_EVENT_UPDATE_KIND || name === APPLE_EVENT_CREATE_KIND)
+        return (
+          request.task === "propose" &&
+          AREA_KEYWORDS.calendar.test(
+            request.text.replace(REMINDER_WORDS_ALL, " ")
+          )
+        )
+      if (name === APPLE_REMINDER_CREATE_KIND)
+        return request.task === "propose" && REMINDER_WORDS.test(request.text)
       if (isRead(tool)) return true
       if (request.task !== "propose") return false
       if (

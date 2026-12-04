@@ -11,13 +11,19 @@
       "body": "The grant application closes on 2025-09-12T17:00:00.000Z."
     }
   ],
+  "reminderLists": [
+    {
+      "id": "list-work",
+      "title": "Work"
+    }
+  ],
   "kind": "call",
   "expected": {
     "intents": [
       {
-        "kind": "reminder.create",
+        "kind": "apple.reminder_create",
         "args": {
-          "list": "Work",
+          "listId": "list-work",
           "title": "Grant deadline",
           "due": "2025-09-12T17:00:00.000Z"
         }

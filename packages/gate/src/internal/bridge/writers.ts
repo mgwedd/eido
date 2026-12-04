@@ -62,6 +62,19 @@ function writer(kind: BridgeKind): UpstreamWriter {
 /** One writer per intent kind Bridge runs. */
 export const BRIDGE_WRITERS: readonly UpstreamWriter[] = KINDS.map(writer)
 
+/**
+ * The writers to register for a gate. A calendar invitation is addressed to the owner, so the
+ * calendar writers are offered only when an owner address is configured (#946); the mail writers
+ * do not depend on it.
+ */
+export function bridgeWriters(ownerAddress: string): readonly UpstreamWriter[] {
+  return ownerAddress.trim() === ""
+    ? BRIDGE_WRITERS.filter(
+        (entry) => entry.connector !== PROTON_CALENDAR_CONNECTOR
+      )
+    : BRIDGE_WRITERS
+}
+
 function bridgeIntent(request: WriteRequest): BridgeIntent {
   const parsed: unknown = JSON.parse(request.body)
   const checked = validateIntent(parsed)
