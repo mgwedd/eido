@@ -126,6 +126,7 @@ const ROUTE_PERMISSIONS: readonly {
   },
   { methods: ["POST"], path: /^\/ask$/, anyOf: ["ask:query"] },
   { methods: ["POST"], path: /^\/replies\/draft$/, anyOf: ["draft:create"] },
+  { methods: ["POST"], path: /^\/proposals$/, anyOf: ["ask:query"] },
   // Proposals from the document actions and from Ask answers; the gate still needs the owner's
   // passkey signature to run them.
   {

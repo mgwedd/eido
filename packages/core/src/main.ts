@@ -36,6 +36,8 @@ import type { SimpleFinSyncer } from "./api/simplefin-sync-route"
 import type { SimpleFinAccountsDeps } from "./api/simplefin-accounts-route"
 import { createConfirmCardResolver } from "./api/confirm-card-route"
 import type { ConfirmCardResolver } from "./api/confirm-card-route"
+import { createProposer } from "./api/proposal-route"
+import type { ProposalRouteDeps } from "./api/proposal-route"
 import { createReplyDrafter } from "./api/reply-draft-route"
 import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
 import { createProposalLimiter } from "./propose/limiter"
@@ -187,6 +189,10 @@ export const ASK_CONTEXT_BUDGET_TOKENS = 3000
 export const ASK_REPLY_TOKENS = 512
 /** Reply drafts (`POST /replies/draft`) core may propose per hour; past it the route answers busy. */
 export const DRAFT_PROPOSALS_PER_HOUR = 30
+/** Requests to `POST /proposals` core may answer per hour; past it the route answers busy. */
+export const PROPOSALS_PER_HOUR = 30
+/** Intents kept from one proposal request; the rest are dropped and counted. */
+export const PROPOSAL_INTENTS_PER_REQUEST = 5
 export const GMAIL_SYNC_INTERVAL_MS = 5 * 60_000
 export const PROTON_SYNC_INTERVAL_MS = 5 * 60_000
 export const APPLE_CALENDAR_SYNC_INTERVAL_MS = 5 * 60_000
@@ -563,6 +569,12 @@ export type DataPlane = {
   simplefinAccounts?: SimpleFinAccountsDeps
   /** Accounts the configured connectors have reported: Proton's at startup, Gmail's per run. */
   connectorAccounts: () => readonly KnownAccount[]
+  /**
+   * The Helper read client and the calendars the owner exposed, set when the Apple connector is
+   * configured (`EIDO_APPLE_CALENDARS`). `POST /proposals` offers the Apple create kinds only
+   * when it is set.
+   */
+  apple?: ProposalRouteDeps["apple"]
   getInferenceQueue: () => Promise<InferenceQueue>
   /** The model-backed digest service; Ask reads thread digests through it. */
   getDigestService: () => Promise<DigestService>
@@ -1267,11 +1279,14 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     protonTimer = startSyncTimer(sync, PROTON_SYNC_INTERVAL_MS)
   }
   let appleCalendarTimer: ReturnType<typeof startSyncTimer> | undefined
+  let apple: DataPlane["apple"]
   if (config.appleCalendars !== undefined) {
+    const appleClient = createAppleClient({ socketPath: config.gateSocket })
+    apple = { client: appleClient, selection: config.appleCalendars }
     const sync = createAppleCalendarSyncRuntime({
       db,
       gate,
-      client: createAppleClient({ socketPath: config.gateSocket }),
+      client: appleClient,
       entities: profile,
       selection: config.appleCalendars,
       onCalendar: ({ id, title }) => {
@@ -1404,6 +1419,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     obligations,
     accessAudit,
     confirmCard,
+    ...(apple === undefined ? {} : { apple }),
     log,
     stopGmailSync,
     stopProtonSync,
@@ -1548,6 +1564,28 @@ export async function serveDataPlane(
             ),
           charsPerToken: DEFAULT_CHARS_PER_TOKEN,
         })
+  const proposeFromText =
+    modelBaseUrl === undefined
+      ? undefined
+      : createProposer({
+          db: plane.db,
+          gate: plane.gate,
+          queue: getQueue,
+          limiter: createProposalLimiter({
+            maxProposalsPerHour: PROPOSALS_PER_HOUR,
+          }),
+          budgetTokens: () =>
+            Math.max(
+              1,
+              Math.min(
+                ASK_CONTEXT_BUDGET_TOKENS,
+                Math.floor(plane.getModelContextTokens() / 2)
+              )
+            ),
+          charsPerToken: DEFAULT_CHARS_PER_TOKEN,
+          maxIntentsPerRequest: PROPOSAL_INTENTS_PER_REQUEST,
+          ...(plane.apple === undefined ? {} : { apple: plane.apple }),
+        })
   let sweeping = false
   const sweep = async (): Promise<void> => {
     if (
@@ -1591,6 +1629,7 @@ export async function serveDataPlane(
     sendFrom: config.protonUsername,
     ...(ask === undefined ? {} : { ask }),
     ...(draftReply === undefined ? {} : { draftReply }),
+    ...(proposeFromText === undefined ? {} : { proposeFromText }),
     confirmCard: plane.confirmCard,
     propose: plane.gate.propose,
     intentStatus: plane.gate.status,

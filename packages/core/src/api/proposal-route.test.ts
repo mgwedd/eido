@@ -1,0 +1,292 @@
+import type { DatabaseSync } from "node:sqlite"
+import { GateUnavailableError } from "@eido/gate"
+import type { AppleClient } from "@eido/gate"
+import {
+  validateCoreApiError,
+  validateCoreApiProposalResponse,
+} from "@eido/schemas"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { createModelClient } from "../inference/client"
+import { createInferenceQueue } from "../inference/queue"
+import { startStubModelServer } from "../inference/stub-server"
+import type { StubModelServer } from "../inference/stub-server"
+import { ledgerFixture } from "../ledger/ledger.test-support"
+import type { ProfileStore } from "../profile/store"
+import { createProposalLimiter } from "../propose/limiter"
+import { fakeGate } from "../propose/propose.test-support"
+import { createApiHandler } from "./handler"
+import type { ApiHandler } from "./handler"
+import { createProposer } from "./proposal-route"
+import type { ProposalRouteDeps } from "./proposal-route"
+
+const REMINDER = {
+  kind: "apple.reminder_create",
+  args: { listId: "list-1", title: "Call Cleo" },
+}
+const EVENT = {
+  kind: "apple.event_create",
+  args: {
+    calendarId: "cal-1",
+    title: "Lunch with Cleo",
+    start: "2030-03-04T12:00:00.000Z",
+    end: "2030-03-04T13:00:00.000Z",
+    allDay: false,
+  },
+}
+const reply = (intents: unknown[]): string =>
+  JSON.stringify({ result: "intents", intents })
+
+let db: DatabaseSync
+let profile: ProfileStore
+let server: StubModelServer | undefined
+
+beforeEach(async () => {
+  const fixture = await ledgerFixture()
+  db = fixture.db
+  profile = fixture.profile
+})
+
+afterEach(async () => {
+  db.close()
+  await server?.close()
+  server = undefined
+})
+
+function fakeHelper(): Pick<
+  AppleClient,
+  "listCalendars" | "listReminderLists"
+> {
+  return {
+    listCalendars: vi.fn(() =>
+      Promise.resolve({
+        calendars: [
+          { id: "cal-1", title: "Personal", writable: true },
+          { id: "cal-2", title: "Work", writable: true },
+        ],
+      })
+    ),
+    listReminderLists: vi.fn(() =>
+      Promise.resolve({
+        calendars: [{ id: "list-1", title: "Tasks", writable: true }],
+      })
+    ),
+  }
+}
+
+async function proposerDeps(
+  replies: string[],
+  gate: ProposalRouteDeps["gate"],
+  extra: Partial<ProposalRouteDeps> = {}
+): Promise<ProposalRouteDeps> {
+  server = await startStubModelServer({
+    contextTokens: 32768,
+    replies: replies.map((text) => ({ deltas: [text] })),
+  })
+  const queue = createInferenceQueue(
+    createModelClient({
+      baseUrl: server.url,
+      contextTokens: 32768,
+      maxReplyTokens: 500,
+    })
+  )
+  return {
+    db,
+    gate,
+    queue: () => Promise.resolve(queue),
+    limiter: createProposalLimiter({ maxProposalsPerHour: 100 }),
+    budgetTokens: () => 2000,
+    charsPerToken: 3,
+    maxIntentsPerRequest: 5,
+    now: () => new Date("2030-03-01T12:00:00.000Z"),
+    ...extra,
+  }
+}
+
+function handlerFor(deps: ProposalRouteDeps): ApiHandler {
+  return createApiHandler({
+    profile,
+    allowedHosts: ["core.test"],
+    proposeFromText: createProposer(deps),
+  })
+}
+
+function post(handle: ApiHandler, body: unknown): Promise<Response> {
+  return handle(
+    new Request("http://core.test/proposals", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  )
+}
+
+async function errorOf(
+  response: Response
+): Promise<{ code: string; message: string }> {
+  const checked = validateCoreApiError(await response.json())
+  if (!checked.ok) throw new Error(checked.errors.join("; "))
+  return checked.value.error
+}
+
+const prompt = (): string =>
+  server?.completions()[0]?.turns.at(-1)?.content ?? ""
+const offered = (): string[] =>
+  /Intent kinds offered for this request: (.*)/
+    .exec(prompt())?.[1]
+    ?.split(", ") ?? []
+
+describe("POST /proposals with the Apple connector configured", () => {
+  test("'remind me to call Cleo' reaches the gate as an apple.reminder_create", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([REMINDER])], gate, {
+      apple: { client: fakeHelper(), selection: { kind: "all" } },
+    })
+    const response = await post(handlerFor(deps), {
+      text: "Remind me to call Cleo",
+    })
+    expect(response.status).toBe(200)
+    const checked = validateCoreApiProposalResponse(await response.json())
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    expect(checked.value).toEqual({
+      status: "proposed",
+      intents: [
+        {
+          intentId: "int_1",
+          tier: "approval",
+          state: "pending",
+          activityHref: "/activity?intent=int_1",
+        },
+      ],
+    })
+    expect(gate.proposals.map((p) => p.intent)).toEqual([REMINDER])
+    expect(gate.proposals[0]?.origin).toBe("reactive")
+    expect(offered()).toContain("apple.reminder_create")
+    expect(prompt()).toContain("- listId=list-1 | Tasks")
+  })
+
+  test("the request is about no document: the gate's sources name an empty pack", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([REMINDER])], gate, {
+      apple: { client: fakeHelper(), selection: { kind: "all" } },
+    })
+    await post(handlerFor(deps), { text: "Remind me to call Cleo" })
+    expect(gate.proposals[0]?.sources?.documentIds).toEqual([])
+    expect(gate.proposals[0]?.sources?.contextPackId).toMatch(
+      /^cp_[0-9a-f]{32}$/
+    )
+  })
+
+  test("only the calendars the owner selected are offered", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([EVENT])], gate, {
+      apple: {
+        client: fakeHelper(),
+        selection: { kind: "ids", ids: ["cal-1"] },
+      },
+    })
+    await post(handlerFor(deps), { text: "Add lunch with Cleo to my calendar" })
+    expect(prompt()).toContain("calendarId=cal-1 |")
+    expect(prompt()).not.toContain("calendarId=cal-2")
+  })
+})
+
+describe("POST /proposals without the Apple connector", () => {
+  test("no Apple create kind is offered, and a reply naming one never reaches the gate", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps(
+      [reply([REMINDER]), reply([REMINDER])],
+      gate
+    )
+    const response = await post(handlerFor(deps), {
+      text: "Remind me to call Cleo",
+    })
+    expect(offered().filter((k) => k.startsWith("apple."))).toEqual([])
+    expect(gate.proposals).toEqual([])
+    const checked = validateCoreApiProposalResponse(await response.json())
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    expect(checked.value).toMatchObject({ status: "rejected", intents: [] })
+  })
+})
+
+describe("POST /proposals errors", () => {
+  test.each([
+    ["blank text", { text: "  " }],
+    ["no text", {}],
+    ["a seed document", { text: "Remind me", seed: "a".repeat(64) }],
+  ])("%s is refused as invalid input", async (_name, body) => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([])], gate)
+    const response = await post(handlerFor(deps), body)
+    expect(response.status).toBe(422)
+    expect((await errorOf(response)).code).toBe("invalid")
+    expect(server?.completions()).toEqual([])
+  })
+
+  test("past the hourly limit the route answers busy and asks no model", async () => {
+    const deps = await proposerDeps([reply([])], fakeGate(), {
+      limiter: createProposalLimiter({ maxProposalsPerHour: 1 }),
+    })
+    const handle = handlerFor(deps)
+    expect(
+      (await post(handle, { text: "Remind me to call Cleo" })).status
+    ).toBe(200)
+    const second = await post(handle, { text: "Remind me to call Cleo" })
+    expect(second.status).toBe(503)
+    expect(await errorOf(second)).toEqual({
+      code: "busy",
+      message: "too many proposals this hour",
+    })
+    expect(server?.completions()).toHaveLength(1)
+  })
+
+  test("an unreachable gate is reported as gate_unavailable", async () => {
+    const deps = await proposerDeps(
+      [reply([REMINDER])],
+      {
+        propose: () => Promise.reject(new GateUnavailableError("down")),
+      },
+      { apple: { client: fakeHelper(), selection: { kind: "all" } } }
+    )
+    const response = await post(handlerFor(deps), {
+      text: "Remind me to call Cleo",
+    })
+    expect(response.status).toBe(503)
+    expect((await errorOf(response)).code).toBe("gate_unavailable")
+  })
+
+  test("a model that cannot be reached is busy", async () => {
+    const deps = await proposerDeps([reply([])], fakeGate())
+    const handle = handlerFor({
+      ...deps,
+      queue: () => Promise.reject(new Error("model down")),
+    })
+    const response = await post(handle, { text: "Remind me to call Cleo" })
+    expect(response.status).toBe(503)
+    expect(await errorOf(response)).toEqual({
+      code: "busy",
+      message: "proposing is temporarily unavailable",
+    })
+  })
+
+  test("only POST is allowed", async () => {
+    const deps = await proposerDeps([reply([])], fakeGate())
+    const response = await handlerFor(deps)(
+      new Request("http://core.test/proposals")
+    )
+    expect(response.status).toBe(405)
+  })
+
+  test("the route is not served when no proposer is configured", async () => {
+    const response = await createApiHandler({
+      profile,
+      allowedHosts: ["core.test"],
+    })(
+      new Request("http://core.test/proposals", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "Remind me" }),
+      })
+    )
+    expect(response.status).toBe(404)
+  })
+})

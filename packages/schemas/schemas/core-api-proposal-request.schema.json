@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiProposalRequest",
+  "description": "Request body for POST /proposals (#957): the owner's own words, from which core proposes intents to the gate. The request is about no document, so the model reads no message, only the request text and the owner's Things todos, calendar events and Apple calendars and reminder lists.",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "pattern": "\\S"
+    }
+  },
+  "required": ["text"],
+  "additionalProperties": false
+}

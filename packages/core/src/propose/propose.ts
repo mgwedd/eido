@@ -31,6 +31,7 @@ import type { ToolDef } from "../inference/types"
 import { carryAppleDetails, checkReply } from "./check"
 import type { AppleUpdateTarget } from "./check"
 import { draftBounds } from "./draft-recipients"
+import { emptyContextPack } from "./empty-pack"
 import { recordProposalFailure } from "./failure-log"
 import type { ProposalLimiter } from "./limiter"
 import {
@@ -48,8 +49,12 @@ export interface ProposalRequest {
   id: string
   /** The owner's words: the trusted part of the prompt. */
   text: string
-  /** sha256 of the document the request is about; the context pack is built from it. */
-  seed: string
+  /**
+   * sha256 of the document the request is about; the context pack is built from it. Absent for a
+   * request about no document ("remind me to call Cleo"): the pack is then empty, and a reply
+   * draft, which needs a seed, is refused.
+   */
+  seed?: string
   /**
    * The only kinds this request may propose, in place of the kinds `selectTools` picks from the
    * text. A caller that offers one kind (the draft-reply route offers `email.draft`) gets nothing
@@ -281,15 +286,18 @@ export async function proposeIntents(
   )
   const pin =
     request.connector === undefined ? {} : { connector: request.connector }
-  const assembled = await assembleContext(
-    deps.db,
-    {
-      seed: request.seed,
-      task: "propose",
-      budgetTokens: deps.config.budgetTokens,
-    },
-    { charsPerToken: deps.config.charsPerToken }
-  )
+  const assembled =
+    request.seed === undefined
+      ? await emptyContextPack(deps.db, deps.config.charsPerToken)
+      : await assembleContext(
+          deps.db,
+          {
+            seed: request.seed,
+            task: "propose",
+            budgetTokens: deps.config.budgetTokens,
+          },
+          { charsPerToken: deps.config.charsPerToken }
+        )
   if ("refused" in assembled)
     return { ...base, status: "refused", reason: assembled.reason }
   const pack = assembled
@@ -310,9 +318,10 @@ export async function proposeIntents(
         : [],
     }),
   }
-  const draft = request.replyDraft
-    ? draftBounds(deps.db, referable, request.seed)
-    : undefined
+  const draft =
+    request.replyDraft && request.seed !== undefined
+      ? draftBounds(deps.db, referable, request.seed)
+      : undefined
   // A reply draft whose seed is not a referable message has no thread to hold it to: refuse it.
   if (request.replyDraft && draft === undefined)
     return { ...base, status: "refused", reason: "no_reply_seed" }

@@ -26,6 +26,8 @@ import {
   validateCoreApiConfirmCardResponse,
   validateCoreApiReplyDraftRequest,
   validateCoreApiReplyDraftResponse,
+  validateCoreApiProposalRequest,
+  validateCoreApiProposalResponse,
   validateCoreApiSimpleFinSync,
   validateCoreApiSimpleFinAccount,
   validateCoreApiSimpleFinAccountList,
@@ -1121,6 +1123,82 @@ describe("core API SimpleFIN account schemas", () => {
       validateCoreApiSimpleFinAssignmentRequest({
         accountId: "",
         entityId: ENTITY,
+      }).ok
+    ).toBe(false)
+  })
+})
+
+describe("core API proposal schemas", () => {
+  test("the request is one non-blank text", () => {
+    expect(
+      validateCoreApiProposalRequest({ text: "remind me to call Cleo" }).ok
+    ).toBe(true)
+    expect(validateCoreApiProposalRequest({ text: "" }).ok).toBe(false)
+    expect(validateCoreApiProposalRequest({ text: "  \n " }).ok).toBe(false)
+    expect(validateCoreApiProposalRequest({ text: "x".repeat(2001) }).ok).toBe(
+      false
+    )
+    expect(validateCoreApiProposalRequest({}).ok).toBe(false)
+  })
+
+  test("the request takes no document, kind or connector alongside", () => {
+    for (const extra of [
+      { seed: "a".repeat(64) },
+      { kinds: ["email.send"] },
+      { connector: "gmail" },
+    ])
+      expect(
+        validateCoreApiProposalRequest({ text: "remind me", ...extra }).ok
+      ).toBe(false)
+  })
+
+  const intent = {
+    intentId: "int_1",
+    tier: "approval",
+    state: "pending",
+    activityHref: "/activity?intent=int_1",
+  }
+
+  test("the response lists intents with state, tier and Activity link", () => {
+    expect(
+      validateCoreApiProposalResponse({ status: "proposed", intents: [intent] })
+        .ok
+    ).toBe(true)
+    expect(
+      validateCoreApiProposalResponse({
+        status: "rejected",
+        intents: [
+          { ...intent, state: "rejected", reason: "connector_disabled" },
+        ],
+        reason: "reply_failed_checks",
+      }).ok
+    ).toBe(true)
+  })
+
+  test("the response has no status for the hourly limit and no free-text field", () => {
+    expect(
+      validateCoreApiProposalResponse({ status: "rate_limited", intents: [] })
+        .ok
+    ).toBe(false)
+    expect(
+      validateCoreApiProposalResponse({
+        status: "empty",
+        intents: [],
+        modelNote: "nothing to do",
+      }).ok
+    ).toBe(false)
+  })
+
+  test("an intent's Activity link is a relative Activity path", () => {
+    expect(
+      validateCoreApiProposalResponse({
+        status: "proposed",
+        intents: [
+          {
+            ...intent,
+            activityHref: "https://example.invalid/activity?intent=int_1",
+          },
+        ],
       }).ok
     ).toBe(false)
   })

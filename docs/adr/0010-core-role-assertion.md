@@ -28,6 +28,7 @@ Rejected for option 2: trusting `Tailscale-User-Login`. It names a tailnet ident
 | `POST /connectors/simplefin/sync`, `PUT /connectors/simplefin/assignments`               | `connector:update`             |
 | `POST /ask`                                                                              | `ask:query`                    |
 | `POST /replies/draft`                                                                    | `draft:create`                 |
+| `POST /proposals`                                                                        | `ask:query`                    |
 | `POST /intents`                                                                          | `document:update`, `ask:query` |
 | `POST /obligations/:id/(done\|resolve\|reopen)`                                          | `obligation:resolve`           |
 | `PUT /documents/:sha/type`, `POST /extractions/:id/confirm`                              | `document:update`              |
