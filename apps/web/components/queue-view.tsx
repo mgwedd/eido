@@ -3,7 +3,11 @@
 import Link from "next/link"
 import * as React from "react"
 
-import type { GateIntentHistory, GatePrepareApproval } from "@eido/schemas"
+import type {
+  GateDecisionResult,
+  GateIntentHistory,
+  GatePrepareApproval,
+} from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
@@ -18,6 +22,7 @@ import {
   SheetTitle,
 } from "@eido/ui/components/sheet"
 import { Skeleton } from "@eido/ui/components/skeleton"
+import { ExecOutcomeBanner } from "@/components/exec-outcome-banner"
 import { QueueContextUsed } from "@/components/queue-context-used"
 import { QueueEditSheet } from "@/components/queue-edit-sheet"
 import { InjectionFlag } from "@/components/injection-flag"
@@ -30,6 +35,7 @@ import { shortHash } from "@/lib/approval/challenge"
 import { prepareApproval, signApproval } from "@/lib/approval/sign"
 import { expiredUnlockUrl, loadCredentialStatus } from "@/lib/auth/unlock"
 import { enrolUrl } from "@/lib/enrol"
+import { queueBanner } from "@/lib/exec-outcome"
 import {
   confirmFieldIntent,
   editIntent,
@@ -283,7 +289,10 @@ function ApprovalCard({
   now: Date
   /** False only when the gate says this device has no passkey; unknown counts as enrolled. */
   passkeyEnrolled?: boolean
-  onDecided: (message: string) => void
+  onDecided: (
+    message: string,
+    execution?: GateDecisionResult["execution"]
+  ) => void
   /** The edit replaced this intent with a new pending one that was not approved. */
   onReplaced?: (newIntentId: string, message: string) => void
   onSkip?: () => void
@@ -386,7 +395,7 @@ function ApprovalCard({
     if (card.status !== "ready") return
     setAction({ status: "signing" })
     const result = await signApproval(card.prepared)
-    if (result.ok) return onDecided("Approved")
+    if (result.ok) return onDecided("Approved", result.value.execution)
     if (result.error.code === "unauthenticated") return goToUnlock()
     if (result.error.code === "already_decided")
       return onDecided("Already decided")
@@ -435,7 +444,7 @@ function ApprovalCard({
     if (!signed.ok && signed.error.code === "unauthenticated")
       return goToUnlock()
     setEditOpen(false)
-    if (signed.ok) return onDecided("Approved")
+    if (signed.ok) return onDecided("Approved", signed.value.execution)
     // The gate has already replaced this intent with the edited one, so the queue reloads onto it.
     onReplaced?.(
       result.value.intentId,
@@ -1009,6 +1018,8 @@ function QueueView({ initialId }: { initialId?: string }) {
   const offline = useReachability() === "unreachable"
   const [selectedId, setSelectedId] = React.useState(initialId)
   const [message, setMessage] = React.useState<string | null>(null)
+  const [notRun, setNotRun] =
+    React.useState<ReturnType<typeof queueBanner>>(null)
   const [now] = React.useState(() => new Date())
 
   const intents = state.status === "ready" ? state.intents : []
@@ -1056,15 +1067,23 @@ function QueueView({ initialId }: { initialId?: string }) {
     target.focus()
   }, [state, selected])
 
-  const decided = (id: string, text: string) => {
+  const decided = (
+    id: string,
+    text: string,
+    execution?: GateDecisionResult["execution"]
+  ) => {
     refocus.current = true
-    setMessage(text)
+    // An approval whose write did not run says so instead of "Approved".
+    const banner = queueBanner(execution)
+    setNotRun(banner)
+    setMessage(banner ? null : text)
     remove(id)
     setSelectedId(undefined)
   }
 
   const replaced = (id: string, text: string) => {
     pendingRefocusId.current = id
+    setNotRun(null)
     setMessage(text)
     setSelectedId(id)
     reload()
@@ -1091,6 +1110,9 @@ function QueueView({ initialId }: { initialId?: string }) {
         <p role="status" className="text-sm">
           {message}
         </p>
+      ) : null}
+      {notRun ? (
+        <ExecOutcomeBanner outcome={notRun.outcome} text={notRun.text} />
       ) : null}
       {offline && state.status === "ready" && intents.length > 0 ? (
         <Alert role="status">
@@ -1151,7 +1173,9 @@ function QueueView({ initialId }: { initialId?: string }) {
             intent={selected}
             now={now}
             passkeyEnrolled={passkeyEnrolled !== false}
-            onDecided={(text) => decided(selected.id, text)}
+            onDecided={(text, execution) =>
+              decided(selected.id, text, execution)
+            }
             onReplaced={replaced}
             onSkip={handleSkip}
           />

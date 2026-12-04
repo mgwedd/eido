@@ -329,6 +329,44 @@ describe("Queue card", () => {
     expect(view.textContent).toContain("Approved")
   })
 
+  test.each([
+    ["refused", "Approved, but the gate refused it. Nothing was sent."],
+    ["failed", "Approved, but it failed. Nothing was sent."],
+    ["unknown", "Approved, but Eido can't tell whether it went through."],
+  ] as const)(
+    "approving an intent whose write is %s says so in an alert, not Approved, and links to Activity",
+    async (execution, message) => {
+      routed()
+      signApproval.mockResolvedValue({
+        ok: true,
+        value: { intentId: "intent-a", state: "approved", execution },
+      })
+      const view = await render()
+      await click("Approve")
+      expect(view.querySelector('[role="alert"]')?.textContent).toBe(message)
+      expect(
+        [...view.querySelectorAll('[role="status"]')].map((n) => n.textContent)
+      ).not.toContain("Approved")
+      expect(
+        [...view.querySelectorAll("a")].find(
+          (a) => a.textContent === "See in Activity"
+        )?.href
+      ).toContain("/activity")
+    }
+  )
+
+  test("approving an intent whose write ran says Approved and shows no outcome alert", async () => {
+    routed()
+    signApproval.mockResolvedValue({
+      ok: true,
+      value: { intentId: "intent-a", state: "executed", execution: "executed" },
+    })
+    const view = await render()
+    await click("Approve")
+    expect(view.querySelector('[role="status"]')?.textContent).toBe("Approved")
+    expect(view.querySelector('[role="alert"]')).toBeNull()
+  })
+
   test("a second tap while signing does nothing", async () => {
     routed()
     signApproval.mockReturnValue(new Promise(() => undefined))
