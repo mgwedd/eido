@@ -407,6 +407,10 @@ export type PlaneInput = {
   tailnetHost: string
   /** stack.env with the owner's environment over it, as the stack reads it. */
   settings: Env
+  /**
+   * The gate's read egress proxy port. Left out, it is the stack's own (`EIDO_GATE_EGRESS_PORT` or
+   * the default) when a read connector is configured, and there is no proxy otherwise (#936).
+   */
   egressPort?: number
   /** What the gate user may reach (#471), from the reviewed manifests: `egressTargets`. */
   allowlist: EgressTargets
@@ -437,12 +441,16 @@ function portOf(settings: Env, name: string): number | undefined {
     : parsePort(value, name)
 }
 
-export function planePorts(input: PlaneInput, core: ProcessSpec): PlanePorts {
+export function planePorts(
+  input: PlaneInput,
+  core: ProcessSpec,
+  egressPort: number | undefined
+): PlanePorts {
   const llama = portOf(input.settings, "EIDO_LLAMA_PORT")
   return {
     core: core.port,
     ...(llama === undefined ? {} : { llama }),
-    ...(input.egressPort === undefined ? {} : { egress: input.egressPort }),
+    ...(egressPort === undefined ? {} : { egress: egressPort }),
   }
 }
 
@@ -474,6 +482,9 @@ export function planeServices(input: PlaneInput): PlaneServices {
     platform: "darwin",
     env: {
       ...input.settings,
+      ...(input.egressPort === undefined
+        ? {}
+        : { EIDO_GATE_EGRESS_PORT: String(input.egressPort) }),
       EIDO_GATE_DATA_DIR: layout.gateDir,
       EIDO_DATA_DIR: layout.dataDir,
       EIDO_GATE_SOCKET: layout.gateSocket,
@@ -493,13 +504,13 @@ export function planeServices(input: PlaneInput): PlaneServices {
   }
   const gate = spec("gate")
   const core = spec("core")
-  const ports = planePorts(input, core)
+  const egressPort = input.egressPort ?? config.egressPort
+  const ports = planePorts(input, core, egressPort)
   const llama: Record<string, string> =
     ports.llama === undefined
       ? {}
       : { EIDO_LLAMA_HOST: "127.0.0.1", EIDO_LLAMA_PORT: String(ports.llama) }
-  const egress =
-    input.egressPort === undefined ? undefined : String(input.egressPort)
+  const egress = egressPort === undefined ? undefined : String(egressPort)
   return {
     ports,
     // launchd starts the launcher as root; it pipes the keychain passphrase to the gate's stdin and
@@ -551,9 +562,6 @@ export function planeServices(input: PlaneInput): PlaneServices {
       env: {
         ...core.env,
         ...llama,
-        ...(egress === undefined
-          ? {}
-          : { EIDO_GMAIL_PROXY_URL: `http://127.0.0.1:${egress}` }),
         EIDO_PARSER_SOCKET: layout.parser.socket,
         HOME: layout.dataHome,
         PATH: SERVICE_PATH,
