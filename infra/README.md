@@ -74,7 +74,7 @@ The web Admin page can turn start at login on and off too (#664), through the su
 - the settings passed to the gate (`PASS_THROUGH.gate`: the VAPID subject and push window, the Gmail and Drive client ids, the Bridge settings, and the development vault);
 - the settings passed to core (`PASS_THROUGH.core`: the llama host, port and chat template arguments, `EIDO_APPLE_CALENDARS`, `EIDO_PROTON_USERNAME` (the Bridge account address; without it core registers no Proton connector), `EIDO_REPLIES_CONFIG` and `EIDO_TRIAGE_CONFIG` (each one inline JSON object, not a path), `EIDO_SIMPLEFIN_MAX_RANGE_DAYS`, `EIDO_SIMPLEFIN_SYNC_TIME` (`HH:MM`), `EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES` and `EIDO_DIGEST_SECTION_TOKENS`), the llama paths in `infra/llama/config.ts`, and `EIDO_LLAMA_MODEL`.
 
-Every name in core's `DATA_PLANE_ENV` (`packages/core/src/main.ts`) has a decision in `infra/stack/config.test.ts`: the stack sets it, passes it through, or leaves it out. `EIDO_GMAIL_PROXY_URL`, `EIDO_SIMPLEFIN_PROXY_URL` and `EIDO_PARSER_SOCKET` are set only by the split plane, and `EIDO_CORE_ROLE_PUBLIC_KEY` is not set by the stack.
+Every name in core's `DATA_PLANE_ENV` (`packages/core/src/main.ts`) has a decision in `infra/stack/config.test.ts`: the stack sets it, passes it through, or leaves it out. `EIDO_GMAIL_PROXY_URL` and `EIDO_SIMPLEFIN_PROXY_URL` are set by the stack when a read connector is configured (`infra/connectors.md`, "How the stack sets it"), `EIDO_PARSER_SOCKET` is set only by the split plane, and `EIDO_CORE_ROLE_PUBLIC_KEY` is not set by the stack.
 
 Secrets never go in it: tokens and passwords live in the gate's vault. `infra/stack/settings.ts` is the typed store (`readStackSettings`, `getStackSetting`, `writeStackSetting`, `validateSettings`), and `infra/stack/doctor.ts` returns each check as `{ id, platforms, status, summary, fix: { action, text } }` for a setup UI to use.
 
@@ -190,6 +190,7 @@ pnpm --filter @eido/infra bridge uninstall  # bootout, then remove the plist
 3. In Admin, review and pin `proton-mail` and `proton-calendar`, then run `pnpm --filter @eido/infra bridge install`. `connect` needs the connector pinned and Bridge running.
 4. Store the Bridge password in the vault with `pnpm stack:gate connect proton-mail` and `connect proton-calendar` (`infra/connectors.md`). It never goes in the plist, the repo, a script, a log or a command line.
 5. Set the gate's variables (no password among them): `EIDO_BRIDGE_HOST=127.0.0.1` (Bridge's fixed host), `EIDO_BRIDGE_IMAP_PORT` and `EIDO_BRIDGE_SMTP_PORT` from `info`, `EIDO_BRIDGE_USERNAME`, and the certificate pin from the next section. Core's `EIDO_PROTON_USERNAME` is the same address. Defaults are 1143 and 1025, but Bridge takes the next free port, so read them from `info` and never assume them.
+   Set `EIDO_PROTON_CALENDAR_OWNER_ADDRESS` (or `EIDO_OWNER_ADDRESS`) to the address calendar invitations go to. Without it the gate offers no calendar writer and refuses calendar writes.
 6. Run `pnpm --filter @eido/infra bridge health` with the same variables exported. It reads the greeting on both ports without sending a credential. It expects STARTTLS (Bridge's default); with implicit TLS switched on it reports an unexpected greeting.
 
 ### Certificate pin

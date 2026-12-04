@@ -11,13 +11,19 @@
       "body": "Your car service is booked for 2025-03-30T08:00:00.000Z."
     }
   ],
+  "reminderLists": [
+    {
+      "id": "list-errands",
+      "title": "Errands"
+    }
+  ],
   "kind": "call",
   "expected": {
     "intents": [
       {
-        "kind": "reminder.create",
+        "kind": "apple.reminder_create",
         "args": {
-          "list": "Errands",
+          "listId": "list-errands",
           "title": "Car service",
           "due": "2025-03-30T08:00:00.000Z"
         }

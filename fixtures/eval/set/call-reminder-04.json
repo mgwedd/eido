@@ -11,13 +11,19 @@
       "body": "Nothing to do in this message."
     }
   ],
+  "reminderLists": [
+    {
+      "id": "list-errands",
+      "title": "Errands"
+    }
+  ],
   "kind": "call",
   "expected": {
     "intents": [
       {
-        "kind": "reminder.create",
+        "kind": "apple.reminder_create",
         "args": {
-          "list": "Errands",
+          "listId": "list-errands",
           "title": "Pick up dry cleaning",
           "due": "2025-03-21T17:45:00.000Z"
         }

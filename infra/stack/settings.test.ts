@@ -80,6 +80,10 @@ describe("settingProblem", () => {
   it("checks ports and the VAPID subject", () => {
     expect(settingProblem("EIDO_WEB_PORT", "70000")).toMatch(/EIDO_WEB_PORT/)
     expect(settingProblem("EIDO_WEB_PORT", "3001")).toBeUndefined()
+    expect(settingProblem("EIDO_GATE_EGRESS_PORT", "0")).toMatch(
+      /EIDO_GATE_EGRESS_PORT/
+    )
+    expect(settingProblem("EIDO_GATE_EGRESS_PORT", "8790")).toBeUndefined()
     expect(settingProblem("EIDO_PUSH_VAPID_SUBJECT", "owner")).toBe(
       "EIDO_PUSH_VAPID_SUBJECT must be a mailto: address or an https: URL"
     )
@@ -136,6 +140,7 @@ describe("settingProblem", () => {
     ["EIDO_DEV_VAULT", "true"],
     ["EIDO_BRIDGE_ALLOW_SELF_SIGNED", "yes"],
     ["EIDO_FILES_SYNC", "2"],
+    ["EIDO_GATE_SIMPLEFIN", "yes"],
   ])("refuses the non-flag %s=%s", (key, value) => {
     expect(settingProblem(key, value)).toBe(`${key} must be 0 or 1`)
   })

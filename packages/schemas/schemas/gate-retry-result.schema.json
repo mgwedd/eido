@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRetryResult",
+  "description": "Response 200 of POST /executions/{id}/retry: the gate ran an approved write again with no new approval. execution says how it ended, with the meanings GateDecisionResult gives it.",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "execution": {
+      "type": "string",
+      "enum": ["executed", "refused", "failed", "unknown"],
+      "maxLength": 32
+    }
+  },
+  "required": ["id", "execution"],
+  "additionalProperties": false
+}

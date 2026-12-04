@@ -532,11 +532,24 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
 
   const busy = await busyPorts(
     deps.exec,
-    config.processes.map((spec) => ({
-      name: spec.name,
-      port: spec.port,
-      variable: PORT_VARIABLES[spec.name],
-    })),
+    [
+      ...config.processes.map((spec) => ({
+        name: spec.name,
+        port: spec.port,
+        variable: PORT_VARIABLES[spec.name],
+      })),
+      // The gate binds its read egress proxy when a read connector is configured (#936). Split:
+      // the plane's gate holds it, and this stack starts web only.
+      ...(config.egressPort === undefined || config.plane === "split"
+        ? []
+        : [
+            {
+              name: "gate egress proxy",
+              port: config.egressPort,
+              variable: "EIDO_GATE_EGRESS_PORT",
+            },
+          ]),
+    ],
     deps.platform
   )
   if (busy.length > 0) {
