@@ -482,14 +482,34 @@ describe("the gate's read egress proxy (#936)", () => {
     }
   )
 
-  it("starts the proxy for Drive alone but gives core no Gmail URL", () => {
+  it("starts the proxy for Drive alone and gives core the Drive URL but no Gmail URL", () => {
     const config = buildStackConfig(
       input({ env: { EIDO_DRIVE_CLIENT_ID: "drive.example.invalid" } })
     )
     expect(byName(config, "gate").env["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(byName(config, "core").env["EIDO_DRIVE_PROXY_URL"]).toBe(PROXY)
     expect(byName(config, "core").env).not.toHaveProperty(
       "EIDO_GMAIL_PROXY_URL"
     )
+  })
+
+  it("gives core the Drive and Gmail URLs for the shared Google client, and no Drive URL for a Gmail-only read client", () => {
+    const shared = byName(
+      buildStackConfig(
+        input({ env: { EIDO_GOOGLE_CLIENT_ID: "google.example.invalid" } })
+      ),
+      "core"
+    ).env
+    expect(shared["EIDO_DRIVE_PROXY_URL"]).toBe(PROXY)
+    expect(shared["EIDO_GMAIL_PROXY_URL"]).toBe(PROXY)
+
+    const gmailOnly = byName(
+      buildStackConfig(
+        input({ env: { EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid" } })
+      ),
+      "core"
+    ).env
+    expect(gmailOnly).not.toHaveProperty("EIDO_DRIVE_PROXY_URL")
   })
 
   it("turns SimpleFIN on in the gate and points core at the proxy", () => {
@@ -611,6 +631,7 @@ describe("DATA_PLANE_ENV against the stack", () => {
           env: {
             EIDO_FILES_SYNC: "1",
             EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
+            EIDO_DRIVE_CLIENT_ID: "drive.example.invalid",
             EIDO_GATE_SIMPLEFIN: "1",
           },
         })

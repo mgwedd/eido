@@ -427,6 +427,16 @@ describe("planeServices", () => {
     )
   })
 
+  it("gives the data plane user the Drive URL when a Drive client is set (#945)", () => {
+    const services = planeServices(
+      input({ settings: { EIDO_DRIVE_CLIENT_ID: "drive.example.invalid" } })
+    )
+    expect(services.ports.egress).toBe(8790)
+    expect(services.core.env["EIDO_DRIVE_PROXY_URL"]).toBe(
+      "http://127.0.0.1:8790"
+    )
+  })
+
   it("lets --egress-port win over the setting, in the gate, core and pf", () => {
     const services = planeServices(
       input({
@@ -449,6 +459,7 @@ describe("planeServices", () => {
     expect(services.ports).toEqual({ core: 8789 })
     expect(services.gate.env).not.toHaveProperty("EIDO_GATE_EGRESS_PORT")
     expect(services.core.env).not.toHaveProperty("EIDO_GMAIL_PROXY_URL")
+    expect(services.core.env).not.toHaveProperty("EIDO_DRIVE_PROXY_URL")
     expect(services.core.env).not.toHaveProperty("EIDO_SIMPLEFIN_PROXY_URL")
   })
 
