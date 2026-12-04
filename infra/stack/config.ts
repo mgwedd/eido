@@ -88,6 +88,10 @@ export const PASS_THROUGH = {
     "EIDO_BRIDGE_CERT_SHA256",
     "EIDO_BRIDGE_ALLOW_SELF_SIGNED",
     "EIDO_BRIDGE_SEARCH_FOLDERS",
+    // Proton Calendar invitations go to this address; the gate offers no calendar writer
+    // without one. The second name is the fallback (#946).
+    "EIDO_PROTON_CALENDAR_OWNER_ADDRESS",
+    "EIDO_OWNER_ADDRESS",
     // The development file vault: the only gate vault on Windows and Linux for now (#455).
     "EIDO_DEV_VAULT",
     "EIDO_GATE_VAULT_FILE",

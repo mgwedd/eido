@@ -344,6 +344,18 @@ describe("shellQuote", () => {
 })
 
 describe("planeServices", () => {
+  it.each(["EIDO_PROTON_CALENDAR_OWNER_ADDRESS", "EIDO_OWNER_ADDRESS"])(
+    "gives the split-plane gate %s from stack.env, and core not (#946)",
+    (key) => {
+      const services = planeServices(
+        input({ settings: { [key]: "owner@example.invalid" } })
+      )
+      expect(services.gate.env[key]).toBe("owner@example.invalid")
+      expect(services.core.env).not.toHaveProperty(key)
+      expect(planeServices(input()).gate.env).not.toHaveProperty(key)
+    }
+  )
+
   it("runs the gate and core from the app copy, under their own users, with the plane's dirs over stack.env", () => {
     const services = planeServices(
       input({

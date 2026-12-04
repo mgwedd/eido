@@ -190,6 +190,7 @@ pnpm --filter @eido/infra bridge uninstall  # bootout, then remove the plist
 3. In Admin, review and pin `proton-mail` and `proton-calendar`, then run `pnpm --filter @eido/infra bridge install`. `connect` needs the connector pinned and Bridge running.
 4. Store the Bridge password in the vault with `pnpm stack:gate connect proton-mail` and `connect proton-calendar` (`infra/connectors.md`). It never goes in the plist, the repo, a script, a log or a command line.
 5. Set the gate's variables (no password among them): `EIDO_BRIDGE_HOST=127.0.0.1` (Bridge's fixed host), `EIDO_BRIDGE_IMAP_PORT` and `EIDO_BRIDGE_SMTP_PORT` from `info`, `EIDO_BRIDGE_USERNAME`, and the certificate pin from the next section. Core's `EIDO_PROTON_USERNAME` is the same address. Defaults are 1143 and 1025, but Bridge takes the next free port, so read them from `info` and never assume them.
+   Set `EIDO_PROTON_CALENDAR_OWNER_ADDRESS` (or `EIDO_OWNER_ADDRESS`) to the address calendar invitations go to. Without it the gate offers no calendar writer and refuses calendar writes.
 6. Run `pnpm --filter @eido/infra bridge health` with the same variables exported. It reads the greeting on both ports without sending a credential. It expects STARTTLS (Bridge's default); with implicit TLS switched on it reports an unexpected greeting.
 
 ### Certificate pin
