@@ -3185,9 +3185,13 @@ describe("runDataPlane Drive sync", () => {
         const file = { id: "f-2", name: "Later file", mimeType: "text/plain" }
         fake.files.set("f-2", { ...file, text: "Dolor sit amet" })
         fake.changes.set("end", { files: [file], newStartPageToken: "next" })
-        vi.advanceTimersByTime(DRIVE_SYNC_INTERVAL_MS)
+        // A tick that lands while the first run is still finishing joins that run, so keep
+        // ticking until a fresh run has read the change.
         await vi.waitFor(
-          () => expect(driveRefs(plane)).toEqual(["f-1", "f-2"]),
+          () => {
+            vi.advanceTimersByTime(DRIVE_SYNC_INTERVAL_MS)
+            expect(driveRefs(plane)).toEqual(["f-1", "f-2"])
+          },
           { timeout: 5000 }
         )
       } finally {
