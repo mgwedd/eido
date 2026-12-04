@@ -193,8 +193,7 @@ function useNotRun(onSettled: () => void) {
   const [retries, setRetries] = React.useState<Record<string, RetryUi>>({})
   const [notice, setNotice] = React.useState<string | null>(null)
   // A row the gate said is no longer waiting stays, with that word, though the list drops it.
-  const [gone, setGone] = React.useState<Record<string, NotRunRow>>({})
-  const shown = React.useRef<readonly NotRunRow[]>([])
+  const kept = React.useRef(new Set<string>())
   const inFlight = React.useRef(new Set<string>())
 
   React.useEffect(() => {
@@ -203,7 +202,14 @@ function useNotRun(onSettled: () => void) {
       if (controller.signal.aborted) return
       if (next.status === "unauthenticated") return signedOut()
       if (next.status === "ready") {
-        setItems(next.items)
+        const keep = new Set(kept.current)
+        setItems((current) => [
+          ...next.items,
+          ...current.filter(
+            (row) =>
+              keep.has(row.id) && !next.items.some((item) => item.id === row.id)
+          ),
+        ])
         setLoaded("ready")
       } else {
         // A failed read leaves the rows already shown; only a first read that fails shows the error.
@@ -230,9 +236,7 @@ function useNotRun(onSettled: () => void) {
             [id]: { phase: "failed", reason: outcome.reason },
           }))
           if (outcome.reason === "not_retryable") {
-            const row = shown.current.find((item) => item.id === id)
-            if (row !== undefined)
-              setGone((current) => ({ ...current, [id]: row }))
+            kept.current.add(id)
             reload()
             onSettled()
           }
@@ -255,11 +259,7 @@ function useNotRun(onSettled: () => void) {
     [onSettled, reload]
   )
 
-  const rows = [
-    ...items,
-    ...Object.values(gone).filter((row) => !items.some((i) => i.id === row.id)),
-  ].filter((item) => retries[item.id]?.phase !== "executed")
-  shown.current = rows
+  const rows = items.filter((item) => retries[item.id]?.phase !== "executed")
   const lookup: Lookup =
     loaded === "checking" ? "checking" : loaded === "error" ? "error" : "idle"
 
