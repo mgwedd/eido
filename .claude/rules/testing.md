@@ -7,6 +7,7 @@
 - Package boundaries are enforced by dependency-cruiser (`//#check:deps`, blocking). `turbo boundaries` is not used: no package defines tags, and it would duplicate those rules.
 - While iterating, one-shot `pnpm turbo run typecheck lint test --affected`.
 - Tests are Vitest, next to the code as `*.test.ts` (in `apps/web`, under `test/`). Prefer plain functions you can test without a browser or network. Anything touching the gate ships with tests (see `packages/gate/AGENTS.md`).
+- A test that starts a real server, child process or timer loop passes an explicit timeout as `test`'s third argument (`30_000`). Vitest's 5 s default fails on loaded CI runners.
 - Do not call `eslint` or `tsc` directly when a turbo task does the job. Call `vitest` directly only for a one-shot `vitest related` or `--changed` run, or through the `test:watch` task below.
 - Never put real tokens, personal data or live-service calls in tests.
 - `docs/injection-eval.md` is regenerated on main only. `pnpm eval-injection` writes it from a clean checkout of `origin/main` and writes `eval-local/injection-eval.md` anywhere else. A feature PR puts its eval numbers in the PR body; the regenerated report lands in a PR of its own (`//#check:eval-report`).
