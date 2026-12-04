@@ -70,7 +70,8 @@ describeStates("Request box designed states", [
     state: "refused",
     render: () => render(done({ status: "answered", response: refusedReply })),
     role: "alert",
-    message: "That request is too long for Eido to read. Shorten it and try again.",
+    message:
+      "That request is too long for Eido to read. Shorten it and try again.",
   },
   {
     state: "error",
