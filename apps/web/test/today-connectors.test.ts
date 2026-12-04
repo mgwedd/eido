@@ -14,6 +14,7 @@ import {
   gmail,
   protonMailOpen,
   sharedBridgeOpen,
+  thingsUnavailable,
 } from "./fixtures/connectors"
 import { NOW } from "./fixtures/today"
 
@@ -92,6 +93,27 @@ describe("connectorRow", () => {
       status: "Disabled",
       detail: "Disabled: pin it again to resume reads",
     })
+  })
+})
+
+describe("connectorRow while signed out on the Mac", () => {
+  test("shows Unavailable with a grey dot and no failure count", () => {
+    expect(
+      connectorRow(
+        { ...thingsUnavailable, health: "open", consecutiveFailures: 3 },
+        NOW
+      )
+    ).toEqual({
+      name: "Things",
+      dot: "unavailable",
+      status: "Unavailable",
+      detail: "Signed out on the Mac",
+    })
+  })
+  test("a disabled session-bound connector reads Disabled", () => {
+    expect(
+      connectorRow({ ...thingsUnavailable, enabled: false }, NOW).status
+    ).toBe("Disabled")
   })
 })
 

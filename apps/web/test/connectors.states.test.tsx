@@ -2,12 +2,15 @@
 import { ConnectorsBody } from "../components/connectors-view"
 import {
   AS_OF,
+  appleUnavailable,
+  filesUnavailable,
   driveDegraded,
   driveDisabled,
   driveDrifted,
   gmail,
   gmailUnpinned,
   sharedBridgeOpen,
+  thingsUnavailable,
 } from "./fixtures/connectors"
 import { describeStates } from "./render-states"
 
@@ -100,6 +103,25 @@ describeStates("Connectors", [
     role: "status",
     message: "1 connector, 1 not pinned",
   },
+  {
+    state: "unavailable (signed out on the Mac)",
+    render: body({
+      status: "ready",
+      connectors: [
+        gmail,
+        thingsUnavailable,
+        appleUnavailable,
+        filesUnavailable,
+      ],
+      unpinned: [],
+      asOf: AS_OF,
+    }),
+    role: "status",
+    selector: '[data-slot="session-notice"]',
+    message:
+      "Things, Apple Calendar & Reminders and Local folders come back when you sign in on the Mac.",
+  },
+
   {
     state: "offline",
     render: body({ status: "offline" }),

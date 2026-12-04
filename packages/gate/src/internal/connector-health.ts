@@ -60,9 +60,11 @@ export function getConnectorHealth(
         consecutiveFailures: Number(row["consecutive_failures"]),
         ...(spent
           ? { lastError: "Daily limit" }
-          : typeof row["last_error"] === "string"
-            ? { lastError: row["last_error"] }
-            : {}),
+          : row["last_error"] === SESSION_UNAVAILABLE
+            ? { unavailable: SESSION_UNAVAILABLE }
+            : typeof row["last_error"] === "string"
+              ? { lastError: row["last_error"] }
+              : {}),
         ...(typeof row["next_attempt_at"] === "string"
           ? { nextAttemptAt: row["next_attempt_at"] }
           : {}),
@@ -261,6 +263,34 @@ export function recordConnectorReadFailure(
     attempt.probeLeaseId ?? "",
     Number(attempt.probe)
   )
+}
+
+const SESSION_UNAVAILABLE = "session_unavailable"
+
+/**
+ * Marks a session-bound connector (Things, Apple, local files) as unavailable because the owner's
+ * Mac login session is signed out (#828). It is not a breaker failure: health, the failure count
+ * and the backoff stay as they were, and the generation is not bumped, so the caller's probe
+ * release still applies. The next successful read clears it.
+ */
+export function markConnectorSessionUnavailable(
+  db: DatabaseSync,
+  name: string
+): void {
+  db.prepare("UPDATE connectors SET last_error = ? WHERE name = ?").run(
+    SESSION_UNAVAILABLE,
+    name
+  )
+}
+
+/** Clears the session mark for a connector that does not track reads through the breaker. */
+export function clearConnectorSessionUnavailable(
+  db: DatabaseSync,
+  name: string
+): void {
+  db.prepare(
+    "UPDATE connectors SET last_error = NULL WHERE name = ? AND last_error = ?"
+  ).run(name, SESSION_UNAVAILABLE)
 }
 
 /** Disable an enabled connector after auth is rejected; this is not a retryable health failure. */

@@ -1,10 +1,16 @@
-import { displayName, disabledByDrift, type Connector } from "@/lib/connectors"
+import {
+  displayName,
+  disabledByDrift,
+  sessionUnavailable,
+  type Connector,
+} from "@/lib/connectors"
 
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 
-export type ConnectorDot = "healthy" | "degraded" | "open" | "disabled"
+export type ConnectorDot =
+  "healthy" | "degraded" | "open" | "disabled" | "unavailable"
 
 export type ConnectorRow = {
   name: string
@@ -54,6 +60,13 @@ export function connectorRow(connector: Connector, now: Date): ConnectorRow {
       detail: disabledByDrift(connector)
         ? "Disabled: tool list changed, re-review"
         : "Disabled: pin it again to resume reads",
+    }
+  if (sessionUnavailable(connector))
+    return {
+      name,
+      dot: "unavailable",
+      status: "Unavailable",
+      detail: "Signed out on the Mac",
     }
   const probe = connector.nextAttemptAt
     ? formatProbe(connector.nextAttemptAt, now)

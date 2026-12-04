@@ -44,6 +44,9 @@ export function connectorSettings(state: PhoneState, now: Clock): Reply {
         scopes: [...stored.manifest.auth.scopes],
         health: current.health,
         consecutiveFailures: current.consecutiveFailures,
+        ...(current.unavailable === undefined
+          ? {}
+          : { unavailable: current.unavailable }),
         ...(current.lastError === undefined
           ? {}
           : { lastError: current.lastError }),
