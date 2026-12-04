@@ -33,6 +33,8 @@ export const DEFAULTS = {
   /** Same as core's default; 8787 belongs to another app on the Mac (#372). */
   corePort: 8789,
   gatePort: 8788,
+  /** The gate's read egress proxy on 127.0.0.1, started when a read connector is configured. */
+  egressPort: 8790,
 } as const
 
 /** Environment variables that override a default; each is read in `buildStackConfig`. */
@@ -45,6 +47,8 @@ export const OVERRIDES = [
   "EIDO_WEB_PORT",
   "EIDO_CORE_PORT",
   "EIDO_GATE_PHONE_PORT",
+  "EIDO_GATE_EGRESS_PORT",
+  "EIDO_GATE_SIMPLEFIN",
   "EIDO_GATE_DATA_DIR",
   "EIDO_DATA_DIR",
   "EIDO_GATE_SOCKET",
@@ -107,7 +111,7 @@ export const PASS_THROUGH = {
     "EIDO_REPLIES_CONFIG",
     "EIDO_TRIAGE_CONFIG",
     // SimpleFIN read window in days and the local HH:MM daily sync time. They act only once
-    // EIDO_SIMPLEFIN_PROXY_URL is set, which the stack does not set outside the split plane.
+    // EIDO_SIMPLEFIN_PROXY_URL is set, which the stack does when EIDO_GATE_SIMPLEFIN=1 (#936).
     "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",
     "EIDO_SIMPLEFIN_SYNC_TIME",
     "EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES",
@@ -148,6 +152,41 @@ export function planeOf(env: Env): Plane {
   )
 }
 
+/** The gate's read egress proxy (#936): the port, and which of core's connectors it serves. */
+export type EgressPlan = {
+  port: number
+  /** Core reads Gmail through the proxy: a Google or Gmail read client is configured. */
+  gmail: boolean
+  /** Core reads Drive through the proxy: a Google or Drive client is configured. */
+  drive: boolean
+  /** Core reads SimpleFIN through the proxy: `EIDO_GATE_SIMPLEFIN=1`. */
+  simplefin: boolean
+}
+
+const set = (env: Env, name: string): boolean =>
+  env[name] !== undefined && env[name] !== ""
+
+/**
+ * The egress proxy the stack runs, or undefined when no read connector is configured. The gate
+ * refuses to start a read client without `EIDO_GATE_EGRESS_PORT`, and refuses the port without
+ * a read client, so both follow from the same settings: a Google client id (`EIDO_GOOGLE_CLIENT_ID`
+ * or a connector's own), or `EIDO_GATE_SIMPLEFIN=1`. The port is `EIDO_GATE_EGRESS_PORT`, else the
+ * default. `EIDO_GATE_SIMPLEFIN=0` is the same as unset; the gate takes only 1.
+ */
+export function egressPlan(env: Env): EgressPlan | undefined {
+  const google = set(env, "EIDO_GOOGLE_CLIENT_ID")
+  const gmail = google || set(env, "EIDO_GMAIL_READ_CLIENT_ID")
+  const drive = google || set(env, "EIDO_DRIVE_CLIENT_ID")
+  const simplefin = env["EIDO_GATE_SIMPLEFIN"] === "1"
+  if (!gmail && !drive && !simplefin) return undefined
+  return {
+    port: readPort(env, "EIDO_GATE_EGRESS_PORT", DEFAULTS.egressPort),
+    gmail,
+    drive,
+    simplefin,
+  }
+}
+
 export type ProcessSpec = {
   name: ProcessName
   cwd: string
@@ -183,6 +222,8 @@ export type StackConfig = {
   tailnetHost: string
   edgePort: number
   ports: { web: number; core: number; gate: number }
+  /** The gate's read egress proxy port; undefined when no read connector is configured (#936). */
+  egressPort: number | undefined
   gateSocket: string
   /** The URL to open once the serve routes are on. */
   url: string
@@ -333,6 +374,12 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
       "EIDO_WEB_PORT, EIDO_CORE_PORT and EIDO_GATE_PHONE_PORT must differ"
     )
 
+  const egress = egressPlan(env)
+  if (egress !== undefined && Object.values(ports).includes(egress.port))
+    throw new Error(
+      "EIDO_GATE_EGRESS_PORT must differ from EIDO_WEB_PORT, EIDO_CORE_PORT and EIDO_GATE_PHONE_PORT"
+    )
+
   const dirs = defaultDirs(platform, env, input.home)
   const stackDir = read(env, "EIDO_STACK_DIR", dirs.stackDir)
   const logDir = read(env, "EIDO_STACK_LOG_DIR", dirs.logDir)
@@ -386,6 +433,13 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
         : { EIDO_GATE_KEYCHAIN_PATH: env["EIDO_GATE_KEYCHAIN_PATH"] }),
       // Web Push turns on in the gate when a subject is set; it also needs the Keychain vault.
       ...passThrough(env, PASS_THROUGH.gate),
+      // The read egress proxy (#936): the port with a read client, SimpleFIN on its own flag.
+      ...(egress === undefined
+        ? {}
+        : {
+            EIDO_GATE_EGRESS_PORT: String(egress.port),
+            ...(egress.simplefin ? { EIDO_GATE_SIMPLEFIN: "1" } : {}),
+          }),
       EIDO_WEBAUTHN_RP_ID: read(env, "EIDO_WEBAUTHN_RP_ID", tailnetHost),
       EIDO_WEBAUTHN_ORIGIN: read(env, "EIDO_WEBAUTHN_ORIGIN", url.origin),
       // Google returns the browser to the gate's callback through the edge's /api/gate mount (#662).
@@ -423,6 +477,16 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
         ? {}
         : { EIDO_FILES_SYNC: env["EIDO_FILES_SYNC"] }),
       ...passThrough(env, PASS_THROUGH.core),
+      // Core reads through the gate's proxy on loopback, the same one for each connector (#936).
+      ...(egress?.gmail === true
+        ? { EIDO_GMAIL_PROXY_URL: `http://${LOOPBACK}:${egress.port}` }
+        : {}),
+      ...(egress?.drive === true
+        ? { EIDO_DRIVE_PROXY_URL: `http://${LOOPBACK}:${egress.port}` }
+        : {}),
+      ...(egress?.simplefin === true
+        ? { EIDO_SIMPLEFIN_PROXY_URL: `http://${LOOPBACK}:${egress.port}` }
+        : {}),
       EIDO_DATA_DIR: coreDataDir,
       EIDO_GATE_SOCKET: gateSocket,
       EIDO_CORE_HOST: LOOPBACK,
@@ -490,6 +554,7 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
     tailnetHost,
     edgePort,
     ports,
+    egressPort: egress?.port,
     gateSocket,
     url: url.href,
     serveFlags: [
