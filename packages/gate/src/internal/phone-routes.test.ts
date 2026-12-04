@@ -36,6 +36,7 @@ import {
   validateGatePermissionList,
   validateGateRepinPrepared,
   validateGateRepinResult,
+  validateGateNotRunList,
   validateGateRetryResult,
   validateGateUndoResult,
 } from "@eido/schemas"
@@ -89,6 +90,7 @@ import {
   registration,
   FILE_OPS,
   MAIL_OPS,
+  THINGS_OPS,
   manifest,
   deviceChallenge,
   sample,
@@ -1289,6 +1291,7 @@ describe("phoneHandler: session", () => {
     ["POST", "/approvals/x/edit"],
     ["POST", "/executions/x/undo"],
     ["POST", "/executions/x/retry"],
+    ["GET", "/executions/not-run"],
     ["GET", "/file-roots"],
     ["POST", "/file-roots/prepare"],
     ["POST", "/file-roots/complete"],
@@ -2153,6 +2156,237 @@ describe("phoneHandler: approvals", () => {
     ])
     const unknown = await call("GET", "/approvals/nope/history", { cookie })
     expect(unknown.status).toBe(404)
+  })
+
+  describe("GET /executions/not-run (#989)", () => {
+    const HASH = "0".repeat(64)
+
+    function approvedIntent(): string {
+      const id = pendingSend()
+      s.db.prepare("UPDATE intents SET state = 'approved' WHERE id = ?").run(id)
+      return id
+    }
+
+    /** One executor audit row for the intent, as the executor writes it. */
+    function attempt(id: string, action: string): void {
+      append(s.db, { actor: "executor", action, target: id, detailHash: HASH })
+    }
+
+    function setState(id: string, to: string): void {
+      s.db.prepare("UPDATE intents SET state = ? WHERE id = ?").run(to, id)
+    }
+
+    async function list(): Promise<
+      { id: string; outcome: string; code: string }[]
+    > {
+      const reply = await call("GET", "/executions/not-run", { cookie })
+      expect(reply.status).toBe(200)
+      const parsed = validateGateNotRunList(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      return parsed.value.items.map(({ id, outcome, code }) => ({
+        id,
+        outcome,
+        code,
+      }))
+    }
+
+    it("lists a refusal the real executor recorded, with kind and connector", async () => {
+      const id = approvedIntent()
+      const transport = vi.fn(() =>
+        Promise.resolve({ upstreamRef: null, result: null })
+      )
+      expect(await createExecutor(s.db, [], transport).execute(id)).toEqual({
+        ok: false,
+        code: "missing_approval",
+      })
+      const reply = await call("GET", "/executions/not-run", { cookie })
+      const parsed = validateGateNotRunList(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      const first = parsed.value.items[0]
+      expect(first).toMatchObject({
+        id,
+        kind: "email.send",
+        connector: "mail",
+        outcome: "refused",
+        code: "missing_approval",
+      })
+      expect(parsed.value.items).toHaveLength(1)
+      expect(Number.isNaN(Date.parse(first?.at ?? ""))).toBe(false)
+      expect(transport).not.toHaveBeenCalled()
+    })
+
+    it("lists a failure when the executor moved the intent to failed", async () => {
+      const id = approvedIntent()
+      attempt(id, "execute.failed.upstream_error")
+      setState(id, "failed")
+      expect(await list()).toEqual([
+        { id, outcome: "failed", code: "upstream_error" },
+      ])
+    })
+
+    it("lists an unknown outcome and keeps the intent approved", async () => {
+      const id = approvedIntent()
+      attempt(id, "execute.outcome_unknown")
+      expect(await list()).toEqual([
+        { id, outcome: "unknown", code: "outcome_unknown" },
+      ])
+    })
+
+    it.each([
+      ["execute.refused.outcome_unresolved", "approved", "unknown"],
+      ["execute.failed.changed_during_execution", "failed", "unknown"],
+      ["execute.refused.session_unavailable", "approved", "refused"],
+      ["alert.hash_mismatch", "failed", "failed"],
+    ] as const)(
+      "reads %s on a %s intent as %s, the rule the decision reply uses",
+      async (action, intentState, outcome) => {
+        const id = approvedIntent()
+        attempt(id, action)
+        setState(id, intentState)
+        expect((await list()).map((item) => item.outcome)).toEqual([outcome])
+      }
+    )
+
+    it("leaves out an intent that later executed", async () => {
+      const id = approvedIntent()
+      attempt(id, "execute.refused.session_unavailable")
+      expect(await list()).toHaveLength(1)
+      attempt(id, "execute")
+      setState(id, "executed")
+      expect(await list()).toEqual([])
+    })
+
+    it("reads the latest attempt, not an earlier one", async () => {
+      const id = approvedIntent()
+      attempt(id, "execute.refused.session_unavailable")
+      attempt(id, "execute.refused.connector_unavailable")
+      expect(await list()).toEqual([
+        { id, outcome: "refused", code: "connector_unavailable" },
+      ])
+    })
+
+    it("leaves out an approved intent that was never attempted and an undo attempt", async () => {
+      const waiting = approvedIntent()
+      const undone = approvedIntent()
+      attempt(undone, "undo.refused.undo_not_allowed")
+      expect(await list()).toEqual([])
+      expect(intentState(waiting)).toBe("approved")
+    })
+
+    it("does not list a latest attempt that succeeded, whatever the stored state says", async () => {
+      const id = approvedIntent()
+      attempt(id, "execute.refused.session_unavailable")
+      attempt(id, "execute")
+      expect(await list()).toEqual([])
+    })
+
+    it("still lists a row whose stored payload no longer parses, without a connector", async () => {
+      const id = approvedIntent()
+      attempt(id, "execute.failed.hash_mismatch")
+      s.db
+        .prepare("UPDATE intents SET payload_json = ? WHERE id = ?")
+        .run("not json", id)
+      const reply = await call("GET", "/executions/not-run", { cookie })
+      const parsed = validateGateNotRunList(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      expect(parsed.value.items).toHaveLength(1)
+      expect(parsed.value.items[0]).toMatchObject({ id, code: "hash_mismatch" })
+      expect(parsed.value.items[0]).not.toHaveProperty("connector")
+    })
+
+    it("leaves out intents that are pending or rejected", async () => {
+      const pending = pendingSend()
+      attempt(pending, "execute.refused.invalid_state")
+      const rejected = pendingSend()
+      attempt(rejected, "execute.refused.invalid_state")
+      setState(rejected, "rejected")
+      expect(await list()).toEqual([])
+    })
+
+    it("lists newest attempt first, one row per intent", async () => {
+      const first = approvedIntent()
+      const second = approvedIntent()
+      attempt(first, "execute.refused.session_unavailable")
+      attempt(second, "execute.refused.session_unavailable")
+      attempt(first, "execute.refused.connector_unavailable")
+      expect((await list()).map((item) => item.id)).toEqual([first, second])
+    })
+
+    it("does not depend on audit paging: an old refusal is listed after the audit page moved on", async () => {
+      const id = approvedIntent()
+      attempt(id, "execute.refused.session_unavailable")
+      for (let i = 0; i < 60; i++) {
+        append(s.db, {
+          actor: "system",
+          action: "noise",
+          target: `n-${i}`,
+          detailHash: HASH,
+        })
+      }
+      const page = await call("GET", "/audit", { cookie })
+      expect(JSON.stringify(page.body)).not.toContain(id)
+      expect(await list()).toEqual([
+        { id, outcome: "refused", code: "session_unavailable" },
+      ])
+    })
+
+    it("names the connector the payload pins, and the only binding when it names none", async () => {
+      const lone = approvedIntent()
+      attempt(lone, "execute.refused.connector_unavailable")
+      const things = propose(s.db, s.policy, {
+        intent: sample("things.update_todo"),
+        origin: "reactive",
+      })
+      if (!things.ok) throw new Error("not proposed")
+      setState(things.intentId, "approved")
+      attempt(things.intentId, "execute.refused.connector_unavailable")
+      signedPin(s.db, manifest("gmail", MAIL_OPS))
+      const pinned = propose(s.db, s.policy, {
+        intent: { ...sample("email.send"), connector: "gmail" },
+        origin: "reactive",
+      })
+      if (!pinned.ok) throw new Error("not proposed")
+      setState(pinned.intentId, "approved")
+      attempt(pinned.intentId, "execute.refused.connector_unavailable")
+      const reply = await call("GET", "/executions/not-run", { cookie })
+      const parsed = validateGateNotRunList(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      expect(
+        parsed.value.items.map(({ id, kind, connector }) => ({
+          id,
+          kind,
+          connector,
+        }))
+      ).toEqual([
+        { id: pinned.intentId, kind: "email.send", connector: "gmail" },
+        {
+          id: things.intentId,
+          kind: "things.update_todo",
+          connector: "things",
+        },
+        { id: lone, kind: "email.send", connector: "mail" },
+      ])
+    })
+
+    it("leaves the connector out when two connectors bind the kind and the payload names none", async () => {
+      const things = propose(s.db, s.policy, {
+        intent: sample("things.update_todo"),
+        origin: "reactive",
+      })
+      if (!things.ok) throw new Error("not proposed")
+      setState(things.intentId, "approved")
+      attempt(things.intentId, "execute.refused.connector_unavailable")
+      signedPin(s.db, manifest("things-two", THINGS_OPS))
+      const reply = await call("GET", "/executions/not-run", { cookie })
+      const parsed = validateGateNotRunList(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      expect(parsed.value.items).toHaveLength(1)
+      expect(parsed.value.items[0]).toMatchObject({
+        id: things.intentId,
+        kind: "things.update_todo",
+      })
+      expect(parsed.value.items[0]).not.toHaveProperty("connector")
+    })
   })
 
   describe("edit", () => {

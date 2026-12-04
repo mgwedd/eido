@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateNotRunList",
+  "description": "Response 200 of GET /executions/not-run: every approved write whose latest execution did not complete, newest first, independent of audit paging. outcome has the meanings GateRetryResult.execution gives it; code is the refusal or failure code the executor recorded.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "title": "GateNotRunItem",
+        "description": "One approved write that did not run.",
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "connector": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The connector the write goes through. Absent when the intent names none and no single enabled connector binds its kind."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["refused", "failed", "unknown"],
+            "maxLength": 32
+          },
+          "code": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "minLength": 20,
+            "maxLength": 40,
+            "description": "When the latest execution attempt was recorded."
+          }
+        },
+        "required": ["id", "kind", "outcome", "code", "at"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["items"],
+  "additionalProperties": false
+}

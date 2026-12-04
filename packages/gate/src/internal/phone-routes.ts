@@ -54,6 +54,7 @@ import {
   edit,
   discardDraft,
 } from "./phone/approvals"
+import { notRunList } from "./phone/not-run"
 import {
   backupStatusRoute,
   auditPage,
@@ -155,6 +156,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/approvals/:id/edit", tier: "session" },
   { method: "POST", path: "/executions/:id/undo", tier: "session" },
   { method: "POST", path: "/executions/:id/retry", tier: "session" },
+  { method: "GET", path: "/executions/not-run", tier: "session" },
   { method: "POST", path: "/executions/:id/discard-draft", tier: "session" },
   { method: "GET", path: "/push/key", tier: "session" },
   { method: "GET", path: "/push/subscriptions", tier: "session" },
@@ -317,6 +319,8 @@ function route(
       return retry(state, request, matched.id, execute)
     case "/executions/:id/discard-draft":
       return discardDraft(state, request, matched.id)
+    case "/executions/not-run":
+      return notRunList(state)
     case "/push/key":
       return state.push === undefined
         ? apiError(503, "unavailable", "push is not configured")

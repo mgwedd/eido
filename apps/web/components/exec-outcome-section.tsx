@@ -5,28 +5,23 @@ import * as React from "react"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
-import {
-  formatTime,
-  formatTimestamp,
-  intentHref,
-  loadHistory,
-  type AuditEntry,
-} from "@/lib/activity"
+import { formatTime, formatTimestamp, intentHref } from "@/lib/activity"
+import { displayName } from "@/lib/connectors"
 import {
   OUTCOME_LABEL,
   OUTCOME_TEXT,
   RETRY_FAILURE_TEXT,
   SENT_TEXT,
-  currentState,
-  notRunCandidates,
-  notRunOutcome,
+  loadNotRun,
   requestRetry,
   type NotRun,
+  type NotRunItem as GateNotRunItem,
   type RetryFailure,
 } from "@/lib/exec-outcome"
+import { describeKind } from "@/lib/today"
 
-/** One approved write that did not run, as the section shows it. */
-type NotRunRow = { id: string; outcome: NotRun; code: string; ts: string }
+/** One approved write that did not run, as the section shows it: the gate's list item. */
+type NotRunRow = GateNotRunItem
 
 /** What the owner has done to one row since the page loaded. */
 type RetryUi =
@@ -54,7 +49,7 @@ function NotRunItem({
   ui: RetryUi | undefined
   onRetry: (id: string) => void
 }) {
-  // A retry's answer is the gate's newest word on the intent, ahead of the audit rows still loading.
+  // A retry's answer is the gate's newest word on the intent, ahead of the list being re-read.
   const outcome = ui?.phase === "answered" ? ui.execution : row.outcome
   const retrying = ui?.phase === "retrying"
   const short = shortId(row.id)
@@ -67,13 +62,19 @@ function NotRunItem({
         <Badge variant={outcome === "unknown" ? "outline" : "destructive"}>
           {OUTCOME_LABEL[outcome]}
         </Badge>
+        <span data-kind>{describeKind(row.kind)}</span>
+        {row.connector === undefined ? null : (
+          <span data-connector className="text-muted-foreground">
+            {displayName(row.connector)}
+          </span>
+        )}
         <span className="font-mono">#{short}</span>
         <time
-          dateTime={row.ts}
-          title={formatTimestamp(row.ts)}
+          dateTime={row.at}
+          title={formatTimestamp(row.at)}
           className="font-mono text-xs text-muted-foreground tabular-nums"
         >
-          {formatTime(row.ts)}
+          {formatTime(row.at)}
         </time>
       </div>
       <p data-outcome-text>{OUTCOME_TEXT[outcome]}</p>
@@ -180,49 +181,39 @@ function NotRunSection({
 }
 
 /**
- * Derives the section from the loaded audit rows. Each intent whose newest execution row is not a
- * success has its history read once, for its current state: only an `approved` or `failed` intent
- * is an approved write that did not run. `onSettled` re-reads the audit log after a retry answers.
+ * Reads the gate's list of approved writes that did not run. After a retry answers, the list is read
+ * again and `onSettled` re-reads the audit log, so both show what the retry did.
  */
-function useNotRun(entries: readonly AuditEntry[], onSettled: () => void) {
-  const [known, setKnown] = React.useState<Readonly<Record<string, string>>>({})
-  const [lookupFailed, setLookupFailed] = React.useState(false)
+function useNotRun(onSettled: () => void) {
+  const [items, setItems] = React.useState<NotRunRow[]>([])
+  const [loaded, setLoaded] = React.useState<"checking" | "ready" | "error">(
+    "checking"
+  )
   const [attempt, setAttempt] = React.useState(0)
   const [retries, setRetries] = React.useState<Record<string, RetryUi>>({})
   const [notice, setNotice] = React.useState<string | null>(null)
+  // A row the gate said is no longer waiting stays, with that word, though the list drops it.
+  const [gone, setGone] = React.useState<Record<string, NotRunRow>>({})
+  const shown = React.useRef<readonly NotRunRow[]>([])
   const inFlight = React.useRef(new Set<string>())
 
-  const candidates = React.useMemo(() => notRunCandidates(entries), [entries])
-  const missing = React.useMemo(
-    () =>
-      candidates.map(({ id }) => id).filter((id) => known[id] === undefined),
-    [candidates, known]
-  )
-
   React.useEffect(() => {
-    if (missing.length === 0) return
     const controller = new AbortController()
-    void Promise.all(
-      missing.map(
-        async (id) => [id, await loadHistory(id, controller.signal)] as const
-      )
-    ).then((results) => {
+    void loadNotRun(controller.signal).then((next) => {
       if (controller.signal.aborted) return
-      const found: Record<string, string> = {}
-      let failed = false
-      for (const [id, result] of results) {
-        if (result.status === "unauthenticated") return signedOut()
-        if (result.status === "ready")
-          found[id] = currentState(result.entries) ?? "none"
-        else failed = true
+      if (next.status === "unauthenticated") return signedOut()
+      if (next.status === "ready") {
+        setItems(next.items)
+        setLoaded("ready")
+      } else {
+        // A failed read leaves the rows already shown; only a first read that fails shows the error.
+        setLoaded((current) => (current === "ready" ? current : "error"))
       }
-      // Only a change to `known` re-runs this, so a lookup that keeps failing does not loop.
-      if (Object.keys(found).length > 0)
-        setKnown((current) => ({ ...current, ...found }))
-      setLookupFailed(failed)
     })
     return () => controller.abort()
-  }, [missing, attempt])
+  }, [attempt])
+
+  const reload = React.useCallback(() => setAttempt((n) => n + 1), [])
 
   const retry = React.useCallback(
     (id: string) => {
@@ -238,7 +229,13 @@ function useNotRun(entries: readonly AuditEntry[], onSettled: () => void) {
             ...current,
             [id]: { phase: "failed", reason: outcome.reason },
           }))
-          if (outcome.reason === "not_retryable") onSettled()
+          if (outcome.reason === "not_retryable") {
+            const row = shown.current.find((item) => item.id === id)
+            if (row !== undefined)
+              setGone((current) => ({ ...current, [id]: row }))
+            reload()
+            onSettled()
+          }
           return
         }
         if (outcome.execution === "executed") {
@@ -251,26 +248,20 @@ function useNotRun(entries: readonly AuditEntry[], onSettled: () => void) {
             [id]: { phase: "answered", execution },
           }))
         }
+        reload()
         onSettled()
       })
     },
-    [onSettled]
+    [onSettled, reload]
   )
 
-  const rows: NotRunRow[] = []
-  for (const candidate of candidates) {
-    if (retries[candidate.id]?.phase === "executed") continue
-    const outcome = notRunOutcome(candidate, known[candidate.id])
-    if (outcome !== null)
-      rows.push({
-        id: candidate.id,
-        outcome,
-        code: candidate.code,
-        ts: candidate.ts,
-      })
-  }
+  const rows = [
+    ...items,
+    ...Object.values(gone).filter((row) => !items.some((i) => i.id === row.id)),
+  ].filter((item) => retries[item.id]?.phase !== "executed")
+  shown.current = rows
   const lookup: Lookup =
-    missing.length === 0 ? "idle" : lookupFailed ? "error" : "checking"
+    loaded === "checking" ? "checking" : loaded === "error" ? "error" : "idle"
 
   return {
     rows,
@@ -279,8 +270,8 @@ function useNotRun(entries: readonly AuditEntry[], onSettled: () => void) {
     notice,
     retry,
     checkAgain: () => {
-      setLookupFailed(false)
-      setAttempt((n) => n + 1)
+      setLoaded("checking")
+      reload()
     },
   }
 }
@@ -289,14 +280,8 @@ function useNotRun(entries: readonly AuditEntry[], onSettled: () => void) {
  * The "Did not run" section of `/activity`, plus the line that announces a retry that ran. The
  * notice's region stays mounted so the announcement is made even when the last row has left.
  */
-function ExecOutcomeSection({
-  entries,
-  onSettled,
-}: {
-  entries: readonly AuditEntry[]
-  onSettled: () => void
-}) {
-  const state = useNotRun(entries, onSettled)
+function ExecOutcomeSection({ onSettled }: { onSettled: () => void }) {
+  const state = useNotRun(onSettled)
   return (
     <>
       <p role="status" className="text-sm empty:hidden">

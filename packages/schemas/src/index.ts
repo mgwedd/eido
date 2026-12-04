@@ -42,6 +42,7 @@ export {
   validateGateDecisionResult,
   validateGateUndoResult,
   validateGateRetryResult,
+  validateGateNotRunList,
   validateGateKeychainResult,
   validateGateFileHelperRequest,
   validateGateFileHelperResponse,

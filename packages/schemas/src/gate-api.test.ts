@@ -32,6 +32,7 @@ import {
   validateGateProposeResult,
   validateGateRejectReason,
   validateGateRetryResult,
+  validateGateNotRunList,
   validateGateControlDenyReason,
   validateGateControlStatus,
   validateGateKeychainResult,
@@ -512,6 +513,45 @@ describe("decision result and error", () => {
       errorsOf(validateGateRetryResult({ id: "i-1", execution: "later" }))
     ).toEqual([
       '$.execution: must be one of "executed", "refused", "failed", "unknown"',
+    ])
+  })
+
+  test("a not-run list item needs its outcome, code and time, and the connector is optional", () => {
+    const item = {
+      id: "i-1",
+      kind: "email.send",
+      outcome: "refused",
+      code: "missing_approval",
+      at: "2026-05-01T10:00:00.000Z",
+    }
+    expect(validateGateNotRunList({ items: [item] }).ok).toBe(true)
+    expect(
+      validateGateNotRunList({ items: [{ ...item, connector: "gmail" }] }).ok
+    ).toBe(true)
+    const withoutCode: Record<string, unknown> = { ...item }
+    delete withoutCode["code"]
+    expect(errorsOf(validateGateNotRunList({ items: [withoutCode] }))).toEqual([
+      "$.items[0].code: required",
+    ])
+  })
+
+  test("a not-run list cannot carry an executed outcome", () => {
+    expect(
+      errorsOf(
+        validateGateNotRunList({
+          items: [
+            {
+              id: "i-1",
+              kind: "email.send",
+              outcome: "executed",
+              code: "x",
+              at: "2026-05-01T10:00:00.000Z",
+            },
+          ],
+        })
+      )
+    ).toEqual([
+      '$.items[0].outcome: must be one of "refused", "failed", "unknown"',
     ])
   })
 

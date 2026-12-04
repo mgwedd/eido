@@ -438,12 +438,7 @@ function ActivityList() {
         <h1 className="text-xl font-semibold tracking-tight">Activity</h1>
       </header>
       <ChainBanner state={chain.state} onVerify={chain.verify} />
-      {list.state.status === "ready" ? (
-        <ExecOutcomeSection
-          entries={list.state.entries}
-          onSettled={list.refresh}
-        />
-      ) : null}
+      <ExecOutcomeSection onSettled={list.refresh} />
       <ActivityBody
         state={list.state}
         onRetry={list.retry}
