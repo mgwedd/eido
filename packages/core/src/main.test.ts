@@ -40,6 +40,8 @@ import {
   createFakeGmail,
   rfc822,
 } from "./connectors/gmail/fake-gmail.test-support"
+import { search } from "./index/index"
+import type { IndexedDocument } from "./index/ingest"
 import { createParser } from "./parsers/index"
 import { scheduleIngestedDigests } from "./digest/ingest"
 import { jsonReply } from "./extraction/extraction.test-support"
@@ -1279,6 +1281,50 @@ describe("Proton sync runtime", () => {
     expect(scheduleReplies).toHaveBeenCalledTimes(1)
     db.close()
   })
+
+  it("reads a PDF attachment with the parser and hands the committed documents to onIngested", async () => {
+    const { db, profile } = await setup()
+    const source = new MemorySource()
+    source.addFolder("INBOX", "7", [
+      {
+        uid: 1,
+        raw: new TextEncoder().encode(
+          rfc822({
+            messageId: "pdf@example.com",
+            subject: "Attached report",
+            body: "See attached.",
+            attachment: {
+              filename: "report.pdf",
+              mime: "application/pdf",
+              content: textPdf([["Report page one"], ["Report page two"]]),
+            },
+          })
+        ),
+      },
+    ])
+    const onIngested = vi.fn<(documents: readonly IndexedDocument[]) => void>()
+    const sync = createProtonSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      profile,
+      source,
+      username: ACCOUNT,
+      parser: createParser({ dataDir: join(dir, "proton-parser-data") }),
+      onIngested,
+      log: () => undefined,
+    })
+
+    await sync()
+
+    expect(onIngested).toHaveBeenCalledTimes(1)
+    expect(
+      (onIngested.mock.calls[0]?.[0] ?? []).map((d) => d.mime).sort()
+    ).toEqual(["application/pdf", "message/rfc822"])
+    expect(
+      search(db, { text: "Report page two", source: "proton" })
+    ).toHaveLength(1)
+    db.close()
+  }, 60_000)
 
   it("joins the run in flight instead of starting a second one", async () => {
     const { db, profile, source } = await setup()
