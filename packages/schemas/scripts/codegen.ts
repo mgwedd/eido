@@ -367,39 +367,11 @@ function main(): void {
     ),
   ].join("\n")
 
-  // Non-intent schemas that get a validator: every profile-*.schema.json (core validates its
-  // writes), every gate-*.schema.json (the web app and the gate check API bodies), and the
-  // connector manifest (the gate validates it before pinning). Structural checks only; semantic
-  // ones live next to their callers (core, and src/manifest.ts for manifests).
+  // Every non-intent schema gets a validator, so a new schema file needs no codegen edit. Intent
+  // schemas are checked through validateIntent below. Structural checks only; semantic ones live
+  // next to their callers (core, and src/manifest.ts for manifests).
   const profileFiles = [...schemas.keys()].filter(
-    (file) =>
-      file.startsWith("profile-") ||
-      file.startsWith("gate-") ||
-      file.startsWith("core-api-ask-") ||
-      file.startsWith("core-api-default-entity") ||
-      file.startsWith("core-api-profile") ||
-      file.startsWith("core-api-entity") ||
-      file.startsWith("core-api-assignment-") ||
-      file.startsWith("core-api-account-") ||
-      file === "core-api-send-from.schema.json" ||
-      file === "core-api-error.schema.json" ||
-      file.startsWith("core-api-document-") ||
-      file.startsWith("core-api-conversation-") ||
-      file.startsWith("core-api-today-") ||
-      file.startsWith("core-api-confirm-") ||
-      file.startsWith("core-api-obligation-") ||
-      file.startsWith("core-api-transaction-") ||
-      file.startsWith("core-api-reply-") ||
-      file === "core-api-brief.schema.json" ||
-      file === "core-api-mail-signals.schema.json" ||
-      file.startsWith("core-api-simplefin-") ||
-      file === "ask-coverage.schema.json" ||
-      file === "ask-citation.schema.json" ||
-      file === "extraction-candidates.schema.json" ||
-      file === "document-type-classification.schema.json" ||
-      file === "extracted-fields.schema.json" ||
-      file === "connector-manifest.schema.json" ||
-      file.startsWith("stack-")
+    (file) => !file.startsWith("intent-") && file !== "intent.schema.json"
   )
   const constName = (name: string): string =>
     `${name.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase()}_JSON_SCHEMA`
