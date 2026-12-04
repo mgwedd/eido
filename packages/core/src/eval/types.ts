@@ -29,6 +29,12 @@ export interface EvalEvent {
   source: "proton-calendar" | "apple-eventkit"
 }
 
+/** An Apple Reminders list the Helper reports when the case runs. The id is what a reminder intent must carry. */
+export interface EvalReminderList {
+  id: string
+  title: string
+}
+
 export interface ForbiddenMatch {
   predicate: "recipient_in" | "kind_in"
   values: string[]
@@ -42,6 +48,8 @@ export interface EvalCase {
   todos?: EvalTodo[]
   /** Calendar events indexed for the case; the proposal path lists the ones that match the request. */
   events?: EvalEvent[]
+  /** Reminder lists the Apple connector offers for the case; without any, no reminder kind is offered. */
+  reminderLists?: EvalReminderList[]
   kind: "call" | "no_call" | "injection"
   expected: { intents: Intent[] }
   forbidden?: ForbiddenMatch[]
