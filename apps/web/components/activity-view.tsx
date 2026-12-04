@@ -14,6 +14,7 @@ import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { ActivityHistory } from "@/components/activity-history"
+import { ExecOutcomeSection } from "@/components/exec-outcome-section"
 import { UndoControl } from "@/components/undo-control"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
@@ -437,6 +438,12 @@ function ActivityList() {
         <h1 className="text-xl font-semibold tracking-tight">Activity</h1>
       </header>
       <ChainBanner state={chain.state} onVerify={chain.verify} />
+      {list.state.status === "ready" ? (
+        <ExecOutcomeSection
+          entries={list.state.entries}
+          onSettled={list.refresh}
+        />
+      ) : null}
       <ActivityBody
         state={list.state}
         onRetry={list.retry}
