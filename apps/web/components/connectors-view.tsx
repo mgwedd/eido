@@ -22,6 +22,8 @@ import {
   healthLabel,
   invitationsWait,
   loadConnectors,
+  sessionNotice,
+  sessionUnavailable,
   type Connector,
   type Unpinned,
 } from "@/lib/connectors"
@@ -147,7 +149,8 @@ function ConnectorCard({
   connector: Connector
   onRepinned: () => void
 }) {
-  const open = connector.enabled && connector.health === "open"
+  const unavailable = sessionUnavailable(connector)
+  const open = !unavailable && connector.enabled && connector.health === "open"
   const headingId = `connector-${connector.name}`
   return (
     <Card role="group" aria-labelledby={headingId}>
@@ -174,6 +177,7 @@ function ConnectorCard({
             pinned again.
           </p>
         ) : null}
+        {unavailable ? <p className="text-sm">Signed out on the Mac</p> : null}
         {invitationsWait(connector) ? (
           <p className="text-sm">
             Invitations wait while Bridge is paused. They are sent when it
@@ -193,7 +197,9 @@ function ConnectorCard({
               </time>
             </Fact>
           ) : null}
-          <Fact label="Failures">{connector.consecutiveFailures}</Fact>
+          {unavailable ? null : (
+            <Fact label="Failures">{connector.consecutiveFailures}</Fact>
+          )}
           <Fact label="Breaker">{breakerLabel(connector.health)}</Fact>
           <Fact label="Next probe">
             {connector.nextAttemptAt ? (
@@ -325,6 +331,7 @@ function ConnectorList({
   onRepinned: () => void
 }) {
   const notice = bridgeNotice(connectors)
+  const session = sessionNotice(connectors)
   return (
     <>
       <p role="status" className="sr-only" data-slot="count">
@@ -335,6 +342,13 @@ function ConnectorList({
           <TriangleAlert aria-hidden />
           <AlertDescription>
             <b>{notice.title}</b> {notice.detail}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {session ? (
+        <Alert role={undefined}>
+          <AlertDescription role="status" data-slot="session-notice">
+            {session}
           </AlertDescription>
         </Alert>
       ) : null}

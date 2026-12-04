@@ -33,6 +33,11 @@
             "minimum": 0,
             "maximum": 100000
           },
+          "unavailable": {
+            "type": "string",
+            "enum": ["session_unavailable"],
+            "maxLength": 32
+          },
           "lastError": { "type": "string", "minLength": 1, "maxLength": 500 },
           "nextAttemptAt": {
             "type": "string",

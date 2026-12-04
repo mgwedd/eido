@@ -7,9 +7,11 @@ import type {
 } from "@eido/schemas"
 import { openControlDb } from "../control-db"
 import { verifyChain } from "../audit"
-import { auditRows, loggedText, signedFileRoots } from "../test-fixtures"
+import { getConnectorHealth } from "../connector-health"
+import { SessionUnavailableError } from "../session-bridge/client"
+import { auditRows, loggedText, setup, signedFileRoots } from "../test-fixtures"
 import type { GateRequest } from "../http"
-import { createFileReads, fileReadRoute } from "./file-reads"
+import { FILES_CONNECTOR, createFileReads, fileReadRoute } from "./file-reads"
 import type { FileHelper } from "./file-helper"
 
 const ROOT = {
@@ -222,5 +224,54 @@ describe("gate local file reads", () => {
       status: 200,
       body: response,
     })
+  })
+})
+
+describe("files connector session state (#828)", () => {
+  it("reports files unavailable while the session bridge is down, without counting a failure, and clears it on the next answer", async () => {
+    const s = setup()
+    databases.push(s.db)
+    await signedFileRoots(s.db, ROOTS)
+    const helper = vi
+      .fn<FileHelper>()
+      .mockRejectedValueOnce(new SessionUnavailableError())
+      .mockResolvedValue({ ok: false, code: "not_found", message: "gone" })
+    const files = createFileReads(s.db, helper)
+    const filesHealth = () =>
+      getConnectorHealth(s.db).find((c) => c.name === FILES_CONNECTOR)
+
+    expect(await fileReadRoute(request(), files)).toMatchObject({
+      status: 503,
+      body: { code: "unavailable" },
+    })
+    expect(filesHealth()).toEqual({
+      name: FILES_CONNECTOR,
+      health: "healthy",
+      consecutiveFailures: 0,
+      unavailable: "session_unavailable",
+    })
+
+    expect((await fileReadRoute(request(), files))?.status).toBe(404)
+    expect(filesHealth()).toEqual({
+      name: FILES_CONNECTOR,
+      health: "healthy",
+      consecutiveFailures: 0,
+    })
+  })
+
+  it("leaves another error on the files connector in place when the helper answers", async () => {
+    const s = setup()
+    databases.push(s.db)
+    await signedFileRoots(s.db, ROOTS)
+    s.db
+      .prepare("UPDATE connectors SET last_error = 'timeout' WHERE name = ?")
+      .run(FILES_CONNECTOR)
+    const helper = vi
+      .fn<FileHelper>()
+      .mockResolvedValue({ ok: false, code: "not_found", message: "gone" })
+    await createFileReads(s.db, helper).perform(READ)
+    expect(
+      getConnectorHealth(s.db).find((c) => c.name === FILES_CONNECTOR)
+    ).toMatchObject({ lastError: "timeout" })
   })
 })

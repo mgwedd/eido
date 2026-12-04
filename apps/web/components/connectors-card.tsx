@@ -22,6 +22,7 @@ const DOT_CLASS: Readonly<Record<ConnectorDot, string>> = {
   degraded: "bg-muted-foreground",
   open: "bg-destructive",
   disabled: "border border-muted-foreground bg-transparent",
+  unavailable: "bg-muted-foreground/50",
 }
 
 /** The Connectors card on Today: one row per connector the gate reports, with its health. */

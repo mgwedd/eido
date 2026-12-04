@@ -77,17 +77,36 @@ const gmailUnpinned: Unpinned = {
   scopes: ["https://scopes.example.invalid/mail.read"],
 }
 
+/** A session-bound connector the gate reports unreachable while the owner is signed out on the Mac. */
+const sessionBound = (name: string): Connector => ({
+  name,
+  enabled: true,
+  pinnedAt: "2026-10-05T09:00:00.000Z",
+  scopes: [],
+  health: "healthy",
+  consecutiveFailures: 0,
+  unavailable: "session_unavailable",
+  lastSuccessAt: "2026-10-18T08:02:00.000Z",
+})
+
+const thingsUnavailable = sessionBound("things")
+const appleUnavailable = sessionBound("apple-eventkit")
+const filesUnavailable = sessionBound("files")
+
 const AS_OF = "2026-10-18T11:30:00.000Z"
 
 export {
   AS_OF,
+  appleUnavailable,
   drive,
   driveDegraded,
   driveDisabled,
   driveDrifted,
+  filesUnavailable,
   gmail,
   gmailUnpinned,
   protonCalendarOpen,
   protonMailOpen,
   sharedBridgeOpen,
+  thingsUnavailable,
 }
