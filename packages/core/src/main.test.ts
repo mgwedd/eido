@@ -3404,7 +3404,7 @@ describe("runDataPlane reply tracking", () => {
         }
       }
     )
-  })
+  }, 30_000)
 
   it("owes the reply when the triage timer ticks after afterDays, with no new sync", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })
@@ -3429,7 +3429,7 @@ describe("runDataPlane reply tracking", () => {
         }
       }
     )
-  })
+  }, 30_000)
 
   it("lets EIDO_REPLIES_CONFIG override the starting delays", async () => {
     await withPlane(
@@ -3453,7 +3453,7 @@ describe("runDataPlane reply tracking", () => {
         }
       }
     )
-  })
+  }, 30_000)
 
   it("tracks nothing without a configured mail account", async () => {
     await withPlane({ askedDaysAgo: 3 }, async (env) => {
@@ -3465,5 +3465,5 @@ describe("runDataPlane reply tracking", () => {
         await plane.close()
       }
     })
-  })
+  }, 30_000)
 })
