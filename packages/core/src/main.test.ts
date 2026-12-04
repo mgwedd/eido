@@ -2899,13 +2899,17 @@ describe("runDataPlane Things sync", () => {
           () => expect(requests).toContain("/connector-health"),
           { timeout: 5000 }
         )
+        const healthChecks = (): number =>
+          requests.filter((path) => path === "/connector-health").length
         for (let n = 0; n < 3; n++) {
-          vi.advanceTimersByTime(THINGS_SYNC_INTERVAL_MS)
+          const before = healthChecks()
+          // A tick that lands while the previous run is still finishing joins that run, so keep
+          // ticking until a fresh run has asked the gate for the connector's health.
           await vi.waitFor(
-            () =>
-              expect(
-                requests.filter((path) => path === "/connector-health").length
-              ).toBeGreaterThan(n + 1),
+            () => {
+              vi.advanceTimersByTime(THINGS_SYNC_INTERVAL_MS)
+              expect(healthChecks()).toBeGreaterThan(before)
+            },
             { timeout: 5000 }
           )
         }
