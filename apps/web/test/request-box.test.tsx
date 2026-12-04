@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import QueuePage from "../app/(shell)/queue/page"
 import { QueueWorkspace } from "../components/queue-workspace"
-import { RequestBox } from "../components/request-box"
+import { RequestBox, refusedMessage } from "../components/request-box"
 import { proposedTwo, rejectedReply } from "./fixtures/proposals"
 
 ;(
@@ -134,7 +134,7 @@ describe("RequestBox", () => {
     expect(textarea().value).toBe("Do the thing")
     expect(onProposed).not.toHaveBeenCalled()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Eido couldn't turn that into an action: invalid_reply."
+      "Eido couldn't turn that into an action. Try rewording it."
     )
   })
 
@@ -223,5 +223,13 @@ describe("Queue page with the request box", () => {
     expect(
       form.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING
     ).not.toBe(0)
+  })
+})
+
+describe("refusedMessage", () => {
+  test("a refusal for another reason says Eido couldn't work on it, without the code", () => {
+    expect(refusedMessage("no_reply_seed")).toBe(
+      "Eido couldn't work on that request. Try again."
+    )
   })
 })

@@ -64,13 +64,13 @@ describeStates("Request box designed states", [
     state: "rejected",
     render: () => render(done({ status: "answered", response: rejectedReply })),
     role: "alert",
-    message: "Eido couldn't turn that into an action: invalid_reply.",
+    message: "Eido couldn't turn that into an action. Try rewording it.",
   },
   {
     state: "refused",
     render: () => render(done({ status: "answered", response: refusedReply })),
     role: "alert",
-    message: "The gate refused it: model_unavailable.",
+    message: "That request is too long for Eido to read. Shorten it and try again.",
   },
   {
     state: "error",

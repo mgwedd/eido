@@ -34,11 +34,11 @@ export const emptyReply: CoreApiProposalResponse = {
 export const rejectedReply: CoreApiProposalResponse = {
   status: "rejected",
   intents: [],
-  reason: "invalid_reply",
+  reason: "reply_failed_twice",
 }
 
 export const refusedReply: CoreApiProposalResponse = {
   status: "refused",
   intents: [],
-  reason: "model_unavailable",
+  reason: "prompt_too_large",
 }

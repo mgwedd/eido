@@ -91,8 +91,14 @@ function Notice({
   )
 }
 
-function reasonSuffix(reason: string | undefined): string {
-  return reason ? `: ${reason}.` : "."
+/**
+ * Core's `refused`: it stopped before the model gave a usable reply, so the gate was never asked.
+ * The request box sends no seed, so `prompt_too_large` is the reason it can get.
+ */
+export function refusedMessage(reason: string | undefined): string {
+  return reason === "prompt_too_large"
+    ? "That request is too long for Eido to read. Shorten it and try again."
+    : "Eido couldn't work on that request. Try again."
 }
 
 function Outcome({ outcome }: { outcome: RequestOutcome }) {
@@ -130,13 +136,13 @@ function Outcome({ outcome }: { outcome: RequestOutcome }) {
     case "rejected":
       return (
         <Notice role="alert">
-          {`Eido couldn't turn that into an action${reasonSuffix(response.reason)}`}
+          Eido couldn&apos;t turn that into an action. Try rewording it.
         </Notice>
       )
     case "refused":
       return (
         <Notice role="alert" variant="destructive">
-          {`The gate refused it${reasonSuffix(response.reason)}`}
+          {refusedMessage(response.reason)}
         </Notice>
       )
   }
