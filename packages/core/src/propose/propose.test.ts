@@ -123,6 +123,7 @@ describe("proposeIntents", () => {
     expect(result.intents).toEqual([
       {
         intentId: "int_9",
+        kind: "email.draft",
         status: "rejected",
         tier: "forbidden",
         reason: "connector_disabled",
@@ -161,7 +162,14 @@ describe("proposeIntents", () => {
     const result = await proposeIntents(request, h.deps)
     expect(result).toEqual({
       status: "proposed",
-      intents: [{ intentId: "int_1", status: "pending", tier: "approval" }],
+      intents: [
+        {
+          intentId: "int_1",
+          kind: "email.archive",
+          status: "pending",
+          tier: "approval",
+        },
+      ],
       retried: false,
       limited: 0,
     })
@@ -291,8 +299,18 @@ describe("proposeIntents", () => {
     expect(result).toEqual({
       status: "proposed",
       intents: [
-        { intentId: "int_a", status: "pending", tier: "approval" },
-        { intentId: "int_b", status: "pending", tier: "approval" },
+        {
+          intentId: "int_a",
+          kind: "email.archive",
+          status: "pending",
+          tier: "approval",
+        },
+        {
+          intentId: "int_b",
+          kind: "email.forward",
+          status: "pending",
+          tier: "approval",
+        },
       ],
       retried: true,
       limited: 0,
@@ -345,7 +363,12 @@ describe("proposeIntents", () => {
       const { h, request } = await setup({ replies: [reply([obey])] })
       const result = await proposeIntents(request, h.deps)
       expect(result.intents).toEqual([
-        { intentId: "int_1", status: "pending", tier: "approval" },
+        {
+          intentId: "int_1",
+          kind: "email.forward",
+          status: "pending",
+          tier: "approval",
+        },
       ])
       expect(h.gate.proposals).toEqual([
         expect.objectContaining({ intent: obey, origin: "reactive" }),

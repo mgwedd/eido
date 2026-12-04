@@ -101,6 +101,8 @@ export interface ProposeDeps {
 
 export interface ProposedIntent {
   intentId: string
+  /** The kind of the intent the gate stored, never the model's words. */
+  kind: Intent["kind"]
   status: IntentState
   tier: Tier
   /** The gate's reason when policy refused the intent (state rejected), e.g. `connector_disabled`. */
@@ -394,6 +396,7 @@ export async function proposeIntents(
           })
           stored.set(key, {
             intentId: proposed.id,
+            kind: intent.kind,
             status: proposed.state,
             tier: proposed.tier,
             ...(proposed.reason === undefined

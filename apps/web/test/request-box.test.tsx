@@ -89,8 +89,8 @@ describe("RequestBox", () => {
       row.textContent?.replace(/Activity$/, "")
     )
     expect(rows).toEqual([
-      "approvalpending · waiting in Queue below",
-      "autoexecuted",
+      "approvalemail.sendpending · waiting in Queue below",
+      "autothings.add_todoexecuted",
     ])
   })
 

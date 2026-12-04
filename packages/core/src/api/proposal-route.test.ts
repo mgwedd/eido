@@ -152,6 +152,7 @@ describe("POST /proposals with the Apple connector configured", () => {
       intents: [
         {
           intentId: "int_1",
+          kind: "apple.reminder_create",
           tier: "approval",
           state: "pending",
           activityHref: "/activity?intent=int_1",
@@ -162,6 +163,28 @@ describe("POST /proposals with the Apple connector configured", () => {
     expect(gate.proposals[0]?.origin).toBe("reactive")
     expect(offered()).toContain("apple.reminder_create")
     expect(prompt()).toContain("- listId=list-1 | Tasks")
+  })
+
+  test("each intent carries the kind of the intent the gate stored, in the order proposed", async () => {
+    const deps = await proposerDeps(
+      [reply([EVENT, REMINDER])],
+      fakeGate([
+        { id: "int_a", tier: "approval", state: "pending" },
+        { id: "int_b", tier: "auto", state: "approved" },
+      ]),
+      { apple: { client: fakeHelper(), selection: { kind: "all" } } }
+    )
+    const response = await post(handlerFor(deps), {
+      text: "Add lunch with Cleo to my calendar and remind me to call Cleo",
+    })
+    const checked = validateCoreApiProposalResponse(await response.json())
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    expect(
+      checked.value.intents.map(({ intentId, kind }) => [intentId, kind])
+    ).toEqual([
+      ["int_a", "apple.event_create"],
+      ["int_b", "apple.reminder_create"],
+    ])
   })
 
   test("the request is about no document: the gate's sources name an empty pack", async () => {
