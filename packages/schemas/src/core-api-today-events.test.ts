@@ -9,11 +9,45 @@ const event = {
   end: "2030-05-01T10:00:00.000Z",
   allDay: false,
 }
-const day = { timezone: "Europe/Berlin", date: "2030-05-01" }
+const day = {
+  timezone: "Europe/Berlin",
+  date: "2030-05-01",
+  appleCalendarAvailable: true,
+}
 
 describe("Today events API schema", () => {
   test("a day with no events is valid", () => {
     expect(validateCoreApiTodayEvents({ ...day, events: [] }).ok).toBe(true)
+  })
+
+  test("an unavailable calendar with no events is valid", () => {
+    expect(
+      validateCoreApiTodayEvents({
+        ...day,
+        appleCalendarAvailable: false,
+        events: [],
+      }).ok
+    ).toBe(true)
+  })
+
+  test("a reply without appleCalendarAvailable is rejected", () => {
+    expect(
+      validateCoreApiTodayEvents({
+        timezone: day.timezone,
+        date: day.date,
+        events: [],
+      }).ok
+    ).toBe(false)
+  })
+
+  test("an appleCalendarAvailable that is not a boolean is rejected", () => {
+    expect(
+      validateCoreApiTodayEvents({
+        ...day,
+        appleCalendarAvailable: "no",
+        events: [],
+      }).ok
+    ).toBe(false)
   })
 
   test("a timed event and an event with an empty title are valid", () => {

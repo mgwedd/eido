@@ -9,6 +9,7 @@ import type { CoreApiTodayEvents } from "@eido/schemas"
 const eventsReply = {
   timezone: "Europe/Berlin",
   date: "2026-10-18",
+  appleCalendarAvailable: true,
   events: [
     {
       id: "evt-afternoon",
@@ -37,7 +38,16 @@ const eventsReply = {
 const emptyEventsReply = {
   timezone: "Europe/Berlin",
   date: "2026-10-18",
+  appleCalendarAvailable: true,
   events: [],
 } as const satisfies CoreApiTodayEvents
 
-export { emptyEventsReply, eventsReply }
+/** Core reports Apple Calendar unavailable (access not granted, or the Helper is not reachable). */
+const unavailableEventsReply = {
+  timezone: "Europe/Berlin",
+  date: "2026-10-18",
+  appleCalendarAvailable: false,
+  events: [],
+} as const satisfies CoreApiTodayEvents
+
+export { emptyEventsReply, eventsReply, unavailableEventsReply }

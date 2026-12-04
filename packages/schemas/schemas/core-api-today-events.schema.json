@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiTodayEvents",
-  "description": "The current Apple Calendar events that overlap the owner's local calendar day, earliest start first. Events of retired, excluded or disabled calendars are never listed. `date` is the local day in `timezone`; `start` and `end` are the event's instants as stored. An all-day event has `allDay` true.",
+  "description": "The current Apple Calendar events that overlap the owner's local calendar day, earliest start first. Events of retired, excluded or disabled calendars are never listed. `date` is the local day in `timezone`; `start` and `end` are the event's instants as stored. An all-day event has `allDay` true. `appleCalendarAvailable` is false only while the gate reports the Apple Calendar connector as degraded, open or disabled after a refused read (calendar access not granted to Eido Helper, or the Helper not reachable); it is true otherwise, including when core cannot read the gate's connector health. It says nothing about whether events exist: an empty list with true means no events today.",
   "type": "object",
   "properties": {
     "timezone": {
@@ -12,6 +12,9 @@
     "date": {
       "type": "string",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "appleCalendarAvailable": {
+      "type": "boolean"
     },
     "events": {
       "type": "array",
@@ -45,6 +48,6 @@
       }
     }
   },
-  "required": ["timezone", "date", "events"],
+  "required": ["timezone", "date", "appleCalendarAvailable", "events"],
   "additionalProperties": false
 }
