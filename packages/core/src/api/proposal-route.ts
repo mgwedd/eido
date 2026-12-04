@@ -1,0 +1,79 @@
+import { randomUUID } from "node:crypto"
+import type { DatabaseSync } from "node:sqlite"
+import type { AppleClient, IntentClient } from "@eido/gate"
+import type { CoreApiProposalResponse } from "@eido/schemas"
+import type { AppleCalendarSelection } from "../connectors/apple-calendar/config"
+import type { InferenceQueue } from "../inference/queue"
+import type { ProposalLimiter } from "../propose/limiter"
+import { proposeIntents } from "../propose/propose"
+import { activityHref } from "./reply-draft-route"
+
+// POST /proposals (#957): the owner's own words in, intents proposed to the gate. The request is
+// about no document, so the model reads only the request text, the owner's todos and calendar
+// events, and, when the Apple connector is configured, the Apple calendars and reminder lists
+// it may name (`apple.event_create`, `apple.reminder_create`). Every intent goes to the gate for
+// the owner's approval like any other; nothing here runs a write.
+
+export const PROPOSALS_PATH = "/proposals"
+
+export interface ProposalRouteDeps {
+  /** eido-data.db: the Things and calendar index, the context packs and `proposal_failures`. */
+  db: DatabaseSync
+  gate: Pick<IntentClient, "propose">
+  queue: () => Promise<InferenceQueue>
+  limiter: ProposalLimiter
+  /** Context budget for the request's pack, in estimated tokens. Read per call: it can depend on the model. */
+  budgetTokens: () => number
+  charsPerToken: number
+  maxIntentsPerRequest: number
+  /**
+   * Set when the Apple connector is configured (`EIDO_APPLE_CALENDARS`): the Helper read client
+   * and the calendars the owner exposed. Unset: no Apple create kind is offered.
+   */
+  apple?: {
+    client: Pick<AppleClient, "listCalendars" | "listReminderLists">
+    selection: AppleCalendarSelection
+  }
+  now?: () => Date
+}
+
+/** Proposes intents for the owner's request text (from a validated `CoreApiProposalRequest`). */
+export type ProposalOutcome =
+  { limited: true } | { limited: false; body: CoreApiProposalResponse }
+
+export type Proposer = (text: string) => Promise<ProposalOutcome>
+
+export function createProposer(deps: ProposalRouteDeps): Proposer {
+  return async (text) => {
+    const result = await proposeIntents(
+      { id: `proposal-${randomUUID()}`, text },
+      {
+        db: deps.db,
+        queue: await deps.queue(),
+        gate: deps.gate,
+        limiter: deps.limiter,
+        config: {
+          budgetTokens: deps.budgetTokens(),
+          maxIntentsPerRequest: deps.maxIntentsPerRequest,
+          charsPerToken: deps.charsPerToken,
+        },
+        ...(deps.apple === undefined ? {} : { apple: deps.apple }),
+        ...(deps.now === undefined ? {} : { now: deps.now }),
+      }
+    )
+    if (result.status === "rate_limited") return { limited: true }
+    const { status } = result
+    const body: CoreApiProposalResponse = {
+      status,
+      intents: result.intents.map((intent) => ({
+        intentId: intent.intentId,
+        tier: intent.tier,
+        state: intent.status,
+        activityHref: activityHref(intent.intentId),
+        ...(intent.reason === undefined ? {} : { reason: intent.reason }),
+      })),
+      ...(result.reason === undefined ? {} : { reason: result.reason }),
+    }
+    return { limited: false, body }
+  }
+}

@@ -144,6 +144,7 @@ describe("permissionsFor", () => {
     ["PUT", "/connectors/simplefin/assignments", ["connector:update"]],
     ["POST", "/ask", ["ask:query"]],
     ["POST", "/replies/draft", ["draft:create"]],
+    ["POST", "/proposals", ["ask:query"]],
     ["POST", "/intents", ["document:update", "ask:query"]],
     ["POST", "/obligations/o1/resolve", ["obligation:resolve"]],
     ["PUT", `/documents/${"a".repeat(64)}/type`, ["document:update"]],

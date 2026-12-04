@@ -390,6 +390,7 @@ function main(): void {
       file.startsWith("core-api-obligation-") ||
       file.startsWith("core-api-transaction-") ||
       file.startsWith("core-api-reply-") ||
+      file.startsWith("core-api-proposal-") ||
       file === "core-api-brief.schema.json" ||
       file === "core-api-mail-signals.schema.json" ||
       file.startsWith("core-api-simplefin-") ||

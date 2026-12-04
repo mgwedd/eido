@@ -20,6 +20,7 @@ import {
   validateCoreApiConfirmExtractionRequest,
   validateCoreApiDefaultEntityRequest,
   validateCoreApiReplyDraftRequest,
+  validateCoreApiProposalRequest,
   validateCoreApiConfirmCardRequest,
   validateGateIntentProposal,
   validateIntent,
@@ -68,6 +69,8 @@ import {
 import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
 import { CONFIRM_CARD_PATH } from "./confirm-card-route"
 import type { ConfirmCardResolver } from "./confirm-card-route"
+import { PROPOSALS_PATH } from "./proposal-route"
+import type { ProposalOutcome, Proposer } from "./proposal-route"
 import { REPLY_DRAFT_PATH } from "./reply-draft-route"
 import type { ReplyDraftResult, ReplyDrafter } from "./reply-draft-route"
 import {
@@ -111,6 +114,11 @@ export interface ApiDeps {
    * configured), `/replies/draft` is not served.
    */
   draftReply?: ReplyDrafter
+  /**
+   * Proposes intents for the owner's request text (`createProposer`). When absent (no model
+   * configured), `/proposals` is not served.
+   */
+  proposeFromText?: Proposer
   /**
    * Opens the confirm card for a deferred extraction line (`createConfirmCardResolver`). When
    * absent, `/extractions/confirm-card` is not served.
@@ -490,6 +498,26 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       if (result.ok) return json(result.body, result.status)
       const { code, message, fields } = result
       return failure(code, message, fields ? { fields } : {})
+    }
+
+    if (path === PROPOSALS_PATH && deps.proposeFromText !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateCoreApiProposalRequest(await readJson(request))
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      let outcome: ProposalOutcome
+      try {
+        outcome = await deps.proposeFromText(validation.value.text)
+      } catch (error) {
+        if (error instanceof GateUnavailableError) throw error
+        return failure("busy", "proposing is temporarily unavailable")
+      }
+      if (outcome.limited)
+        return failure("busy", "too many proposals this hour")
+      return json(outcome.body)
     }
 
     if (path === CONFIRM_CARD_PATH && deps.confirmCard !== undefined) {

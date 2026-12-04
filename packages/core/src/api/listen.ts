@@ -12,6 +12,7 @@ import { createRoleGuard } from "./caller-role"
 import { createApiHandler } from "./handler"
 import type { ApiHandler } from "./handler"
 import type { ConfirmCardResolver } from "./confirm-card-route"
+import type { Proposer } from "./proposal-route"
 import type { ReplyDrafter } from "./reply-draft-route"
 import { createApiServer } from "./server"
 
@@ -74,6 +75,8 @@ export type CoreApiOptions = {
   ask?: (question: string) => Promise<AskResult>
   /** The drafter behind `POST /replies/draft`; unset without a local model. */
   draftReply?: ReplyDrafter
+  /** The proposer behind `POST /proposals`; unset without a local model. */
+  proposeFromText?: Proposer
   /** The resolver behind `POST /extractions/confirm-card`. */
   confirmCard?: ConfirmCardResolver
   propose?: IntentClient["propose"]
@@ -116,6 +119,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       sendFrom: options.sendFrom,
       ask: options.ask,
       draftReply: options.draftReply,
+      proposeFromText: options.proposeFromText,
       confirmCard: options.confirmCard,
       propose: options.propose,
       intentStatus: options.intentStatus,

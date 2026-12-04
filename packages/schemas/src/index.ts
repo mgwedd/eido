@@ -153,6 +153,8 @@ export {
   validateCoreApiObligationState,
   validateCoreApiReplyDraftRequest,
   validateCoreApiReplyDraftResponse,
+  validateCoreApiProposalRequest,
+  validateCoreApiProposalResponse,
   validateAskCoverage,
   validateAskCitation,
   validateStackDoctorReport,
