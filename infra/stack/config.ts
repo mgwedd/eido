@@ -161,6 +161,8 @@ export type EgressPlan = {
   port: number
   /** Core reads Gmail through the proxy: a Google or Gmail read client is configured. */
   gmail: boolean
+  /** Core reads Drive through the proxy: a Google or Drive client is configured. */
+  drive: boolean
   /** Core reads SimpleFIN through the proxy: `EIDO_GATE_SIMPLEFIN=1`. */
   simplefin: boolean
 }
@@ -184,6 +186,7 @@ export function egressPlan(env: Env): EgressPlan | undefined {
   return {
     port: readPort(env, "EIDO_GATE_EGRESS_PORT", DEFAULTS.egressPort),
     gmail,
+    drive,
     simplefin,
   }
 }
@@ -481,6 +484,9 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
       // Core reads through the gate's proxy on loopback, the same one for each connector (#936).
       ...(egress?.gmail === true
         ? { EIDO_GMAIL_PROXY_URL: `http://${LOOPBACK}:${egress.port}` }
+        : {}),
+      ...(egress?.drive === true
+        ? { EIDO_DRIVE_PROXY_URL: `http://${LOOPBACK}:${egress.port}` }
         : {}),
       ...(egress?.simplefin === true
         ? { EIDO_SIMPLEFIN_PROXY_URL: `http://${LOOPBACK}:${egress.port}` }

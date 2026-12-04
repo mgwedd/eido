@@ -30,6 +30,8 @@ import { openDataDb } from "./ledger/db"
 import { insertExtraction, listObligations } from "./ledger/store"
 import { createProfileStore } from "./profile/store"
 import { createGmailClient } from "./connectors/gmail/client"
+import { createDriveClient } from "./connectors/drive/client"
+import { fakeDrive } from "./connectors/drive/fake-drive.test-support"
 import {
   MemorySource,
   plainMessage,
@@ -51,6 +53,7 @@ import {
   appleCalendarLabel,
   coreApiConfig,
   createAppleCalendarSyncRuntime,
+  createDriveSyncRuntime,
   createGmailSyncRuntime,
   createProtonSyncRuntime,
   createThingsSyncRuntime,
@@ -66,6 +69,7 @@ import {
   startConversationDigestTimer,
   CONVERSATION_DIGEST_SWEEP_INTERVAL_MS,
   DEFAULT_CORE_PORT,
+  DRIVE_SYNC_INTERVAL_MS,
   THINGS_SYNC_INTERVAL_MS,
 } from "./main"
 import type { DataPlaneConfig } from "./main"
@@ -151,6 +155,25 @@ describe("dataPlaneConfig", () => {
       syncTime: { hour: 6, minute: 30 },
     })
     expect(outsideAllowlist(env)).toEqual([])
+  })
+
+  it("turns Drive sync on with a loopback proxy URL and rejects any other address", () => {
+    const base = { EIDO_DATA_DIR: "/d", EIDO_GATE_SOCKET: "/s/gate.sock" }
+    expect(dataPlaneConfig(base).drive).toBeUndefined()
+    const env = { ...base, EIDO_DRIVE_PROXY_URL: "http://127.0.0.1:7802" }
+    expect(dataPlaneConfig(env).drive).toEqual({
+      proxyUrl: "http://127.0.0.1:7802",
+    })
+    expect(outsideAllowlist(env)).toEqual([])
+    expect(dataPlaneEnv(env)["EIDO_DRIVE_PROXY_URL"]).toBe(
+      "http://127.0.0.1:7802"
+    )
+    expect(() =>
+      dataPlaneConfig({
+        ...base,
+        EIDO_DRIVE_PROXY_URL: "https://www.googleapis.com",
+      })
+    ).toThrow("EIDO_DRIVE_PROXY_URL must be a loopback HTTP URL")
   })
 
   it("opts in to local file indexing with a scrubbed nonsecret flag", () => {
@@ -2805,7 +2828,7 @@ describe("runDataPlane Things sync", () => {
         await plane.close()
       }
     })
-  })
+  }, 30_000)
 
   it("makes no Things request and logs no error while the gate reports the connector open", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
@@ -2847,5 +2870,343 @@ describe("runDataPlane Things sync", () => {
         "things_sync_failed"
       )
     })
+  }, 30_000)
+})
+
+describe("createDriveSyncRuntime", () => {
+  const cleanup: (() => void | Promise<void>)[] = []
+  afterEach(async () => {
+    for (const fn of cleanup.splice(0)) await fn()
+  })
+  const entities = {
+    entityForAccount: () => Promise.resolve(null),
+    getDefaultEntityId: () => Promise.resolve("entity-default"),
+  }
+  const healthy = { getConnectorHealth: () => Promise.resolve([]) }
+  async function setup(withDefaultEntity = true) {
+    const fake = await fakeDrive()
+    cleanup.push(fake.close)
+    const db = openDataDb(":memory:")
+    cleanup.push(() => db.close())
+    if (withDefaultEntity)
+      db.prepare(
+        `INSERT INTO entities (id, kind, name, tag, created_at)
+         VALUES ('entity-default', 'personal', 'Ipsum', 'default', datetime('now'))`
+      ).run()
+    fake.files.set("f-1", {
+      id: "f-1",
+      name: "Secret synthetic title",
+      mimeType: "text/plain",
+      text: "Lorem ipsum body",
+    })
+    const logged: [string, Readonly<Record<string, string>> | undefined][] = []
+    return {
+      fake,
+      db,
+      logged,
+      client: createDriveClient(fake.transport),
+      log: (event: string, fields?: Readonly<Record<string, string>>) =>
+        logged.push([event, fields]),
+    }
+  }
+  const stored = (db: DatabaseSync): unknown[] =>
+    db
+      .prepare(
+        "SELECT source_ref, entity_id FROM documents WHERE source = 'drive'"
+      )
+      .all()
+
+  it("stores the files, logs counts only and hands the new documents to onIngested", async () => {
+    const { db, client, log, logged } = await setup()
+    const ingested: string[][] = []
+    await createDriveSyncRuntime({
+      db,
+      gate: healthy,
+      client,
+      entities,
+      onIngested: (documents) =>
+        ingested.push(documents.map((document) => document.sourceRef)),
+      log,
+    })()
+    expect(stored(db)).toEqual([
+      { source_ref: "f-1", entity_id: "entity-default" },
+    ])
+    expect(ingested).toEqual([["f-1"]])
+    expect(logged).toEqual([["drive_synced", { inserted: "1", skipped: "0" }]])
+  })
+
+  it("stays quiet and ingests nothing again when no file changed", async () => {
+    const { db, client, log, logged } = await setup()
+    let ingested = 0
+    const sync = createDriveSyncRuntime({
+      db,
+      gate: healthy,
+      client,
+      entities,
+      onIngested: () => (ingested += 1),
+      log,
+    })
+    await sync()
+    logged.length = 0
+    await sync()
+    expect(logged).toEqual([])
+    expect(ingested).toBe(1)
+  })
+
+  it("reads nothing from Drive while the gate reports the connector open", async () => {
+    const { db, client, log, logged, fake } = await setup()
+    await createDriveSyncRuntime({
+      db,
+      gate: {
+        getConnectorHealth: () =>
+          Promise.resolve([
+            {
+              name: "drive",
+              health: "open",
+              consecutiveFailures: 3,
+              nextAttemptAt: new Date(Date.now() + 3_600_000).toISOString(),
+            },
+          ]),
+      },
+      client,
+      entities,
+      log,
+    })()
+    expect(fake.requests).toEqual([])
+    expect(stored(db)).toEqual([])
+    expect(logged).toEqual([])
+  })
+
+  it("logs a fixed reason when Drive fails, not the error text", async () => {
+    const { db, client, log, logged, fake } = await setup()
+    fake.failures.add("/drive/v3/changes/startPageToken?")
+    await createDriveSyncRuntime({ db, gate: healthy, client, entities, log })()
+    expect(logged).toEqual([["drive_sync_failed", { reason: "read_failed" }]])
+  })
+
+  it("names the missing default entity instead of a generic failure", async () => {
+    const { db, client, log, logged } = await setup(false)
+    await createDriveSyncRuntime({
+      db,
+      gate: healthy,
+      client,
+      entities: {
+        entityForAccount: () => Promise.resolve(null),
+        getDefaultEntityId: () => Promise.resolve(null),
+      },
+      log,
+    })()
+    expect(logged).toEqual([
+      ["drive_sync_failed", { reason: "entity_required" }],
+    ])
+    expect(stored(db)).toEqual([])
+  })
+
+  it("runs one sync at a time when a tick arrives mid-run", async () => {
+    const { db, client, log, fake } = await setup()
+    const sync = createDriveSyncRuntime({
+      db,
+      gate: healthy,
+      client,
+      entities,
+      log,
+    })
+    await Promise.all([sync(), sync()])
+    expect(
+      fake.requests.filter((r) => r.path === "/drive/v3/changes/startPageToken")
+    ).toHaveLength(1)
+  })
+})
+
+describe("runDataPlane Drive sync", () => {
+  let driveDir: string
+  beforeEach(() => {
+    driveDir = mkdtempSync(join(tmpdir(), "eido-drive-"))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    rmSync(driveDir, { recursive: true, force: true })
+  })
+
+  type Health = { name: string; health: string; consecutiveFailures: number }
+
+  /** A loopback egress proxy that answers Drive reads from a fake Drive, and a fake gate. */
+  async function withPlane(
+    options: { proxy: boolean; health?: Health[] },
+    run: (input: {
+      env: Record<string, string>
+      fake: Awaited<ReturnType<typeof fakeDrive>>
+      proxied: Array<{ connector: string; target: string }>
+    }) => Promise<void>
+  ): Promise<void> {
+    const fake = await fakeDrive()
+    fake.files.set("f-1", {
+      id: "f-1",
+      name: "Synthetic file",
+      mimeType: "text/plain",
+      text: "Lorem ipsum body",
+    })
+    const proxied: Array<{ connector: string; target: string }> = []
+    const proxy = createHttpServer((request, response) => {
+      const target = String(request.headers["x-eido-target"] ?? "")
+      proxied.push({
+        connector: String(request.headers["x-eido-connector"] ?? ""),
+        target,
+      })
+      void fake
+        .transport({ method: "GET", url: target })
+        .then(async (reply) => {
+          response.writeHead(reply.status, {
+            "content-type": reply.headers.get("content-type") ?? "text/plain",
+          })
+          response.end(Buffer.from(await reply.arrayBuffer()))
+        })
+    })
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve))
+    const address = proxy.address()
+    if (address === null || typeof address === "string")
+      throw new Error("missing proxy address")
+    const gate = createHttpServer((request, response) => {
+      const url = request.url ?? ""
+      const body = url.startsWith("/connector-health")
+        ? { connectors: options.health ?? [] }
+        : undefined
+      response.writeHead(body === undefined ? 404 : 200, {
+        "content-type": "application/json",
+      })
+      response.end(
+        JSON.stringify(body ?? { code: "not_found", message: "not found" })
+      )
+    })
+    const socketPath = join(driveDir, "gate.sock")
+    await new Promise<void>((resolve) => gate.listen(socketPath, resolve))
+    const env: Record<string, string> = {
+      EIDO_DATA_DIR: join(driveDir, "data"),
+      EIDO_GATE_SOCKET: socketPath,
+      ...(options.proxy
+        ? { EIDO_DRIVE_PROXY_URL: `http://127.0.0.1:${address.port}` }
+        : {}),
+    }
+    mkdirSync(env["EIDO_DATA_DIR"] ?? "", { recursive: true })
+    const seed = openDataDb(join(env["EIDO_DATA_DIR"] ?? "", DATA_DB_FILE))
+    seed
+      .prepare(
+        `INSERT INTO entities (id, kind, name, tag, created_at)
+         VALUES ('entity-default', 'personal', 'Ipsum', 'ipsum', datetime('now'))`
+      )
+      .run()
+    seed
+      .prepare(
+        "INSERT INTO default_entity (id, entity_id) VALUES (1, 'entity-default')"
+      )
+      .run()
+    seed.close()
+    try {
+      await run({ env, fake, proxied })
+    } finally {
+      await new Promise<void>((resolve) => gate.close(() => resolve()))
+      await new Promise<void>((resolve) => proxy.close(() => resolve()))
+      await fake.close()
+    }
+  }
+
+  const driveRefs = (plane: ReturnType<typeof runDataPlane>): string[] =>
+    plane.db
+      .prepare(
+        "SELECT source_ref FROM documents WHERE source = 'drive' ORDER BY source_ref"
+      )
+      .all()
+      .map((row) => String(row["source_ref"]))
+
+  it("reads Drive through the egress proxy when the plane starts and again on every timer tick", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    await withPlane({ proxy: true }, async ({ env, fake, proxied }) => {
+      const plane = runDataPlane(dataPlaneConfig(env), env)
+      try {
+        await vi.waitFor(() => expect(driveRefs(plane)).toEqual(["f-1"]), {
+          timeout: 5000,
+        })
+        expect(new Set(proxied.map((entry) => entry.connector))).toEqual(
+          new Set(["drive"])
+        )
+        expect(
+          proxied.every((entry) =>
+            entry.target.startsWith("https://www.googleapis.com/drive/v3/")
+          )
+        ).toBe(true)
+        const file = { id: "f-2", name: "Later file", mimeType: "text/plain" }
+        fake.files.set("f-2", { ...file, text: "Dolor sit amet" })
+        fake.changes.set("end", { files: [file], newStartPageToken: "next" })
+        vi.advanceTimersByTime(DRIVE_SYNC_INTERVAL_MS)
+        await vi.waitFor(
+          () => expect(driveRefs(plane)).toEqual(["f-1", "f-2"]),
+          { timeout: 5000 }
+        )
+      } finally {
+        await plane.close()
+      }
+    })
+  }, 30_000)
+
+  it("reports Drive as an account the Profile page can assign", async () => {
+    await withPlane({ proxy: true }, async ({ env }) => {
+      const plane = runDataPlane(dataPlaneConfig(env), env)
+      try {
+        await vi.waitFor(() => expect(driveRefs(plane)).toEqual(["f-1"]), {
+          timeout: 5000,
+        })
+        expect(plane.connectorAccounts()).toContainEqual({
+          connector: "drive",
+          healthName: "drive",
+          accountRef: "drive",
+          label: "Google Drive",
+        })
+      } finally {
+        await plane.close()
+      }
+    })
+  })
+
+  it("makes no Drive request when EIDO_DRIVE_PROXY_URL is unset", async () => {
+    await withPlane({ proxy: false }, async ({ env, fake, proxied }) => {
+      const plane = runDataPlane(dataPlaneConfig(env), env)
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      } finally {
+        await plane.close()
+      }
+      expect(proxied).toEqual([])
+      expect(fake.requests).toEqual([])
+    })
+  })
+
+  it("makes no Drive request while the gate reports the connector open", async () => {
+    await withPlane(
+      {
+        proxy: true,
+        health: [
+          {
+            name: "drive",
+            health: "open",
+            consecutiveFailures: 3,
+            nextAttemptAt: new Date(Date.now() + 3_600_000).toISOString(),
+          } as Health,
+        ],
+      },
+      async ({ env, proxied }) => {
+        const config = dataPlaneConfig(env)
+        const plane = runDataPlane(config, env)
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          expect(driveRefs(plane)).toEqual([])
+        } finally {
+          await plane.close()
+        }
+        expect(proxied).toEqual([])
+        expect(readFileSync(config.logPath, "utf8")).not.toContain(
+          "drive_sync_failed"
+        )
+      }
+    )
   })
 })

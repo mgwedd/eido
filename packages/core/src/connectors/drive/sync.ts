@@ -9,6 +9,9 @@ import type { IngestAccount } from "../ingest-entity"
 import { DriveError } from "./client"
 import type { DriveChange, DriveClient, DriveFile } from "./client"
 
+/** The connector name in the ledger, the gate's health record and the egress proxy. */
+export const DRIVE_CONNECTOR = "drive"
+
 type Cursor = { phase: "list" | "changes"; token: string; page?: string }
 function cursor(raw: string): Cursor {
   let value: unknown
@@ -40,6 +43,8 @@ export async function syncDrive(options: {
   db: DatabaseSync
   client: DriveClient
   account: IngestAccount
+  /** Called with each committed page's documents that stored something new. */
+  onIngested?: (documents: readonly IndexedDocument[]) => void
 }) {
   const entityId = await ingestEntityId("drive", options.account)
   const saved = getCursor(options.db, "drive", "files")
@@ -128,6 +133,7 @@ export async function syncDrive(options: {
       next = { phase: "changes", token }
     }
     const result = await commit(documents, heads, next)
+    if (result.inserted > 0) options.onIngested?.(documents)
     inserted += result.inserted
     skipped += result.skipped
     const done = current.phase === "changes" && nextPageToken === undefined

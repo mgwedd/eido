@@ -1,14 +1,17 @@
+export type DriveErrorCode =
+  | "invalid_pdf"
+  | "invalid_response"
+  | "read_failed"
+  | "unsupported_type"
+  | "cursor_expired"
+  | "gate_unavailable"
+
 export class DriveError extends Error {
-  constructor(
-    readonly code:
-      | "invalid_pdf"
-      | "invalid_response"
-      | "read_failed"
-      | "unsupported_type"
-      | "cursor_expired"
-      | "gate_unavailable"
-  ) {
+  readonly code: DriveErrorCode
+  // A plain field, not a parameter property: Node runs this file with type stripping only.
+  constructor(code: DriveErrorCode) {
     super(code)
     this.name = "DriveError"
+    this.code = code
   }
 }

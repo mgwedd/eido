@@ -54,6 +54,7 @@ describe("isExtractableMime", () => {
     "text/plain",
     "text/markdown",
     "image/png",
+    "application/vnd.google-apps.document",
   ])("reads %s", (mime) => {
     expect(isExtractableMime(mime)).toBe(true)
   })
