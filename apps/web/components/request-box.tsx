@@ -10,6 +10,7 @@ import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Textarea } from "@eido/ui/components/textarea"
+import { useRefreshQueueCount } from "@/components/queue-count"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   proposedMessage,
@@ -223,8 +224,9 @@ export function RequestScreen({
   )
 }
 
-/** Sends the request to core. After a proposal, `onProposed` lets the queue below reload. */
+/** Sends the request to core. After a proposal, `onProposed` lets the queue below reload and the nav count recounts. */
 export function RequestBox({ onProposed }: { onProposed: () => void }) {
+  const refreshQueueCount = useRefreshQueueCount()
   const [text, setText] = React.useState("")
   const [state, setState] = React.useState<RequestState>({ status: "idle" })
   const lock = React.useRef(false)
@@ -251,6 +253,7 @@ export function RequestBox({ onProposed }: { onProposed: () => void }) {
     if (result.status === "answered" && result.response.status === "proposed") {
       setText("")
       onProposed()
+      refreshQueueCount()
     }
   }
 

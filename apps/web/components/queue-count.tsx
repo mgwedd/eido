@@ -1,7 +1,14 @@
 "use client"
 
 import { usePathname } from "next/navigation"
-import { createContext, useContext, useEffect, useState } from "react"
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 
 import { Badge } from "@eido/ui/components/badge"
 import { Skeleton } from "@eido/ui/components/skeleton"
@@ -10,44 +17,57 @@ import { badgeText, type QueueCount } from "@/lib/queue/badge"
 
 // Outside the provider nothing is known, so nothing is shown.
 const QueueCountContext = createContext<QueueCount>({ status: "unreachable" })
+// Outside the provider there is no count to refresh.
+const RefreshQueueCountContext = createContext<() => void>(() => {})
 
-/** Counts the pending intents on mount, on every navigation and when the window regains focus. */
+/**
+ * Counts the pending intents on mount, on every navigation, when the window
+ * regains focus and when `useRefreshQueueCount()`'s function is called.
+ */
 function QueueCountProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const [queue, setQueue] = useState<QueueCount>({ status: "loading" })
+  const controller = useRef(new AbortController())
+
+  const refresh = useCallback(() => {
+    controller.current.abort()
+    const next = new AbortController()
+    controller.current = next
+    void loadQueue(next.signal).then((result) => {
+      if (next.signal.aborted) return
+      setQueue(
+        result.ok
+          ? { status: "ready", count: result.value.length }
+          : { status: "unreachable" }
+      )
+    })
+  }, [])
 
   useEffect(() => {
-    let controller = new AbortController()
-    const refresh = () => {
-      controller.abort()
-      controller = new AbortController()
-      const { signal } = controller
-      void loadQueue(signal).then((result) => {
-        if (signal.aborted) return
-        setQueue(
-          result.ok
-            ? { status: "ready", count: result.value.length }
-            : { status: "unreachable" }
-        )
-      })
-    }
     refresh()
     window.addEventListener("focus", refresh)
     return () => {
       window.removeEventListener("focus", refresh)
-      controller.abort()
+      controller.current.abort()
     }
-  }, [pathname])
+  }, [pathname, refresh])
 
   return (
-    <QueueCountContext.Provider value={queue}>
-      {children}
-    </QueueCountContext.Provider>
+    <RefreshQueueCountContext.Provider value={refresh}>
+      <QueueCountContext.Provider value={queue}>
+        {children}
+      </QueueCountContext.Provider>
+    </RefreshQueueCountContext.Provider>
   )
 }
 
 function useQueueCount(): QueueCount {
   return useContext(QueueCountContext)
+}
+
+/** Recounts the pending intents now, for the code that has just changed them. */
+function useRefreshQueueCount(): () => void {
+  return useContext(RefreshQueueCountContext)
 }
 
 /** The pill in the desktop sidebar. */
@@ -73,4 +93,10 @@ function QueueTabCount({ queue }: { queue: QueueCount }) {
   return text ? <span aria-hidden>· {text}</span> : null
 }
 
-export { QueueCountProvider, QueuePill, QueueTabCount, useQueueCount }
+export {
+  QueueCountProvider,
+  QueuePill,
+  QueueTabCount,
+  useQueueCount,
+  useRefreshQueueCount,
+}
