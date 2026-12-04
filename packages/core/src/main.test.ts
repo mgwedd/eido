@@ -18,6 +18,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { GateUnavailableError } from "@eido/gate"
+import type { ThingsClient } from "@eido/gate"
+import type { GateThingsTodoItem } from "@eido/schemas"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest"
 import type { CoreApi } from "./api/index"
@@ -51,6 +53,7 @@ import {
   createAppleCalendarSyncRuntime,
   createGmailSyncRuntime,
   createProtonSyncRuntime,
+  createThingsSyncRuntime,
   dataPlaneConfig,
   dataPlaneEnv,
   dataPlaneParser,
@@ -63,6 +66,7 @@ import {
   startConversationDigestTimer,
   CONVERSATION_DIGEST_SWEEP_INTERVAL_MS,
   DEFAULT_CORE_PORT,
+  THINGS_SYNC_INTERVAL_MS,
 } from "./main"
 import type { DataPlaneConfig } from "./main"
 
@@ -500,7 +504,14 @@ describe("runDataPlane", () => {
         arrived = resolve
       })
       const gate = createHttpServer((request, response) => {
-        requests.push(request.url ?? "")
+        const url = request.url ?? ""
+        // The Things sync runs beside the file sync; this test is about the file roots only.
+        if (url !== "/file-roots") {
+          response.writeHead(404, { "content-type": "application/json" })
+          response.end(JSON.stringify({ code: "not_found", message: "n/a" }))
+          return
+        }
+        requests.push(url)
         response.writeHead(status, { "content-type": "application/json" })
         response.end(
           JSON.stringify(
@@ -552,6 +563,13 @@ describe("runDataPlane", () => {
   it("wires POST /intents through the real gate client", async () => {
     let received: unknown
     const gate = createHttpServer((request, response) => {
+      if (request.method !== "POST" || request.url !== "/intents") {
+        // The Things sync polls this gate too; only the proposal is under test.
+        request.resume()
+        response.writeHead(404, { "content-type": "application/json" })
+        response.end(JSON.stringify({ code: "not_found", message: "n/a" }))
+        return
+      }
       let body = ""
       request.setEncoding("utf8")
       request.on("data", (chunk: string) => (body += chunk))
@@ -664,6 +682,8 @@ describe("runDataPlane", () => {
       .trim()
       .split("\n")
       .map((line): unknown => JSON.parse(line))
+      // The Things sync reports an unreachable gate on its own; this test is about start and stop.
+      .filter((line) => !String(field(line, "event")).startsWith("things_"))
     expect(lines).toMatchObject([
       {
         event: "started",
@@ -2079,6 +2099,7 @@ describe("holdUntilStopped", () => {
       .trim()
       .split("\n")
       .map((line) => field(JSON.parse(line), "event"))
+      .filter((event) => !String(event).startsWith("things_"))
     expect(events).toEqual(["started", "listening", "stopped"])
   })
   it("lets a write whose audit is in flight finish before it closes eido-data.db", async () => {
@@ -2090,7 +2111,13 @@ describe("holdUntilStopped", () => {
     })
     const gate = createHttpServer((request, response) => {
       request.resume()
-      answer(response)
+      if (request.method === "POST" && request.url === "/audit") {
+        answer(response)
+        return
+      }
+      // The Things sync polls this gate too; only the audit write is held.
+      response.writeHead(404, { "content-type": "application/json" })
+      response.end(JSON.stringify({ code: "not_found", message: "n/a" }))
     })
     await new Promise<void>((resolve) => gate.listen(socketPath, resolve))
     try {
@@ -2525,6 +2552,300 @@ describe("runDataPlane Apple calendar sync", () => {
       const plane = runDataPlane(dataPlaneConfig(env), env)
       await plane.close()
       expect(requests.filter((path) => path.startsWith("/apple/"))).toEqual([])
+    })
+  })
+})
+
+const thingsTodo = (
+  id: string,
+  overrides: Partial<GateThingsTodoItem> = {}
+): GateThingsTodoItem => ({
+  id,
+  name: `Lorem ${id}`,
+  status: "open",
+  notes: "",
+  tags: [],
+  area: null,
+  project: null,
+  dueDate: null,
+  activationDate: null,
+  modificationDate: "2026-12-01T10:00:00Z",
+  creationDate: "2026-12-01T09:00:00Z",
+  ...overrides,
+})
+
+describe("createThingsSyncRuntime", () => {
+  function dbWithEntity(): DatabaseSync {
+    const db = openDataDb(":memory:")
+    db.prepare(
+      `INSERT INTO entities (id, kind, name, tag, created_at)
+       VALUES ('entity-default', 'personal', 'Ipsum', 'default', datetime('now'))`
+    ).run()
+    return db
+  }
+  const entities = {
+    entityForAccount: () => Promise.resolve(null),
+    getDefaultEntityId: () => Promise.resolve("entity-default"),
+  }
+  const clientOf = (listTodos: ThingsClient["listTodos"]): ThingsClient => ({
+    listTodos,
+    listByDeadline: () => Promise.resolve([]),
+    getItem: () => Promise.reject(new Error("unused")),
+    listProjects: () => Promise.resolve([]),
+    listAreas: () => Promise.resolve([]),
+    listTags: () => Promise.resolve([]),
+  })
+
+  it("stores the to-dos, logs counts only and signals a committed batch", async () => {
+    const db = dbWithEntity()
+    const logged: [string, Readonly<Record<string, string>> | undefined][] = []
+    let committed = 0
+    await createThingsSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      client: clientOf(() =>
+        Promise.resolve([
+          thingsTodo("t-1", { name: "Secret synthetic name" }),
+          thingsTodo("t-2", { dueDate: "2031-03-15" }),
+        ])
+      ),
+      entities,
+      onBatchCommitted: () => (committed += 1),
+      log: (event, fields) => logged.push([event, fields]),
+    })()
+    expect(logged).toEqual([
+      ["things_synced", { fetched: "2", ingested: "2", obligations: "1" }],
+    ])
+    expect(committed).toBe(1)
+    expect(
+      db
+        .prepare(
+          "SELECT todo_id, status, due_date FROM things_todo_facts ORDER BY todo_id"
+        )
+        .all()
+    ).toEqual([
+      { todo_id: "t-1", status: "open", due_date: null },
+      { todo_id: "t-2", status: "open", due_date: "2031-03-15" },
+    ])
+    db.close()
+  })
+
+  it("stays quiet and signals nothing when no to-do changed", async () => {
+    const db = dbWithEntity()
+    const logged: string[] = []
+    let committed = 0
+    const sync = createThingsSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      client: clientOf(() => Promise.resolve([thingsTodo("t-1")])),
+      entities,
+      onBatchCommitted: () => (committed += 1),
+      log: (event) => logged.push(event),
+    })
+    await sync()
+    await sync()
+    expect(logged).toEqual(["things_synced"])
+    expect(committed).toBe(1)
+    db.close()
+  })
+
+  it("does not read Things while the gate reports the connector open", async () => {
+    const db = dbWithEntity()
+    const logged: string[] = []
+    let reads = 0
+    const sync = createThingsSyncRuntime({
+      db,
+      gate: {
+        getConnectorHealth: () =>
+          Promise.resolve([
+            {
+              name: "things",
+              health: "open",
+              consecutiveFailures: 3,
+              nextAttemptAt: new Date(Date.now() + 3_600_000).toISOString(),
+              lastError: "session_unavailable",
+            },
+          ]),
+      },
+      client: clientOf(() => {
+        reads += 1
+        return Promise.resolve([thingsTodo("t-1")])
+      }),
+      entities,
+      log: (event) => logged.push(event),
+    })
+    for (let n = 0; n < 5; n++) await sync()
+    expect(reads).toBe(0)
+    expect(logged).toEqual([])
+    db.close()
+  })
+
+  it("logs a fixed reason for a failed read, never the error text, and runs one sync at a time", async () => {
+    const db = dbWithEntity()
+    const logged: [string, Readonly<Record<string, string>> | undefined][] = []
+    let reads = 0
+    const sync = createThingsSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      client: clientOf(() => {
+        reads += 1
+        return Promise.reject(new Error("bridge said synthetic name"))
+      }),
+      entities,
+      log: (event, fields) => logged.push([event, fields]),
+    })
+    await Promise.all([sync(), sync()])
+    expect(reads).toBe(1)
+    expect(logged).toEqual([["things_sync_failed", { reason: "run_failed" }]])
+    db.close()
+  })
+
+  it("names the missing entity when nothing can own the to-dos", async () => {
+    const db = openDataDb(":memory:")
+    const logged: [string, Readonly<Record<string, string>> | undefined][] = []
+    await createThingsSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      client: clientOf(() => Promise.resolve([thingsTodo("t-1")])),
+      entities: {
+        entityForAccount: () => Promise.resolve(null),
+        getDefaultEntityId: () => Promise.resolve(null),
+      },
+      log: (event, fields) => logged.push([event, fields]),
+    })()
+    expect(logged).toEqual([
+      ["things_sync_failed", { reason: "entity_required" }],
+    ])
+    db.close()
+  })
+})
+
+describe("runDataPlane Things sync", () => {
+  let thingsDir: string
+  beforeEach(() => {
+    thingsDir = mkdtempSync(join(tmpdir(), "eido-things-"))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    rmSync(thingsDir, { recursive: true, force: true })
+  })
+
+  type Health = { name: string; health: string; consecutiveFailures: number }
+  async function withGate(
+    state: { todos: GateThingsTodoItem[]; health: Health[] },
+    run: (env: Record<string, string>, requests: string[]) => Promise<void>
+  ): Promise<void> {
+    const requests: string[] = []
+    const gate = createHttpServer((request, response) => {
+      const url = request.url ?? ""
+      requests.push(url.split("?")[0] ?? url)
+      const body = url.startsWith("/connector-health")
+        ? { connectors: state.health }
+        : url.startsWith("/things/lists/")
+          ? { items: state.todos }
+          : undefined
+      response.writeHead(body === undefined ? 404 : 200, {
+        "content-type": "application/json",
+      })
+      response.end(
+        JSON.stringify(body ?? { code: "not_found", message: "not found" })
+      )
+    })
+    const socketPath = join(thingsDir, "gate.sock")
+    await new Promise<void>((resolve) => gate.listen(socketPath, resolve))
+    const env = {
+      EIDO_DATA_DIR: join(thingsDir, "data"),
+      EIDO_GATE_SOCKET: socketPath,
+    }
+    mkdirSync(env.EIDO_DATA_DIR, { recursive: true })
+    const seed = openDataDb(join(env.EIDO_DATA_DIR, DATA_DB_FILE))
+    seed
+      .prepare(
+        `INSERT INTO entities (id, kind, name, tag, created_at)
+         VALUES ('entity-default', 'personal', 'Ipsum', 'ipsum', datetime('now'))`
+      )
+      .run()
+    seed
+      .prepare(
+        "INSERT INTO default_entity (id, entity_id) VALUES (1, 'entity-default')"
+      )
+      .run()
+    seed.close()
+    try {
+      await run(env, requests)
+    } finally {
+      await new Promise<void>((resolve) => gate.close(() => resolve()))
+    }
+  }
+
+  const todoIds = (plane: ReturnType<typeof runDataPlane>): string[] =>
+    plane.db
+      .prepare("SELECT todo_id FROM things_todo_facts ORDER BY todo_id")
+      .all()
+      .map((row) => String(row["todo_id"]))
+
+  it("stores the gate's to-dos when the plane starts and again on every timer tick", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const state = { todos: [thingsTodo("t-1")], health: [] as Health[] }
+    await withGate(state, async (env) => {
+      const plane = runDataPlane(dataPlaneConfig(env), env)
+      try {
+        await vi.waitFor(() => expect(todoIds(plane)).toEqual(["t-1"]), {
+          timeout: 5000,
+        })
+        state.todos = [
+          thingsTodo("t-1"),
+          thingsTodo("t-2", { modificationDate: "2026-12-02T10:00:00Z" }),
+        ]
+        vi.advanceTimersByTime(THINGS_SYNC_INTERVAL_MS)
+        await vi.waitFor(() => expect(todoIds(plane)).toEqual(["t-1", "t-2"]), {
+          timeout: 5000,
+        })
+      } finally {
+        await plane.close()
+      }
+    })
+  })
+
+  it("makes no Things request and logs no error while the gate reports the connector open", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const state = {
+      todos: [thingsTodo("t-1")],
+      health: [
+        {
+          name: "things",
+          health: "open",
+          consecutiveFailures: 3,
+          nextAttemptAt: new Date(Date.now() + 3_600_000).toISOString(),
+        },
+      ],
+    }
+    await withGate(state, async (env, requests) => {
+      const config = dataPlaneConfig(env)
+      const plane = runDataPlane(config, env)
+      try {
+        await vi.waitFor(
+          () => expect(requests).toContain("/connector-health"),
+          { timeout: 5000 }
+        )
+        for (let n = 0; n < 3; n++) {
+          vi.advanceTimersByTime(THINGS_SYNC_INTERVAL_MS)
+          await vi.waitFor(
+            () =>
+              expect(
+                requests.filter((path) => path === "/connector-health").length
+              ).toBeGreaterThan(n + 1),
+            { timeout: 5000 }
+          )
+        }
+        expect(todoIds(plane)).toEqual([])
+      } finally {
+        await plane.close()
+      }
+      expect(requests.filter((path) => path.startsWith("/things/"))).toEqual([])
+      expect(readFileSync(config.logPath, "utf8")).not.toContain(
+        "things_sync_failed"
+      )
     })
   })
 })
