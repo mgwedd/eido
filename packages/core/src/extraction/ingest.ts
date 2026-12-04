@@ -6,13 +6,14 @@ import type { ExtractionResult } from "./types"
 
 /**
  * Kinds of ingested documents whose text can hold an obligation: mail messages, PDFs, plain text
- * and notes, and images (their text comes from the parser's OCR). Calendar events, Things to-dos
+ * and notes, Google Docs (stored as the text Drive exports), and images (their text comes from the parser's OCR). Calendar events, Things to-dos
  * and skipped-message markers are structured records, not documents to read.
  */
 export function isExtractableMime(mime: string): boolean {
   return (
     mime === "message/rfc822" ||
     mime === "application/pdf" ||
+    mime === "application/vnd.google-apps.document" ||
     mime.startsWith("text/") ||
     mime.startsWith("image/")
   )

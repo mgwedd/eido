@@ -232,6 +232,21 @@ describe("Drive sync cursor", () => {
     )
     expect(await syncDrive(f)).toEqual({ inserted: 1, skipped: 0 })
   })
+  it("hands each committed page's documents to onIngested, and none for a page that stored nothing new", async () => {
+    const f = await fixture()
+    f.fake.files.set(one.id, one)
+    f.fake.files.set(two.id, two)
+    const pages: string[][] = []
+    const onIngested = (docs: readonly { sourceRef: string }[]) =>
+      pages.push(docs.map((doc) => doc.sourceRef))
+    await syncDrive({ ...f, onIngested })
+    expect(pages).toEqual([["one"], ["two"]])
+
+    pages.length = 0
+    f.fake.changes.set("start", { files: [one], newStartPageToken: "end" })
+    await syncDrive({ ...f, onIngested })
+    expect(pages).toEqual([])
+  })
   it("skips unsupported formats, inherits the default entity, and refuses missing entities", async () => {
     const f = await fixture()
     f.fake.files.set("binary", {

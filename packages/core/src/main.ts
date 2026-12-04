@@ -97,6 +97,13 @@ import type { AppleCalendarSyncOptions } from "./connectors/apple-calendar/sync"
 import { EntityRequiredError } from "./connectors/ingest-entity"
 import type { IngestEntities } from "./connectors/ingest-entity"
 import { THINGS_CONNECTOR, syncThingsTodos } from "./connectors/things/sync"
+import {
+  createDriveClient,
+  createDriveTransport,
+  DriveError,
+} from "./connectors/drive/client"
+import type { DriveClient } from "./connectors/drive/client"
+import { DRIVE_CONNECTOR, syncDrive } from "./connectors/drive/sync"
 import type { KnownAccount } from "./connectors/accounts"
 import { GMAIL_CONNECTOR } from "./connectors/gmail/routes"
 import { CONNECTOR_NAME as PROTON_HEALTH_NAME } from "./connectors/proton/manifest"
@@ -152,6 +159,7 @@ export const DATA_PLANE_ENV = [
   "EIDO_TRIAGE_CONFIG",
   "EIDO_PROTON_USERNAME",
   "EIDO_FILES_SYNC",
+  "EIDO_DRIVE_PROXY_URL",
   "EIDO_SIMPLEFIN_PROXY_URL",
   "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",
   "EIDO_SIMPLEFIN_SYNC_TIME",
@@ -184,6 +192,10 @@ export const PROTON_SYNC_INTERVAL_MS = 5 * 60_000
 export const APPLE_CALENDAR_SYNC_INTERVAL_MS = 5 * 60_000
 /** The Things manifest's poll trigger (`intervalSeconds: 60`). */
 export const THINGS_SYNC_INTERVAL_MS = 60_000
+/** The Drive manifest's poll trigger (`intervalSeconds: 60`). */
+export const DRIVE_SYNC_INTERVAL_MS = 60_000
+/** Drive is one Google account behind the gate's read client; its assignments name it by this ref. */
+export const DRIVE_ACCOUNT_REF = "drive"
 export const CONVERSATION_DIGEST_SWEEP_INTERVAL_MS = 60_000
 /** How often triage looks at the ledger, so a date that passes raises its due event. */
 export const TRIAGE_TICK_INTERVAL_MS = 15 * 60_000
@@ -263,6 +275,8 @@ export type DataPlaneConfig = {
   filesSync?: boolean
   /** SimpleFIN sync settings (#51); sync is off when `EIDO_SIMPLEFIN_PROXY_URL` is unset. */
   simplefin?: SimpleFinPlaneConfig
+  /** Drive sync through the gate's egress proxy (#945); sync is off when `EIDO_DRIVE_PROXY_URL` is unset. */
+  drive?: { proxyUrl: string }
   /** Apple calendars core reads through the gate (#751); sync is off when `EIDO_APPLE_CALENDARS` is unset. */
   appleCalendars?: AppleCalendarSelection
 }
@@ -442,6 +456,16 @@ function positiveInteger(value: string, name: string): number {
   return parsed
 }
 
+function drivePlaneConfig(env: Env): { proxyUrl: string } | undefined {
+  const proxy = env["EIDO_DRIVE_PROXY_URL"] ?? ""
+  if (proxy === "") return undefined
+  try {
+    return { proxyUrl: loopbackBaseUrl(proxy) }
+  } catch {
+    throw new Error("EIDO_DRIVE_PROXY_URL must be a loopback HTTP URL")
+  }
+}
+
 export function dataPlaneConfig(env: Env): DataPlaneConfig {
   const dataDir = env["EIDO_DATA_DIR"] ?? ""
   const gateSocket = env["EIDO_GATE_SOCKET"] ?? ""
@@ -461,6 +485,7 @@ export function dataPlaneConfig(env: Env): DataPlaneConfig {
   )
     throw new Error("EIDO_FILES_SYNC must be 0 or 1")
   const simplefin = simplefinPlaneConfig(env)
+  const drive = drivePlaneConfig(env)
   const appleCalendars = parseAppleCalendarSelection(
     env["EIDO_APPLE_CALENDARS"]
   )
@@ -472,6 +497,7 @@ export function dataPlaneConfig(env: Env): DataPlaneConfig {
     api: coreApiConfig(env),
     ...(filesSync === "1" ? { filesSync: true } : {}),
     ...(simplefin === undefined ? {} : { simplefin }),
+    ...(drive === undefined ? {} : { drive }),
     ...(appleCalendars === undefined ? {} : { appleCalendars }),
   }
 }
@@ -737,6 +763,58 @@ export function createThingsSyncRuntime(
             error instanceof EntityRequiredError
               ? "entity_required"
               : "run_failed",
+        })
+      } finally {
+        running = undefined
+      }
+    })()
+    return running
+  }
+}
+
+type DriveSyncRuntime = {
+  db: DatabaseSync
+  gate: ConnectorHealthReader
+  client: DriveClient
+  entities: IngestEntities
+  onIngested?: (documents: readonly IndexedDocument[]) => void
+  log: DataPlane["log"]
+}
+
+/**
+ * One Drive sync run at a time. The gate's connector health decides whether a run may read Drive:
+ * while the connector is open (a revoked grant, an unreachable proxy) the run is skipped until
+ * its retry deadline. A failure logs a fixed reason, never the error text, and the next tick
+ * tries again.
+ */
+export function createDriveSyncRuntime(
+  input: DriveSyncRuntime
+): () => Promise<void> {
+  const { gate, log, entities, ...options } = input
+  let running: Promise<void> | undefined
+  return async () => {
+    if (running !== undefined) return running
+    running = (async () => {
+      try {
+        const run = await healthAwareSyncRunner(gate)(DRIVE_CONNECTOR, () =>
+          syncDrive({
+            ...options,
+            account: { accountRef: DRIVE_ACCOUNT_REF, entities },
+          })
+        )
+        if (run.status === "skipped" || run.result.inserted === 0) return
+        log("drive_synced", {
+          inserted: String(run.result.inserted),
+          skipped: String(run.result.skipped),
+        })
+      } catch (error) {
+        log("drive_sync_failed", {
+          reason:
+            error instanceof EntityRequiredError
+              ? "entity_required"
+              : error instanceof DriveError
+                ? error.code
+                : "run_failed",
         })
       } finally {
         running = undefined
@@ -1168,6 +1246,28 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     })
     appleCalendarTimer = startSyncTimer(sync, APPLE_CALENDAR_SYNC_INTERVAL_MS)
   }
+  let driveTimer: ReturnType<typeof startSyncTimer> | undefined
+  if (config.drive !== undefined) {
+    addAccount({
+      connector: DRIVE_CONNECTOR,
+      healthName: DRIVE_CONNECTOR,
+      accountRef: DRIVE_ACCOUNT_REF,
+      label: "Google Drive",
+    })
+    driveTimer = startSyncTimer(
+      createDriveSyncRuntime({
+        db,
+        gate,
+        client: createDriveClient(
+          createDriveTransport({ proxyUrl: config.drive.proxyUrl })
+        ),
+        entities: profile,
+        onIngested,
+        log,
+      }),
+      DRIVE_SYNC_INTERVAL_MS
+    )
+  }
   const thingsTimer = startSyncTimer(
     createThingsSyncRuntime({
       db,
@@ -1287,6 +1387,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       stopProtonSync()
       appleCalendarTimer?.stop()
       thingsTimer.stop()
+      driveTimer?.stop()
       simplefinTimer?.stop()
       clearInterval(triageTimer)
       extractionAbort.abort()
@@ -1296,6 +1397,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       await protonTimer?.inFlight()
       await appleCalendarTimer?.inFlight()
       await thingsTimer.inFlight()
+      await driveTimer?.inFlight()
       await simplefinTimer?.inFlight()
       await simplefin?.idle()
       await digestScheduling
