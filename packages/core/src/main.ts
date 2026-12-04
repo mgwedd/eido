@@ -9,8 +9,9 @@ import {
   createFileClient,
   createProtonMailClient,
   createAppleClient,
+  createThingsClient,
 } from "@eido/gate"
-import type { IntentClient } from "@eido/gate"
+import type { IntentClient, ThingsClient } from "@eido/gate"
 import { createFilesFacade } from "./connectors/files/reads"
 import type { FilesFacade } from "./connectors/files/reads"
 import { createSimpleFinClient } from "./connectors/simplefin/client"
@@ -93,6 +94,9 @@ import {
   syncAppleCalendars,
 } from "./connectors/apple-calendar/sync"
 import type { AppleCalendarSyncOptions } from "./connectors/apple-calendar/sync"
+import { EntityRequiredError } from "./connectors/ingest-entity"
+import type { IngestEntities } from "./connectors/ingest-entity"
+import { THINGS_CONNECTOR, syncThingsTodos } from "./connectors/things/sync"
 import type { KnownAccount } from "./connectors/accounts"
 import { GMAIL_CONNECTOR } from "./connectors/gmail/routes"
 import { CONNECTOR_NAME as PROTON_HEALTH_NAME } from "./connectors/proton/manifest"
@@ -178,6 +182,8 @@ export const DRAFT_PROPOSALS_PER_HOUR = 30
 export const GMAIL_SYNC_INTERVAL_MS = 5 * 60_000
 export const PROTON_SYNC_INTERVAL_MS = 5 * 60_000
 export const APPLE_CALENDAR_SYNC_INTERVAL_MS = 5 * 60_000
+/** The Things manifest's poll trigger (`intervalSeconds: 60`). */
+export const THINGS_SYNC_INTERVAL_MS = 60_000
 export const CONVERSATION_DIGEST_SWEEP_INTERVAL_MS = 60_000
 /** How often triage looks at the ledger, so a date that passes raises its due event. */
 export const TRIAGE_TICK_INTERVAL_MS = 15 * 60_000
@@ -691,6 +697,55 @@ export function createAppleCalendarSyncRuntime(
   }
 }
 
+type ThingsSyncRuntime = {
+  db: DatabaseSync
+  gate: ConnectorHealthReader
+  client: ThingsClient
+  entities: IngestEntities
+  onBatchCommitted?: () => void
+  log: DataPlane["log"]
+}
+
+/**
+ * One Things to-do sync run at a time. The gate's connector health decides whether a run may read
+ * Things: while the connector is open, disabled or waiting for its probe (the session bridge is
+ * down, Automation was denied), the run is skipped without a request. A failure logs a fixed
+ * reason, never the error text, and the next tick tries again.
+ */
+export function createThingsSyncRuntime(
+  input: ThingsSyncRuntime
+): () => Promise<void> {
+  const { gate, log, onBatchCommitted, ...options } = input
+  let running: Promise<void> | undefined
+  return async () => {
+    if (running !== undefined) return running
+    running = (async () => {
+      try {
+        const run = await healthAwareSyncRunner(gate)(THINGS_CONNECTOR, () =>
+          syncThingsTodos(options)
+        )
+        if (run.status === "skipped" || run.result.itemsIngested === 0) return
+        log("things_synced", {
+          fetched: String(run.result.itemsFetched),
+          ingested: String(run.result.itemsIngested),
+          obligations: String(run.result.obligationsCreated),
+        })
+        onBatchCommitted?.()
+      } catch (error) {
+        log("things_sync_failed", {
+          reason:
+            error instanceof EntityRequiredError
+              ? "entity_required"
+              : "run_failed",
+        })
+      } finally {
+        running = undefined
+      }
+    })()
+    return running
+  }
+}
+
 /** Runs `sync` now and every `intervalMs`, unref'd, and tracks the run in flight. */
 function startSyncTimer(
   sync: () => Promise<void>,
@@ -1113,6 +1168,17 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     })
     appleCalendarTimer = startSyncTimer(sync, APPLE_CALENDAR_SYNC_INTERVAL_MS)
   }
+  const thingsTimer = startSyncTimer(
+    createThingsSyncRuntime({
+      db,
+      gate,
+      client: createThingsClient({ socketPath: config.gateSocket }),
+      entities: profile,
+      onBatchCommitted,
+      log,
+    }),
+    THINGS_SYNC_INTERVAL_MS
+  )
   const simplefin =
     config.simplefin === undefined
       ? undefined
@@ -1220,6 +1286,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       stopGmailSync()
       stopProtonSync()
       appleCalendarTimer?.stop()
+      thingsTimer.stop()
       simplefinTimer?.stop()
       clearInterval(triageTimer)
       extractionAbort.abort()
@@ -1228,6 +1295,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       await gmailTimer?.inFlight()
       await protonTimer?.inFlight()
       await appleCalendarTimer?.inFlight()
+      await thingsTimer.inFlight()
       await simplefinTimer?.inFlight()
       await simplefin?.idle()
       await digestScheduling
