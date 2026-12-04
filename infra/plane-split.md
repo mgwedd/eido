@@ -27,7 +27,7 @@ The gate and the data plane (core) run as two hidden macOS users, each under its
 | Supervisor socket                       | ACL entries give `_eidogate` search on your home down to `run/supervisor/` in your stack dir, and read and write on `supervisor.sock` through an entry inherited only in that directory. The rest of `run/` stays closed to it. `_eidodata` gets none.                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Session bridge (opt in)                 | `<Eido dir>/bridge` (`root:wheel` 0755) holds root-owned copies of `eido-helper` and the file helper. `~/Library/LaunchAgents/com.eido.plane.bridge.plist` runs `eido-helper --bridge` in your login session (Aqua only) with a minimal environment and no secrets. Its socket is `bridge.sock` in `run/session-bridge/` of your stack dir (you, 0700); ACL entries give `_eidogate` search on your home down to that directory and read and write on the socket through an entry inherited only there. `_eidodata`, `_eidoparse` and `_eidoipc` get none. The gate daemon gets `EIDO_SESSION_BRIDGE_SOCKET` (the socket) and `EIDO_SESSION_BRIDGE_UID` (your uid). |
 
-What core may reach: the gate's data-plane socket, the parser's socket, `127.0.0.1` on the gate's egress proxy port (`--egress-port`) and on the llama-server port (`EIDO_LLAMA_PORT`), and inbound connections on its own port. The sandbox denies all other network, DNS included, and denies reads of the gate's data dir and home. pf blocks every new outbound TCP connection and all UDP from `_eidodata`, except to those two loopback ports.
+What core may reach: the gate's data-plane socket, the parser's socket, `127.0.0.1` on the gate's egress proxy port (`EIDO_GATE_EGRESS_PORT`, default 8790, or `--egress-port`) and on the llama-server port (`EIDO_LLAMA_PORT`), and inbound connections on its own port. The sandbox denies all other network, DNS included, and denies reads of the gate's data dir and home. pf blocks every new outbound TCP connection and all UDP from `_eidodata`, except to those two loopback ports.
 
 What the parser may reach: nothing. `parser.sb` denies all network, DNS included, and allows only binding and accepting on `parser.sock`. pf blocks every TCP and UDP packet of `_eidoparse`, loopback included, so a parse child cannot reach the egress proxy or llama-server either. The broker starts with `--import ./src/parsers/no-network.ts`, as its test does.
 
@@ -44,7 +44,7 @@ What the parser may reach: nothing. `parser.sb` denies all network, DNS included
 
 ```sh
 cd ~/dev/eido
-node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan --egress-port <gate egress proxy port> > ~/eido-plane.sh
+node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan > ~/eido-plane.sh
 less ~/eido-plane.sh        # every command it will run, as root
 sudo sh ~/eido-plane.sh
 ```
@@ -197,7 +197,7 @@ In split mode `stack:setup`, `stack:bootstrap` and `stack:gate` refuse, because 
 The gate runs as `_eidogate`, outside your login session, so it reaches EventKit, Things and your approved file roots through the session bridge (#827, decided in #781): `eido-helper --bridge`, run by a LaunchAgent as you, serving a Unix socket only the gate may open. The bridge is opt in. `plane plan` with none of the four flags below makes no bridge and leaves `EIDO_SESSION_BRIDGE_SOCKET` unset for the gate; with all four it makes the bridge and sets both variables.
 
 ```sh
-node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan --egress-port <port> \
+node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan \
   --bridge-helper <path to eido-helper> \
   --bridge-file-helper <path to the file helper> \
   --bridge-file-helper-sha256 <EIDO_FILE_HELPER_SHA256> \
@@ -248,10 +248,10 @@ The owner's nightly backup cannot read the plane's data dirs. A root LaunchDaemo
 
 ## Update
 
-After pulling a new `main`, or after changing `stack.env`, the egress port or the llama port, run the plan again and apply it. The script is idempotent: it rewrites the users' attributes, the group members, the modes, the app copy, the profiles, the anchors, the host list and the plists, then restarts the five daemons. Without the `--bridge-*` flags it leaves an installed session bridge as it is; with them it reinstalls the helper copies, the plist and the ACL entries and restarts the agent. A connector manifest added or changed on `main` reaches the egress host list only through this step.
+After pulling a new `main`, or after changing `stack.env`, the egress port (`EIDO_GATE_EGRESS_PORT`) or the llama port, run the plan again and apply it. The script is idempotent: it rewrites the users' attributes, the group members, the modes, the app copy, the profiles, the anchors, the host list and the plists, then restarts the five daemons. Without the `--bridge-*` flags it leaves an installed session bridge as it is; with them it reinstalls the helper copies, the plist and the ACL entries and restarts the agent. A connector manifest added or changed on `main` reaches the egress host list only through this step.
 
 ```sh
-node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan --egress-port <port> > ~/eido-plane.sh
+node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan > ~/eido-plane.sh
 sudo sh ~/eido-plane.sh
 ```
 

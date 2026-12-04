@@ -123,6 +123,21 @@ describe("start", () => {
     expect(w.tailscaleCalls).toEqual(["status --json", "status --json"])
   })
 
+  it("stops before anything starts when the gate's read egress port is in use (#936)", async () => {
+    const w = world({
+      env: {
+        EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
+        EIDO_GATE_SIMPLEFIN: "1",
+      },
+      foreign: { 8790: "p77\ncnode\n" },
+    })
+    expect(await main(["dev", "--no-serve"], w.deps)).toBe(1)
+    expect(w.err).toContain(
+      "FAIL: port 8790 (gate egress proxy) is in use by pid 77 (node); stop it or set EIDO_GATE_EGRESS_PORT"
+    )
+    expect(w.procs).toEqual([])
+  })
+
   it("starts nothing when the serve routes cannot go in place", async () => {
     const w = world({ serve: JSON.parse(fixture("funnel-on")) as ServeConfig })
     expect(await main(["dev"], w.deps)).toBe(1)
