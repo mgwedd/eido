@@ -25,6 +25,7 @@ import {
 import type { EditResult } from "../intents"
 import { proposeDraftDiscard } from "../draft-discard"
 import type { Clock } from "../sessions"
+import { notRunOutcome } from "./execution-outcome"
 import { jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
@@ -69,27 +70,15 @@ export function history(state: PhoneState, id: string): Reply {
 
 type ExecutionOutcome = NonNullable<GateDecisionResult["execution"]>
 
-/**
- * How an approved write ended, from the executor's answer (#913). A refusal before the claim leaves
- * the intent approved and unattempted, so it can run again; a failure moves the intent to failed;
- * an unknown or unresolved outcome keeps the claim and never runs again. `changed_during_execution`
- * is also unknown: the external call had already returned when the stored intent turned out to have
- * changed, so the write may have been sent and nothing was recorded for it.
- */
+/** How an approved write ended, from the executor's answer (#913); the rule for a non-success is `notRunOutcome`. */
 function executionOutcome(
   state: PhoneState,
   id: string,
   result: ExecutionResult
 ): ExecutionOutcome {
   if (result.ok) return "executed"
-  if (
-    result.code === "outcome_unknown" ||
-    result.code === "outcome_unresolved" ||
-    result.code === "changed_during_execution"
-  )
-    return "unknown"
   const row = state.db.prepare("SELECT state FROM intents WHERE id = ?").get(id)
-  return row?.["state"] === "failed" ? "failed" : "refused"
+  return notRunOutcome(result.code, row?.["state"])
 }
 
 /**

@@ -161,7 +161,7 @@ export function chainBrokenMessage(
     : "Audit chain failed verification."
 }
 
-type Failure =
+export type Failure =
   { status: "offline" } | { status: "unauthenticated" } | { status: "error" }
 
 export type ChainLoad =
@@ -175,7 +175,7 @@ export type HistoryLoad = { status: "ready"; entries: HistoryEntry[] } | Failure
  * One GET through the gate. Nothing read here is written to the device: audit data is
  * sensitive, so there is no cache and no storage. A TypeError is fetch's network failure.
  */
-async function read<T>(
+export async function read<T>(
   url: string,
   signal: AbortSignal,
   validate: (body: unknown) => { ok: true; value: T } | { ok: false },

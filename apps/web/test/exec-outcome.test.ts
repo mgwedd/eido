@@ -1,101 +1,58 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import {
-  notRunCandidates,
-  notRunOutcome,
+  loadNotRun,
   queueBanner,
   requestRetry,
   retryUrl,
 } from "../lib/exec-outcome"
 import {
-  DONE_ID,
   FAILED_ID,
   REFUSED_ID,
-  UNKNOWN_ID,
-  audit,
+  refusedRow,
+  unknownRow,
 } from "./fixtures/exec-outcome"
 
 afterEach(() => vi.unstubAllGlobals())
 
-describe("notRunCandidates", () => {
-  test("keeps an intent whose newest execution row is a refusal, with its code", () => {
-    expect(
-      notRunCandidates([audit(5, "execute.refused.policy_denied", REFUSED_ID)])
-    ).toEqual([
-      {
-        id: REFUSED_ID,
-        seq: 5,
-        ts: "2026-10-18T09:04:12.000Z",
-        code: "policy_denied",
-      },
-    ])
+describe("loadNotRun", () => {
+  const answer = (response: Response | Error) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(() =>
+        response instanceof Error
+          ? Promise.reject(response)
+          : Promise.resolve(response)
+      )
+    )
+  const signal = () => new AbortController().signal
+
+  test("reads the gate's list route without caching and returns its items", async () => {
+    answer(Response.json({ items: [refusedRow, unknownRow] }))
+    expect(await loadNotRun(signal())).toEqual({
+      status: "ready",
+      items: [refusedRow, unknownRow],
+    })
+    const [url, init] = vi.mocked(fetch).mock.calls[0] ?? []
+    expect(url).toBe("/api/gate/executions/not-run")
+    expect(init).toMatchObject({ cache: "no-store" })
   })
 
-  test("reads a failure, an unknown outcome and a hash mismatch as not run", () => {
-    const found = notRunCandidates([
-      audit(9, "execute.failed.connector_error", FAILED_ID),
-      audit(8, "execute.outcome_unknown", UNKNOWN_ID),
-      audit(7, "alert.hash_mismatch", REFUSED_ID),
-    ])
-    expect(found.map((c) => [c.id, c.code])).toEqual([
-      [FAILED_ID, "connector_error"],
-      [UNKNOWN_ID, "outcome_unknown"],
-      [REFUSED_ID, "hash_mismatch"],
-    ])
+  test("a 401 means signed out", async () => {
+    answer(new Response(null, { status: 401 }))
+    expect(await loadNotRun(signal())).toEqual({ status: "unauthenticated" })
   })
 
-  test("an intent whose newest execution row is a success is left out, even after an earlier refusal", () => {
-    expect(
-      notRunCandidates([
-        audit(6, "execute", DONE_ID),
-        audit(4, "execute.refused.policy_denied", DONE_ID),
-      ])
-    ).toEqual([])
+  test("a network failure is offline and a 500 is an error", async () => {
+    answer(new TypeError("network"))
+    expect(await loadNotRun(signal())).toEqual({ status: "offline" })
+    answer(new Response(null, { status: 500 }))
+    expect(await loadNotRun(signal())).toEqual({ status: "error" })
   })
 
-  test("a refusal after an earlier success is the intent's current word", () => {
-    const found = notRunCandidates([
-      audit(6, "execute.refused.policy_denied", DONE_ID),
-      audit(4, "execute", DONE_ID),
-    ])
-    expect(found.map((c) => c.seq)).toEqual([6])
+  test("a body the schema refuses is an error, not a list", async () => {
+    answer(Response.json({ items: [{ ...refusedRow, outcome: "executed" }] }))
+    expect(await loadNotRun(signal())).toEqual({ status: "error" })
   })
-
-  test("lists an intent once, by its newest row", () => {
-    const found = notRunCandidates([
-      audit(8, "execute.refused.second", REFUSED_ID),
-      audit(3, "execute.refused.first", REFUSED_ID),
-    ])
-    expect(found.map((c) => c.code)).toEqual(["second"])
-  })
-
-  test("ignores undo rows, rows that name no intent and other actions", () => {
-    expect(
-      notRunCandidates([
-        audit(5, "undo.refused.window_closed", REFUSED_ID),
-        audit(4, "execute.refused.policy_denied", "credential-1"),
-        audit(3, "intent.transition", REFUSED_ID),
-      ])
-    ).toEqual([])
-  })
-})
-
-describe("notRunOutcome", () => {
-  test.each([
-    ["policy_denied", "approved", "refused"],
-    ["connector_error", "failed", "failed"],
-    ["outcome_unknown", "approved", "unknown"],
-    ["outcome_unresolved", "failed", "unknown"],
-    ["changed_during_execution", "approved", "unknown"],
-  ] as const)("code %s in state %s is %s", (code, state, expected) => {
-    expect(notRunOutcome({ code }, state)).toBe(expected)
-  })
-
-  test.each(["executed", "pending", "rejected", "undone", undefined])(
-    "an intent in state %s is not an approved write that did not run",
-    (state) => {
-      expect(notRunOutcome({ code: "policy_denied" }, state)).toBeNull()
-    }
-  )
 })
 
 describe("queueBanner", () => {

@@ -1,9 +1,11 @@
 import {
+  validateGateNotRunList,
   validateGateRetryResult,
   type GateDecisionResult,
+  type GateNotRunList,
   type GateRetryResult,
 } from "@eido/schemas"
-import { intentIdOf, type AuditEntry, type HistoryEntry } from "@/lib/activity"
+import { read, type Failure } from "@/lib/activity"
 
 /** How an approved write ended, with the meanings the gate gives it (GateDecisionResult.execution). */
 export type ExecutionOutcome = GateRetryResult["execution"]
@@ -15,81 +17,20 @@ export type NotRun = Exclude<ExecutionOutcome, "executed">
 export const retryUrl = (intentId: string) =>
   `/api/gate/executions/${encodeURIComponent(intentId)}/retry`
 
-type ExecuteRow =
-  | { result: "executed" }
-  | { result: "refused" | "failed" | "unknown"; code: string }
+/** The gate's read route listing the approved writes whose latest execution did not complete. */
+export const NOT_RUN_URL = "/api/gate/executions/not-run"
 
-/**
- * Reads one audit action as an execution result, or null for any other row. The executor writes
- * `execute` on success, `execute.refused.<code>`, `execute.failed.<code>`, `execute.outcome_unknown`
- * and `alert.hash_mismatch` (a stored intent that changed before it ran). Undo rows are
- * `undo.*`, a different write, and are not read here.
- */
-function executeRow(action: string): ExecuteRow | null {
-  if (action === "execute") return { result: "executed" }
-  if (action === "execute.outcome_unknown")
-    return { result: "unknown", code: "outcome_unknown" }
-  if (action === "alert.hash_mismatch")
-    return { result: "failed", code: "hash_mismatch" }
-  const refused = /^execute\.refused\.(.+)$/.exec(action)
-  if (refused?.[1]) return { result: "refused", code: refused[1] }
-  const failed = /^execute\.failed\.(.+)$/.exec(action)
-  if (failed?.[1]) return { result: "failed", code: failed[1] }
-  return null
-}
+/** One approved write that did not run, as the gate lists it. */
+export type NotRunItem = GateNotRunList["items"][number]
 
-/** Codes the gate reports as `unknown` whatever the stored state: the write may have been sent. */
-const UNKNOWN_CODES: ReadonlySet<string> = new Set([
-  "outcome_unknown",
-  "outcome_unresolved",
-  "changed_during_execution",
-])
+export type NotRunLoad = { status: "ready"; items: NotRunItem[] } | Failure
 
-/** An intent whose latest execution row in the loaded audit log is not a success. */
-export type NotRunCandidate = {
-  id: string
-  seq: number
-  ts: string
-  code: string
-}
-
-/**
- * The intents whose newest execution row (entries are newest first) is a refusal, a failure or
- * an unknown outcome. An intent whose newest row is a success is done and is left out.
- */
-export function notRunCandidates(
-  entries: readonly AuditEntry[]
-): NotRunCandidate[] {
-  const seen = new Set<string>()
-  const found: NotRunCandidate[] = []
-  for (const entry of entries) {
-    const id = intentIdOf(entry)
-    const row = id === null ? null : executeRow(entry.action)
-    if (id === null || row === null || seen.has(id)) continue
-    seen.add(id)
-    if (row.result !== "executed")
-      found.push({ id, seq: entry.seq, ts: entry.ts, code: row.code })
-  }
-  return found
-}
-
-/** The intent's current state: the last transition in its history, oldest first. */
-export const currentState = (
-  entries: readonly HistoryEntry[]
-): string | undefined => entries.at(-1)?.to
-
-/**
- * The outcome the gate reports for this candidate (`executionOutcome` in the gate), or null when
- * the intent is not an approved write that did not run. Refused needs a state of `approved`,
- * which is what makes a retry possible; failed needs `failed`; unknown holds in either.
- */
-export function notRunOutcome(
-  candidate: Pick<NotRunCandidate, "code">,
-  state: string | undefined
-): NotRun | null {
-  if (state !== "approved" && state !== "failed") return null
-  if (UNKNOWN_CODES.has(candidate.code)) return "unknown"
-  return state === "failed" ? "failed" : "refused"
+/** Reads the list: the gate applies the outcome rules, so nothing is derived here. */
+export async function loadNotRun(signal: AbortSignal): Promise<NotRunLoad> {
+  const result = await read(NOT_RUN_URL, signal, validateGateNotRunList)
+  return result.status === "ready"
+    ? { status: "ready", items: result.value.items }
+    : result
 }
 
 /** One line per outcome, saying plainly whether anything was sent. */

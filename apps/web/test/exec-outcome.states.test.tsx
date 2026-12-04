@@ -9,9 +9,7 @@ import {
 } from "../components/exec-outcome-section"
 import {
   REFUSED_ID,
-  audit,
   failedRow,
-  historyEndingIn,
   refusedRow,
   unknownRow,
 } from "./fixtures/exec-outcome"
@@ -36,7 +34,7 @@ const section = (
     )
   }
 
-/** A gate that holds one refused approved write and runs it on retry. */
+/** A gate that lists one refused approved write and answers a retry as given. */
 function gateWithRefusedWrite(retryResponse: () => Response | "network") {
   vi.stubGlobal(
     "fetch",
@@ -47,20 +45,13 @@ function gateWithRefusedWrite(retryResponse: () => Response | "network") {
           ? Promise.reject(new TypeError("network"))
           : Promise.resolve(out)
       }
-      return Promise.resolve(
-        Response.json(historyEndingIn(REFUSED_ID, "approved"))
-      )
+      return Promise.resolve(Response.json({ items: [refusedRow] }))
     })
   )
 }
-const sectionOnAuditLog = () =>
+const sectionOnGateList = () =>
   function Wired() {
-    return (
-      <ExecOutcomeSection
-        entries={[audit(9, "execute.refused.policy_denied", REFUSED_ID)]}
-        onSettled={noop}
-      />
-    )
+    return <ExecOutcomeSection onSettled={noop} />
   }
 const retryButtonShown = (container: HTMLElement) =>
   container.querySelector("button[aria-label^='Retry']") !== null
@@ -161,7 +152,7 @@ describeStates("Did not run section", [
       gateWithRefusedWrite(() =>
         Response.json({ id: REFUSED_ID, execution: "executed" })
       )
-      return sectionOnAuditLog()()
+      return sectionOnGateList()()
     },
     settle: (container) =>
       waitUntil(
@@ -176,7 +167,7 @@ describeStates("Did not run section", [
     state: "gate unreachable on retry, wired",
     render: () => {
       gateWithRefusedWrite(() => "network")
-      return sectionOnAuditLog()()
+      return sectionOnGateList()()
     },
     settle: (container) =>
       waitUntil(
