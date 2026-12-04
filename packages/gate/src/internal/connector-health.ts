@@ -271,7 +271,8 @@ const SESSION_UNAVAILABLE = "session_unavailable"
  * Marks a session-bound connector (Things, Apple, local files) as unavailable because the owner's
  * Mac login session is signed out (#828). It is not a breaker failure: health, the failure count
  * and the backoff stay as they were, and the generation is not bumped, so the caller's probe
- * release still applies. The next successful read clears it.
+ * release still applies. The next successful read clears it. An approved write or Undo that finds the
+ * bridge down marks it too, and the next one that executes clears it (#996).
  */
 export function markConnectorSessionUnavailable(
   db: DatabaseSync,
@@ -283,7 +284,11 @@ export function markConnectorSessionUnavailable(
   )
 }
 
-/** Clears the session mark for a connector that does not track reads through the breaker. */
+/**
+ * Clears the session mark, and only that mark: a breaker error in `last_error` stays. Used by the
+ * routes of connectors that do not track reads through the breaker and by the executor after a
+ * write succeeds.
+ */
 export function clearConnectorSessionUnavailable(
   db: DatabaseSync,
   name: string
