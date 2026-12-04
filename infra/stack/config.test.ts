@@ -421,6 +421,23 @@ describe("settings passed through", () => {
   })
 })
 
+describe("Proton Calendar owner address passed through (#946)", () => {
+  it.each(["EIDO_PROTON_CALENDAR_OWNER_ADDRESS", "EIDO_OWNER_ADDRESS"])(
+    "hands %s to the gate only",
+    (key) => {
+      const config = buildStackConfig(
+        input({ env: { [key]: "owner@example.invalid" } })
+      )
+      expect(byName(config, "gate").env[key]).toBe("owner@example.invalid")
+      expect(byName(config, "core").env).not.toHaveProperty(key)
+      expect(byName(config, "web").env).not.toHaveProperty(key)
+      expect(byName(buildStackConfig(input()), "gate").env).not.toHaveProperty(
+        key
+      )
+    }
+  )
+})
+
 describe("core settings passed through (#935)", () => {
   const CORE_SETTINGS = {
     EIDO_PROTON_USERNAME: "owner@example.invalid",

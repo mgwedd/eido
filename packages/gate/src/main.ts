@@ -9,7 +9,7 @@ import {
   bridgeConfig,
 } from "./internal/bridge/config"
 import type { BridgeConfig } from "./internal/bridge/config"
-import { BRIDGE_WRITERS, bridgeTransport } from "./internal/bridge/writers"
+import { bridgeTransport, bridgeWriters } from "./internal/bridge/writers"
 import { gmailProbe, gmailWriteTransport } from "./internal/gmail-transport"
 import { bridgeProbe } from "./internal/connector-connect"
 import type {
@@ -132,6 +132,9 @@ export const GATE_LOG_FILE = "gate.log"
 const DATA_PLANE_SOCKET_MODE = 0o660
 const CONTROL_SOCKET_MODE = 0o600
 
+export const CALENDAR_OWNER_ADDRESS_ENV = "EIDO_PROTON_CALENDAR_OWNER_ADDRESS"
+export const OWNER_ADDRESS_ENV = "EIDO_OWNER_ADDRESS"
+
 export const DRIVE_CONNECTOR = "drive"
 export const DRIVE_CLIENT_ID_ENV = "EIDO_DRIVE_CLIENT_ID"
 export const GMAIL_READ_CLIENT_ID_ENV = "EIDO_GMAIL_READ_CLIENT_ID"
@@ -209,6 +212,11 @@ export type GateConfig = {
   phone?: PhoneListenerConfig
   /** Absent when EIDO_BRIDGE_HOST is not set: the gate then serves no mail routes (#195). */
   bridge?: BridgeListenerConfig
+  /**
+   * The address Proton Calendar invitations go to (#946). Absent, the gate registers no calendar
+   * writer: it never falls back to a placeholder address.
+   */
+  calendarOwnerAddress?: string
   /** Gmail compose client: refresh/access tokens and the OAuth client secret live in this vault. */
   gmail?: { vault: VaultConfig; clientId: string }
   /** Absent when no read connector's client id is set: the gate then runs no egress proxy. */
@@ -396,6 +404,17 @@ export function gateConfig(
   }
   const port = env["EIDO_GATE_PHONE_PORT"] ?? ""
   const bridge = bridgeConfig(env)
+  const calendarOwnerAddress =
+    env[CALENDAR_OWNER_ADDRESS_ENV]?.trim() ||
+    env[OWNER_ADDRESS_ENV]?.trim() ||
+    ""
+  if (
+    calendarOwnerAddress !== "" &&
+    !/^[^\s@]+@[^\s@]+$/.test(calendarOwnerAddress)
+  )
+    throw new Error(
+      `${CALENDAR_OWNER_ADDRESS_ENV} (or ${OWNER_ADDRESS_ENV}) must be one email address`
+    )
   const googleClientId = env[GOOGLE_CLIENT_ID_ENV] ?? ""
   const specificGmailId = env["EIDO_GMAIL_CLIENT_ID"] ?? ""
   const gmailClientId =
@@ -486,6 +505,7 @@ export function gateConfig(
     ...(google === undefined ? {} : { google }),
     ...(port === "" ? {} : { phone: phoneConfig(env, port) }),
     ...(bridge === undefined ? {} : { bridge: bridgeVault(env, bridge) }),
+    ...(calendarOwnerAddress === "" ? {} : { calendarOwnerAddress }),
     ...(gmailClientId === ""
       ? {}
       : {
@@ -910,17 +930,18 @@ export async function runGate(
     })
     // Register only gate-owned adapters. A missing Bridge still takes a Proton intent through
     // the executor, where the attempted write is claimed and its failure is recorded.
+    const calendarOwner = config.calendarOwnerAddress ?? ""
     const protonTransport =
       mail === undefined
         ? () => Promise.reject(new Error("Bridge is not configured"))
-        : bridgeTransport(mail, { tracker })
+        : bridgeTransport(mail, { tracker, ownerAddress: calendarOwner })
     const things = createThingsReads(thingsRunner(sessionBridge))
     const thingsTransport = createThingsTransport(thingsRunner(sessionBridge))
     const appleTransport = createAppleTransport(appleRunner)
     const executor = createExecutor(
       db,
       [
-        ...BRIDGE_WRITERS,
+        ...bridgeWriters(calendarOwner),
         ...GMAIL_WRITERS,
         ...THINGS_WRITERS,
         ...APPLE_WRITERS,

@@ -26,7 +26,7 @@ import {
   deriveEventUid,
   type CalendarTracker,
 } from "./calendar"
-import { BRIDGE_WRITERS, bridgeTransport } from "./writers"
+import { BRIDGE_WRITERS, bridgeTransport, bridgeWriters } from "./writers"
 
 const USER = "assistant@example.invalid"
 const PASSWORD = "synthetic-bridge-password-1234"
@@ -108,7 +108,8 @@ describe("Proton Calendar Gate Execution & Policy", () => {
   }
 
   async function createWorld(
-    storedEvents: Map<string, { attendees: string[] }> = new Map()
+    storedEvents: Map<string, { attendees: string[] }> = new Map(),
+    ownerAddress: string = OWNER
   ): Promise<TestWorld> {
     const calendarM = calendarManifest()
     s = setup([calendarM])
@@ -143,7 +144,7 @@ describe("Proton Calendar Gate Execution & Policy", () => {
 
     const transport = bridgeTransport(bridge, {
       tracker,
-      ownerAddress: OWNER,
+      ...(ownerAddress === "" ? {} : { ownerAddress }),
     })
 
     const executor = createExecutor(db, BRIDGE_WRITERS, transport)
@@ -388,6 +389,92 @@ describe("Proton Calendar Gate Execution & Policy", () => {
       expect(sent.data).toContain("METHOD:REQUEST")
       expect(sent.data).toContain("STATUS:CONFIRMED")
       expect(sent.data).toContain("Confidential Pitch")
+    })
+  })
+
+  /** The invite.ics attachment, base64-decoded and with folded lines joined. */
+  function decodedInvite(data: string): string {
+    const part = data.split("filename=invite.ics")[1] ?? ""
+    const body = part.split(/\r?\n\r?\n/)[1] ?? ""
+    const encoded = body.split(/\r?\n--/)[0] ?? ""
+    return Buffer.from(encoded.replace(/\s+/g, ""), "base64")
+      .toString("utf8")
+      .replace(/\r\n /g, "")
+  }
+
+  describe("Owner address (#946)", () => {
+    const CONFIGURED = "alex.rivera@example.invalid"
+    const solo: Intent = {
+      kind: "calendar.create",
+      args: {
+        entity: "Astrea Labs LLC",
+        title: "Solo Sync",
+        start: "2026-11-24T10:00:00Z",
+        end: "2026-11-24T11:00:00Z",
+        allDay: false,
+        guests: [],
+      },
+    }
+
+    it("addresses the invitation to the configured owner address and to no other", async () => {
+      const w = await createWorld(new Map(), CONFIGURED)
+      const proposal = w.propose(solo)
+      expect(proposal.state).toBe("approved")
+
+      const run = await w.executor.execute(proposal.intentId)
+      expect(run.ok).toBe(true)
+
+      expect(w.fake.sent).toHaveLength(1)
+      const sent = w.fake.sent[0]!
+      expect(sent.to).toEqual([CONFIGURED])
+      const ics = decodedInvite(sent.data)
+      expect(ics).toContain(
+        `;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${CONFIGURED}`
+      )
+      expect(ics).not.toContain("owner@example.invalid")
+    })
+
+    it("sends nothing when the transport has no owner address", async () => {
+      const w = await createWorld(new Map(), "")
+      const proposal = w.propose(solo)
+
+      const run = await w.executor.execute(proposal.intentId)
+
+      expect(run.ok).toBe(false)
+      expect(w.fake.sent).toHaveLength(0)
+    })
+
+    it("offers the calendar writers only when an owner address is configured", () => {
+      const calendarKinds = (address: string) =>
+        bridgeWriters(address)
+          .filter((entry) => entry.connector === PROTON_CALENDAR_CONNECTOR)
+          .map((entry) => entry.kind)
+          .sort()
+
+      expect(calendarKinds(CONFIGURED)).toEqual([
+        "calendar.create",
+        "calendar.delete",
+        "calendar.edit",
+      ])
+      expect(calendarKinds("")).toEqual([])
+      expect(calendarKinds("   ")).toEqual([])
+    })
+
+    it("keeps the mail writers when no owner address is configured", () => {
+      const mailKinds = (address: string) =>
+        bridgeWriters(address)
+          .filter((entry) => entry.connector !== PROTON_CALENDAR_CONNECTOR)
+          .map((entry) => entry.kind)
+          .sort()
+
+      expect(mailKinds("")).toEqual([
+        "email.draft",
+        "email.forward",
+        "email.reply",
+        "email.send",
+        "email.trash",
+      ])
+      expect(mailKinds("")).toEqual(mailKinds(CONFIGURED))
     })
   })
 

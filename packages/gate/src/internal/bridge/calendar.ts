@@ -236,7 +236,13 @@ export async function executeCalendarIntent(
   options: ExecuteCalendarOptions = {}
 ): Promise<UpstreamResult> {
   const tracker = options.tracker ?? globalCalendarTracker
-  const ownerAddress = options.ownerAddress ?? "owner@example.invalid"
+  const ownerAddress = options.ownerAddress?.trim() ?? ""
+  if (ownerAddress === "") {
+    throw new BridgeError(
+      "bridge_error",
+      "no owner address is configured for calendar invitations"
+    )
+  }
   const now = options.now ? options.now() : new Date().toISOString()
 
   switch (intent.kind) {
