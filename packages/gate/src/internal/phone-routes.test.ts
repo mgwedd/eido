@@ -288,7 +288,6 @@ describe("phoneHandler: push subscriptions", () => {
       publicKey: () => Promise.resolve("synthetic-public-key"),
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
-      notifyExecution: () => Promise.resolve(),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -324,7 +323,6 @@ describe("phoneHandler: push subscriptions", () => {
       publicKey: () => Promise.resolve("synthetic-public-key"),
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
-      notifyExecution: () => Promise.resolve(),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -371,7 +369,6 @@ describe("phoneHandler: push subscriptions", () => {
       publicKey: () => Promise.resolve("synthetic-public-key"),
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
-      notifyExecution: () => Promise.resolve(),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -422,7 +419,6 @@ describe("phoneHandler: push subscriptions", () => {
       publicKey: () => Promise.resolve("synthetic-public-key"),
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
-      notifyExecution: () => Promise.resolve(),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -1787,35 +1783,17 @@ describe("phoneHandler: approvals", () => {
   })
 
   describe("execution outcome of an approval (#913)", () => {
-    const pushed: string[] = []
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-
-    beforeEach(() => {
-      pushed.length = 0
-      state.push = {
-        publicKey: () => Promise.resolve("synthetic-public-key"),
-        notifyPending: () => undefined,
-        notifyRecovery: () => Promise.resolve(),
-        notifyExecution: (execution) => {
-          pushed.push(execution)
-          return Promise.resolve()
-        },
-      }
-    })
-
-    it("says executed and sends no push when the write ran", async () => {
+    it("says executed when the write ran", async () => {
       const id = pendingSend()
       const reply = await approve(id, () =>
         Promise.resolve({ ok: true, upstreamRef: null, result: null })
       )
-      await settle()
       expect(reply.body).toEqual({
         intentId: id,
         state: "approved",
         nudge: false,
         execution: "executed",
       })
-      expect(pushed).toEqual([])
     })
 
     it.each([
@@ -1823,21 +1801,18 @@ describe("phoneHandler: approvals", () => {
       ["connector_unavailable", "refused"],
       ["outcome_unknown", "unknown"],
       ["outcome_unresolved", "unknown"],
-    ] as const)(
-      "says %s means %s and pushes it to the phones",
-      async (executorCode, execution) => {
-        const id = pendingSend()
-        const reply = await approve(id, () =>
-          Promise.resolve({ ok: false, code: executorCode })
-        )
-        await settle()
-        expect(validateGateDecisionResult(reply.body)).toEqual({
-          ok: true,
-          value: { intentId: id, state: "approved", nudge: false, execution },
-        })
-        expect(pushed).toEqual([execution])
-      }
-    )
+      // The call had returned, so the write may have been sent and nothing was recorded for it.
+      ["changed_during_execution", "unknown"],
+    ] as const)("says %s means %s", async (executorCode, execution) => {
+      const id = pendingSend()
+      const reply = await approve(id, () =>
+        Promise.resolve({ ok: false, code: executorCode })
+      )
+      expect(validateGateDecisionResult(reply.body)).toEqual({
+        ok: true,
+        value: { intentId: id, state: "approved", nudge: false, execution },
+      })
+    })
 
     it("says failed when the executor moved the intent to failed", async () => {
       const id = pendingSend()
@@ -1847,30 +1822,36 @@ describe("phoneHandler: approvals", () => {
           .run(intent)
         return Promise.resolve({ ok: false, code: "upstream_error" })
       })
-      await settle()
       expect(reply.body).toMatchObject({
         state: "approved",
         execution: "failed",
       })
-      expect(pushed).toEqual(["failed"])
     })
 
-    it("still answers when the push fails", async () => {
+    it("answers a retry with 409 while the decision's own execution is still running", async () => {
       const id = pendingSend()
-      state.push = {
-        publicKey: () => Promise.resolve("synthetic-public-key"),
-        notifyPending: () => undefined,
-        notifyRecovery: () => Promise.resolve(),
-        notifyExecution: () => Promise.reject(new Error("push down")),
-      }
-      const reply = await approve(id, () =>
-        Promise.resolve({ ok: false, code: "session_unavailable" })
+      let release: () => void = () => undefined
+      const deciding = approve(
+        id,
+        () =>
+          new Promise((resolve) => {
+            release = () =>
+              resolve({ ok: true, upstreamRef: null, result: null })
+          })
       )
-      await settle()
-      expect([reply.status, reply.body]).toEqual([
-        200,
-        { intentId: id, state: "approved", nudge: false, execution: "refused" },
-      ])
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      const execute = vi.fn(() =>
+        Promise.resolve({ ok: true, upstreamRef: null, result: null } as const)
+      )
+      const raced = await call("POST", `/executions/${id}/retry`, {
+        cookie,
+        body: {},
+        execute,
+      })
+      expect([raced.status, code(raced)]).toEqual([409, "already_decided"])
+      expect(execute).not.toHaveBeenCalled()
+      release()
+      expect((await deciding).body).toMatchObject({ execution: "executed" })
     })
 
     it("leaves execution out when no executor is configured", async () => {
@@ -3977,7 +3958,6 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
       publicKey: () => Promise.resolve("synthetic-public-key"),
       notifyPending: () => undefined,
       notifyRecovery,
-      notifyExecution: () => Promise.resolve(),
     }
   })
 

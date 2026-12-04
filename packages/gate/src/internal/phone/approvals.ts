@@ -72,7 +72,9 @@ type ExecutionOutcome = NonNullable<GateDecisionResult["execution"]>
 /**
  * How an approved write ended, from the executor's answer (#913). A refusal before the claim leaves
  * the intent approved and unattempted, so it can run again; a failure moves the intent to failed;
- * an unknown or unresolved outcome keeps the claim and never runs again.
+ * an unknown or unresolved outcome keeps the claim and never runs again. `changed_during_execution`
+ * is also unknown: the external call had already returned when the stored intent turned out to have
+ * changed, so the write may have been sent and nothing was recorded for it.
  */
 function executionOutcome(
   state: PhoneState,
@@ -80,23 +82,39 @@ function executionOutcome(
   result: ExecutionResult
 ): ExecutionOutcome {
   if (result.ok) return "executed"
-  if (result.code === "outcome_unknown" || result.code === "outcome_unresolved")
+  if (
+    result.code === "outcome_unknown" ||
+    result.code === "outcome_unresolved" ||
+    result.code === "changed_during_execution"
+  )
     return "unknown"
   const row = state.db.prepare("SELECT state FROM intents WHERE id = ?").get(id)
   return row?.["state"] === "failed" ? "failed" : "refused"
 }
 
-/** Runs the approved write and tells the owner's phones when it did not run; the reply never waits on the push. */
+/**
+ * The intents whose approved write is running now, per database, whether started by the decision or
+ * by a retry: a retry then answers 409 instead of racing the claim and reporting `unknown` for a
+ * write that is still in flight.
+ */
+const executionInFlight = new WeakMap<DatabaseSync, Set<string>>()
+
+/** Runs the approved write and maps the executor's answer; the intent counts as running until it answers. */
 async function runApproved(
   state: PhoneState,
   id: string,
   execute: (id: string) => Promise<ExecutionResult>
 ): Promise<ExecutionOutcome> {
-  const outcome = executionOutcome(state, id, await execute(id))
-  if (outcome !== "executed") {
-    void state.push?.notifyExecution(outcome).catch(() => undefined)
+  const active = executionInFlight.get(state.db)
+  const running = active ?? new Set<string>()
+  if (active === undefined) executionInFlight.set(state.db, running)
+  running.add(id)
+  try {
+    return executionOutcome(state, id, await execute(id))
+  } finally {
+    running.delete(id)
+    if (running.size === 0) executionInFlight.delete(state.db)
   }
-  return outcome
 }
 
 export async function decision(
@@ -324,9 +342,6 @@ export async function undo(
   }
 }
 
-/** The intents whose `retry` is running now, per database: a second request answers 409 instead of racing the claim. */
-const retryInFlight = new WeakMap<DatabaseSync, Set<string>>()
-
 /**
  * Runs an approved write again with no new approval (#913): the case where the session bridge was
  * down and the executor refused before sending anything (`session_unavailable`), which leaves the
@@ -365,13 +380,9 @@ export async function retry(
       "this intent is not an approved write waiting to run"
     )
   }
-  const active = retryInFlight.get(state.db)
-  if (active?.has(id)) {
+  if (executionInFlight.get(state.db)?.has(id)) {
     return apiError(409, "already_decided", "this write is already running")
   }
-  const running = active ?? new Set<string>()
-  if (active === undefined) retryInFlight.set(state.db, running)
-  running.add(id)
   try {
     const response: GateRetryResult = {
       id,
@@ -380,8 +391,5 @@ export async function retry(
     return { status: 200, body: response }
   } catch {
     return apiError(503, "unavailable", "the write could not be run")
-  } finally {
-    running.delete(id)
-    if (running.size === 0) retryInFlight.delete(state.db)
   }
 }

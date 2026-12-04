@@ -632,33 +632,16 @@ describe("executor", () => {
       },
       body: () => Promise.resolve({ ok: true, text: "{}" }),
     })
-    const phone = (
-      f: ReturnType<typeof fixture>,
-      notifyExecution: (execution: "refused" | "failed" | "unknown") => void
-    ) => {
-      const state = {
-        db: s.db,
-        policy: s.policy,
-        webAuthn: WEBAUTHN,
-        push: {
-          publicKey: () => Promise.resolve("synthetic-public-key"),
-          notifyPending: () => undefined,
-          notifyRecovery: () => Promise.resolve(),
-          notifyExecution: (execution: "refused" | "failed" | "unknown") => {
-            notifyExecution(execution)
-            return Promise.resolve()
-          },
-        },
-      }
+    const phone = (f: ReturnType<typeof fixture>) => {
+      const state = { db: s.db, policy: s.policy, webAuthn: WEBAUTHN }
       return (id: string) =>
         retry(state, retryRequest(), id, (intent) => f.executor.execute(intent))
     }
 
-    it("runs the write once the bridge is back, with no new approval, and tells the phone only about the refusal", async () => {
+    it("runs the write once the bridge is back, with no new approval", async () => {
       const f = fixture()
       f.transport.mockRejectedValueOnce(new SessionUnavailableError())
-      const notified: string[] = []
-      const run = phone(f, (execution) => notified.push(execution))
+      const run = phone(f)
 
       expect(await run(f.id)).toEqual({
         status: 200,
@@ -673,7 +656,6 @@ describe("executor", () => {
       })
       expect(intentStatus(s.db, f.id)?.state).toBe("executed")
       expect(f.transport).toHaveBeenCalledTimes(2)
-      expect(notified).toEqual(["refused"])
 
       const again = await run(f.id)
       expect(again.status).toBe(409)
@@ -683,8 +665,7 @@ describe("executor", () => {
     it("answers unknown for a write that may have been sent and never sends it a second time", async () => {
       const f = fixture()
       f.transport.mockRejectedValueOnce(new SessionBridgeOutcomeUnknownError())
-      const notified: string[] = []
-      const run = phone(f, (execution) => notified.push(execution))
+      const run = phone(f)
 
       expect(await run(f.id)).toEqual({
         status: 200,
@@ -695,22 +676,36 @@ describe("executor", () => {
         body: { id: f.id, execution: "unknown" },
       })
       expect(f.transport).toHaveBeenCalledTimes(1)
-      expect(notified).toEqual(["unknown", "unknown"])
     })
 
     it("answers failed for an upstream error, which moves the intent out of approved", async () => {
       const f = fixture()
       f.transport.mockRejectedValueOnce(new Error("synthetic upstream error"))
-      const notified: string[] = []
-      const run = phone(f, (execution) => notified.push(execution))
+      const run = phone(f)
 
       expect(await run(f.id)).toEqual({
         status: 200,
         body: { id: f.id, execution: "failed" },
       })
       expect(intentStatus(s.db, f.id)?.state).toBe("failed")
-      expect(notified).toEqual(["failed"])
       expect((await run(f.id)).status).toBe(409)
+      expect(f.transport).toHaveBeenCalledTimes(1)
+    })
+
+    it("answers unknown when the stored intent changed after the write was sent, not failed", async () => {
+      const f = fixture()
+      f.transport.mockImplementation(() => {
+        s.db
+          .prepare("UPDATE intents SET payload_hash='tampered' WHERE id=?")
+          .run(f.id)
+        return Promise.resolve({ upstreamRef: "ref", result: { labels: [] } })
+      })
+      const run = phone(f)
+
+      expect(await run(f.id)).toEqual({
+        status: 200,
+        body: { id: f.id, execution: "unknown" },
+      })
       expect(f.transport).toHaveBeenCalledTimes(1)
     })
   })
