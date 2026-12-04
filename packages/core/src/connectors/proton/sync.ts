@@ -7,7 +7,14 @@ import { writeQueueFor } from "../../db/write-queue"
 import type { IngestAccount, IngestEntities } from "../ingest-entity"
 import type { ProtonConfig } from "./config"
 import { CONNECTOR_NAME } from "./manifest"
-import { isTextMime, parseMessage, attachmentText } from "../mail/parse"
+import {
+  isPdfMime,
+  isTextMime,
+  parseMessage,
+  attachmentText,
+} from "../mail/parse"
+import { pdfAttachmentText } from "../mail/pdf-text"
+import type { Parser } from "../../parsers/index"
 import { extractAddresses } from "../reply-target"
 import { computeMailSignals } from "../mail/phishing"
 import { callSource } from "./source"
@@ -16,6 +23,13 @@ import { healthAwareSyncRunner } from "../health-aware-sync"
 import type { ConnectorHealthReader } from "../health-aware-sync"
 
 export const CONNECTOR = "proton"
+
+export type SyncOptions = {
+  /** Reads PDF attachments. Without it a PDF is indexed with no text. */
+  parser?: Parser
+  /** Called after each batch commits, with the documents that batch submitted. */
+  onIngested?: (documents: readonly IndexedDocument[]) => void
+}
 
 export type FolderSyncResult = {
   folder: string
@@ -69,7 +83,8 @@ async function toDocuments(
   uid: number,
   entityId: string,
   mailboxId: string,
-  knownDomains: ReadonlySet<string>
+  knownDomains: ReadonlySet<string>,
+  parser: Parser | undefined
 ): Promise<IndexedDocument[]> {
   const parsed = await parseMessage(raw)
   const mailSignals = computeMailSignals(parsed, { knownDomains })
@@ -125,21 +140,29 @@ async function toDocuments(
     content: raw,
   }
   // One document per attachment, keyed off the message's hash so the same file attached to two
-  // different messages stays reachable from both. Non-text attachments are recorded with no text.
-  const attachments = parsed.attachments.map(
-    (attachment, index): IndexedDocument => ({
+  // different messages stays reachable from both. A PDF's text and pages come from the sandboxed
+  // parser; when it is absent or the parse fails, the attachment is recorded with no text and the
+  // message is still indexed. Other non-text attachments are recorded with no text.
+  const attachments: IndexedDocument[] = []
+  for (const [index, attachment] of parsed.attachments.entries()) {
+    const pdf =
+      parser !== undefined && isPdfMime(attachment.mime)
+        ? await pdfAttachmentText(parser, attachment)
+        : null
+    attachments.push({
       sha256: sha256(`${contentHash}:${index}`),
       source: CONNECTOR,
       sourceRef: `${key}#${index}`,
       mime: attachment.mime,
       entityId,
       title: attachment.filename,
-      body: isTextMime(attachment.mime)
-        ? (attachmentText(attachment) ?? "")
-        : "",
+      body:
+        pdf?.text ??
+        (isTextMime(attachment.mime) ? (attachmentText(attachment) ?? "") : ""),
+      ...(pdf === null ? {} : { pages: pdf.pages }),
       headers: { attachmentOf: key },
     })
-  )
+  }
   return [message, ...attachments]
 }
 
@@ -158,7 +181,8 @@ export async function syncFolder(
   source: ProtonMailSource,
   folder: string,
   batchSize: number,
-  account: IngestAccount
+  account: IngestAccount,
+  options: SyncOptions = {}
 ): Promise<FolderSyncResult> {
   const entityId = await ingestEntityId(CONNECTOR, account)
   const state = await callSource(() => source.folderState(folder))
@@ -206,7 +230,8 @@ export async function syncFolder(
         message.uid,
         entityId,
         account.accountRef,
-        knownDomains
+        knownDomains,
+        options.parser
       )
       const id = docs[0]?.headers?.messageId
       if (
@@ -236,6 +261,7 @@ export async function syncFolder(
         uidvalidity: state.uidValidity,
       })
     )
+    if (result.inserted > 0) options.onIngested?.(documents)
     inserted += result.inserted
     skipped += result.skipped + duplicates + skippedUids.length
     covered = last
@@ -265,13 +291,14 @@ export async function syncProton(
   db: DatabaseSync,
   source: ProtonMailSource,
   config: ProtonConfig,
-  entities: IngestEntities
+  entities: IngestEntities,
+  options: SyncOptions = {}
 ): Promise<FolderSyncResult[]> {
   const account: IngestAccount = { accountRef: config.username, entities }
   const results: FolderSyncResult[] = []
   for (const folder of config.folders)
     results.push(
-      await syncFolder(db, source, folder, config.batchSize, account)
+      await syncFolder(db, source, folder, config.batchSize, account, options)
     )
   return results
 }
@@ -282,9 +309,10 @@ export async function syncProtonWithHealth(
   db: DatabaseSync,
   source: ProtonMailSource,
   config: ProtonConfig,
-  entities: IngestEntities
+  entities: IngestEntities,
+  options: SyncOptions = {}
 ) {
   return healthAwareSyncRunner(gate)(CONNECTOR_NAME, () =>
-    syncProton(db, source, config, entities)
+    syncProton(db, source, config, entities, options)
   )
 }

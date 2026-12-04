@@ -604,6 +604,9 @@ type ProtonSyncRuntime = {
   source: ProtonMailSource
   /** The Bridge account; every folder it mirrors is ingested under it. */
   username: string
+  /** Reads PDF attachments. Without it a PDF is indexed with no text. */
+  parser?: Parser
+  onIngested?: (documents: readonly IndexedDocument[]) => void
   onBatchCommitted?: () => void
   log: DataPlane["log"]
 }
@@ -626,7 +629,8 @@ export function createProtonSyncRuntime(
           input.db,
           input.source,
           config,
-          input.profile
+          input.profile,
+          { parser: input.parser, onIngested: input.onIngested }
         )
         if (run.status === "synced") input.onBatchCommitted?.()
       } catch (error) {
@@ -1219,6 +1223,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       profile,
       source: createProtonMailClient({ socketPath: config.gateSocket }),
       username: config.api.protonUsername,
+      parser,
+      onIngested,
       onBatchCommitted,
       log,
     })
