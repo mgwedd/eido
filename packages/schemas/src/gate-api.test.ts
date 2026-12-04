@@ -31,6 +31,7 @@ import {
   validateGateProposeRefusal,
   validateGateProposeResult,
   validateGateRejectReason,
+  validateGateRetryResult,
   validateGateControlDenyReason,
   validateGateControlStatus,
   validateGateKeychainResult,
@@ -471,6 +472,47 @@ describe("decision result and error", () => {
     expect(
       validateGateDecisionResult({ intentId: "i-1", state: "rejected" }).ok
     ).toBe(true)
+  })
+
+  test.each(["executed", "refused", "failed", "unknown"])(
+    "a decision result may carry the %s execution outcome",
+    (execution) => {
+      expect(
+        validateGateDecisionResult({
+          intentId: "i-1",
+          state: "approved",
+          execution,
+        }).ok
+      ).toBe(true)
+    }
+  )
+
+  test("a decision result refuses an execution outcome outside the four", () => {
+    expect(
+      errorsOf(
+        validateGateDecisionResult({
+          intentId: "i-1",
+          state: "approved",
+          execution: "retrying",
+        })
+      )
+    ).toEqual([
+      '$.execution: must be one of "executed", "refused", "failed", "unknown"',
+    ])
+  })
+
+  test("a retry result needs the id and the outcome", () => {
+    expect(
+      validateGateRetryResult({ id: "i-1", execution: "refused" }).ok
+    ).toBe(true)
+    expect(errorsOf(validateGateRetryResult({ id: "i-1" }))).toEqual([
+      "$.execution: required",
+    ])
+    expect(
+      errorsOf(validateGateRetryResult({ id: "i-1", execution: "later" }))
+    ).toEqual([
+      '$.execution: must be one of "executed", "refused", "failed", "unknown"',
+    ])
   })
 
   test("a decision result cannot claim executed (approval is not execution)", () => {

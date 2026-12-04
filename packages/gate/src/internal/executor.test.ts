@@ -10,6 +10,8 @@ import { openControlDb } from "./control-db"
 import { createExecutor } from "./executor"
 import type { UpstreamRequest, UpstreamWriter, WriteRequest } from "./executor"
 import { intentHistory, intentStatus, propose } from "./intents"
+import { retry } from "./phone/approvals"
+import type { GateRequest } from "./http"
 import {
   SessionBridgeOutcomeUnknownError,
   SessionUnavailableError,
@@ -31,6 +33,7 @@ import {
   signedPin,
   sample,
   setup,
+  WEBAUTHN,
 } from "./test-fixtures"
 import type { Setup } from "./test-fixtures"
 
@@ -616,6 +619,95 @@ describe("executor", () => {
     expect(intentStatus(s.db, f.id)?.state).toBe("executed")
     expect(f.transport).toHaveBeenCalledTimes(2)
     expect(verifyChain(s.db).ok).toBe(true)
+  })
+
+  describe("owner retry of an approved write (#913)", () => {
+    const retryRequest = (): GateRequest => ({
+      method: "POST",
+      path: "/executions/x/retry",
+      query: new URLSearchParams(),
+      headers: {
+        host: "gate.example.invalid",
+        contentType: "application/json",
+      },
+      body: () => Promise.resolve({ ok: true, text: "{}" }),
+    })
+    const phone = (f: ReturnType<typeof fixture>) => {
+      const state = { db: s.db, policy: s.policy, webAuthn: WEBAUTHN }
+      return (id: string) =>
+        retry(state, retryRequest(), id, (intent) => f.executor.execute(intent))
+    }
+
+    it("runs the write once the bridge is back, with no new approval", async () => {
+      const f = fixture()
+      f.transport.mockRejectedValueOnce(new SessionUnavailableError())
+      const run = phone(f)
+
+      expect(await run(f.id)).toEqual({
+        status: 200,
+        body: { id: f.id, execution: "refused" },
+      })
+      expect(intentStatus(s.db, f.id)?.state).toBe("approved")
+      expect(attempts(f.id)).toEqual([])
+
+      expect(await run(f.id)).toEqual({
+        status: 200,
+        body: { id: f.id, execution: "executed" },
+      })
+      expect(intentStatus(s.db, f.id)?.state).toBe("executed")
+      expect(f.transport).toHaveBeenCalledTimes(2)
+
+      const again = await run(f.id)
+      expect(again.status).toBe(409)
+      expect(f.transport).toHaveBeenCalledTimes(2)
+    })
+
+    it("answers unknown for a write that may have been sent and never sends it a second time", async () => {
+      const f = fixture()
+      f.transport.mockRejectedValueOnce(new SessionBridgeOutcomeUnknownError())
+      const run = phone(f)
+
+      expect(await run(f.id)).toEqual({
+        status: 200,
+        body: { id: f.id, execution: "unknown" },
+      })
+      expect(await run(f.id)).toEqual({
+        status: 200,
+        body: { id: f.id, execution: "unknown" },
+      })
+      expect(f.transport).toHaveBeenCalledTimes(1)
+    })
+
+    it("answers failed for an upstream error, which moves the intent out of approved", async () => {
+      const f = fixture()
+      f.transport.mockRejectedValueOnce(new Error("synthetic upstream error"))
+      const run = phone(f)
+
+      expect(await run(f.id)).toEqual({
+        status: 200,
+        body: { id: f.id, execution: "failed" },
+      })
+      expect(intentStatus(s.db, f.id)?.state).toBe("failed")
+      expect((await run(f.id)).status).toBe(409)
+      expect(f.transport).toHaveBeenCalledTimes(1)
+    })
+
+    it("answers unknown when the stored intent changed after the write was sent, not failed", async () => {
+      const f = fixture()
+      f.transport.mockImplementation(() => {
+        s.db
+          .prepare("UPDATE intents SET payload_hash='tampered' WHERE id=?")
+          .run(f.id)
+        return Promise.resolve({ upstreamRef: "ref", result: { labels: [] } })
+      })
+      const run = phone(f)
+
+      expect(await run(f.id)).toEqual({
+        status: 200,
+        body: { id: f.id, execution: "unknown" },
+      })
+      expect(f.transport).toHaveBeenCalledTimes(1)
+    })
   })
 
   it("keeps the Undo when the session bridge was not reached, then runs it once it is", async () => {
