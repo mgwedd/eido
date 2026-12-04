@@ -103,6 +103,11 @@ import {
 } from "./connectors/proton/index"
 import type { ProtonMailSource } from "./connectors/proton/index"
 import { syncReplyObligations } from "./obligations/replies"
+import {
+  createExtractor,
+  extractIngested,
+  queuedModelClient,
+} from "./extraction/index"
 import { writeQueueFor } from "./db/write-queue"
 import {
   createCardBuilders,
@@ -970,7 +975,61 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     scheduleReplies()
     scheduleTriage()
   }
+  // The extractions table exists once the ledger is applied (not while `ledger_pending`).
+  const hasExtractions =
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'extractions'"
+      )
+      .get() !== undefined
+  const extractionAbort = new AbortController()
+  let extractionScheduling = Promise.resolve()
+  // One document at a time, every model call on the queue's background lane behind any Ask.
+  const scheduleExtraction = (documents: readonly IndexedDocument[]): void => {
+    if (!hasExtractions || extractionAbort.signal.aborted) return
+    extractionScheduling = extractionScheduling.then(async () => {
+      try {
+        const [queue, modelId, profileRow] = await Promise.all([
+          model.getQueue(),
+          model.getModelId(),
+          profile.getProfile(),
+        ])
+        const extractor = createExtractor({
+          db,
+          model: queuedModelClient(queue),
+          config: { model: modelId },
+          gate,
+          triage: triageConfigFrom(
+            config.api.triage ?? {},
+            profileRow?.timezone ?? "Etc/UTC"
+          ),
+          log: (event) => log(event.event, { docId: event.docId }),
+        })
+        await extractIngested(extractor, documents, {
+          signal: extractionAbort.signal,
+          onResult: (docId, result) =>
+            log("document_extracted", {
+              docId,
+              status: result.status,
+              obligations: String(result.obligationIds.length),
+              confirmations: String(result.confirmations.length),
+            }),
+          onError: (docId, error) =>
+            log("extraction_failed", {
+              docId,
+              reason: error instanceof Error ? error.message : "unknown error",
+            }),
+        })
+      } catch (error) {
+        if (extractionAbort.signal.aborted) return
+        log("extraction_failed", {
+          reason: error instanceof Error ? error.message : "unknown error",
+        })
+      }
+    })
+  }
   const onIngested = (documents: readonly IndexedDocument[]): void => {
+    scheduleExtraction(documents)
     digestScheduling = digestScheduling.then(async () => {
       try {
         scheduleIngestedDigests(db, await getDigestService(), documents)
@@ -1163,6 +1222,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       appleCalendarTimer?.stop()
       simplefinTimer?.stop()
       clearInterval(triageTimer)
+      extractionAbort.abort()
       brief.stop()
       await brief.whenIdle()
       await gmailTimer?.inFlight()
@@ -1171,6 +1231,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       await simplefinTimer?.inFlight()
       await simplefin?.idle()
       await digestScheduling
+      await extractionScheduling
       await replyScheduling
       await triageScheduling
       await digestService?.whenIdle()

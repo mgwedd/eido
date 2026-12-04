@@ -34,3 +34,9 @@ export type {
   Passage,
   ReplyCheck,
 } from "./types"
+export {
+  extractIngested,
+  isExtractableMime,
+  queuedModelClient,
+} from "./ingest"
+export type { ExtractIngestedOptions } from "./ingest"
