@@ -158,6 +158,7 @@ describe("hasEditForm", () => {
     ["apple.reminder_create", true],
     ["file.create", true],
     ["file.rename", true],
+    ["file.move", true],
     ["things.add_todo", true],
     ["things.add_project", true],
     ["things.schedule_todo", true],
@@ -173,8 +174,7 @@ describe("hasEditForm", () => {
     ["file.delete", false],
     ["things.complete_todo", false],
     ["things.cancel_todo", false],
-    // Left out until their pickers or gate operation exist (follow-up issues).
-    ["file.move", false],
+    // Not an intent kind.
     ["reminder.create", false],
     ["toString", false],
   ])("%s", (kind, expected) => {
@@ -766,5 +766,144 @@ describe("buildEditedIntent for the new kinds", () => {
   test("hasEdits sees a flipped All day switch", () => {
     expect(hasEdits(APPLE_TIMED, { allDay: "true" })).toBe(true)
     expect(hasEdits(APPLE_TIMED, { allDay: "false" })).toBe(false)
+  })
+})
+
+const PICKER_EVENT = JSON.stringify({
+  kind: "apple.event_create",
+  args: {
+    calendarId: "cal-home",
+    title: "Dentist",
+    start: "2026-11-01T14:00:00Z",
+    end: "2026-11-01T15:00:00Z",
+    allDay: false,
+  },
+})
+
+const PICKER_REMINDER = JSON.stringify({
+  kind: "apple.reminder_create",
+  args: { listId: "list-errands", title: "Call" },
+})
+
+const MOVE = JSON.stringify({
+  kind: "file.move",
+  args: {
+    root: "notes",
+    path: "inbox/plan.md",
+    toPath: "projects/2026/plan.md",
+  },
+})
+
+describe("the Calendar, List and Folder pickers", () => {
+  test("an Apple event's Calendar follows All day and holds the calendar id", () => {
+    expect(
+      editableFields(PICKER_EVENT)
+        .filter((field) => field.type === "choice")
+        .map((field) => [field.key, field.label, field.source, field.initial])
+    ).toEqual([["calendarId", "Calendar", "calendars", "cal-home"]])
+    expect(editableFields(PICKER_EVENT).map((field) => field.key)).toEqual([
+      "title",
+      "start",
+      "end",
+      "allDay",
+      "calendarId",
+      "location",
+      "notes",
+    ])
+  })
+
+  test("an Apple reminder's List sits after Due and holds the list id", () => {
+    expect(editableFields(PICKER_REMINDER).map((field) => field.key)).toEqual([
+      "title",
+      "due",
+      "listId",
+      "notes",
+    ])
+    expect(
+      editableFields(PICKER_REMINDER).find((field) => field.key === "listId")
+    ).toMatchObject({
+      label: "List",
+      source: "reminderLists",
+      initial: "list-errands",
+    })
+  })
+
+  test("a file move offers one Folder field: the folder it moves to, within its own root", () => {
+    expect(editableFields(MOVE)).toEqual([
+      {
+        key: "toPath",
+        label: "Folder",
+        type: "choice",
+        source: "folders",
+        root: "notes",
+        initial: "projects/2026",
+      },
+    ])
+  })
+
+  test("a move to the top of the root shows an empty folder", () => {
+    const move = JSON.stringify({
+      kind: "file.move",
+      args: { root: "notes", path: "inbox/plan.md", toPath: "plan.md" },
+    })
+    expect(editableFields(move)[0]?.initial).toBe("")
+  })
+
+  test("a file move without its root offers no Folder field, since there is nothing to list", () => {
+    const move = JSON.stringify({
+      kind: "file.move",
+      args: { path: "inbox/plan.md", toPath: "projects/plan.md" },
+    })
+    expect(editableFields(move)).toEqual([])
+  })
+
+  test("a picked calendar and list replace calendarId and listId and keep everything else", () => {
+    expect(buildEditedIntent(PICKER_EVENT, { calendarId: "cal-work" })).toEqual(
+      {
+        kind: "apple.event_create",
+        args: {
+          calendarId: "cal-work",
+          title: "Dentist",
+          start: "2026-11-01T14:00:00Z",
+          end: "2026-11-01T15:00:00Z",
+          allDay: false,
+        },
+      }
+    )
+    expect(buildEditedIntent(PICKER_REMINDER, { listId: "list-work" })).toEqual(
+      {
+        kind: "apple.reminder_create",
+        args: { listId: "list-work", title: "Call" },
+      }
+    )
+  })
+
+  test("a picked folder becomes toPath with the file name kept", () => {
+    expect(buildEditedIntent(MOVE, { toPath: "archive" })).toEqual({
+      kind: "file.move",
+      args: { root: "notes", path: "inbox/plan.md", toPath: "archive/plan.md" },
+    })
+    expect(buildEditedIntent(MOVE, { toPath: "a/b/c" })).toMatchObject({
+      args: { toPath: "a/b/c/plan.md" },
+    })
+  })
+
+  test("the root as the folder moves the file to the top level", () => {
+    expect(buildEditedIntent(MOVE, { toPath: "" })).toMatchObject({
+      args: { toPath: "plan.md" },
+    })
+  })
+
+  test("a folder left as it was keeps toPath exactly", () => {
+    expect(buildEditedIntent(MOVE, { toPath: "projects/2026" })).toEqual({
+      kind: "file.move",
+      args: {
+        root: "notes",
+        path: "inbox/plan.md",
+        toPath: "projects/2026/plan.md",
+      },
+    })
+    expect(hasEdits(MOVE, { toPath: "projects/2026" })).toBe(false)
+    expect(hasEdits(MOVE, { toPath: "archive" })).toBe(true)
   })
 })

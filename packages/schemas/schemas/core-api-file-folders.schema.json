@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiFileFolders",
+  "description": "Response of GET /files/folders?root=<id> (#991): the folders inside an approved file root, as slash-separated paths relative to the root, sorted. The root itself is not listed (it is the empty path). truncated is true when the walk stopped at its limits and the list may be incomplete.",
+  "type": "object",
+  "properties": {
+    "folders": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+    },
+    "truncated": { "type": "boolean" }
+  },
+  "required": ["folders", "truncated"],
+  "additionalProperties": false
+}

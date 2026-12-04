@@ -10,6 +10,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  REVIEWED_MANIFESTS,
+  validateConnectorManifest,
   validateGateAuditChainStatus,
   validateGateAuditPage,
   validateGateBackupStatus,
@@ -43,6 +45,7 @@ import {
 import type { GateIntentInjection } from "@eido/schemas"
 import type { Body, GateRequest, Handler, Reply } from "./http"
 import { append } from "./audit"
+import { APPLE_CONNECTOR } from "./apple/apple-routes"
 import {
   beginConnectorRead,
   recordConnectorAccountEmail,
@@ -2478,6 +2481,84 @@ describe("phoneHandler: approvals", () => {
       })
       expect([reply.status, code(reply)]).toEqual([403, "forbidden"])
       expect(intentState(created.intentId)).toBe("pending")
+    })
+
+    // The edit form's Calendar, List and Folder pickers (#991) change calendarId, listId and
+    // toPath. Each edit must pass at the tier the original had: the proposal is proactive, so
+    // it is held for approval whatever the operation's own tier.
+    describe.each([
+      {
+        kind: "apple.event_create",
+        field: "calendarId",
+        after: "cal-2",
+      },
+      {
+        kind: "apple.reminder_create",
+        field: "listId",
+        after: "list-2",
+      },
+      {
+        kind: "file.move",
+        field: "toPath",
+        after: "archive/2026/a.txt",
+      },
+    ] as const)("a $kind", ({ kind, field, after }) => {
+      const pendingProactive = async () => {
+        await signedFileRoots(s.db, {
+          roots: [
+            {
+              id: "notes",
+              root: {
+                path: "/synthetic/notes",
+                dev: "1",
+                ino: "2",
+                trashDir: "trash",
+              },
+            },
+          ],
+        })
+        const apple = validateConnectorManifest(
+          structuredClone(REVIEWED_MANIFESTS[APPLE_CONNECTOR])
+        )
+        if (!apple.ok) throw new Error(apple.errors.join("; "))
+        signedPin(s.db, apple.value)
+        const created = propose(s.db, s.policy, {
+          intent: sample(kind),
+          origin: "proactive",
+        })
+        if (!created.ok || created.state !== "pending")
+          throw new Error("not pending")
+        return created
+      }
+
+      it(`takes a new ${field} at the same tier and replaces the original`, async () => {
+        const created = await pendingProactive()
+        const reply = await call(
+          "POST",
+          `/approvals/${created.intentId}/edit`,
+          {
+            cookie,
+            body: { intent: sample(kind, { [field]: after }) },
+          }
+        )
+        expect(reply.status).toBe(200)
+        const parsed = validateGatePrepareApproval(reply.body)
+        if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+        expect(parsed.value).toMatchObject({
+          kind,
+          editedFrom: created.intentId,
+          state: "pending",
+        })
+        expect(JSON.parse(parsed.value.payload)).toMatchObject({
+          args: { [field]: after },
+        })
+        expect(intentState(created.intentId)).toBe("rejected")
+        expect(
+          s.db
+            .prepare("SELECT tier FROM intents WHERE id = ?")
+            .get(parsed.value.intentId)?.["tier"]
+        ).toBe(created.tier)
+      })
     })
 
     it.each([

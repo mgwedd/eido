@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiAppleTargets",
+  "description": "Response of GET /apple/targets (#991): the writable Apple calendars and reminder lists the edit form offers. Served only when the Apple connector is configured; a list the Helper cannot read comes back empty.",
+  "type": "object",
+  "properties": {
+    "calendars": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "$ref": "core-api-apple-target.schema.json"
+      }
+    },
+    "reminderLists": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "$ref": "core-api-apple-target.schema.json"
+      }
+    }
+  },
+  "required": ["calendars", "reminderLists"],
+  "additionalProperties": false
+}

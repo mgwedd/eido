@@ -35,6 +35,8 @@ import {
   validateCoreApiError,
   validateCoreApiConversationSearch,
   validateCoreApiConversationGet,
+  validateCoreApiAppleTargets,
+  validateCoreApiFileFolders,
   validateDocumentTypeClassification,
 } from "./index"
 import type { JsonSchema } from "./index"
@@ -1224,5 +1226,40 @@ describe("core API proposal schemas", () => {
         ],
       }).ok
     ).toBe(false)
+  })
+})
+
+describe("edit form pickers (#991)", () => {
+  test("apple targets carry an id and a title for each calendar and list", () => {
+    expect(
+      validateCoreApiAppleTargets({
+        calendars: [{ id: "cal-1", title: "Home" }],
+        reminderLists: [],
+      }).ok
+    ).toBe(true)
+    expect(
+      validateCoreApiAppleTargets({
+        calendars: [{ id: "", title: "Home" }],
+        reminderLists: [],
+      }).ok
+    ).toBe(false)
+    expect(
+      validateCoreApiAppleTargets({
+        calendars: [],
+        reminderLists: [{ id: "list-1", title: "Errands", writable: true }],
+      }).ok
+    ).toBe(false)
+    expect(validateCoreApiAppleTargets({ calendars: [] }).ok).toBe(false)
+  })
+
+  test("a folder list needs the truncated flag and non-empty paths", () => {
+    expect(
+      validateCoreApiFileFolders({ folders: ["Taxes/2026"], truncated: false })
+        .ok
+    ).toBe(true)
+    expect(
+      validateCoreApiFileFolders({ folders: [""], truncated: false }).ok
+    ).toBe(false)
+    expect(validateCoreApiFileFolders({ folders: [] }).ok).toBe(false)
   })
 })

@@ -142,6 +142,8 @@ export {
   validateCoreApiMailSignals,
   validateCoreApiConversationSearch,
   validateCoreApiConversationGet,
+  validateCoreApiAppleTargets,
+  validateCoreApiFileFolders,
   validateCoreApiSimpleFinSync,
   validateCoreApiSimpleFinAccount,
   validateCoreApiSimpleFinAccountList,

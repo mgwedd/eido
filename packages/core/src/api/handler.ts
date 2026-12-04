@@ -83,6 +83,10 @@ import {
   listObligationsRoute,
 } from "./obligations-route"
 import { TRANSACTIONS_PATH, listTransactionsRoute } from "./transactions-route"
+import { APPLE_TARGETS_PATH, appleTargetsRoute } from "./apple-targets-route"
+import type { AppleTargetsDeps } from "./apple-targets-route"
+import { FILE_FOLDERS_PATH, fileFoldersRoute } from "./file-folders-route"
+import type { FileFoldersDeps } from "./file-folders-route"
 
 export interface ApiDeps {
   profile: ProfileStore
@@ -92,6 +96,10 @@ export interface ApiDeps {
   syncSimpleFin?: SimpleFinSyncer
   /** SimpleFIN accounts and their entities (#545). When absent (SimpleFIN is not configured), the routes are not served. */
   simplefinAccounts?: SimpleFinAccountsDeps
+  /** The Apple calendars and reminder lists the edit form offers (#991). Absent: Apple is not configured, so the route is not served. */
+  appleTargets?: AppleTargetsDeps
+  /** The folders of an approved file root, for the edit form's Folder picker (#991). Absent: no file connector, so the route is not served. */
+  fileFolders?: FileFoldersDeps
   /** Accounts the configured connectors have reported. Absent: none are configured. */
   connectorAccounts?: () => readonly KnownAccount[]
   /** The Proton account the assistant sends from. Absent: Proton is not configured. */
@@ -579,6 +587,18 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       )
       if (result.ok) return json(result.body)
       return failure(result.code, result.message, { fields: result.fields })
+    }
+
+    if (path === APPLE_TARGETS_PATH && deps.appleTargets !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      return json(await appleTargetsRoute(deps.appleTargets))
+    }
+
+    if (path === FILE_FOLDERS_PATH && deps.fileFolders !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      const result = await fileFoldersRoute(deps.fileFolders, url.searchParams)
+      if (result.ok) return json(result.body)
+      return failure(result.code, result.message)
     }
 
     if (path === TRANSACTIONS_PATH && deps.documents !== undefined) {

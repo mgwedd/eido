@@ -9,6 +9,8 @@ import type { DocumentsDeps } from "./documents-route"
 import type { ConversationStore } from "../conversation/store"
 import type { KeyObject } from "node:crypto"
 import { createRoleGuard } from "./caller-role"
+import type { AppleTargetsDeps } from "./apple-targets-route"
+import type { FileFoldersDeps } from "./file-folders-route"
 import { createApiHandler } from "./handler"
 import type { ApiHandler } from "./handler"
 import type { ConfirmCardResolver } from "./confirm-card-route"
@@ -68,6 +70,10 @@ export type CoreApiOptions = {
   profile: ProfileStore
   /** Gate-owned read-only connector health projection for the Today page. */
   connectorHealth?: () => Promise<GateConnectorHealth["connectors"]>
+  /** The Apple calendars and lists behind `/apple/targets`; unset when Apple is not configured. */
+  appleTargets?: AppleTargetsDeps
+  /** The folder listing behind `/files/folders`. */
+  fileFolders?: FileFoldersDeps
   /** Accounts the configured connectors have reported, behind `/connectors/accounts`. */
   connectorAccounts?: () => readonly KnownAccount[]
   /** The Proton account behind `/connectors/send-from`. */
@@ -115,6 +121,8 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
     createApiHandler({
       profile: options.profile,
       connectorHealth: options.connectorHealth,
+      appleTargets: options.appleTargets,
+      fileFolders: options.fileFolders,
       connectorAccounts: options.connectorAccounts,
       sendFrom: options.sendFrom,
       ask: options.ask,

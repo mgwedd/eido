@@ -7,6 +7,7 @@ import type { GateIntentOrigin } from "@eido/schemas"
 import { createFilesWriteFacade } from "./facade"
 import { checkRelativeFilePath, FileError } from "./path"
 import { pdfText } from "./pdf"
+import { listFolders } from "./folders"
 import type { Parser } from "../../parsers/index"
 import { ingestBatch } from "../../index/ingest"
 import type { IndexedDocument, DocumentHeadChange } from "../../index/ingest"
@@ -338,6 +339,16 @@ export function createFilesFacade({
     },
     sync: scan,
     roots: () => files.roots(),
+    /** The folders inside an approved root, for the edit form's Folder picker (#991). */
+    async folders(root: string) {
+      if (!(await files.roots()).roots.some(({ id }) => id === root))
+        throw new FileError("path_not_allowed")
+      return listFolders(async (path) => {
+        const listed = await perform({ op: "list", root, path })
+        if (listed.op !== "list") throw new FileError("read_failed")
+        return listed
+      })
+    },
   }
 }
 export type FilesFacade = ReturnType<typeof createFilesFacade>

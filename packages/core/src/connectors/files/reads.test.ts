@@ -474,3 +474,41 @@ describe("allowed local file reads and indexing", () => {
     ).rejects.toMatchObject({ code: "invalid_payload" })
   })
 })
+
+describe("folders for the edit form's Folder picker", () => {
+  it("lists the directories of an approved root through the gate's list op", async () => {
+    const f = fixture()
+    f.docs.set("Taxes/2026/w2.pdf", encoded("x"))
+    f.docs.set("Taxes/readme.txt", encoded("x"))
+    f.docs.set("top.md", encoded("x"))
+    await expect(f.facade.folders("docs")).resolves.toEqual({
+      folders: ["Taxes", "Taxes/2026"],
+      truncated: false,
+    })
+    expect(f.perform.mock.calls.map(([request]) => request)).toEqual([
+      { op: "list", root: "docs", path: "" },
+      { op: "list", root: "docs", path: "Taxes" },
+      { op: "list", root: "docs", path: "Taxes/2026" },
+    ])
+  })
+
+  it("refuses a root the gate did not approve before any list call", async () => {
+    const f = fixture()
+    await expect(f.facade.folders("elsewhere")).rejects.toMatchObject({
+      code: "path_not_allowed",
+    })
+    expect(f.perform).not.toHaveBeenCalled()
+  })
+
+  it("fails with a typed error when the helper answers with another operation", async () => {
+    const f = fixture()
+    f.perform.mockResolvedValue({
+      ok: true,
+      op: "read",
+      contentBase64: "",
+    })
+    await expect(f.facade.folders("docs")).rejects.toMatchObject({
+      code: "read_failed",
+    })
+  })
+})
