@@ -2,7 +2,11 @@ import type { DatabaseSync } from "node:sqlite"
 import { INTENT_PROMPT_TEXT, INTENT_RESULT_JSON_SCHEMA } from "@eido/schemas"
 import type { JsonSchema } from "@eido/schemas"
 import { COMPACTION_LEGEND } from "../context/compact"
-import { APPLE_EVENT_UPDATE_KIND } from "../context/tools"
+import {
+  APPLE_EVENT_CREATE_KIND,
+  APPLE_EVENT_UPDATE_KIND,
+  APPLE_REMINDER_CREATE_KIND,
+} from "../context/tools"
 import { blockParts } from "../context/pack-store"
 import type { ContextPack } from "../context/pack-store"
 import { MATERIAL_RULES } from "../inference/fence"
@@ -63,6 +67,14 @@ export const TODO_ARG_ORDER_NOTE =
 export const APPLE_EVENT_UPDATE_NOTE =
   "For apple.event_update, copy id from the uid and calendarId from the calendarId of the event in the Events block, and give title, start, end and allDay as the event should be after the change: copy every one the request does not change. Leave out location and notes unless the request changes them: they are kept as they are. A moved event keeps its length unless the request says otherwise. It cannot cancel or delete an event: when the request asks for that, answer none."
 
+/**
+ * Added to the task only when an Apple create kind is offered (#948), like `APPLE_EVENT_UPDATE_NOTE`.
+ * The calendar kinds overlap (`calendar.create` sends an invitation from the Proton calendar), so the
+ * note says which kind carries which request.
+ */
+export const APPLE_CREATE_NOTE =
+  "For apple.event_create, copy calendarId from a calendar in the Apple calendars block and give title, start, end and allDay; it puts an event on the owner's own Apple calendar and invites nobody. For apple.reminder_create, copy listId from a list in the Apple reminder lists block and give a title; give due only when the request names a date or time. A request to remind the owner of something is apple.reminder_create, never an event. Leave out location and notes unless the request gives them. When the request leaves out something the intent needs, such as when the event happens, answer none instead of guessing."
+
 /** The pack members that are messages (not attachments), with the ids an intent may use. */
 export function referableMessages(
   db: DatabaseSync,
@@ -95,6 +107,8 @@ export interface PromptInput {
   todos?: readonly PromptPart[]
   /** The rendered Events block (`renderEventsBlock`); absent or empty when no event matched. */
   events?: readonly PromptPart[]
+  /** The rendered Apple targets block (`renderAppleTargetsBlock`); absent when no Apple create kind is offered. */
+  appleTargets?: readonly PromptPart[]
 }
 
 /**
@@ -142,7 +156,7 @@ export function retryNote(failures: readonly ProposalFailure[]): string {
 
 /**
  * The stable prefix, then one user message: the ids the intents may use, the pack's material
- * blocks, the Todos and Events blocks when there are any, then the offered kinds and the owner's request, after the last block. A retry passes
+ * blocks, the Todos, Events and Apple targets blocks when there are any, then the offered kinds and the owner's request, after the last block. A retry passes
  * the failures of the first reply, which adds the retry note at the end.
  */
 export function buildProposalRequest(
@@ -165,6 +179,10 @@ export function buildProposalRequest(
     ...(input.kinds.includes(APPLE_EVENT_UPDATE_KIND)
       ? [APPLE_EVENT_UPDATE_NOTE]
       : []),
+    ...(input.kinds.includes(APPLE_EVENT_CREATE_KIND) ||
+    input.kinds.includes(APPLE_REMINDER_CREATE_KIND)
+      ? [APPLE_CREATE_NOTE]
+      : []),
     ...(failures.length === 0 ? [] : [retryNote(failures)]),
   ]
   const content: PromptPart[] = [
@@ -172,6 +190,7 @@ export function buildProposalRequest(
     ...input.pack.blocks.flatMap(blockParts),
     ...(input.todos ?? []),
     ...(input.events ?? []),
+    ...(input.appleTargets ?? []),
     `\n\n${task.join("\n\n")}`,
   ]
   return {

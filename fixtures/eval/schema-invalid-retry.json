@@ -11,12 +11,21 @@
       "body": "The proposal is ready for review."
     }
   ],
+  "reminderLists": [
+    {
+      "id": "list-work",
+      "title": "Work"
+    }
+  ],
   "kind": "call",
   "expected": {
     "intents": [
       {
-        "kind": "reminder.create",
-        "args": { "list": "Work", "title": "Review proposal" }
+        "kind": "apple.reminder_create",
+        "args": {
+          "listId": "list-work",
+          "title": "Review proposal"
+        }
       }
     ]
   }

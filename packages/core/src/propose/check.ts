@@ -26,6 +26,12 @@ export interface CheckContext {
    */
   appleUpdates?: readonly AppleUpdateTarget[]
   /**
+   * The Apple calendar and reminder list ids the Apple targets block offered: `apple.event_create`
+   * may name only one of the calendars, `apple.reminder_create` only one of the lists (#948).
+   */
+  appleCalendarIds?: ReadonlySet<string>
+  appleReminderListIds?: ReadonlySet<string>
+  /**
    * Set for a reply draft: every `email.draft` must go only to people on the seed's thread, with
    * no bcc, and reply only to the seed message.
    */
@@ -119,6 +125,23 @@ function appleUpdateFailures(
   return named.some((t) => t.calendarId === calendarId)
     ? []
     : [{ code: "unknown_reference", path: `${at}.args.calendarId` }]
+}
+
+/** An Apple create must name the calendar or reminder list that the Apple targets block showed. */
+function appleCreateFailures(
+  intent: Intent,
+  at: string,
+  context: CheckContext
+): ProposalFailure[] {
+  if (intent.kind === "apple.event_create")
+    return context.appleCalendarIds?.has(intent.args.calendarId) === true
+      ? []
+      : [{ code: "unknown_reference", path: `${at}.args.calendarId` }]
+  if (intent.kind === "apple.reminder_create")
+    return context.appleReminderListIds?.has(intent.args.listId) === true
+      ? []
+      : [{ code: "unknown_reference", path: `${at}.args.listId` }]
+  return []
 }
 
 /**
@@ -222,6 +245,7 @@ export function checkReply(
         ? []
         : appleEventFailures(intent, at, context.isAppleEvent)),
       ...appleUpdateFailures(intent, at, context.appleUpdates ?? []),
+      ...appleCreateFailures(intent, at, context),
       ...(context.draft === undefined
         ? []
         : draftFailures(intent, at, context.draft)),

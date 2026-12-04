@@ -383,3 +383,55 @@ describe("carryAppleDetails", () => {
     expect(carryAppleDetails(update("e-9"), TARGETS)).toEqual(update("e-9"))
   })
 })
+
+describe("checkReply Apple creates", () => {
+  const apple = {
+    kinds: new Set(["apple.event_create", "apple.reminder_create"]),
+    referable: [],
+    appleCalendarIds: new Set(["cal-1"]),
+    appleReminderListIds: new Set(["list-1"]),
+  }
+  const event = (calendarId: string) => ({
+    kind: "apple.event_create",
+    args: {
+      calendarId,
+      title: "Lunch",
+      start: "2030-03-04T12:00:00.000Z",
+      end: "2030-03-04T13:00:00.000Z",
+      allDay: false,
+    },
+  })
+  const reminder = (listId: string) => ({
+    kind: "apple.reminder_create",
+    args: { listId, title: "Call Cleo" },
+  })
+
+  test("an event on a listed calendar and a reminder on a listed list pass", () => {
+    expect(checkReply(reply(event("cal-1")), apple, 5).ok).toBe(true)
+    expect(checkReply(reply(reminder("list-1")), apple, 5).ok).toBe(true)
+  })
+
+  test("an event on a calendar that was not listed names calendarId", () => {
+    expect(checkReply(reply(event("cal-9")), apple, 5)).toEqual({
+      ok: false,
+      failures: [
+        { code: "unknown_reference", path: "$.intents[0].args.calendarId" },
+      ],
+    })
+  })
+
+  test("a reminder on a list that was not listed names listId", () => {
+    expect(checkReply(reply(reminder("cal-1")), apple, 5)).toEqual({
+      ok: false,
+      failures: [
+        { code: "unknown_reference", path: "$.intents[0].args.listId" },
+      ],
+    })
+  })
+
+  test("with no targets shown, any create is refused", () => {
+    const bare = { kinds: apple.kinds, referable: [] }
+    expect(checkReply(reply(event("cal-1")), bare, 5).ok).toBe(false)
+    expect(checkReply(reply(reminder("list-1")), bare, 5).ok).toBe(false)
+  })
+})

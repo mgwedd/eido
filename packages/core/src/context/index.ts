@@ -22,5 +22,6 @@ export {
   selectTools,
 } from "./tools"
 export type { ContextBudgets, TaskType, ToolArea } from "./tools"
+export { renderAppleTargetsBlock } from "./apple-targets"
 export { listOpenTodos, renderTodosBlock } from "./todos"
 export type { OpenTodos, TodoLine } from "./todos"
