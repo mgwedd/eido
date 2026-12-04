@@ -232,7 +232,7 @@ Core reads Apple calendars through the gate's read-only EventKit API (#749, #751
 
 Core environment:
 
-- `EIDO_APPLE_CALENDARS`: `*` reads every calendar the Helper lists; otherwise a comma-separated list of EventKit calendar ids. Unset or empty, core does not read Apple calendars.
+- `EIDO_APPLE_CALENDARS`: `*` reads every calendar the Helper lists; otherwise a comma-separated list of EventKit calendar ids. Unset or empty, core does not read Apple calendars and does not offer Apple writes: the request box proposes `apple.event_create` and `apple.reminder_create` only while this is set. To get reminders with the least calendar access, set it to one calendar's id; core still reads and indexes that calendar, since there is no reminders-only setting (#984).
 
 Every five minutes core reads each enabled calendar from 14 days ago to 180 days ahead and indexes its events under source `apple-eventkit`. A successful read replaces that calendar's events in that window, so an event moved out of the window leaves the index until the window reaches its new time. A read that reports skipped items, or returns items core cannot index (another calendar's event, a repeated id, an id too long to cite), adds the rest and removes nothing; the log counts both. A failed read changes nothing. Each calendar read is listed as an account on the Profile page, named `Apple Calendar: <title>`; its events go to the assigned entity, else to the default entity, and are not stored while neither exists.
 
