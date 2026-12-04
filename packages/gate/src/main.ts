@@ -59,6 +59,7 @@ import {
 import { createSupervisorClient } from "./internal/supervisor-client"
 import { listReviewedManifests, readReviewedManifest } from "./internal/repin"
 import { createPushNotifier } from "./internal/push-notify"
+import type { ExecutionAlert } from "./internal/push-notify"
 import {
   generateVapidPrivateKey,
   vapidAuthorization,
@@ -905,6 +906,8 @@ export async function runGate(
               publicKey: async () => vapidPublicKey(await readKey(push.keys)),
               notifyPending: () => notifier?.notifyPending(),
               notifyRecovery: async () => notifier?.notifyRecovery(),
+              notifyExecution: async (execution: ExecutionAlert) =>
+                notifier?.notifyExecution(execution),
             },
           }),
     })

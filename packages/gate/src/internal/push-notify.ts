@@ -31,12 +31,29 @@ export function recoveryPayload(): string {
   return JSON.stringify({ v: 1, recovery: "started" })
 }
 
-function auditRecoveryPush(db: DatabaseSync, action: string, id: string): void {
+/** How an approved write ended without running: nothing sent, a failure, or a possibly sent request. */
+export type ExecutionAlert = "refused" | "failed" | "unknown"
+
+/**
+ * The execution alert's only wire payload: that an approved write did not run, and how. It never
+ * names the intent, its kind or any content.
+ */
+export function executionPayload(execution: ExecutionAlert): string {
+  return JSON.stringify({ v: 1, execution })
+}
+
+function auditAlertPush(
+  db: DatabaseSync,
+  name: "recovery" | "execution",
+  detail: Record<string, string>,
+  action: string,
+  id: string
+): void {
   append(db, {
     actor: "system",
-    action: `push.recovery_${action}`,
+    action: `push.${name}_${action}`,
     target: id,
-    detailHash: payloadHash({ subscriptionId: id, recovery: "started" }),
+    detailHash: payloadHash({ subscriptionId: id, ...detail }),
   })
 }
 
@@ -173,7 +190,42 @@ export function createPushNotifier(options: PushOptions) {
     const current = now()
     for (const subscription of subscriptions) {
       await deliver(subscription, recoveryPayload(), key, current, (action) =>
-        auditRecoveryPush(options.db, action, subscription.id)
+        auditAlertPush(
+          options.db,
+          "recovery",
+          { recovery: "started" },
+          action,
+          subscription.id
+        )
+      )
+    }
+  }
+
+  /**
+   * Alerts every verified subscription at once that an approved write did not run (#913). Not
+   * coalesced: each is a distinct outcome the owner may need to act on. The payload says how it
+   * ended, never which intent.
+   */
+  async function notifyExecution(execution: ExecutionAlert): Promise<void> {
+    if (closed) return
+    const subscriptions = pushSubscriptions(options.db)
+    if (subscriptions.length === 0) return
+    const key = await options.privateKey()
+    const current = now()
+    for (const subscription of subscriptions) {
+      await deliver(
+        subscription,
+        executionPayload(execution),
+        key,
+        current,
+        (action) =>
+          auditAlertPush(
+            options.db,
+            "execution",
+            { execution },
+            action,
+            subscription.id
+          )
       )
     }
   }
@@ -219,6 +271,7 @@ export function createPushNotifier(options: PushOptions) {
   return {
     notifyPending,
     notifyRecovery,
+    notifyExecution,
     flushDue,
     close: () => {
       closed = true

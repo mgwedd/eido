@@ -1644,6 +1644,7 @@ async function draftDiscardFixture(draftResult?: Record<string, unknown>) {
         publicKey: () => Promise.resolve("synthetic"),
         notifyPending,
         notifyRecovery: () => Promise.resolve(),
+        notifyExecution: () => Promise.resolve(),
       },
     }),
     allowedHosts: ["eido.example.invalid"],

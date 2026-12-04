@@ -7,6 +7,7 @@ import type {
   GateDecisionResult,
   GateIntentHistory,
   GatePrepareApproval,
+  GateRetryResult,
   GateUndoResult,
 } from "@eido/schemas"
 import { issueNonce, reject, verifyApproval } from "../approvals"
@@ -64,6 +65,38 @@ export function history(state: PhoneState, id: string): Reply {
     entries: intentHistory(state.db, id),
   }
   return { status: 200, body }
+}
+
+type ExecutionOutcome = NonNullable<GateDecisionResult["execution"]>
+
+/**
+ * How an approved write ended, from the executor's answer (#913). A refusal before the claim leaves
+ * the intent approved and unattempted, so it can run again; a failure moves the intent to failed;
+ * an unknown or unresolved outcome keeps the claim and never runs again.
+ */
+function executionOutcome(
+  state: PhoneState,
+  id: string,
+  result: ExecutionResult
+): ExecutionOutcome {
+  if (result.ok) return "executed"
+  if (result.code === "outcome_unknown" || result.code === "outcome_unresolved")
+    return "unknown"
+  const row = state.db.prepare("SELECT state FROM intents WHERE id = ?").get(id)
+  return row?.["state"] === "failed" ? "failed" : "refused"
+}
+
+/** Runs the approved write and tells the owner's phones when it did not run; the reply never waits on the push. */
+async function runApproved(
+  state: PhoneState,
+  id: string,
+  execute: (id: string) => Promise<ExecutionResult>
+): Promise<ExecutionOutcome> {
+  const outcome = executionOutcome(state, id, await execute(id))
+  if (outcome !== "executed") {
+    void state.push?.notifyExecution(outcome).catch(() => undefined)
+  }
+  return outcome
 }
 
 export async function decision(
@@ -127,11 +160,13 @@ export async function decision(
     if (!result.ok) {
       return apiError(403, "verification_failed", "the approval was refused")
     }
-    if (execute !== undefined) await execute(id)
+    const execution =
+      execute === undefined ? undefined : await runApproved(state, id, execute)
     const approved: GateDecisionResult = {
       intentId: id,
       state: "approved",
       nudge: result.nudge,
+      ...(execution === undefined ? {} : { execution }),
     }
     return { status: 200, body: approved }
   }
@@ -286,5 +321,67 @@ export async function undo(
   } finally {
     undos.delete(id)
     if (undos.size === 0) undoInFlight.delete(state.db)
+  }
+}
+
+/** The intents whose `retry` is running now, per database: a second request answers 409 instead of racing the claim. */
+const retryInFlight = new WeakMap<DatabaseSync, Set<string>>()
+
+/**
+ * Runs an approved write again with no new approval (#913): the case where the session bridge was
+ * down and the executor refused before sending anything (`session_unavailable`), which leaves the
+ * intent `approved` with no attempt claimed. The executor still checks the signed approval, the pin
+ * and every other rule, and a write that was sent and has no recorded result answers
+ * `outcome_unresolved`, so it is never run twice: that comes back as `unknown`.
+ */
+export async function retry(
+  state: PhoneState,
+  request: GateRequest,
+  id: string,
+  execute?: (id: string) => Promise<ExecutionResult>
+): Promise<Reply> {
+  const body = await jsonBody(request)
+  if (!body.ok) return body.reply
+  if (
+    typeof body.value !== "object" ||
+    body.value === null ||
+    Array.isArray(body.value) ||
+    Object.keys(body.value).length !== 0
+  ) {
+    return invalid("an empty retry request", ["expected an empty object"])
+  }
+  if (id.length > 64) {
+    return apiError(400, "invalid_request", "the execution id is invalid")
+  }
+  if (execute === undefined) {
+    return apiError(503, "unavailable", "execution is not configured")
+  }
+  const row = state.db.prepare("SELECT state FROM intents WHERE id = ?").get(id)
+  if (row === undefined) return apiError(404, "not_found", "no such intent")
+  if (row["state"] !== "approved") {
+    return apiError(
+      409,
+      "already_decided",
+      "this intent is not an approved write waiting to run"
+    )
+  }
+  const active = retryInFlight.get(state.db)
+  if (active?.has(id)) {
+    return apiError(409, "already_decided", "this write is already running")
+  }
+  const running = active ?? new Set<string>()
+  if (active === undefined) retryInFlight.set(state.db, running)
+  running.add(id)
+  try {
+    const response: GateRetryResult = {
+      id,
+      execution: await runApproved(state, id, execute),
+    }
+    return { status: 200, body: response }
+  } catch {
+    return apiError(503, "unavailable", "the write could not be run")
+  } finally {
+    running.delete(id)
+    if (running.size === 0) retryInFlight.delete(state.db)
   }
 }

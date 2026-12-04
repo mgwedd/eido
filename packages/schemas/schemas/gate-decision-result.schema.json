@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateDecisionResult",
-  "description": "Success response of the decision endpoint. approved means the verifier accepted the assertion and the intent moved to approved. Execution is a later gate step, so approved does not mean sent. Failures use GateApiError.",
+  "description": "Success response of the decision endpoint. approved means the verifier accepted the assertion and the intent moved to approved. Approved does not mean sent: execution is a later gate step, and execution, when present, says how it ended. Failures use GateApiError.",
   "type": "object",
   "properties": {
     "intentId": {
@@ -17,6 +17,12 @@
     "nudge": {
       "type": "boolean",
       "description": "Approval burst reminder; never blocks a decision."
+    },
+    "execution": {
+      "type": "string",
+      "enum": ["executed", "refused", "failed", "unknown"],
+      "maxLength": 32,
+      "description": "How the write the approval released ended, present when state is approved and the gate ran it at once. executed: the write ran and is recorded. refused: nothing was sent and the approval still stands, so it can be run again with POST /executions/{id}/retry. failed: the write failed and the intent is failed. unknown: the request may have been sent and the gate never runs it again."
     }
   },
   "required": ["intentId", "state"],

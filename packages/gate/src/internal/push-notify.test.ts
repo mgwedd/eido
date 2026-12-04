@@ -8,7 +8,12 @@ import {
   withControlApproval,
 } from "./control-approvals"
 import { propose } from "./intents"
-import { createPushNotifier, pushPayload, recoveryPayload } from "./push-notify"
+import {
+  createPushNotifier,
+  executionPayload,
+  pushPayload,
+  recoveryPayload,
+} from "./push-notify"
 import { generateVapidPrivateKey } from "./push-crypto"
 import {
   PushHostRefused,
@@ -832,6 +837,140 @@ describe("recovery alert push (issue 682)", () => {
       )
     } finally {
       noKey.close()
+      s.cleanup()
+    }
+  })
+})
+
+describe("execution alert push (#913)", () => {
+  function subscribed(s: ReturnType<typeof setup>, names: string[]) {
+    return names.map((name) => {
+      const subscription = {
+        endpoint: `https://web.push.apple.com/send/${name}`,
+        ...keys(),
+      }
+      const id = registerPushSubscription(
+        s.db,
+        subscription,
+        controlAuthorization(s.db, preparePushRegistration(s.db, subscription))
+      )
+      return { id, endpoint: subscription.endpoint }
+    })
+  }
+
+  it.each(["refused", "failed", "unknown"] as const)(
+    "carries only the %s outcome, never the intent",
+    (execution) => {
+      expect(executionPayload(execution)).toBe(
+        `{"v":1,"execution":"${execution}"}`
+      )
+    }
+  )
+
+  it("sends every alert at once to every subscription, with no coalescing, and audits each", async () => {
+    const s = setup()
+    const targets = subscribed(s, ["one", "two"])
+    const sent: string[] = []
+    const notifier = createPushNotifier({
+      db: s.db,
+      now: () => 5_000,
+      subject: "mailto:ops@example.invalid",
+      privateKey: () => Promise.resolve(privateKey()),
+      fetch: (url) => {
+        sent.push(requestUrl(url))
+        return Promise.resolve(new Response(null, { status: 201 }))
+      },
+    })
+    try {
+      await notifier.notifyExecution("unknown")
+      await notifier.notifyExecution("refused")
+      expect(sent.sort()).toEqual(
+        [...targets, ...targets].map((t) => t.endpoint).sort()
+      )
+      const audited = auditRows(s.db).filter(
+        (row) => row.action === "push.execution_sent"
+      )
+      expect(audited.map((row) => row.target).sort()).toEqual(
+        [...targets, ...targets].map((t) => t.id).sort()
+      )
+      const [first] = targets
+      if (first === undefined) throw new Error("no subscriptions")
+      expect(
+        audited
+          .filter((row) => row.target === first.id)
+          .map((row) => row.detail_hash)
+          .sort()
+      ).toEqual(
+        [
+          payloadHash({ subscriptionId: first.id, execution: "unknown" }),
+          payloadHash({ subscriptionId: first.id, execution: "refused" }),
+        ].sort()
+      )
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
+  it("revokes a gone subscription and keeps one that failed", async () => {
+    const s = setup()
+    const [gone, failing] = subscribed(s, ["gone", "failing"])
+    if (gone === undefined || failing === undefined)
+      throw new Error("no subscriptions")
+    const statuses = new Map([
+      [gone.endpoint, 410],
+      [failing.endpoint, 503],
+    ])
+    const notifier = createPushNotifier({
+      db: s.db,
+      now: () => 5_000,
+      subject: "mailto:ops@example.invalid",
+      privateKey: () => Promise.resolve(privateKey()),
+      fetch: (url) =>
+        Promise.resolve(
+          new Response(null, { status: statuses.get(requestUrl(url)) ?? 500 })
+        ),
+    })
+    try {
+      await notifier.notifyExecution("failed")
+      expect(pushSubscriptions(s.db).map((item) => item.id)).toEqual([
+        failing.id,
+      ])
+      expect(
+        auditRows(s.db)
+          .filter((row) => row.action.startsWith("push.execution_"))
+          .map((row) => [row.action, row.target])
+          .sort()
+      ).toEqual(
+        [
+          ["push.execution_gone", gone.id],
+          ["push.execution_failed", failing.id],
+        ].sort()
+      )
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
+  it("sends nothing once the notifier is closed", async () => {
+    const s = setup()
+    subscribed(s, ["late"])
+    const notifier = createPushNotifier({
+      db: s.db,
+      subject: "mailto:ops@example.invalid",
+      privateKey: () => Promise.resolve(privateKey()),
+      fetch: () => Promise.reject(new Error("nothing may be sent")),
+    })
+    notifier.close()
+    try {
+      await notifier.notifyExecution("unknown")
+      expect(
+        auditRows(s.db).filter((row) =>
+          row.action.startsWith("push.execution_")
+        )
+      ).toEqual([])
+    } finally {
       s.cleanup()
     }
   })
