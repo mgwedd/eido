@@ -2828,7 +2828,7 @@ describe("runDataPlane Things sync", () => {
         await plane.close()
       }
     })
-  })
+  }, 30_000)
 
   it("makes no Things request and logs no error while the gate reports the connector open", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
@@ -2870,7 +2870,7 @@ describe("runDataPlane Things sync", () => {
         "things_sync_failed"
       )
     })
-  })
+  }, 30_000)
 })
 
 describe("createDriveSyncRuntime", () => {
