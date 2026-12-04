@@ -1,7 +1,16 @@
-import { INTENT_KINDS } from "@eido/schemas"
+import {
+  INTENT_KINDS,
+  REVIEWED_MANIFESTS,
+  validateConnectorManifest,
+} from "@eido/schemas"
 import { describe, expect, test } from "vitest"
 import type { ToolDef } from "../inference/types"
-import { ID_DEPENDENT_THINGS_KINDS, detectAreas, selectTools } from "./tools"
+import {
+  ID_DEPENDENT_THINGS_KINDS,
+  detectAreas,
+  namesEventCreation,
+  selectTools,
+} from "./tools"
 
 const tool = (name: string): ToolDef => ({
   type: "function",
@@ -56,7 +65,7 @@ describe("selectTools", () => {
     ).toEqual(["calendar.list", "email.read", "index.search"])
   })
 
-  test("calendar requests include reminders; file requests get file verbs", () => {
+  test("a reminder request is never offered reminder.create, which the gate has no operation for; file requests get file verbs", () => {
     expect(
       names(
         selectTools(
@@ -68,7 +77,7 @@ describe("selectTools", () => {
           ]
         )
       )
-    ).toEqual(["calendar.create", "reminder.create"])
+    ).toEqual(["calendar.create"])
     expect(
       names(
         selectTools(
@@ -104,16 +113,63 @@ describe("selectTools", () => {
     ).toEqual([])
   })
 
-  test("apple.event_update is offered for a calendar propose request only; no other Apple kind is", () => {
-    const apple = (text: string, task: "ask" | "propose") =>
+  test("the Apple kinds are offered for a propose request that names their area; apple.reminder_complete never", () => {
+    const apple = (text: string, task: "ask" | "propose" = "propose") =>
       names(selectTools({ text, task }, CATALOG)).filter((n) =>
         n.startsWith("apple.")
       )
-    expect(apple("move the dentist appointment to friday", "propose")).toEqual([
+    expect(apple("move the dentist appointment to friday")).toEqual([
+      "apple.event_create",
       "apple.event_update",
     ])
+    expect(apple("add a dentist appointment on friday at 9")).toEqual([
+      "apple.event_create",
+      "apple.event_update",
+    ])
+    expect(apple("remind me to call Cleo tomorrow")).toEqual([
+      "apple.reminder_create",
+    ])
+    expect(apple("remind me about the dentist appointment")).toEqual([
+      "apple.event_create",
+      "apple.event_update",
+      "apple.reminder_create",
+    ])
+    expect(apple("mark the reminder as complete")).toEqual([
+      "apple.reminder_create",
+    ])
     expect(apple("move the dentist appointment to friday", "ask")).toEqual([])
-    expect(apple("archive the invoice emails", "propose")).toEqual([])
+    expect(apple("remind me to call Cleo", "ask")).toEqual([])
+    expect(apple("archive the invoice emails")).toEqual([])
+    expect(apple("rename the PDF")).toEqual([])
+  })
+
+  test("every kind offered for any request has a connector operation the gate can pin", () => {
+    const operated = new Set(
+      Object.values(REVIEWED_MANIFESTS).flatMap((manifest) => {
+        const checked = validateConnectorManifest(manifest)
+        return checked.ok
+          ? checked.value.operations.map((o) => o.intentKind)
+          : []
+      })
+    )
+    const requests = [
+      "archive the invoice emails and reply to Cleo",
+      "add the dentist to my calendar, move the meeting and cancel the invite",
+      "remind me to call Cleo tomorrow",
+      "set a reminder for the meeting",
+      "rename the PDF in the documents folder",
+      "add a todo, complete the task and start a new project called Garden",
+      "cancel, complete, reschedule and update my todo",
+    ]
+    const offered = new Set(
+      requests.flatMap((text) =>
+        names(selectTools({ text, task: "propose" }, CATALOG)).filter(
+          (n) => !READS.includes(n)
+        )
+      )
+    )
+    expect([...offered].filter((kind) => !operated.has(kind))).toEqual([])
+    expect(offered).toContain("apple.reminder_create")
   })
 
   test("a gate-derived restore intent is never offered to the model", () => {
@@ -227,6 +283,21 @@ describe("selectTools", () => {
     const reversed = names(selectTools(request, [...CATALOG].reverse()))
     expect(reversed).toEqual(forward)
     expect(forward).toEqual([...forward].sort())
+  })
+})
+
+describe("namesEventCreation", () => {
+  test("a request that starts an event is a creation; one that only changes an event is not", () => {
+    expect(namesEventCreation("add a dentist appointment on friday")).toBe(true)
+    expect(namesEventCreation("schedule lunch with Cleo")).toBe(true)
+    expect(namesEventCreation("put a new meeting in the calendar")).toBe(true)
+    expect(namesEventCreation("move the dentist appointment to friday")).toBe(
+      false
+    )
+    expect(namesEventCreation("reschedule the dentist appointment")).toBe(false)
+    expect(namesEventCreation("add the notes bring forms to the dentist")).toBe(
+      false
+    )
   })
 })
 

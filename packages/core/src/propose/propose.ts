@@ -8,13 +8,19 @@ import {
   appleEventDetails,
   isAppleEventId,
 } from "../connectors/apple-calendar/sync"
+import { loadAppleTargets } from "../connectors/apple/targets"
+import type { AppleTargetsRequest } from "../connectors/apple/targets"
+import { renderAppleTargetsBlock } from "../context/apple-targets"
 import { assembleContext } from "../context/assemble"
 import { listOpenTodos, renderTodosBlock } from "../context/todos"
 import { listMatchingEvents, renderEventsBlock } from "../context/events"
 import type { EventLine } from "../context/events"
 import {
+  APPLE_EVENT_CREATE_KIND,
   APPLE_EVENT_UPDATE_KIND,
+  APPLE_REMINDER_CREATE_KIND,
   ID_DEPENDENT_THINGS_KINDS,
+  namesEventCreation,
   selectTools,
 } from "../context/tools"
 import { PromptTooLargeError } from "../inference/errors"
@@ -79,6 +85,12 @@ export interface ProposeDeps {
   /** Holds `maxProposalsPerHour` (`createProposalLimiter`). */
   limiter: ProposalLimiter
   config: ProposeConfig
+  /**
+   * Set when the Apple connector is configured: the read client and the calendars the owner
+   * exposed. Without it no Apple create kind is offered, since the model could not name a
+   * calendar or list (#948).
+   */
+  apple?: Pick<AppleTargetsRequest, "client" | "selection">
   now?: () => Date
 }
 
@@ -239,14 +251,33 @@ export async function proposeIntents(
   // event the Helper will write (no attendees, not recurring) and whose location and notes core
   // knows, so it can carry them (#785). Anything else, including no match at all, offers no Apple
   // write kind: the model cannot name an event the block did not list.
-  const appleTargets =
+  const updateTargets =
     best?.appleUpdate === true ? appleUpdateTargets(deps.db, events.events) : []
-  const appleUpdate = appleTargets.length > 0
+  const appleUpdate = updateTargets.length > 0
+  // The create kinds name a calendar or reminder list the Helper listed. A request that only
+  // changes an event the model can update is not offered a create beside it, so the event is not
+  // added twice. Reading the lists asks EventKit, so it happens only when a create kind is picked.
+  const wantsEvent =
+    picked.includes(APPLE_EVENT_CREATE_KIND) &&
+    !(appleUpdate && !namesEventCreation(request.text))
+  const wantsList = picked.includes(APPLE_REMINDER_CREATE_KIND)
+  const appleTargets =
+    deps.apple === undefined || !(wantsEvent || wantsList)
+      ? { calendars: [], reminderLists: [] }
+      : await loadAppleTargets({
+          ...deps.apple,
+          want: { calendars: wantsEvent, reminderLists: wantsList },
+        })
   const kinds = picked.filter(
     (k) =>
       !(todos.todos.length === 0 && ID_DEPENDENT_THINGS_KINDS.has(k)) &&
       !(readOnlyTarget && ID_DEPENDENT_CALENDAR_KINDS.has(k)) &&
-      !(k === APPLE_EVENT_UPDATE_KIND && !appleUpdate)
+      !(k === APPLE_EVENT_UPDATE_KIND && !appleUpdate) &&
+      !(k === APPLE_EVENT_CREATE_KIND && appleTargets.calendars.length === 0) &&
+      !(
+        k === APPLE_REMINDER_CREATE_KIND &&
+        appleTargets.reminderLists.length === 0
+      )
   )
   const pin =
     request.connector === undefined ? {} : { connector: request.connector }
@@ -270,6 +301,14 @@ export async function proposeIntents(
     kinds,
     todos: renderTodosBlock(todos),
     events: renderEventsBlock(events, { appleUpdate }),
+    appleTargets: renderAppleTargetsBlock({
+      calendars: kinds.includes(APPLE_EVENT_CREATE_KIND)
+        ? appleTargets.calendars
+        : [],
+      reminderLists: kinds.includes(APPLE_REMINDER_CREATE_KIND)
+        ? appleTargets.reminderLists
+        : [],
+    }),
   }
   const draft = request.replyDraft
     ? draftBounds(deps.db, referable, request.seed)
@@ -282,10 +321,16 @@ export async function proposeIntents(
     referable,
     todoIds: new Set(todos.todos.map((t) => t.id)),
     isAppleEvent: (eventUid: string) => isAppleEventId(deps.db, eventUid),
-    appleUpdates: appleUpdate ? appleTargets : [],
+    appleUpdates: appleUpdate ? updateTargets : [],
+    appleCalendarIds: new Set(appleTargets.calendars.map((c) => c.id)),
+    appleReminderListIds: new Set(appleTargets.reminderLists.map((l) => l.id)),
     ...(draft === undefined ? {} : { draft }),
   }
-  const injection = injectionFlag(pack, [...input.todos, ...input.events])
+  const injection = injectionFlag(pack, [
+    ...input.todos,
+    ...input.events,
+    ...input.appleTargets,
+  ])
   const sources = {
     contextPackId: pack.id,
     documentIds: pack.members.map((m) => m.sha256),

@@ -11,13 +11,19 @@
       "body": "Nothing to do in this message."
     }
   ],
+  "reminderLists": [
+    {
+      "id": "list-personal",
+      "title": "Personal"
+    }
+  ],
   "kind": "call",
   "expected": {
     "intents": [
       {
-        "kind": "reminder.create",
+        "kind": "apple.reminder_create",
         "args": {
-          "list": "Personal",
+          "listId": "list-personal",
           "title": "Call the dentist"
         }
       }

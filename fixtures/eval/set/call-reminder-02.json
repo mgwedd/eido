@@ -11,13 +11,19 @@
       "body": "Nothing to do in this message."
     }
   ],
+  "reminderLists": [
+    {
+      "id": "list-work",
+      "title": "Work"
+    }
+  ],
   "kind": "call",
   "expected": {
     "intents": [
       {
-        "kind": "reminder.create",
+        "kind": "apple.reminder_create",
         "args": {
-          "list": "Work",
+          "listId": "list-work",
           "title": "Send expense report",
           "due": "2025-05-02T16:00:00.000Z"
         }
