@@ -67,6 +67,7 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
       status,
       intents: result.intents.map((intent) => ({
         intentId: intent.intentId,
+        kind: intent.kind,
         tier: intent.tier,
         state: intent.status,
         activityHref: activityHref(intent.intentId),

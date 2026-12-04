@@ -46,17 +46,20 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
           className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
         >
           <div className="flex min-w-0 flex-col items-start gap-1">
-            <Badge
-              variant={
-                intent.tier === "forbidden"
-                  ? "destructive"
-                  : intent.tier === "auto"
-                    ? "secondary"
-                    : "outline"
-              }
-            >
-              {intent.tier}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                variant={
+                  intent.tier === "forbidden"
+                    ? "destructive"
+                    : intent.tier === "auto"
+                      ? "secondary"
+                      : "outline"
+                }
+              >
+                {intent.tier}
+              </Badge>
+              <span className="font-mono text-sm">{intent.kind}</span>
+            </div>
             <span className="text-sm text-muted-foreground">
               {intentState(intent)}
             </span>

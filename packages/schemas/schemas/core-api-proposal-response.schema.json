@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiProposalResponse",
-  "description": "Response of POST /proposals (#957). status proposed: the gate stored the intents listed. empty: the model proposed nothing. rejected: the reply failed its checks twice, or the gate refused every intent. refused: core did not get a usable reply from the model (reason says why). The hourly proposal limit is an error, busy. intents lists every intent the gate stored, each with its Activity link; reason is the gate's or core's fixed reason code, never the model's words.",
+  "description": "Response of POST /proposals (#957). status proposed: the gate stored the intents listed. empty: the model proposed nothing. rejected: the reply failed its checks twice, or the gate refused every intent. refused: core did not get a usable reply from the model (reason says why). The hourly proposal limit is an error, busy. intents lists every intent the gate stored, each with its intent kind (the gate's kind string for the stored intent, such as email.send) and its Activity link; reason is the gate's or core's fixed reason code, never the model's words.",
   "type": "object",
   "properties": {
     "status": {
@@ -15,6 +15,11 @@
         "type": "object",
         "properties": {
           "intentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "kind": {
             "type": "string",
             "minLength": 1,
             "maxLength": 64
@@ -37,7 +42,7 @@
             "maxLength": 100
           }
         },
-        "required": ["intentId", "tier", "state", "activityHref"],
+        "required": ["intentId", "kind", "tier", "state", "activityHref"],
         "additionalProperties": false
       }
     },

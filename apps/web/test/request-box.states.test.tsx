@@ -55,6 +55,13 @@ describeStates("Request box designed states", [
     message: "Proposed 1 action.",
   },
   {
+    state: "proposed one action, its row",
+    render: () => render(done({ status: "answered", response: proposedOne })),
+    role: "status",
+    selector: "li",
+    message: "approvalemail.sendpending · waiting in Queue belowActivity",
+  },
+  {
     state: "empty",
     render: () => render(done({ status: "answered", response: emptyReply })),
     role: "status",

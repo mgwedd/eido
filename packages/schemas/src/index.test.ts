@@ -1154,6 +1154,7 @@ describe("core API proposal schemas", () => {
 
   const intent = {
     intentId: "int_1",
+    kind: "email.send",
     tier: "approval",
     state: "pending",
     activityHref: "/activity?intent=int_1",
@@ -1173,6 +1174,28 @@ describe("core API proposal schemas", () => {
         reason: "reply_failed_checks",
       }).ok
     ).toBe(true)
+  })
+
+  test("an intent without its kind, or with an empty one, is refused", () => {
+    expect(
+      validateCoreApiProposalResponse({
+        status: "proposed",
+        intents: [
+          {
+            intentId: intent.intentId,
+            tier: intent.tier,
+            state: intent.state,
+            activityHref: intent.activityHref,
+          },
+        ],
+      }).ok
+    ).toBe(false)
+    expect(
+      validateCoreApiProposalResponse({
+        status: "proposed",
+        intents: [{ ...intent, kind: "" }],
+      }).ok
+    ).toBe(false)
   })
 
   test("the response has no status for the hourly limit and no free-text field", () => {
