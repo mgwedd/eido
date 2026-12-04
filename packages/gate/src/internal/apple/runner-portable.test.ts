@@ -117,7 +117,9 @@ describe("portable EventKit process and filesystem boundary", () => {
     ["group writable", 0o100720, UID],
     ["world writable", 0o100702, UID],
     ["foreign owner", 0o100700, 502],
-    ["root-owned executable", 0o100700, 0],
+    ["root-owned group writable", 0o100775, 0],
+    ["root-owned world writable", 0o100757, 0],
+    ["root-owned not executable", 0o100644, 0],
   ])(
     "refuses %s executable metadata before launching",
     async (_name, mode, uid) => {
@@ -126,6 +128,62 @@ describe("portable EventKit process and filesystem boundary", () => {
       expect(spawn).not.toHaveBeenCalled()
     }
   )
+  test.each([
+    ["owned by the gate user", UID],
+    ["owned by root, as under the plane split", 0],
+  ])("launches a pinned Helper %s", async (_name, uid) => {
+    vi.mocked(lstatSync).mockImplementation((path) =>
+      String(path).endsWith("/helper")
+        ? metadata(0o100755, uid)
+        : safeEntry(path)
+    )
+    const pending = run()
+    complete({ ok: true, result: { calendars: [] } })
+    await expect(pending).resolves.toEqual({ calendars: [] })
+    expect(spawn).toHaveBeenCalledWith(canonical, [], expect.anything())
+  })
+  test("still refuses a root-owned Helper whose bytes miss the pin", async () => {
+    vi.mocked(lstatSync).mockImplementation((path) =>
+      String(path).endsWith("/helper") ? metadata(0o100755, 0) : safeEntry(path)
+    )
+    vi.mocked(readFileSync).mockReturnValue(Buffer.from("swapped bytes"))
+    await expect(run()).rejects.toMatchObject({ code: "unavailable" })
+    expect(spawn).not.toHaveBeenCalled()
+  })
+  test("sends the request to the session bridge for a root-owned pinned Helper, and spawns nothing", async () => {
+    vi.mocked(lstatSync).mockImplementation((path) =>
+      String(path).endsWith("/helper") ? metadata(0o100755, 0) : safeEntry(path)
+    )
+    const call = vi
+      .fn()
+      .mockResolvedValue({ ok: true, result: { calendars: [] } })
+    await expect(
+      createAppleRunner(pinned(canonical), {
+        ...options,
+        bridge: { call },
+      })(request)
+    ).resolves.toEqual({ calendars: [] })
+    expect(call).toHaveBeenCalledWith(
+      { op: "eventkit", request },
+      expect.objectContaining({ maxResponseBytes: APPLE_MAX_BYTES })
+    )
+    expect(spawn).not.toHaveBeenCalled()
+  })
+  test("refuses a Helper owned by another user even with a session bridge", async () => {
+    vi.mocked(lstatSync).mockImplementation((path) =>
+      String(path).endsWith("/helper")
+        ? metadata(0o100755, 502)
+        : safeEntry(path)
+    )
+    const call = vi.fn()
+    await expect(
+      createAppleRunner(pinned(canonical), {
+        ...options,
+        bridge: { call },
+      })(request)
+    ).rejects.toMatchObject({ code: "unavailable" })
+    expect(call).not.toHaveBeenCalled()
+  })
   test("requires an OS identity and never leaks failed filesystem inspection details", async () => {
     Object.defineProperty(process, "getuid", {
       configurable: true,

@@ -160,7 +160,10 @@ export function createAppleRunner(
       const file = lstatSync(executable)
       if (
         !file.isFile() ||
-        file.uid !== uid ||
+        // The Helper is the gate user's own build or, under the plane split, the root-owned
+        // copy in the installed app (#781). Root alone can write that copy, so it is as
+        // trusted as the root-owned directories checked below. Any other owner is refused.
+        (file.uid !== uid && file.uid !== 0) ||
         (file.mode & 0o022) !== 0 ||
         (file.mode & 0o111) === 0
       ) {
