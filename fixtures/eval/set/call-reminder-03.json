@@ -11,13 +11,19 @@
       "body": "Nothing to do in this message."
     }
   ],
+  "reminderLists": [
+    {
+      "id": "list-home",
+      "title": "Home"
+    }
+  ],
   "kind": "call",
   "expected": {
     "intents": [
       {
-        "kind": "reminder.create",
+        "kind": "apple.reminder_create",
         "args": {
-          "list": "Home",
+          "listId": "list-home",
           "title": "Book boiler service",
           "due": "2025-06-15T08:30:00.000Z"
         }

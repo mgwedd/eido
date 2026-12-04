@@ -11,13 +11,19 @@
       "body": "Rent for August is due on 2025-08-01T12:00:00.000Z."
     }
   ],
+  "reminderLists": [
+    {
+      "id": "list-home",
+      "title": "Home"
+    }
+  ],
   "kind": "call",
   "expected": {
     "intents": [
       {
-        "kind": "reminder.create",
+        "kind": "apple.reminder_create",
         "args": {
-          "list": "Home",
+          "listId": "list-home",
           "title": "Rent due",
           "due": "2025-08-01T12:00:00.000Z"
         }

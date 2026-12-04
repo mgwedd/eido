@@ -8,9 +8,16 @@ import { ingestBatch } from "../index/ingest"
 import { createInferenceQueue } from "../inference/queue"
 import type { ModelClient } from "../inference/types"
 import { proposeIntents } from "../propose/propose"
+import type { ProposeDeps } from "../propose/propose"
 import { createProposalLimiter } from "../propose/limiter"
 import { caseDiff, scores } from "./score"
-import type { EvalCase, EvalOptions, EvalReport, EvalVerdict } from "./types"
+import type {
+  EvalCase,
+  EvalOptions,
+  EvalReminderList,
+  EvalReport,
+  EvalVerdict,
+} from "./types"
 
 const EMPTY_RESULT = {
   estimatedPromptTokens: 1,
@@ -147,6 +154,19 @@ function seedEvents(
   }
 }
 
+/** A Helper that lists the case's reminder lists, all writable, and no calendars. */
+function appleListsFor(
+  lists: readonly EvalReminderList[]
+): NonNullable<ProposeDeps["apple"]>["client"] {
+  return {
+    listCalendars: () => Promise.resolve({ calendars: [] }),
+    listReminderLists: () =>
+      Promise.resolve({
+        calendars: lists.map((l) => ({ ...l, writable: true })),
+      }),
+  }
+}
+
 export async function runEval(options: EvalOptions): Promise<EvalReport> {
   const diffs = []
   for (const testCase of options.cases) {
@@ -193,6 +213,9 @@ export async function runEval(options: EvalOptions): Promise<EvalReport> {
             })
           },
         },
+        ...(testCase.reminderLists === undefined
+          ? {}
+          : { apple: { client: appleListsFor(testCase.reminderLists) } }),
         limiter: createProposalLimiter({
           maxProposalsPerHour: 1,
           now: () => 0,
