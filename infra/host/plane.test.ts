@@ -395,13 +395,18 @@ describe("planeServices", () => {
     )
     expect(services.core.env["EIDO_GATE_SOCKET"]).toBe(layout.gateSocket)
     expect(services.core.env["HOME"]).toBe(layout.dataHome)
-    expect(services.ports).toEqual({ core: 8789 })
+    // The Google client id is a read client, so the plane runs the proxy on the default port.
+    expect(services.ports).toEqual({ core: 8789, egress: 8790 })
   })
 
   it("points core at the egress proxy and llama-server on 127.0.0.1", () => {
     const services = planeServices(
       input({
-        settings: { EIDO_LLAMA_HOST: "localhost", EIDO_LLAMA_PORT: "8080" },
+        settings: {
+          EIDO_LLAMA_HOST: "localhost",
+          EIDO_LLAMA_PORT: "8080",
+          EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
+        },
         egressPort: 8790,
       })
     )
@@ -412,6 +417,51 @@ describe("planeServices", () => {
     )
     expect(services.core.env["EIDO_LLAMA_HOST"]).toBe("127.0.0.1")
     expect(services.core.env["EIDO_LLAMA_PORT"]).toBe("8080")
+  })
+
+  it("derives the egress port from the settings when --egress-port is left out (#936)", () => {
+    const services = planeServices(
+      input({
+        settings: {
+          EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
+          EIDO_GATE_SIMPLEFIN: "1",
+        },
+      })
+    )
+    expect(services.ports.egress).toBe(8790)
+    expect(services.gate.env["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(services.gate.env["EIDO_GATE_SIMPLEFIN"]).toBe("1")
+    expect(services.core.env["EIDO_GMAIL_PROXY_URL"]).toBe(
+      "http://127.0.0.1:8790"
+    )
+    expect(services.core.env["EIDO_SIMPLEFIN_PROXY_URL"]).toBe(
+      "http://127.0.0.1:8790"
+    )
+  })
+
+  it("lets --egress-port win over the setting, in the gate, core and pf", () => {
+    const services = planeServices(
+      input({
+        settings: {
+          EIDO_GATE_SIMPLEFIN: "1",
+          EIDO_GATE_EGRESS_PORT: "9100",
+        },
+        egressPort: 9200,
+      })
+    )
+    expect(services.ports.egress).toBe(9200)
+    expect(services.gate.env["EIDO_GATE_EGRESS_PORT"]).toBe("9200")
+    expect(services.core.env["EIDO_SIMPLEFIN_PROXY_URL"]).toBe(
+      "http://127.0.0.1:9200"
+    )
+  })
+
+  it("runs no egress proxy without a read connector", () => {
+    const services = planeServices(input())
+    expect(services.ports).toEqual({ core: 8789 })
+    expect(services.gate.env).not.toHaveProperty("EIDO_GATE_EGRESS_PORT")
+    expect(services.core.env).not.toHaveProperty("EIDO_GMAIL_PROXY_URL")
+    expect(services.core.env).not.toHaveProperty("EIDO_SIMPLEFIN_PROXY_URL")
   })
 
   it("refuses a node inside a home and llama-server off this Mac", () => {

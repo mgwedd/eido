@@ -159,11 +159,21 @@ When Google revokes the grant, the gate disables Drive with `auth_failed`. Run `
 
 Core's connectors read through the gate's egress proxy, which adds the read client's token to each pinned read. The gate starts the proxy when a read client is configured:
 
-- `EIDO_GOOGLE_CLIENT_ID` (or `EIDO_GMAIL_READ_CLIENT_ID` for Gmail reads, `EIDO_DRIVE_CLIENT_ID` for Drive);
+- `EIDO_GOOGLE_CLIENT_ID` (or `EIDO_GMAIL_READ_CLIENT_ID` for Gmail reads, `EIDO_DRIVE_CLIENT_ID` for Drive), or `EIDO_GATE_SIMPLEFIN=1` for SimpleFIN;
 - `EIDO_GATE_EGRESS_PORT`, the proxy's port on `127.0.0.1`. It is required with a read client and refused without one;
 - the same vault variables as above.
 
-Point core at it with `EIDO_GMAIL_PROXY_URL=http://127.0.0.1:<EIDO_GATE_EGRESS_PORT>`.
+Core reaches it with `EIDO_GMAIL_PROXY_URL` and `EIDO_SIMPLEFIN_PROXY_URL`, each `http://127.0.0.1:<EIDO_GATE_EGRESS_PORT>`.
+
+### How the stack sets it (#936)
+
+Plain `infra/stack` and the split plane (`infra/host/plane.ts`) build the gate and core environments from the one `buildStackConfig`, so both modes derive the proxy the same way (`egressPlan` in `infra/stack/config.ts`). Nobody sets the port or the URLs by hand:
+
+- The proxy runs when a read connector is configured in `stack.env`: `EIDO_GOOGLE_CLIENT_ID`, `EIDO_GMAIL_READ_CLIENT_ID` (the `pnpm stack:setup` Gmail read prompt writes this one), `EIDO_DRIVE_CLIENT_ID`, or `EIDO_GATE_SIMPLEFIN=1`. With none of them, the gate gets no `EIDO_GATE_EGRESS_PORT` and no listener starts.
+- The port is `EIDO_GATE_EGRESS_PORT` from `stack.env`, else 8790. It must differ from the web, core and phone ports. Under the split plane `plane plan --egress-port <port>` still works and wins over `stack.env`, but it is optional now. The core sandbox profile and the pf rules use the same port, so the plan, the gate and core cannot disagree.
+- Core gets `EIDO_GMAIL_PROXY_URL` when a Google or Gmail read client is set, and `EIDO_SIMPLEFIN_PROXY_URL` when `EIDO_GATE_SIMPLEFIN=1`. Both are loopback HTTP URLs. Drive alone starts the proxy but gives core no URL: core's Drive connector reads through the proxy only after #945.
+- SimpleFIN is opt in, in both modes: put `EIDO_GATE_SIMPLEFIN=1` in `stack.env` (the only accepted values are `0` and `1`; the stack drops `0`, because the gate refuses it). It is not on by default, because turning it on makes the gate need a vault and a listener whether or not anyone has a bank connector.
+- This changes no boundary: the proxy still listens on loopback only, the split plane's pf rules and `infra/host/egress.ts` allowlist (which already lists `bridge.simplefin.org`) are unchanged, and the gate still adds credentials itself.
 
 When an access token is missing or refused, the proxy refreshes it once from the stored refresh token and retries the read once. When Google answers `invalid_grant`, or refuses a fresh token, the gate disables the connector with `auth_failed`. It audits that with a hash of the error class only. A refresh that fails for another reason answers `token_refresh_failed` and leaves the connector enabled.
 
@@ -192,12 +202,12 @@ SimpleFIN is a read-only bank connector (#51). Core reads accounts and transacti
 
 Gate environment:
 
-- `EIDO_GATE_SIMPLEFIN=1` turns the connector on;
+- `EIDO_GATE_SIMPLEFIN=1` turns the connector on. Under `pnpm stack` and the split plane, put it in `stack.env`; the stack passes it to the gate and sets the port (see "How the stack sets it");
 - `EIDO_GATE_EGRESS_PORT`, the proxy's port, as for the other read connectors.
 
 Core environment:
 
-- `EIDO_SIMPLEFIN_PROXY_URL=http://127.0.0.1:<EIDO_GATE_EGRESS_PORT>`; without it core does not sync SimpleFIN;
+- `EIDO_SIMPLEFIN_PROXY_URL=http://127.0.0.1:<EIDO_GATE_EGRESS_PORT>`, set by the stack when `EIDO_GATE_SIMPLEFIN=1`; without it core does not sync SimpleFIN;
 - `EIDO_SIMPLEFIN_MAX_RANGE_DAYS`, the longest window one read asks for (default 90).
 
 Assign each SimpleFIN account an entity in Settings, under SimpleFIN accounts. Until an account has one, none of its transactions are stored, and connector health says how many accounts need one. Assigning an entity to an account that has already synced reads its older transactions once (one request, back as far as `EIDO_SIMPLEFIN_MAX_RANGE_DAYS`), when the daily budget allows.

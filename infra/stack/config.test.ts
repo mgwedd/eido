@@ -472,6 +472,111 @@ describe("core settings passed through (#935)", () => {
   })
 })
 
+describe("the gate's read egress proxy (#936)", () => {
+  const PROXY = "http://127.0.0.1:8790"
+
+  it("gives the gate a port and core the Gmail URL once the setup prompt's read client is set", () => {
+    const config = buildStackConfig(
+      input({ env: { EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid" } })
+    )
+    expect(config.egressPort).toBe(8790)
+    expect(byName(config, "gate").env["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(byName(config, "core").env["EIDO_GMAIL_PROXY_URL"]).toBe(PROXY)
+    expect(byName(config, "core").env).not.toHaveProperty(
+      "EIDO_SIMPLEFIN_PROXY_URL"
+    )
+    expect(byName(config, "gate").env).not.toHaveProperty("EIDO_GATE_SIMPLEFIN")
+  })
+
+  it.each(["EIDO_GOOGLE_CLIENT_ID", "EIDO_GMAIL_READ_CLIENT_ID"])(
+    "treats %s as a Gmail read client",
+    (name) => {
+      const core = byName(
+        buildStackConfig(input({ env: { [name]: "id.example.invalid" } })),
+        "core"
+      )
+      expect(core.env["EIDO_GMAIL_PROXY_URL"]).toBe(PROXY)
+    }
+  )
+
+  it("starts the proxy for Drive alone but gives core no Gmail URL", () => {
+    const config = buildStackConfig(
+      input({ env: { EIDO_DRIVE_CLIENT_ID: "drive.example.invalid" } })
+    )
+    expect(byName(config, "gate").env["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(byName(config, "core").env).not.toHaveProperty(
+      "EIDO_GMAIL_PROXY_URL"
+    )
+  })
+
+  it("turns SimpleFIN on in the gate and points core at the proxy", () => {
+    const config = buildStackConfig(
+      input({ env: { EIDO_GATE_SIMPLEFIN: "1" } })
+    )
+    expect(byName(config, "gate").env["EIDO_GATE_SIMPLEFIN"]).toBe("1")
+    expect(byName(config, "gate").env["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(byName(config, "core").env["EIDO_SIMPLEFIN_PROXY_URL"]).toBe(PROXY)
+    expect(byName(config, "core").env).not.toHaveProperty(
+      "EIDO_GMAIL_PROXY_URL"
+    )
+  })
+
+  it("serves Gmail and SimpleFIN on one port", () => {
+    const config = buildStackConfig(
+      input({
+        env: {
+          EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
+          EIDO_GATE_SIMPLEFIN: "1",
+          EIDO_GATE_EGRESS_PORT: "9100",
+        },
+      })
+    )
+    const core = byName(config, "core").env
+    expect(core["EIDO_GMAIL_PROXY_URL"]).toBe("http://127.0.0.1:9100")
+    expect(core["EIDO_SIMPLEFIN_PROXY_URL"]).toBe("http://127.0.0.1:9100")
+    expect(byName(config, "gate").env["EIDO_GATE_EGRESS_PORT"]).toBe("9100")
+  })
+
+  it("sets nothing without a read connector, so the gate is not given a port it refuses", () => {
+    const config = buildStackConfig(
+      input({
+        env: { EIDO_GATE_EGRESS_PORT: "9100", EIDO_GATE_SIMPLEFIN: "0" },
+      })
+    )
+    expect(config.egressPort).toBeUndefined()
+    expect(byName(config, "gate").env).not.toHaveProperty(
+      "EIDO_GATE_EGRESS_PORT"
+    )
+    expect(byName(config, "gate").env).not.toHaveProperty("EIDO_GATE_SIMPLEFIN")
+    expect(byName(config, "core").env).not.toHaveProperty(
+      "EIDO_SIMPLEFIN_PROXY_URL"
+    )
+  })
+
+  it("refuses an egress port that another process listens on", () => {
+    expect(() =>
+      buildStackConfig(
+        input({
+          env: {
+            EIDO_GATE_SIMPLEFIN: "1",
+            EIDO_GATE_EGRESS_PORT: String(DEFAULTS.corePort),
+          },
+        })
+      )
+    ).toThrow("EIDO_GATE_EGRESS_PORT must differ")
+  })
+
+  it("refuses a malformed egress port", () => {
+    expect(() =>
+      buildStackConfig(
+        input({
+          env: { EIDO_GATE_SIMPLEFIN: "1", EIDO_GATE_EGRESS_PORT: "nope" },
+        })
+      )
+    ).toThrow("EIDO_GATE_EGRESS_PORT")
+  })
+})
+
 it("passes the role public key from stack.env to core only", () => {
   const key = "MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
   const config = buildStackConfig(
@@ -497,10 +602,6 @@ it("passes the role public key from stack.env to core only", () => {
 // infra may import core only through its public entry point, which does not export main.ts.
 describe("DATA_PLANE_ENV against the stack", () => {
   const LEFT_OUT: Readonly<Record<string, string>> = {
-    EIDO_GMAIL_PROXY_URL:
-      "points core at the gate's egress proxy; only the split plane sets it (infra/host/plane.ts)",
-    EIDO_SIMPLEFIN_PROXY_URL:
-      "points core at the gate's egress proxy; only the split plane sets it",
     EIDO_PARSER_SOCKET:
       "names the parser broker's socket; only the split plane sets it (infra/host/plane.ts)",
   }
@@ -521,8 +622,18 @@ describe("DATA_PLANE_ENV against the stack", () => {
   }
 
   const stackSetsInCore = Object.keys(
-    byName(buildStackConfig(input({ env: { EIDO_FILES_SYNC: "1" } })), "core")
-      .env
+    byName(
+      buildStackConfig(
+        input({
+          env: {
+            EIDO_FILES_SYNC: "1",
+            EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
+            EIDO_GATE_SIMPLEFIN: "1",
+          },
+        })
+      ),
+      "core"
+    ).env
   )
   const passedThrough: readonly string[] = PASS_THROUGH.core
 
