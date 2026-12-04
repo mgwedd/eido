@@ -87,8 +87,9 @@ describe("queuedModelClient", () => {
 
     const first = extraction.complete(request("first"))
     const second = extraction.complete(request("second"))
-    const ask = queue.run("foreground", async () => {
+    const ask = queue.run("foreground", () => {
       order.push("ask")
+      return Promise.resolve()
     })
     releaseFirst()
     await Promise.all([first, second, ask])

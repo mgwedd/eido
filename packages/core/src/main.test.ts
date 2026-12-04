@@ -727,12 +727,12 @@ describe("runDataPlane", () => {
         documents: [bill],
         nextCursor: "c1",
       })
-      const events = (): Array<Record<string, unknown>> =>
+      const events = (): unknown[] =>
         existsSync(config.logPath)
           ? readFileSync(config.logPath, "utf8")
               .trim()
               .split("\n")
-              .map((line): Record<string, unknown> => JSON.parse(line))
+              .map((line): unknown => JSON.parse(line))
           : []
       const stop = async (): Promise<void> => {
         await plane.close()
@@ -749,7 +749,9 @@ describe("runDataPlane", () => {
 
       plane.scheduleIngestedDocuments([bill])
       await vi.waitFor(() =>
-        expect(events().map((e) => e["event"])).toContain("document_extracted")
+        expect(events().map((e) => field(e, "event"))).toContain(
+          "document_extracted"
+        )
       )
       await stop()
 
@@ -805,12 +807,12 @@ describe("runDataPlane", () => {
       plane.scheduleIngestedDocuments([bill])
       await vi.waitFor(() =>
         expect(
-          events().filter((e) => e["event"] === "document_extracted")
+          events().filter((e) => field(e, "event") === "document_extracted")
         ).toHaveLength(2)
       )
       const statuses = events()
-        .filter((e) => e["event"] === "document_extracted")
-        .map((e) => e["status"])
+        .filter((e) => field(e, "event") === "document_extracted")
+        .map((e) => field(e, "status"))
       await stop()
 
       expect(statuses).toEqual(["ok", "already_processed"])
@@ -845,7 +847,9 @@ describe("runDataPlane", () => {
       releaseHolder()
       await Promise.all([holder, ask])
       await vi.waitFor(() =>
-        expect(events().map((e) => e["event"])).toContain("document_extracted")
+        expect(events().map((e) => field(e, "event"))).toContain(
+          "document_extracted"
+        )
       )
       await stop()
 
@@ -875,11 +879,15 @@ describe("runDataPlane", () => {
 
       plane.scheduleIngestedDocuments([todo, bill])
       await vi.waitFor(() =>
-        expect(events().map((e) => e["event"])).toContain("document_extracted")
+        expect(events().map((e) => field(e, "event"))).toContain(
+          "document_extracted"
+        )
       )
       await stop()
 
-      expect(events().map((e) => e["event"])).not.toContain("extraction_failed")
+      expect(events().map((e) => field(e, "event"))).not.toContain(
+        "extraction_failed"
+      )
       const db = openDataDb(config.dbPath)
       try {
         expect(db.prepare("SELECT doc_id FROM extractions").all()).toEqual([
@@ -898,12 +906,16 @@ describe("runDataPlane", () => {
 
       plane.scheduleIngestedDocuments([bill])
       await vi.waitFor(() =>
-        expect(events().map((e) => e["event"])).toContain("extraction_failed")
+        expect(events().map((e) => field(e, "event"))).toContain(
+          "extraction_failed"
+        )
       )
       await stop()
 
-      const failed = events().find((e) => e["event"] === "extraction_failed")
-      expect(failed?.["docId"]).toBe(bill.sha256)
+      const failed = events().find(
+        (e) => field(e, "event") === "extraction_failed"
+      )
+      expect(field(failed, "docId")).toBe(bill.sha256)
     })
   })
 
