@@ -121,11 +121,11 @@ describe("editableFields", () => {
       args: { messageIds: ["m-1"] },
     })
     expect(editableFields(trash)).toEqual([])
-    const apple = JSON.stringify({
-      kind: "apple.event_create",
-      args: { title: "x", notes: "y", start: "2026-11-01T14:00:00Z" },
+    const complete = JSON.stringify({
+      kind: "things.complete_todo",
+      args: { id: "t-1" },
     })
-    expect(editableFields(apple)).toEqual([])
+    expect(editableFields(complete)).toEqual([])
   })
 
   test("a value of the wrong shape or a time that cannot be read is left out", () => {
@@ -151,8 +151,31 @@ describe("hasEditForm", () => {
     ["email.reply", true],
     ["calendar.create", true],
     ["calendar.edit", true],
-    ["email.forward", false],
-    ["things.update_todo", false],
+    ["email.draft", true],
+    ["email.forward", true],
+    ["apple.event_create", true],
+    ["apple.event_update", true],
+    ["apple.reminder_create", true],
+    ["file.create", true],
+    ["file.rename", true],
+    ["things.add_todo", true],
+    ["things.add_project", true],
+    ["things.schedule_todo", true],
+    ["things.update_todo", true],
+    // No Edit on the design: nothing to change before approving.
+    ["email.archive", false],
+    ["email.trash", false],
+    ["email.untrash", false],
+    ["email.label", false],
+    ["email.markRead", false],
+    ["calendar.delete", false],
+    ["apple.reminder_complete", false],
+    ["file.delete", false],
+    ["things.complete_todo", false],
+    ["things.cancel_todo", false],
+    // Left out until their pickers or gate operation exist (follow-up issues).
+    ["file.move", false],
+    ["reminder.create", false],
     ["toString", false],
   ])("%s", (kind, expected) => {
     expect(hasEditForm(kind)).toBe(expected)
@@ -281,5 +304,391 @@ describe("editRefusal", () => {
       locked: false,
       retry: false,
     })
+  })
+})
+
+const APPLE_TIMED = JSON.stringify({
+  kind: "apple.event_create",
+  args: {
+    title: "Dentist",
+    start: "2026-11-01T14:00:00Z",
+    end: "2026-11-01T15:00:00Z",
+    allDay: false,
+    calendar: "Home",
+    notes: "Bring the card",
+  },
+})
+
+const APPLE_ALL_DAY = JSON.stringify({
+  kind: "apple.event_update",
+  args: {
+    eventId: "ev-1",
+    title: "Trip",
+    start: "2026-11-01T00:00:00Z",
+    end: "2026-11-03T00:00:00Z",
+    allDay: true,
+  },
+})
+
+describe("the new forms' fields", () => {
+  test("an email draft offers its optional cc and bcc even when the payload has neither", () => {
+    const draft = JSON.stringify({
+      kind: "email.draft",
+      args: { to: ["a@example.invalid"], subject: "Hi", body: "Text" },
+    })
+    expect(
+      editableFields(draft).map((field) => [field.key, field.initial])
+    ).toEqual([
+      ["to", "a@example.invalid"],
+      ["cc", ""],
+      ["bcc", ""],
+      ["subject", "Hi"],
+      ["body", "Text"],
+    ])
+  })
+
+  test("a forward offers To and an optional Note", () => {
+    const forward = JSON.stringify({
+      kind: "email.forward",
+      args: { messageId: "m-1", to: ["a@example.invalid"] },
+    })
+    expect(
+      editableFields(forward).map((field) => [field.label, field.initial])
+    ).toEqual([
+      ["To", "a@example.invalid"],
+      ["Note", ""],
+    ])
+  })
+
+  test("an Apple event shows its times in the device's zone, with All day as a switch", () => {
+    setTimeZone("America/New_York")
+    expect(
+      editableFields(APPLE_TIMED).map((field) => [
+        field.key,
+        field.type,
+        field.initial,
+      ])
+    ).toEqual([
+      ["title", "text", "Dentist"],
+      ["start", "datetime", "2026-11-01T09:00"],
+      ["end", "datetime", "2026-11-01T10:00"],
+      ["allDay", "toggle", "false"],
+      ["location", "text", ""],
+      ["notes", "block", "Bring the card"],
+    ])
+  })
+
+  test("an all-day Apple event shows its dates as written, whatever the device's zone", () => {
+    setTimeZone("America/Los_Angeles")
+    const [, start, end, allDay] = editableFields(APPLE_ALL_DAY)
+    expect([start?.initial, end?.initial, allDay?.initial]).toEqual([
+      "2026-11-01T00:00",
+      "2026-11-03T00:00",
+      "true",
+    ])
+  })
+
+  test("an Apple reminder offers an optional Due time", () => {
+    const reminder = JSON.stringify({
+      kind: "apple.reminder_create",
+      args: { title: "Call", list: "Home" },
+    })
+    expect(
+      editableFields(reminder).map((field) => [field.key, field.initial])
+    ).toEqual([
+      ["title", "Call"],
+      ["due", ""],
+      ["notes", ""],
+    ])
+  })
+
+  test("a new file shows only the last segment of its path as File name", () => {
+    const create = JSON.stringify({
+      kind: "file.create",
+      args: { path: "notes/2026/plan.md", content: "Lorem" },
+    })
+    expect(
+      editableFields(create).map((field) => [field.label, field.initial])
+    ).toEqual([
+      ["File name", "plan.md"],
+      ["Content", "Lorem"],
+    ])
+  })
+
+  test("a Things to-do offers every designed optional field, empty when the payload has none", () => {
+    const todo = JSON.stringify({
+      kind: "things.add_todo",
+      args: {
+        title: "Pay rent",
+        tags: ["home", "money"],
+        deadline: "2026-12-01",
+      },
+    })
+    expect(
+      editableFields(todo).map((field) => [
+        field.key,
+        field.type,
+        field.initial,
+      ])
+    ).toEqual([
+      ["title", "text", "Pay rent"],
+      ["notes", "block", ""],
+      ["when", "when", ""],
+      ["deadline", "date", "2026-12-01"],
+      ["tags", "tags", "home, money"],
+    ])
+  })
+
+  test("a deadline that is not a calendar date, such as 'tomorrow', gets no field", () => {
+    const todo = JSON.stringify({
+      kind: "things.add_todo",
+      args: { title: "x", deadline: "tomorrow" },
+    })
+    expect(editableFields(todo).map((field) => field.key)).not.toContain(
+      "deadline"
+    )
+  })
+
+  test("scheduling a to-do requires When: it is offered with its current value", () => {
+    const schedule = JSON.stringify({
+      kind: "things.schedule_todo",
+      args: { id: "t-1", when: "2026-12-05" },
+    })
+    expect(editableFields(schedule)).toEqual([
+      {
+        key: "when",
+        label: "When",
+        type: "when",
+        optional: false,
+        initial: "2026-12-05",
+      },
+    ])
+  })
+
+  test("an update to a to-do offers List, Project and Area as text", () => {
+    const update = JSON.stringify({
+      kind: "things.update_todo",
+      args: { id: "t-1", list: "Inbox" },
+    })
+    expect(
+      editableFields(update).map((field) => [field.key, field.initial])
+    ).toEqual([
+      ["title", ""],
+      ["notes", ""],
+      ["when", ""],
+      ["deadline", ""],
+      ["tags", ""],
+      ["list", "Inbox"],
+      ["project", ""],
+      ["area", ""],
+    ])
+  })
+
+  test("a project offers Area and a required Title", () => {
+    const project = JSON.stringify({
+      kind: "things.add_project",
+      args: { title: "Move", area: "Home" },
+    })
+    const fields = editableFields(project)
+    expect(fields.find((field) => field.key === "area")?.initial).toBe("Home")
+    expect(fields.find((field) => field.key === "title")?.optional).toBe(
+      undefined
+    )
+  })
+
+  test("a field the payload lacks or holds in the wrong shape is left out; an absent optional one is still offered", () => {
+    const draft = JSON.stringify({
+      kind: "email.draft",
+      args: { to: "a@example.invalid", cc: [7] },
+    })
+    expect(editableFields(draft).map((field) => field.key)).toEqual(["bcc"])
+  })
+})
+
+describe("buildEditedIntent for the new kinds", () => {
+  test("a changed Cc is written as a list and the untouched arguments stay", () => {
+    const draft = JSON.stringify({
+      kind: "email.draft",
+      args: {
+        to: ["a@example.invalid"],
+        subject: "Hi",
+        body: "Text",
+        draftId: "d-1",
+      },
+    })
+    expect(
+      buildEditedIntent(draft, { cc: "b@example.invalid, c@example.invalid" })
+    ).toEqual({
+      kind: "email.draft",
+      args: {
+        to: ["a@example.invalid"],
+        cc: ["b@example.invalid", "c@example.invalid"],
+        subject: "Hi",
+        body: "Text",
+        draftId: "d-1",
+      },
+    })
+  })
+
+  test("an optional field the owner leaves empty is not added to the arguments", () => {
+    const draft = JSON.stringify({
+      kind: "email.draft",
+      args: { to: ["a@example.invalid"], subject: "Hi", body: "Text" },
+    })
+    expect(buildEditedIntent(draft, { subject: "Hello" })).toEqual({
+      kind: "email.draft",
+      args: { to: ["a@example.invalid"], subject: "Hello", body: "Text" },
+    })
+  })
+
+  test("a renamed new file keeps its folder", () => {
+    const create = JSON.stringify({
+      kind: "file.create",
+      args: { path: "notes/2026/plan.md", content: "Lorem" },
+    })
+    expect(buildEditedIntent(create, { path: "plan-v2.md" })).toEqual({
+      kind: "file.create",
+      args: { path: "notes/2026/plan-v2.md", content: "Lorem" },
+    })
+  })
+
+  test("a new file with no folder gets just the name", () => {
+    const create = JSON.stringify({
+      kind: "file.create",
+      args: { path: "plan.md", content: "Lorem" },
+    })
+    expect(buildEditedIntent(create, { path: "other.md" })).toEqual({
+      kind: "file.create",
+      args: { path: "other.md", content: "Lorem" },
+    })
+  })
+
+  test("turning All day on rewrites Starts and Ends to midnight of the dates shown, keeping the calendar", () => {
+    setTimeZone("America/New_York")
+    expect(buildEditedIntent(APPLE_TIMED, { allDay: "true" })).toEqual({
+      kind: "apple.event_create",
+      args: {
+        title: "Dentist",
+        start: "2026-11-01T00:00:00-04:00",
+        end: "2026-11-01T00:00:00-04:00",
+        allDay: true,
+        calendar: "Home",
+        notes: "Bring the card",
+      },
+    })
+  })
+
+  test("turning All day off gives Starts and Ends a time", () => {
+    setTimeZone("UTC")
+    expect(
+      buildEditedIntent(APPLE_ALL_DAY, {
+        allDay: "false",
+        start: "2026-11-01T09:00",
+        end: "2026-11-01T10:00",
+      })
+    ).toEqual({
+      kind: "apple.event_update",
+      args: {
+        eventId: "ev-1",
+        title: "Trip",
+        start: "2026-11-01T09:00:00+00:00",
+        end: "2026-11-01T10:00:00+00:00",
+        allDay: false,
+      },
+    })
+  })
+
+  test("a new end date on an all-day event is written as that date at midnight", () => {
+    setTimeZone("UTC")
+    expect(
+      buildEditedIntent(APPLE_ALL_DAY, { end: "2026-11-05T00:00" })
+    ).toEqual({
+      kind: "apple.event_update",
+      args: {
+        eventId: "ev-1",
+        title: "Trip",
+        start: "2026-11-01T00:00:00Z",
+        end: "2026-11-05T00:00:00+00:00",
+        allDay: true,
+      },
+    })
+  })
+
+  test("emptying an optional text, date or When removes it, and an emptied tag list is sent empty", () => {
+    const todo = JSON.stringify({
+      kind: "things.update_todo",
+      args: {
+        id: "t-1",
+        notes: "Old",
+        when: "today",
+        deadline: "2026-12-01",
+        tags: ["home"],
+      },
+    })
+    expect(
+      buildEditedIntent(todo, { notes: "", when: "", deadline: "", tags: "" })
+    ).toEqual({ kind: "things.update_todo", args: { id: "t-1", tags: [] } })
+  })
+
+  test("emptying an optional time removes it from the arguments", () => {
+    setTimeZone("UTC")
+    const reminder = JSON.stringify({
+      kind: "apple.reminder_create",
+      args: { title: "Call", due: "2026-11-01T14:00:00Z", list: "Home" },
+    })
+    expect(buildEditedIntent(reminder, { due: "" })).toEqual({
+      kind: "apple.reminder_create",
+      args: { title: "Call", list: "Home" },
+    })
+  })
+
+  test("adding an optional Due writes it in the device's zone", () => {
+    setTimeZone("America/New_York")
+    const reminder = JSON.stringify({
+      kind: "apple.reminder_create",
+      args: { title: "Call" },
+    })
+    expect(buildEditedIntent(reminder, { due: "2026-11-01T09:00" })).toEqual({
+      kind: "apple.reminder_create",
+      args: { title: "Call", due: "2026-11-01T09:00:00-05:00" },
+    })
+  })
+
+  test("Things tags and When are written as the executor reads them", () => {
+    const todo = JSON.stringify({
+      kind: "things.add_todo",
+      args: { title: "Pay rent", tags: ["home"] },
+    })
+    expect(
+      buildEditedIntent(todo, {
+        tags: "home, money",
+        when: "today",
+        deadline: "2026-12-01",
+      })
+    ).toEqual({
+      kind: "things.add_todo",
+      args: {
+        title: "Pay rent",
+        tags: ["home", "money"],
+        when: "today",
+        deadline: "2026-12-01",
+      },
+    })
+  })
+
+  test("a When of 'tomorrow', which the form cannot show as a choice, is kept when left alone", () => {
+    const schedule = JSON.stringify({
+      kind: "things.schedule_todo",
+      args: { id: "t-1", when: "tomorrow" },
+    })
+    expect(buildEditedIntent(schedule, {})).toEqual({
+      kind: "things.schedule_todo",
+      args: { id: "t-1", when: "tomorrow" },
+    })
+  })
+
+  test("hasEdits sees a flipped All day switch", () => {
+    expect(hasEdits(APPLE_TIMED, { allDay: "true" })).toBe(true)
+    expect(hasEdits(APPLE_TIMED, { allDay: "false" })).toBe(false)
   })
 })

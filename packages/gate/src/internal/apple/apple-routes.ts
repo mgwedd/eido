@@ -8,6 +8,7 @@ import type { GateRequest, Reply } from "../http"
 import {
   beginConnectorRead,
   disableConnectorAfterAuthFailure,
+  markConnectorSessionUnavailable,
   recordConnectorReadFailure,
   recordConnectorReadSuccess,
   releaseConnectorProbe,
@@ -132,6 +133,8 @@ export async function appleRoute(
     // like an upstream 4xx on the mail and Things routes.
     if (code === "permission_denied")
       disableConnectorAfterAuthFailure(db, APPLE_CONNECTOR)
+    else if (code === "session_unavailable")
+      markConnectorSessionUnavailable(db, APPLE_CONNECTOR)
     else if (code !== "not_found" && code !== "invalid_request")
       recordConnectorReadFailure(db, APPLE_CONNECTOR, "unavailable", attempt)
     if (code === "not_found")

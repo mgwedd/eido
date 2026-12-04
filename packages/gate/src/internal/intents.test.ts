@@ -20,6 +20,7 @@ import {
   FILE_OPS,
   MAIL_OPS,
   OWNER,
+  THINGS_OPS,
   attendeeRecord,
   auditRows,
   loggedText,
@@ -695,6 +696,155 @@ describe("editing", () => {
         }),
       })
     )
+  })
+})
+
+describe("editing the kinds the web offers Edit for", () => {
+  const FILE_ROOTS = {
+    roots: [
+      {
+        id: "notes",
+        root: {
+          path: "/synthetic/notes",
+          dev: "1",
+          ino: "2",
+          trashDir: "trash",
+        },
+      },
+    ],
+  }
+
+  // Each row is the fields the web form changes for that kind. The proposal is proactive, so the
+  // auto-tier kinds wait as pending cards, as they do in the queue; the edit keeps the origin.
+  it.each([
+    ["email.draft", { cc: ["cc@example.com"], bcc: [], subject: "Changed" }],
+    ["email.forward", { note: "For your records" }],
+    [
+      "apple.event_create",
+      {
+        title: "Moved",
+        location: "Office",
+        notes: "Bring the card",
+        allDay: true,
+        start: "2026-11-14T00:00:00+01:00",
+        end: "2026-11-15T00:00:00+01:00",
+      },
+    ],
+    [
+      "apple.event_update",
+      { title: "Moved", end: "2026-11-14T12:00:00Z", location: "Home" },
+    ],
+    [
+      "apple.reminder_create",
+      { title: "Call later", due: "2026-11-15T09:00:00+01:00", notes: "Ask" },
+    ],
+    ["file.create", { path: "sub/b.txt", content: "Changed" }],
+    ["file.rename", { newName: "c.txt" }],
+    [
+      "things.add_todo",
+      {
+        title: "Changed",
+        notes: "Lorem",
+        when: "today",
+        deadline: "2026-12-01",
+        tags: ["home", "money"],
+      },
+    ],
+    [
+      "things.add_project",
+      {
+        title: "Changed",
+        notes: "Lorem",
+        when: "2026-12-24",
+        deadline: "2026-12-31",
+        tags: ["home"],
+        area: "Home",
+      },
+    ],
+    ["things.schedule_todo", { when: "2026-12-24" }],
+    [
+      "things.update_todo",
+      {
+        title: "Changed",
+        notes: "Lorem",
+        when: "today",
+        deadline: "2026-12-01",
+        tags: ["home"],
+        list: "Today",
+        project: "Move",
+        area: "Home",
+      },
+    ],
+  ] as const)(
+    "%s: the edited fields are accepted at the same tier and replace the pending intent",
+    async (kind, edit) => {
+      const apple = validateConnectorManifest(
+        structuredClone(REVIEWED_MANIFESTS[APPLE_CONNECTOR])
+      )
+      if (!apple.ok) throw new Error(apple.errors.join("; "))
+      const s = fresh([
+        manifest("mail", MAIL_OPS),
+        manifest("files", FILE_OPS),
+        manifest("things", THINGS_OPS),
+        apple.value,
+      ])
+      await signedFileRoots(s.db, FILE_ROOTS)
+      const original = ok(
+        propose(s.db, s.policy, {
+          intent: sample(kind),
+          origin: "proactive",
+        })
+      )
+      expect([original.tier, original.state]).toEqual(["approval", "pending"])
+      const result = editIntent(
+        s.db,
+        s.policy,
+        original.intentId,
+        sample(kind, edit),
+        "approver"
+      )
+      expect(result).toMatchObject({
+        ok: true,
+        tier: "approval",
+        state: "pending",
+      })
+      expect(intentStatus(s.db, original.intentId)?.state).toBe("rejected")
+      expect(pendingIntents(s.db).map((p) => p.id)).toEqual([
+        result.ok ? result.intentId : "",
+      ])
+    }
+  )
+
+  it("an edit that makes an all-day event end on its start date is refused with the gate's message", () => {
+    const apple = validateConnectorManifest(
+      structuredClone(REVIEWED_MANIFESTS[APPLE_CONNECTOR])
+    )
+    if (!apple.ok) throw new Error(apple.errors.join("; "))
+    const s = fresh([apple.value])
+    const { intentId } = ok(proposeKind(s, sample("apple.event_create")))
+    const result = editIntent(
+      s.db,
+      s.policy,
+      intentId,
+      {
+        kind: "apple.event_create",
+        args: {
+          ...sample("apple.event_create").args,
+          allDay: true,
+          start: "2026-11-14T00:00:00+01:00",
+          end: "2026-11-14T00:00:00+01:00",
+        },
+      },
+      "approver"
+    )
+    expect(result).toEqual({
+      ok: false,
+      code: "invalid_payload",
+      errors: [
+        "$.args.end: an all-day end date must be later than start's date",
+      ],
+    })
+    expect(intentStatus(s.db, intentId)?.state).toBe("pending")
   })
 })
 

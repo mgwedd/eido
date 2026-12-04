@@ -6,6 +6,7 @@ import type { GateRequest, Reply } from "../http"
 import {
   beginConnectorRead,
   disableConnectorAfterAuthFailure,
+  markConnectorSessionUnavailable,
   recordConnectorReadFailure,
   recordConnectorReadSuccess,
   releaseConnectorProbe,
@@ -156,6 +157,8 @@ export async function thingsRoute(
         : undefined
     if (code === "automation_denied") {
       disableConnectorAfterAuthFailure(db, THINGS_CONNECTOR)
+    } else if (code === "session_unavailable") {
+      markConnectorSessionUnavailable(db, THINGS_CONNECTOR)
     } else {
       recordConnectorReadFailure(db, THINGS_CONNECTOR, "unavailable", attempt)
     }

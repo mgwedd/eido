@@ -724,6 +724,23 @@ describe("connector health", () => {
       )
     ).toEqual(["$.connectors[0].token: unknown key"])
   })
+
+  test("accepts session_unavailable as the unavailable reason and rejects any other (#828)", () => {
+    expect(
+      validateGateConnectorHealth({
+        connectors: [{ ...item, unavailable: "session_unavailable" }],
+      }).ok
+    ).toBe(true)
+    expect(
+      errorsOf(
+        validateGateConnectorHealth({
+          connectors: [{ ...item, unavailable: "logged_out" }],
+        })
+      )
+    ).toEqual([
+      '$.connectors[0].unavailable: must be one of "session_unavailable"',
+    ])
+  })
 })
 
 describe("intent proposal", () => {
@@ -1391,6 +1408,23 @@ describe("connector settings", () => {
         })
       )
     ).toEqual(["$.connectors[0].password: unknown key"])
+  })
+
+  test("accepts session_unavailable as the unavailable reason and rejects any other (#828)", () => {
+    expect(
+      validateGateConnectorSettings({
+        connectors: [{ ...connector, unavailable: "session_unavailable" }],
+      }).ok
+    ).toBe(true)
+    expect(
+      errorsOf(
+        validateGateConnectorSettings({
+          connectors: [{ ...connector, unavailable: "signed_out" }],
+        })
+      )
+    ).toEqual([
+      '$.connectors[0].unavailable: must be one of "session_unavailable"',
+    ])
   })
 })
 

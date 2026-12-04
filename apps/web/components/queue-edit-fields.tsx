@@ -1,0 +1,259 @@
+"use client"
+
+import * as React from "react"
+import { X } from "lucide-react"
+
+import { Badge } from "@eido/ui/components/badge"
+import { Button } from "@eido/ui/components/button"
+import { Field, FieldLabel } from "@eido/ui/components/field"
+import { Input } from "@eido/ui/components/input"
+import { Switch } from "@eido/ui/components/switch"
+import { Textarea } from "@eido/ui/components/textarea"
+import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
+import { ALL_DAY_KEY, type EditField, isChanged } from "@/lib/queue/edit"
+
+/** A changed field gets the confirm colour's border, the design's blue outline. */
+const CHANGED = "data-[changed=true]:border-confirm-foreground"
+/** The same outline around a control made of several parts. */
+const CHANGED_BOX =
+  "rounded-lg border border-transparent data-[changed=true]:border-confirm-foreground"
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+
+const splitTags = (value: string) =>
+  value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "")
+
+type ControlProps = {
+  id: string
+  field: EditField
+  value: string
+  changed: boolean
+  disabled: boolean
+  onChange: (value: string) => void
+}
+
+/** Things schedules for today or a date: the choices the Things executor acts on. */
+function WhenControl({
+  id,
+  field,
+  value,
+  changed,
+  disabled,
+  onChange,
+}: ControlProps) {
+  const [picking, setPicking] = React.useState(false)
+  const choice =
+    value === "today" ? "today" : DATE_ONLY.test(value) || picking ? "date" : ""
+  return (
+    <div className="flex flex-col gap-2">
+      <div data-changed={changed} className={`w-fit p-1 ${CHANGED_BOX}`}>
+        <ToggleGroup
+          aria-labelledby={`${id}-label`}
+          variant="outline"
+          value={choice === "" ? [] : [choice]}
+          disabled={disabled}
+          onValueChange={(next) => {
+            const [picked] = next
+            if (picked === "today") {
+              setPicking(false)
+              onChange("today")
+            } else if (picked === "date") setPicking(true)
+          }}
+        >
+          <ToggleGroupItem value="today" className="min-h-11">
+            Today
+          </ToggleGroupItem>
+          <ToggleGroupItem value="date" className="min-h-11">
+            Pick a date
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+      {choice === "date" ? (
+        <Input
+          id={id}
+          type="date"
+          aria-label={`${field.label} date`}
+          value={DATE_ONLY.test(value) ? value : ""}
+          disabled={disabled}
+          data-changed={changed}
+          className={`min-h-11 ${CHANGED}`}
+          onChange={(event) =>
+            onChange(
+              event.target.value === "" ? field.initial : event.target.value
+            )
+          }
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/** The tags as chips, each removable, with a field to add one. */
+function TagsControl({
+  id,
+  field,
+  value,
+  changed,
+  disabled,
+  onChange,
+}: ControlProps) {
+  const [draft, setDraft] = React.useState("")
+  const tags = splitTags(value)
+  const add = () => {
+    const added = splitTags(draft).filter((tag) => !tags.includes(tag))
+    setDraft("")
+    if (added.length > 0) onChange([...tags, ...added].join(", "))
+  }
+  return (
+    <div
+      data-changed={changed}
+      className={`flex flex-col gap-2 p-1 ${CHANGED_BOX}`}
+    >
+      {tags.length > 0 ? (
+        <ul className="flex flex-wrap gap-1.5" aria-label={field.label}>
+          {tags.map((tag) => (
+            <li key={tag}>
+              <Badge variant="secondary" className="h-7 gap-1 pr-1">
+                {tag}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`Remove tag ${tag}`}
+                  disabled={disabled}
+                  onClick={() =>
+                    onChange(tags.filter((item) => item !== tag).join(", "))
+                  }
+                >
+                  <X />
+                </Button>
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="flex gap-2">
+        <Input
+          id={id}
+          value={draft}
+          disabled={disabled}
+          className="min-h-11"
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return
+            event.preventDefault()
+            add()
+          }}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11"
+          disabled={disabled || splitTags(draft).length === 0}
+          onClick={add}
+        >
+          Add tag
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function FieldControl(props: ControlProps) {
+  const { id, field, value, changed, disabled, onChange } = props
+  const shared = { id, value, disabled, "data-changed": changed }
+  switch (field.type) {
+    case "block":
+      return (
+        <Textarea
+          {...shared}
+          rows={5}
+          className={`min-h-11 ${CHANGED}`}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      )
+    case "when":
+      return <WhenControl {...props} />
+    case "tags":
+      return <TagsControl {...props} />
+    default:
+      return (
+        <Input
+          {...shared}
+          type={
+            field.type === "datetime"
+              ? "datetime-local"
+              : field.type === "date"
+                ? "date"
+                : "text"
+          }
+          inputMode={field.type === "list" ? "email" : undefined}
+          className={`min-h-11 ${CHANGED}`}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      )
+  }
+}
+
+/**
+ * One designed field: its label and control. All day is a switch beside its label; Starts and
+ * Ends of an all-day event are date pickers, since an all-day event has no time.
+ */
+export function QueueEditField({
+  intentId,
+  field,
+  values,
+  disabled,
+  onChange,
+}: {
+  intentId: string
+  field: EditField
+  values: Readonly<Record<string, string>>
+  disabled: boolean
+  onChange: (value: string) => void
+}) {
+  const id = `edit-${intentId}-${field.key}`
+  const value = values[field.key] ?? field.initial
+  const changed = isChanged(field, values)
+  if (field.type === "toggle")
+    return (
+      <Field orientation="horizontal">
+        <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+        <Switch
+          id={id}
+          checked={value === "true"}
+          disabled={disabled}
+          data-changed={changed}
+          className="data-[changed=true]:border-confirm-foreground!"
+          onCheckedChange={(checked) => onChange(String(checked))}
+        />
+      </Field>
+    )
+  const dateOnly =
+    field.followsAllDay === true && values[ALL_DAY_KEY] === "true"
+  const shown: EditField = dateOnly ? { ...field, type: "date" } : field
+  return (
+    <Field>
+      <FieldLabel id={`${id}-label`} htmlFor={id}>
+        {field.label}
+      </FieldLabel>
+      <FieldControl
+        id={id}
+        field={shown}
+        value={dateOnly ? value.slice(0, 10) : value}
+        changed={changed}
+        disabled={disabled}
+        onChange={(next) =>
+          onChange(
+            dateOnly
+              ? `${next}${value.length > 10 ? value.slice(10) : "T00:00"}`
+              : next
+          )
+        }
+      />
+    </Field>
+  )
+}

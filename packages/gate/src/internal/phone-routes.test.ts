@@ -45,6 +45,7 @@ import { append } from "./audit"
 import {
   beginConnectorRead,
   recordConnectorAccountEmail,
+  markConnectorSessionUnavailable,
   recordConnectorReadFailure,
   recordConnectorReadSuccess,
 } from "./connector-health"
@@ -508,6 +509,7 @@ describe("phoneHandler: connector settings detail", () => {
       )
     }
     checkDrift(s.db, "files", ["files.unpinned_tool"])
+    markConnectorSessionUnavailable(s.db, "things")
     at = new Date("2026-10-19T09:00:00.000Z")
 
     const reply = await call("GET", "/connector-settings", { cookie })
@@ -529,6 +531,13 @@ describe("phoneHandler: connector settings detail", () => {
     expect(calendar).toMatchObject({ enabled: true, health: "open" })
     expect(calendar).not.toHaveProperty("lastSuccessAt")
     expect(calendar).not.toHaveProperty("drift")
+
+    expect(byName.get("things")).toMatchObject({
+      health: "healthy",
+      consecutiveFailures: 0,
+      unavailable: "session_unavailable",
+    })
+    expect(byName.get("things")).not.toHaveProperty("lastError")
 
     const files = byName.get("files")
     expect(files?.enabled).toBe(false)

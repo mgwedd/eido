@@ -7,10 +7,17 @@ import type {
 import { validateGateLocalFileRequest } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
+import {
+  clearConnectorSessionUnavailable,
+  markConnectorSessionUnavailable,
+} from "../connector-health"
+import { SessionUnavailableError } from "../session-bridge/client"
 import { approvedFileRoot, approvedFileRoots } from "./file-roots"
 import type { FileHelper } from "./file-helper"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
+
+export const FILES_CONNECTOR = "files"
 
 export type FileReads = {
   roots(): GateFileRoots
@@ -31,11 +38,25 @@ export function createFileReads(
           code: "invalid_path",
           message: "file root is unavailable",
         }
-      const result = await helper(
-        request.op === "read"
-          ? { op: "read", root, path: request.path, maxBytes: request.maxBytes }
-          : { op: "list", root, path: request.path }
-      )
+      let result: GateFileHelperResponse
+      try {
+        result = await helper(
+          request.op === "read"
+            ? {
+                op: "read",
+                root,
+                path: request.path,
+                maxBytes: request.maxBytes,
+              }
+            : { op: "list", root, path: request.path }
+        )
+      } catch (error) {
+        if (error instanceof SessionUnavailableError)
+          markConnectorSessionUnavailable(db, FILES_CONNECTOR)
+        throw error
+      }
+      // Any answer from the helper means the owner's session is up again.
+      clearConnectorSessionUnavailable(db, FILES_CONNECTOR)
       append(db, {
         actor: "data-plane",
         action: `files.${request.op}`,

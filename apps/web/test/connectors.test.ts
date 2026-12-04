@@ -7,9 +7,14 @@ import {
   loadConnectors,
   healthLabel,
   invitationsWait,
+  sessionNotice,
 } from "../lib/connectors"
 import {
   AS_OF,
+  appleUnavailable,
+  driveDegraded,
+  filesUnavailable,
+  thingsUnavailable,
   driveDisabled,
   driveDrifted,
   gmail,
@@ -56,6 +61,49 @@ describe("shared Bridge health", () => {
       false
     )
     expect(invitationsWait(protonMailOpen)).toBe(false)
+  })
+})
+
+describe("signed out on the Mac", () => {
+  test("a session-bound connector reads Unavailable, even with an open breaker", () => {
+    expect(healthLabel(thingsUnavailable)).toBe("Unavailable")
+    expect(healthLabel({ ...thingsUnavailable, health: "open" })).toBe(
+      "Unavailable"
+    )
+  })
+  test("a disabled connector still reads Disabled", () => {
+    expect(healthLabel({ ...thingsUnavailable, enabled: false })).toBe(
+      "Disabled"
+    )
+  })
+  test("healthy, degraded and open read as before", () => {
+    expect(healthLabel(gmail)).toBe("Healthy")
+    expect(healthLabel(driveDegraded)).toBe("Degraded")
+    expect(healthLabel(protonMailOpen)).toBe("Open")
+  })
+  test("the notice names every unavailable connector in order", () => {
+    expect(
+      sessionNotice([
+        thingsUnavailable,
+        gmail,
+        appleUnavailable,
+        filesUnavailable,
+      ])
+    ).toBe(
+      "Things, Apple Calendar & Reminders and Local folders come back when you sign in on the Mac."
+    )
+    expect(sessionNotice([appleUnavailable, filesUnavailable])).toBe(
+      "Apple Calendar & Reminders and Local folders come back when you sign in on the Mac."
+    )
+  })
+  test("one connector takes the singular", () => {
+    expect(sessionNotice([filesUnavailable])).toBe(
+      "Local folders comes back when you sign in on the Mac."
+    )
+  })
+  test("no notice without an unavailable enabled connector", () => {
+    expect(sessionNotice([gmail, driveDegraded, protonMailOpen])).toBeNull()
+    expect(sessionNotice([{ ...thingsUnavailable, enabled: false }])).toBeNull()
   })
 })
 

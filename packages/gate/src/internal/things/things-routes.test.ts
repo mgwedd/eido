@@ -8,6 +8,7 @@ import type {
   GateThingsTodoList,
 } from "@eido/schemas"
 import { payloadHash } from "../canonical"
+import { getConnectorHealth } from "../connector-health"
 import { setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import type { GateRequest } from "../http"
@@ -247,6 +248,73 @@ describe("Things gate routes", () => {
       code: "session_unavailable",
       message: "The owner's session is unavailable",
     })
+  })
+
+  test("session_unavailable reports the connector unavailable without counting a failure, and a later success clears it", async () => {
+    s = setup()
+    const db = s.db
+    let signedOut = true
+    const things = makeStubThings({
+      listTodos: () =>
+        signedOut
+          ? Promise.reject(
+              new ThingsError("session_unavailable", "session bridge down")
+            )
+          : Promise.resolve({ items: [SAMPLE_TODO] }),
+    })
+    const thingsHealth = () =>
+      getConnectorHealth(db).find((c) => c.name === THINGS_CONNECTOR)
+
+    await thingsRoute(req("GET", "/things/lists/Today"), db, things)
+    expect(thingsHealth()).toEqual({
+      name: THINGS_CONNECTOR,
+      health: "healthy",
+      consecutiveFailures: 0,
+      unavailable: "session_unavailable",
+    })
+
+    signedOut = false
+    const reply = await thingsRoute(
+      req("GET", "/things/lists/Today"),
+      db,
+      things
+    )
+    expect(reply?.status).toBe(200)
+    expect(thingsHealth()).toEqual({
+      name: THINGS_CONNECTOR,
+      health: "healthy",
+      consecutiveFailures: 0,
+    })
+  })
+
+  test("session_unavailable on an open breaker's probe releases the probe and keeps the breaker", async () => {
+    s = setup()
+    const db = s.db
+    db.prepare(
+      "UPDATE connectors SET health = 'open', consecutive_failures = 3, next_attempt_at = ? WHERE name = ?"
+    ).run(new Date(Date.now() - 1_000).toISOString(), THINGS_CONNECTOR)
+    const things = makeStubThings({
+      listTodos: () =>
+        Promise.reject(
+          new ThingsError("session_unavailable", "session bridge down")
+        ),
+    })
+
+    await thingsRoute(req("GET", "/things/lists/Today"), db, things)
+    expect(
+      getConnectorHealth(db).find((c) => c.name === THINGS_CONNECTOR)
+    ).toMatchObject({
+      health: "open",
+      consecutiveFailures: 3,
+      unavailable: "session_unavailable",
+    })
+    expect(
+      db
+        .prepare(
+          "SELECT probe_started_at, probe_lease_id FROM connectors WHERE name = ?"
+        )
+        .get(THINGS_CONNECTOR)
+    ).toEqual({ probe_started_at: null, probe_lease_id: null })
   })
 
   test("GET /things/lists/deadline?daysAhead=10 calls listByDeadline, and defaults to 7 days", async () => {

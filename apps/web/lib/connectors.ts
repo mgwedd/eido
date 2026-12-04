@@ -16,6 +16,9 @@ const DISPLAY_NAMES: Readonly<Record<string, string>> = {
   "proton-mail": "Proton Mail (Bridge)",
   "proton-calendar": "Proton Calendar (invitations via Bridge)",
   drive: "Drive",
+  things: "Things",
+  "apple-eventkit": "Apple Calendar & Reminders",
+  files: "Local folders",
 }
 
 /** Proton Mail and Proton Calendar both go through Proton Bridge, so they share its health. */
@@ -25,8 +28,14 @@ export function displayName(name: string): string {
   return DISPLAY_NAMES[name] ?? name
 }
 
+/** True when the gate reports a session-bound connector as unreachable while the owner is signed out on the Mac. */
+export function sessionUnavailable(connector: Connector): boolean {
+  return connector.enabled && connector.unavailable === "session_unavailable"
+}
+
 export function healthLabel(connector: Connector): string {
   if (!connector.enabled) return "Disabled"
+  if (sessionUnavailable(connector)) return "Unavailable"
   return { healthy: "Healthy", degraded: "Degraded", open: "Open" }[
     connector.health
   ]
@@ -83,6 +92,18 @@ export function bridgeNotice(
       ? "Proton Mail and Proton Calendar invitations wait."
       : "Proton Mail waits.",
   }
+}
+
+/** "A, B and C come back when you sign in on the Mac."; null when no connector waits on the session. */
+export function sessionNotice(connectors: readonly Connector[]): string | null {
+  const names = connectors
+    .filter(sessionUnavailable)
+    .map((c) => displayName(c.name))
+  const last = names.at(-1)
+  if (last === undefined) return null
+  if (names.length === 1)
+    return `${last} comes back when you sign in on the Mac.`
+  return `${names.slice(0, -1).join(", ")} and ${last} come back when you sign in on the Mac.`
 }
 
 /** True for the calendar row while Bridge is not healthy: invitations wait. */

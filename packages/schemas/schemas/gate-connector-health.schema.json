@@ -28,6 +28,12 @@
             "minimum": 0,
             "maximum": 100000
           },
+          "unavailable": {
+            "type": "string",
+            "enum": ["session_unavailable"],
+            "maxLength": 32,
+            "description": "Why a session-bound connector cannot be reached right now: `session_unavailable` while the owner's Mac login session is signed out (#828). Not a breaker failure; cleared by the next successful read."
+          },
           "lastError": {
             "type": "string",
             "minLength": 1,

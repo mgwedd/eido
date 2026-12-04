@@ -4,30 +4,100 @@ export type EditField = {
   key: string
   label: string
   /**
-   * "list" is a comma separated list of strings, "block" is long text and "datetime" is an
-   * RFC 3339 time shown as the device's local date and time.
+   * "list" is a comma separated list of strings, "tags" is the same list shown as chips, "block"
+   * is long text, "datetime" is an RFC 3339 time shown as the device's local date and time,
+   * "date" is a calendar date (yyyy-mm-dd), "toggle" is a boolean switch ("true" or "false"),
+   * "when" is the Things schedule (today or a date) and "filename" is the last segment of a path.
    */
-  type: "text" | "list" | "block" | "datetime"
+  type:
+    | "text"
+    | "list"
+    | "tags"
+    | "block"
+    | "datetime"
+    | "date"
+    | "toggle"
+    | "when"
+    | "filename"
   /** Fields that share a group sit together under one legend, for example "When". */
   group?: "When"
+  /** The payload may leave it out: the form still offers it, empty, so the owner can add it. */
+  optional?: boolean
+  /** An all-day event keeps only the date of this field; the form shows a date picker then. */
+  followsAllDay?: boolean
   initial: string
 }
 
 type FieldSpec = Omit<EditField, "initial">
 
+/** The key of the switch that turns a form's Starts and Ends into dates. */
+export const ALL_DAY_KEY = "allDay"
+
 const TO: FieldSpec = { key: "to", label: "To", type: "list" }
 const MESSAGE: FieldSpec = { key: "body", label: "Message", type: "block" }
+const TITLE: FieldSpec = { key: "title", label: "Title", type: "text" }
+const NOTES: FieldSpec = {
+  key: "notes",
+  label: "Notes",
+  type: "block",
+  optional: true,
+}
 const CALENDAR_EVENT: readonly FieldSpec[] = [
   { key: "start", label: "Starts", type: "datetime", group: "When" },
   { key: "end", label: "Ends", type: "datetime", group: "When" },
   { key: "guests", label: "Attendees", type: "list" },
   { key: "description", label: "Notes", type: "block" },
 ]
+const APPLE_EVENT: readonly FieldSpec[] = [
+  TITLE,
+  {
+    key: "start",
+    label: "Starts",
+    type: "datetime",
+    group: "When",
+    followsAllDay: true,
+  },
+  {
+    key: "end",
+    label: "Ends",
+    type: "datetime",
+    group: "When",
+    followsAllDay: true,
+  },
+  { key: ALL_DAY_KEY, label: "All day", type: "toggle" },
+  { key: "location", label: "Location", type: "text", optional: true },
+  NOTES,
+]
+const WHEN: FieldSpec = {
+  key: "when",
+  label: "When",
+  type: "when",
+  optional: true,
+}
+const DEADLINE: FieldSpec = {
+  key: "deadline",
+  label: "Deadline",
+  type: "date",
+  optional: true,
+}
+const TAGS: FieldSpec = {
+  key: "tags",
+  label: "Tags",
+  type: "tags",
+  optional: true,
+}
+const AREA: FieldSpec = {
+  key: "area",
+  label: "Area",
+  type: "text",
+  optional: true,
+}
 
 /**
- * The designed edit forms: email send (To, Subject, Message) and calendar event (When,
- * Attendees, Notes). A reply has no subject of its own, so it offers To and Message. Every other
- * kind has no form, so its card has no Edit.
+ * The designed edit forms. Every kind that is not here has no form, so its card has no Edit.
+ * Left out until their data source exists: the Calendar and List pickers of the Apple kinds, the
+ * Folder picker of file.move, and the Things When choices (This evening, Someday) and Checklist
+ * that the Things executor does not yet act on.
  */
 const FORMS: Readonly<Record<string, readonly FieldSpec[]>> = {
   "email.send": [
@@ -36,8 +106,50 @@ const FORMS: Readonly<Record<string, readonly FieldSpec[]>> = {
     MESSAGE,
   ],
   "email.reply": [TO, MESSAGE],
+  "email.draft": [
+    TO,
+    { key: "cc", label: "Cc", type: "list", optional: true },
+    { key: "bcc", label: "Bcc", type: "list", optional: true },
+    { key: "subject", label: "Subject", type: "text" },
+    MESSAGE,
+  ],
+  "email.forward": [
+    TO,
+    { key: "note", label: "Note", type: "block", optional: true },
+  ],
   "calendar.create": CALENDAR_EVENT,
   "calendar.edit": CALENDAR_EVENT,
+  "apple.event_create": APPLE_EVENT,
+  "apple.event_update": APPLE_EVENT,
+  "apple.reminder_create": [
+    TITLE,
+    { key: "due", label: "Due", type: "datetime", optional: true },
+    NOTES,
+  ],
+  "file.create": [
+    { key: "path", label: "File name", type: "filename" },
+    { key: "content", label: "Content", type: "block" },
+  ],
+  "file.rename": [{ key: "newName", label: "New name", type: "text" }],
+  "things.add_todo": [
+    { ...TITLE, optional: true },
+    NOTES,
+    WHEN,
+    DEADLINE,
+    TAGS,
+  ],
+  "things.add_project": [TITLE, NOTES, WHEN, DEADLINE, TAGS, AREA],
+  "things.schedule_todo": [{ ...WHEN, optional: false }],
+  "things.update_todo": [
+    { ...TITLE, optional: true },
+    NOTES,
+    WHEN,
+    DEADLINE,
+    TAGS,
+    { key: "list", label: "List", type: "text", optional: true },
+    { key: "project", label: "Project", type: "text", optional: true },
+    AREA,
+  ],
 }
 
 /** True when the kind has a designed edit form, so its card offers Edit. */
@@ -94,22 +206,51 @@ export function fromLocalInput(local: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
 }
 
-function initialValue(spec: FieldSpec, value: unknown): string | undefined {
-  if (spec.type === "list")
-    return isStringList(value) ? value.join(", ") : undefined
-  if (typeof value !== "string") return undefined
-  return spec.type === "datetime" ? toLocalInput(value) : value
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+
+function initialValue(
+  spec: FieldSpec,
+  value: unknown,
+  args: Readonly<Record<string, unknown>>
+): string | undefined {
+  if (value === undefined) return spec.optional === true ? "" : undefined
+  switch (spec.type) {
+    case "list":
+    case "tags":
+      return isStringList(value) ? value.join(", ") : undefined
+    case "toggle":
+      return typeof value === "boolean" ? String(value) : undefined
+    case "datetime": {
+      if (typeof value !== "string") return undefined
+      // An all-day event's start and end are dates: read them as written, not shifted to this device.
+      const allDay = spec.followsAllDay === true && args[ALL_DAY_KEY] === true
+      const date = allDay ? /^(\d{4}-\d{2}-\d{2})/.exec(value)?.[1] : undefined
+      return date === undefined ? toLocalInput(value) : `${date}T00:00`
+    }
+    case "date":
+      // Free text such as "tomorrow" cannot be shown in a date picker, so it gets no field.
+      return typeof value === "string" && DATE_ONLY.test(value)
+        ? value
+        : undefined
+    case "filename":
+      return typeof value === "string"
+        ? (value.split("/").at(-1) ?? "")
+        : undefined
+    default:
+      return typeof value === "string" ? value : undefined
+  }
 }
 
 /**
  * The fields the owner can change before approving: the kind's designed fields that the payload
- * carries. Empty for a kind with no designed form or a payload that cannot be read.
+ * carries, and its optional ones even when the payload left them out. Empty for a kind with no
+ * designed form or a payload that cannot be read.
  */
 export function editableFields(payload: string): EditField[] {
   const parsed = parse(payload)
   if (parsed === undefined) return []
   return (FORMS[parsed.kind] ?? []).flatMap((spec) => {
-    const initial = initialValue(spec, parsed.args[spec.key])
+    const initial = initialValue(spec, parsed.args[spec.key], parsed.args)
     return initial === undefined ? [] : [{ ...spec, initial }]
   })
 }
@@ -121,16 +262,61 @@ function splitList(text: string): string[] {
     .filter((item) => item !== "")
 }
 
-function convert(field: EditField, text: string): unknown {
-  if (field.type === "list") return splitList(text)
-  if (field.type === "datetime") return fromLocalInput(text)
-  return text
+/** Everything a field's text needs besides itself to become an argument. */
+type ConvertContext = {
+  /** The original arguments, for the folder of a file path. */
+  args: Readonly<Record<string, unknown>>
+  /** The All day switch as it stands in the form. */
+  allDay: boolean
 }
+
+function convert(
+  field: EditField,
+  text: string,
+  context: ConvertContext
+): unknown {
+  switch (field.type) {
+    case "list":
+    case "tags":
+      return splitList(text)
+    case "toggle":
+      return text === "true"
+    case "datetime": {
+      if (text === "") return text
+      return fromLocalInput(
+        field.followsAllDay === true && context.allDay
+          ? `${text.slice(0, 10)}T00:00`
+          : text
+      )
+    }
+    case "filename": {
+      const path = context.args[field.key]
+      const folder =
+        typeof path === "string" && path.includes("/")
+          ? path.slice(0, path.lastIndexOf("/") + 1)
+          : ""
+      return `${folder}${text}`
+    }
+    default:
+      return text
+  }
+}
+
+/**
+ * An optional single value the owner empties is taken out of the arguments, so the executor
+ * never receives an empty time, date or text. A list is sent empty, as the owner chose.
+ */
+const removedWhenEmpty = (field: EditField) =>
+  field.optional === true &&
+  field.type !== "list" &&
+  field.type !== "tags" &&
+  field.type !== "toggle"
 
 /**
  * The whole edited intent: the original kind and arguments with the changed values in place.
  * A field left as it was keeps its original value exactly, and arguments the form does not show
- * (ids, hashes, flags) are kept as they were.
+ * (ids, hashes, flags) are kept as they were. Switching All day rewrites Starts and Ends too, so
+ * the pair stays a valid all-day or timed event. Emptying an optional field removes it.
  */
 export function buildEditedIntent(
   payload: string,
@@ -138,10 +324,22 @@ export function buildEditedIntent(
 ): GateEditRequest["intent"] | undefined {
   const parsed = parse(payload)
   if (parsed === undefined) return undefined
+  const fields = editableFields(payload)
+  const allDayField = fields.find((field) => field.key === ALL_DAY_KEY)
+  const allDay =
+    allDayField === undefined
+      ? false
+      : (values[ALL_DAY_KEY] ?? allDayField.initial) === "true"
+  const allDayChanged =
+    allDayField !== undefined && isChanged(allDayField, values)
   const args: Record<string, unknown> = { ...parsed.args }
-  for (const field of editableFields(payload)) {
+  for (const field of fields) {
     const text = values[field.key] ?? field.initial
-    if (text !== field.initial) args[field.key] = convert(field, text)
+    const rewrite =
+      text !== field.initial || (field.followsAllDay === true && allDayChanged)
+    if (!rewrite) continue
+    if (text === "" && removedWhenEmpty(field)) delete args[field.key]
+    else args[field.key] = convert(field, text, { args: parsed.args, allDay })
   }
   return { kind: parsed.kind, args }
 }

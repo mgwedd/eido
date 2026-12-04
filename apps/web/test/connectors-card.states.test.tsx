@@ -1,6 +1,11 @@
 // @vitest-environment happy-dom
 import { ConnectorsCard } from "../components/connectors-card"
-import { sharedBridgeOpen } from "./fixtures/connectors"
+import {
+  appleUnavailable,
+  gmail,
+  sharedBridgeOpen,
+  thingsUnavailable,
+} from "./fixtures/connectors"
 import { NOW } from "./fixtures/today"
 import { describeStates } from "./render-states"
 
@@ -27,6 +32,17 @@ describeStates("Today: connectors", [
     role: "status",
     message: "4 manifests pinned · 2 breakers open",
   },
+  {
+    state: "unavailable (signed out on the Mac)",
+    render: card({
+      status: "ready",
+      connectors: [thingsUnavailable, gmail, appleUnavailable],
+    }),
+    role: "status",
+    selector: "li:first-child",
+    message: "ThingsUnavailableSigned out on the Mac",
+  },
+
   {
     state: "error",
     render: card({ status: "error" }),

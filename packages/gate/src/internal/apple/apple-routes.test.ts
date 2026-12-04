@@ -9,6 +9,7 @@ import type { AppleReads } from "./apple-adapter"
 import { AppleError } from "./runner"
 import { appleProbe } from "./apple-adapter"
 import { checkConnector } from "../connector-connect"
+import { getConnectorHealth } from "../connector-health"
 import { dataPlaneHandler } from "../routes"
 
 let s: Setup | undefined
@@ -222,6 +223,31 @@ describe("Apple data-plane reads", () => {
       ).toMatchObject({ health, consecutive_failures: failures })
     }
   )
+  test("session_unavailable reports Apple unavailable without counting a failure, and a later success clears it", async () => {
+    const state = fixture()
+    const down = reads()
+    down.listCalendars = () =>
+      Promise.reject(new AppleError("session_unavailable"))
+    await appleRoute(req("/apple/calendars"), state.db, down)
+    expect(
+      getConnectorHealth(state.db).find((c) => c.name === APPLE_CONNECTOR)
+    ).toEqual({
+      name: APPLE_CONNECTOR,
+      health: "healthy",
+      consecutiveFailures: 0,
+      unavailable: "session_unavailable",
+    })
+    expect(
+      (await appleRoute(req("/apple/calendars"), state.db, reads()))?.status
+    ).toBe(200)
+    expect(
+      getConnectorHealth(state.db).find((c) => c.name === APPLE_CONNECTOR)
+    ).toEqual({
+      name: APPLE_CONNECTOR,
+      health: "healthy",
+      consecutiveFailures: 0,
+    })
+  })
   test("names the owner's session when the session bridge is down", async () => {
     const state = fixture()
     const apple = reads()
