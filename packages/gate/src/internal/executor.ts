@@ -24,6 +24,10 @@ import {
   pinnedOperation,
 } from "./connectors"
 import { atomically } from "./transaction"
+import {
+  clearConnectorSessionUnavailable,
+  markConnectorSessionUnavailable,
+} from "./connector-health"
 import { appleDestination } from "./apple/destinations"
 import { APPLE_CONNECTOR } from "./apple/apple-routes"
 
@@ -78,6 +82,9 @@ export const BRIDGE_DESTINATIONS = {
   "calendar.edit": "bridge:smtp/send",
   "calendar.delete": "bridge:smtp/send",
 } as const satisfies Partial<Record<Intent["kind"], string>>
+
+/** The connector that owns file writes; the file helper runs in the owner's session. */
+const FILES_CONNECTOR = "files"
 
 /** The Bridge destination for `kind`, or undefined when Bridge does not run that kind. */
 export function bridgeDestinationFor(kind: string): string | undefined {
@@ -478,12 +485,22 @@ export function createExecutor(
    * The claimed write was certainly not sent: the session bridge was not reached before any byte
    * of the request was written (#893). The claim is released with the refusal, so the same
    * approval or Undo runs once the bridge is back. Any other failure keeps the claim.
+   *
+   * It also marks `connector` unavailable (#996), as a read that hits the same error does (#828),
+   * so a connector whose only traffic is writes does not look healthy while the owner is signed
+   * out. The mark is no breaker failure: health, the failure count and the backoff are untouched.
+   * A later executed write or Undo through the connector clears it.
    */
-  const unsent = (id: string, direction: Direction): ExecutionResult =>
+  const unsent = (
+    id: string,
+    direction: Direction,
+    connector: string
+  ): ExecutionResult =>
     atomically(db, () => {
       db.prepare(
         "DELETE FROM execution_attempts WHERE intent_id=? AND direction=?"
       ).run(id, direction)
+      markConnectorSessionUnavailable(db, connector)
       return refuse(id, direction, "session_unavailable")
     })
 
@@ -512,10 +529,11 @@ export function createExecutor(
     id: string,
     direction: Direction,
     error: unknown,
-    code: string
+    code: string,
+    connector: string
   ): ExecutionResult =>
     sentNothing(error)
-      ? unsent(id, direction)
+      ? unsent(id, direction, connector)
       : outcomeUnknown(error)
         ? unknown(id, direction)
         : fail(id, direction, code)
@@ -907,7 +925,7 @@ export function createExecutor(
       const bindings = intentBindings(db, intent.kind)
       const binding = bindings.length === 1 ? bindings[0] : undefined
       if (
-        binding?.connector !== "files" ||
+        binding?.connector !== FILES_CONNECTOR ||
         pinnedOperation(db, binding.connector, binding.operation)?.effect !==
           "write" ||
         db
@@ -968,6 +986,11 @@ export function createExecutor(
     if ("ok" in ready) return ready
     if (direction === "undo") {
       const blocked = await undoPreWriteRefusal(ready)
+      if (blocked === "session_unavailable")
+        return atomically(db, () => {
+          markConnectorSessionUnavailable(db, FILES_CONNECTOR)
+          return refuse(id, direction, blocked)
+        })
       if (blocked !== undefined) return refuse(id, direction, blocked)
     }
     const prepared = atomically(db, () => {
@@ -999,7 +1022,13 @@ export function createExecutor(
         try {
           reply = await helper(prepared.inverse)
         } catch (error) {
-          return thrown(id, direction, error, "file_helper_failed")
+          return thrown(
+            id,
+            direction,
+            error,
+            "file_helper_failed",
+            FILES_CONNECTOR
+          )
         }
         if (!reply.ok || reply.op !== prepared.inverse.op)
           return fail(
@@ -1027,7 +1056,7 @@ export function createExecutor(
                 })
         if (!outcome.ok)
           return outcome.code === "session_unavailable"
-            ? unsent(id, direction)
+            ? unsent(id, direction, FILES_CONNECTOR)
             : outcome.code === "outcome_unknown"
               ? unknown(id, direction)
               : fail(id, direction, `file_${outcome.code}`)
@@ -1101,6 +1130,7 @@ export function createExecutor(
         db.prepare(
           "INSERT INTO execution_undos(intent_id,upstream_ref,result,audit_seq) VALUES (?,?,?,?)"
         ).run(id, response.upstreamRef, canonicalize(response.result), seq)
+      clearConnectorSessionUnavailable(db, FILES_CONNECTOR)
       return { ok: true, ...response }
     })
   }
@@ -1134,7 +1164,13 @@ export function createExecutor(
     try {
       received = await transport(prepared.request)
     } catch (error) {
-      return thrown(id, direction, error, "upstream_error")
+      return thrown(
+        id,
+        direction,
+        error,
+        "upstream_error",
+        prepared.request.connector
+      )
     }
     try {
       // Snapshot adapter results too: later mutations cannot change the audit-bound result.
@@ -1204,6 +1240,7 @@ export function createExecutor(
           "INSERT INTO execution_undos(intent_id,upstream_ref,result,audit_seq) VALUES (?,?,?,?)"
         ).run(id, response.upstreamRef, canonicalize(response.result), seq)
       }
+      clearConnectorSessionUnavailable(db, prepared.request.connector)
       return { ok: true, ...response }
     })
   }
