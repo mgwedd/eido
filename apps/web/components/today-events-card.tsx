@@ -1,7 +1,9 @@
 "use client"
 
 import * as React from "react"
+import { TriangleAlert } from "lucide-react"
 
+import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { Skeleton } from "@eido/ui/components/skeleton"
@@ -68,6 +70,8 @@ export function TodayEventsCard({
   onRetry: () => void
 }) {
   const events = state.status === "ready" ? orderEvents(state.data.events) : []
+  const available =
+    state.status !== "ready" || state.data.appleCalendarAvailable
   return (
     <Card role="region" aria-labelledby="today-events-heading">
       <CardHeader>
@@ -99,12 +103,24 @@ export function TodayEventsCard({
             </Button>
           </>
         ) : null}
-        {state.status === "ready" && events.length === 0 ? (
+        {!available ? (
+          <Alert
+            role="status"
+            className="border-status-warn/40 text-status-warn"
+          >
+            <TriangleAlert aria-hidden />
+            <AlertDescription className="text-current/90">
+              Apple Calendar isn&apos;t available. Allow calendar access in Eido
+              Helper on the Mac.
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        {available && state.status === "ready" && events.length === 0 ? (
           <p role="status" className="text-sm text-muted-foreground">
             No events today.
           </p>
         ) : null}
-        {state.status === "ready" && events.length > 0 ? (
+        {available && state.status === "ready" && events.length > 0 ? (
           <>
             <p role="status" className="sr-only">
               {eventsSummary(events.length)}

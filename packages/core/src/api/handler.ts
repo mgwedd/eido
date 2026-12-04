@@ -57,7 +57,11 @@ import { crossSiteRefused } from "./request-origin"
 import type { RoleGuard } from "./caller-role"
 import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
 import { dueSoonRoute } from "./due-soon"
-import { TODAY_EVENTS_PATH, todayEventsRoute } from "./today-events"
+import {
+  TODAY_EVENTS_PATH,
+  appleCalendarAvailable,
+  todayEventsRoute,
+} from "./today-events"
 import { SIMPLEFIN_SYNC_PATH, simplefinSyncRoute } from "./simplefin-sync-route"
 import type { SimpleFinSyncer } from "./simplefin-sync-route"
 import {
@@ -665,11 +669,19 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     if (path === TODAY_EVENTS_PATH && deps.documents !== undefined) {
       if (method !== "GET") return notAllowed("GET")
       const timezone = (await profile.getProfile())?.timezone ?? "Etc/UTC"
+      // Health is context, not the answer: when the gate cannot report it the events still show.
+      let connectors: GateConnectorHealth["connectors"] = []
+      try {
+        connectors = (await deps.connectorHealth?.()) ?? []
+      } catch {
+        // No health to read: report the calendar as available.
+      }
       return json(
         todayEventsRoute(
           deps.documents.db,
           timezone,
-          deps.now?.() ?? new Date()
+          deps.now?.() ?? new Date(),
+          appleCalendarAvailable(connectors)
         )
       )
     }

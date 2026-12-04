@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { CoreApiTodayEvents } from "@eido/schemas"
+import type { CoreApiTodayEvents, GateConnectorHealth } from "@eido/schemas"
 import { APPLE_CALENDAR_CONNECTOR } from "../connectors/apple-calendar/sync"
 import { localDay } from "../triage/day"
 
@@ -52,16 +52,32 @@ function readRow(row: Record<string, unknown>): Row | null {
 }
 
 /**
+ * Whether Today may treat Apple Calendar as reachable (#982). Core knows this only from the
+ * gate's connector health for `apple-eventkit`: a refused read (calendar access not granted to
+ * Eido Helper, or the Helper not reachable) leaves the connector degraded, open or disabled.
+ * Without a health record (no pin yet, or no gate health to ask) core has no evidence of a
+ * problem, so it reports true and the card shows its normal empty message. A healthy connector
+ * whose owner session is gone is a different cause with its own copy, so it counts as available.
+ */
+export function appleCalendarAvailable(
+  connectors: GateConnectorHealth["connectors"]
+): boolean {
+  const apple = connectors.find((c) => c.name === APPLE_CALENDAR_CONNECTOR)
+  return apple === undefined || apple.health === "healthy"
+}
+
+/**
  * The current Apple Calendar events that overlap the local day containing `now` in `timezone`,
  * earliest start first (all-day events share the day's first instant, so ties go by uid). An
  * event overlaps when it starts before the day ends and ends after the day starts; an event with
  * no length counts when it starts within the day. Titles are cut at 200 characters and at most
- * 200 events are listed.
+ * 200 events are listed. `availableCalendar` is passed through as `appleCalendarAvailable`.
  */
 export function todayEventsRoute(
   db: DatabaseSync,
   timezone: string,
-  now: Date
+  now: Date,
+  availableCalendar: boolean
 ): CoreApiTodayEvents {
   const day = localDay(now, timezone)
   const dayStart = Date.parse(day.start)
@@ -89,5 +105,10 @@ export function todayEventsRoute(
       end,
       allDay,
     }))
-  return { timezone, date: day.date, events }
+  return {
+    timezone,
+    date: day.date,
+    appleCalendarAvailable: availableCalendar,
+    events,
+  }
 }

@@ -1,7 +1,11 @@
 // @vitest-environment happy-dom
 import { TodayEventsCard } from "../components/today-events-card"
 import { NOW } from "./fixtures/today"
-import { emptyEventsReply, eventsReply } from "./fixtures/today-events"
+import {
+  emptyEventsReply,
+  eventsReply,
+  unavailableEventsReply,
+} from "./fixtures/today-events"
 import { describeStates } from "./render-states"
 
 const card = (state: Parameters<typeof TodayEventsCard>[0]["state"]) => () => (
@@ -35,6 +39,13 @@ describeStates("Today: events", [
     selector: "ul",
     message:
       "All dayAdipiscing elit09:30–10:15Sit amet consectetur14:00–15:00Lorem ipsum dolor",
+  },
+  {
+    state: "not connected",
+    render: card({ status: "ready", data: unavailableEventsReply }),
+    role: "status",
+    message:
+      "Apple Calendar isn't available. Allow calendar access in Eido Helper on the Mac.",
   },
   {
     state: "error",

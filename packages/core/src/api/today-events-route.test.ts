@@ -1,7 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiError, CoreApiTodayEvents } from "@eido/schemas"
 import { validateCoreApiTodayEvents } from "@eido/schemas"
-import type { GateAppleCalendarList, GateAppleEventList } from "@eido/schemas"
+import type {
+  GateAppleCalendarList,
+  GateAppleEventList,
+  GateConnectorHealth,
+} from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { indexEvents } from "../context/context.test-support"
 import type { EventSpec } from "../context/context.test-support"
@@ -78,6 +82,7 @@ describe("GET /today/events", () => {
     expect(await today()).toEqual({
       timezone: "Etc/UTC",
       date: "2030-03-01",
+      appleCalendarAvailable: true,
       events: [
         {
           id: "early",
@@ -272,6 +277,117 @@ describe("GET /today/events", () => {
     ])
     expect((await today()).events).toHaveLength(1)
     expect(written.filter((line) => line.includes("Lorem private"))).toEqual([])
+  })
+})
+
+describe("GET /today/events availability", () => {
+  type Health = GateConnectorHealth["connectors"]
+
+  const withHealth = (connectorHealth: () => Promise<Health>): ApiHandler =>
+    createApiHandler({
+      profile,
+      allowedHosts: ["core.test"],
+      basePath: "/api/core",
+      documents: { db },
+      now: () => now,
+      connectorHealth,
+    })
+
+  const todayFrom = async (
+    handler: ApiHandler
+  ): Promise<CoreApiTodayEvents> => {
+    const response = await handler(
+      new Request("http://core.test/api/core/today/events")
+    )
+    expect(response.status).toBe(200)
+    const checked = validateCoreApiTodayEvents(await response.json())
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    return checked.value
+  }
+
+  const apple = (
+    health: "healthy" | "degraded" | "open",
+    extra: Partial<Health[number]> = {}
+  ): Health[number] => ({
+    name: "apple-eventkit",
+    health,
+    consecutiveFailures: health === "healthy" ? 0 : 3,
+    ...extra,
+  })
+
+  test("is true when the gate reports the Apple Calendar connector healthy", async () => {
+    const body = await todayFrom(
+      withHealth(() => Promise.resolve([apple("healthy")]))
+    )
+    expect(body.appleCalendarAvailable).toBe(true)
+  })
+
+  test.each(["degraded", "open"] as const)(
+    "is false when the gate reports the Apple Calendar connector %s",
+    async (health) => {
+      const body = await todayFrom(
+        withHealth(() =>
+          Promise.resolve([apple(health, { lastError: "auth_failed" })])
+        )
+      )
+      expect(body.appleCalendarAvailable).toBe(false)
+    }
+  )
+
+  test("is true while the owner is logged out, which has its own notice", async () => {
+    const body = await todayFrom(
+      withHealth(() =>
+        Promise.resolve([
+          apple("healthy", { unavailable: "session_unavailable" }),
+        ])
+      )
+    )
+    expect(body.appleCalendarAvailable).toBe(true)
+  })
+
+  test("ignores the health of other connectors", async () => {
+    const body = await todayFrom(
+      withHealth(() =>
+        Promise.resolve([
+          { name: "gmail", health: "open", consecutiveFailures: 5 },
+        ])
+      )
+    )
+    expect(body.appleCalendarAvailable).toBe(true)
+  })
+
+  test("is true when core has no connector health to ask", async () => {
+    expect((await today()).appleCalendarAvailable).toBe(true)
+  })
+
+  test("still lists the events when the gate cannot report health, and logs nothing", async () => {
+    const written: string[] = []
+    const capture = (...args: unknown[]): void => {
+      written.push(args.map(String).join(" "))
+    }
+    for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, method).mockImplementation(capture)
+    }
+    index([timed("kept", at("09:00"), at("10:00"))])
+    const body = await todayFrom(
+      withHealth(() =>
+        Promise.reject(new Error("gate down while reading Lorem calendar name"))
+      )
+    )
+    expect(body.appleCalendarAvailable).toBe(true)
+    expect(ids(body)).toEqual(["kept"])
+    expect(written).toEqual([])
+  })
+
+  test("an unavailable calendar still lists the events core already indexed", async () => {
+    index([timed("kept", at("09:00"), at("10:00"))])
+    const body = await todayFrom(
+      withHealth(() =>
+        Promise.resolve([apple("open", { lastError: "auth_failed" })])
+      )
+    )
+    expect(body.appleCalendarAvailable).toBe(false)
+    expect(ids(body)).toEqual(["kept"])
   })
 })
 
