@@ -272,6 +272,14 @@ describe("Approval card injection flag & actions", () => {
 })
 
 describe("Ask citation injection flag", () => {
+  // Citations load their mail signals; these tests are about the flag, so the load stays pending.
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>(() => {}))
+    )
+  })
+
   test("flagged citation displays '!' button which opens panel", async () => {
     const askResult = {
       ...answered,
