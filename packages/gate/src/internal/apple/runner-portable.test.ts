@@ -117,13 +117,31 @@ describe("portable EventKit process and filesystem boundary", () => {
     ["group writable", 0o100720, UID],
     ["world writable", 0o100702, UID],
     ["foreign owner", 0o100700, 502],
-    ["root-owned group writable", 0o100775, 0],
-    ["root-owned world writable", 0o100757, 0],
-    ["root-owned not executable", 0o100644, 0],
   ])(
     "refuses %s executable metadata before launching",
     async (_name, mode, uid) => {
       vi.mocked(lstatSync).mockReturnValue(metadata(Number(mode), Number(uid)))
+      await expect(run()).rejects.toMatchObject({ code: "unavailable" })
+      expect(spawn).not.toHaveBeenCalled()
+    }
+  )
+  // Only the Helper file gets the metadata, so each row fails on the file check itself and not on
+  // an ancestor that the mock would otherwise also turn into a non-directory.
+  test.each([
+    ["root-owned group writable", 0o100775, 0],
+    ["root-owned world writable", 0o100757, 0],
+    ["root-owned not executable", 0o100644, 0],
+    ["root-owned setuid", 0o104755, 0],
+    ["root-owned setgid", 0o102755, 0],
+    ["gate-owned setuid", 0o104755, UID],
+  ])(
+    "refuses a %s Helper file under safe ancestors",
+    async (_name, mode, uid) => {
+      vi.mocked(lstatSync).mockImplementation((path) =>
+        String(path).endsWith("/helper")
+          ? metadata(Number(mode), Number(uid))
+          : safeEntry(path)
+      )
       await expect(run()).rejects.toMatchObject({ code: "unavailable" })
       expect(spawn).not.toHaveBeenCalled()
     }

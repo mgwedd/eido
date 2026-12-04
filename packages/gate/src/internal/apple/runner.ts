@@ -165,6 +165,8 @@ export function createAppleRunner(
         // trusted as the root-owned directories checked below. Any other owner is refused.
         (file.uid !== uid && file.uid !== 0) ||
         (file.mode & 0o022) !== 0 ||
+        // A setuid or setgid Helper would run with its owner's identity, not the gate's.
+        (file.mode & 0o6000) !== 0 ||
         (file.mode & 0o111) === 0
       ) {
         throw new AppleError("unavailable")
