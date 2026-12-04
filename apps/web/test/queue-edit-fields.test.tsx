@@ -162,6 +162,139 @@ describe("When", () => {
   })
 })
 
+describe("When: This evening and Someday", () => {
+  const selected = () =>
+    [...document.querySelectorAll('button[aria-pressed="true"]')].map(
+      (b) => b.textContent
+    )
+
+  test("This evening submits 'evening' for a to-do being added", () => {
+    render(TODO)
+    click(button("This evening"))
+    expect(selected()).toEqual(["This evening"])
+    submit()
+    expect(buildEditedIntent(TODO, submitted[0] ?? {})).toMatchObject({
+      args: { when: "evening" },
+    })
+  })
+
+  test("Someday submits 'someday' and replaces an earlier choice", () => {
+    render(TODO)
+    click(button("Today"))
+    click(button("Someday"))
+    expect(selected()).toEqual(["Someday"])
+    submit()
+    expect(buildEditedIntent(TODO, submitted[0] ?? {})).toMatchObject({
+      args: { when: "someday" },
+    })
+  })
+
+  test("a project being added offers This evening too", () => {
+    render(JSON.stringify({ kind: "things.add_project", args: { title: "x" } }))
+    expect(button("This evening")).toBeDefined()
+  })
+
+  test("scheduling or updating an existing to-do offers Someday but not This evening", () => {
+    for (const kind of ["things.schedule_todo", "things.update_todo"]) {
+      render(JSON.stringify({ kind, args: { id: "t-1", when: "today" } }))
+      expect(button("Someday")).toBeDefined()
+      expect(button("This evening")).toBeUndefined()
+      document.body.innerHTML = ""
+    }
+  })
+
+  test("a card that already says someday shows it selected", () => {
+    render(
+      JSON.stringify({
+        kind: "things.add_todo",
+        args: { title: "x", when: "someday" },
+      })
+    )
+    expect(selected()).toEqual(["Someday"])
+  })
+})
+
+describe("Checklist", () => {
+  const items = () =>
+    [...document.querySelectorAll('input[aria-label^="Checklist item"]')].map(
+      (input) => (input as HTMLInputElement).value
+    )
+  const LIST = JSON.stringify({
+    kind: "things.add_todo",
+    args: { title: "Trip", checklist: ["passport", "chargers"] },
+  })
+
+  test("each item on the card is its own field, numbered", () => {
+    render(LIST)
+    expect(items()).toEqual(["passport", "chargers"])
+    expect(
+      document.querySelector('input[aria-label="Checklist item 2"]')
+    ).not.toBeNull()
+    expect(byLabel("Remove item 2")).not.toBeNull()
+  })
+
+  test("a to-do with no checklist shows only Add item", () => {
+    render(TODO)
+    expect(items()).toEqual([])
+    expect(button("Add item")).toBeDefined()
+  })
+
+  test("Add item adds a field; the typed text is submitted as a checklist item", () => {
+    render(TODO)
+    click(button("Add item"))
+    setValue(
+      document.querySelector('input[aria-label="Checklist item 1"]'),
+      "tickets"
+    )
+    click(button("Add item"))
+    setValue(
+      document.querySelector('input[aria-label="Checklist item 2"]'),
+      "  visa "
+    )
+    submit()
+    expect(buildEditedIntent(TODO, submitted[0] ?? {})).toMatchObject({
+      args: { checklist: ["tickets", "visa"] },
+    })
+  })
+
+  test("an empty item is not submitted", () => {
+    render(LIST)
+    click(button("Add item"))
+    click(byLabel("Remove item 1"))
+    expect(items()).toEqual(["chargers", ""])
+    submit()
+    expect(buildEditedIntent(LIST, submitted[0] ?? {})).toMatchObject({
+      args: { checklist: ["chargers"] },
+    })
+  })
+
+  test("removing an item submits the rest in order", () => {
+    render(LIST)
+    click(byLabel("Remove item 1"))
+    expect(items()).toEqual(["chargers"])
+    submit()
+    expect(buildEditedIntent(LIST, submitted[0] ?? {})).toMatchObject({
+      args: { checklist: ["chargers"] },
+    })
+  })
+
+  test("removing every item takes the checklist out of the request", () => {
+    render(LIST)
+    click(byLabel("Remove item 2"))
+    click(byLabel("Remove item 1"))
+    submit()
+    expect(buildEditedIntent(LIST, submitted[0] ?? {})?.args).toEqual({
+      title: "Trip",
+    })
+  })
+
+  test("adding an empty row alone does not count as an edit", () => {
+    render(LIST)
+    click(button("Add item"))
+    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(true)
+  })
+})
+
 describe("Tags", () => {
   const chips = () =>
     [...document.querySelectorAll('ul[aria-label="Tags"] li')].map((li) =>

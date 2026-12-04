@@ -27,6 +27,29 @@ on parseWhenOrDate(str)
   end try
 end parseWhenOrDate
 
+-- Things 3's AppleScript dictionary has no "this evening" and no checklist items; only the
+-- Things URL scheme does. The gate builds that URL (percent-encoded, in TypeScript) and passes it
+-- as argument 6. This script opens it only when it is a things:///add URL, waits for the new
+-- to-do to appear, and returns its id so the remaining fields are set the usual way.
+-- Once the URL has been opened Things may already hold the item, so a failure after that point
+-- is not a clean failure: the script prints the fixed marker below (never text from Things) and
+-- the gate records the write as outcome unknown, so it is never run twice.
+-- Polling stays under the 10 s limit on the script, so this marker is printed before the kill.
+on findCreated(listName, itemName, cutoff)
+  tell application "Things3"
+    repeat 24 times
+      set hits to {}
+      try
+        set hits to (to dos of list listName whose name is itemName and creation date is greater than or equal to cutoff)
+      end try
+      if (count of hits) is greater than 1 then error "more than one match"
+      if (count of hits) is 1 then return id of item 1 of hits
+      delay 0.25
+    end repeat
+  end tell
+  error "Things did not create the to-do"
+end findCreated
+
 on run argv
   if (count of argv) is 0 then return ""
   set todoTitle to item 1 of argv
@@ -47,26 +70,52 @@ on run argv
     set todoTags to item 5 of argv
   end if
 
-  tell application "Things3"
-    set newTodo to make new to do at list "Inbox" with properties {name:todoTitle}
-    if todoNotes is not "" then
-      set notes of newTodo to todoNotes
-    end if
-    if todoTags is not "" then
-      set tag names of newTodo to todoTags
-    end if
-    if todoDeadline is not "" then
-      set parsedDue to my parseWhenOrDate(todoDeadline)
-      if parsedDue is not missing value then
-        set due date of newTodo to parsedDue
+  set todoUrl to ""
+  if (count of argv) is greater than or equal to 6 then
+    set todoUrl to item 6 of argv
+  end if
+
+  set opened to false
+  try
+    tell application "Things3"
+      if todoUrl is not "" then
+        if todoUrl does not start with "things:///add?" then error "unexpected Things URL"
+        set cutoff to current date
+        set opened to true
+        open location todoUrl
+        if todoWhen is "evening" then
+          set createdId to my findCreated("Today", todoTitle, cutoff)
+        else
+          set createdId to my findCreated("Inbox", todoTitle, cutoff)
+        end if
+        set newTodo to to do id createdId
+      else
+        set newTodo to make new to do at list "Inbox" with properties {name:todoTitle}
       end if
-    end if
-    if todoWhen is not "" then
-      set parsedWhen to my parseWhenOrDate(todoWhen)
-      if parsedWhen is not missing value then
-        schedule newTodo for parsedWhen
+      if todoNotes is not "" then
+        set notes of newTodo to todoNotes
       end if
-    end if
-    return id of newTodo
-  end tell
+      if todoTags is not "" then
+        set tag names of newTodo to todoTags
+      end if
+      if todoDeadline is not "" then
+        set parsedDue to my parseWhenOrDate(todoDeadline)
+        if parsedDue is not missing value then
+          set due date of newTodo to parsedDue
+        end if
+      end if
+      if todoWhen is "someday" then
+        move newTodo to list "Someday"
+      else if todoWhen is not "" then
+        set parsedWhen to my parseWhenOrDate(todoWhen)
+        if parsedWhen is not missing value then
+          schedule newTodo for parsedWhen
+        end if
+      end if
+      return id of newTodo
+    end tell
+  on error errMsg number errNum
+    if opened then return "eido:outcome_unknown"
+    error errMsg number errNum
+  end try
 end run

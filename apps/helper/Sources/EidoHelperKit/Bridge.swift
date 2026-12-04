@@ -259,9 +259,9 @@ public enum ThingsScripts {
   /// `.applescript`. A changed script needs a new hash here and a new bridge build.
   public static let table: [String: ThingsScript] = [
     "add-project": .init(
-      sha256: "cca3c1d0e748cf09e7ab652729896e7536a013306efad49f3db2d4dcb90104df", argc: 6),
+      sha256: "7249f51cb0579ffbd0b0e3318a9922ee3c428c3870ed91e90d7ecdcbbb3aa5ed", argc: 7),
     "add-todo": .init(
-      sha256: "9338821e3c180a49ec73757ba471cc6db347ee2acc9bdae23767cbe2c4e9143c", argc: 5),
+      sha256: "8119fc71699fd4af98cfbdbbc157913ed944a35b2b3e343e3ee1224082bfd5ea", argc: 6),
     "cancel-todo": .init(
       sha256: "43aee049e865ca8281dfbbe4dd9632f580aac13a507eda3619090a3fbb65225a", argc: 1),
     "complete-todo": .init(
@@ -281,9 +281,9 @@ public enum ThingsScripts {
     "list-todos": .init(
       sha256: "bb4515744a8f4cc4cc4494afb158e79a8a493c0085509605fdbafc044185af84", argc: 1),
     "schedule-todo": .init(
-      sha256: "bb189c2fdac33c531e8e49005964bc04248bfa9c06b3e129c16c0500c256daf6", argc: 2),
+      sha256: "864798ef4c98f3f1f997ce347335008043b4827aa7a6abb3b30448a3436b8512", argc: 2),
     "update-todo": .init(
-      sha256: "016679f8cbdbdcc49e790bbf88819f2690815ca2c1d748e2f567ac6715d1374f", argc: 9),
+      sha256: "447f30b4ee81751a6743478f33f37fbc99ae56f5d0c0bf91c5a3a04c73ae05f4", argc: 9),
   ]
 
   public static let osascript = "/usr/bin/osascript"

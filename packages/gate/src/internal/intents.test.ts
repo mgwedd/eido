@@ -762,6 +762,18 @@ describe("editing the kinds the web offers Edit for", () => {
       },
     ],
     ["things.schedule_todo", { when: "2026-12-24" }],
+    ["things.schedule_todo", { when: "someday" }],
+    [
+      "things.add_todo",
+      {
+        title: "Changed",
+        when: "evening",
+        checklist: ["passport", "chargers"],
+      },
+    ],
+    ["things.add_todo", { title: "Changed", when: "someday" }],
+    ["things.add_project", { title: "Changed", when: "evening" }],
+    ["things.update_todo", { when: "someday" }],
     [
       "things.update_todo",
       {

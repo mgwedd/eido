@@ -331,7 +331,10 @@ argument that looks like an `osascript` flag is only an argument to the script's
 stdout limit, as the gate's own Things runner uses. Exit 0 returns
 `{"ok":true,"result":{"stdoutBase64":"..."}}`. An Automation refusal (`-1743`)
 returns `automation_denied`; any other failure, timeout, or overflow returns
-`unavailable`. Stderr is never returned.
+`unavailable`. Stderr is never returned. `add-todo` and `add-project` open a Things URL
+for evening and checklists; if anything fails after that open they exit 0 and print the
+fixed marker `eido:outcome_unknown`, which the gate records as an unknown outcome, never a
+failure, so the write is not run twice.
 
 The table is the scripts in `packages/gate/src/internal/things/scripts/` with the
 argument counts the gate passes them. A changed script needs a new hash in
@@ -340,8 +343,8 @@ the table and the directory differ.
 
 | Script          | Arguments | SHA-256                                                            |
 | --------------- | --------- | ------------------------------------------------------------------ |
-| `add-project`   | 6         | `cca3c1d0e748cf09e7ab652729896e7536a013306efad49f3db2d4dcb90104df` |
-| `add-todo`      | 5         | `9338821e3c180a49ec73757ba471cc6db347ee2acc9bdae23767cbe2c4e9143c` |
+| `add-project`   | 7         | `7249f51cb0579ffbd0b0e3318a9922ee3c428c3870ed91e90d7ecdcbbb3aa5ed` |
+| `add-todo`      | 6         | `8119fc71699fd4af98cfbdbbc157913ed944a35b2b3e343e3ee1224082bfd5ea` |
 | `cancel-todo`   | 1         | `43aee049e865ca8281dfbbe4dd9632f580aac13a507eda3619090a3fbb65225a` |
 | `complete-todo` | 1         | `7add17bfaf9345775b29c8d96bf0a466461c3739eb35bb17ad1ffd6953c95363` |
 | `get-project`   | 1         | `6bfc1420ec7ce50cf67f60ddf439eb3b36523647360952b26e38a9976958fc00` |
@@ -351,8 +354,8 @@ the table and the directory differ.
 | `list-projects` | 1         | `c23bc2cb30d1bcffbbbbe64313cb70a6fb2fb8b0adc4505695725986a11dfd75` |
 | `list-tags`     | 0         | `2a7a7f473f2cbfd0abcdfecd11b192a43bc438b2bc4d68ecfea2d371ceb5bcbe` |
 | `list-todos`    | 1         | `bb4515744a8f4cc4cc4494afb158e79a8a493c0085509605fdbafc044185af84` |
-| `schedule-todo` | 2         | `bb189c2fdac33c531e8e49005964bc04248bfa9c06b3e129c16c0500c256daf6` |
-| `update-todo`   | 9         | `016679f8cbdbdcc49e790bbf88819f2690815ca2c1d748e2f567ac6715d1374f` |
+| `schedule-todo` | 2         | `864798ef4c98f3f1f997ce347335008043b4827aa7a6abb3b30448a3436b8512` |
+| `update-todo`   | 9         | `447f30b4ee81751a6743478f33f37fbc99ae56f5d0c0bf91c5a3a04c73ae05f4` |
 
 **`file`.** `request` is one request to the file helper (ADR 0006), checked
 against the bridge's copy of `gate-file-helper-request` in `packages/schemas`:

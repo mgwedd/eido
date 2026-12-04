@@ -70,7 +70,9 @@ on run argv
         end if
       end if
     end if
-    if theWhen is not keep and theWhen is not "" then
+    if theWhen is "someday" then
+      move t to list "Someday"
+    else if theWhen is not keep and theWhen is not "" then
       set parsedWhen to my parseWhenOrDate(theWhen)
       if parsedWhen is not missing value then
         schedule t for parsedWhen

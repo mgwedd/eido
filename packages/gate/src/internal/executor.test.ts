@@ -26,8 +26,16 @@ import {
 } from "./session-bridge/fake-session-bridge.test-support"
 import type { FakeAnswer } from "./session-bridge/fake-session-bridge.test-support"
 import { bridgeThingsRunner } from "./things/runner"
+import type { ThingsScriptRunner } from "./things/runner"
+import {
+  THINGS_OUTCOME_UNKNOWN,
+  THINGS_WRITERS,
+  createThingsTransport,
+} from "./things/things-writers"
+import { ThingsError } from "./things/runner"
 import {
   MAIL_OPS,
+  THINGS_OPS,
   auditRows,
   loggedText,
   manifest,
@@ -848,6 +856,88 @@ describe("executor", () => {
     })
     expect(f.transport).toHaveBeenCalledTimes(1)
     expect(verifyChain(s.db).ok).toBe(true)
+  })
+
+  describe("a Things add whose script opened the URL (#992)", () => {
+    /**
+     * An add-to-do for this evening, run through the real Things writer and transport. The one
+     * stand-in is the route: the writer's `things:` URL is swapped for a pinned https route so
+     * the executor's destination check passes in the fixture.
+     */
+    function evening(runner: ThingsScriptRunner) {
+      const things = manifest("things", THINGS_OPS)
+      const add = things.operations.find((entry) => entry.name === "add_todo")
+      if (add === undefined) throw new Error("missing add_todo operation")
+      add.routes = [
+        {
+          host: "things.example.com",
+          method: "POST",
+          pathPattern: "/v1/things.add_todo",
+        },
+      ]
+      s = setup([things])
+      const real = THINGS_WRITERS.find(
+        (entry) => entry.kind === "things.add_todo"
+      )
+      if (real === undefined) throw new Error("missing add_todo writer")
+      const writer: UpstreamWriter = {
+        ...real,
+        buildRequest: (intent) => ({
+          method: "POST",
+          url: "https://things.example.com/v1/things.add_todo",
+          body: intent,
+        }),
+      }
+      const proposed = propose(s.db, s.policy, {
+        intent: {
+          kind: "things.add_todo",
+          args: { title: "Synthetic to-do", when: "evening" },
+        },
+        origin: "reactive",
+      })
+      if (!proposed.ok) throw new Error(proposed.code)
+      const executor = createExecutor(
+        s.db,
+        [writer],
+        createThingsTransport(runner)
+      )
+      return { id: proposed.intentId, executor }
+    }
+
+    it("is outcome unknown when the script reports a failure after the open, and is never run again", async () => {
+      const runner = vi.fn<ThingsScriptRunner>(() =>
+        Promise.resolve(`${THINGS_OUTCOME_UNKNOWN}\n`)
+      )
+      const f = evening(runner)
+      expect(await f.executor.execute(f.id)).toEqual({
+        ok: false,
+        code: "outcome_unknown",
+      })
+      expect(intentStatus(s.db, f.id)?.state).not.toBe("failed")
+      expect(actionsFor(f.id)).toContain("execute.outcome_unknown")
+      expect(actionsFor(f.id).some((a) => a.startsWith("execute.failed"))).toBe(
+        false
+      )
+      expect(await f.executor.execute(f.id)).toEqual({
+        ok: false,
+        code: "outcome_unresolved",
+      })
+      expect(runner).toHaveBeenCalledTimes(1)
+    })
+
+    it("still fails cleanly when the script fails before the open", async () => {
+      const runner = vi.fn<ThingsScriptRunner>(() =>
+        Promise.reject(new ThingsError("things_unavailable", "unexpected URL"))
+      )
+      const f = evening(runner)
+      expect(await f.executor.execute(f.id)).toEqual({
+        ok: false,
+        code: "upstream_error",
+      })
+      expect(intentStatus(s.db, f.id)?.state).toBe("failed")
+      expect(actionsFor(f.id)).toContain("execute.failed.upstream_error")
+      expect(actionsFor(f.id)).not.toContain("execute.outcome_unknown")
+    })
   })
 
   // Unix sockets and the plane split are macOS-only (#781); these do not run on Windows.

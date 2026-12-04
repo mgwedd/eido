@@ -1,11 +1,16 @@
 "use client"
 
 import * as React from "react"
-import { X } from "lucide-react"
+import { Plus, X } from "lucide-react"
 
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import { Field, FieldLabel } from "@eido/ui/components/field"
+import {
+  Field,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { Switch } from "@eido/ui/components/switch"
 import { Textarea } from "@eido/ui/components/textarea"
@@ -35,7 +40,10 @@ type ControlProps = {
   onChange: (value: string) => void
 }
 
-/** Things schedules for today or a date: the choices the Things executor acts on. */
+/**
+ * Things schedules for today, this evening (only where the field offers it), someday or a date:
+ * the choices the Things executor acts on.
+ */
 function WhenControl({
   id,
   field,
@@ -46,7 +54,13 @@ function WhenControl({
 }: ControlProps) {
   const [picking, setPicking] = React.useState(false)
   const choice =
-    value === "today" ? "today" : DATE_ONLY.test(value) || picking ? "date" : ""
+    value === "today" || value === "someday"
+      ? value
+      : value === "evening" && field.evening === true
+        ? "evening"
+        : DATE_ONLY.test(value) || picking
+          ? "date"
+          : ""
   return (
     <div className="flex flex-col gap-2">
       <div data-changed={changed} className={`w-fit p-1 ${CHANGED_BOX}`}>
@@ -57,14 +71,26 @@ function WhenControl({
           disabled={disabled}
           onValueChange={(next) => {
             const [picked] = next
-            if (picked === "today") {
+            if (
+              picked === "today" ||
+              picked === "evening" ||
+              picked === "someday"
+            ) {
               setPicking(false)
-              onChange("today")
+              onChange(picked)
             } else if (picked === "date") setPicking(true)
           }}
         >
           <ToggleGroupItem value="today" className="min-h-11">
             Today
+          </ToggleGroupItem>
+          {field.evening === true ? (
+            <ToggleGroupItem value="evening" className="min-h-11">
+              This evening
+            </ToggleGroupItem>
+          ) : null}
+          <ToggleGroupItem value="someday" className="min-h-11">
+            Someday
           </ToggleGroupItem>
           <ToggleGroupItem value="date" className="min-h-11">
             Pick a date
@@ -162,6 +188,97 @@ function TagsControl({
   )
 }
 
+type ChecklistRow = { key: number; text: string }
+
+function checklistItems(value: string): string[] {
+  if (value === "") return []
+  const parsed: unknown = JSON.parse(value)
+  return Array.isArray(parsed)
+    ? parsed.filter((item): item is string => typeof item === "string")
+    : []
+}
+
+/**
+ * The checklist as one field per item, each removable, with a button to add one. Empty rows stay
+ * on screen while the owner types but are not submitted; the value is a JSON array of the items
+ * with text, or empty when there are none.
+ */
+function ChecklistControl({
+  id,
+  value,
+  changed,
+  disabled,
+  onChange,
+}: ControlProps) {
+  const [{ rows, next }, setState] = React.useState(() => {
+    const texts = checklistItems(value)
+    return {
+      rows: texts.map((text, key): ChecklistRow => ({ key, text })),
+      next: texts.length,
+    }
+  })
+  const update = (updated: ChecklistRow[]) => {
+    setState({ rows: updated, next })
+    const items = updated
+      .map((row) => row.text.trim())
+      .filter((text) => text !== "")
+    onChange(items.length === 0 ? "" : JSON.stringify(items))
+  }
+  return (
+    <div
+      data-changed={changed}
+      className={`flex flex-col gap-2 p-1 ${CHANGED_BOX}`}
+    >
+      {rows.map((row, index) => (
+        <div key={row.key} className="flex gap-2">
+          <Input
+            id={index === 0 ? id : undefined}
+            aria-label={`Checklist item ${index + 1}`}
+            value={row.text}
+            disabled={disabled}
+            className="min-h-11"
+            onChange={(event) =>
+              update(
+                rows.map((item) =>
+                  item.key === row.key
+                    ? { ...item, text: event.target.value }
+                    : item
+                )
+              )
+            }
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="min-h-11 min-w-11"
+            aria-label={`Remove item ${index + 1}`}
+            disabled={disabled}
+            onClick={() => update(rows.filter((item) => item.key !== row.key))}
+          >
+            <X />
+          </Button>
+        </div>
+      ))}
+      <Button
+        type="button"
+        variant="outline"
+        className="min-h-11 self-start"
+        disabled={disabled}
+        onClick={() =>
+          setState({
+            rows: [...rows, { key: next, text: "" }],
+            next: next + 1,
+          })
+        }
+      >
+        <Plus />
+        Add item
+      </Button>
+    </div>
+  )
+}
+
 function FieldControl(props: ControlProps) {
   const { id, field, value, changed, disabled, onChange } = props
   const shared = { id, value, disabled, "data-changed": changed }
@@ -179,6 +296,8 @@ function FieldControl(props: ControlProps) {
       return <WhenControl {...props} />
     case "tags":
       return <TagsControl {...props} />
+    case "checklist":
+      return <ChecklistControl {...props} />
     default:
       return (
         <Input
@@ -231,6 +350,22 @@ export function QueueEditField({
           onCheckedChange={(checked) => onChange(String(checked))}
         />
       </Field>
+    )
+  if (field.type === "checklist")
+    return (
+      <FieldSet className="gap-2">
+        <FieldLegend variant="label" className="mb-0">
+          {field.label}
+        </FieldLegend>
+        <FieldControl
+          id={id}
+          field={field}
+          value={value}
+          changed={changed}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      </FieldSet>
     )
   const dateOnly =
     field.followsAllDay === true && values[ALL_DAY_KEY] === "true"
