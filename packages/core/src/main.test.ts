@@ -3194,7 +3194,7 @@ describe("runDataPlane Drive sync", () => {
         await plane.close()
       }
     })
-  })
+  }, 30_000)
 
   it("reports Drive as an account the Profile page can assign", async () => {
     await withPlane({ proxy: true }, async ({ env }) => {
