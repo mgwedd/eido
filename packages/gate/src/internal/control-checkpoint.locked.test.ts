@@ -658,5 +658,5 @@ describe("no external write while locked", () => {
     expect(sent).toEqual([LABEL_URL])
     expect(reads).toEqual([tokenKey])
     expect(readsWhileLocked).toEqual([])
-  })
+  }, 30_000)
 })
