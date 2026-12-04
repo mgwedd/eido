@@ -924,15 +924,22 @@ describe("executor", () => {
   })
 
   describe("Things writes through the executor (#1013)", () => {
-    const runnerCalls: Record<string, string> = {
+    const runnerCalls = {
       "things.add_todo": "add-todo",
       "things.add_project": "add-project",
       "things.update_todo": "update-todo",
       "things.schedule_todo": "schedule-todo",
-    }
+    } as const
+    type ThingsWriteKind = keyof typeof runnerCalls
+    const writeKinds: readonly ThingsWriteKind[] = [
+      "things.add_todo",
+      "things.add_project",
+      "things.update_todo",
+      "things.schedule_todo",
+    ]
 
     function thingsFixture(
-      kind: keyof typeof runnerCalls,
+      kind: ThingsWriteKind,
       tamper?: (real: UpstreamWriter) => UpstreamWriter
     ) {
       s = setup([thingsManifest()])
@@ -958,7 +965,7 @@ describe("executor", () => {
       }
     }
 
-    it.each(Object.keys(runnerCalls))(
+    it.each(writeKinds)(
       "runs an approved %s with the real writer and reaches the Things runner",
       async (kind) => {
         const f = thingsFixture(kind)
