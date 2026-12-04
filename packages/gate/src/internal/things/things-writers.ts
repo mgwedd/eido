@@ -6,6 +6,7 @@ import type {
   WriteTransport,
 } from "../executor"
 import { THINGS_CONNECTOR } from "./things-routes"
+import { SessionBridgeOutcomeUnknownError } from "../session-bridge/client"
 import type { ThingsScriptRunner } from "./runner"
 import { runThingsScript } from "./runner"
 
@@ -68,6 +69,25 @@ export function thingsAddUrl(
   return `things:///${command}?${params.join("&")}`
 }
 
+/**
+ * What add-todo and add-project print when something fails after the Things URL was opened: the
+ * item may already exist, so the write is an unknown outcome, never a clean failure. A fixed
+ * marker the script itself prints, never text from Things. It travels as output because the
+ * session bridge answers a failed script with a code only and drops its error text.
+ */
+export const THINGS_OUTCOME_UNKNOWN = "eido:outcome_unknown"
+
+/** The id a creating script printed, or an unknown outcome when it printed the marker. */
+function createdId(output: string): string {
+  const id = output.trim()
+  if (id === THINGS_OUTCOME_UNKNOWN) {
+    throw new SessionBridgeOutcomeUnknownError(
+      "Things was asked to create the item and the result could not be confirmed"
+    )
+  }
+  return id
+}
+
 function refuseEveningOnExisting(when: string | undefined): void {
   if (when === "evening") {
     throw new Error(
@@ -128,7 +148,7 @@ export function createThingsTransport(
             ? thingsAddUrl("add", { title: title ?? "", evening, checklist })
             : "",
         ])
-        createdOrUpdatedId = output.trim()
+        createdOrUpdatedId = createdId(output)
         break
       }
       case "things.update_todo": {
@@ -182,7 +202,7 @@ export function createThingsTransport(
             ? thingsAddUrl("add-project", { title, evening: true })
             : "",
         ])
-        createdOrUpdatedId = output.trim()
+        createdOrUpdatedId = createdId(output)
         break
       }
       default:

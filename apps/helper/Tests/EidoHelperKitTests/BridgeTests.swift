@@ -444,7 +444,7 @@ final class BridgeTests: XCTestCase {
       await handler.handle(
         try JSONSerialization.data(withJSONObject: [
           "op": "things", "script": "add-project",
-          "sha256": "a956af2171b7fa4c7be9b7b82cb3c501a60a11fa90e5e83c14c2719906e70505",
+          "sha256": "7249f51cb0579ffbd0b0e3318a9922ee3c428c3870ed91e90d7ecdcbbb3aa5ed",
           "argv": argv,
         ])))
     XCTAssertEqual(response["ok"] as? Bool, true)

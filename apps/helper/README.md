@@ -331,7 +331,10 @@ argument that looks like an `osascript` flag is only an argument to the script's
 stdout limit, as the gate's own Things runner uses. Exit 0 returns
 `{"ok":true,"result":{"stdoutBase64":"..."}}`. An Automation refusal (`-1743`)
 returns `automation_denied`; any other failure, timeout, or overflow returns
-`unavailable`. Stderr is never returned.
+`unavailable`. Stderr is never returned. `add-todo` and `add-project` open a Things URL
+for evening and checklists; if anything fails after that open they exit 0 and print the
+fixed marker `eido:outcome_unknown`, which the gate records as an unknown outcome, never a
+failure, so the write is not run twice.
 
 The table is the scripts in `packages/gate/src/internal/things/scripts/` with the
 argument counts the gate passes them. A changed script needs a new hash in
@@ -340,8 +343,8 @@ the table and the directory differ.
 
 | Script          | Arguments | SHA-256                                                            |
 | --------------- | --------- | ------------------------------------------------------------------ |
-| `add-project`   | 7         | `a956af2171b7fa4c7be9b7b82cb3c501a60a11fa90e5e83c14c2719906e70505` |
-| `add-todo`      | 6         | `feede83d10ea1e396bc314634070c5bc8b14599d2543655671d2cd9103eb3e89` |
+| `add-project`   | 7         | `7249f51cb0579ffbd0b0e3318a9922ee3c428c3870ed91e90d7ecdcbbb3aa5ed` |
+| `add-todo`      | 6         | `8119fc71699fd4af98cfbdbbc157913ed944a35b2b3e343e3ee1224082bfd5ea` |
 | `cancel-todo`   | 1         | `43aee049e865ca8281dfbbe4dd9632f580aac13a507eda3619090a3fbb65225a` |
 | `complete-todo` | 1         | `7add17bfaf9345775b29c8d96bf0a466461c3739eb35bb17ad1ffd6953c95363` |
 | `get-project`   | 1         | `6bfc1420ec7ce50cf67f60ddf439eb3b36523647360952b26e38a9976958fc00` |

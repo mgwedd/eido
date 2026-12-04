@@ -259,9 +259,9 @@ public enum ThingsScripts {
   /// `.applescript`. A changed script needs a new hash here and a new bridge build.
   public static let table: [String: ThingsScript] = [
     "add-project": .init(
-      sha256: "a956af2171b7fa4c7be9b7b82cb3c501a60a11fa90e5e83c14c2719906e70505", argc: 7),
+      sha256: "7249f51cb0579ffbd0b0e3318a9922ee3c428c3870ed91e90d7ecdcbbb3aa5ed", argc: 7),
     "add-todo": .init(
-      sha256: "feede83d10ea1e396bc314634070c5bc8b14599d2543655671d2cd9103eb3e89", argc: 6),
+      sha256: "8119fc71699fd4af98cfbdbbc157913ed944a35b2b3e343e3ee1224082bfd5ea", argc: 6),
     "cancel-todo": .init(
       sha256: "43aee049e865ca8281dfbbe4dd9632f580aac13a507eda3619090a3fbb65225a", argc: 1),
     "complete-todo": .init(

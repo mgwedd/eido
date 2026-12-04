@@ -1,9 +1,14 @@
 import { describe, expect, test } from "vitest"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { outcomeUnknown } from "../session-bridge/client"
 import {
+  THINGS_OUTCOME_UNKNOWN,
   THINGS_WRITERS,
   createThingsTransport,
   thingsAddUrl,
 } from "./things-writers"
+import { SCRIPTS_DIR } from "./runner"
 import { THINGS_CONNECTOR } from "./things-routes"
 import type { ThingsScriptRunner } from "./runner"
 import type { WriteRequest } from "../executor"
@@ -504,4 +509,67 @@ describe("Things evening, someday and checklist", () => {
     )
     expect(schedule.calls).toEqual([])
   })
+})
+
+describe("Things creation after the URL was opened", () => {
+  const send = (
+    kind: Intent["kind"],
+    args: Record<string, unknown>,
+    out: string
+  ) =>
+    createThingsTransport(() => Promise.resolve(out))({
+      connector: THINGS_CONNECTOR,
+      operation: kind,
+      url: `things:${kind}`,
+      method: "POST",
+      body: JSON.stringify({ kind, args }),
+      idempotencyKey: "k",
+      intentKind: kind,
+    })
+
+  test.each([
+    ["things.add_todo", { title: "Water the plants", when: "evening" }],
+    ["things.add_project", { title: "Garden", when: "evening" }],
+  ] as const)(
+    "%s: the script's marker is an unknown outcome",
+    async (kind, args) => {
+      const error = await send(kind, args, `${THINGS_OUTCOME_UNKNOWN}\n`).then(
+        () => undefined,
+        (caught: unknown) => caught
+      )
+      expect(outcomeUnknown(error)).toBe(true)
+    }
+  )
+
+  test("an id, or any other text, is not an unknown outcome", async () => {
+    await expect(
+      send("things.add_todo", { title: "Water", when: "evening" }, "id-1\n")
+    ).resolves.toEqual({ upstreamRef: "id-1", result: { id: "id-1" } })
+    // Only the fixed marker counts, never text that merely mentions it.
+    await expect(
+      send(
+        "things.add_todo",
+        { title: "Water", when: "evening" },
+        `${THINGS_OUTCOME_UNKNOWN} later`
+      )
+    ).resolves.toMatchObject({ upstreamRef: `${THINGS_OUTCOME_UNKNOWN} later` })
+  })
+
+  test.each(["add-todo", "add-project"])(
+    "%s.applescript prints the marker the gate reads, once the URL is opened",
+    (script) => {
+      const source = readFileSync(
+        join(SCRIPTS_DIR, `${script}.applescript`),
+        "utf8"
+      )
+      expect(source).toContain(`return "${THINGS_OUTCOME_UNKNOWN}"`)
+      // The flag is set right before `open location` and read in the error handler, so a failure
+      // before the open is still raised as an error.
+      expect(source.indexOf("set opened to true")).toBeLessThan(
+        source.indexOf("open location")
+      )
+      expect(source).toContain("if opened then return")
+      expect(source).toMatch(/error errMsg number errNum/)
+    }
+  )
 })
