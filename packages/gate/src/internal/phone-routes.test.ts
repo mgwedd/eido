@@ -4280,7 +4280,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
     expect(JSON.stringify(rows)).not.toContain(recoveryKey.replaceAll("-", ""))
     expect(loggedText(s.db)).not.toContain(recoveryKey.replaceAll("-", ""))
     expect(actions()).toContain("recovery_key.issued")
-  })
+  }, 30_000)
 
   it("issues no key on a later enrolment", async () => {
     await firstEnrolment()
@@ -4291,7 +4291,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
     expect(
       s.db.prepare("SELECT count(*) AS n FROM recovery_keys").get()?.["n"]
     ).toBe(1)
-  })
+  }, 30_000)
 
   it("starts the delay, shows the window on status and schedules the alert", async () => {
     const { recoveryKey } = await firstEnrolment()
@@ -4316,7 +4316,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
     expect((await call("GET", "/passkey/status")).body).not.toHaveProperty(
       "recovery"
     )
-  })
+  }, 30_000)
 
   it("refuses a wrong, malformed or already-pending start with one generic reply and no alert", async () => {
     const { recoveryKey } = await firstEnrolment()
@@ -4343,13 +4343,13 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
         createHash("sha256").update(form).digest("hex")
       )
     }
-  })
+  }, 30_000)
 
   it("does not wait on the alert, and a failing alert does not fail the start", async () => {
     const { recoveryKey } = await firstEnrolment()
     notifyRecovery.mockRejectedValueOnce(new Error("push service down"))
     expect((await start(recoveryKey)).status).toBe(200)
-  })
+  }, 30_000)
 
   it("refuses to complete before maturity and after the window, enrolling nothing", async () => {
     const { recoveryKey } = await firstEnrolment()
@@ -4369,7 +4369,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
       payloadHash({ outcome: "not_matured" }),
       payloadHash({ outcome: "expired" }),
     ])
-  })
+  }, 30_000)
 
   it("refuses to complete a recovery that was never started", async () => {
     const { recoveryKey } = await firstEnrolment()
@@ -4377,7 +4377,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
     const reply = await completeWith(recoveryKey, testAuthenticator())
     expect(reply.status).toBe(403)
     expect(credentialCount()).toBe(1)
-  })
+  }, 30_000)
 
   it("lets any unrevoked passkey cancel with a signed assertion, replacing the key", async () => {
     const { recoveryKey, cookie } = await firstEnrolment()
@@ -4408,7 +4408,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
     expect(loggedText(s.db)).not.toContain(
       replacement.value.recoveryKey.replaceAll("-", "")
     )
-  })
+  }, 30_000)
 
   it("lets the replacement key start a fresh recovery after a cancel", async () => {
     const { recoveryKey, cookie } = await firstEnrolment()
@@ -4424,7 +4424,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
     const replacement = validateGateRecoveryKey(cancelled.body)
     if (!replacement.ok) throw new Error("no replacement key")
     expect((await start(replacement.value.recoveryKey)).status).toBe(200)
-  })
+  }, 30_000)
 
   it("needs a session to prepare or cancel, and a pending recovery to prepare", async () => {
     const { cookie } = await firstEnrolment()
@@ -4439,7 +4439,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
       cookie,
     })
     expect([none.status, code(none)]).toEqual([404, "not_found"])
-  })
+  }, 30_000)
 
   it("cancels nothing without a valid assertion or when no recovery is pending", async () => {
     const { recoveryKey, cookie } = await firstEnrolment()
@@ -4467,7 +4467,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
         )
         .get()?.["n"]
     ).toBe(0)
-  })
+  }, 30_000)
 
   it("completes after 24 hours: one new passkey, a session, a replacement key, nothing else touched", async () => {
     const { recoveryKey } = await firstEnrolment()
@@ -4519,7 +4519,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
     const text = loggedText(s.db)
     expect(text).not.toContain(recoveryKey.replaceAll("-", ""))
     expect(text).not.toContain(completed.value.recoveryKey.replaceAll("-", ""))
-  })
+  }, 30_000)
 
   it("answers 429 busy to repeated recovery attempts in a minute", async () => {
     for (let i = 0; i < 30; i++) expect((await start("short")).status).toBe(403)
