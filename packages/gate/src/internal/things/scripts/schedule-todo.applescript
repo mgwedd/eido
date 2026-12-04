@@ -33,9 +33,13 @@ on run argv
   set theWhen to item 2 of argv
   tell application "Things3"
     set t to to do id todoId
-    set parsedWhen to my parseWhenOrDate(theWhen)
-    if parsedWhen is not missing value then
-      schedule t for parsedWhen
+    if theWhen is "someday" then
+      move t to list "Someday"
+    else
+      set parsedWhen to my parseWhenOrDate(theWhen)
+      if parsedWhen is not missing value then
+        schedule t for parsedWhen
+      end if
     end if
     return id of t
   end tell

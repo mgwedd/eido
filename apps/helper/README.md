@@ -340,8 +340,8 @@ the table and the directory differ.
 
 | Script          | Arguments | SHA-256                                                            |
 | --------------- | --------- | ------------------------------------------------------------------ |
-| `add-project`   | 6         | `cca3c1d0e748cf09e7ab652729896e7536a013306efad49f3db2d4dcb90104df` |
-| `add-todo`      | 5         | `9338821e3c180a49ec73757ba471cc6db347ee2acc9bdae23767cbe2c4e9143c` |
+| `add-project`   | 7         | `a956af2171b7fa4c7be9b7b82cb3c501a60a11fa90e5e83c14c2719906e70505` |
+| `add-todo`      | 6         | `feede83d10ea1e396bc314634070c5bc8b14599d2543655671d2cd9103eb3e89` |
 | `cancel-todo`   | 1         | `43aee049e865ca8281dfbbe4dd9632f580aac13a507eda3619090a3fbb65225a` |
 | `complete-todo` | 1         | `7add17bfaf9345775b29c8d96bf0a466461c3739eb35bb17ad1ffd6953c95363` |
 | `get-project`   | 1         | `6bfc1420ec7ce50cf67f60ddf439eb3b36523647360952b26e38a9976958fc00` |
@@ -351,8 +351,8 @@ the table and the directory differ.
 | `list-projects` | 1         | `c23bc2cb30d1bcffbbbbe64313cb70a6fb2fb8b0adc4505695725986a11dfd75` |
 | `list-tags`     | 0         | `2a7a7f473f2cbfd0abcdfecd11b192a43bc438b2bc4d68ecfea2d371ceb5bcbe` |
 | `list-todos`    | 1         | `bb4515744a8f4cc4cc4494afb158e79a8a493c0085509605fdbafc044185af84` |
-| `schedule-todo` | 2         | `bb189c2fdac33c531e8e49005964bc04248bfa9c06b3e129c16c0500c256daf6` |
-| `update-todo`   | 9         | `016679f8cbdbdcc49e790bbf88819f2690815ca2c1d748e2f567ac6715d1374f` |
+| `schedule-todo` | 2         | `864798ef4c98f3f1f997ce347335008043b4827aa7a6abb3b30448a3436b8512` |
+| `update-todo`   | 9         | `447f30b4ee81751a6743478f33f37fbc99ae56f5d0c0bf91c5a3a04c73ae05f4` |
 
 **`file`.** `request` is one request to the file helper (ADR 0006), checked
 against the bridge's copy of `gate-file-helper-request` in `packages/schemas`:

@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest"
-import { THINGS_WRITERS, createThingsTransport } from "./things-writers"
+import {
+  THINGS_WRITERS,
+  createThingsTransport,
+  thingsAddUrl,
+} from "./things-writers"
 import { THINGS_CONNECTOR } from "./things-routes"
 import type { ThingsScriptRunner } from "./runner"
 import type { WriteRequest } from "../executor"
@@ -89,6 +93,7 @@ describe("Things executor writers and transport", () => {
         "today",
         "2026-11-30",
         "Urgent,Work",
+        "",
       ],
     })
   })
@@ -223,6 +228,7 @@ describe("Things executor writers and transport", () => {
         "2026-12-31",
         "ProjTag",
         "area-1",
+        "",
       ],
     })
   })
@@ -326,6 +332,176 @@ describe("Things executor writers and transport", () => {
       idempotencyKey: "k2",
       intentKind: "things.add_project",
     })
-    expect(calls[1]?.argv).toEqual(["Simple Project", "", "", "", "", ""])
+    expect(calls[1]?.argv).toEqual(["Simple Project", "", "", "", "", "", ""])
+  })
+})
+
+describe("Things evening, someday and checklist", () => {
+  function run(kind: Intent["kind"], args: Record<string, unknown>) {
+    const calls: { script: string; argv: readonly string[] }[] = []
+    const transport = createThingsTransport((script, argv = []) => {
+      calls.push({ script, argv })
+      return Promise.resolve("new-id")
+    })
+    const result = transport({
+      connector: THINGS_CONNECTOR,
+      operation: kind,
+      url: `things:${kind}`,
+      method: "POST",
+      body: JSON.stringify({ kind, args }),
+      idempotencyKey: "k",
+      intentKind: kind,
+    })
+    return { calls, result }
+  }
+
+  test("add_todo for this evening passes the Things add URL with when=evening", async () => {
+    const { calls, result } = run("things.add_todo", {
+      title: "Water the plants",
+      notes: "Balcony too",
+      when: "evening",
+    })
+    await result
+    expect(calls).toEqual([
+      {
+        script: "add-todo",
+        argv: [
+          "Water the plants",
+          "Balcony too",
+          "evening",
+          "",
+          "",
+          "things:///add?title=Water%20the%20plants&when=evening",
+        ],
+      },
+    ])
+  })
+
+  test("add_todo checklist items are percent-encoded and joined by an encoded newline", async () => {
+    const { calls, result } = run("things.add_todo", {
+      title: "Pack & go",
+      checklist: ["passport", "chargers, cables", "a=b&c=d"],
+    })
+    await result
+    expect(calls[0]?.argv[5]).toBe(
+      "things:///add?title=Pack%20%26%20go&checklist-items=passport%0Achargers%2C%20cables%0Aa%3Db%26c%3Dd"
+    )
+    expect(calls[0]?.argv[2]).toBe("")
+  })
+
+  test("a newline inside one checklist item does not split it into two items", () => {
+    expect(
+      thingsAddUrl("add", {
+        title: "T",
+        evening: false,
+        checklist: ["first\nsecond", "third"],
+      })
+    ).toBe("things:///add?title=T&checklist-items=first%20second%0Athird")
+  })
+
+  test("a title that tries to add URL parameters stays inside the title value", () => {
+    expect(
+      thingsAddUrl("add", {
+        title: "x&when=today&auth-token=abc#frag",
+        evening: true,
+      })
+    ).toBe(
+      "things:///add?title=x%26when%3Dtoday%26auth-token%3Dabc%23frag&when=evening"
+    )
+  })
+
+  test("add_todo with a checklist and a deadline passes both the URL and the deadline", async () => {
+    const { calls, result } = run("things.add_todo", {
+      title: "Trip",
+      deadline: "2026-12-31",
+      checklist: ["tickets"],
+    })
+    await result
+    expect(calls[0]?.argv).toEqual([
+      "Trip",
+      "",
+      "",
+      "2026-12-31",
+      "",
+      "things:///add?title=Trip&checklist-items=tickets",
+    ])
+  })
+
+  test("add_todo without evening or checklist passes an empty URL, so the script uses AppleScript make", async () => {
+    const { calls, result } = run("things.add_todo", {
+      title: "Plain",
+      when: "someday",
+    })
+    await result
+    expect(calls[0]?.argv).toEqual(["Plain", "", "someday", "", "", ""])
+  })
+
+  test("add_todo for this evening or with a checklist needs a title", async () => {
+    await expect(
+      run("things.add_todo", { when: "evening" }).result
+    ).rejects.toThrow("a title is required")
+    await expect(
+      run("things.add_todo", { checklist: ["a"] }).result
+    ).rejects.toThrow("a title is required")
+  })
+
+  test("add_project for this evening passes the add-project URL; someday passes an empty URL", async () => {
+    const evening = run("things.add_project", {
+      title: "Garden",
+      when: "evening",
+      area: "Home",
+    })
+    await evening.result
+    expect(evening.calls[0]?.argv).toEqual([
+      "Garden",
+      "",
+      "evening",
+      "",
+      "",
+      "Home",
+      "things:///add-project?title=Garden&when=evening",
+    ])
+
+    const someday = run("things.add_project", {
+      title: "Garden",
+      when: "someday",
+    })
+    await someday.result
+    expect(someday.calls[0]?.argv).toEqual([
+      "Garden",
+      "",
+      "someday",
+      "",
+      "",
+      "",
+      "",
+    ])
+  })
+
+  test("update_todo and schedule_todo pass someday through", async () => {
+    const update = run("things.update_todo", { id: "t1", when: "someday" })
+    await update.result
+    expect(update.calls[0]?.argv[3]).toBe("someday")
+
+    const schedule = run("things.schedule_todo", { id: "t1", when: "someday" })
+    await schedule.result
+    expect(schedule.calls[0]).toEqual({
+      script: "schedule-todo",
+      argv: ["t1", "someday"],
+    })
+  })
+
+  test("evening on an existing to-do is refused and never reaches the script", async () => {
+    const update = run("things.update_todo", { id: "t1", when: "evening" })
+    await expect(update.result).rejects.toThrow(
+      "only be set when a to-do is added"
+    )
+    expect(update.calls).toEqual([])
+
+    const schedule = run("things.schedule_todo", { id: "t1", when: "evening" })
+    await expect(schedule.result).rejects.toThrow(
+      "only be set when a to-do is added"
+    )
+    expect(schedule.calls).toEqual([])
   })
 })

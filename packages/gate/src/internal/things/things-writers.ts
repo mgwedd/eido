@@ -39,6 +39,43 @@ function thingsInverse(kind: ThingsKind, result: unknown): unknown {
   return null
 }
 
+/**
+ * Things 3's AppleScript dictionary has no "this evening" and no checklist items; only the Things
+ * URL scheme does. The URL carries just the title, the evening choice and the checklist; the
+ * script opens it only when it has the expected prefix, finds the new item, then sets the
+ * remaining fields through AppleScript. Every value is percent-encoded here, in tested code.
+ * `add` and `add-project` take no auth token; `update` does, so evening on an existing item is
+ * refused (see `refuseEveningOnExisting`).
+ */
+export function thingsAddUrl(
+  command: "add" | "add-project",
+  fields: {
+    readonly title: string
+    readonly evening: boolean
+    readonly checklist?: readonly string[]
+  }
+): string {
+  const params = [`title=${encodeURIComponent(fields.title)}`]
+  if (fields.evening) params.push("when=evening")
+  const items = (fields.checklist ?? []).map((item) =>
+    item.replace(/\s*[\r\n]+\s*/g, " ")
+  )
+  if (items.length > 0) {
+    params.push(
+      `checklist-items=${items.map((item) => encodeURIComponent(item)).join("%0A")}`
+    )
+  }
+  return `things:///${command}?${params.join("&")}`
+}
+
+function refuseEveningOnExisting(when: string | undefined): void {
+  if (when === "evening") {
+    throw new Error(
+      '"evening" can only be set when a to-do is added: Things needs an auth token to change an existing item'
+    )
+  }
+}
+
 function createWriter(kind: ThingsKind): UpstreamWriter {
   return {
     kind,
@@ -73,13 +110,23 @@ export function createThingsTransport(
     let createdOrUpdatedId = ""
     switch (intent.kind) {
       case "things.add_todo": {
-        const { title, notes, when, deadline, tags } = intent.args
+        const { title, notes, when, deadline, tags, checklist } = intent.args
+        const evening = when === "evening"
+        const viaUrl = evening || (checklist?.length ?? 0) > 0
+        if (viaUrl && title === undefined) {
+          throw new Error(
+            "a title is required to add a to-do with a checklist or for this evening"
+          )
+        }
         const output = await runner("add-todo", [
           title ?? "",
           notes ?? "",
           when ?? "",
           deadline ?? "",
           (tags ?? []).join(","),
+          viaUrl
+            ? thingsAddUrl("add", { title: title ?? "", evening, checklist })
+            : "",
         ])
         createdOrUpdatedId = output.trim()
         break
@@ -87,6 +134,7 @@ export function createThingsTransport(
       case "things.update_todo": {
         const { id, title, notes, when, deadline, tags, list, project, area } =
           intent.args
+        refuseEveningOnExisting(when)
         const keep = "__EIDO_KEEP__"
         const output = await runner("update-todo", [
           id,
@@ -104,6 +152,7 @@ export function createThingsTransport(
       }
       case "things.schedule_todo": {
         const { id, when } = intent.args
+        refuseEveningOnExisting(when)
         const output = await runner("schedule-todo", [id, when])
         createdOrUpdatedId = output.trim()
         break
@@ -129,6 +178,9 @@ export function createThingsTransport(
           deadline ?? "",
           (tags ?? []).join(","),
           area ?? "",
+          when === "evening"
+            ? thingsAddUrl("add-project", { title, evening: true })
+            : "",
         ])
         createdOrUpdatedId = output.trim()
         break

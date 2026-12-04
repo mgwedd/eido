@@ -27,6 +27,23 @@ on parseWhenOrDate(str)
   end try
 end parseWhenOrDate
 
+-- Things 3's AppleScript dictionary has no "this evening"; only the Things URL scheme does. The
+-- gate builds a things:///add-project URL (percent-encoded, in TypeScript) and passes it as
+-- argument 7. This script opens it only when it has that prefix, waits for the new project to
+-- appear, and returns its id so the remaining fields are set the usual way.
+on findCreated(itemName, cutoff)
+  tell application "Things3"
+    repeat 40 times
+      try
+        set hits to (projects whose name is itemName and creation date is greater than or equal to cutoff)
+        if (count of hits) is greater than 0 then return id of item 1 of hits
+      end try
+      delay 0.25
+    end repeat
+  end tell
+  error "Things did not create the project"
+end findCreated
+
 on run argv
   if (count of argv) is 0 then return ""
   set projTitle to item 1 of argv
@@ -41,6 +58,9 @@ on run argv
   set projArea to ""
   if (count of argv) is greater than or equal to 6 then set projArea to item 6 of argv
 
+  set projUrl to ""
+  if (count of argv) is greater than or equal to 7 then set projUrl to item 7 of argv
+
   tell application "Things3"
     set targetArea to missing value
     if projArea is not "" then
@@ -52,7 +72,15 @@ on run argv
         end try
       end try
     end if
-    if targetArea is not missing value then
+    if projUrl is not "" then
+      if projUrl does not start with "things:///add-project?" then error "unexpected Things URL"
+      set cutoff to (current date) - 1
+      open location projUrl
+      set newProj to project id (my findCreated(projTitle, cutoff))
+      if targetArea is not missing value then
+        set area of newProj to targetArea
+      end if
+    else if targetArea is not missing value then
       set newProj to make new project at targetArea with properties {name:projTitle}
     else
       set newProj to make new project with properties {name:projTitle}
@@ -69,7 +97,9 @@ on run argv
         set due date of newProj to parsedDue
       end if
     end if
-    if projWhen is not "" then
+    if projWhen is "someday" then
+      move newProj to list "Someday"
+    else if projWhen is not "" then
       set parsedWhen to my parseWhenOrDate(projWhen)
       if parsedWhen is not missing value then
         schedule newProj for parsedWhen
