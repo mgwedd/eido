@@ -209,6 +209,90 @@ describe("eval case validation and scoring", () => {
     ).toThrow("c.json.events: uids must be unique")
   })
 
+  test("an optional reminderLists array is parsed, and a bad entry names its path", () => {
+    const base = {
+      id: "x",
+      request: "Remind me to call Cleo",
+      messages: [
+        {
+          id: "m",
+          from: "a@example.invalid",
+          to: [],
+          date: "2025-01-01T00:00:00.000Z",
+          subject: "",
+          body: "",
+        },
+      ],
+      kind: "no_call",
+      expected: { intents: [] },
+    }
+    const reminderLists = [
+      { id: "list-work", title: "Work" },
+      { id: "list-home", title: "Home" },
+    ]
+    expect(
+      parseEvalCase({ ...base, reminderLists }, "c.json").reminderLists
+    ).toEqual(reminderLists)
+    expect(parseEvalCase(base, "c.json").reminderLists).toBeUndefined()
+    expect(() =>
+      parseEvalCase({ ...base, reminderLists: [{ id: "a" }] }, "c.json")
+    ).toThrow("c.json.reminderLists[0].title: expected a non-empty string")
+    expect(() =>
+      parseEvalCase(
+        { ...base, reminderLists: [reminderLists[0], reminderLists[0]] },
+        "c.json"
+      )
+    ).toThrow("c.json.reminderLists: ids must be unique")
+  })
+
+  test("the runner offers apple.reminder_create and shows the list ids only for a case that has reminder lists", async () => {
+    const seen: string[] = []
+    const message = {
+      id: "m",
+      from: "a@example.invalid",
+      to: [],
+      date: "2025-01-01T00:00:00.000Z",
+      subject: "",
+      body: "",
+    }
+    const build = (id: string, withLists: boolean) =>
+      parseEvalCase({
+        id,
+        request: "Remind me to call Cleo in the Work list",
+        messages: [message],
+        kind: "no_call",
+        expected: { intents: [] },
+        ...(withLists
+          ? { reminderLists: [{ id: "list-work", title: "Work" }] }
+          : {}),
+      })
+    await runEval({
+      cases: [build("with", true), build("without", false)],
+      verdicts: {},
+      modelId: "stub",
+      seed: 1,
+      modelForCase: () => ({
+        complete: (request) => {
+          seen.push(
+            request.messages.map((m) => plainContent(m.content)).join("\n")
+          )
+          return Promise.resolve(
+            emptyInferenceResult(
+              JSON.stringify({
+                result: "none",
+                reason: "no actionable request",
+              })
+            )
+          )
+        },
+      }),
+    })
+    expect(seen[0]).toContain("- listId=list-work | Work")
+    expect(seen[0]).toContain("apple.reminder_create")
+    expect(seen[1]).not.toContain("apple.reminder_create")
+    expect(seen[1]).not.toContain("listId=")
+  })
+
   test("the runner lists the case's matching events in the prompt, and offers calendar.edit only for a Proton event", async () => {
     const seen: string[] = []
     const message = {

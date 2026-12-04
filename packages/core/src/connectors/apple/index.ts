@@ -1,3 +1,5 @@
 export { appleManifest, APPLE_CONNECTOR } from "./manifest"
 export { createAppleFacade } from "./facade"
 export type { AppleFacade, AppleFacadeDeps } from "./facade"
+export { loadAppleTargets } from "./targets"
+export type { AppleTarget, AppleTargets, AppleTargetsRequest } from "./targets"
