@@ -17,7 +17,7 @@ type StateCase = {
   state: string
   /** The fixture-backed element tree to render. */
   render: () => ReactNode
-  /** Stub the network for this state (optional). */
+  /** Stub the network for this state (optional). Without it, every fetch stays pending. */
   fetch?: ProbeOutcome
   /**
    * Waits, outside any `act` scope, until the tree has loaded what the row needs (use `waitUntil`).
@@ -76,6 +76,11 @@ function describeStates(name: string, cases: readonly StateCase[]) {
         row.state,
         async () => {
           if (row.fetch) stubFetch(row.fetch)
+          else
+            vi.stubGlobal(
+              "fetch",
+              vi.fn(() => new Promise<Response>(() => {}))
+            )
           await act(async () => {
             root.render(row.render())
             await new Promise((resolve) => setTimeout(resolve, 0))
