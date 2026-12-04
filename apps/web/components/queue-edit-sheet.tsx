@@ -4,14 +4,7 @@ import * as React from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
-import {
-  Field,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@eido/ui/components/field"
-import { Input } from "@eido/ui/components/input"
+import { FieldGroup, FieldLegend, FieldSet } from "@eido/ui/components/field"
 import {
   Sheet,
   SheetContent,
@@ -20,61 +13,16 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@eido/ui/components/sheet"
-import { Textarea } from "@eido/ui/components/textarea"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import {
   type EditField,
   type EditRefusal,
   editableFields,
   hasEdits,
-  isChanged,
 } from "@/lib/queue/edit"
+import { QueueEditField } from "@/components/queue-edit-fields"
 import { describeKind } from "@/lib/today"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
-
-/** A changed field gets the confirm colour's border, the design's blue outline. */
-const CHANGED = "data-[changed=true]:border-confirm-foreground"
-
-function FieldInput({
-  id,
-  field,
-  value,
-  changed,
-  disabled,
-  onChange,
-}: {
-  id: string
-  field: EditField
-  value: string
-  changed: boolean
-  disabled: boolean
-  onChange: (value: string) => void
-}) {
-  const shared = {
-    id,
-    value,
-    disabled,
-    "data-changed": changed,
-  }
-  if (field.type === "block")
-    return (
-      <Textarea
-        {...shared}
-        rows={5}
-        className={`min-h-11 ${CHANGED}`}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    )
-  return (
-    <Input
-      {...shared}
-      type={field.type === "datetime" ? "datetime-local" : "text"}
-      inputMode={field.type === "list" ? "email" : undefined}
-      className={`min-h-11 ${CHANGED}`}
-      onChange={(event) => onChange(event.target.value)}
-    />
-  )
-}
 
 /** Consecutive fields of one group (When: Starts, Ends) share a fieldset. */
 function grouped(fields: readonly EditField[]) {
@@ -111,24 +59,18 @@ export function QueueEditForm({
   )
   const changed = hasEdits(payload, values)
   const locked = refusal?.locked === true
-  const renderField = (field: EditField) => {
-    const id = `edit-${intentId}-${field.key}`
-    return (
-      <Field key={field.key}>
-        <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
-        <FieldInput
-          id={id}
-          field={field}
-          value={values[field.key] ?? ""}
-          changed={isChanged(field, values)}
-          disabled={busy || locked}
-          onChange={(value) =>
-            setValues((current) => ({ ...current, [field.key]: value }))
-          }
-        />
-      </Field>
-    )
-  }
+  const renderField = (field: EditField) => (
+    <QueueEditField
+      key={field.key}
+      intentId={intentId}
+      field={field}
+      values={values}
+      disabled={busy || locked}
+      onChange={(value) =>
+        setValues((current) => ({ ...current, [field.key]: value }))
+      }
+    />
+  )
   return (
     <form
       className="flex min-h-0 flex-1 flex-col"
