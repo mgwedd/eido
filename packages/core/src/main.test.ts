@@ -25,7 +25,7 @@ import { ingestBatch } from "./index/ingest"
 import { startStubModelServer } from "./inference/stub-server"
 import { openIndex } from "./index/schema"
 import { openDataDb } from "./ledger/db"
-import { listObligations } from "./ledger/store"
+import { insertExtraction, listObligations } from "./ledger/store"
 import { createProfileStore } from "./profile/store"
 import { createGmailClient } from "./connectors/gmail/client"
 import {
@@ -38,6 +38,8 @@ import {
 } from "./connectors/gmail/fake-gmail.test-support"
 import { createParser } from "./parsers/index"
 import { scheduleIngestedDigests } from "./digest/ingest"
+import { jsonReply } from "./extraction/extraction.test-support"
+import { EXTRACTION_SCHEMA } from "./extraction/index"
 import { startFakeBroker } from "./parsers/fake-broker.test-support"
 import { textPdf } from "./parsers/fixtures.test-support"
 import {
@@ -673,6 +675,250 @@ describe("runDataPlane", () => {
     ])
   })
 
+  describe("document extraction", () => {
+    const BILL = [
+      "Invoice INV-2041 from Example Supply Co.",
+      "Payment of $4,800.00 is due by March 15, 2031.",
+    ].join("\n")
+    const TYPE_REPLY = jsonReply({ type: "Invoice" })
+    const BILL_REPLY = jsonReply({
+      nothing_found: false,
+      items: [
+        {
+          action: { quote: "Payment of $4,800.00 is due" },
+          party: { quote: "Example Supply Co." },
+          amount: { quote: "$4,800.00" },
+          due_date: { quote: "March 15, 2031" },
+          reference_number: { quote: "INV-2041" },
+        },
+      ],
+    })
+
+    async function startPlane(
+      replies: Parameters<typeof startStubModelServer>[0]["replies"]
+    ) {
+      const model = await startStubModelServer({ contextTokens: 8192, replies })
+      const env = {
+        EIDO_DATA_DIR: join(dir, "extraction-data"),
+        EIDO_GATE_SOCKET: join(dir, "missing.sock"),
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: new URL(model.url).port,
+      }
+      const config = dataPlaneConfig(env)
+      const plane = runDataPlane(config, env)
+      const entityId = "entity-extraction-test"
+      plane.db
+        .prepare(
+          "INSERT INTO entities (id, kind, name, tag, created_at) VALUES (?, 'personal', ?, 'ME', ?)"
+        )
+        .run(entityId, "Extraction Test", "2030-01-01T00:00:00.000Z")
+      const bill = {
+        sha256: "c".repeat(64),
+        source: "gmail",
+        sourceRef: "gm-bill",
+        mime: "message/rfc822",
+        entityId,
+        body: BILL,
+        headers: { messageId: "bill@example.invalid" },
+      }
+      ingestBatch(plane.db, {
+        connector: "gmail",
+        stream: "INBOX",
+        documents: [bill],
+        nextCursor: "c1",
+      })
+      const events = (): unknown[] =>
+        existsSync(config.logPath)
+          ? readFileSync(config.logPath, "utf8")
+              .trim()
+              .split("\n")
+              .map((line): unknown => JSON.parse(line))
+          : []
+      const stop = async (): Promise<void> => {
+        await plane.close()
+        await model.close()
+      }
+      return { plane, model, bill, events, stop, config }
+    }
+
+    it("extracts a newly ingested bill into an extractions row and an obligation without calling the extractor", async () => {
+      const { plane, model, bill, events, stop, config } = await startPlane([
+        TYPE_REPLY,
+        BILL_REPLY,
+      ])
+
+      plane.scheduleIngestedDocuments([bill])
+      await vi.waitFor(() =>
+        expect(events().map((e) => field(e, "event"))).toContain(
+          "document_extracted"
+        )
+      )
+      await stop()
+
+      const db = openDataDb(config.dbPath)
+      try {
+        expect(
+          db.prepare("SELECT doc_id, status, model FROM extractions").all()
+        ).toEqual([
+          { doc_id: bill.sha256, status: "extracted", model: "local" },
+        ])
+        expect(
+          listObligations(db).map((o) => ({
+            party: o.party,
+            action: o.action,
+            dueAt: o.dueAt,
+            docId: o.docId,
+          }))
+        ).toEqual([
+          {
+            party: "Example Supply Co.",
+            action: "Payment of $4,800.00 is due",
+            dueAt: "2031-03-15",
+            docId: bill.sha256,
+          },
+        ])
+        expect(
+          JSON.parse(
+            String(
+              db.prepare("SELECT fields_json FROM extractions").get()?.[
+                "fields_json"
+              ]
+            )
+          )
+        ).toMatchObject({
+          amount: {
+            raw: "$4,800.00",
+            value: { amount_minor: 480000, currency: "USD" },
+          },
+        })
+      } finally {
+        db.close()
+      }
+      expect(model.completions()).toHaveLength(2)
+    })
+
+    it("extracts the same document once when it is ingested twice", async () => {
+      const { plane, model, bill, events, stop, config } = await startPlane([
+        TYPE_REPLY,
+        BILL_REPLY,
+      ])
+
+      plane.scheduleIngestedDocuments([bill])
+      plane.scheduleIngestedDocuments([bill])
+      await vi.waitFor(() =>
+        expect(
+          events().filter((e) => field(e, "event") === "document_extracted")
+        ).toHaveLength(2)
+      )
+      const statuses = events()
+        .filter((e) => field(e, "event") === "document_extracted")
+        .map((e) => field(e, "status"))
+      await stop()
+
+      expect(statuses).toEqual(["ok", "already_processed"])
+      expect(model.completions()).toHaveLength(2)
+      const db = openDataDb(config.dbPath)
+      try {
+        expect(listObligations(db)).toHaveLength(1)
+      } finally {
+        db.close()
+      }
+    })
+
+    it("runs the extraction's model calls behind an Ask on the plane's inference queue", async () => {
+      const { plane, model, bill, events, stop } = await startPlane([
+        TYPE_REPLY,
+        BILL_REPLY,
+      ])
+      const queue = await plane.getInferenceQueue()
+      let releaseHolder: () => void = () => undefined
+      const holderRunning = new Promise<void>((resolve) => {
+        releaseHolder = resolve
+      })
+      const holder = queue.run("foreground", () => holderRunning)
+
+      plane.scheduleIngestedDocuments([bill])
+      await vi.waitFor(() => expect(queue.pending.background).toBe(1))
+      let completionsWhenAskRan = -1
+      const ask = queue.run("foreground", () => {
+        completionsWhenAskRan = model.completions().length
+        return Promise.resolve()
+      })
+      releaseHolder()
+      await Promise.all([holder, ask])
+      await vi.waitFor(() =>
+        expect(events().map((e) => field(e, "event"))).toContain(
+          "document_extracted"
+        )
+      )
+      await stop()
+
+      expect(completionsWhenAskRan).toBe(0)
+      expect(model.completions()).toHaveLength(2)
+    })
+
+    it("leaves a to-do alone and extracts the bill ingested with it", async () => {
+      const { plane, model, bill, events, stop, config } = await startPlane([
+        TYPE_REPLY,
+        BILL_REPLY,
+      ])
+      const todo = {
+        ...bill,
+        sha256: "d".repeat(64),
+        sourceRef: "things-todo",
+        mime: "application/x-eido-things-todo",
+        body: "Pay the invoice due by March 15, 2031.",
+        headers: { messageId: "todo@example.invalid" },
+      }
+      ingestBatch(plane.db, {
+        connector: "things",
+        stream: "todos",
+        documents: [todo],
+        nextCursor: "c1",
+      })
+
+      plane.scheduleIngestedDocuments([todo, bill])
+      await vi.waitFor(() =>
+        expect(events().map((e) => field(e, "event"))).toContain(
+          "document_extracted"
+        )
+      )
+      await stop()
+
+      expect(events().map((e) => field(e, "event"))).not.toContain(
+        "extraction_failed"
+      )
+      const db = openDataDb(config.dbPath)
+      try {
+        expect(db.prepare("SELECT doc_id FROM extractions").all()).toEqual([
+          { doc_id: bill.sha256 },
+        ])
+      } finally {
+        db.close()
+      }
+      expect(model.completions()).toHaveLength(2)
+    })
+
+    it("logs the document when its extraction fails", async () => {
+      const { plane, bill, events, stop } = await startPlane([
+        { status: 500, deltas: [] },
+      ])
+
+      plane.scheduleIngestedDocuments([bill])
+      await vi.waitFor(() =>
+        expect(events().map((e) => field(e, "event"))).toContain(
+          "extraction_failed"
+        )
+      )
+      await stop()
+
+      const failed = events().find(
+        (e) => field(e, "event") === "extraction_failed"
+      )
+      expect(field(failed, "docId")).toBe(bill.sha256)
+    })
+  })
+
   it("uses one model-backed digest service and drains its build before closing the database", async () => {
     const model = await startStubModelServer({
       contextTokens: 8192,
@@ -723,6 +969,14 @@ describe("runDataPlane", () => {
       stream: "INBOX",
       documents: [document],
       nextCursor: "c1",
+    })
+    // Extraction already ran for this message, so the model calls below are the digest's alone.
+    await insertExtraction(plane.db, {
+      docId: document.sha256,
+      schema: EXTRACTION_SCHEMA,
+      status: "processed_empty",
+      model: "none",
+      createdAt: "2030-01-01T00:00:00.000Z",
     })
     plane.scheduleIngestedDocuments([document])
     plane.scheduleIngestedDocuments([document])
