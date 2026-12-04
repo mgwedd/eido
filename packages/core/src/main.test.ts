@@ -73,6 +73,8 @@ import {
   DEFAULT_CORE_PORT,
   DRIVE_SYNC_INTERVAL_MS,
   THINGS_SYNC_INTERVAL_MS,
+  TRIAGE_TICK_INTERVAL_MS,
+  derivedRepliesConfig,
 } from "./main"
 import type { DataPlaneConfig } from "./main"
 
@@ -3259,4 +3261,213 @@ describe("runDataPlane Drive sync", () => {
       }
     )
   })
+})
+
+describe("derivedRepliesConfig", () => {
+  const account = (connector: string, accountRef: string) => ({
+    connector,
+    healthName: connector,
+    accountRef,
+    label: accountRef,
+  })
+
+  it("takes every Gmail and Proton Mail address once, with the starting delays", () => {
+    expect(
+      derivedRepliesConfig([
+        account("gmail", "owner@example.com"),
+        account("proton", "assistant@example.com"),
+        account("gmail", "owner@example.com"),
+      ])
+    ).toEqual({
+      me: ["owner@example.com", "assistant@example.com"],
+      repliesOwed: { afterDays: 2 },
+      waitingOn: { afterDays: 5 },
+      excludeSenders: [],
+    })
+  })
+
+  it("ignores accounts that are not a mail address", () => {
+    expect(
+      derivedRepliesConfig([
+        account("drive", "drive"),
+        account("apple-calendar", "calendar@example.com"),
+        account("proton", "not-an-address"),
+      ])
+    ).toBeUndefined()
+  })
+})
+
+describe("runDataPlane reply tracking", () => {
+  const OWNER = "assistant@example.com"
+  const PARTNER = "partner@example.com"
+  const DAY = 86_400_000
+  let replyDir: string
+  beforeEach(() => {
+    replyDir = mkdtempSync(join(tmpdir(), "eido-replies-"))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    rmSync(replyDir, { recursive: true, force: true })
+  })
+
+  /** A fake gate and a data DB holding one question the owner has not answered. */
+  async function withPlane(
+    options: { askedDaysAgo: number; settings?: Record<string, string> },
+    run: (env: Record<string, string>) => Promise<void>
+  ): Promise<void> {
+    const gate = createHttpServer((request, response) => {
+      const found = (request.url ?? "").startsWith("/connector-health")
+      response.writeHead(found ? 200 : 404, {
+        "content-type": "application/json",
+      })
+      response.end(
+        JSON.stringify(
+          found ? { connectors: [] } : { code: "not_found", message: "no" }
+        )
+      )
+    })
+    const socketPath = join(replyDir, "gate.sock")
+    await new Promise<void>((resolve) => gate.listen(socketPath, resolve))
+    const env: Record<string, string> = {
+      EIDO_DATA_DIR: join(replyDir, "data"),
+      EIDO_GATE_SOCKET: socketPath,
+      ...options.settings,
+    }
+    mkdirSync(env["EIDO_DATA_DIR"] ?? "", { recursive: true })
+    const seed = openDataDb(join(env["EIDO_DATA_DIR"] ?? "", DATA_DB_FILE))
+    seed
+      .prepare(
+        `INSERT INTO entities (id, kind, name, tag, created_at)
+         VALUES ('entity-default', 'personal', 'Ipsum', 'ipsum', datetime('now'))`
+      )
+      .run()
+    seed
+      .prepare(
+        "INSERT INTO default_entity (id, entity_id) VALUES (1, 'entity-default')"
+      )
+      .run()
+    ingestBatch(seed, {
+      connector: "proton",
+      stream: "INBOX",
+      nextCursor: "1",
+      documents: [
+        {
+          sha256: "a".repeat(64),
+          source: "proton",
+          sourceRef: "<ask@example.com>",
+          mime: "message/rfc822",
+          entityId: "entity-default",
+          title: "Quote",
+          body: "Could you send the quote?",
+          occurredAt: new Date(
+            Date.now() - options.askedDaysAgo * DAY
+          ).toISOString(),
+          headers: {
+            messageId: "<ask@example.com>",
+            threadId: "ask",
+            references: [],
+          },
+          addresses: [
+            { role: "from", address: PARTNER },
+            { role: "to", address: OWNER },
+          ],
+          mailFacts: { listUnsubscribe: false },
+          mailboxId: OWNER,
+        },
+      ],
+    })
+    seed.close()
+    try {
+      await run(env)
+    } finally {
+      await new Promise<void>((resolve) => gate.close(() => resolve()))
+    }
+  }
+
+  const owed = (plane: ReturnType<typeof runDataPlane>) =>
+    listObligations(plane.db).map((o) => ({
+      direction: o.direction,
+      party: o.party,
+    }))
+
+  it("owes a reply once afterDays has passed, with no EIDO_REPLIES_CONFIG and a configured mail account", async () => {
+    await withPlane(
+      { askedDaysAgo: 3, settings: { EIDO_PROTON_USERNAME: OWNER } },
+      async (env) => {
+        const plane = runDataPlane(dataPlaneConfig(env), env)
+        try {
+          await vi.waitFor(
+            () =>
+              expect(owed(plane)).toEqual([
+                { direction: "owed", party: PARTNER },
+              ]),
+            { timeout: 5000 }
+          )
+        } finally {
+          await plane.close()
+        }
+      }
+    )
+  }, 30_000)
+
+  it("owes the reply when the triage timer ticks after afterDays, with no new sync", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })
+    await withPlane(
+      { askedDaysAgo: 1, settings: { EIDO_PROTON_USERNAME: OWNER } },
+      async (env) => {
+        const plane = runDataPlane(dataPlaneConfig(env), env)
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 300))
+          expect(owed(plane)).toEqual([])
+          vi.setSystemTime(Date.now() + 2 * DAY)
+          vi.advanceTimersByTime(TRIAGE_TICK_INTERVAL_MS)
+          await vi.waitFor(
+            () =>
+              expect(owed(plane)).toEqual([
+                { direction: "owed", party: PARTNER },
+              ]),
+            { timeout: 5000 }
+          )
+        } finally {
+          await plane.close()
+        }
+      }
+    )
+  }, 30_000)
+
+  it("lets EIDO_REPLIES_CONFIG override the starting delays", async () => {
+    await withPlane(
+      {
+        askedDaysAgo: 3,
+        settings: {
+          EIDO_PROTON_USERNAME: OWNER,
+          EIDO_REPLIES_CONFIG: JSON.stringify({
+            me: [OWNER],
+            repliesOwed: { afterDays: 10 },
+          }),
+        },
+      },
+      async (env) => {
+        const plane = runDataPlane(dataPlaneConfig(env), env)
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 300))
+          expect(owed(plane)).toEqual([])
+        } finally {
+          await plane.close()
+        }
+      }
+    )
+  }, 30_000)
+
+  it("tracks nothing without a configured mail account", async () => {
+    await withPlane({ askedDaysAgo: 3 }, async (env) => {
+      const plane = runDataPlane(dataPlaneConfig(env), env)
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        expect(owed(plane)).toEqual([])
+      } finally {
+        await plane.close()
+      }
+    })
+  }, 30_000)
 })

@@ -398,14 +398,48 @@ function chatTemplateKwargsOf(
   return parsed as Record<string, unknown>
 }
 
+/** Starting delays for reply tracking: replies owed after 2 days, waiting on after 5. */
+const DEFAULT_REPLIES_OWED = { afterDays: 2 }
+const DEFAULT_WAITING_ON = { afterDays: 5 }
+
+/**
+ * Reply tracking without `EIDO_REPLIES_CONFIG`: `me` is every address of a configured mail
+ * account (Gmail and Proton Mail), with the default delays and no extra excluded senders (the
+ * detector already skips bulk, list and no-reply mail). With no mail account there is no mail
+ * to track and no owner address to tell a reply from a message, so it returns undefined.
+ */
+export function derivedRepliesConfig(
+  accounts: readonly KnownAccount[]
+): Omit<RepliesConfig, "db"> | undefined {
+  const me = [
+    ...new Set(
+      accounts
+        .filter(
+          (account) =>
+            (account.connector === GMAIL_CONNECTOR ||
+              account.connector === PROTON_CONNECTOR) &&
+            account.accountRef.includes("@")
+        )
+        .map((account) => account.accountRef)
+    ),
+  ]
+  if (me.length === 0) return undefined
+  return {
+    me,
+    repliesOwed: DEFAULT_REPLIES_OWED,
+    waitingOn: DEFAULT_WAITING_ON,
+    excludeSenders: [],
+  }
+}
+
 function parseRepliesConfig(raw: string): Omit<RepliesConfig, "db"> {
   const parsed: unknown = JSON.parse(raw)
   if (typeof parsed !== "object" || parsed === null)
     throw new Error("EIDO_REPLIES_CONFIG must be a JSON object")
   const read = (key: string): unknown => Reflect.get(parsed, key)
   const me = read("me")
-  const repliesOwed = read("repliesOwed") ?? { afterDays: 2 }
-  const waitingOn = read("waitingOn") ?? { afterDays: 5 }
+  const repliesOwed = read("repliesOwed") ?? DEFAULT_REPLIES_OWED
+  const waitingOn = read("waitingOn") ?? DEFAULT_WAITING_ON
   const excludeSenders = read("excludeSenders") ?? []
   const ownerEntityId = read("ownerEntityId")
   const days = (value: unknown): value is { afterDays: number } =>
@@ -1046,9 +1080,20 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     return digestServicePromise
   }
   let digestScheduling = Promise.resolve()
+  const accounts = createAccountRegistry()
+  const addAccount = (account: KnownAccount): void => {
+    if (!accounts.add(account)) {
+      log("account_list_full", {
+        connector: account.connector,
+        limit: String(MAX_ACCOUNTS),
+      })
+    }
+  }
   let replyScheduling = Promise.resolve()
   const scheduleReplies = (): void => {
-    const repliesConfig = config.api.replies
+    // The env is an override; otherwise the owner's addresses are the configured mail accounts.
+    const repliesConfig =
+      config.api.replies ?? derivedRepliesConfig(accounts.list())
     if (repliesConfig === undefined) return
     replyScheduling = replyScheduling.then(async () => {
       await new Promise<void>((resolve) => setImmediate(resolve))
@@ -1176,15 +1221,6 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         })
       }
     })
-  }
-  const accounts = createAccountRegistry()
-  const addAccount = (account: KnownAccount): void => {
-    if (!accounts.add(account)) {
-      log("account_list_full", {
-        connector: account.connector,
-        limit: String(MAX_ACCOUNTS),
-      })
-    }
   }
   let gmailTimer: ReturnType<typeof startSyncTimer> | undefined
   if (config.api.gmailProxyUrl !== undefined) {
@@ -1336,7 +1372,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   })
   scheduleReplies()
   scheduleTriage()
-  const triageTimer = setInterval(scheduleTriage, TRIAGE_TICK_INTERVAL_MS)
+  // Replies run first on every tick so an `afterDays` threshold is crossed without a new sync.
+  const triageTimer = setInterval(onBatchCommitted, TRIAGE_TICK_INTERVAL_MS)
   triageTimer.unref()
   const brief = scheduleBrief(
     db,
