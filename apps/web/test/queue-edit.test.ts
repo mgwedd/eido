@@ -436,7 +436,45 @@ describe("the new forms' fields", () => {
       ["when", "when", ""],
       ["deadline", "date", "2026-12-01"],
       ["tags", "tags", "home, money"],
+      ["checklist", "checklist", ""],
     ])
+  })
+
+  test("only a to-do or project being added offers This evening; Checklist is only on add_todo", () => {
+    const fieldsOf = (kind: string) =>
+      editableFields(JSON.stringify({ kind, args: { id: "t-1", title: "x" } }))
+    const evening = (kind: string) =>
+      fieldsOf(kind).find((field) => field.key === "when")?.evening === true
+    expect(evening("things.add_todo")).toBe(true)
+    expect(evening("things.add_project")).toBe(true)
+    expect(evening("things.update_todo")).toBe(false)
+    expect(
+      editableFields(
+        JSON.stringify({
+          kind: "things.schedule_todo",
+          args: { id: "t-1", when: "today" },
+        })
+      ).some((field) => field.evening === true)
+    ).toBe(false)
+    const hasChecklist = (kind: string) =>
+      fieldsOf(kind).some((field) => field.key === "checklist")
+    expect(hasChecklist("things.add_todo")).toBe(true)
+    expect(hasChecklist("things.add_project")).toBe(false)
+    expect(hasChecklist("things.update_todo")).toBe(false)
+  })
+
+  test("a checklist on the card is a JSON array of its items; one that is not a list of text gets no field", () => {
+    const initial = (checklist: unknown) =>
+      editableFields(
+        JSON.stringify({
+          kind: "things.add_todo",
+          args: { title: "x", checklist },
+        })
+      ).find((field) => field.key === "checklist")?.initial
+    expect(initial(["a", "b c"])).toBe('["a","b c"]')
+    expect(initial([])).toBe("")
+    expect(initial("a, b")).toBeUndefined()
+    expect(initial([1])).toBeUndefined()
   })
 
   test("a deadline that is not a calendar date, such as 'tomorrow', gets no field", () => {
@@ -673,6 +711,44 @@ describe("buildEditedIntent for the new kinds", () => {
         when: "today",
         deadline: "2026-12-01",
       },
+    })
+  })
+
+  test("This evening, Someday and a checklist are written as the executor reads them", () => {
+    const todo = JSON.stringify({
+      kind: "things.add_todo",
+      args: { title: "Trip" },
+    })
+    expect(
+      buildEditedIntent(todo, {
+        when: "evening",
+        checklist: '["passport","chargers"]',
+      })
+    ).toEqual({
+      kind: "things.add_todo",
+      args: {
+        title: "Trip",
+        when: "evening",
+        checklist: ["passport", "chargers"],
+      },
+    })
+    expect(buildEditedIntent(todo, { when: "someday" })).toEqual({
+      kind: "things.add_todo",
+      args: { title: "Trip", when: "someday" },
+    })
+  })
+
+  test("emptying the checklist removes it; leaving it alone keeps the original items", () => {
+    const todo = JSON.stringify({
+      kind: "things.add_todo",
+      args: { title: "Trip", checklist: ["passport"] },
+    })
+    expect(buildEditedIntent(todo, { checklist: "" })?.args).toEqual({
+      title: "Trip",
+    })
+    expect(buildEditedIntent(todo, {})?.args).toEqual({
+      title: "Trip",
+      checklist: ["passport"],
     })
   })
 

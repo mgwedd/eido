@@ -7,7 +7,9 @@ export type EditField = {
    * "list" is a comma separated list of strings, "tags" is the same list shown as chips, "block"
    * is long text, "datetime" is an RFC 3339 time shown as the device's local date and time,
    * "date" is a calendar date (yyyy-mm-dd), "toggle" is a boolean switch ("true" or "false"),
-   * "when" is the Things schedule (today or a date) and "filename" is the last segment of a path.
+   * "when" is the Things schedule (today, this evening, someday or a date), "checklist" is a list
+   * of to-do items whose value is a JSON array of strings (empty text for none) and "filename" is
+   * the last segment of a path.
    */
   type:
     | "text"
@@ -18,11 +20,14 @@ export type EditField = {
     | "date"
     | "toggle"
     | "when"
+    | "checklist"
     | "filename"
   /** Fields that share a group sit together under one legend, for example "When". */
   group?: "When"
   /** The payload may leave it out: the form still offers it, empty, so the owner can add it. */
   optional?: boolean
+  /** A "when" field that also offers This evening: only a to-do or project being added can take it. */
+  evening?: boolean
   /** An all-day event keeps only the date of this field; the form shows a date picker then. */
   followsAllDay?: boolean
   initial: string
@@ -74,6 +79,14 @@ const WHEN: FieldSpec = {
   type: "when",
   optional: true,
 }
+/** When for an item being added: the executor can also put it in This evening. */
+const WHEN_ON_ADD: FieldSpec = { ...WHEN, evening: true }
+const CHECKLIST: FieldSpec = {
+  key: "checklist",
+  label: "Checklist",
+  type: "checklist",
+  optional: true,
+}
 const DEADLINE: FieldSpec = {
   key: "deadline",
   label: "Deadline",
@@ -95,9 +108,10 @@ const AREA: FieldSpec = {
 
 /**
  * The designed edit forms. Every kind that is not here has no form, so its card has no Edit.
- * Left out until their data source exists: the Calendar and List pickers of the Apple kinds, the
- * Folder picker of file.move, and the Things When choices (This evening, Someday) and Checklist
- * that the Things executor does not yet act on.
+ * Left out until their data source exists: the Calendar and List pickers of the Apple kinds and
+ * the Folder picker of file.move. Things: This evening is offered only where the executor can set
+ * it (adding a to-do or project; Things needs an auth token to change an existing item), and
+ * Checklist only on add_todo, as designed.
  */
 const FORMS: Readonly<Record<string, readonly FieldSpec[]>> = {
   "email.send": [
@@ -134,11 +148,12 @@ const FORMS: Readonly<Record<string, readonly FieldSpec[]>> = {
   "things.add_todo": [
     { ...TITLE, optional: true },
     NOTES,
-    WHEN,
+    WHEN_ON_ADD,
     DEADLINE,
     TAGS,
+    CHECKLIST,
   ],
-  "things.add_project": [TITLE, NOTES, WHEN, DEADLINE, TAGS, AREA],
+  "things.add_project": [TITLE, NOTES, WHEN_ON_ADD, DEADLINE, TAGS, AREA],
   "things.schedule_todo": [{ ...WHEN, optional: false }],
   "things.update_todo": [
     { ...TITLE, optional: true },
@@ -220,6 +235,12 @@ function initialValue(
       return isStringList(value) ? value.join(", ") : undefined
     case "toggle":
       return typeof value === "boolean" ? String(value) : undefined
+    case "checklist":
+      return isStringList(value)
+        ? value.length === 0
+          ? ""
+          : JSON.stringify(value)
+        : undefined
     case "datetime": {
       if (typeof value !== "string") return undefined
       // An all-day event's start and end are dates: read them as written, not shifted to this device.
@@ -281,6 +302,10 @@ function convert(
       return splitList(text)
     case "toggle":
       return text === "true"
+    case "checklist": {
+      const items: unknown = text === "" ? [] : JSON.parse(text)
+      return isStringList(items) ? items : []
+    }
     case "datetime": {
       if (text === "") return text
       return fromLocalInput(
