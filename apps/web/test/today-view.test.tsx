@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { TodayView } from "../components/needs-you"
 import { pendingIntents } from "./fixtures/today"
+import { eventsReply } from "./fixtures/today-events"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -152,4 +153,93 @@ test("renders confirm.field row with title, confidence subtitle, blue Confirm ch
   )
   expect(reviewLink).not.toBeNull()
   expect(reviewLink?.textContent).toContain("Review")
+})
+
+const EVENTS_SELECTOR = '[aria-labelledby="today-events-heading"]'
+
+test("lists the day's events from core, all day first then in start order", async () => {
+  const fetchMock = vi.fn<typeof fetch>((url) =>
+    Promise.resolve(
+      toUrlString(url) === "/api/core/today/events"
+        ? Response.json(eventsReply)
+        : new Response(null, { status: 404 })
+    )
+  )
+  vi.stubGlobal("fetch", fetchMock)
+  await render()
+  expect(
+    [...container.querySelectorAll(`${EVENTS_SELECTOR} li`)].map(
+      (li) => li.textContent
+    )
+  ).toEqual([
+    "All dayAdipiscing elit",
+    "09:30–10:15Sit amet consectetur",
+    "14:00–15:00Lorem ipsum dolor",
+  ])
+})
+
+test("Retry asks core for the events again and shows them", async () => {
+  const coreMock = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(eventsReply))
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) =>
+      toUrlString(url) === "/api/core/today/events"
+        ? coreMock()
+        : Promise.resolve(new Response(null, { status: 404 }))
+    )
+  )
+  await render()
+  expect(
+    container.querySelector(`${EVENTS_SELECTOR} [role="alert"]`)?.textContent
+  ).toBe("Couldn't load today's events.")
+  const retry = [
+    ...container.querySelectorAll<HTMLButtonElement>(
+      `${EVENTS_SELECTOR} button`
+    ),
+  ].find((b) => b.textContent === "Retry")
+  expect(retry).toBeDefined()
+  await act(async () => {
+    retry?.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  expect(coreMock).toHaveBeenCalledTimes(2)
+  expect(container.querySelectorAll(`${EVENTS_SELECTOR} li`)).toHaveLength(3)
+})
+
+test("an event title is never logged, whether the load works or fails", async () => {
+  const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) =>
+    vi.spyOn(console, m).mockImplementation(() => undefined)
+  )
+  try {
+    for (const reply of [
+      () => Response.json(eventsReply),
+      () => new Response("Sit amet consectetur", { status: 500 }),
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>((url) =>
+          Promise.resolve(
+            toUrlString(url) === "/api/core/today/events"
+              ? reply()
+              : new Response(null, { status: 404 })
+          )
+        )
+      )
+      await render()
+      act(() => root.unmount())
+      root = createRoot(container)
+    }
+    const logged = spies
+      .flatMap((spy) => spy.mock.calls)
+      .flat()
+      .join(" ")
+    expect(logged).not.toContain("Sit amet")
+    expect(logged).not.toContain("Lorem ipsum")
+    expect(logged).not.toContain("Adipiscing")
+  } finally {
+    for (const spy of spies) spy.mockRestore()
+  }
 })

@@ -19,6 +19,7 @@ import {
 import { DueSoonCard } from "@/components/due-soon-card"
 import { MorningBriefCard } from "@/components/morning-brief-card"
 import { PhoneMoreLinks } from "@/components/phone-more-links"
+import { TodayEventsCard, useTodayEvents } from "@/components/today-events-card"
 import { loadAudit } from "@/lib/activity"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { loadConnectors } from "@/lib/connectors"
@@ -412,6 +413,7 @@ const readToday = () => formatToday(new Date())
 
 function TodayView() {
   const { state: needsState, loadedAt, retry: retryNeeds } = useNeedsYou()
+  const { state: eventsState, retry: retryEvents } = useTodayEvents()
   const { state: briefState, retry: retryBrief } = useMorningBrief()
   const { state: dueSoonState, retry: retryDueSoon } = useDueSoon()
   const {
@@ -448,10 +450,15 @@ function TodayView() {
       </header>
 
       {/* Responsive layout:
-          Desktop: 2 columns with wide column (Morning brief + Due soon) and narrow column (Needs you).
-          Phone: single column ordered Needs you -> Morning brief -> Due soon. */}
+          Desktop: 2 columns with wide column (Today's events + Morning brief + Due soon) and narrow column (Needs you).
+          Phone: single column ordered Needs you -> Today's events -> Morning brief -> Due soon. */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <div className="order-2 flex flex-col gap-6 lg:order-1 lg:col-span-2">
+          <TodayEventsCard
+            state={eventsState}
+            now={loadedAt}
+            onRetry={retryEvents}
+          />
           <MorningBriefCard
             state={briefState}
             now={loadedAt}
