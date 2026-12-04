@@ -43,6 +43,7 @@ const KEYS: ReadonlySet<string> = new Set(SETTING_KEYS)
 export const isSettingKey = (key: string): key is SettingKey => KEYS.has(key)
 
 const PORT_KEYS: ReadonlySet<string> = new Set([
+  "EIDO_GATE_EGRESS_PORT",
   "EIDO_EDGE_PORT",
   "EIDO_WEB_PORT",
   "EIDO_CORE_PORT",
@@ -74,6 +75,7 @@ const PATH_KEYS: ReadonlySet<string> = new Set([
 
 /** Settings that are a flag: `0` or `1`. */
 const FLAG_KEYS: ReadonlySet<string> = new Set([
+  "EIDO_GATE_SIMPLEFIN",
   "EIDO_DEV_VAULT",
   "EIDO_BRIDGE_ALLOW_SELF_SIGNED",
   "EIDO_FILES_SYNC",
