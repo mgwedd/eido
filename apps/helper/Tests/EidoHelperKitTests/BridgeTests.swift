@@ -439,12 +439,12 @@ final class BridgeTests: XCTestCase {
 
   @MainActor func testThingsScriptRunsPinnedBytesWithItsArgumentsOnly() async throws {
     let handler = try makeHandler()
-    let argv = ["-e", "do shell script \"id\"", "", "Synthetic", "2026-01-15", "tag"]
+    let argv = ["-e", "do shell script \"id\"", "", "Synthetic", "2026-01-15", "tag", ""]
     let response = try decode(
       await handler.handle(
         try JSONSerialization.data(withJSONObject: [
           "op": "things", "script": "add-project",
-          "sha256": "cca3c1d0e748cf09e7ab652729896e7536a013306efad49f3db2d4dcb90104df",
+          "sha256": "a956af2171b7fa4c7be9b7b82cb3c501a60a11fa90e5e83c14c2719906e70505",
           "argv": argv,
         ])))
     XCTAssertEqual(response["ok"] as? Bool, true)
