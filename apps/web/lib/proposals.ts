@@ -1,0 +1,62 @@
+import {
+  validateCoreApiError,
+  validateCoreApiProposalRequest,
+  validateCoreApiProposalResponse,
+  type CoreApiProposalResponse,
+} from "@eido/schemas"
+
+/** The longest request core accepts (CoreApiProposalRequest.text). */
+export const REQUEST_MAX_LENGTH = 2000
+
+export type ProposeResult =
+  | { status: "answered"; response: CoreApiProposalResponse }
+  | { status: "unauthenticated" }
+  | { status: "unreachable" }
+  | { status: "error" }
+
+/** The proxy answers 502 or 504 when it cannot reach core. */
+const UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([502, 504])
+
+/**
+ * Sends the owner's request to core's POST /proposals. A throwing fetch, a 502 or 504 from the
+ * proxy and core's gate_unavailable all mean nothing reached the gate (unreachable); every other
+ * failure, including a reply that does not match the schema, is a plain error.
+ */
+export async function requestProposals(
+  text: string,
+  signal: AbortSignal
+): Promise<ProposeResult> {
+  const request = validateCoreApiProposalRequest({ text })
+  if (!request.ok) return { status: "error" }
+  let response: Response
+  try {
+    response = await fetch("/api/core/proposals", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify(request.value),
+      signal,
+    })
+  } catch {
+    return { status: "unreachable" }
+  }
+  const body: unknown = await response.json().catch(() => null)
+  if (response.ok) {
+    const checked = validateCoreApiProposalResponse(body)
+    return checked.ok
+      ? { status: "answered", response: checked.value }
+      : { status: "error" }
+  }
+  if (response.status === 401) return { status: "unauthenticated" }
+  if (UNREACHABLE_STATUSES.has(response.status))
+    return { status: "unreachable" }
+  const error = validateCoreApiError(body)
+  if (error.ok && error.value.error.code === "gate_unavailable")
+    return { status: "unreachable" }
+  return { status: "error" }
+}
+
+/** "Proposed 1 action." / "Proposed 2 actions." */
+export function proposedMessage(count: number): string {
+  return `Proposed ${String(count)} ${count === 1 ? "action" : "actions"}.`
+}

@@ -1,0 +1,88 @@
+// @vitest-environment happy-dom
+import { vi } from "vitest"
+import {
+  RequestScreen,
+  type RequestOutcome,
+  type RequestState,
+} from "../components/request-box"
+import {
+  emptyReply,
+  proposedOne,
+  proposedTwo,
+  refusedReply,
+  rejectedReply,
+} from "./fixtures/proposals"
+import { describeStates } from "./render-states"
+
+vi.mock("next/link", () => ({
+  default: ({ children, ...props }: React.ComponentProps<"a">) => (
+    <a {...props}>{children}</a>
+  ),
+}))
+
+function render(state: RequestState) {
+  return (
+    <RequestScreen
+      state={state}
+      text="Remind me to call the plumber"
+      onText={() => {}}
+      onSubmit={() => {}}
+    />
+  )
+}
+const done = (outcome: RequestOutcome): RequestState => ({
+  status: "done",
+  outcome,
+})
+
+describeStates("Request box designed states", [
+  {
+    state: "proposing",
+    render: () => render({ status: "proposing" }),
+    role: "status",
+    message: "Proposing…",
+  },
+  {
+    state: "proposed two actions",
+    render: () => render(done({ status: "answered", response: proposedTwo })),
+    role: "status",
+    message: "Proposed 2 actions.",
+  },
+  {
+    state: "proposed one action",
+    render: () => render(done({ status: "answered", response: proposedOne })),
+    role: "status",
+    message: "Proposed 1 action.",
+  },
+  {
+    state: "empty",
+    render: () => render(done({ status: "answered", response: emptyReply })),
+    role: "status",
+    message: "Nothing to do. Eido found no action in that request.",
+  },
+  {
+    state: "rejected",
+    render: () => render(done({ status: "answered", response: rejectedReply })),
+    role: "alert",
+    message: "Eido couldn't turn that into an action. Try rewording it.",
+  },
+  {
+    state: "refused",
+    render: () => render(done({ status: "answered", response: refusedReply })),
+    role: "alert",
+    message:
+      "That request is too long for Eido to read. Shorten it and try again.",
+  },
+  {
+    state: "error",
+    render: () => render(done({ status: "error" })),
+    role: "alert",
+    message: "Couldn't send the request. Try again.",
+  },
+  {
+    state: "gate unreachable",
+    render: () => render(done({ status: "unreachable" })),
+    role: "alert",
+    message: "Can't reach Eido on the Mac. Nothing was proposed.",
+  },
+])
