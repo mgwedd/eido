@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiTodayEvent",
+  "description": "One Apple Calendar event in the Today events reply.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "start": {
+      "type": "string",
+      "minLength": 1
+    },
+    "end": {
+      "type": "string",
+      "minLength": 1
+    },
+    "allDay": {
+      "type": "boolean"
+    }
+  },
+  "required": ["id", "title", "start", "end", "allDay"],
+  "additionalProperties": false
+}

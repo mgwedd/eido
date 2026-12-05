@@ -15,6 +15,7 @@ import {
   hasEnded,
   loadTodayEvents,
   orderEvents,
+  unavailableMessage,
 } from "@/lib/today-events"
 import type { CoreApiTodayEvents } from "@eido/schemas"
 
@@ -70,8 +71,11 @@ export function TodayEventsCard({
   onRetry: () => void
 }) {
   const events = state.status === "ready" ? orderEvents(state.data.events) : []
-  const available =
-    state.status !== "ready" || state.data.appleCalendarAvailable
+  const unavailable =
+    state.status === "ready" && !state.data.appleCalendarAvailable
+      ? state.data.unavailableCause
+      : null
+  const available = unavailable === null
   return (
     <Card role="region" aria-labelledby="today-events-heading">
       <CardHeader>
@@ -103,15 +107,14 @@ export function TodayEventsCard({
             </Button>
           </>
         ) : null}
-        {!available ? (
+        {unavailable !== null ? (
           <Alert
             role="status"
             className="border-status-warn/40 text-status-warn"
           >
             <TriangleAlert aria-hidden />
             <AlertDescription className="text-current/90">
-              Apple Calendar isn&apos;t available. Allow calendar access in Eido
-              Helper on the Mac.
+              {unavailableMessage(unavailable)}
             </AlertDescription>
           </Alert>
         ) : null}

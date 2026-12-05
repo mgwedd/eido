@@ -20,14 +20,49 @@ describe("Today events API schema", () => {
     expect(validateCoreApiTodayEvents({ ...day, events: [] }).ok).toBe(true)
   })
 
-  test("an unavailable calendar with no events is valid", () => {
+  test.each(["access_refused", "degraded", "open"])(
+    "an unavailable calendar with cause %s and no events is valid",
+    (unavailableCause) => {
+      expect(
+        validateCoreApiTodayEvents({
+          ...day,
+          appleCalendarAvailable: false,
+          unavailableCause,
+          events: [],
+        }).ok
+      ).toBe(true)
+    }
+  )
+
+  test("an unavailable calendar without a cause is rejected", () => {
     expect(
       validateCoreApiTodayEvents({
         ...day,
         appleCalendarAvailable: false,
         events: [],
       }).ok
-    ).toBe(true)
+    ).toBe(false)
+  })
+
+  test("an unknown cause is rejected", () => {
+    expect(
+      validateCoreApiTodayEvents({
+        ...day,
+        appleCalendarAvailable: false,
+        unavailableCause: "denied",
+        events: [],
+      }).ok
+    ).toBe(false)
+  })
+
+  test("a cause on an available calendar is rejected", () => {
+    expect(
+      validateCoreApiTodayEvents({
+        ...day,
+        unavailableCause: "degraded",
+        events: [],
+      }).ok
+    ).toBe(false)
   })
 
   test("a reply without appleCalendarAvailable is rejected", () => {

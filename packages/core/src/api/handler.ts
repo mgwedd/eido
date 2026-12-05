@@ -59,7 +59,7 @@ import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
 import { dueSoonRoute } from "./due-soon"
 import {
   TODAY_EVENTS_PATH,
-  appleCalendarAvailable,
+  appleCalendarCause,
   todayEventsRoute,
 } from "./today-events"
 import { SIMPLEFIN_SYNC_PATH, simplefinSyncRoute } from "./simplefin-sync-route"
@@ -701,7 +701,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           deps.documents.db,
           timezone,
           deps.now?.() ?? new Date(),
-          appleCalendarAvailable(connectors)
+          appleCalendarCause(connectors)
         )
       )
     }

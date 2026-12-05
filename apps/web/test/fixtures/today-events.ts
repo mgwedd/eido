@@ -42,12 +42,29 @@ const emptyEventsReply = {
   events: [],
 } as const satisfies CoreApiTodayEvents
 
-/** Core reports Apple Calendar unavailable (access not granted, or the Helper is not reachable). */
-const unavailableEventsReply = {
-  timezone: "Europe/Berlin",
-  date: "2026-10-18",
-  appleCalendarAvailable: false,
-  events: [],
-} as const satisfies CoreApiTodayEvents
+/** Core reports Apple Calendar unavailable, with the cause it read from the gate's health. */
+const unavailableReply = (
+  unavailableCause: "access_refused" | "degraded" | "open"
+) =>
+  ({
+    timezone: "Europe/Berlin",
+    date: "2026-10-18",
+    appleCalendarAvailable: false,
+    unavailableCause,
+    events: [],
+  }) as const satisfies CoreApiTodayEvents
 
-export { emptyEventsReply, eventsReply, unavailableEventsReply }
+/** Calendar access was refused (not granted to Eido Helper). */
+const refusedEventsReply = unavailableReply("access_refused")
+/** Reads are failing and the connector is still retrying. */
+const degradedEventsReply = unavailableReply("degraded")
+/** Repeated failures opened the breaker; reads are paused. */
+const openEventsReply = unavailableReply("open")
+
+export {
+  degradedEventsReply,
+  emptyEventsReply,
+  eventsReply,
+  openEventsReply,
+  refusedEventsReply,
+}

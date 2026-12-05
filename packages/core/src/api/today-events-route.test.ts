@@ -322,17 +322,46 @@ describe("GET /today/events availability", () => {
     expect(body.appleCalendarAvailable).toBe(true)
   })
 
+  test("a refused read (connector disabled with auth_failed) is access_refused", async () => {
+    const body = await todayFrom(
+      withHealth(() =>
+        Promise.resolve([apple("open", { lastError: "auth_failed" })])
+      )
+    )
+    expect(body).toMatchObject({
+      appleCalendarAvailable: false,
+      unavailableCause: "access_refused",
+    })
+  })
+
   test.each(["degraded", "open"] as const)(
-    "is false when the gate reports the Apple Calendar connector %s",
+    "a %s connector that did not refuse access carries that health as the cause",
     async (health) => {
       const body = await todayFrom(
         withHealth(() =>
-          Promise.resolve([apple(health, { lastError: "auth_failed" })])
+          Promise.resolve([apple(health, { lastError: "unavailable" })])
         )
       )
-      expect(body.appleCalendarAvailable).toBe(false)
+      expect(body).toMatchObject({
+        appleCalendarAvailable: false,
+        unavailableCause: health,
+      })
     }
   )
+
+  test("a degraded connector with no last error is degraded, not access_refused", async () => {
+    const body = await todayFrom(
+      withHealth(() => Promise.resolve([apple("degraded")]))
+    )
+    expect(body).toMatchObject({ unavailableCause: "degraded" })
+  })
+
+  test("an available calendar carries no cause", async () => {
+    const body = await todayFrom(
+      withHealth(() => Promise.resolve([apple("healthy")]))
+    )
+    expect(body).not.toHaveProperty("unavailableCause")
+  })
 
   test("is true while the owner is logged out, which has its own notice", async () => {
     const body = await todayFrom(
