@@ -21,6 +21,7 @@ import {
   hasEdits,
 } from "@/lib/queue/edit"
 import { QueueEditField } from "@/components/queue-edit-fields"
+import { type ChoiceLoad, loadChoices } from "@/lib/queue/edit-choices"
 import { describeKind } from "@/lib/today"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 
@@ -34,6 +35,23 @@ function grouped(fields: readonly EditField[]) {
     else sections.push({ group: field.group, fields: [field] })
   }
   return sections
+}
+
+/** Reads the options of every "choice" field when the form opens; each field has its own load. */
+function useChoices(fields: readonly EditField[]) {
+  const [loads, setLoads] = React.useState<Record<string, ChoiceLoad>>({})
+  React.useEffect(() => {
+    const controller = new AbortController()
+    for (const field of fields) {
+      if (field.type !== "choice") continue
+      void loadChoices(field, controller.signal).then((load) => {
+        if (!controller.signal.aborted)
+          setLoads((current) => ({ ...current, [field.key]: load }))
+      })
+    }
+    return () => controller.abort()
+  }, [fields])
+  return loads
 }
 
 /** The editor's form: fields, the replace-and-sign note, the gate's refusal and the buttons. */
@@ -54,6 +72,7 @@ export function QueueEditForm({
 }) {
   const copy = authenticatorCopy(useAuthenticatorLabel())
   const fields = React.useMemo(() => editableFields(payload), [payload])
+  const choices = useChoices(fields)
   const [values, setValues] = React.useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((field) => [field.key, field.initial]))
   )
@@ -66,6 +85,7 @@ export function QueueEditForm({
       field={field}
       values={values}
       disabled={busy || locked}
+      choices={choices[field.key]}
       onChange={(value) =>
         setValues((current) => ({ ...current, [field.key]: value }))
       }

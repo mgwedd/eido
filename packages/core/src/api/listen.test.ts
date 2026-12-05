@@ -49,6 +49,28 @@ function get(api: CoreApi, path: string, host: string): Promise<number> {
   })
 }
 
+describe("listenCoreApi routes for the edit form's pickers (#991)", () => {
+  test("serves /apple/targets and /files/folders only with their deps", async () => {
+    const host = (api: CoreApi) => `127.0.0.1:${String(api.port)}`
+    const bare = await listen()
+    expect(await get(bare, "/apple/targets", host(bare))).toBe(404)
+    expect(await get(bare, "/files/folders?root=docs", host(bare))).toBe(404)
+    const wired = await listen({
+      appleTargets: {
+        client: {
+          listCalendars: () => Promise.resolve({ calendars: [] }),
+          listReminderLists: () => Promise.resolve({ calendars: [] }),
+        },
+      },
+      fileFolders: {
+        folders: () => Promise.resolve({ folders: [], truncated: false }),
+      },
+    })
+    expect(await get(wired, "/apple/targets", host(wired))).toBe(200)
+    expect(await get(wired, "/files/folders?root=docs", host(wired))).toBe(200)
+  })
+})
+
 describe("loopbackHost", () => {
   test.each(["127.0.0.1", "::1"])("accepts %s", (host) => {
     expect(loopbackHost(host)).toBe(host)

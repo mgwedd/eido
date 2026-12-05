@@ -12,10 +12,15 @@ import {
   FieldSet,
 } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@eido/ui/components/native-select"
 import { Switch } from "@eido/ui/components/switch"
 import { Textarea } from "@eido/ui/components/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { ALL_DAY_KEY, type EditField, isChanged } from "@/lib/queue/edit"
+import { type ChoiceLoad, shownOptions } from "@/lib/queue/edit-choices"
 
 /** A changed field gets the confirm colour's border, the design's blue outline. */
 const CHANGED = "data-[changed=true]:border-confirm-foreground"
@@ -37,7 +42,61 @@ type ControlProps = {
   value: string
   changed: boolean
   disabled: boolean
+  /** What a "choice" field lists; absent for every other type. */
+  choices?: ChoiceLoad
   onChange: (value: string) => void
+}
+
+/**
+ * A calendar, reminder list or folder, picked from what core lists. The current value stays
+ * selectable whatever the listing holds; while the options load or when they cannot be read the
+ * picker is locked on it, and the other fields stay editable.
+ */
+function ChoiceControl({
+  id,
+  field,
+  value,
+  changed,
+  disabled,
+  choices,
+  onChange,
+}: ControlProps) {
+  const load: ChoiceLoad = choices ?? { status: "loading" }
+  const options = shownOptions(field, load)
+  return (
+    <div className="flex flex-col gap-2">
+      <NativeSelect
+        id={id}
+        value={value}
+        disabled={disabled || load.status !== "ready"}
+        data-changed={changed}
+        className="w-full [&_select]:min-h-11 [&_select]:data-[changed=true]:border-confirm-foreground"
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {options.map((option) => (
+          <NativeSelectOption key={option.value} value={option.value}>
+            {option.label}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+      {load.status === "loading" ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading {field.label.toLowerCase()} options
+        </p>
+      ) : null}
+      {load.status === "error" ? (
+        <p role="alert" className="text-sm text-destructive">
+          Could not load the {field.label.toLowerCase()} options. The current
+          value is kept.
+        </p>
+      ) : null}
+      {load.status === "ready" && load.truncated ? (
+        <p className="text-sm text-muted-foreground">
+          Some folders are not listed.
+        </p>
+      ) : null}
+    </div>
+  )
 }
 
 /**
@@ -292,6 +351,8 @@ function FieldControl(props: ControlProps) {
           onChange={(event) => onChange(event.target.value)}
         />
       )
+    case "choice":
+      return <ChoiceControl {...props} />
     case "when":
       return <WhenControl {...props} />
     case "tags":
@@ -326,12 +387,15 @@ export function QueueEditField({
   field,
   values,
   disabled,
+  choices,
   onChange,
 }: {
   intentId: string
   field: EditField
   values: Readonly<Record<string, string>>
   disabled: boolean
+  /** The loaded options of a "choice" field. */
+  choices?: ChoiceLoad
   onChange: (value: string) => void
 }) {
   const id = `edit-${intentId}-${field.key}`
@@ -381,6 +445,7 @@ export function QueueEditField({
         value={dateOnly ? value.slice(0, 10) : value}
         changed={changed}
         disabled={disabled}
+        choices={choices}
         onChange={(next) =>
           onChange(
             dateOnly

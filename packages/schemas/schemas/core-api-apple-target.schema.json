@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiAppleTarget",
+  "description": "One writable Apple calendar or reminder list (#991): the id an Apple create or update intent carries as calendarId or listId, and its title.",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 1024 },
+    "title": { "type": "string", "maxLength": 80 }
+  },
+  "required": ["id", "title"],
+  "additionalProperties": false
+}

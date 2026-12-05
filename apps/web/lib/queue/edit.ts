@@ -8,8 +8,8 @@ export type EditField = {
    * is long text, "datetime" is an RFC 3339 time shown as the device's local date and time,
    * "date" is a calendar date (yyyy-mm-dd), "toggle" is a boolean switch ("true" or "false"),
    * "when" is the Things schedule (today, this evening, someday or a date), "checklist" is a list
-   * of to-do items whose value is a JSON array of strings (empty text for none) and "filename" is
-   * the last segment of a path.
+   * of to-do items whose value is a JSON array of strings (empty text for none), "filename" is
+   * the last segment of a path and "choice" is one of the options its `source` lists.
    */
   type:
     | "text"
@@ -22,6 +22,15 @@ export type EditField = {
     | "when"
     | "checklist"
     | "filename"
+    | "choice"
+  /**
+   * What a "choice" lists: the writable Apple calendars, the Apple reminder lists, or the folders
+   * of the approved file root named by `root`. A calendar or list's value is its id; a folder's
+   * value is its path relative to the root, empty for the root itself.
+   */
+  source?: ChoiceSource
+  /** The approved file root a "folders" choice lists, from the payload's `root`. */
+  root?: string
   /** Fields that share a group sit together under one legend, for example "When". */
   group?: "When"
   /** The payload may leave it out: the form still offers it, empty, so the owner can add it. */
@@ -33,7 +42,9 @@ export type EditField = {
   initial: string
 }
 
-type FieldSpec = Omit<EditField, "initial">
+export type ChoiceSource = "calendars" | "reminderLists" | "folders"
+
+type FieldSpec = Omit<EditField, "initial" | "root">
 
 /** The key of the switch that turns a form's Starts and Ends into dates. */
 export const ALL_DAY_KEY = "allDay"
@@ -70,6 +81,7 @@ const APPLE_EVENT: readonly FieldSpec[] = [
     followsAllDay: true,
   },
   { key: ALL_DAY_KEY, label: "All day", type: "toggle" },
+  { key: "calendarId", label: "Calendar", type: "choice", source: "calendars" },
   { key: "location", label: "Location", type: "text", optional: true },
   NOTES,
 ]
@@ -108,8 +120,8 @@ const AREA: FieldSpec = {
 
 /**
  * The designed edit forms. Every kind that is not here has no form, so its card has no Edit.
- * Left out until their data source exists: the Calendar and List pickers of the Apple kinds and
- * the Folder picker of file.move. Things: This evening is offered only where the executor can set
+ * The Calendar, List and Folder pickers read their options from core (see edit-choices.ts); a
+ * file.move edit changes only the folder and keeps the file name. Things: This evening is offered only where the executor can set
  * it (adding a to-do or project; Things needs an auth token to change an existing item), and
  * Checklist only on add_todo, as designed.
  */
@@ -138,6 +150,7 @@ const FORMS: Readonly<Record<string, readonly FieldSpec[]>> = {
   "apple.reminder_create": [
     TITLE,
     { key: "due", label: "Due", type: "datetime", optional: true },
+    { key: "listId", label: "List", type: "choice", source: "reminderLists" },
     NOTES,
   ],
   "file.create": [
@@ -145,6 +158,9 @@ const FORMS: Readonly<Record<string, readonly FieldSpec[]>> = {
     { key: "content", label: "Content", type: "block" },
   ],
   "file.rename": [{ key: "newName", label: "New name", type: "text" }],
+  "file.move": [
+    { key: "toPath", label: "Folder", type: "choice", source: "folders" },
+  ],
   "things.add_todo": [
     { ...TITLE, optional: true },
     NOTES,
@@ -223,6 +239,10 @@ export function fromLocalInput(local: string): string {
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 
+/** The folder part of a path relative to a root: empty for a file directly in the root. */
+const parentFolder = (path: string): string =>
+  path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""
+
 function initialValue(
   spec: FieldSpec,
   value: unknown,
@@ -257,6 +277,9 @@ function initialValue(
       return typeof value === "string"
         ? (value.split("/").at(-1) ?? "")
         : undefined
+    case "choice":
+      if (typeof value !== "string") return undefined
+      return spec.source === "folders" ? parentFolder(value) : value
     default:
       return typeof value === "string" ? value : undefined
   }
@@ -272,7 +295,13 @@ export function editableFields(payload: string): EditField[] {
   if (parsed === undefined) return []
   return (FORMS[parsed.kind] ?? []).flatMap((spec) => {
     const initial = initialValue(spec, parsed.args[spec.key], parsed.args)
-    return initial === undefined ? [] : [{ ...spec, initial }]
+    if (initial === undefined) return []
+    if (spec.source !== "folders") return [{ ...spec, initial }]
+    // The folders listed are those of the file's own approved root; without it there is none to list.
+    const root = parsed.args["root"]
+    return typeof root === "string" && root !== ""
+      ? [{ ...spec, initial, root }]
+      : []
   })
 }
 
@@ -321,6 +350,13 @@ function convert(
           ? path.slice(0, path.lastIndexOf("/") + 1)
           : ""
       return `${folder}${text}`
+    }
+    case "choice": {
+      if (field.source !== "folders") return text
+      const path = context.args[field.key]
+      const name =
+        typeof path === "string" ? (path.split("/").at(-1) ?? "") : ""
+      return text === "" ? name : `${text}/${name}`
     }
     default:
       return text

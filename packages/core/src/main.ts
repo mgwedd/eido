@@ -1625,6 +1625,15 @@ export async function serveDataPlane(
     ...(plane.simplefinAccounts === undefined
       ? {}
       : { simplefinAccounts: plane.simplefinAccounts }),
+    ...(plane.apple === undefined
+      ? {}
+      : {
+          appleTargets: {
+            client: plane.apple.client,
+            selection: plane.apple.selection,
+          },
+        }),
+    fileFolders: plane.files,
     connectorAccounts: plane.connectorAccounts,
     sendFrom: config.protonUsername,
     ...(ask === undefined ? {} : { ask }),
