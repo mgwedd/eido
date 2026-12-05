@@ -505,17 +505,13 @@ describe("Things evening, someday and checklist", () => {
     })
   })
 
-  test("evening on an existing to-do is refused and never reaches the script", async () => {
+  test("evening on an existing to-do fails the intent schema and never reaches the script", async () => {
     const update = run("things.update_todo", { id: "t1", when: "evening" })
-    await expect(update.result).rejects.toThrow(
-      "only be set when a to-do is added"
-    )
+    await expect(update.result).rejects.toThrow("invalid intent")
     expect(update.calls).toEqual([])
 
     const schedule = run("things.schedule_todo", { id: "t1", when: "evening" })
-    await expect(schedule.result).rejects.toThrow(
-      "only be set when a to-do is added"
-    )
+    await expect(schedule.result).rejects.toThrow("invalid intent")
     expect(schedule.calls).toEqual([])
   })
 })

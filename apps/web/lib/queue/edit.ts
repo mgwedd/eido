@@ -121,8 +121,9 @@ const AREA: FieldSpec = {
 /**
  * The designed edit forms. Every kind that is not here has no form, so its card has no Edit.
  * The Calendar, List and Folder pickers read their options from core (see edit-choices.ts); a
- * file.move edit changes only the folder and keeps the file name. Things: This evening is offered only where the executor can set
- * it (adding a to-do or project; Things needs an auth token to change an existing item), and
+ * file.move edit changes only the folder and keeps the file name. Things: This evening is add-only by
+ * design (the gate holds no Things auth token, and the schemas reject it on
+ * things.update_todo and things.schedule_todo), so only a to-do or project being added offers it, and
  * Checklist only on add_todo, as designed.
  */
 const FORMS: Readonly<Record<string, readonly FieldSpec[]>> = {

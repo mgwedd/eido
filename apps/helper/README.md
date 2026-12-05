@@ -336,6 +336,10 @@ for evening and checklists; if anything fails after that open they exit 0 and pr
 fixed marker `eido:outcome_unknown`, which the gate records as an unknown outcome, never a
 failure, so the write is not run twice.
 
+This evening is add-only by design: changing an existing item through the Things URL scheme
+needs a Things auth token and the gate holds none (#1005), so the schemas reject `evening` on
+`things.update_todo` and `things.schedule_todo`.
+
 The table is the scripts in `packages/gate/src/internal/things/scripts/` with the
 argument counts the gate passes them. A changed script needs a new hash in
 `Sources/EidoHelperKit/Bridge.swift` and a new bridge build; a test fails when

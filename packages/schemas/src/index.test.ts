@@ -827,6 +827,49 @@ describe("rejections", () => {
   })
 })
 
+describe("Things This evening is add-only (#1005)", () => {
+  const whenOf = (kind: string, when: string) =>
+    validateIntent(
+      intent(kind, { ...(VALID[kind] as object), when, id: "todo-1" })
+    )
+
+  test.each(["things.add_todo", "things.add_project"])(
+    "%s accepts when: evening",
+    (kind) => {
+      expect(
+        validateIntent(
+          intent(kind, { ...(VALID[kind] as object), when: "evening" })
+        ).ok
+      ).toBe(true)
+    }
+  )
+
+  test.each(["things.update_todo", "things.schedule_todo"])(
+    "%s rejects when: evening and names the field",
+    (kind) => {
+      const result = whenOf(kind, "evening")
+      expect(result.ok).toBe(false)
+      expect(result.ok ? [] : result.errors).toEqual([
+        expect.stringContaining("$.args.when"),
+      ])
+    }
+  )
+
+  test.each(["things.update_todo", "things.schedule_todo"])(
+    "%s still takes today, tomorrow, someday and a date",
+    (kind) => {
+      for (const when of ["today", "tomorrow", "someday", "2026-12-24"]) {
+        expect(whenOf(kind, when).ok).toBe(true)
+      }
+    }
+  )
+
+  test("a value that merely contains a keyword is not a schedule", () => {
+    expect(whenOf("things.schedule_todo", "today evening").ok).toBe(false)
+    expect(whenOf("things.update_todo", "2026-12-24T09:00").ok).toBe(false)
+  })
+})
+
 describe("intent result", () => {
   test("none and an empty intents list both validate; {} does not", () => {
     expect(
