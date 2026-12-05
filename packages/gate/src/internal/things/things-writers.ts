@@ -46,8 +46,9 @@ function thingsInverse(kind: ThingsKind, result: unknown): unknown {
  * URL scheme does. The URL carries just the title, the evening choice and the checklist; the
  * script opens it only when it has the expected prefix, finds the new item, then sets the
  * remaining fields through AppleScript. Every value is percent-encoded here, in tested code.
- * `add` and `add-project` take no auth token; `update` does, so evening on an existing item is
- * refused (see `refuseEveningOnExisting`).
+ * `add` and `add-project` take no auth token; `update` does, and the gate holds no Things auth
+ * token by design (#1005), so This evening is add-only: the schemas reject `evening` on
+ * `things.update_todo` and `things.schedule_todo`.
  */
 export function thingsAddUrl(
   command: "add" | "add-project",
@@ -87,14 +88,6 @@ function createdId(output: string): string {
     )
   }
   return id
-}
-
-function refuseEveningOnExisting(when: string | undefined): void {
-  if (when === "evening") {
-    throw new Error(
-      '"evening" can only be set when a to-do is added: Things needs an auth token to change an existing item'
-    )
-  }
 }
 
 function createWriter(kind: ThingsKind): UpstreamWriter {
@@ -156,7 +149,6 @@ export function createThingsTransport(
       case "things.update_todo": {
         const { id, title, notes, when, deadline, tags, list, project, area } =
           intent.args
-        refuseEveningOnExisting(when)
         const keep = "__EIDO_KEEP__"
         const output = await runner("update-todo", [
           id,
@@ -174,7 +166,6 @@ export function createThingsTransport(
       }
       case "things.schedule_todo": {
         const { id, when } = intent.args
-        refuseEveningOnExisting(when)
         const output = await runner("schedule-todo", [id, when])
         createdOrUpdatedId = output.trim()
         break

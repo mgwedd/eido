@@ -89,6 +89,33 @@ describe("proposing", () => {
   })
 
   it.each([
+    ["things.update_todo", { id: "todo-1", when: "evening" }],
+    ["things.schedule_todo", { id: "todo-1", when: "evening" }],
+    ["things.update_todo", { id: "todo-1", when: "next week" }],
+  ] as const)(
+    "%s with %j is refused at propose time, because This evening is add-only (#1005)",
+    (kind, args) => {
+      const s = fresh([manifest("things", THINGS_OPS)])
+      const result = proposeKind(s, { kind, args })
+      expect(result).toMatchObject({ ok: false, code: "invalid_payload" })
+      expect(result.ok ? [] : result.errors).toEqual([
+        expect.stringContaining("$.args.when"),
+      ])
+      expect(intentCount(s)).toBe(0)
+    }
+  )
+
+  it.each([
+    ["things.add_todo", { title: "Water the plants", when: "evening" }],
+    ["things.add_project", { title: "Garden", when: "evening" }],
+    ["things.update_todo", { id: "todo-1", when: "tomorrow" }],
+    ["things.schedule_todo", { id: "todo-1", when: "2026-12-24" }],
+  ] as const)("%s with %j is accepted", (kind, args) => {
+    const s = fresh([manifest("things", THINGS_OPS)])
+    expect(proposeKind(s, { kind, args }).ok).toBe(true)
+  })
+
+  it.each([
     ["apple.event_create", "2026-11-14T10:00:00Z"],
     ["apple.event_create", "2026-11-14T09:59:59.999Z"],
     ["apple.event_update", "2026-11-14T11:00:00+01:00"],
