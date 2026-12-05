@@ -2,9 +2,11 @@
 import { TodayEventsCard } from "../components/today-events-card"
 import { NOW } from "./fixtures/today"
 import {
+  degradedEventsReply,
   emptyEventsReply,
   eventsReply,
-  unavailableEventsReply,
+  openEventsReply,
+  refusedEventsReply,
 } from "./fixtures/today-events"
 import { describeStates } from "./render-states"
 
@@ -41,11 +43,24 @@ describeStates("Today: events", [
       "All dayAdipiscing elit09:30–10:15Sit amet consectetur14:00–15:00Lorem ipsum dolor",
   },
   {
-    state: "not connected",
-    render: card({ status: "ready", data: unavailableEventsReply }),
+    state: "not connected: access refused",
+    render: card({ status: "ready", data: refusedEventsReply }),
     role: "status",
     message:
       "Apple Calendar isn't available. Allow calendar access in Eido Helper on the Mac.",
+  },
+  {
+    state: "not connected: degraded",
+    render: card({ status: "ready", data: degradedEventsReply }),
+    role: "status",
+    message: "Apple Calendar isn't responding right now.",
+  },
+  {
+    state: "not connected: breaker open",
+    render: card({ status: "ready", data: openEventsReply }),
+    role: "status",
+    message:
+      "Apple Calendar isn't responding. Eido has paused reading it after repeated failures.",
   },
   {
     state: "error",

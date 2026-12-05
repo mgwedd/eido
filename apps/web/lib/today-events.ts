@@ -76,6 +76,27 @@ export function hasEnded(event: TodayEvent, now: Date): boolean {
   return !event.allDay && Date.parse(event.end) <= now.getTime()
 }
 
+export type UnavailableCause = Extract<
+  CoreApiTodayEvents,
+  { appleCalendarAvailable: false }
+>["unavailableCause"]
+
+/**
+ * The banner text for an unavailable Apple Calendar, by cause. Only refused access asks the owner
+ * to change a permission (the design's copy). The other two state what core knows, in plain
+ * words; the design has no copy for them yet.
+ */
+export function unavailableMessage(cause: UnavailableCause): string {
+  switch (cause) {
+    case "access_refused":
+      return "Apple Calendar isn't available. Allow calendar access in Eido Helper on the Mac."
+    case "degraded":
+      return "Apple Calendar isn't responding right now."
+    case "open":
+      return "Apple Calendar isn't responding. Eido has paused reading it after repeated failures."
+  }
+}
+
 /** "1 event today" or "3 events today". */
 export function eventsSummary(count: number): string {
   return count === 1 ? "1 event today" : `${count} events today`

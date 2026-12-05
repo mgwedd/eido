@@ -6,6 +6,9 @@ import { localDay } from "../triage/day"
 /** GET /today/events (#833): the day's Apple Calendar events. */
 export const TODAY_EVENTS_PATH = "/today/events"
 
+/** The gate's `lastError` for a connector it disabled after the platform refused access. */
+const ACCESS_REFUSED = "auth_failed"
+
 /** A day lists at most this many events (the schema's `maxItems`). */
 export const MAX_TODAY_EVENTS = 200
 /** A title is cut at this many characters (the schema's `maxLength`). */
@@ -51,19 +54,30 @@ function readRow(row: Record<string, unknown>): Row | null {
   }
 }
 
+/** Why Apple Calendar cannot be read right now (`unavailableCause` of the reply). */
+export type AppleCalendarCause = Extract<
+  CoreApiTodayEvents,
+  { appleCalendarAvailable: false }
+>["unavailableCause"]
+
 /**
- * Whether Today may treat Apple Calendar as reachable (#982). Core knows this only from the
- * gate's connector health for `apple-eventkit`: a refused read (calendar access not granted to
- * Eido Helper, or the Helper not reachable) leaves the connector degraded, open or disabled.
- * Without a health record (no pin yet, or no gate health to ask) core has no evidence of a
- * problem, so it reports true and the card shows its normal empty message. A healthy connector
- * whose owner session is gone is a different cause with its own copy, so it counts as available.
+ * Why Today cannot treat Apple Calendar as reachable (#982, #1011), or null when it can. Core
+ * knows this only from the gate's connector health for `apple-eventkit`. A refused read (calendar
+ * access not granted to Eido Helper) makes the gate disable the connector with `auth_failed`:
+ * `access_refused`. Any other degraded or open connector keeps its own health as the cause: the
+ * Helper is not answering, with the connector still retrying (`degraded`) or its breaker open
+ * (`open`). Without a health record (no pin yet, or no gate health to ask) core has no evidence
+ * of a problem, so it returns null and the card shows its normal empty message. A healthy
+ * connector whose owner session is gone is a different cause with its own copy, so it counts as
+ * available.
  */
-export function appleCalendarAvailable(
+export function appleCalendarCause(
   connectors: GateConnectorHealth["connectors"]
-): boolean {
+): AppleCalendarCause | null {
   const apple = connectors.find((c) => c.name === APPLE_CALENDAR_CONNECTOR)
-  return apple === undefined || apple.health === "healthy"
+  if (apple === undefined || apple.health === "healthy") return null
+  if (apple.lastError === ACCESS_REFUSED) return "access_refused"
+  return apple.health
 }
 
 /**
@@ -71,13 +85,14 @@ export function appleCalendarAvailable(
  * earliest start first (all-day events share the day's first instant, so ties go by uid). An
  * event overlaps when it starts before the day ends and ends after the day starts; an event with
  * no length counts when it starts within the day. Titles are cut at 200 characters and at most
- * 200 events are listed. `availableCalendar` is passed through as `appleCalendarAvailable`.
+ * 200 events are listed. A non-null `unavailable` makes the reply `appleCalendarAvailable: false`
+ * with that cause; the events core already indexed are still listed.
  */
 export function todayEventsRoute(
   db: DatabaseSync,
   timezone: string,
   now: Date,
-  availableCalendar: boolean
+  unavailable: AppleCalendarCause | null
 ): CoreApiTodayEvents {
   const day = localDay(now, timezone)
   const dayStart = Date.parse(day.start)
@@ -105,10 +120,13 @@ export function todayEventsRoute(
       end,
       allDay,
     }))
-  return {
-    timezone,
-    date: day.date,
-    appleCalendarAvailable: availableCalendar,
-    events,
-  }
+  return unavailable === null
+    ? { timezone, date: day.date, appleCalendarAvailable: true, events }
+    : {
+        timezone,
+        date: day.date,
+        appleCalendarAvailable: false,
+        unavailableCause: unavailable,
+        events,
+      }
 }

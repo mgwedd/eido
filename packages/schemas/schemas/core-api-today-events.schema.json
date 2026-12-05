@@ -1,53 +1,64 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiTodayEvents",
-  "description": "The current Apple Calendar events that overlap the owner's local calendar day, earliest start first. Events of retired, excluded or disabled calendars are never listed. `date` is the local day in `timezone`; `start` and `end` are the event's instants as stored. An all-day event has `allDay` true. `appleCalendarAvailable` is false only while the gate reports the Apple Calendar connector as degraded, open or disabled after a refused read (calendar access not granted to Eido Helper, or the Helper not reachable); it is true otherwise, including when core cannot read the gate's connector health. It says nothing about whether events exist: an empty list with true means no events today.",
-  "type": "object",
-  "properties": {
-    "timezone": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 64
-    },
-    "date": {
-      "type": "string",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-    },
-    "appleCalendarAvailable": {
-      "type": "boolean"
-    },
-    "events": {
-      "type": "array",
-      "maxItems": 200,
-      "items": {
-        "title": "CoreApiTodayEvent",
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 200
-          },
-          "start": {
-            "type": "string",
-            "minLength": 1
-          },
-          "end": {
-            "type": "string",
-            "minLength": 1
-          },
-          "allDay": {
-            "type": "boolean"
-          }
+  "description": "The current Apple Calendar events that overlap the owner's local calendar day, earliest start first. Events of retired, excluded or disabled calendars are never listed. `date` is the local day in `timezone`; `start` and `end` are the event's instants as stored. An all-day event has `allDay` true. `appleCalendarAvailable` is false only while the gate reports the Apple Calendar connector as degraded, open or disabled after a refused read; it is true otherwise, including when core cannot read the gate's connector health. It says nothing about whether events exist: an empty list with true means no events today. When it is false, `unavailableCause` says why: `access_refused` when the gate disabled the connector after a refused read (calendar access not granted to Eido Helper), `degraded` when reads are failing but the connector is still retrying, `open` when repeated failures have opened the breaker and reads are paused. It is absent when `appleCalendarAvailable` is true.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
         },
-        "required": ["id", "title", "start", "end", "allDay"],
-        "additionalProperties": false
-      }
+        "date": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "appleCalendarAvailable": {
+          "const": true
+        },
+        "events": {
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "core-api-today-event.schema.json" }
+        }
+      },
+      "required": ["timezone", "date", "appleCalendarAvailable", "events"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "appleCalendarAvailable": {
+          "const": false
+        },
+        "unavailableCause": {
+          "enum": ["access_refused", "degraded", "open"]
+        },
+        "events": {
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "core-api-today-event.schema.json" }
+        }
+      },
+      "required": [
+        "timezone",
+        "date",
+        "appleCalendarAvailable",
+        "unavailableCause",
+        "events"
+      ],
+      "additionalProperties": false
     }
-  },
-  "required": ["timezone", "date", "appleCalendarAvailable", "events"],
-  "additionalProperties": false
+  ]
 }
