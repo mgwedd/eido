@@ -71,6 +71,96 @@ describe("listenCoreApi routes for the edit form's pickers (#991)", () => {
   })
 })
 
+describe("listenCoreApi SimpleFIN routes (#1015)", () => {
+  const ACCOUNT = "acc_a"
+
+  /** Sends `method path` to the listener; resolves the status and the JSON body. */
+  function send(
+    api: CoreApi,
+    method: string,
+    path: string,
+    body?: unknown
+  ): Promise<{ status: number; body: unknown }> {
+    return new Promise((resolve, reject) => {
+      const req = httpRequest(
+        {
+          host: api.host,
+          port: api.port,
+          path,
+          method,
+          headers: {
+            host: `127.0.0.1:${String(api.port)}`,
+            "content-type": "application/json",
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = []
+          res.on("data", (chunk: Buffer) => chunks.push(chunk))
+          res.on("end", () => {
+            resolve({
+              status: res.statusCode ?? 0,
+              body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+            })
+          })
+        }
+      )
+      req.on("error", reject)
+      req.end(body === undefined ? undefined : JSON.stringify(body))
+    })
+  }
+
+  test("serves the sync, accounts and assignments routes only with their deps", async () => {
+    const db = openIndex(":memory:")
+    db.exec(`
+      INSERT INTO entities (id, kind, name, tag, created_at) VALUES
+        ('00000000-0000-4000-8000-000000000001', 'personal', 'Home', 'HOME', '2026-01-01T00:00:00Z');
+      INSERT INTO accounts (id, connector, name, currency, entity_id, balance_cents, balance_at) VALUES
+        ('${ACCOUNT}', 'simplefin', 'Everyday', 'USD', NULL, 5000, NULL);`)
+    const assignment = {
+      accountId: ACCOUNT,
+      entityId: "00000000-0000-4000-8000-000000000001",
+    }
+
+    const bare = await listen()
+    expect(
+      (await send(bare, "POST", "/connectors/simplefin/sync")).status
+    ).toBe(404)
+    expect(
+      (await send(bare, "GET", "/connectors/simplefin/accounts")).status
+    ).toBe(404)
+    expect(
+      (await send(bare, "PUT", "/connectors/simplefin/assignments", assignment))
+        .status
+    ).toBe(404)
+
+    const wired = await listen({
+      syncSimpleFin: () =>
+        Promise.resolve({
+          status: "synced",
+          nextSyncAt: "2026-02-21T00:00:00.000Z",
+        }),
+      simplefinAccounts: { db, backfill: () => Promise.resolve() },
+    })
+    expect(await send(wired, "POST", "/connectors/simplefin/sync")).toEqual({
+      status: 200,
+      body: { status: "synced", nextSyncAt: "2026-02-21T00:00:00.000Z" },
+    })
+    const accounts = await send(wired, "GET", "/connectors/simplefin/accounts")
+    expect(accounts.status).toBe(200)
+    expect(accounts.body).toMatchObject({
+      accounts: [{ id: ACCOUNT, name: "Everyday" }],
+    })
+    const assigned = await send(
+      wired,
+      "PUT",
+      "/connectors/simplefin/assignments",
+      assignment
+    )
+    expect(assigned.status).toBe(200)
+    expect(assigned.body).toMatchObject({ id: ACCOUNT })
+  })
+})
+
 describe("loopbackHost", () => {
   test.each(["127.0.0.1", "::1"])("accepts %s", (host) => {
     expect(loopbackHost(host)).toBe(host)

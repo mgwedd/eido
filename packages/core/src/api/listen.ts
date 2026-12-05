@@ -16,6 +16,8 @@ import type { ApiHandler } from "./handler"
 import type { ConfirmCardResolver } from "./confirm-card-route"
 import type { Proposer } from "./proposal-route"
 import type { ReplyDrafter } from "./reply-draft-route"
+import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
+import type { SimpleFinSyncer } from "./simplefin-sync-route"
 import { createApiServer } from "./server"
 
 // Core's API has no auth of its own: the tailnet is the trust boundary, and `tailscale serve`
@@ -74,6 +76,10 @@ export type CoreApiOptions = {
   appleTargets?: AppleTargetsDeps
   /** The folder listing behind `/files/folders`. */
   fileFolders?: FileFoldersDeps
+  /** A SimpleFIN sync on request, behind `POST /connectors/simplefin/sync`; unset when SimpleFIN is not configured. */
+  syncSimpleFin?: SimpleFinSyncer
+  /** The SimpleFIN accounts and assignments routes; unset when SimpleFIN is not configured. */
+  simplefinAccounts?: SimpleFinAccountsDeps
   /** Accounts the configured connectors have reported, behind `/connectors/accounts`. */
   connectorAccounts?: () => readonly KnownAccount[]
   /** The Proton account behind `/connectors/send-from`. */
@@ -123,6 +129,8 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       connectorHealth: options.connectorHealth,
       appleTargets: options.appleTargets,
       fileFolders: options.fileFolders,
+      syncSimpleFin: options.syncSimpleFin,
+      simplefinAccounts: options.simplefinAccounts,
       connectorAccounts: options.connectorAccounts,
       sendFrom: options.sendFrom,
       ask: options.ask,
