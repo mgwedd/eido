@@ -132,6 +132,15 @@ function fixture(origin: "reactive" | "proactive" = "reactive") {
   }
 }
 
+/** The things connector as the real manifest pins it: macOS Automation, no egress, no routes. */
+function thingsManifest(): ConnectorManifest {
+  return {
+    ...manifest("things", THINGS_OPS),
+    auth: { type: "macos-automation", scopes: ["write"] },
+    egress: { hosts: [] },
+  }
+}
+
 function approved(id: string) {
   s.db.prepare("UPDATE intents SET tier='approval' WHERE id=?").run(id)
   s.db.exec(
@@ -859,35 +868,9 @@ describe("executor", () => {
   })
 
   describe("a Things add whose script opened the URL (#992)", () => {
-    /**
-     * An add-to-do for this evening, run through the real Things writer and transport. The one
-     * stand-in is the route: the writer's `things:` URL is swapped for a pinned https route so
-     * the executor's destination check passes in the fixture.
-     */
+    /** An add-to-do for this evening, run through the real Things writer and transport. */
     function evening(runner: ThingsScriptRunner) {
-      const things = manifest("things", THINGS_OPS)
-      const add = things.operations.find((entry) => entry.name === "add_todo")
-      if (add === undefined) throw new Error("missing add_todo operation")
-      add.routes = [
-        {
-          host: "things.example.com",
-          method: "POST",
-          pathPattern: "/v1/things.add_todo",
-        },
-      ]
-      s = setup([things])
-      const real = THINGS_WRITERS.find(
-        (entry) => entry.kind === "things.add_todo"
-      )
-      if (real === undefined) throw new Error("missing add_todo writer")
-      const writer: UpstreamWriter = {
-        ...real,
-        buildRequest: (intent) => ({
-          method: "POST",
-          url: "https://things.example.com/v1/things.add_todo",
-          body: intent,
-        }),
-      }
+      s = setup([thingsManifest()])
       const proposed = propose(s.db, s.policy, {
         intent: {
           kind: "things.add_todo",
@@ -898,7 +881,7 @@ describe("executor", () => {
       if (!proposed.ok) throw new Error(proposed.code)
       const executor = createExecutor(
         s.db,
-        [writer],
+        THINGS_WRITERS,
         createThingsTransport(runner)
       )
       return { id: proposed.intentId, executor }
@@ -937,6 +920,120 @@ describe("executor", () => {
       expect(intentStatus(s.db, f.id)?.state).toBe("failed")
       expect(actionsFor(f.id)).toContain("execute.failed.upstream_error")
       expect(actionsFor(f.id)).not.toContain("execute.outcome_unknown")
+    })
+  })
+
+  describe("Things writes through the executor (#1013)", () => {
+    const runnerCalls = {
+      "things.add_todo": "add-todo",
+      "things.add_project": "add-project",
+      "things.update_todo": "update-todo",
+      "things.schedule_todo": "schedule-todo",
+    } as const
+    type ThingsWriteKind = keyof typeof runnerCalls
+    const writeKinds: readonly ThingsWriteKind[] = [
+      "things.add_todo",
+      "things.add_project",
+      "things.update_todo",
+      "things.schedule_todo",
+    ]
+
+    function thingsFixture(
+      kind: ThingsWriteKind,
+      tamper?: (real: UpstreamWriter) => UpstreamWriter
+    ) {
+      s = setup([thingsManifest()])
+      const runner = vi.fn<ThingsScriptRunner>(() =>
+        Promise.resolve("item-1\n")
+      )
+      const writers = THINGS_WRITERS.map((w) =>
+        tamper !== undefined && w.kind === kind ? tamper(w) : w
+      )
+      const proposed = propose(s.db, s.policy, {
+        intent: sample(kind),
+        origin: "reactive",
+      })
+      if (!proposed.ok) throw new Error(proposed.code)
+      approved(proposed.intentId)
+      s.db
+        .prepare("UPDATE intents SET state='approved' WHERE id=?")
+        .run(proposed.intentId)
+      return {
+        id: proposed.intentId,
+        runner,
+        executor: createExecutor(s.db, writers, createThingsTransport(runner)),
+      }
+    }
+
+    it.each(writeKinds)(
+      "runs an approved %s with the real writer and reaches the Things runner",
+      async (kind) => {
+        const f = thingsFixture(kind)
+        expect(await f.executor.execute(f.id)).toMatchObject({ ok: true })
+        expect(f.runner).toHaveBeenCalledTimes(1)
+        expect(f.runner.mock.calls[0]?.[0]).toBe(runnerCalls[kind])
+      }
+    )
+
+    it.each([
+      ["a different kind's destination", "things:cancel_todo"],
+      ["an https URL", "https://things.example.com/v1/things.add_todo"],
+      ["the right destination with a suffix", "things:add_todo?x=1"],
+      ["an empty URL", ""],
+    ])("refuses a Things add whose target is %s", async (_name, badUrl) => {
+      const f = thingsFixture("things.add_todo", (real) => ({
+        ...real,
+        buildRequest: (intent) => ({
+          method: "POST",
+          url: badUrl,
+          body: intent,
+        }),
+      }))
+      expect(await f.executor.execute(f.id)).toEqual({
+        ok: false,
+        code: "hash_mismatch",
+      })
+      expect(f.runner).not.toHaveBeenCalled()
+    })
+
+    it("refuses a Things add that is not a POST", async () => {
+      const f = thingsFixture("things.add_todo", (real) => ({
+        ...real,
+        buildRequest: (intent) => ({
+          method: "GET",
+          url: "things:add_todo",
+          body: intent,
+        }),
+      }))
+      expect(await f.executor.execute(f.id)).toEqual({
+        ok: false,
+        code: "hash_mismatch",
+      })
+      expect(f.runner).not.toHaveBeenCalled()
+    })
+
+    it("refuses a Things write when the pinned things manifest reaches the network", async () => {
+      s = setup([manifest("things", THINGS_OPS)])
+      const runner = vi.fn<ThingsScriptRunner>(() => Promise.resolve("x"))
+      const proposed = propose(s.db, s.policy, {
+        intent: sample("things.add_todo"),
+        origin: "reactive",
+      })
+      if (!proposed.ok) throw new Error(proposed.code)
+      approved(proposed.intentId)
+      s.db
+        .prepare("UPDATE intents SET state='approved' WHERE id=?")
+        .run(proposed.intentId)
+      const executor = createExecutor(
+        s.db,
+        THINGS_WRITERS,
+        createThingsTransport(runner)
+      )
+      expect(await executor.execute(proposed.intentId)).toEqual({
+        ok: false,
+        code: "connector_misconfigured",
+      })
+      expect(runner).not.toHaveBeenCalled()
     })
   })
 

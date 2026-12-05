@@ -6,6 +6,7 @@ import type {
   WriteTransport,
 } from "../executor"
 import { THINGS_CONNECTOR } from "./things-routes"
+import { thingsDestination } from "./destinations"
 import { SessionBridgeOutcomeUnknownError } from "../session-bridge/client"
 import type { ThingsScriptRunner } from "./runner"
 import { runThingsScript } from "./runner"
@@ -100,9 +101,10 @@ function createWriter(kind: ThingsKind): UpstreamWriter {
   return {
     kind,
     connector: THINGS_CONNECTOR,
+    channel: "things",
     buildRequest: (intent) => ({
       method: "POST",
-      url: `things:${kind}`,
+      url: thingsDestination(intent.kind) ?? "",
       body: intent,
     }),
     intentFromRequest: (request) => request.body,

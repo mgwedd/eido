@@ -30,6 +30,8 @@ import {
 } from "./connector-health"
 import { appleDestination } from "./apple/destinations"
 import { APPLE_CONNECTOR } from "./apple/apple-routes"
+import { thingsDestination } from "./things/destinations"
+import { THINGS_CONNECTOR } from "./things/things-routes"
 
 /** Provider representation before the gate takes an immutable canonical snapshot. */
 export type UpstreamRequest = { method: string; url: string; body: unknown }
@@ -64,8 +66,10 @@ export interface UpstreamWriter {
    * "bridge": the request goes to Proton Bridge through the gate's own IMAP and SMTP adapter
    * (#195), not over HTTPS, so its destination is one of BRIDGE_DESTINATIONS, not a pinned route.
    * "eventkit": only the apple-eventkit connector's four fixed native destinations; no network egress.
+   * "things": only the things connector's fixed THINGS_DESTINATIONS; the write is an AppleScript run
+   * in the owner's session (#1013), with no network egress.
    */
-  channel?: "bridge" | "eventkit"
+  channel?: "bridge" | "eventkit" | "things"
 }
 
 /**
@@ -421,6 +425,37 @@ function eventkitDestination(
   return destination
 }
 
+/**
+ * Things writes run only for the things connector whose pinned manifest uses macOS Automation and
+ * declares no egress: the scripts drive the local Things app and reach no network.
+ */
+function thingsConfigured(db: DatabaseSync, connector: string): boolean {
+  const manifest = getPinnedManifest(db, connector)
+  return (
+    connector === THINGS_CONNECTOR &&
+    manifest?.auth.type === "macos-automation" &&
+    manifest.egress.hosts.length === 0 &&
+    (manifest.egress.local?.length ?? 0) === 0
+  )
+}
+
+/** The one destination of a Things intent kind, which must name the operation it is pinned to. */
+function thingsWriteDestination(
+  kind: Intent["kind"],
+  operation: string,
+  request: UpstreamRequest
+): string {
+  const destination = thingsDestination(kind)
+  if (
+    destination === undefined ||
+    request.method !== "POST" ||
+    request.url !== destination ||
+    destination !== `things:${operation}`
+  )
+    throw new Error("unpinned Things route")
+  return destination
+}
+
 export function createExecutor(
   db: DatabaseSync,
   writers: readonly UpstreamWriter[],
@@ -689,6 +724,8 @@ export function createExecutor(
       return refuse(id, direction, "connector_misconfigured")
     if (writer.channel === "eventkit" && !eventkitConfigured(db, connector))
       return refuse(id, direction, "connector_misconfigured")
+    if (writer.channel === "things" && !thingsConfigured(db, connector))
+      return refuse(id, direction, "connector_misconfigured")
     return { intent, writer, stored, connector, operation }
   }
 
@@ -714,7 +751,9 @@ export function createExecutor(
           ? bridgeDestination(intent.kind, snapshot)
           : writer.channel === "eventkit"
             ? eventkitDestination(intent.kind, operation, snapshot)
-            : writeDestination(db, connector, operation, snapshot)
+            : writer.channel === "things"
+              ? thingsWriteDestination(intent.kind, operation, snapshot)
+              : writeDestination(db, connector, operation, snapshot)
       if (destination !== snapshot.url) throw new Error("noncanonical target")
       const decoded = await writer.intentFromRequest(
         Object.freeze({ ...snapshot, body: parse(snapshot.body) }),

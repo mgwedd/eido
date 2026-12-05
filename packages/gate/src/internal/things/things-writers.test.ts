@@ -266,6 +266,14 @@ describe("Things executor writers and transport", () => {
   })
 
   test("writer buildRequest and intentFromRequest roundtrip", async () => {
+    const expectedUrls: Record<string, string> = {
+      "things.add_todo": "things:add_todo",
+      "things.update_todo": "things:update_todo",
+      "things.schedule_todo": "things:schedule_todo",
+      "things.complete_todo": "things:complete_todo",
+      "things.cancel_todo": "things:cancel_todo",
+      "things.add_project": "things:add_project",
+    }
     for (const writer of THINGS_WRITERS) {
       const intent = {
         kind: writer.kind,
@@ -273,7 +281,8 @@ describe("Things executor writers and transport", () => {
       } as unknown as Intent
       const req = await writer.buildRequest(intent)
       expect(req.method).toBe("POST")
-      expect(req.url).toBe(`things:${writer.kind}`)
+      expect(req.url).toBe(expectedUrls[writer.kind])
+      expect(writer.channel).toBe("things")
       expect(req.body).toBe(intent)
       expect(writer.intentFromRequest(req)).toBe(intent)
     }
