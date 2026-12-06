@@ -278,7 +278,16 @@ The sync is health-gated. Before each run core asks the gate for connector healt
 
 A session that is signed out is different: the gate marks the connector `session_unavailable` but leaves its health and failure count as they were, so the sync keeps trying every minute. Each try fails and core logs `things_sync_failed` with the fixed reason `run_failed`; when the session is back, the next run succeeds and clears the mark. A run that finds no default or assigned entity logs `things_sync_failed` with the reason `entity_required`, and the to-dos are not stored. A run that stores to-dos logs `things_synced` with counts only (`fetched`, `ingested`, `obligations`); a run that changes nothing logs nothing.
 
-The gate registers no health probe for Things, so `pnpm stack:gate connect` cannot check or re-enable it: the gate answers that it has no health probe for the connector. A Things connector disabled for `automation_denied` therefore stays disabled until a probe exists (#1021).
+### Recovering a disabled Things connector
+
+The gate has a health probe for Things (#1021): one read of the areas list through the session bridge, which writes nothing to Things. `pnpm stack:gate connect` has no `things` target, since Things has no credential to store, so ask the running gate to run the probe over its control socket, as the gate user, after you grant Automation again (System Settings, Privacy & Security, Automation: allow the app that runs the session bridge to control Things):
+
+```bash
+curl --fail --silent --show-error --unix-socket "$EIDO_GATE_CONTROL_SOCKET" \
+  --request POST http://localhost/connectors/things/connected
+```
+
+A connector disabled for `automation_denied` is enabled again for the check, and the reply is its health. It is `healthy` when the read worked, and core's next sync run (within a minute) goes ahead. It stays `open` with `auth_failed` when macOS still refuses Automation, and `degraded` or `open` with `unavailable` when Things is not running or the owner's session is signed out; fix that and run the command again. The gate writes one `connector.connected` audit row that holds only a hash of the outcome. A Things connector disabled for any other reason (manifest drift or a missing signed pin) is not enabled by this check.
 
 ## Reading the result
 

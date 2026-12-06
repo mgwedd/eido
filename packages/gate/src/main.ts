@@ -27,7 +27,10 @@ import {
   APPLE_WRITERS,
   createAppleTransport,
 } from "./internal/apple/apple-writers"
-import { createThingsReads } from "./internal/things/things-adapter"
+import {
+  createThingsReads,
+  thingsProbe,
+} from "./internal/things/things-adapter"
 import { thingsRunner } from "./internal/things/runner"
 import { createSessionBridge } from "./internal/session-bridge/client"
 import { sessionBridgeConfig } from "./internal/session-bridge/config"
@@ -846,11 +849,13 @@ export async function runGate(
       sessionBridge === undefined ? {} : { bridge: sessionBridge }
     )
     const apple = createAppleReads(appleRunner)
+    const things = createThingsReads(thingsRunner(sessionBridge))
     const probes: ConnectorProbes = {
       ...readProbes,
       ...(config.appleHelper === undefined
         ? {}
         : { [APPLE_CONNECTOR]: appleProbe(apple) }),
+      [THINGS_CONNECTOR]: thingsProbe(things),
       ...(gmailProbes.length === 0
         ? {}
         : { [GMAIL_CONNECTOR]: allProbes(gmailProbes) }),
@@ -935,7 +940,6 @@ export async function runGate(
       mail === undefined
         ? () => Promise.reject(new Error("Bridge is not configured"))
         : bridgeTransport(mail, { tracker, ownerAddress: calendarOwner })
-    const things = createThingsReads(thingsRunner(sessionBridge))
     const thingsTransport = createThingsTransport(thingsRunner(sessionBridge))
     const appleTransport = createAppleTransport(appleRunner)
     const executor = createExecutor(
