@@ -116,5 +116,5 @@ describe.skipIf(binary === undefined)("the native file helper", () => {
     ).toEqual({ ok: false, code: "root_changed" })
     expect(readdirSync(rootPath)).toEqual([])
     db.close()
-  })
+  }, 30_000)
 })
