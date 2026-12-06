@@ -38,7 +38,7 @@ import {
   describePlaneDaemon,
   planeDaemon,
   planeHealth,
-  PLANE_PROCESSES,
+  PLANE_DAEMONS,
 } from "./plane-status.ts"
 import { describeListeners, listenersOn, type Exec } from "./ports.ts"
 import { tailscaleBin } from "./process-control.ts"
@@ -666,8 +666,9 @@ async function checkPorts(
 }
 
 /**
- * Split mode (#779): the gate and core are the plane's LaunchDaemons, not the stack's processes,
- * so each is checked as a daemon and, when it runs, by its loopback health URL. The check id is
+ * Split mode (#779): the gate, core and parser broker are the plane's LaunchDaemons, not the
+ * stack's processes, so each is checked as a daemon and, for the gate and core when they run, by
+ * their loopback health URL. The broker has none, so a running one is ok on its launchd state. The check id is
  * `ports` and carries no fix, because the report schema has no plane id or action yet. A daemon
  * that is down does not stop web from starting (`startsWithoutIt`): web shows the gate as
  * unreachable, and the owner fixes the plane with the plane script.
@@ -677,7 +678,7 @@ async function checkPlane(
   config: StackConfig
 ): Promise<Check[]> {
   const checks: Check[] = []
-  for (const name of PLANE_PROCESSES) {
+  for (const name of PLANE_DAEMONS) {
     const daemon = await planeDaemon(name, {
       exec: deps.exec,
       exists: deps.files.exists,
@@ -688,6 +689,11 @@ async function checkPlane(
         ...fail("ports", summary, undefined, MAC),
         startsWithoutIt: true,
       })
+      continue
+    }
+    if (name === "parser") {
+      // No health URL: the broker answers over its socket, which the owner cannot reach.
+      checks.push(ok("ports", summary, undefined, MAC))
       continue
     }
     const status = await planeHealth(name, config, deps.fetch)

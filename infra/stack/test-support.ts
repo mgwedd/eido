@@ -73,7 +73,7 @@ export function world(
     /** The gate reports a passkey on /passkey/status. */
     enrolled?: boolean
     /** The plane's LaunchDaemons as `launchctl print system/<label>` shows them; absent means missing. */
-    plane?: Partial<Record<"gate" | "core", PlaneState>>
+    plane?: Partial<Record<"gate" | "core" | "parser", PlaneState>>
     /** The HTTP status a running plane daemon's health URL answers; 200 when absent. */
     planeHealth?: Partial<Record<"gate" | "core", number>>
   } = {}
@@ -114,8 +114,9 @@ export function world(
   const planeLabels = {
     "com.eido.plane.gate": "gate",
     "com.eido.plane.core": "core",
+    "com.eido.plane.parser": "parser",
   } as const
-  for (const name of ["gate", "core"] as const)
+  for (const name of ["gate", "core", "parser"] as const)
     if (options.plane?.[name] === "not-loaded")
       files.set(`/Library/LaunchDaemons/com.eido.plane.${name}.plist`, "")
   const launchctl = (args: readonly string[]): RunResult => {
