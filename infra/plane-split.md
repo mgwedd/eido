@@ -102,7 +102,7 @@ pnpm stack:install
 pnpm stack:status
 ```
 
-`stack.env` keeps its mode 0600 when you append to it. `stack:install` loads the agent, which starts web with `EIDO_GATE_PHONE_HOST=127.0.0.1` and `EIDO_GATE_PHONE_PORT` set to the gate's phone port, so web talks to `com.eido.plane.gate`. `stack:status` and `stack:doctor` then report `com.eido.plane.gate` and `com.eido.plane.core` from `launchctl print system/<label>` and their loopback health URLs, and name one that is not installed, not loaded or stopped. `stack:stop` stops web and says it leaves the plane's daemons alone; the supervisor lists the daemons but never starts or stops them.
+`stack.env` keeps its mode 0600 when you append to it. `stack:install` loads the agent, which starts web with `EIDO_GATE_PHONE_HOST=127.0.0.1` and `EIDO_GATE_PHONE_PORT` set to the gate's phone port, so web talks to `com.eido.plane.gate`. `stack:status` and `stack:doctor` then report `com.eido.plane.gate`, `com.eido.plane.core` and the parser broker `com.eido.plane.parser` from `launchctl print system/<label>`, add the loopback health URL for the gate and core, and name one that is not installed, not loaded or stopped. The broker has no health URL, so its line is the launchd state alone (running with its pid, or stopped with its last exit code); a stopped broker makes core's document parses fail, and doctor fails on it. `stack:stop` stops web and says it leaves the plane's daemons alone; the supervisor lists the daemons but never starts or stops them.
 
 In split mode `stack:setup`, `stack:bootstrap` and `stack:gate` refuse, because they act on a gate under your own account (#795).
 

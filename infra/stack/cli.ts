@@ -22,7 +22,7 @@
 //   first enrolment code with the first-run page's address. Once a passkey exists it issues no code.
 // Split mode (#779): `EIDO_STACK_PLANE=split` in stack.env, for a host where the plane split (#70,
 // infra/plane-split.md) runs the gate and core as LaunchDaemons. The stack then starts web alone;
-// status and doctor report the plane's two daemons, and stop leaves them running. `gate`, `setup`
+// status and doctor report the plane's gate, core and parser daemons, and stop leaves them running. `gate`, `setup`
 // and `bootstrap` act on the owner's own gate, so they refuse there (#795).
 // Every command first loads stack.env (settings.ts); a variable set in the environment wins.
 // Start runs doctor's blocking checks before anything else and stops on a failure.
@@ -59,7 +59,7 @@ import {
   describePlaneDaemon,
   planeDaemon,
   planeHealth,
-  PLANE_PROCESSES,
+  PLANE_DAEMONS,
 } from "./plane-status.ts"
 import {
   busyPorts,
@@ -603,7 +603,7 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
   }
   deps.out(
     config.processes.length === 1
-      ? "Press Ctrl-C to stop web. The plane's gate and core are left running."
+      ? "Press Ctrl-C to stop web. The plane's daemons are left running."
       : "Press Ctrl-C to stop all three."
   )
   return await supervise(deps, config, started)
@@ -658,7 +658,7 @@ async function stop(deps: Deps): Promise<number> {
   if (left === 0) deps.out("Nothing listens on the stack's ports.")
   if (config.plane === "split")
     deps.out(
-      "Split mode: the plane's gate and core (com.eido.plane.gate, com.eido.plane.core) are not stopped by this command."
+      "Split mode: the plane's gate, core and parser (com.eido.plane.gate, com.eido.plane.core, com.eido.plane.parser) are not stopped by this command."
     )
   if ((await readAgentState(deps)).kind === "loaded")
     deps.out(
@@ -770,12 +770,18 @@ async function status(deps: Deps, flags: Flags): Promise<number> {
   let healthy = 0
   let expected = config.processes.length
   if (config.plane === "split") {
-    expected += PLANE_PROCESSES.length
-    for (const name of PLANE_PROCESSES) {
+    expected += PLANE_DAEMONS.length
+    for (const name of PLANE_DAEMONS) {
       const daemon = await planeDaemon(name, {
         exec: deps.exec,
         exists: deps.files.exists,
       })
+      if (name === "parser") {
+        // The broker has no health URL: launchd's state is all there is to report.
+        if (daemon.state === "running") healthy++
+        deps.out(`${name}: ${describePlaneDaemon(name, daemon)}`)
+        continue
+      }
       const code =
         daemon.state === "running"
           ? await planeHealth(name, config, deps.fetch)
