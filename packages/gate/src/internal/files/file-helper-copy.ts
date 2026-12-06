@@ -35,7 +35,7 @@ export type FileHelperCopy = {
   verified: () => Promise<string | undefined>
   /**
    * Whether the configured path still holds the pinned bytes: read again once, without following
-   * a final link. The session bridge runs the helper from there until it is sent the pin (#904).
+   * a final link. The session bridge runs the helper from there, and checks it against the pin the gate sends with every request.
    */
   sourceMatches: () => Promise<boolean>
   /** Deletes the copy and its private directory; a later `verified` is undefined. */

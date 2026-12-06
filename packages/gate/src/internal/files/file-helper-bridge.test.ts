@@ -28,6 +28,7 @@ import {
   SessionBridgeOutcomeUnknownError,
   SessionUnavailableError,
   createSessionBridge,
+  SessionBridgeRefusal,
   outcomeUnknown,
 } from "../session-bridge/client"
 import {
@@ -64,6 +65,10 @@ beforeEach(() => {
   child = new Child()
   mocked.spawn.mockReset().mockReturnValue(child)
 })
+
+// The SHA-256 of "synthetic helper bytes", the pin every file request must carry.
+const PINNED_SHA256 =
+  "3e285f58ed5340f25b63d1d2328d802c3e32fdd0ff0660a097eb3601ae83620e"
 
 const dir = mkdtempSync(join(tmpdir(), "eido-file-helper-bridge-"))
 const binary = join(dir, "eido-file-helper")
@@ -143,6 +148,7 @@ unix("file helper through the session bridge", () => {
           path: "notes/lorem.txt",
           contentBase64: "bG9yZW0taXBzdW0tZmlsZS1ib2R5",
         },
+        sha256: PINNED_SHA256,
       },
     ])
     expect(mocked.spawn).not.toHaveBeenCalled()
@@ -205,7 +211,9 @@ unix("file helper through the session bridge", () => {
       },
     })
     expect(validateGateApiError(reply?.body).ok).toBe(true)
-    expect(bridge.requests).toEqual([{ op: "file", request: identify }])
+    expect(bridge.requests).toEqual([
+      { op: "file", request: identify, sha256: PINNED_SHA256 },
+    ])
     expect(
       db.prepare("SELECT COUNT(*) AS count FROM control_approvals").get()?.[
         "count"
@@ -409,6 +417,63 @@ describe("file helper answers from the session bridge", () => {
       /^file helper failed$/
     )
     expect(bridge.requests).toEqual([])
+  })
+
+  test.each([
+    ["identify", identify],
+    [
+      "create",
+      {
+        op: "create",
+        root: DOCS,
+        path: "lorem.txt",
+        contentBase64: "bG9yZW0=",
+      },
+    ],
+    ["list", { op: "list", root: DOCS, path: "" }],
+    ["read", { op: "read", root: DOCS, path: "lorem.txt", maxBytes: 1024 }],
+  ] as const)(
+    "a %s request carries the pinned hash and nothing else is added",
+    async (_name, request) => {
+      const bridge = answeringBridge({ ok: false, code: "unavailable" })
+      await fileHelper(pin, bridge)(request).catch(() => undefined)
+      expect(bridge.requests).toEqual([
+        { op: "file", request, sha256: PINNED_SHA256 },
+      ])
+    }
+  )
+
+  test("the pin sent is the gate's own, not one read from the request", async () => {
+    const parent = mkdtempSync(join(dir, "parent-"))
+    const other = join(parent, "other-helper")
+    writeFileSync(other, "another helper", { mode: 0o700 })
+    const copy = await installFileHelperCopy(
+      {
+        path: other,
+        sha256: createHash("sha256").update("another helper").digest("hex"),
+      },
+      parent
+    )
+    cleanups.push(copy.remove)
+    const bridge = answeringBridge({ ok: false, code: "unavailable" })
+    await fileHelper(copy, bridge)(identify).catch(() => undefined)
+    expect(copy.sha256).not.toBe(PINNED_SHA256)
+    expect(bridge.requests).toEqual([
+      { op: "file", request: identify, sha256: copy.sha256 },
+    ])
+  })
+
+  test("a bridge that refuses a mismatched pin is a refusal: one request, not unknown, not retried", async () => {
+    const bridge = answeringBridge({ ok: false, code: "unavailable" })
+    const error = await fileHelper(
+      pin,
+      bridge
+    )(identify).catch((e: unknown) => e)
+    expect(error).toMatchObject({ message: "file helper failed" })
+    expect((error as Error).cause).toBeInstanceOf(SessionBridgeRefusal)
+    expect((error as Error).cause).toMatchObject({ code: "unavailable" })
+    expect(outcomeUnknown(error)).toBe(false)
+    expect(bridge.requests).toHaveLength(1)
   })
 
   test("the bridge's root_not_approved is its own error, not a helper failure", async () => {

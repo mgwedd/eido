@@ -118,13 +118,14 @@ function run(
 async function viaBridge(
   bridge: SessionBridge,
   request: GateFileHelperRequest,
+  sha256: string,
   limit: number
 ): Promise<GateFileHelperResponse> {
   let stdout: Buffer
   try {
     stdout = await bridgeStdout(
       bridge,
-      { op: "file", request },
+      { op: "file", request, sha256 },
       {
         timeoutMs: BRIDGE_TIMEOUT_MS,
         maxResponseBytes: bridgeResponseLimit(limit),
@@ -168,7 +169,7 @@ export function fileHelper(
       // The bridge runs the configured path, so its bytes are checked on every request as well.
       if (!(await copy.sourceMatches()))
         throw new Error("file helper does not match its pinned hash")
-      return viaBridge(bridge, checked.value, limit)
+      return viaBridge(bridge, checked.value, copy.sha256, limit)
     }
     return run(path, JSON.stringify(checked.value), limit)
   }
