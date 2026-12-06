@@ -316,6 +316,82 @@ describe("Drive sync cursor", () => {
       )
     ).toHaveLength(2)
   })
+  describe("a file removed while the changes token was expired", () => {
+    const three = {
+      id: "three",
+      name: "Third",
+      mimeType: "text/plain",
+      text: "Third body",
+    }
+    const heads = (db: DatabaseSync) =>
+      db
+        .prepare(
+          "SELECT source_ref, sha256 IS NOT NULL AS live FROM document_heads WHERE source = 'drive' ORDER BY source_ref"
+        )
+        .all()
+    async function threeIndexed() {
+      const f = await fixture()
+      f.fake.files.set(one.id, { ...one, text: "onemarker" })
+      f.fake.files.set(two.id, { ...two, text: "twomarker" })
+      f.fake.files.set(three.id, { ...three, text: "threemarker" })
+      await syncDrive(f)
+      f.fake.expired.add("end")
+      f.fake.changes.set("start", { newStartPageToken: "fresh" })
+      return f
+    }
+    it("leaves the file's document out of the index and the others untouched", async () => {
+      const f = await threeIndexed()
+      const shaOf = (ref: string) =>
+        f.db
+          .prepare("SELECT sha256 FROM document_heads WHERE source_ref = ?")
+          .get(ref)?.["sha256"]
+      const shas = { one: shaOf("one"), three: shaOf("three") }
+      f.fake.files.delete(two.id)
+      expect(await syncDrive(f)).toEqual({ inserted: 0, skipped: 2 })
+      expect(countMatches(f.db, { text: "twomarker" })).toBe(0)
+      expect(search(f.db, { text: "twomarker" })).toEqual([])
+      expect(countMatches(f.db, { text: "onemarker" })).toBe(1)
+      expect(countMatches(f.db, { text: "threemarker" })).toBe(1)
+      expect(heads(f.db)).toEqual([
+        { source_ref: "one", live: 1 },
+        { source_ref: "three", live: 1 },
+        { source_ref: "two", live: 0 },
+      ])
+      expect({ one: shaOf("one"), three: shaOf("three") }).toEqual(shas)
+      expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
+        '{"phase":"changes","token":"fresh"}'
+      )
+    })
+    it("removes it when the listing was interrupted and resumed in a later run", async () => {
+      const f = await threeIndexed()
+      f.fake.files.delete(one.id)
+      f.fake.failures.add("/drive/v3/files?1")
+      await expect(syncDrive(f)).rejects.toMatchObject({ code: "read_failed" })
+      expect(heads(f.db).filter((row) => row["live"] === 0)).toEqual([])
+      expect(await syncDrive(f)).toEqual({ inserted: 0, skipped: 1 })
+      expect(countMatches(f.db, { text: "onemarker" })).toBe(0)
+      expect(countMatches(f.db, { text: "twomarker" })).toBe(1)
+      expect(countMatches(f.db, { text: "threemarker" })).toBe(1)
+    })
+    it("keeps a file that was removed and restored by a later changes feed", async () => {
+      const f = await threeIndexed()
+      f.fake.files.delete(two.id)
+      await syncDrive(f)
+      f.fake.files.set(two.id, { ...two, text: "twomarker" })
+      f.fake.changes.set("fresh", { files: [two], newStartPageToken: "later" })
+      await syncDrive(f)
+      expect(countMatches(f.db, { text: "twomarker" })).toBe(1)
+    })
+    it("does not remove anything on an ordinary first listing or a healthy changes run", async () => {
+      const f = await fixture()
+      f.fake.files.set(one.id, one)
+      await syncDrive(f)
+      f.fake.files.delete(one.id)
+      expect(await syncDrive(f)).toEqual({ inserted: 0, skipped: 0 })
+      expect(documents(f.db)).toHaveLength(1)
+      expect(countMatches(f.db, { text: "First" })).toBe(1)
+    })
+  })
   it("persists the dropped cursor and gives up when the fresh token also expires in the same run", async () => {
     const f = await fixture()
     f.fake.files.set(one.id, one)
@@ -341,6 +417,7 @@ describe("Drive sync cursor", () => {
     "{}",
     '{"phase":"changes","token":1}',
     '{"phase":"list","token":"x","page":1}',
+    '{"phase":"list","token":"x","reconcileSince":1}',
   ])("refuses corrupt stored cursor %s", async (value) => {
     const f = await fixture()
     f.db

@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest"
+import { scheduleIngestedDigests } from "../../digest/ingest"
 import { search } from "../../index/index"
 import type { IndexedDocument } from "../../index/ingest"
 import { openDataDb } from "../../ledger/db"
@@ -162,4 +163,140 @@ describe("Proton PDF attachments", () => {
     await syncFolder(db, source, "INBOX", 10, account, { onIngested })
     expect(onIngested).toHaveBeenCalledTimes(1)
   }, 60_000)
+
+  describe("reparsing a legacy PDF", () => {
+    const pagesOf = (id: string) =>
+      db
+        .prepare(
+          `SELECT p.page, p.text FROM document_pages p
+           JOIN document_text t ON t.sha256 = p.sha256
+           WHERE t.attachment_of = ? ORDER BY p.page`
+        )
+        .all(id)
+    const documentCount = () =>
+      Number(db.prepare("SELECT count(*) AS n FROM documents").get()?.["n"])
+    // A full sync reads the folder from its first UID, as after a lost cursor.
+    const forgetCursor = () =>
+      db
+        .prepare(
+          "DELETE FROM cursors WHERE connector = 'proton' AND stream = 'INBOX'"
+        )
+        .run()
+
+    test("a message indexed without a parser gains its pages and digest once a parser is present, with no duplicate documents", async () => {
+      source.addFolder("INBOX", "1", [
+        {
+          uid: 1,
+          raw: withPdf(
+            "p1",
+            textPdf([["zirconium ledger"], ["anomaly found"]])
+          ),
+        },
+      ])
+      await syncFolder(db, source, "INBOX", 10, account)
+      const stored = documentCount()
+      expect(pagesOf("<p1@example.com>")).toEqual([])
+      forgetCursor()
+      const scheduleDigest = vi.fn()
+
+      const result = await syncFolder(db, source, "INBOX", 10, account, {
+        parser: newParser(),
+        onIngested: (documents) =>
+          scheduleIngestedDigests(db, { scheduleDigest }, documents),
+      })
+
+      expect(result.inserted).toBe(0)
+      expect(documentCount()).toBe(stored)
+      expect(pagesOf("<p1@example.com>")).toEqual([
+        { page: 1, text: "zirconium ledger" },
+        { page: 2, text: "anomaly found" },
+      ])
+      expect(scheduleDigest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "document",
+          pages: [
+            { page: 1, text: "zirconium ledger" },
+            { page: 2, text: "anomaly found" },
+          ],
+        })
+      )
+    }, 60_000)
+
+    test("an incremental sync does not read an indexed message again", async () => {
+      source.addFolder("INBOX", "1", [
+        { uid: 1, raw: withPdf("p1", textPdf([["Lorem"]])) },
+      ])
+      await syncFolder(db, source, "INBOX", 10, account)
+
+      await syncFolder(db, source, "INBOX", 10, account, {
+        parser: newParser(),
+      })
+
+      expect(pagesOf("<p1@example.com>")).toEqual([])
+    }, 60_000)
+
+    test("a run reparses at most the limit, and the next full sync takes the rest", async () => {
+      source.addFolder("INBOX", "1", [
+        { uid: 1, raw: withPdf("p1", textPdf([["one"]])) },
+        { uid: 2, raw: withPdf("p2", textPdf([["two"]])) },
+        { uid: 3, raw: withPdf("p3", textPdf([["three"]])) },
+      ])
+      await syncFolder(db, source, "INBOX", 10, account)
+      const reparse = async () => {
+        forgetCursor()
+        await syncFolder(db, source, "INBOX", 10, account, {
+          parser: newParser(),
+          reparseLimit: 2,
+        })
+      }
+      const withPages = () =>
+        ["p1", "p2", "p3"].filter(
+          (id) => pagesOf(`<${id}@example.com>`).length > 0
+        )
+
+      await reparse()
+      expect(withPages()).toEqual(["p1", "p2"])
+
+      await reparse()
+      expect(withPages()).toEqual(["p1", "p2", "p3"])
+    }, 90_000)
+
+    test("a message whose pages are stored is not submitted again", async () => {
+      source.addFolder("INBOX", "1", [
+        { uid: 1, raw: withPdf("p1", textPdf([["Lorem"]])) },
+      ])
+      const onIngested =
+        vi.fn<(documents: readonly IndexedDocument[]) => void>()
+      await syncFolder(db, source, "INBOX", 10, account, {
+        parser: newParser(),
+      })
+
+      forgetCursor()
+      await syncFolder(db, source, "INBOX", 10, account, {
+        parser: newParser(),
+        onIngested,
+      })
+
+      expect(onIngested).not.toHaveBeenCalled()
+    }, 60_000)
+
+    test("a PDF that still fails to parse stays as indexed and raises no digest", async () => {
+      const good = textPdf([["Valid text"]])
+      source.addFolder("INBOX", "1", [
+        { uid: 1, raw: withPdf("bad", good.subarray(0, good.length - 20)) },
+      ])
+      await syncFolder(db, source, "INBOX", 10, account)
+      forgetCursor()
+      const onIngested =
+        vi.fn<(documents: readonly IndexedDocument[]) => void>()
+
+      await syncFolder(db, source, "INBOX", 10, account, {
+        parser: newParser(),
+        onIngested,
+      })
+
+      expect(pagesOf("<bad@example.com>")).toEqual([])
+      expect(onIngested).not.toHaveBeenCalled()
+    }, 60_000)
+  })
 })

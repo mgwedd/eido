@@ -228,22 +228,23 @@ describe("stack commands in split mode", () => {
   it("status reports each plane daemon, its port and health, and exits 1 when one is down", async () => {
     const w = world({
       env: SPLIT,
-      plane: { gate: "running", core: "waiting" },
+      plane: { gate: "running", core: "waiting", parser: "running" },
     })
     await main(["prod", "--background", "--no-serve"], w.deps)
     w.out.length = 0
     expect(await main(["status", "--no-serve"], w.deps)).toBe(1)
-    expect(w.out.slice(0, 3)).toEqual([
+    expect(w.out.slice(0, 4)).toEqual([
       "gate: com.eido.plane.gate is running (pid 4242); 127.0.0.1:8788 health answers 200",
       `core: com.eido.plane.core is loaded but not running (state waiting, last exit code 78); ${LOGS}; 127.0.0.1:8789 health no answer`,
+      "parser: com.eido.plane.parser is running (pid 4242)",
       "web: running (pid 1000, prod); 127.0.0.1:3000 listener pid 1000 (node); health answers 204",
     ])
   })
 
-  it("status exits 0 when both daemons and web answer", async () => {
+  it("status exits 0 when the three daemons are running and web answers", async () => {
     const w = world({
       env: SPLIT,
-      plane: { gate: "running", core: "running" },
+      plane: { gate: "running", core: "running", parser: "running" },
     })
     await main(["prod", "--background", "--no-serve"], w.deps)
     expect(await main(["status", "--no-serve"], w.deps)).toBe(0)
@@ -260,6 +261,36 @@ describe("stack commands in split mode", () => {
     )
   })
 
+  it.each([
+    [
+      "not installed",
+      undefined,
+      "parser: com.eido.plane.parser is not installed; apply the plane script first (infra/plane-split.md)",
+    ],
+    [
+      "installed but not loaded",
+      "not-loaded",
+      "parser: com.eido.plane.parser is installed but not loaded; run the plane script again (infra/plane-split.md)",
+    ],
+    [
+      "loaded but stopped",
+      "waiting",
+      `parser: com.eido.plane.parser is loaded but not running (state waiting, last exit code 78); ${LOGS}`,
+    ],
+  ] as const)(
+    "status names the parser daemon when it is %s, and exits 1",
+    async (_case, parser, line) => {
+      const w = world({
+        env: SPLIT,
+        plane: { gate: "running", core: "running", parser },
+      })
+      await main(["prod", "--background", "--no-serve"], w.deps)
+      w.out.length = 0
+      expect(await main(["status", "--no-serve"], w.deps)).toBe(1)
+      expect(w.out).toContain(line)
+    }
+  )
+
   it("stop ends web, leaves the plane's daemons alone and says so", async () => {
     const w = world({
       env: SPLIT,
@@ -270,7 +301,7 @@ describe("stack commands in split mode", () => {
     expect(await main(["stop"], w.deps)).toBe(0)
     expect(w.procs.every((p) => !p.alive)).toBe(true)
     expect(w.out).toContain(
-      "Split mode: the plane's gate and core (com.eido.plane.gate, com.eido.plane.core) are not stopped by this command."
+      "Split mode: the plane's gate, core and parser (com.eido.plane.gate, com.eido.plane.core, com.eido.plane.parser) are not stopped by this command."
     )
     expect(w.launchctlCalls.every((call) => call.startsWith("print"))).toBe(
       true
@@ -308,10 +339,10 @@ describe("stack commands in split mode", () => {
 })
 
 describe("doctor in split mode", () => {
-  it("passes both daemons on their state and health URL, and skips the owner's keychain", async () => {
+  it("passes the three daemons on their state, the gate and core also on their health URL, and skips the owner's keychain", async () => {
     const w = world({
       env: SPLIT,
-      plane: { gate: "running", core: "running" },
+      plane: { gate: "running", core: "running", parser: "running" },
     })
     expect(await main(["doctor", "--no-serve"], w.deps)).toBe(0)
     expect(w.out).toContain(
@@ -320,7 +351,32 @@ describe("doctor in split mode", () => {
     expect(w.out).toContain(
       "OK   ports: com.eido.plane.core is running (pid 4242); http://127.0.0.1:8789/connectors/health answers 200"
     )
+    expect(w.out).toContain(
+      "OK   ports: com.eido.plane.parser is running (pid 4242)"
+    )
     expect(w.out.some((line) => line.includes(" keychain:"))).toBe(false)
+  })
+
+  it("flags a stopped parser daemon", async () => {
+    const w = world({
+      env: SPLIT,
+      plane: { gate: "running", core: "running", parser: "waiting" },
+    })
+    expect(await main(["doctor", "--no-serve"], w.deps)).toBe(1)
+    expect(w.out).toContain(
+      `FAIL ports: com.eido.plane.parser is loaded but not running (state waiting, last exit code 78); ${LOGS}`
+    )
+  })
+
+  it("names a parser daemon that is not installed", async () => {
+    const w = world({
+      env: SPLIT,
+      plane: { gate: "running", core: "running" },
+    })
+    expect(await main(["doctor", "--no-serve"], w.deps)).toBe(1)
+    expect(w.out).toContain(
+      "FAIL ports: com.eido.plane.parser is not installed; apply the plane script first (infra/plane-split.md)"
+    )
   })
 
   it("names a daemon that is not installed", async () => {
