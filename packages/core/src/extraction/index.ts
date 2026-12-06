@@ -36,3 +36,16 @@ export type {
 } from "./types"
 export { extractIngested, isExtractableMime, queuedModelClient } from "./ingest"
 export type { ExtractIngestedOptions } from "./ingest"
+export {
+  BACKFILL_TICK_INTERVAL_MS,
+  DEFAULT_BACKFILL_CONFIG,
+  createExtractionBackfill,
+  findBackfillCandidates,
+  parseBackfillConfig,
+} from "./backfill"
+export type {
+  BackfillHooks,
+  BackfillTickResult,
+  ExtractionBackfill,
+  ExtractionBackfillConfig,
+} from "./backfill"
