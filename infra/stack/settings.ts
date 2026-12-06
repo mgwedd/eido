@@ -85,6 +85,7 @@ const FLAG_KEYS: ReadonlySet<string> = new Set([
 const JSON_OBJECT_KEYS: ReadonlySet<string> = new Set([
   "EIDO_REPLIES_CONFIG",
   "EIDO_TRIAGE_CONFIG",
+  "EIDO_EXTRACTION_BACKFILL_CONFIG",
 ])
 
 const isJsonObject = (value: string): boolean => {

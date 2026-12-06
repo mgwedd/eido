@@ -376,6 +376,10 @@ describe("core settings (#935)", () => {
       '{"me":["owner@example.invalid"],"excludeSenders":["^noreply@"]}',
     ],
     ["EIDO_TRIAGE_CONFIG", '{"perDay":3,"ledgerOnlyBelow":0.4}'],
+    [
+      "EIDO_EXTRACTION_BACKFILL_CONFIG",
+      '{"enabled":true,"perTick":5,"maxAgeDays":30}',
+    ],
     ["EIDO_SIMPLEFIN_MAX_RANGE_DAYS", "3650"],
     ["EIDO_SIMPLEFIN_MAX_RANGE_DAYS", "1"],
     ["EIDO_SIMPLEFIN_SYNC_TIME", "6:05"],
@@ -407,6 +411,11 @@ describe("core settings (#935)", () => {
       "EIDO_TRIAGE_CONFIG",
       "{perDay: 3}",
       "EIDO_TRIAGE_CONFIG must be a JSON object",
+    ],
+    [
+      "EIDO_EXTRACTION_BACKFILL_CONFIG",
+      "true",
+      "EIDO_EXTRACTION_BACKFILL_CONFIG must be a JSON object",
     ],
     [
       "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",

@@ -117,9 +117,18 @@ import {
 import type { ProtonMailSource } from "./connectors/proton/index"
 import { syncReplyObligations } from "./obligations/replies"
 import {
+  BACKFILL_TICK_INTERVAL_MS,
+  DEFAULT_BACKFILL_CONFIG,
+  createExtractionBackfill,
   createExtractor,
   extractIngested,
+  parseBackfillConfig,
   queuedModelClient,
+} from "./extraction/index"
+import type {
+  ExtractionBackfillConfig,
+  ExtractionResult,
+  Extractor,
 } from "./extraction/index"
 import { writeQueueFor } from "./db/write-queue"
 import {
@@ -159,6 +168,7 @@ export const DATA_PLANE_ENV = [
   "EIDO_DIGEST_SECTION_TOKENS",
   "EIDO_REPLIES_CONFIG",
   "EIDO_TRIAGE_CONFIG",
+  "EIDO_EXTRACTION_BACKFILL_CONFIG",
   "EIDO_PROTON_USERNAME",
   "EIDO_FILES_SYNC",
   "EIDO_DRIVE_PROXY_URL",
@@ -270,6 +280,8 @@ export type CoreApiConfig = {
   replies?: Omit<RepliesConfig, "db">
   /** Overrides of the proactive card budget (`EIDO_TRIAGE_CONFIG`). */
   triage?: TriageOverrides
+  /** The extraction backfill's switch and limits (`EIDO_EXTRACTION_BACKFILL_CONFIG`); off by default. */
+  extractionBackfill: ExtractionBackfillConfig
 }
 
 export type DataPlaneConfig = {
@@ -371,6 +383,11 @@ export function coreApiConfig(env: Env): CoreApiConfig {
       env["EIDO_TRIAGE_CONFIG"] === ""
         ? {}
         : parseTriageOverrides(env["EIDO_TRIAGE_CONFIG"]),
+    extractionBackfill:
+      env["EIDO_EXTRACTION_BACKFILL_CONFIG"] === undefined ||
+      env["EIDO_EXTRACTION_BACKFILL_CONFIG"] === ""
+        ? DEFAULT_BACKFILL_CONFIG
+        : parseBackfillConfig(env["EIDO_EXTRACTION_BACKFILL_CONFIG"]),
     ...(env["EIDO_REPLIES_CONFIG"] === undefined ||
     env["EIDO_REPLIES_CONFIG"] === ""
       ? {}
@@ -1178,36 +1195,39 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       .get() !== undefined
   const extractionAbort = new AbortController()
   let extractionScheduling = Promise.resolve()
+  const buildExtractor = async (): Promise<Extractor> => {
+    const [queue, modelId, profileRow] = await Promise.all([
+      model.getQueue(),
+      model.getModelId(),
+      profile.getProfile(),
+    ])
+    return createExtractor({
+      db,
+      model: queuedModelClient(queue),
+      config: { model: modelId },
+      gate,
+      triage: triageConfigFrom(
+        config.api.triage ?? {},
+        profileRow?.timezone ?? "Etc/UTC"
+      ),
+      log: (event) => log(event.event, { docId: event.docId }),
+    })
+  }
+  const logExtractionResult = (docId: string, result: ExtractionResult): void =>
+    log("document_extracted", {
+      docId,
+      status: result.status,
+      obligations: String(result.obligationIds.length),
+      confirmations: String(result.confirmations.length),
+    })
   // One document at a time, every model call on the queue's background lane behind any Ask.
   const scheduleExtraction = (documents: readonly IndexedDocument[]): void => {
     if (!hasExtractions || extractionAbort.signal.aborted) return
     extractionScheduling = extractionScheduling.then(async () => {
       try {
-        const [queue, modelId, profileRow] = await Promise.all([
-          model.getQueue(),
-          model.getModelId(),
-          profile.getProfile(),
-        ])
-        const extractor = createExtractor({
-          db,
-          model: queuedModelClient(queue),
-          config: { model: modelId },
-          gate,
-          triage: triageConfigFrom(
-            config.api.triage ?? {},
-            profileRow?.timezone ?? "Etc/UTC"
-          ),
-          log: (event) => log(event.event, { docId: event.docId }),
-        })
-        await extractIngested(extractor, documents, {
+        await extractIngested(await buildExtractor(), documents, {
           signal: extractionAbort.signal,
-          onResult: (docId, result) =>
-            log("document_extracted", {
-              docId,
-              status: result.status,
-              obligations: String(result.obligationIds.length),
-              confirmations: String(result.confirmations.length),
-            }),
+          onResult: logExtractionResult,
           onError: (docId, error) =>
             log("extraction_failed", {
               docId,
@@ -1222,6 +1242,54 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       }
     })
   }
+  // The backfill (opt-in) extracts documents stored before extraction ran or whose extraction
+  // failed. A tick joins the same serial chain as ingest-time extraction, one is queued at a time,
+  // and its model calls take the background lane like theirs.
+  const backfill =
+    hasExtractions && config.api.extractionBackfill.enabled
+      ? createExtractionBackfill(db, config.api.extractionBackfill, {
+          onResult: logExtractionResult,
+          onFailure: (docId, reason, failures) =>
+            log("extraction_backfill_failed", {
+              docId,
+              reason,
+              failures: String(failures),
+            }),
+        })
+      : undefined
+  let backfillQueued = false
+  const backfillTick = (): Promise<void> => {
+    if (
+      backfill === undefined ||
+      backfillQueued ||
+      extractionAbort.signal.aborted
+    )
+      return Promise.resolve()
+    backfillQueued = true
+    extractionScheduling = extractionScheduling.then(async () => {
+      try {
+        const tick = await backfill.tick(buildExtractor, extractionAbort.signal)
+        if (tick.attempted > 0)
+          log("extraction_backfill_ticked", {
+            attempted: String(tick.attempted),
+            extracted: String(tick.extracted),
+            failed: String(tick.failed),
+          })
+      } catch (error) {
+        if (extractionAbort.signal.aborted) return
+        log("extraction_backfill_failed", {
+          reason: error instanceof Error ? error.message : "unknown error",
+        })
+      } finally {
+        backfillQueued = false
+      }
+    })
+    return extractionScheduling
+  }
+  const backfillTimer =
+    backfill === undefined
+      ? undefined
+      : startSyncTimer(backfillTick, BACKFILL_TICK_INTERVAL_MS)
   const onIngested = (documents: readonly IndexedDocument[]): void => {
     scheduleExtraction(documents)
     digestScheduling = digestScheduling.then(async () => {
@@ -1448,6 +1516,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       thingsTimer.stop()
       driveTimer?.stop()
       simplefinTimer?.stop()
+      backfillTimer?.stop()
       clearInterval(triageTimer)
       extractionAbort.abort()
       brief.stop()
@@ -1458,6 +1527,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       await thingsTimer.inFlight()
       await driveTimer?.inFlight()
       await simplefinTimer?.inFlight()
+      await backfillTimer?.inFlight()
       await simplefin?.idle()
       await digestScheduling
       await extractionScheduling

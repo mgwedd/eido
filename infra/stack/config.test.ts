@@ -443,6 +443,7 @@ describe("core settings passed through (#935)", () => {
     EIDO_PROTON_USERNAME: "owner@example.invalid",
     EIDO_REPLIES_CONFIG: '{"me":["owner@example.invalid"]}',
     EIDO_TRIAGE_CONFIG: '{"perDay":3}',
+    EIDO_EXTRACTION_BACKFILL_CONFIG: '{"enabled":true,"perTick":5}',
     EIDO_SIMPLEFIN_MAX_RANGE_DAYS: "30",
     EIDO_SIMPLEFIN_SYNC_TIME: "06:30",
     EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES: "90",

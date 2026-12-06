@@ -49,6 +49,7 @@ describe("runProbe", () => {
           conversationDigestIdleTtlMinutes: 60,
           digest: { sectionTokens: 2000 },
           triage: {},
+          extractionBackfill: { enabled: false, perTick: 5, maxAgeDays: 30 },
         },
       },
     })
