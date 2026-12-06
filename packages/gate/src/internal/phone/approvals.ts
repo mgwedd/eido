@@ -2,11 +2,13 @@ import type { DatabaseSync } from "node:sqlite"
 import {
   validateGateDecisionRequest,
   validateGateEditRequest,
+  validateGateResolveRequest,
 } from "@eido/schemas"
 import type {
   GateDecisionResult,
   GateIntentHistory,
   GatePrepareApproval,
+  GateResolveResult,
   GateRetryResult,
   GateUndoResult,
 } from "@eido/schemas"
@@ -24,6 +26,7 @@ import {
 } from "../intents"
 import type { EditResult } from "../intents"
 import { proposeDraftDiscard } from "../draft-discard"
+import { resolveUnknownOutcome } from "../resolve-unknown"
 import type { Clock } from "../sessions"
 import { notRunOutcome } from "./execution-outcome"
 import { jsonBody, invalid } from "./shared"
@@ -396,4 +399,43 @@ export async function retry(
   } catch {
     return apiError(503, "unavailable", "the write could not be run")
   }
+}
+
+/**
+ * Records the owner's answer for an approved write whose outcome is unknown (#981): did it happen
+ * or not. Nothing is sent and nothing runs again: `happened: true` marks the intent executed,
+ * `happened: false` marks it failed, each with one audit row. A write still running, an intent
+ * that is not an unknown-outcome write, and a second answer all get 409 `outcome_not_unknown`.
+ */
+export async function resolve(
+  state: PhoneState,
+  request: GateRequest,
+  id: string
+): Promise<Reply> {
+  const body = await jsonBody(request)
+  if (!body.ok) return body.reply
+  const checked = validateGateResolveRequest(body.value)
+  if (!checked.ok) return invalid("a resolve request", checked.errors)
+  if (id.length > 64) {
+    return apiError(400, "invalid_request", "the intent id is invalid")
+  }
+  if (executionInFlight.get(state.db)?.has(id)) {
+    return apiError(
+      409,
+      "outcome_not_unknown",
+      "this write is still running; its outcome is not unknown"
+    )
+  }
+  const result = resolveUnknownOutcome(state.db, id, checked.value.happened)
+  if (!result.ok) {
+    return result.code === "not_found"
+      ? apiError(404, "not_found", "no such intent")
+      : apiError(
+          409,
+          "outcome_not_unknown",
+          "this intent is not a write with an unknown outcome"
+        )
+  }
+  const response: GateResolveResult = { id, state: result.state }
+  return { status: 200, body: response }
 }

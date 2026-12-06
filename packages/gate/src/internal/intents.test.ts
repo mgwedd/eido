@@ -502,8 +502,8 @@ describe("transitions", () => {
       "data-plane may not move an intent from pending to approved"
     )
     transition(s.db, id, "approved", "approver")
-    expect(() => transition(s.db, id, "executed", "approver")).toThrow(
-      "approver may not move an intent from approved to executed"
+    expect(() => transition(s.db, id, "executed", "policy")).toThrow(
+      "policy may not move an intent from approved to executed"
     )
     transition(s.db, id, "executed", "executor")
     expect(intentStatus(s.db, id)?.state).toBe("executed")
