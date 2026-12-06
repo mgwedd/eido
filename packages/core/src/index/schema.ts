@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 17
+export const SCHEMA_VERSION = 18
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -305,6 +305,40 @@ WHEN NOT (
   )
 )
 BEGIN SELECT RAISE(ABORT, 'calendar event facts are immutable'); END;
+`,
+  // v18: fill the empty body of a legacy PDF attachment (#1036). A PDF indexed before PDF parsing
+  // keeps `body = ''`, and the reparse that reads it later can store its pages but not its text,
+  // so full-text search cannot find it. The text row stays immutable except for one step: an
+  // EMPTY body becomes a non-empty one, with every other column unchanged. A non-empty body is
+  // never rewritten, and nothing is ever filled twice (the second fill finds a non-empty body).
+  // The trigger below keeps the external-content FTS index in step: it drops the old (empty)
+  // entry and adds the new one. Pages stored by an earlier reparse have NULL offsets because
+  // there was no body to locate them in; the same one-way step is allowed for them: NULL
+  // offsets become a valid range, and the page number and text stay as stored.
+  `
+DROP TRIGGER document_text_no_update;
+CREATE TRIGGER document_text_no_update BEFORE UPDATE ON document_text
+WHEN NOT (
+  OLD.body = '' AND NEW.body <> ''
+  AND NEW.sha256 IS OLD.sha256 AND NEW.title IS OLD.title
+  AND NEW.occurred_at IS OLD.occurred_at AND NEW.message_id IS OLD.message_id
+  AND NEW.in_reply_to IS OLD.in_reply_to AND NEW.references_json IS OLD.references_json
+  AND NEW.thread_id IS OLD.thread_id AND NEW.attachment_of IS OLD.attachment_of
+)
+BEGIN SELECT RAISE(ABORT, 'document text is immutable'); END;
+CREATE TRIGGER document_text_au AFTER UPDATE ON document_text
+BEGIN
+  INSERT INTO document_fts(document_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
+  INSERT INTO document_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+END;
+DROP TRIGGER document_pages_no_update;
+CREATE TRIGGER document_pages_no_update BEFORE UPDATE ON document_pages
+WHEN NOT (
+  OLD.start_offset IS NULL AND OLD.end_offset IS NULL
+  AND NEW.start_offset IS NOT NULL AND NEW.end_offset > NEW.start_offset
+  AND NEW.sha256 IS OLD.sha256 AND NEW.page IS OLD.page AND NEW.text IS OLD.text
+)
+BEGIN SELECT RAISE(ABORT, 'document pages are immutable'); END;
 `,
 ]
 

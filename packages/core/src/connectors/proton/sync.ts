@@ -216,11 +216,16 @@ export async function syncFolder(
      JOIN mail_message_mailboxes m ON m.sha256 = d.sha256
      WHERE t.message_id = ? AND d.source = ? AND m.mailbox_id = ? LIMIT 1`
   )
-  // A message with a PDF attachment that has no text and no pages was indexed before PDF parsing.
+  // A message with a PDF attachment that has no text was indexed before PDF parsing: it has no
+  // pages, or pages stored by an earlier reparse that could not fill the body. Pages that are all
+  // empty give a reparse nothing to fill.
   const legacyPdf = db.prepare(
     `SELECT 1 FROM documents d JOIN document_text t ON t.sha256 = d.sha256
      WHERE d.source = ? AND t.attachment_of = ? AND d.mime = 'application/pdf' AND t.body = ''
-       AND NOT EXISTS (SELECT 1 FROM document_pages p WHERE p.sha256 = d.sha256)
+       AND (
+         NOT EXISTS (SELECT 1 FROM document_pages p WHERE p.sha256 = d.sha256)
+         OR EXISTS (SELECT 1 FROM document_pages p WHERE p.sha256 = d.sha256 AND p.text <> '')
+       )
      LIMIT 1`
   )
   // Only a folder read from its first UID is a full sync; an incremental run never reads old mail.
@@ -276,7 +281,8 @@ export async function syncFolder(
         duplicates++
         continue
       }
-      // The index keeps a reparsed message and its attachments as stored and only adds the pages.
+      // The index keeps a reparsed message and its attachments as stored, adds the pages, and fills
+      // a PDF's empty body once.
       if (decision.action === "reparse") reparseBudget--
       const id = docs[0]?.headers?.messageId
       if (id !== undefined) seen.add(id)
@@ -297,7 +303,11 @@ export async function syncFolder(
         uidvalidity: state.uidValidity,
       })
     )
-    if (result.inserted > 0 || result.pagesStored > 0)
+    if (
+      result.inserted > 0 ||
+      result.pagesStored > 0 ||
+      result.bodiesFilled > 0
+    )
       options.onIngested?.(documents)
     inserted += result.inserted
     skipped += result.skipped + duplicates + skippedUids.length

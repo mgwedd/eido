@@ -170,7 +170,8 @@ type LabelRun = {
 /**
  * Fetches and parses messages not yet in the index, then commits them with `nextCursor` in one
  * transaction. Indexed messages are skipped unless a PDF attachment lacks stored parser pages;
- * that bounded full-sync reparse can add provenance without replacing the immutable document.
+ * that bounded full-sync reparse can add provenance, and fill a PDF's empty body, without replacing
+ * the immutable document.
  * A message deleted since it was listed is skipped too.
  */
 async function commitBatch(
@@ -192,12 +193,18 @@ async function commitBatch(
     `SELECT 1 FROM documents d JOIN mail_message_mailboxes m ON m.sha256 = d.sha256
      WHERE d.source = ? AND d.source_ref = ? AND m.mailbox_id = ? LIMIT 1`
   )
+  // A PDF attachment indexed before PDF parsing has no pages, or has pages from an earlier reparse
+  // but still no text. Pages that are all empty give a reparse nothing to fill.
   const missingPdfPages = db.prepare(
     `SELECT 1 FROM documents d
      JOIN document_text t ON t.sha256 = d.sha256
      WHERE d.source = ? AND t.attachment_of = ? AND d.mime = 'application/pdf'
-       AND NOT EXISTS (
-         SELECT 1 FROM document_pages p WHERE p.sha256 = d.sha256
+       AND (
+         NOT EXISTS (SELECT 1 FROM document_pages p WHERE p.sha256 = d.sha256)
+         OR (
+           t.body = ''
+           AND EXISTS (SELECT 1 FROM document_pages p WHERE p.sha256 = d.sha256 AND p.text <> '')
+         )
        )
      LIMIT 1`
   )
@@ -231,7 +238,8 @@ async function commitBatch(
   )
   totals.inserted += result.inserted
   totals.skipped += result.skipped
-  if (result.inserted > 0 || result.pagesStored > 0) onIngested?.(documents)
+  if (result.inserted > 0 || result.pagesStored > 0 || result.bodiesFilled > 0)
+    onIngested?.(documents)
   onBatchCommitted?.()
 }
 
