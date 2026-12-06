@@ -1,8 +1,11 @@
 import { lstatSync } from "node:fs"
-import { isAbsolute } from "node:path"
 import { trustedAncestors } from "../trusted-ancestors"
 import type { Lstat } from "../trusted-ancestors"
-import { SESSION_BRIDGE_SOCKET_ENV, socketRefusal } from "./client"
+import {
+  SESSION_BRIDGE_SOCKET_ENV,
+  assertSocketPath,
+  socketRefusal,
+} from "./client"
 
 /** The uid of the owner's login session, which runs the bridge and must own its socket (#892). */
 export const SESSION_BRIDGE_UID_ENV = "EIDO_SESSION_BRIDGE_UID"
@@ -67,8 +70,7 @@ export function sessionBridgeConfig(
     throw new Error(
       `${SESSION_BRIDGE_SOCKET_ENV} and ${SESSION_BRIDGE_UID_ENV} must be set together`
     )
-  if (!isAbsolute(socketPath))
-    throw new Error(`${SESSION_BRIDGE_SOCKET_ENV} must be an absolute path`)
+  assertSocketPath(socketPath)
   if (!/^(0|[1-9][0-9]{0,9})$/.test(uid) || Number(uid) > 0xffff_ffff)
     throw new Error(`${SESSION_BRIDGE_UID_ENV} must be a numeric uid`)
   const ownerUid = Number(uid)

@@ -80,6 +80,13 @@ function killGroup(child: ChildProcess): void {
   child.kill("SIGKILL")
 }
 
+/** The bridge's own codes that mean the gate's framing or op name was wrong, not the request. */
+const PROTOCOL_FAULT_CODES: ReadonlySet<string> = new Set([
+  "invalid_request",
+  "unknown_op",
+  "frame_too_large",
+])
+
 /**
  * Sends the checked request to the bridge's in-process EventKit service (#826). Its answer is
  * the request-mode response, so it gets the Helper's own size limit and schema.
@@ -103,12 +110,22 @@ async function viaBridge(
       { cause: error }
     )
   }
+  // The bridge's own refusals of the request come first. The gate checked the request against the
+  // same schema before sending, so `invalid_request`, `unknown_op` and `frame_too_large` here are
+  // a protocol fault between gate and bridge, never a bad request from the caller; `invalid_request`
+  // also validates as a Helper answer and must not surface as the caller's 400.
+  const envelope = validateGateSessionBridgeResponse(answer)
+  if (
+    envelope.ok &&
+    !envelope.value.ok &&
+    PROTOCOL_FAULT_CODES.has(envelope.value.code)
+  )
+    throw new AppleError("unavailable")
   const response = validateGateAppleResponse(answer)
   if (!response.ok) {
-    // One of the bridge's own codes (`unknown_op`, `frame_too_large`, ...) is its answer that the
-    // request was refused. Anything else outside the schema proves neither outcome (#912).
-    const refusal = validateGateSessionBridgeResponse(answer)
-    if (refusal.ok && !refusal.value.ok) throw new AppleError("unavailable")
+    // One of the bridge's other codes answers that the request was refused. Anything else outside
+    // the schema proves neither outcome (#912).
+    if (envelope.ok && !envelope.value.ok) throw new AppleError("unavailable")
     throw new AppleError("unavailable", {
       cause: new SessionBridgeOutcomeUnknownError(
         "session bridge answer refused"

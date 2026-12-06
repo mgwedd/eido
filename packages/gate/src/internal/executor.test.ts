@@ -944,7 +944,7 @@ describe("executor", () => {
     ) {
       s = setup([thingsManifest()])
       const runner = vi.fn<ThingsScriptRunner>(() =>
-        Promise.resolve("item-1\n")
+        Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7\n")
       )
       const writers = THINGS_WRITERS.map((w) =>
         tamper !== undefined && w.kind === kind ? tamper(w) : w
@@ -974,6 +974,25 @@ describe("executor", () => {
         expect(f.runner.mock.calls[0]?.[0]).toBe(runnerCalls[kind])
       }
     )
+
+    it("a Things add that returns a malformed id is an unknown outcome with no reference and no undo", async () => {
+      const f = thingsFixture("things.add_todo")
+      f.runner.mockResolvedValue("todo-abc\n")
+      expect(await f.executor.execute(f.id)).toEqual({
+        ok: false,
+        code: "outcome_unknown",
+      })
+      expect(actionsFor(f.id)).toContain("execute.outcome_unknown")
+      expect(
+        s.db
+          .prepare("SELECT 1 AS found FROM executions WHERE intent_id=?")
+          .get(f.id)
+      ).toBeUndefined()
+      expect(await f.executor.undo(f.id)).toEqual({
+        ok: false,
+        code: "undo_not_allowed",
+      })
+    })
 
     it.each([
       ["a different kind's destination", "things:cancel_todo"],

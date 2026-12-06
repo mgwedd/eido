@@ -1,13 +1,15 @@
 import { chmodSync, lstatSync, renameSync, writeFileSync } from "node:fs"
-import { createServer } from "node:net"
+import { connect, createServer } from "node:net"
 import { join } from "node:path"
-import { afterEach, describe, expect, test } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
 import {
   BRIDGE_MAX_REQUEST_BYTES,
+  SOCKET_PATH_MAX_BYTES,
   SessionBridgeError,
   SessionBridgeOutcomeUnknownError,
   SessionBridgeRefusal,
   SessionUnavailableError,
+  bridgeResponseLimit,
   bridgeStdout,
   bridgeTimeout,
   connectionError,
@@ -540,5 +542,143 @@ describe("bridge stdout", () => {
     await expect(run(answer)).rejects.toBeInstanceOf(
       SessionBridgeOutcomeUnknownError
     )
+  })
+})
+
+describe("response limit", () => {
+  test.each([
+    [0, 64],
+    [65_536, 87_448],
+    [524_288, 699_116],
+    [5_242_880, 6_990_572],
+    [12_582_912, 16_777_280],
+  ])("%i bytes of stdout allow %i bytes of reply", (stdout, limit) => {
+    expect(bridgeResponseLimit(stdout)).toBe(limit)
+  })
+
+  test("never exceeds the bridge's own 24 MiB frame limit", () => {
+    expect(bridgeResponseLimit(100 * 1024 * 1024)).toBe(25_165_824)
+  })
+})
+
+describe("socket path length", () => {
+  const lstat: Lstat = (path) => ({
+    uid: 0,
+    mode: 0o755,
+    isDirectory: () => !path.endsWith(".sock"),
+    isSocket: () => path.endsWith(".sock"),
+  })
+  const pathOf = (bytes: number) =>
+    "/srv/run/" +
+    "a".repeat(bytes - "/srv/run/".length - ".sock".length) +
+    ".sock"
+
+  test("a path of exactly 103 bytes is accepted", () => {
+    expect(SOCKET_PATH_MAX_BYTES).toBe(103)
+    expect(() =>
+      createSessionBridge(pathOf(103), TEST_OWNER_UID, lstat)
+    ).not.toThrow()
+  })
+
+  test("a path of 104 bytes is a configuration error", () => {
+    expect(() =>
+      createSessionBridge(pathOf(104), TEST_OWNER_UID, lstat)
+    ).toThrow(
+      "EIDO_SESSION_BRIDGE_SOCKET must be at most 103 bytes, the longest Unix socket path"
+    )
+  })
+
+  test("the limit counts bytes, not characters", () => {
+    // 60 two-byte characters: 60 characters of name, 120 bytes.
+    const path = "/srv/run/" + "é".repeat(50) + ".sock"
+    expect(path.length).toBeLessThan(SOCKET_PATH_MAX_BYTES)
+    expect(() => createSessionBridge(path, TEST_OWNER_UID, lstat)).toThrow(
+      "must be at most 103 bytes"
+    )
+  })
+})
+
+unix("session bridge concurrency and deadline", () => {
+  test("a call whose socket check outlasts its deadline is unavailable and never connects", async () => {
+    const bridge = await fake(() => ({ json: { ok: true } }))
+    const slow: Lstat = (path) => {
+      const until = Date.now() + 300
+      while (Date.now() < until) {
+        // A blocked file system: the check itself takes longer than the whole deadline.
+      }
+      return lstatSync(path)
+    }
+    const error = await createSessionBridge(
+      bridge.socketPath,
+      TEST_OWNER_UID,
+      slow
+    )
+      .call(things, { timeoutMs: 100, maxResponseBytes: 1024 })
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(SessionUnavailableError)
+    expect(error).toMatchObject({ message: "session bridge did not accept" })
+    expect(bridge.connections()).toBe(0)
+  })
+
+  test("with eight reads in flight a write waits, then connects and succeeds", async () => {
+    const bridge = await fake((request) =>
+      JSON.stringify(request).includes('"op":"file"')
+        ? { json: { ok: true, result: { stdoutBase64: "aGk=" } } }
+        : { hang: true }
+    )
+    const client = createSessionBridge(bridge.socketPath, TEST_OWNER_UID)
+    const reads = Array.from({ length: 8 }, () =>
+      client
+        .call(things, { timeoutMs: 600, maxResponseBytes: 1024 })
+        .catch((e: unknown) => e)
+    )
+    await vi.waitFor(() => expect(bridge.connections()).toBe(8))
+    const write = client.call(
+      { op: "file", request: "write" },
+      { timeoutMs: 2000, maxResponseBytes: 1024 }
+    )
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    // Eight connections are open and unanswered, so the ninth call has not connected yet.
+    expect(bridge.connections()).toBe(8)
+    expect(await write).toEqual({ ok: true, result: { stdoutBase64: "aGk=" } })
+    expect(bridge.connections()).toBe(9)
+    expect(bridge.requests[8]).toEqual({ op: "file", request: "write" })
+    for (const read of await Promise.all(reads))
+      expect(read).toBeInstanceOf(SessionBridgeOutcomeUnknownError)
+  }, 30_000)
+
+  test("a slot is freed when a call fails", async () => {
+    const bridge = await fake(() => ({ raw: Buffer.from([0, 0, 0, 0]) }))
+    const client = createSessionBridge(bridge.socketPath, TEST_OWNER_UID)
+    const failures = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        client.call(things, call).catch((e: unknown) => e)
+      )
+    )
+    // Twelve calls through eight slots: all twelve reach the bridge only if each failure
+    // released its slot.
+    for (const failure of failures)
+      expect(failure).toBeInstanceOf(SessionBridgeOutcomeUnknownError)
+    expect(bridge.connections()).toBe(12)
+  }, 30_000)
+
+  test("a request frame that is not JSON is dropped by the fake, which keeps serving", async () => {
+    const bridge = await fake(() => ({ json: { ok: true } }))
+    const closed = await new Promise<boolean>((resolve) => {
+      const socket = connect(bridge.socketPath)
+      const body = Buffer.from("{no", "utf8")
+      const header = Buffer.alloc(4)
+      header.writeUInt32BE(body.length, 0)
+      socket.on("close", () => resolve(true))
+      socket.on("error", () => resolve(true))
+      socket.write(Buffer.concat([header, body]))
+    })
+    expect(closed).toBe(true)
+    expect(bridge.requests).toEqual([])
+    const answer = await createSessionBridge(
+      bridge.socketPath,
+      TEST_OWNER_UID
+    ).call(things, call)
+    expect(answer).toEqual({ ok: true })
   })
 })

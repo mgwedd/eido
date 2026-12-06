@@ -38,6 +38,66 @@ export function bridgeTimeout(operationMs: number): number {
 export const BRIDGE_MAX_REQUEST_BYTES = 8 * 1024 * 1024
 /** The bridge never sends a longer response; a header naming one is refused unread. */
 export const BRIDGE_MAX_RESPONSE_BYTES = 24 * 1024 * 1024
+/** The envelope around the base64 text: `{"ok":true,"result":{"stdoutBase64":"..."}}` is 39 bytes. */
+const BRIDGE_ENVELOPE_BYTES = 64
+
+/**
+ * The longest response frame body for an op whose decoded stdout may be `stdoutBytes`: the base64
+ * text is 4 bytes for every 3 (rounded up) plus the JSON envelope. Passed per operation, so a
+ * reply past the operation's own limit is refused from its header, before it is read or decoded.
+ */
+export function bridgeResponseLimit(stdoutBytes: number): number {
+  return Math.min(
+    4 * Math.ceil(stdoutBytes / 3) + BRIDGE_ENVELOPE_BYTES,
+    BRIDGE_MAX_RESPONSE_BYTES
+  )
+}
+
+/**
+ * The bridge serves at most eight connections at once and closes a ninth unread
+ * (apps/helper/README.md), so the gate holds at most this many calls open and queues the rest.
+ */
+export const BRIDGE_MAX_CONCURRENT = 8
+
+/**
+ * The longest socket path a Unix socket takes: macOS's `sun_path` holds 104 bytes including the
+ * terminating NUL. A longer path cannot be bound or connected to.
+ */
+export const SOCKET_PATH_MAX_BYTES = 103
+
+/** Throws when `socketPath` is not an absolute path that fits in a Unix socket address. */
+export function assertSocketPath(socketPath: string): void {
+  if (!isAbsolute(socketPath))
+    throw new Error(`${SESSION_BRIDGE_SOCKET_ENV} must be an absolute path`)
+  if (Buffer.byteLength(socketPath, "utf8") > SOCKET_PATH_MAX_BYTES)
+    throw new Error(
+      `${SESSION_BRIDGE_SOCKET_ENV} must be at most ${SOCKET_PATH_MAX_BYTES} bytes, the longest Unix socket path`
+    )
+}
+
+/** A counting lock that wakes waiters in the order they arrived. */
+function semaphore(permits: number): {
+  acquire: () => Promise<void>
+  release: () => void
+} {
+  let free = permits
+  const waiting: (() => void)[] = []
+  return {
+    acquire: () => {
+      if (free > 0) {
+        free -= 1
+        return Promise.resolve()
+      }
+      return new Promise((resolve) => waiting.push(resolve))
+    },
+    // A freed permit goes straight to the oldest waiter, so it is never visible as free.
+    release: () => {
+      const next = waiting.shift()
+      if (next === undefined) free += 1
+      else next()
+    },
+  }
+}
 
 /**
  * The bridge was not reached and no byte of the request was written: the socket is absent,
@@ -286,32 +346,48 @@ export function createSessionBridge(
   ownerUid: number,
   lstat: Lstat = lstatSync
 ): SessionBridge {
-  if (!isAbsolute(socketPath))
-    throw new Error(`${SESSION_BRIDGE_SOCKET_ENV} must be an absolute path`)
+  assertSocketPath(socketPath)
+  // One lock for every op on this socket: reads, EventKit and file calls share the bridge's eight
+  // connections, and a burst of reads must not make an approved write fail to connect.
+  const slots = semaphore(BRIDGE_MAX_CONCURRENT)
   return {
     async call(request, options) {
       const body = Buffer.from(JSON.stringify(request), "utf8")
       if (body.length > BRIDGE_MAX_REQUEST_BYTES)
         throw new SessionBridgeError("session bridge request too large")
-      let refusal
+      // Waiting for a slot sends nothing and is outside the deadline, which starts with the
+      // socket check: a call queued behind others keeps its full time.
+      await slots.acquire()
       try {
-        refusal = socketRefusal(socketPath, ownerUid, lstat)
-      } catch (error) {
-        if (absent(error)) throw new SessionUnavailableError()
-        throw new SessionBridgeError("session bridge socket unreadable")
-      }
-      // A file, directory or alias at the path is never connected to.
-      if (refusal === "not_socket")
-        throw new SessionBridgeError("session bridge path is not a socket")
-      if (refusal === "untrusted")
-        throw new SessionUnavailableError(
-          "session bridge socket is not the owner's"
+        const deadline = Date.now() + options.timeoutMs
+        let refusal
+        try {
+          refusal = socketRefusal(socketPath, ownerUid, lstat)
+        } catch (error) {
+          if (absent(error)) throw new SessionUnavailableError()
+          throw new SessionBridgeError("session bridge socket unreadable")
+        }
+        // A file, directory or alias at the path is never connected to.
+        if (refusal === "not_socket")
+          throw new SessionBridgeError("session bridge path is not a socket")
+        if (refusal === "untrusted")
+          throw new SessionUnavailableError(
+            "session bridge socket is not the owner's"
+          )
+        // The check is part of the exchange's time: the connection gets what is left of it.
+        const remainingMs = deadline - Date.now()
+        if (remainingMs <= 0) throw deadlineError(false)
+        const header = Buffer.alloc(4)
+        header.writeUInt32BE(body.length, 0)
+        return parseFrameBody(
+          await exchange(socketPath, Buffer.concat([header, body]), {
+            ...options,
+            timeoutMs: remainingMs,
+          })
         )
-      const header = Buffer.alloc(4)
-      header.writeUInt32BE(body.length, 0)
-      return parseFrameBody(
-        await exchange(socketPath, Buffer.concat([header, body]), options)
-      )
+      } finally {
+        slots.release()
+      }
     },
   }
 }

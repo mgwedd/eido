@@ -91,6 +91,14 @@ const config: IConfiguration = {
       to: { path: ["(^|/)apps/web/test/fixtures/", "^@/test/fixtures/"] },
     },
     {
+      name: "test-support-is-test-only",
+      comment:
+        "A *.test-support.ts file holds test doubles and synthetic data. Only test files and other test-support files may import one, so product code never ships a fake bridge, store or fixture (.claude/rules/no-placeholders.md).",
+      severity: "error",
+      from: { pathNot: "\\.test(-support)?\\.tsx?$" },
+      to: { path: "\\.test-support\\.tsx?$" },
+    },
+    {
       name: "schemas-import-nothing",
       comment: "packages/schemas imports no other workspace package.",
       severity: "error",

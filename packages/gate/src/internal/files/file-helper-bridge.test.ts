@@ -287,6 +287,60 @@ unix("file helper through the session bridge", () => {
     expect(mocked.spawn).not.toHaveBeenCalled()
   })
 
+  // Each operation's reply limit is its own: the bridge's frame header is refused when it
+  // declares more than that operation's stdout limit allows, before any body is read. The
+  // header alone is sent, so a limit that was still the bridge's 24 MiB would instead see the
+  // connection close early.
+  const header = (length: number) => {
+    const bytes = Buffer.alloc(4)
+    bytes.writeUInt32BE(length, 0)
+    return bytes
+  }
+  const read = {
+    op: "read",
+    root: DOCS,
+    path: "lorem.txt",
+    maxBytes: 1024,
+  } as const
+  const list = { op: "list", root: DOCS, path: "" } as const
+  test.each([
+    ["a read", read, 16_777_281],
+    ["a list", list, 699_117],
+    ["an identify", identify, 87_449],
+  ] as const)(
+    "%s reply declared one byte over its limit is refused before decode",
+    async (_name, request, declared) => {
+      const bridge = await fake(() => ({ raw: header(declared) }))
+      const error = await fileHelper(
+        pin,
+        createSessionBridge(bridge.socketPath, TEST_OWNER_UID)
+      )(request).catch((e: unknown) => e)
+      expect(error).toMatchObject({ message: "file helper failed" })
+      expect((error as Error).cause).toMatchObject({
+        message: "session bridge frame refused",
+      })
+    }
+  )
+
+  test.each([
+    ["a read", read, 16_777_280],
+    ["a list", list, 699_116],
+    ["an identify", identify, 87_448],
+  ] as const)(
+    "%s reply at its limit is not refused by the frame check",
+    async (_name, request, declared) => {
+      // A header at the limit passes; the connection then closes with no body.
+      const bridge = await fake(() => ({ raw: header(declared) }))
+      const error = await fileHelper(
+        pin,
+        createSessionBridge(bridge.socketPath, TEST_OWNER_UID)
+      )(request).catch((e: unknown) => e)
+      expect((error as Error).cause).toMatchObject({
+        message: "session bridge closed early",
+      })
+    }
+  )
+
   test("a malformed frame is a helper failure", async () => {
     const bridge = await fake(() => ({ raw: Buffer.from([0, 0, 0, 0]) }))
     const error = await fileHelper(

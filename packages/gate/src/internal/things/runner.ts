@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { readFile } from "node:fs/promises"
+import { readFileSync, readdirSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { dirname, join } from "node:path"
 import type {
@@ -12,10 +12,10 @@ import type {
   GateThingsTodoList,
 } from "@eido/schemas"
 import {
-  BRIDGE_MAX_RESPONSE_BYTES,
   SessionBridgeOutcomeUnknownError,
   SessionBridgeRefusal,
   SessionUnavailableError,
+  bridgeResponseLimit,
   bridgeStdout,
   bridgeTimeout,
 } from "../session-bridge/client"
@@ -137,29 +137,46 @@ export async function runThingsScript(
 /** The bridge's 10 s osascript limit plus its receive and reply limits (worst case 30 s), with margin. */
 export const BRIDGE_SCRIPT_TIMEOUT_MS = bridgeTimeout(SCRIPT_TIMEOUT_MS)
 
+const SCRIPT_SUFFIX = ".applescript"
+
+/**
+ * The SHA-256 of every script in `SCRIPTS_DIR`, by name without the suffix. Read once, so a call
+ * hashes nothing and a name outside the table never reaches the file system.
+ */
+function scriptDigests(): ReadonlyMap<string, string> {
+  const digests = new Map<string, string>()
+  for (const file of readdirSync(SCRIPTS_DIR)) {
+    if (!file.endsWith(SCRIPT_SUFFIX)) continue
+    digests.set(
+      file.slice(0, -SCRIPT_SUFFIX.length),
+      createHash("sha256")
+        .update(readFileSync(join(SCRIPTS_DIR, file)))
+        .digest("hex")
+    )
+  }
+  return digests
+}
+
 /**
  * Runs the same script in the owner's session through the session bridge (#826). The gate
- * sends the SHA-256 of its own copy, so the bridge refuses a script that differs from the one
- * it checked at start. The stdout limit and decoding match `runThingsScript`.
+ * sends the SHA-256 of its own copy, taken once when the runner is made, so the bridge refuses a
+ * script that differs from the one it checked at start. A name outside the fixed script table is
+ * refused before anything is sent. The stdout limit and decoding match `runThingsScript`.
  */
 export function bridgeThingsRunner(bridge: SessionBridge): ThingsScriptRunner {
+  const digests = scriptDigests()
   return async (scriptName, argv = []) => {
+    const sha256 = digests.get(scriptName)
+    if (sha256 === undefined)
+      throw new ThingsError("things_unavailable", "Unknown Things script")
     let stdout: Buffer
     try {
-      const script = await readFile(
-        join(SCRIPTS_DIR, `${scriptName}.applescript`)
-      )
       stdout = await bridgeStdout(
         bridge,
-        {
-          op: "things",
-          script: scriptName,
-          sha256: createHash("sha256").update(script).digest("hex"),
-          argv: [...argv],
-        },
+        { op: "things", script: scriptName, sha256, argv: [...argv] },
         {
           timeoutMs: BRIDGE_SCRIPT_TIMEOUT_MS,
-          maxResponseBytes: BRIDGE_MAX_RESPONSE_BYTES,
+          maxResponseBytes: bridgeResponseLimit(MAX_OUTPUT_BYTES),
         }
       )
     } catch (error) {
