@@ -1,7 +1,11 @@
 import { EventEmitter } from "node:events"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { outcomeUnknown, sentNothing } from "../session-bridge/client"
-import { runThingsScript, MAX_OUTPUT_BYTES } from "./runner"
+import {
+  runThingsScript,
+  MAX_OUTPUT_BYTES,
+  THINGS_WRITE_SCRIPTS,
+} from "./runner"
 
 const mocked = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock("node:child_process", () => ({ spawn: mocked.spawn }))
@@ -70,14 +74,38 @@ describe("runThingsScript process handling", () => {
     })
   })
 
-  test("kills process and rejects when output exceeds limit", async () => {
+  test("a read that overflows is killed and is a clean failure, not an unknown outcome", async () => {
     const promise = runThingsScript("list-areas", [])
     const hugeChunk = Buffer.alloc(MAX_OUTPUT_BYTES + 10, "x")
     child.stdout.emit("data", hugeChunk)
     expect(child.kill).toHaveBeenCalledWith("SIGKILL")
-    await expect(promise).rejects.toMatchObject({
+    const error = await promise.catch((e: unknown) => e)
+    expect(error).toMatchObject({
       code: "things_unavailable",
+      message: "osascript output exceeded limit",
     })
+    expect(outcomeUnknown(error)).toBe(false)
+  })
+
+  test.each([...THINGS_WRITE_SCRIPTS])(
+    "a %s write that overflows is killed and is an unknown outcome (#1033)",
+    async (script) => {
+      const promise = runThingsScript(script, [])
+      child.stdout.emit("data", Buffer.alloc(MAX_OUTPUT_BYTES + 10, "x"))
+      expect(child.kill).toHaveBeenCalledWith("SIGKILL")
+      const error = await promise.catch((e: unknown) => e)
+      expect(error).toMatchObject({ code: "things_unavailable" })
+      expect(outcomeUnknown(error)).toBe(true)
+      expect(sentNothing(error)).toBe(false)
+    }
+  )
+
+  test("a write whose output stays at the limit is not an overflow", async () => {
+    const promise = runThingsScript("add-todo", [])
+    child.stdout.emit("data", Buffer.alloc(MAX_OUTPUT_BYTES, "x"))
+    child.emit("close", 0)
+    expect(await promise).toHaveLength(MAX_OUTPUT_BYTES)
+    expect(child.kill).not.toHaveBeenCalled()
   })
 
   test("kills process and rejects on timeout", async () => {

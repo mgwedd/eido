@@ -264,6 +264,26 @@ describe("Things answers from the session bridge", () => {
     })
   })
 
+  test("a read over the limit through the bridge is a clean failure, not an unknown outcome", async () => {
+    const error = await answered(
+      stdoutOf(Buffer.alloc(MAX_OUTPUT_BYTES + 1, 0x61))
+    )("list-areas").catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: "things_unavailable" })
+    expect(outcomeUnknown(error)).toBe(false)
+  })
+
+  test("a write over the limit through the bridge is an unknown outcome (#1033)", async () => {
+    const error = await answered(
+      stdoutOf(Buffer.alloc(MAX_OUTPUT_BYTES + 1, 0x61))
+    )("add-todo", ["a", "b", "", "", "", ""]).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      code: "things_unavailable",
+      message: "osascript output exceeded limit",
+    })
+    expect(outcomeUnknown(error)).toBe(true)
+    expect(sentNothing(error)).toBe(false)
+  })
+
   test("accepts stdout of exactly 5 MiB", async () => {
     const text = await answered(stdoutOf(Buffer.alloc(MAX_OUTPUT_BYTES, 0x61)))(
       "list-areas"
