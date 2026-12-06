@@ -95,6 +95,16 @@ impl Fixture {
         )))
     }
 
+    fn trash_checked(&self, path: &str, name: &str, sha256: &str) -> Result<(), String> {
+        outcome(&call(&format!(
+            "{{\"op\":\"trash\",\"root\":{},\"path\":{},\"trashName\":{},\"contentSha256\":{}}}",
+            self.root_json,
+            json::quote(path),
+            json::quote(name),
+            json::quote(sha256),
+        )))
+    }
+
     fn restore(&self, name: &str, path: &str) -> Result<(), String> {
         outcome(&call(&format!(
             "{{\"op\":\"restore\",\"root\":{},\"trashName\":{},\"path\":{}}}",
@@ -561,6 +571,186 @@ fn trash_never_replaces_an_entry_with_the_same_name() {
     assert_eq!(f.trash("b.txt", "same"), err(Code::Exists));
     assert_eq!(fs::read(f.root.join(TRASH).join("same")).unwrap(), b"first");
     assert_eq!(fs::read(f.root.join("b.txt")).unwrap(), b"second");
+}
+
+// The NIST SHA-256 example digest of the three-byte message "abc".
+const SHA_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+/// Runs `act` on the second call of the pre-mutation hook, which is the point
+/// between the content check and the move of a checked trash.
+fn on_second_mutation(mut act: impl FnMut() + 'static) {
+    let mut calls = 0;
+    on_mutation(move || {
+        calls += 1;
+        if calls == 2 {
+            act();
+        }
+    });
+}
+
+#[test]
+fn checked_trash_moves_a_file_whose_bytes_match() {
+    let f = Fixture::new();
+    fs::write(f.root.join("a.txt"), b"abc").unwrap();
+    assert_eq!(f.trash_checked("a.txt", "t-a", SHA_ABC), Ok(()));
+    assert!(!f.root.join("a.txt").exists());
+    assert_eq!(fs::read(f.root.join(TRASH).join("t-a")).unwrap(), b"abc");
+}
+
+#[test]
+fn checked_trash_refuses_different_bytes_and_moves_nothing() {
+    let f = Fixture::new();
+    fs::write(f.root.join("a.txt"), b"abd").unwrap();
+    let v = call(&format!(
+        "{{\"op\":\"trash\",\"root\":{},\"path\":\"a.txt\",\"trashName\":\"t-a\",\"contentSha256\":\"{SHA_ABC}\"}}",
+        f.root_json
+    ));
+    assert_eq!(field(&v, "code").as_deref(), Some("content_changed"));
+    assert_eq!(fs::read(f.root.join("a.txt")).unwrap(), b"abd");
+    assert!(!f.root.join(TRASH).join("t-a").exists());
+}
+
+#[test]
+fn checked_trash_refuses_a_file_that_grew_or_emptied() {
+    let f = Fixture::new();
+    fs::write(f.root.join("grown.txt"), b"abcd").unwrap();
+    fs::write(f.root.join("empty.txt"), b"").unwrap();
+    assert_eq!(
+        f.trash_checked("grown.txt", "t-grown", SHA_ABC),
+        err(Code::ContentChanged)
+    );
+    assert_eq!(
+        f.trash_checked("empty.txt", "t-empty", SHA_ABC),
+        err(Code::ContentChanged)
+    );
+    assert_eq!(fs::read(f.root.join("grown.txt")).unwrap(), b"abcd");
+    assert!(f.root.join("empty.txt").exists());
+}
+
+#[test]
+fn checked_trash_refuses_a_file_larger_than_any_request_can_have_created() {
+    let f = Fixture::new();
+    let big = vec![b'a'; crate::MAX_REQUEST_BYTES + 1];
+    fs::write(f.root.join("big.bin"), &big).unwrap();
+    assert_eq!(
+        f.trash_checked("big.bin", "t-big", SHA_ABC),
+        err(Code::ContentChanged)
+    );
+    assert_eq!(fs::read(f.root.join("big.bin")).unwrap().len(), big.len());
+}
+
+#[test]
+fn checked_trash_of_a_missing_file_is_not_found() {
+    let f = Fixture::new();
+    assert_eq!(
+        f.trash_checked("gone.txt", "t-gone", SHA_ABC),
+        err(Code::NotFound)
+    );
+}
+
+#[test]
+fn checked_trash_never_replaces_an_entry_with_the_same_name() {
+    let f = Fixture::new();
+    fs::write(f.root.join("a.txt"), b"abc").unwrap();
+    fs::create_dir(f.root.join(TRASH)).unwrap();
+    fs::write(f.root.join(TRASH).join("t-a"), b"older").unwrap();
+    assert_eq!(f.trash_checked("a.txt", "t-a", SHA_ABC), err(Code::Exists));
+    assert_eq!(fs::read(f.root.join("a.txt")).unwrap(), b"abc");
+    assert_eq!(fs::read(f.root.join(TRASH).join("t-a")).unwrap(), b"older");
+}
+
+#[test]
+fn checked_trash_refuses_a_symlink_at_the_name() {
+    let f = Fixture::new();
+    fs::write(f.outside.join("secret.txt"), b"abc").unwrap();
+    link_file(&f.outside.join("secret.txt"), &f.root.join("a.txt"));
+    assert_link_refused(f.trash_checked("a.txt", "t-a", SHA_ABC));
+    assert!(is_link(&f.root.join("a.txt")));
+    assert!(!f.root.join(TRASH).join("t-a").exists());
+}
+
+#[test]
+fn checked_trash_refuses_a_directory_at_the_name() {
+    let f = Fixture::new();
+    fs::create_dir(f.root.join("docs")).unwrap();
+    assert!(f.trash_checked("docs", "t-docs", SHA_ABC).is_err());
+    assert!(f.root.join("docs").is_dir());
+    assert!(!f.root.join(TRASH).join("t-docs").exists());
+}
+
+#[test]
+fn checked_trash_refuses_a_digest_that_is_not_lowercase_hex_of_the_right_length() {
+    let f = Fixture::new();
+    fs::write(f.root.join("a.txt"), b"abc").unwrap();
+    let upper = SHA_ABC.to_uppercase();
+    for bad in [upper.as_str(), &SHA_ABC[..63], "", "xyz"] {
+        assert_eq!(
+            f.trash_checked("a.txt", "t-a", bad),
+            err(Code::BadRequest),
+            "digest {bad:?}"
+        );
+    }
+    let numeric = call(&format!(
+        "{{\"op\":\"trash\",\"root\":{},\"path\":\"a.txt\",\"trashName\":\"t-a\",\"contentSha256\":7}}",
+        f.root_json
+    ));
+    assert_eq!(field(&numeric, "code").as_deref(), Some("bad_request"));
+    assert_eq!(fs::read(f.root.join("a.txt")).unwrap(), b"abc");
+}
+
+#[test]
+fn checked_trash_puts_a_file_back_when_its_bytes_change_after_the_check() {
+    let f = Fixture::new();
+    fs::write(f.root.join("a.txt"), b"abc").unwrap();
+    let root = f.root.clone();
+    on_second_mutation(move || fs::write(root.join("a.txt"), b"abd").unwrap());
+    assert_eq!(
+        f.trash_checked("a.txt", "t-a", SHA_ABC),
+        err(Code::ContentChanged)
+    );
+    assert_eq!(fs::read(f.root.join("a.txt")).unwrap(), b"abd");
+    assert!(!f.root.join(TRASH).join("t-a").exists());
+}
+
+// Windows renames through the checked handle, so a swap of the name cannot redirect
+// the move there; and an open handle blocks deleting the name to replace it.
+#[cfg(unix)]
+#[test]
+fn checked_trash_puts_back_a_different_file_swapped_in_after_the_check() {
+    let f = Fixture::new();
+    fs::write(f.root.join("a.txt"), b"abc").unwrap();
+    let root = f.root.clone();
+    on_second_mutation(move || {
+        fs::remove_file(root.join("a.txt")).unwrap();
+        fs::write(root.join("a.txt"), b"evil").unwrap();
+    });
+    assert_eq!(
+        f.trash_checked("a.txt", "t-a", SHA_ABC),
+        err(Code::ContentChanged)
+    );
+    assert_eq!(fs::read(f.root.join("a.txt")).unwrap(), b"evil");
+    assert!(!f.root.join(TRASH).join("t-a").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn checked_trash_puts_back_a_symlink_swapped_in_after_the_check() {
+    let f = Fixture::new();
+    fs::write(f.root.join("a.txt"), b"abc").unwrap();
+    fs::write(f.outside.join("target.txt"), b"abc").unwrap();
+    let root = f.root.clone();
+    let target = f.outside.join("target.txt");
+    on_second_mutation(move || {
+        fs::remove_file(root.join("a.txt")).unwrap();
+        link_file(&target, &root.join("a.txt"));
+    });
+    assert_eq!(
+        f.trash_checked("a.txt", "t-a", SHA_ABC),
+        err(Code::ContentChanged)
+    );
+    assert!(is_link(&f.root.join("a.txt")));
+    assert!(!f.root.join(TRASH).join("t-a").exists());
+    assert_eq!(fs::read(f.outside.join("target.txt")).unwrap(), b"abc");
 }
 
 #[test]

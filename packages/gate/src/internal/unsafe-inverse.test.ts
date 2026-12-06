@@ -5,7 +5,7 @@ import { sample } from "./test-fixtures"
 
 // The one rule the executor refuses by and Activity hides Undo by (#851). Every expectation is
 // written out by hand from the rule: no send, forward, reply, trash or delete inverse, no calendar
-// inverse, and a file trash only for the file the create made.
+// inverse, and a file trash only for the file the create made, carrying the hash of its content.
 
 const ROOT = {
   path: "/synthetic/docs",
@@ -22,11 +22,21 @@ const RENAME: Intent = {
   kind: "file.rename",
   args: { root: "docs", path: "a.txt", newName: "b.txt" },
 }
-const trash = (path: string, trashName = TRASH_NAME) => ({
+// SHA-256 of the one byte "x", the create's content.
+const X_SHA256 =
+  "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+const ZZ_SHA256 =
+  "4a60bf7d4bc1e485744cf7e8d0860524752fca1ce42331be7c439fd23043f151"
+const trash = (
+  path: string,
+  trashName = TRASH_NAME,
+  contentSha256: string | null = X_SHA256
+) => ({
   op: "trash",
   root: ROOT,
   path,
   trashName,
+  ...(contentSha256 === null ? {} : { contentSha256 }),
 })
 
 describe("isUnsafeInverse", () => {
@@ -58,6 +68,15 @@ describe("isUnsafeInverse", () => {
     expect(isUnsafeInverse(CREATE, trash("other.txt"))).toBe(true)
     expect(isUnsafeInverse(CREATE, trash("new.txt", "../escape"))).toBe(true)
     expect(isUnsafeInverse(RENAME, trash("a.txt"))).toBe(true)
+  })
+
+  it("refuses a create's trash with no hash or the hash of other bytes", () => {
+    expect(isUnsafeInverse(CREATE, trash("new.txt", TRASH_NAME, null))).toBe(
+      true
+    )
+    expect(
+      isUnsafeInverse(CREATE, trash("new.txt", TRASH_NAME, ZZ_SHA256))
+    ).toBe(true)
   })
 
   it("accepts a restore, which removes nothing", () => {

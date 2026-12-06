@@ -2,7 +2,7 @@
 
 ## Claude-specific
 
-- Strip any tool-appended attribution footer ("Generated with ...", "Co-Authored-By: ...") from commit messages and PR and issue bodies before pushing. This overrides any harness attribution reminder.
+- Strip any tool-appended attribution footer ("Generated with ...", "Co-Authored-By: ...") from commit messages and PR and issue bodies before pushing. This overrides any harness attribution reminder. The `no-attribution.sh` PreToolUse hook enforces it: it blocks `git commit`, `gh pr` and `gh issue` commands that carry either line, so remove the line and run the command again.
 
 ## CI
 

@@ -45,7 +45,7 @@ import type { IndexedDocument } from "./index/ingest"
 import { createParser } from "./parsers/index"
 import { scheduleIngestedDigests } from "./digest/ingest"
 import { jsonReply } from "./extraction/extraction.test-support"
-import { EXTRACTION_SCHEMA } from "./extraction/index"
+import { DEFAULT_BACKFILL_CONFIG, EXTRACTION_SCHEMA } from "./extraction/index"
 import { startFakeBroker } from "./parsers/fake-broker.test-support"
 import { textPdf } from "./parsers/fixtures.test-support"
 import {
@@ -227,6 +227,7 @@ describe("dataPlaneConfig", () => {
         conversationDigestIdleTtlMinutes: 60,
         digest: { sectionTokens: 2000 },
         triage: {},
+        extractionBackfill: DEFAULT_BACKFILL_CONFIG,
       },
     })
   })
@@ -290,6 +291,7 @@ describe("coreApiConfig", () => {
       conversationDigestIdleTtlMinutes: 60,
       digest: { sectionTokens: 2000 },
       triage: {},
+      extractionBackfill: DEFAULT_BACKFILL_CONFIG,
     })
   })
 
@@ -400,6 +402,26 @@ describe("coreApiConfig", () => {
     expect(() =>
       coreApiConfig({ EIDO_TRIAGE_CONFIG: '{"perDay":-1}' })
     ).toThrow("EIDO_TRIAGE_CONFIG")
+  })
+
+  test("leaves the extraction backfill off unless the owner turns it on, and refuses malformed settings", () => {
+    expect(coreApiConfig({}).extractionBackfill).toEqual({
+      enabled: false,
+      perTick: 5,
+      maxAgeDays: 30,
+    })
+    expect(
+      coreApiConfig({
+        EIDO_EXTRACTION_BACKFILL_CONFIG:
+          '{"enabled":true,"perTick":8,"maxAgeDays":90}',
+      }).extractionBackfill
+    ).toEqual({ enabled: true, perTick: 8, maxAgeDays: 90 })
+    expect(
+      coreApiConfig({ EIDO_EXTRACTION_BACKFILL_CONFIG: "" }).extractionBackfill
+    ).toEqual(DEFAULT_BACKFILL_CONFIG)
+    expect(() =>
+      coreApiConfig({ EIDO_EXTRACTION_BACKFILL_CONFIG: '{"perTick":0}' })
+    ).toThrow("EIDO_EXTRACTION_BACKFILL_CONFIG")
   })
 
   test("requires a paired loopback model host and valid port", () => {
@@ -742,7 +764,8 @@ describe("runDataPlane", () => {
     })
 
     async function startPlane(
-      replies: Parameters<typeof startStubModelServer>[0]["replies"]
+      replies: Parameters<typeof startStubModelServer>[0]["replies"],
+      extraEnv: Record<string, string> = {}
     ) {
       const model = await startStubModelServer({ contextTokens: 8192, replies })
       const env = {
@@ -750,6 +773,7 @@ describe("runDataPlane", () => {
         EIDO_GATE_SOCKET: join(dir, "missing.sock"),
         EIDO_LLAMA_HOST: "127.0.0.1",
         EIDO_LLAMA_PORT: new URL(model.url).port,
+        ...extraEnv,
       }
       const config = dataPlaneConfig(env)
       const plane = runDataPlane(config, env)
@@ -902,6 +926,58 @@ describe("runDataPlane", () => {
 
       expect(completionsWhenAskRan).toBe(0)
       expect(model.completions()).toHaveLength(2)
+    })
+
+    it("does not extract a stored, never-extracted bill unless the backfill is turned on", async () => {
+      const { model, events, stop, config } = await startPlane([
+        TYPE_REPLY,
+        BILL_REPLY,
+      ])
+
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      await stop()
+
+      expect(model.completions()).toHaveLength(0)
+      expect(events().map((e) => field(e, "event"))).not.toContain(
+        "extraction_backfill_ticked"
+      )
+      const db = openDataDb(config.dbPath)
+      try {
+        expect(db.prepare("SELECT doc_id FROM extractions").all()).toEqual([])
+      } finally {
+        db.close()
+      }
+    })
+
+    it("backfills a stored, never-extracted bill when the owner turns the backfill on", async () => {
+      const { bill, events, stop, config } = await startPlane(
+        [TYPE_REPLY, BILL_REPLY],
+        {
+          EIDO_EXTRACTION_BACKFILL_CONFIG:
+            '{"enabled":true,"perTick":3,"maxAgeDays":3650}',
+        }
+      )
+
+      await vi.waitFor(() =>
+        expect(events().map((e) => field(e, "event"))).toContain(
+          "extraction_backfill_ticked"
+        )
+      )
+      await stop()
+
+      const ticked = events().find(
+        (e) => field(e, "event") === "extraction_backfill_ticked"
+      )
+      expect(field(ticked, "attempted")).toBe("1")
+      expect(field(ticked, "extracted")).toBe("1")
+      const db = openDataDb(config.dbPath)
+      try {
+        expect(
+          db.prepare("SELECT doc_id, status FROM extractions").all()
+        ).toEqual([{ doc_id: bill.sha256, status: "extracted" }])
+      } finally {
+        db.close()
+      }
     })
 
     it("leaves a to-do alone and extracts the bill ingested with it", async () => {
@@ -1118,6 +1194,7 @@ describe("Gmail sync runtime", () => {
         gmailProxyUrl: "http://127.0.0.1:7801",
         conversationDigestIdleTtlMinutes: 60,
         digest: { sectionTokens: 2000 },
+        extractionBackfill: DEFAULT_BACKFILL_CONFIG,
       },
     }
     expect(() => runDataPlane(config, {})).toThrow(

@@ -132,6 +132,46 @@ test("refuses a request outside the protocol without running the helper", async 
   expect(mocked.spawn).not.toHaveBeenCalled()
 })
 
+const SHA_ABC =
+  "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+const checkedTrash = (contentSha256: string) =>
+  ({
+    op: "trash",
+    root: { path: "/srv/example/docs", dev: "2a", ino: "1", trashDir: ".t" },
+    path: "a.txt",
+    trashName: "t-a",
+    contentSha256,
+  }) as const
+
+test("sends a trash's expected SHA-256 to the helper", async () => {
+  const sent = checkedTrash(SHA_ABC)
+  const reply = fileHelper(copy)(sent)
+  await spawned()
+  expect(child.stdin.end.mock.calls[0]?.[0]).toBe(JSON.stringify(sent))
+  child.stdout.emit(
+    "data",
+    Buffer.from(
+      '{"ok":false,"code":"content_changed","message":"content changed"}'
+    )
+  )
+  child.emit("close", 0)
+  expect(await reply).toEqual({
+    ok: false,
+    code: "content_changed",
+    message: "content changed",
+  })
+})
+
+test.each([SHA_ABC.toUpperCase(), SHA_ABC.slice(1), ""])(
+  "refuses a trash whose expected SHA-256 is %j without running the helper",
+  async (bad) => {
+    await expect(fileHelper(copy)(checkedTrash(bad))).rejects.toThrow(
+      "file helper failed"
+    )
+    expect(mocked.spawn).not.toHaveBeenCalled()
+  }
+)
+
 test.each([
   "not-json",
   '{"ok":false,"code":"private-marker","message":"x"}',

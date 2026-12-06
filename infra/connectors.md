@@ -289,6 +289,26 @@ curl --fail --silent --show-error --unix-socket "$EIDO_GATE_CONTROL_SOCKET" \
 
 A connector disabled for `automation_denied` is enabled again for the check, and the reply is its health. It is `healthy` when the read worked, and core's next sync run (within a minute) goes ahead. It stays `open` with `auth_failed` when macOS still refuses Automation, and `degraded` or `open` with `unavailable` when Things is not running or the owner's session is signed out; fix that and run the command again. The gate writes one `connector.connected` audit row that holds only a hash of the outcome. A Things connector disabled for any other reason (manifest drift or a missing signed pin) is not enabled by this check.
 
+## Extraction backfill
+
+Core extracts a document when it is ingested. A document stored before extraction ran, or whose extraction failed, has no `extractions` row and is never looked at again. The backfill finds those documents and runs them through the same extractor. It is opt-in and off by default: nothing runs, and no model call is made, until the owner turns it on.
+
+Set `EIDO_EXTRACTION_BACKFILL_CONFIG` in `stack.env` to one inline JSON object, not a path. Every key is optional and unknown keys are refused, so a typo cannot leave the backfill silently off. Core refuses to start on a malformed value and names the variable.
+
+| Key          | Default | Meaning                                                                                       |
+| ------------ | ------- | --------------------------------------------------------------------------------------------- |
+| `enabled`    | `false` | `true` turns the backfill on.                                                                 |
+| `perTick`    | `5`     | Documents handed to the extractor on each tick, failures included. An integer from 1 to 100.  |
+| `maxAgeDays` | `30`    | Documents dated more than this many days ago are never backfilled. An integer from 1 to 3650. |
+
+For example, `EIDO_EXTRACTION_BACKFILL_CONFIG={"enabled":true,"perTick":10,"maxAgeDays":90}`. Restart core after changing it.
+
+- **Which documents.** Extractable documents (the mime types ingest-time extraction handles) that have stored text and no `extractions` row. A document's date is its `occurred_at` when that is ISO 8601, else the time core ingested it, so a freshly connected mailbox's old mail stays outside the age bound.
+- **Order and pace.** Newest first. A tick runs every 5 minutes (`BACKFILL_TICK_INTERVAL_MS`), once at start and then on each tick, so the defaults reach at most 60 documents an hour. Ticks share the serial chain that ingest-time extraction uses, and only one is queued at a time.
+- **An Ask is never blocked.** Every model call goes through the inference queue's background lane, so an Ask waits for at most the call already running.
+- **Failures.** A document that raises an error, is refused over budget or has its model output rejected is skipped for 2, 4, 8 and so on ticks (up to 96) before it is tried again, and the rest of the tick goes to other documents. The back-off is in memory, so a restart tries every document afresh.
+- **Log.** A tick that handed documents to the extractor logs `extraction_backfill_ticked` with the counts `attempted`, `extracted` and `failed`; each failing document logs `extraction_backfill_failed` with its id, a reason and the failures in a row. Extracted documents log `document_extracted` as ingest-time extraction does.
+
 ## Reading the result
 
 - The command's last line is the gate's verdict.

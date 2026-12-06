@@ -237,6 +237,7 @@ describe("gate refusal", () => {
     const db = openDb()
     emit(db)
     const gate = {
+      ...fakeGate(),
       propose: () => Promise.reject(new GateUnavailableError("down")),
     }
     await triageTick({ db, gate, cards: ALL_CARDS }, NOW, CONFIG)
@@ -249,7 +250,10 @@ describe("gate refusal", () => {
   test("an unexpected error is not swallowed and leaves the event queued", async () => {
     const db = openDb()
     emit(db)
-    const gate = { propose: () => Promise.reject(new TypeError("bug")) }
+    const gate = {
+      ...fakeGate(),
+      propose: () => Promise.reject(new TypeError("bug")),
+    }
     await expect(
       triageTick({ db, gate, cards: ALL_CARDS }, NOW, CONFIG)
     ).rejects.toThrow("bug")

@@ -10,7 +10,7 @@ import type {
   GateFileHelperResponse,
   GateFileRoot,
 } from "@eido/schemas"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import type { FileHelper } from "./files/file-helper"
 import { approvedFileRoot } from "./files/file-roots"
 import { createFile, moveFile, trashFile } from "./files/file-ops"
@@ -146,12 +146,18 @@ function parse(text: string): unknown {
   return JSON.parse(text)
 }
 
+/** The lowercase hex SHA-256 of a file create's content as written to disk (UTF-8). */
+function createdContentHash(content: string): string {
+  return createHash("sha256").update(content, "utf8").digest("hex")
+}
+
 /**
  * Whether Undo of `original` refuses `storedInverse` as `unsafe_inverse` on every attempt (#416,
  * #832, #851). Undo runs with no new signature, so its inverse must be local, recoverable and
  * scoped to what the execution changed. Nothing that sends, trashes or deletes qualifies, and no
  * calendar change does: it notifies attendees. The one inverse that removes anything is a file
- * create's own file, moved to the helper's trash under a fresh name; a trash of any other path, or
+ * create's own file, moved to the helper's trash under a fresh name and only if its bytes still
+ * hash to the created content; a trash of any other path, with another hash or none, or
  * after any other action, is refused. The executor decides with this function and Activity hides
  * Undo with it, so the two cannot disagree. An inverse that is neither an intent nor a file helper
  * request is not unsafe here: the executor refuses it as `invalid_inverse`.
@@ -173,29 +179,33 @@ export function isUnsafeInverse(
     !(
       original.kind === "file.create" &&
       asFile.value.path === original.args.path &&
-      /^[0-9a-f-]{36}$/.test(asFile.value.trashName)
+      /^[0-9a-f-]{36}$/.test(asFile.value.trashName) &&
+      asFile.value.contentSha256 === createdContentHash(original.args.content)
     )
   )
 }
 
 /**
  * The file Undo refusals that leave the attempt unclaimed, so the owner can clear the cause and
- * retry (#846). Each comes from a read-only helper call made before the attempt is claimed, so
- * nothing on disk has been written, and each clears by an owner action:
+ * retry (#846). Each leaves nothing on disk written and clears by an owner action:
  *
- * - `unsafe_inverse` from the create content check (#832): the created file no longer holds the
- *   created bytes. It clears when the bytes are back. (A stored inverse that `isUnsafeInverse`
- *   refuses is refused earlier, on every attempt, and is not this case.)
+ * - `unsafe_inverse` from a create's Undo (#832): the created file no longer holds the created
+ *   bytes. The helper's trash checks this itself, in the same call that moves the file, and answers
+ *   `content_changed` having moved nothing; the executor then releases the claim. It clears when
+ *   the bytes are back. (A stored inverse that `isUnsafeInverse` refuses is refused earlier, on
+ *   every attempt, and is not this case.)
  * - `file_exists`: a restore or move back finds its destination name taken in the parent folder's
  *   listing. It clears when the owner moves or renames that entry.
  * - `session_unavailable` (#893): the check's helper call could not reach the session bridge, so
  *   no byte of it was sent. It clears when the owner's session runs the bridge again.
  *
- * Nothing else returns before the claim once the helper is involved. A failed listing, one that
+ * `file_exists` and the first `session_unavailable` come from read-only helper calls made before
+ * the claim. Nothing else returns before the claim once the helper is involved. A failed listing, one that
  * does not show the name (also when truncated) and a collision that appears after the check go on
  * to the claimed write, and every outcome of that write, including the helper's own `exists`,
- * consumes the attempt. Trash (a create's Undo) has no listing check: it may create the trash
- * folder before it renames, and its destination is a fresh name no owner action collides with.
+ * consumes the attempt, except `content_changed` above. Trash (a create's Undo) has no listing
+ * check: it may create the trash folder before it renames, and its destination is a fresh name no
+ * owner action collides with.
  */
 export const UNCLAIMED_UNDO_REFUSALS = [
   "unsafe_inverse",
@@ -841,28 +851,11 @@ export function createExecutor(
     inverse: GateFileHelperRequest | undefined
     helper: FileHelper
   }): Promise<UnclaimedUndoRefusal | undefined> {
-    const { intent, root, inverse, helper } = ready
-    // A create's Undo trashes only the file that create wrote (#832): the entry at its path must
-    // still be a regular file holding exactly the created bytes. Anything else, including a failed
-    // read, is refused, so nothing is moved.
-    if (intent.kind === "file.create") {
-      const created = Buffer.from(intent.args.content, "utf8")
-      try {
-        const reply = await helper({
-          op: "read",
-          root,
-          path: intent.args.path,
-          maxBytes: Math.max(1, created.length),
-        })
-        return reply.ok &&
-          reply.op === "read" &&
-          Buffer.from(reply.contentBase64, "base64").equals(created)
-          ? undefined
-          : "unsafe_inverse"
-      } catch (error) {
-        return sentNothing(error) ? "session_unavailable" : "unsafe_inverse"
-      }
-    }
+    const { root, inverse, helper } = ready
+    // A create's Undo has no check here: its trash carries the hash of the created bytes and the
+    // helper compares them in the same call that moves the file, so no write can land between a
+    // check and the move.
+    if (inverse?.op === "trash") return undefined
     // A restore or move back never replaces an entry (#846): a destination name already taken in
     // its folder is refused here, before the claim, so the owner can clear it and retry. Only a
     // listing that shows the name proves the collision; anything else goes on to the claimed write,
@@ -1069,6 +1062,22 @@ export function createExecutor(
             FILES_CONNECTOR
           )
         }
+        // The entry at a created file's path is no longer that file (other bytes, gone, or a link)
+        // and the helper moved nothing: release the claim, as for an unsent write, so the Undo can
+        // run once the bytes are back.
+        if (
+          !reply.ok &&
+          intent.kind === "file.create" &&
+          (reply.code === "content_changed" ||
+            reply.code === "not_found" ||
+            reply.code === "symlink")
+        )
+          return atomically(db, () => {
+            db.prepare(
+              "DELETE FROM execution_attempts WHERE intent_id=? AND direction=?"
+            ).run(id, direction)
+            return refuse(id, direction, "unsafe_inverse")
+          })
         if (!reply.ok || reply.op !== prepared.inverse.op)
           return fail(
             id,
@@ -1110,6 +1119,7 @@ export function createExecutor(
                 root,
                 path: intent.args.path,
                 trashName: randomUUID(),
+                contentSha256: createdContentHash(intent.args.content),
               }
             : intent.kind === "file.delete"
               ? trashName === undefined

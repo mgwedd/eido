@@ -114,6 +114,8 @@ export const PASS_THROUGH = {
     // Inline JSON objects, not paths: reply obligations and the proactive card budget.
     "EIDO_REPLIES_CONFIG",
     "EIDO_TRIAGE_CONFIG",
+    // Inline JSON object: the opt-in extraction backfill (off unless it sets enabled to true).
+    "EIDO_EXTRACTION_BACKFILL_CONFIG",
     // SimpleFIN read window in days and the local HH:MM daily sync time. They act only once
     // EIDO_SIMPLEFIN_PROXY_URL is set, which the stack does when EIDO_GATE_SIMPLEFIN=1 (#936).
     "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",
