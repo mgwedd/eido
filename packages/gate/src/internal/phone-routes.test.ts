@@ -1848,7 +1848,9 @@ describe("phoneHandler: approvals", () => {
     })
 
     describe("push for a write that did not run (#952)", () => {
-      const notifyExecution = vi.fn((_outcome: string) => Promise.resolve())
+      const notifyExecution = vi.fn<(outcome: string) => Promise<void>>(() =>
+        Promise.resolve()
+      )
       beforeEach(() => {
         notifyExecution.mockReset()
         notifyExecution.mockImplementation(() => Promise.resolve())
