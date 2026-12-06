@@ -255,7 +255,7 @@ Seven variables (plus the optional role-signing key below), in `apps/web/.env.lo
 
 The SDK treats a comma-separated `APP_BASE_URL` as an allow-list: it takes each request's origin from the `Host` and `X-Forwarded-*` headers that `tailscale serve` sets and uses it only if it is on the list. Every origin on the list needs its `/auth/callback` in step 2.
 
-These are the web app's own sign-in secrets, not connector credentials. Only `apps/web` reads them. Core and the gate never see them, and core's environment allowlist (ADR 0003) does not change.
+These are the web app's own sign-in secrets, not connector credentials. Only `apps/web` reads them. Core and the gate never see them, and core's environment allowlist (ADR 0003) does not change (ADR 0011).
 
 The app refuses to start (`instrumentation.ts`) if `EIDO_OWNER_EMAIL` is missing or is more than one address, if an entry is not an email address, or if one address is on both lists.
 
