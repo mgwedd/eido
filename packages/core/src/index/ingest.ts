@@ -48,6 +48,8 @@ export interface IngestResult {
   skipped: number
   /** Parser-confirmed page rows stored for new documents or safely backfilled on reparse. */
   pagesStored: number
+  /** Documents whose empty stored body was filled from a parser-confirmed reparse. */
+  bodiesFilled: number
   uidvalidityChanged: boolean
 }
 
@@ -135,11 +137,59 @@ function insertPages(
   }
 }
 
+/**
+ * A parser-confirmed reparse of a document already stored. A stored body that is empty (a PDF
+ * indexed before PDF parsing) is filled once from the reparsed body, which makes the text
+ * searchable; a non-empty body is never rewritten. Pages are added when none are stored. Pages
+ * stored by an earlier reparse have no range, so when the body is filled their ranges are set.
+ */
+function reparsePages(
+  db: DatabaseSync,
+  doc: IndexedDocument,
+  pages: readonly PageText[]
+): { inserted: boolean; pagesStored: number; bodyFilled: boolean } {
+  const stored = db
+    .prepare("SELECT body FROM document_text WHERE sha256 = ?")
+    .get(doc.sha256)
+  let body = String(stored?.["body"] ?? "")
+  let bodyFilled = false
+  if (stored !== undefined && body === "" && doc.body !== "") {
+    db.prepare(
+      "UPDATE document_text SET body = ? WHERE sha256 = ? AND body = ''"
+    ).run(doc.body, doc.sha256)
+    body = doc.body
+    bodyFilled = true
+  }
+  const storedPages = db
+    .prepare("SELECT page, text FROM document_pages WHERE sha256 = ?")
+    .all(doc.sha256)
+  if (storedPages.length === 0) {
+    insertPages(db, doc.sha256, body, pages)
+    return { inserted: false, pagesStored: pages.length, bodyFilled }
+  }
+  if (bodyFilled) {
+    const offsets = pageOffsetsInBody(
+      body,
+      storedPages.map((row) => ({
+        page: Number(row["page"]),
+        text: String(row["text"]),
+      }))
+    )
+    const setRange = db.prepare(
+      `UPDATE document_pages SET start_offset = ?, end_offset = ?
+       WHERE sha256 = ? AND page = ? AND start_offset IS NULL AND end_offset IS NULL`
+    )
+    for (const { page, start, end } of offsets.values())
+      setRange.run(start, end, doc.sha256, page)
+  }
+  return { inserted: false, pagesStored: 0, bodyFilled }
+}
+
 function insertDocument(
   db: DatabaseSync,
   doc: IndexedDocument,
   now: string
-): { inserted: boolean; pagesStored: number } {
+): { inserted: boolean; pagesStored: number; bodyFilled: boolean } {
   if (doc.content !== undefined) {
     const digest = createHash("sha256").update(doc.content).digest("hex")
     if (digest !== doc.sha256)
@@ -174,22 +224,14 @@ function insertDocument(
         !(stored["entity_id"] === null && doc.entityId !== undefined)) ||
       stored["blob_path"] !== (doc.blobPath ?? null)
     )
-      return { inserted: false, pagesStored: 0 }
+      return { inserted: false, pagesStored: 0, bodyFilled: false }
     // A full connector resync can safely fill metadata absent from a legacy row only when the raw
     // bytes were supplied and hashed above. Header facts are immutable after their first insert.
     if (doc.content !== undefined && doc.mime === "message/rfc822")
       storeMailMetadata(db, doc)
     if (doc.pages === undefined || doc.pages.length === 0)
-      return { inserted: false, pagesStored: 0 }
-    const hasPages = db
-      .prepare("SELECT 1 FROM document_pages WHERE sha256 = ? LIMIT 1")
-      .get(doc.sha256)
-    if (hasPages !== undefined) return { inserted: false, pagesStored: 0 }
-    const storedText = db
-      .prepare("SELECT body FROM document_text WHERE sha256 = ?")
-      .get(doc.sha256)
-    insertPages(db, doc.sha256, String(storedText?.["body"] ?? ""), doc.pages)
-    return { inserted: false, pagesStored: doc.pages.length }
+      return { inserted: false, pagesStored: 0, bodyFilled: false }
+    return reparsePages(db, doc, doc.pages)
   }
   const h = doc.headers
   db.prepare(
@@ -217,7 +259,11 @@ function insertDocument(
     }
   }
   if (doc.mime === "message/rfc822") storeMailMetadata(db, doc)
-  return { inserted: true, pagesStored: doc.pages?.length ?? 0 }
+  return {
+    inserted: true,
+    pagesStored: doc.pages?.length ?? 0,
+    bodyFilled: false,
+  }
 }
 
 /**
@@ -246,6 +292,7 @@ export function ingestBatch(
       inserted: 0,
       skipped: 0,
       pagesStored: 0,
+      bodiesFilled: 0,
       uidvalidityChanged: true,
     }
   }
@@ -253,6 +300,7 @@ export function ingestBatch(
   let inserted = 0
   let skipped = 0
   let pagesStored = 0
+  let bodiesFilled = 0
   db.exec("BEGIN")
   try {
     for (const doc of args.documents) {
@@ -260,6 +308,7 @@ export function ingestBatch(
       if (result.inserted) inserted++
       else skipped++
       pagesStored += result.pagesStored
+      if (result.bodyFilled) bodiesFilled++
     }
     const setHead = db.prepare(
       `INSERT INTO document_heads (source, source_ref, sha256, updated_at) VALUES (?, ?, ?, ?)
@@ -284,5 +333,11 @@ export function ingestBatch(
     db.exec("ROLLBACK")
     throw error
   }
-  return { inserted, skipped, pagesStored, uidvalidityChanged: false }
+  return {
+    inserted,
+    skipped,
+    pagesStored,
+    bodiesFilled,
+    uidvalidityChanged: false,
+  }
 }

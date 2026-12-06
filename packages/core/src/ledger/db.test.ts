@@ -359,6 +359,7 @@ describe("every document has exactly one entity", () => {
       inserted: 0,
       skipped: 1,
       pagesStored: 0,
+      bodiesFilled: 0,
       uidvalidityChanged: false,
     })
     expect(

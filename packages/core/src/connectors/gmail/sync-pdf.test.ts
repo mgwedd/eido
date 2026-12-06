@@ -5,6 +5,7 @@ import { join } from "node:path"
 import type { IntentClient } from "@eido/gate"
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest"
 import { scheduleIngestedDigests } from "../../digest/ingest"
+import { search } from "../../index/index"
 import { openDataDb } from "../../ledger/db"
 import { createParser } from "../../parsers/index"
 import type { Parser } from "../../parsers/index"
@@ -190,6 +191,25 @@ describe("PDF attachments", () => {
       { page: 1, text: "page one" },
       { page: 2, text: "page two" },
     ])
+    expect(
+      db
+        .prepare("SELECT body FROM document_text WHERE sha256 = ?")
+        .get(storedSha)?.["body"]
+    ).toBe("page one\npage two")
+    expect(
+      search(db, { text: "page", fuzzy: false }).map((hit) => hit.sha256)
+    ).toEqual([storedSha])
+    expect(
+      db
+        .prepare(
+          "SELECT start_offset, end_offset FROM document_pages WHERE sha256 = ? ORDER BY page"
+        )
+        .all(storedSha)
+        .map((row) => [row["start_offset"], row["end_offset"]])
+    ).toEqual([
+      [0, 8],
+      [9, 17],
+    ])
     expect(scheduleDigest).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "document",
@@ -200,5 +220,34 @@ describe("PDF attachments", () => {
         ],
       })
     )
+  }, 60_000)
+
+  test("a PDF whose pages an earlier reparse stored, with no text, gets its text and page ranges", async () => {
+    addWithPdf("gm-pages", textPdf([["zirconium ledger"], ["anomaly found"]]))
+    await sync(undefined)
+    const storedSha: unknown = db
+      .prepare("SELECT sha256 FROM documents WHERE source_ref = 'gm-pages#0'")
+      .get()?.["sha256"]
+    if (typeof storedSha !== "string") throw new Error("PDF was not stored")
+    // The state the page-only reparse left behind: pages with no range, body still empty.
+    db.prepare(
+      "INSERT INTO document_pages (sha256, page, text) VALUES (?, 1, 'zirconium ledger')"
+    ).run(storedSha)
+    db.prepare(
+      "DELETE FROM cursors WHERE connector = 'gmail' AND stream = 'INBOX'"
+    ).run()
+
+    await sync(newParser())
+
+    expect(
+      search(db, { text: "anomaly", fuzzy: false }).map((hit) => hit.sha256)
+    ).toEqual([storedSha])
+    expect(
+      db
+        .prepare(
+          "SELECT start_offset, end_offset FROM document_pages WHERE sha256 = ?"
+        )
+        .all(storedSha)
+    ).toEqual([{ start_offset: 0, end_offset: 16 }])
   }, 60_000)
 })

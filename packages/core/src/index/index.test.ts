@@ -185,12 +185,14 @@ describe("ingestBatch and cursors", () => {
       inserted: 2,
       skipped: 0,
       pagesStored: 0,
+      bodiesFilled: 0,
       uidvalidityChanged: false,
     })
     expect(ingest(batch, "c2")).toEqual({
       inserted: 0,
       skipped: 2,
       pagesStored: 0,
+      bodiesFilled: 0,
       uidvalidityChanged: false,
     })
     expect(db.prepare("SELECT COUNT(*) AS n FROM documents").get()?.["n"]).toBe(
@@ -217,6 +219,7 @@ describe("ingestBatch and cursors", () => {
       inserted: 0,
       skipped: 1,
       pagesStored: 2,
+      bodiesFilled: 0,
       uidvalidityChanged: false,
     })
     expect(ingest([reparsed]).pagesStored).toBe(0)
@@ -289,6 +292,168 @@ describe("ingestBatch and cursors", () => {
     ).toEqual({ start_offset: null, end_offset: null })
   })
 
+  describe("filling the empty body of a legacy PDF", () => {
+    const pages = [
+      { page: 1, text: "zirconium ledger" },
+      { page: 2, text: "anomaly found" },
+    ]
+    const bodyOf = (d: IndexedDocument) =>
+      db
+        .prepare("SELECT body FROM document_text WHERE sha256 = ?")
+        .get(d.sha256)?.["body"]
+    const ranges = (d: IndexedDocument) =>
+      db
+        .prepare(
+          "SELECT page, start_offset, end_offset FROM document_pages WHERE sha256 = ? ORDER BY page"
+        )
+        .all(d.sha256)
+    const found = (text: string) =>
+      search(db, { text, fuzzy: false }).map((hit) => hit.sha256)
+
+    test("a reparse fills an empty body once, makes it searchable and stores page ranges", () => {
+      const legacy = doc("legacy-fill", { mime: "application/pdf" })
+      ingest([legacy])
+      expect(found("zirconium")).toEqual([])
+
+      const reparsed = {
+        ...legacy,
+        body: "zirconium ledger\nanomaly found",
+        pages,
+      }
+      expect(ingest([reparsed])).toEqual({
+        inserted: 0,
+        skipped: 1,
+        pagesStored: 2,
+        bodiesFilled: 1,
+        uidvalidityChanged: false,
+      })
+
+      expect(bodyOf(legacy)).toBe("zirconium ledger\nanomaly found")
+      expect(found("zirconium")).toEqual([legacy.sha256])
+      expect(found("anomaly")).toEqual([legacy.sha256])
+      expect(ranges(legacy)).toEqual([
+        { page: 1, start_offset: 0, end_offset: 16 },
+        { page: 2, start_offset: 17, end_offset: 30 },
+      ])
+      // Filled once: the same reparse again changes nothing.
+      expect(ingest([reparsed])).toMatchObject({
+        pagesStored: 0,
+        bodiesFilled: 0,
+      })
+      expect(found("zirconium")).toEqual([legacy.sha256])
+    })
+
+    test("a body that is not empty is never rewritten, by a reparse or by a direct update", () => {
+      const stored = doc("kept", {
+        mime: "application/pdf",
+        body: "original words",
+      })
+      ingest([stored])
+
+      expect(
+        ingest([
+          {
+            ...stored,
+            body: "different words",
+            pages: [{ page: 1, text: "different words" }],
+          },
+        ]).bodiesFilled
+      ).toBe(0)
+      expect(bodyOf(stored)).toBe("original words")
+      expect(() =>
+        db.exec("UPDATE document_text SET body = 'rewritten'")
+      ).toThrow(/immutable/)
+      expect(bodyOf(stored)).toBe("original words")
+      expect(found("original")).toEqual([stored.sha256])
+      expect(found("different")).toEqual([])
+    })
+
+    test("a reparse that read no text leaves the body empty", () => {
+      const legacy = doc("scanned", { mime: "application/pdf" })
+      ingest([legacy])
+      expect(
+        ingest([{ ...legacy, pages: [{ page: 1, text: "" }] }]).bodiesFilled
+      ).toBe(0)
+      expect(bodyOf(legacy)).toBe("")
+    })
+
+    test("only the body may change: filling cannot rewrite the title or headers, or empty a body", () => {
+      const legacy = doc("columns", {
+        mime: "application/pdf",
+        title: "report.pdf",
+        headers: { attachmentOf: "<m@example.com>" },
+      })
+      ingest([legacy])
+      expect(() =>
+        db.exec("UPDATE document_text SET body = 'text', title = 'other'")
+      ).toThrow(/immutable/)
+      expect(() =>
+        db.exec("UPDATE document_text SET body = 'text', attachment_of = 'x'")
+      ).toThrow(/immutable/)
+      expect(() =>
+        db.exec("UPDATE document_text SET body = 'text', occurred_at = 't'")
+      ).toThrow(/immutable/)
+      expect(bodyOf(legacy)).toBe("")
+      db.exec("UPDATE document_text SET body = 'text'")
+      expect(() => db.exec("UPDATE document_text SET body = ''")).toThrow(
+        /immutable/
+      )
+      expect(bodyOf(legacy)).toBe("text")
+    })
+
+    test("pages stored by an earlier reparse get their ranges when the body is filled", () => {
+      const legacy = doc("pages-first", { mime: "application/pdf" })
+      ingest([legacy])
+      // The state the page-only reparse left: pages with no range, body still empty.
+      expect(ingest([{ ...legacy, pages }]).bodiesFilled).toBe(0)
+      expect(ranges(legacy)).toEqual([
+        { page: 1, start_offset: null, end_offset: null },
+        { page: 2, start_offset: null, end_offset: null },
+      ])
+
+      const result = ingest([
+        { ...legacy, body: "zirconium ledger\nanomaly found", pages },
+      ])
+
+      expect(result).toMatchObject({ pagesStored: 0, bodiesFilled: 1 })
+      expect(ranges(legacy)).toEqual([
+        { page: 1, start_offset: 0, end_offset: 16 },
+        { page: 2, start_offset: 17, end_offset: 30 },
+      ])
+      expect(found("zirconium")).toEqual([legacy.sha256])
+    })
+
+    test("a stored page's number, text and an existing range stay immutable", () => {
+      const fresh = doc("fresh-pages", {
+        mime: "application/pdf",
+        body: "one two",
+        pages: [{ page: 1, text: "one two" }],
+      })
+      ingest([fresh])
+      expect(() =>
+        db.exec("UPDATE document_pages SET start_offset = 1, end_offset = 3")
+      ).toThrow(/immutable/)
+      expect(() => db.exec("UPDATE document_pages SET text = 'x'")).toThrow(
+        /immutable/
+      )
+      const orphan = doc("orphan-pages", { mime: "application/pdf" })
+      ingest([orphan])
+      ingest([{ ...orphan, pages: [{ page: 1, text: "one" }] }])
+      expect(() =>
+        db.exec(
+          `UPDATE document_pages SET start_offset = 0, end_offset = 3, text = 'two'
+           WHERE sha256 = '${orphan.sha256}'`
+        )
+      ).toThrow(/immutable/)
+      expect(() =>
+        db.exec(
+          `UPDATE document_pages SET start_offset = 3, end_offset = 3
+           WHERE sha256 = '${orphan.sha256}'`
+        )
+      ).toThrow(/immutable/)
+    })
+  })
+
   test("a half-set or empty page range is rejected", () => {
     const parent = doc("p")
     ingest([parent])
@@ -322,6 +487,26 @@ describe("ingestBatch and cursors", () => {
         .prepare("SELECT start_offset, end_offset FROM document_pages")
         .get()
     ).toEqual({ start_offset: null, end_offset: null })
+    migrated.close()
+  })
+
+  test("migrating a v17 database lets its empty-bodied PDF be filled and found", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "fill.db")
+    const legacy = new DatabaseSync(path)
+    legacy.exec("PRAGMA foreign_keys = ON")
+    MIGRATIONS.slice(0, 17).forEach((m, i) => {
+      legacy.exec(m)
+      legacy.exec(`PRAGMA user_version = ${i + 1}`)
+    })
+    legacy.exec(
+      `INSERT INTO documents (sha256, source, source_ref, mime, ingested_at) VALUES ('old', 'gmail', 'r', 'application/pdf', 't');
+       INSERT INTO document_text (sha256, body) VALUES ('old', '');`
+    )
+    legacy.close()
+    const migrated = openIndex(path)
+    expect(countMatches(migrated, { text: "zirconium", fuzzy: false })).toBe(0)
+    migrated.exec("UPDATE document_text SET body = 'zirconium ledger'")
+    expect(countMatches(migrated, { text: "zirconium", fuzzy: false })).toBe(1)
     migrated.close()
   })
 
@@ -393,6 +578,7 @@ describe("ingestBatch and cursors", () => {
       inserted: 0,
       skipped: 0,
       pagesStored: 0,
+      bodiesFilled: 0,
       uidvalidityChanged: true,
     })
     expect(getCursor(db, "p", "inbox")).toEqual({

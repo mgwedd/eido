@@ -173,6 +173,23 @@ describe("Proton PDF attachments", () => {
            WHERE t.attachment_of = ? ORDER BY p.page`
         )
         .all(id)
+    const rangesOf = (id: string) =>
+      db
+        .prepare(
+          `SELECT p.start_offset, p.end_offset FROM document_pages p
+           JOIN document_text t ON t.sha256 = p.sha256
+           WHERE t.attachment_of = ? ORDER BY p.page`
+        )
+        .all(id)
+        .map((row) => [row["start_offset"], row["end_offset"]])
+    const searchAttachments = (text: string) =>
+      search(db, { text, fuzzy: false }).map((hit) =>
+        String(
+          db
+            .prepare("SELECT attachment_of FROM document_text WHERE sha256 = ?")
+            .get(hit.sha256)?.["attachment_of"]
+        )
+      )
     const documentCount = () =>
       Number(db.prepare("SELECT count(*) AS n FROM documents").get()?.["n"])
     // A full sync reads the folder from its first UID, as after a lost cursor.
@@ -211,6 +228,14 @@ describe("Proton PDF attachments", () => {
         { page: 1, text: "zirconium ledger" },
         { page: 2, text: "anomaly found" },
       ])
+      expect(attachmentBody("<p1@example.com>")).toBe(
+        "zirconium ledger\nanomaly found"
+      )
+      expect(searchAttachments("zirconium")).toEqual(["<p1@example.com>"])
+      expect(rangesOf("<p1@example.com>")).toEqual([
+        [0, 16],
+        [17, 30],
+      ])
       expect(scheduleDigest).toHaveBeenCalledWith(
         expect.objectContaining({
           kind: "document",
@@ -220,6 +245,36 @@ describe("Proton PDF attachments", () => {
           ],
         })
       )
+    }, 60_000)
+
+    test("a PDF whose pages an earlier reparse stored, with no text, gets its text and page ranges", async () => {
+      source.addFolder("INBOX", "1", [
+        {
+          uid: 1,
+          raw: withPdf(
+            "p1",
+            textPdf([["zirconium ledger"], ["anomaly found"]])
+          ),
+        },
+      ])
+      await syncFolder(db, source, "INBOX", 10, account)
+      // The state the page-only reparse left behind: pages with no range, body still empty.
+      db.exec(
+        `INSERT INTO document_pages (sha256, page, text)
+         SELECT sha256, 1, 'zirconium ledger' FROM document_text WHERE attachment_of IS NOT NULL`
+      )
+      expect(attachmentBody("<p1@example.com>")).toBe("")
+      forgetCursor()
+
+      await syncFolder(db, source, "INBOX", 10, account, {
+        parser: newParser(),
+      })
+
+      expect(attachmentBody("<p1@example.com>")).toBe(
+        "zirconium ledger\nanomaly found"
+      )
+      expect(searchAttachments("anomaly")).toEqual(["<p1@example.com>"])
+      expect(rangesOf("<p1@example.com>")).toEqual([[0, 16]])
     }, 60_000)
 
     test("an incremental sync does not read an indexed message again", async () => {
