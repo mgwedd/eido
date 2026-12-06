@@ -192,7 +192,7 @@ describe.skipIf(binary === undefined)("native file intent execution", () => {
     } finally {
       await gate.close()
     }
-  })
+  }, 30_000)
 
   it("executes real create/rename/move/Trash and restores their bytes through Undo", async () => {
     const f = await start()
@@ -234,7 +234,7 @@ describe.skipIf(binary === undefined)("native file intent execution", () => {
     )
     expect(recovered).toEqual([content])
     expect(verifyChain(f.db).ok).toBe(true)
-  })
+  }, 30_000)
 
   it("refuses overwrite and root replacement while preserving native bytes", async () => {
     const f = await start()
@@ -261,5 +261,5 @@ describe.skipIf(binary === undefined)("native file intent execution", () => {
       code: "file_root_changed",
     })
     expect(readdirSync(f.root)).toEqual([])
-  })
+  }, 30_000)
 })

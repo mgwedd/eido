@@ -203,6 +203,17 @@ describe("prepareFileRoots", () => {
       false,
     ],
     [
+      "the folder missing from the host's approved list, by its id",
+      {
+        [PREPARE]: json(
+          { code: "root_not_approved", rootId: "studio", message: "refused" },
+          422
+        ),
+      },
+      "studio is not on the host's approved folders list. Add it on the Mac first.",
+      false,
+    ],
+    [
       "an error body that is not a gate error",
       { [PREPARE]: () => new Response("<html>", { status: 500 }) },
       "The gate sent an unreadable answer. Nothing was changed.",
@@ -354,6 +365,17 @@ describe("signFileRoots", () => {
         ),
       },
       "A folder changed on the host since you reviewed it. Review again.",
+      false,
+    ],
+    [
+      "a folder that is not on the host's approved list",
+      {
+        [COMPLETE]: json(
+          { code: "root_not_approved", rootId: "scans", message: "refused" },
+          422
+        ),
+      },
+      "scans is not on the host's approved folders list. Add it on the Mac first.",
       false,
     ],
     [

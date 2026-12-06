@@ -145,13 +145,10 @@ describe("Things sync", () => {
       entities,
     })
     expect(third.itemsIngested).toBe(1)
-    expect(third.obligationsCreated).toBe(1)
-
-    // New obligation has done status
+    // The completion closes the obligation the first version opened; it adds none.
+    expect(third.obligationsCreated).toBe(0)
     const obligations = listObligations(db, { entityId: "entity-default" })
-    expect(obligations).toHaveLength(2)
-    const latest = obligations.find((o) => o.status === "done")
-    expect(latest).toBeDefined()
+    expect(obligations.map((o) => o.status)).toEqual(["done"])
   })
 
   test("to-do without deadline does not create obligation", async () => {
@@ -314,6 +311,157 @@ describe("Things sync", () => {
       const again = await syncThingsTodos({ db, client, entities })
       expect(again.itemsIngested).toBe(0)
       expect(listOpenTodos(db, "tax return").todos).toHaveLength(1)
+    })
+  })
+
+  describe("a changed to-do keeps one open obligation (#963)", () => {
+    const entities: IngestEntities = {
+      entityForAccount: () => Promise.resolve(null),
+      getDefaultEntityId: () => Promise.resolve("entity-default"),
+    }
+    const clientFor = (item: GateThingsTodoItem): ThingsClient => ({
+      listTodos: () => Promise.resolve([item]),
+      getItem: () => Promise.resolve(item),
+      listByDeadline: () => Promise.resolve([]),
+      listProjects: () => Promise.resolve([]),
+      listAreas: () => Promise.resolve([]),
+      listTags: () => Promise.resolve([]),
+    })
+    const sync = (
+      db: ReturnType<typeof setupTestDb>,
+      item: GateThingsTodoItem
+    ) => syncThingsTodos({ db, client: clientFor(item), entities })
+    const summary = (db: ReturnType<typeof setupTestDb>) =>
+      listObligations(db).map((o) => ({
+        action: o.action,
+        dueAt: o.dueAt,
+        status: o.status,
+      }))
+
+    test("an edit leaves the edited version open and dismisses the earlier one", async () => {
+      const db = setupTestDb()
+      await sync(db, sampleTodo)
+      await sync(db, {
+        ...sampleTodo,
+        name: "File tax return early",
+        dueDate: "2026-04-10",
+        modificationDate: "2026-04-02T08:00:00Z",
+      })
+      expect(summary(db)).toEqual([
+        {
+          action: "File tax return early",
+          dueAt: "2026-04-10",
+          status: "open",
+        },
+        { action: "File tax return", dueAt: "2026-04-15", status: "dismissed" },
+      ])
+    })
+
+    test("a second edit leaves one open obligation, not two", async () => {
+      const db = setupTestDb()
+      await sync(db, sampleTodo)
+      await sync(db, {
+        ...sampleTodo,
+        dueDate: "2026-04-16",
+        modificationDate: "2026-04-02T08:00:00Z",
+      })
+      await sync(db, {
+        ...sampleTodo,
+        dueDate: "2026-04-17",
+        modificationDate: "2026-04-03T08:00:00Z",
+      })
+      expect(
+        listObligations(db, { status: "open" }).map((o) => o.dueAt)
+      ).toEqual(["2026-04-17"])
+    })
+
+    test("completing a to-do closes its obligation as done and adds none", async () => {
+      const db = setupTestDb()
+      await sync(db, sampleTodo)
+      const result = await sync(db, {
+        ...sampleTodo,
+        status: "completed",
+        modificationDate: "2026-04-02T12:00:00Z",
+      })
+      expect(result.obligationsCreated).toBe(0)
+      expect(summary(db)).toEqual([
+        { action: "File tax return", dueAt: "2026-04-15", status: "done" },
+      ])
+    })
+
+    test("canceling a to-do dismisses its obligation", async () => {
+      const db = setupTestDb()
+      await sync(db, sampleTodo)
+      await sync(db, {
+        ...sampleTodo,
+        status: "canceled",
+        modificationDate: "2026-04-02T12:00:00Z",
+      })
+      expect(summary(db).map((o) => o.status)).toEqual(["dismissed"])
+    })
+
+    test("removing the due date closes the obligation and opens none", async () => {
+      const db = setupTestDb()
+      await sync(db, sampleTodo)
+      await sync(db, {
+        ...sampleTodo,
+        dueDate: null,
+        modificationDate: "2026-04-02T12:00:00Z",
+      })
+      expect(listObligations(db, { status: "open" })).toEqual([])
+      expect(summary(db)).toHaveLength(1)
+    })
+
+    test("reopening a completed to-do opens one obligation again", async () => {
+      const db = setupTestDb()
+      await sync(db, sampleTodo)
+      await sync(db, {
+        ...sampleTodo,
+        status: "completed",
+        modificationDate: "2026-04-02T12:00:00Z",
+      })
+      await sync(db, {
+        ...sampleTodo,
+        modificationDate: "2026-04-03T12:00:00Z",
+      })
+      expect(summary(db).map((o) => o.status)).toEqual(["done", "open"])
+    })
+
+    test("an edit does not touch another to-do's obligation", async () => {
+      const db = setupTestDb()
+      const other: GateThingsTodoItem = {
+        ...sampleTodo,
+        id: "todo-other",
+        name: "Renew passport",
+      }
+      await syncThingsTodos({
+        db,
+        client: {
+          ...clientFor(sampleTodo),
+          listTodos: () => Promise.resolve([sampleTodo, other]),
+        },
+        entities,
+      })
+      await sync(db, {
+        ...sampleTodo,
+        status: "completed",
+        modificationDate: "2026-04-02T12:00:00Z",
+      })
+      expect(
+        listObligations(db, { status: "open" }).map((o) => o.action)
+      ).toEqual(["Renew passport"])
+    })
+
+    test("a to-do the user already dismissed stays dismissed when it completes", async () => {
+      const db = setupTestDb()
+      await sync(db, sampleTodo)
+      db.prepare("UPDATE obligations SET status = 'dismissed'").run()
+      await sync(db, {
+        ...sampleTodo,
+        status: "completed",
+        modificationDate: "2026-04-02T12:00:00Z",
+      })
+      expect(summary(db).map((o) => o.status)).toEqual(["dismissed"])
     })
   })
 })
