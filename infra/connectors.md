@@ -264,6 +264,22 @@ Run this once on the Mac, against a synthetic calendar and a synthetic reminder 
 7. **Writes.** A write needs a signed approval for an `apple.*` intent and its audit row. The Helper can create and update events and create and complete reminders; it has no delete operation, and no delete intent exists. Today nothing in the app proposes these intents: the core Apple facade has no consumer outside its tests. Until one exists, the event, reminder and approval criteria in #766 cannot be run through the app, and this runbook has no steps for them. Do not run the Helper's write operations by hand as a substitute; that skips the signed approval the check is about.
 8. **Clean up.** Delete the synthetic calendar and list in Calendar.app and Reminders.app, unset `EIDO_APPLE_CALENDARS` or point it back at the calendars you want, and restart core.
 
+## Things
+
+Core reads Things to-dos through the gate's read-only Things routes; the gate runs them through the owner's session bridge, and core never sees a credential (#944).
+
+The Things sync is always on. Core starts it when it starts its data plane (`runDataPlane`), and nothing turns it on: no environment variable, no setting and no connect command. It reads every 60 seconds (`THINGS_SYNC_INTERVAL_MS`, matching the `intervalSeconds` of the Things manifest's poll trigger), once at start and then on each tick, and only one run is in flight at a time.
+
+The sync is health-gated. Before each run core asks the gate for connector health (`GET /connector-health`) and finds the `things` record. With no record it counts as healthy and the run goes ahead. A run is skipped, with no request to the gate's Things routes and no log line, while the record is:
+
+- `open` and its retry time (`nextAttemptAt`) has not passed. The gate opens the connector after three failed reads in a row (`failureThreshold: 3` in the Things manifest), then waits at least 60 seconds (`halfOpenProbeAfterMs`) before it admits one read as a probe. The first run after that time is the probe: when it succeeds the connector closes, and when it fails the wait grows;
+- `open` with no retry time. That is a connector the gate disabled after macOS refused Eido's Automation access to Things (`automation_denied`): the gate sets `enabled` to 0 and the health to `open`, and clears the retry time, so the sync stays skipped until the gate enables the connector again;
+- `degraded` with a retry time that has not passed (the backoff after a failed read, before the third).
+
+A session that is signed out is different: the gate marks the connector `session_unavailable` but leaves its health and failure count as they were, so the sync keeps trying every minute. Each try fails and core logs `things_sync_failed` with the fixed reason `run_failed`; when the session is back, the next run succeeds and clears the mark. A run that finds no default or assigned entity logs `things_sync_failed` with the reason `entity_required`, and the to-dos are not stored. A run that stores to-dos logs `things_synced` with counts only (`fetched`, `ingested`, `obligations`); a run that changes nothing logs nothing.
+
+The gate registers no health probe for Things, so `pnpm stack:gate connect` cannot check or re-enable it: the gate answers that it has no health probe for the connector. A Things connector disabled for `automation_denied` therefore stays disabled until a probe exists (#1021).
+
 ## Reading the result
 
 - The command's last line is the gate's verdict.
