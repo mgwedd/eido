@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events"
 import { beforeEach, describe, expect, test, vi } from "vitest"
+import { outcomeUnknown, sentNothing } from "../session-bridge/client"
 import { runThingsScript, MAX_OUTPUT_BYTES } from "./runner"
 
 const mocked = vi.hoisted(() => ({ spawn: vi.fn() }))
@@ -85,11 +86,22 @@ describe("runThingsScript process handling", () => {
       const promise = runThingsScript("list-areas", [])
       vi.advanceTimersByTime(11_000)
       expect(child.kill).toHaveBeenCalledWith("SIGKILL")
-      await expect(promise).rejects.toMatchObject({
-        code: "things_unavailable",
-      })
+      const error = await promise.catch((e: unknown) => e)
+      expect(error).toMatchObject({ code: "things_unavailable" })
+      // A script killed at its limit may already have changed Things (#926).
+      expect(outcomeUnknown(error)).toBe(true)
+      expect(sentNothing(error)).toBe(false)
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  test("a script that exits with a failure status is not an unknown outcome", async () => {
+    const promise = runThingsScript("add-todo", [])
+    child.stderr.emit("data", Buffer.from("synthetic failure"))
+    child.emit("close", 1)
+    const error = await promise.catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: "things_unavailable" })
+    expect(outcomeUnknown(error)).toBe(false)
   })
 })

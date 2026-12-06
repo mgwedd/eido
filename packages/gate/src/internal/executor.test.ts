@@ -1095,18 +1095,40 @@ describe("executor", () => {
       }
     )
 
-    it("a bridge refusal code proves the script did not run and stays a clean failure", async () => {
-      const f = await throughBridge({
-        json: { ok: false, code: "unknown_script" },
-      })
+    it.each(["unknown_script", "automation_denied", "unavailable"])(
+      "a bridge %s code proves the script did not run and stays a clean failure",
+      async (code) => {
+        const f = await throughBridge({ json: { ok: false, code } })
+        expect(await f.executor.execute(f.id)).toEqual({
+          ok: false,
+          code: "upstream_error",
+        })
+        expect(intentStatus(s.db, f.id)?.state).toBe("failed")
+        expect(attempts(f.id)).toEqual(["execute"])
+        expect(actionsFor(f.id)).toContain("execute.failed.upstream_error")
+        expect(actionsFor(f.id)).not.toContain("execute.outcome_unknown")
+        expect(verifyChain(s.db).ok).toBe(true)
+      }
+    )
+
+    it("a bridge timeout code means the script may have run: outcome unknown, claim kept (#926)", async () => {
+      const f = await throughBridge({ json: { ok: false, code: "timeout" } })
       expect(await f.executor.execute(f.id)).toEqual({
         ok: false,
-        code: "upstream_error",
+        code: "outcome_unknown",
       })
-      expect(intentStatus(s.db, f.id)?.state).toBe("failed")
+      expect(f.bridge.requests).toHaveLength(1)
+      expect(intentStatus(s.db, f.id)?.state).toBe("approved")
       expect(attempts(f.id)).toEqual(["execute"])
-      expect(actionsFor(f.id)).toContain("execute.failed.upstream_error")
-      expect(actionsFor(f.id)).not.toContain("execute.outcome_unknown")
+      expect(actionsFor(f.id)).toContain("execute.outcome_unknown")
+      expect(actionsFor(f.id).some((a) => a.startsWith("execute.failed"))).toBe(
+        false
+      )
+      expect(await f.executor.execute(f.id)).toEqual({
+        ok: false,
+        code: "outcome_unresolved",
+      })
+      expect(f.bridge.requests).toHaveLength(1)
       expect(verifyChain(s.db).ok).toBe(true)
     })
   })
