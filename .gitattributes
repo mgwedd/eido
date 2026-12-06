@@ -1,0 +1,2 @@
+# The session bridge compares SHA-256 hashes of these scripts; line-ending conversion would change them.
+*.applescript text eol=lf
