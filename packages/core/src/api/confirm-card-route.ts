@@ -5,6 +5,10 @@ import type { CoreApiConfirmCardResponse, CoreApiError } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { confirmFieldProposal } from "../triage/cards"
 import type { TriageConfig } from "../triage/config"
+import {
+  pendingConfirmCard,
+  withConfirmFieldGuard,
+} from "../triage/confirm-guard"
 
 // POST /extractions/confirm-card (#852): the confirm card behind a deferred extraction line of the
 // morning brief. The line carries only the extraction id, so core picks the field: the
@@ -60,14 +64,6 @@ export function queueHref(intentId: string): string {
   return `/queue?intent=${encodeURIComponent(intentId)}`
 }
 
-function hasTable(db: DatabaseSync, name: string): boolean {
-  return (
-    db
-      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
-      .get(name) !== undefined
-  )
-}
-
 /** The lowest-confidence field of the extraction that is unconfirmed and still needs a card. */
 function pickField(
   db: DatabaseSync,
@@ -88,71 +84,36 @@ function pickField(
   return field !== undefined && isField(field) ? field : undefined
 }
 
-/** Intent ids already proposed for the field, by this route and by triage. */
-function knownIntentIds(
-  db: DatabaseSync,
-  extractionId: number,
-  field: Field
-): string[] {
-  const ids: string[] = []
-  if (hasTable(db, "deferred_confirm_cards")) {
-    const row = db
-      .prepare(
-        "SELECT intent_id FROM deferred_confirm_cards WHERE extraction_id = ? AND field = ?"
-      )
-      .get(extractionId, field)
-    if (row !== undefined) ids.push(String(row["intent_id"]))
-  }
-  if (hasTable(db, "events")) {
-    for (const row of db
-      .prepare(
-        `SELECT intent_id FROM events
-         WHERE kind = 'confirm-field' AND ref = ? AND fire_id = ?
-           AND disposition = 'card' AND intent_id IS NOT NULL
-         ORDER BY decided_at DESC`
-      )
-      .all(`ext:${String(extractionId)}`, field))
-      ids.push(String(row["intent_id"]))
-  }
-  return ids
-}
-
-/** The first of these intents the gate still holds as a pending confirm.field, else undefined. */
-async function pendingIntent(
-  gate: Pick<IntentClient, "status">,
-  ids: readonly string[]
-): Promise<string | undefined> {
-  for (const id of ids) {
-    try {
-      const status = await gate.status(id)
-      if (status.kind === "confirm.field" && status.state === "pending")
-        return status.id
-    } catch (error) {
-      // The gate no longer knows the intent (its store was reset): it holds nothing. Any other
-      // failure, including an unreachable gate, is the caller's to report.
-      if (!(error instanceof GateRequestError && error.status === 404))
-        throw error
-    }
-  }
-  return undefined
+const notFound: ConfirmCardResult = {
+  ok: false,
+  code: "not_found",
+  message: "no unconfirmed field to confirm for this extraction",
 }
 
 async function resolve(
   deps: ConfirmCardDeps,
   extractionId: number
 ): Promise<ConfirmCardResult> {
-  const notFound: ConfirmCardResult = {
-    ok: false,
-    code: "not_found",
-    message: "no unconfirmed field to confirm for this extraction",
-  }
   const cfg = await deps.config()
   const field = pickField(deps.db, extractionId, cfg.scan.confirmThreshold)
   if (field === undefined) return notFound
 
-  const existing = await pendingIntent(
+  return withConfirmFieldGuard(deps.db, extractionId, field, () =>
+    cardFor(deps, extractionId, field, cfg)
+  )
+}
+
+async function cardFor(
+  deps: ConfirmCardDeps,
+  extractionId: number,
+  field: Field,
+  cfg: TriageConfig
+): Promise<ConfirmCardResult> {
+  const existing = await pendingConfirmCard(
+    deps.db,
     deps.gate,
-    knownIntentIds(deps.db, extractionId, field)
+    extractionId,
+    field
   )
   if (existing !== undefined)
     return {
@@ -211,24 +172,12 @@ async function resolve(
 /**
  * The POST /extractions/confirm-card work. Errors: not_found (no such extraction, or nothing in
  * it left to confirm; nothing is proposed), gate_refused (the gate or its policy refused the card)
- * and, thrown for the handler to answer, GateUnavailableError. Calls for one extraction run one at
- * a time, so a second call sees the card the first one proposed.
+ * and, thrown for the handler to answer, GateUnavailableError. Calls for one field, and triage
+ * ticks proposing a card for it, run one at a time (`withConfirmFieldGuard`), so a second call
+ * sees the card the first one proposed.
  */
 export function createConfirmCardResolver(
   deps: ConfirmCardDeps
 ): ConfirmCardResolver {
-  const running = new Map<number, Promise<unknown>>()
-  return async (extractionId) => {
-    const before = running.get(extractionId) ?? Promise.resolve()
-    const run = before.then(
-      () => resolve(deps, extractionId),
-      () => resolve(deps, extractionId)
-    )
-    running.set(extractionId, run)
-    try {
-      return await run
-    } finally {
-      if (running.get(extractionId) === run) running.delete(extractionId)
-    }
-  }
+  return (extractionId) => resolve(deps, extractionId)
 }

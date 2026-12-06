@@ -75,7 +75,7 @@ export type ExtractorDeps = {
   db: DatabaseSync
   model: ModelClient
   config: ExtractionConfig
-  gate?: Pick<IntentClient, "propose">
+  gate?: Pick<IntentClient, "propose" | "status">
   /** The same local-day budget used by scheduled triage. Defaults to the standard UTC budget. */
   triage?: TriageConfig
   /** Per-field confidence. Default: 1.0 for a field that verified and parsed. */
