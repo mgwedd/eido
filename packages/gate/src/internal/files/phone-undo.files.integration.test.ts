@@ -320,6 +320,79 @@ describe("phone Undo through the real executor and file operations", () => {
     expect(f.snapshot()).toEqual([[SOURCE, BYTES]])
   })
 
+  it.each([
+    {
+      label: "create",
+      intent: {
+        kind: "file.create",
+        args: { root: "docs", path: CREATED, content: BYTES },
+      },
+      mutating: "trash",
+    },
+    {
+      label: "rename",
+      intent: {
+        kind: "file.rename",
+        args: { root: "docs", path: SOURCE, newName: RENAMED },
+      },
+      mutating: "move",
+    },
+    {
+      label: "move",
+      intent: {
+        kind: "file.move",
+        args: { root: "docs", path: SOURCE, toPath: MOVED },
+      },
+      mutating: "move",
+    },
+  ] as const satisfies readonly {
+    label: string
+    intent: Intent
+    mutating: string
+  }[])(
+    "runs the inverse of a $label once when two Undo requests arrive together",
+    async ({ intent, mutating }) => {
+      const f = await world()
+      const id = await f.execute(intent)
+      const callsBefore = f.helper.mock.calls.length
+      const apply = f.helper.getMockImplementation()
+      if (apply === undefined) throw new Error("helper double missing")
+      // Hold the first mutating call open so the second request arrives while it is in flight.
+      let entered: (() => void) | undefined
+      const started = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      let release: (() => void) | undefined
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      f.helper.mockImplementation(async (request, ...rest) => {
+        if (request.op === mutating) {
+          entered?.()
+          await held
+        }
+        return apply(request, ...rest)
+      })
+      const first = call(f.handler, `/executions/${id}/undo`, f.cookie)
+      await started
+      const second = await call(f.handler, `/executions/${id}/undo`, f.cookie)
+      release?.()
+      const responses = [await first, second]
+      expect(responses.map((response) => response.status).sort()).toEqual([
+        200, 409,
+      ])
+      expect(
+        helperOps(f)
+          .slice(callsBefore)
+          .filter((op) => op === mutating)
+      ).toEqual([mutating])
+      expect(
+        auditRows(f.db).filter((row) => row.action === "undo")
+      ).toHaveLength(1)
+      expect((await projection(f.handler, f.cookie, id))?.undo).toBe("done")
+    }
+  )
+
   it("undoes a signed delete by restoring the trashed file once", async () => {
     const f = await world()
     const id = await f.execute({
