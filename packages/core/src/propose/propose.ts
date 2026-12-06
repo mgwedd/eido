@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError } from "@eido/gate"
-import type { IntentClient, IntentState, Tier } from "@eido/gate"
+import type { AppleClient, IntentClient, IntentState, Tier } from "@eido/gate"
 import { INTENT_KINDS } from "@eido/schemas"
 import type { GateIntentInjection, Intent } from "@eido/schemas"
 import {
@@ -12,15 +12,22 @@ import { loadAppleTargets } from "../connectors/apple/targets"
 import type { AppleTargetsRequest } from "../connectors/apple/targets"
 import { renderAppleTargetsBlock } from "../context/apple-targets"
 import { assembleContext } from "../context/assemble"
+import {
+  listMatchingReminders,
+  renderRemindersBlock,
+} from "../context/reminders"
 import { listOpenTodos, renderTodosBlock } from "../context/todos"
 import { listMatchingEvents, renderEventsBlock } from "../context/events"
 import type { EventLine } from "../context/events"
 import {
   APPLE_EVENT_CREATE_KIND,
   APPLE_EVENT_UPDATE_KIND,
+  APPLE_REMINDER_COMPLETE_KIND,
   APPLE_REMINDER_CREATE_KIND,
   ID_DEPENDENT_THINGS_KINDS,
   namesEventCreation,
+  namesReminderCompletion,
+  namesReminderCreation,
   selectTools,
 } from "../context/tools"
 import { PromptTooLargeError } from "../inference/errors"
@@ -93,9 +100,13 @@ export interface ProposeDeps {
   /**
    * Set when the Apple connector is configured: the read client and the calendars the owner
    * exposed. Without it no Apple create kind is offered, since the model could not name a
-   * calendar or list (#948).
+   * calendar or list (#948), nor `apple.reminder_complete`, since it could not name a reminder
+   * (#956).
    */
-  apple?: Pick<AppleTargetsRequest, "client" | "selection">
+  apple?: {
+    client: AppleTargetsRequest["client"] & Pick<AppleClient, "listReminders">
+    selection?: AppleTargetsRequest["selection"]
+  }
   now?: () => Date
 }
 
@@ -142,7 +153,8 @@ function gateFailures(
 
 /**
  * What `fence` found in the pack's members and in the fenced blocks added to the prompt (the
- * Todos and Events blocks, whose titles come from Things and the calendar), for the gate's
+ * Todos, Events, Apple reminders and Apple targets blocks, whose titles come from Things and
+ * the calendars), for the gate's
  * approval card: every reason anything was flagged for, in the fence's fixed order. Absent when
  * nothing was flagged, so a proposal from clean material carries no flag.
  */
@@ -261,13 +273,35 @@ export async function proposeIntents(
   const updateTargets =
     best?.appleUpdate === true ? appleUpdateTargets(deps.db, events.events) : []
   const appleUpdate = updateTargets.length > 0
+  // `apple.reminder_complete` names a reminder the Reminders block listed (#956). Reading them asks
+  // EventKit, so it happens only when the kind is picked and the Apple connector is configured; like
+  // to-dos, nothing is offered when no reminder matched or the two best matches tie.
+  const listedReminders =
+    deps.apple !== undefined && picked.includes(APPLE_REMINDER_COMPLETE_KIND)
+      ? await listMatchingReminders({
+          client: deps.apple.client,
+          text: request.text,
+          now: deps.now?.() ?? new Date(),
+        })
+      : { reminders: [], matched: 0, ambiguous: false }
+  const reminders = listedReminders.ambiguous
+    ? { reminders: [], matched: 0 }
+    : listedReminders
+  const reminderComplete = reminders.reminders.length > 0
   // The create kinds name a calendar or reminder list the Helper listed. A request that only
   // changes an event the model can update is not offered a create beside it, so the event is not
-  // added twice. Reading the lists asks EventKit, so it happens only when a create kind is picked.
+  // added twice. Nor is a request that only finishes a reminder, whether or not one matched: with
+  // no reminder to complete the model can only decline, not add a reminder for what is done.
+  // Reading the lists asks EventKit, so it happens only when a create kind is picked.
   const wantsEvent =
     picked.includes(APPLE_EVENT_CREATE_KIND) &&
     !(appleUpdate && !namesEventCreation(request.text))
-  const wantsList = picked.includes(APPLE_REMINDER_CREATE_KIND)
+  const wantsList =
+    picked.includes(APPLE_REMINDER_CREATE_KIND) &&
+    !(
+      namesReminderCompletion(request.text) &&
+      !namesReminderCreation(request.text)
+    )
   const appleTargets =
     deps.apple === undefined || !(wantsEvent || wantsList)
       ? { calendars: [], reminderLists: [] }
@@ -280,6 +314,7 @@ export async function proposeIntents(
       !(todos.todos.length === 0 && ID_DEPENDENT_THINGS_KINDS.has(k)) &&
       !(readOnlyTarget && ID_DEPENDENT_CALENDAR_KINDS.has(k)) &&
       !(k === APPLE_EVENT_UPDATE_KIND && !appleUpdate) &&
+      !(k === APPLE_REMINDER_COMPLETE_KIND && !reminderComplete) &&
       !(k === APPLE_EVENT_CREATE_KIND && appleTargets.calendars.length === 0) &&
       !(
         k === APPLE_REMINDER_CREATE_KIND &&
@@ -311,6 +346,7 @@ export async function proposeIntents(
     kinds,
     todos: renderTodosBlock(todos),
     events: renderEventsBlock(events, { appleUpdate }),
+    reminders: renderRemindersBlock(reminders),
     appleTargets: renderAppleTargetsBlock({
       calendars: kinds.includes(APPLE_EVENT_CREATE_KIND)
         ? appleTargets.calendars
@@ -335,11 +371,13 @@ export async function proposeIntents(
     appleUpdates: appleUpdate ? updateTargets : [],
     appleCalendarIds: new Set(appleTargets.calendars.map((c) => c.id)),
     appleReminderListIds: new Set(appleTargets.reminderLists.map((l) => l.id)),
+    appleReminderIds: new Set(reminders.reminders.map((r) => r.id)),
     ...(draft === undefined ? {} : { draft }),
   }
   const injection = injectionFlag(pack, [
     ...input.todos,
     ...input.events,
+    ...input.reminders,
     ...input.appleTargets,
   ])
   const sources = {

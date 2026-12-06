@@ -9,6 +9,8 @@ import {
   ID_DEPENDENT_THINGS_KINDS,
   detectAreas,
   namesEventCreation,
+  namesReminderCompletion,
+  namesReminderCreation,
   selectTools,
 } from "./tools"
 
@@ -113,7 +115,7 @@ describe("selectTools", () => {
     ).toEqual([])
   })
 
-  test("the Apple kinds are offered for a propose request that names their area; apple.reminder_complete never", () => {
+  test("the Apple kinds are offered for a propose request that names their area; apple.reminder_complete only for a request that finishes a reminder", () => {
     const apple = (text: string, task: "ask" | "propose" = "propose") =>
       names(selectTools({ text, task }, CATALOG)).filter((n) =>
         n.startsWith("apple.")
@@ -135,8 +137,20 @@ describe("selectTools", () => {
       "apple.reminder_create",
     ])
     expect(apple("mark the reminder as complete")).toEqual([
+      "apple.reminder_complete",
       "apple.reminder_create",
     ])
+    expect(apple("mark the passport reminder as done")).toEqual([
+      "apple.reminder_complete",
+      "apple.reminder_create",
+    ])
+    expect(apple("tick off the dentist reminder")).toContain(
+      "apple.reminder_complete"
+    )
+    expect(apple("remind me to finish the report")).toEqual([
+      "apple.reminder_create",
+    ])
+    expect(apple("mark the passport reminder as done", "ask")).toEqual([])
     expect(apple("move the dentist appointment to friday", "ask")).toEqual([])
     expect(apple("remind me to call Cleo", "ask")).toEqual([])
     expect(apple("archive the invoice emails")).toEqual([])
@@ -157,6 +171,7 @@ describe("selectTools", () => {
       "add the dentist to my calendar, move the meeting and cancel the invite",
       "remind me to call Cleo tomorrow",
       "set a reminder for the meeting",
+      "mark the passport reminder as done",
       "rename the PDF in the documents folder",
       "add a todo, complete the task and start a new project called Garden",
       "cancel, complete, reschedule and update my todo",
@@ -170,6 +185,7 @@ describe("selectTools", () => {
     )
     expect([...offered].filter((kind) => !operated.has(kind))).toEqual([])
     expect(offered).toContain("apple.reminder_create")
+    expect(offered).toContain("apple.reminder_complete")
   })
 
   test("a gate-derived restore intent is never offered to the model", () => {
@@ -309,5 +325,26 @@ describe("detectAreas", () => {
     ])
     expect(detectAreas("add a todo and email it")).toEqual(["email", "things"])
     expect(detectAreas("nothing relevant")).toEqual([])
+  })
+})
+
+describe("reminder request wording", () => {
+  test.each([
+    ["mark the passport reminder as done", true],
+    ["complete the dentist reminders", true],
+    ["tick off my reminder about the bins", true],
+    ["remind me to finish the report", false],
+    ["I am done, remind me tomorrow", false],
+  ])("namesReminderCompletion(%j) is %s", (text, expected) => {
+    expect(namesReminderCompletion(text)).toBe(expected)
+  })
+
+  test.each([
+    ["add a reminder to call Cleo", true],
+    ["remind me to call Cleo", true],
+    ["mark the passport reminder as done", false],
+    ["mark the passport reminder as done and remind me next week", true],
+  ])("namesReminderCreation(%j) is %s", (text, expected) => {
+    expect(namesReminderCreation(text)).toBe(expected)
   })
 })

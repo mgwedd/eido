@@ -435,3 +435,36 @@ describe("checkReply Apple creates", () => {
     expect(checkReply(reply(reminder("list-1")), bare, 5).ok).toBe(false)
   })
 })
+
+describe("checkReply Apple reminder completes", () => {
+  const context = {
+    kinds: new Set(["apple.reminder_complete"]),
+    referable: [],
+    appleReminderIds: new Set(["rem-1"]),
+  }
+  const complete = (id: string) => ({
+    kind: "apple.reminder_complete",
+    args: { id },
+  })
+
+  test("a listed reminder passes", () => {
+    expect(checkReply(reply(complete("rem-1")), context, 5).ok).toBe(true)
+  })
+
+  test("an id the Reminders block did not show names args.id", () => {
+    expect(checkReply(reply(complete("rem-9")), context, 5)).toEqual({
+      ok: false,
+      failures: [{ code: "unknown_reference", path: "$.intents[0].args.id" }],
+    })
+  })
+
+  test("with no reminders shown, any complete is refused", () => {
+    const bare = { kinds: context.kinds, referable: [] }
+    expect(checkReply(reply(complete("rem-1")), bare, 5).ok).toBe(false)
+  })
+
+  test("a to-do id the Todos block showed does not satisfy a reminder complete", () => {
+    const mixed = { ...context, todoIds: new Set(["todo-1"]) }
+    expect(checkReply(reply(complete("todo-1")), mixed, 5).ok).toBe(false)
+  })
+})

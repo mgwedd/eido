@@ -54,7 +54,7 @@ afterEach(async () => {
 
 function fakeHelper(): Pick<
   AppleClient,
-  "listCalendars" | "listReminderLists"
+  "listCalendars" | "listReminderLists" | "listReminders"
 > {
   return {
     listCalendars: vi.fn(() =>
@@ -70,6 +70,7 @@ function fakeHelper(): Pick<
         calendars: [{ id: "list-1", title: "Tasks", writable: true }],
       })
     ),
+    listReminders: vi.fn(() => Promise.resolve({ reminders: [] })),
   }
 }
 
