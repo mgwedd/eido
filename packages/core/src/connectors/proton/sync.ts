@@ -29,7 +29,16 @@ export type SyncOptions = {
   parser?: Parser
   /** Called after each batch commits, with the documents that batch submitted. */
   onIngested?: (documents: readonly IndexedDocument[]) => void
+  /** Most already indexed messages one folder run reads again for a PDF. Defaults to `REPARSE_LIMIT`. */
+  reparseLimit?: number
 }
+
+/**
+ * How many already indexed messages one folder run reads again, on a full sync, to backfill the
+ * pages of a PDF indexed before PDF parsing. A message whose PDF never parses is retried on each
+ * full sync, so the bound keeps a run's parser work finite.
+ */
+export const REPARSE_LIMIT = 50
 
 export type FolderSyncResult = {
   folder: string
@@ -84,9 +93,11 @@ async function toDocuments(
   entityId: string,
   mailboxId: string,
   knownDomains: ReadonlySet<string>,
-  parser: Parser | undefined
+  parserFor: (messageId: string | undefined) => Parser | undefined
 ): Promise<IndexedDocument[]> {
   const parsed = await parseMessage(raw)
+  // Chosen once the Message-ID is known, so a message the sync skips never costs a PDF parse.
+  const parser = parserFor(parsed.messageId)
   const mailSignals = computeMailSignals(parsed, { knownDomains })
   const contentHash = sha256(raw)
   // The Message-ID is the stable identity; a UID is only unique within one UIDVALIDITY epoch.
@@ -205,6 +216,18 @@ export async function syncFolder(
      JOIN mail_message_mailboxes m ON m.sha256 = d.sha256
      WHERE t.message_id = ? AND d.source = ? AND m.mailbox_id = ? LIMIT 1`
   )
+  // A message with a PDF attachment that has no text and no pages was indexed before PDF parsing.
+  const legacyPdf = db.prepare(
+    `SELECT 1 FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+     WHERE d.source = ? AND t.attachment_of = ? AND d.mime = 'application/pdf' AND t.body = ''
+       AND NOT EXISTS (SELECT 1 FROM document_pages p WHERE p.sha256 = d.sha256)
+     LIMIT 1`
+  )
+  // Only a folder read from its first UID is a full sync; an incremental run never reads old mail.
+  let reparseBudget =
+    options.parser !== undefined && covered === 0
+      ? (options.reparseLimit ?? REPARSE_LIMIT)
+      : 0
   let inserted = 0
   let skipped = 0
   while (covered + 1 < state.uidNext) {
@@ -223,6 +246,7 @@ export async function syncFolder(
     let duplicates = 0
     const knownDomains = correspondentDomains(db)
     for (const message of fetched) {
+      const decision: { action: "new" | "reparse" | "skip" } = { action: "new" }
       const docs = await toDocuments(
         message.raw,
         folder,
@@ -231,18 +255,30 @@ export async function syncFolder(
         entityId,
         account.accountRef,
         knownDomains,
-        options.parser
+        (id) => {
+          if (id === undefined) return options.parser
+          if (seen.has(id)) decision.action = "skip"
+          else if (
+            known.get(
+              id,
+              CONNECTOR,
+              account.accountRef.trim().toLowerCase()
+            ) !== undefined
+          )
+            decision.action =
+              reparseBudget > 0 && legacyPdf.get(CONNECTOR, id) !== undefined
+                ? "reparse"
+                : "skip"
+          return decision.action === "skip" ? undefined : options.parser
+        }
       )
-      const id = docs[0]?.headers?.messageId
-      if (
-        id !== undefined &&
-        (seen.has(id) ||
-          known.get(id, CONNECTOR, account.accountRef.trim().toLowerCase()) !==
-            undefined)
-      ) {
+      if (decision.action === "skip") {
         duplicates++
         continue
       }
+      // The index keeps a reparsed message and its attachments as stored and only adds the pages.
+      if (decision.action === "reparse") reparseBudget--
+      const id = docs[0]?.headers?.messageId
       if (id !== undefined) seen.add(id)
       documents.push(...docs)
     }
@@ -261,7 +297,8 @@ export async function syncFolder(
         uidvalidity: state.uidValidity,
       })
     )
-    if (result.inserted > 0) options.onIngested?.(documents)
+    if (result.inserted > 0 || result.pagesStored > 0)
+      options.onIngested?.(documents)
     inserted += result.inserted
     skipped += result.skipped + duplicates + skippedUids.length
     covered = last
