@@ -192,6 +192,38 @@ describe("Things answers from the session bridge", () => {
     }
   )
 
+  test("the bridge's timeout code says the script may have run", async () => {
+    const error = await answered({ ok: false, code: "timeout" })("add-todo", [
+      "a",
+      "b",
+      "",
+      "",
+      "",
+      "",
+    ]).catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: "things_unavailable" })
+    expect(outcomeUnknown(error)).toBe(true)
+    expect(sentNothing(error)).toBe(false)
+  })
+
+  test.each(["unknown_script", "unavailable", "invalid_request"])(
+    "the bridge's %s code proves nothing ran, so it is not an unknown outcome",
+    async (code) => {
+      const error = await answered({ ok: false, code })("list-areas").catch(
+        (e: unknown) => e
+      )
+      expect(outcomeUnknown(error)).toBe(false)
+    }
+  )
+
+  test("the bridge's automation_denied code is not an unknown outcome", async () => {
+    const error = await answered({ ok: false, code: "automation_denied" })(
+      "list-areas"
+    ).catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: "automation_denied" })
+    expect(outcomeUnknown(error)).toBe(false)
+  })
+
   test("refuses stdout over the direct runner's 5 MiB limit", async () => {
     await expect(
       answered(stdoutOf(Buffer.alloc(MAX_OUTPUT_BYTES + 1, 0x61)))("list-areas")

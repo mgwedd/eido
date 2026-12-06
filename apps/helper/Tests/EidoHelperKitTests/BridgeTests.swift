@@ -484,7 +484,7 @@ final class BridgeTests: XCTestCase {
         "automation_denied"
       ),
       (.exited(status: 1, stdout: Data(), stderr: Data("synthetic failure".utf8)), "unavailable"),
-      (.timedOut, "unavailable"),
+      (.timedOut, "timeout"),
       (.overflow, "unavailable"),
       (.failedToStart, "unavailable"),
     ]

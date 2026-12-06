@@ -13,6 +13,7 @@ import type {
 } from "@eido/schemas"
 import {
   BRIDGE_MAX_RESPONSE_BYTES,
+  SessionBridgeOutcomeUnknownError,
   SessionBridgeRefusal,
   SessionUnavailableError,
   bridgeStdout,
@@ -68,8 +69,14 @@ export async function runThingsScript(
     const timer = setTimeout(() => {
       killed = true
       child.kill("SIGKILL")
+      // A script killed at its limit may already have changed Things (#926), so a write whose
+      // script timed out is an unknown outcome, never a clean failure.
       reject(
-        new ThingsError("things_unavailable", "osascript execution timed out")
+        new ThingsError("things_unavailable", "osascript execution timed out", {
+          cause: new SessionBridgeOutcomeUnknownError(
+            "osascript timed out after it was started"
+          ),
+        })
       )
     }, SCRIPT_TIMEOUT_MS)
 
@@ -169,6 +176,17 @@ export function bridgeThingsRunner(bridge: SessionBridge): ThingsScriptRunner {
         throw new ThingsError(
           "automation_denied",
           "macOS Automation permission denied for Things"
+        )
+      // The bridge killed the script at its limit (#926): the script may have run.
+      if (error instanceof SessionBridgeRefusal && error.code === "timeout")
+        throw new ThingsError(
+          "things_unavailable",
+          "Things timed out through the session bridge",
+          {
+            cause: new SessionBridgeOutcomeUnknownError(
+              "the session bridge timed out the Things script"
+            ),
+          }
         )
       throw new ThingsError(
         "things_unavailable",

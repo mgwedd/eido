@@ -19,6 +19,7 @@ describe("the session bridge's stdout answer (#826)", () => {
       "frame_too_large",
       "automation_denied",
       "root_not_approved",
+      "timeout",
       "unavailable",
     ])
       expect(validateGateSessionBridgeResponse({ ok: false, code }).ok).toBe(

@@ -361,6 +361,9 @@ public final class BridgeHandler: @unchecked Sendable {
           environment: ["PATH": "/usr/bin:/bin"], stdin: source,
           outputLimit: ThingsScripts.outputLimit, timeout: ThingsScripts.timeout)
       }
+      // A script killed at its limit may already have changed Things, so the gate must not
+      // read the answer as proof that nothing ran (#926).
+      if case .timedOut = outcome { return BridgeFrame.failure(.timeout) }
       guard case .exited(let status, let stdout, let stderr) = outcome else {
         return BridgeFrame.failure(.unavailable)
       }
