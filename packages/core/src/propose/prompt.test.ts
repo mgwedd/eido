@@ -9,6 +9,7 @@ import {
   replySchemaFor,
   retryNote,
   APPLE_EVENT_UPDATE_NOTE,
+  APPLE_REMINDER_COMPLETE_NOTE,
   TODO_ARG_ORDER_NOTE,
 } from "./prompt"
 
@@ -265,5 +266,47 @@ describe("buildProposalRequest apple event update note", () => {
     )
     expect(build(["calendar.edit"])).not.toContain(APPLE_EVENT_UPDATE_NOTE)
     expect(PROPOSE_SYSTEM_PROMPT).not.toContain(APPLE_EVENT_UPDATE_NOTE)
+  })
+})
+
+describe("buildProposalRequest apple reminder complete", () => {
+  const reminders = [
+    "\n\nApple reminders you may refer to:\n",
+    fence(toMaterial("- id=rem-1 | Renew passport", { source: "document" })),
+  ]
+  const build = (kinds: string[], withBlock = true) =>
+    plainContent(
+      buildProposalRequest({
+        request: "Mark the passport reminder as done.",
+        pack,
+        referable: [],
+        kinds,
+        ...(withBlock ? { reminders } : {}),
+      }).messages[0]?.content ?? "",
+      "B"
+    )
+
+  test("the note follows the request only when apple.reminder_complete is offered, and never sits in the stable prefix", () => {
+    const offered = build(["apple.reminder_complete"])
+    expect(offered.slice(offered.indexOf("Owner request:"))).toBe(
+      `Owner request:\nMark the passport reminder as done.\n\n${APPLE_REMINDER_COMPLETE_NOTE}`
+    )
+    expect(build(["apple.reminder_create"])).not.toContain(
+      APPLE_REMINDER_COMPLETE_NOTE
+    )
+    expect(PROPOSE_SYSTEM_PROMPT).not.toContain(APPLE_REMINDER_COMPLETE_NOTE)
+  })
+
+  test("the Reminders block sits after the pack and before the request", () => {
+    const text = build(["apple.reminder_complete"])
+    expect(text.indexOf("Renew passport")).toBeGreaterThan(
+      text.indexOf("Lorem ipsum.")
+    )
+    expect(text.indexOf("Renew passport")).toBeLessThan(
+      text.indexOf("Owner request:")
+    )
+    expect(build(["apple.reminder_complete"], false)).not.toContain(
+      "Apple reminders you may refer to"
+    )
   })
 })

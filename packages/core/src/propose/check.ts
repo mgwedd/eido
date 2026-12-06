@@ -32,6 +32,11 @@ export interface CheckContext {
   appleCalendarIds?: ReadonlySet<string>
   appleReminderListIds?: ReadonlySet<string>
   /**
+   * The ids of the reminders the Reminders block showed: `apple.reminder_complete` may name only
+   * one of these (#956).
+   */
+  appleReminderIds?: ReadonlySet<string>
+  /**
    * Set for a reply draft: every `email.draft` must go only to people on the seed's thread, with
    * no bcc, and reply only to the seed message.
    */
@@ -144,6 +149,18 @@ function appleCreateFailures(
   return []
 }
 
+/** An Apple reminder complete must name a reminder that the Reminders block showed. */
+function appleCompleteFailures(
+  intent: Intent,
+  at: string,
+  shown: ReadonlySet<string>
+): ProposalFailure[] {
+  if (intent.kind !== "apple.reminder_complete") return []
+  return shown.has(intent.args.id)
+    ? []
+    : [{ code: "unknown_reference", path: `${at}.args.id` }]
+}
+
 /**
  * An `apple.event_update` replaces the whole event, so a location or notes the model left out would
  * be cleared. Fill each from the indexed event when the model did not set it; a field the model set
@@ -246,6 +263,11 @@ export function checkReply(
         : appleEventFailures(intent, at, context.isAppleEvent)),
       ...appleUpdateFailures(intent, at, context.appleUpdates ?? []),
       ...appleCreateFailures(intent, at, context),
+      ...appleCompleteFailures(
+        intent,
+        at,
+        context.appleReminderIds ?? new Set()
+      ),
       ...(context.draft === undefined
         ? []
         : draftFailures(intent, at, context.draft)),

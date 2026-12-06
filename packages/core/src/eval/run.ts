@@ -154,7 +154,7 @@ function seedEvents(
   }
 }
 
-/** A Helper that lists the case's reminder lists, all writable, and no calendars. */
+/** A Helper that lists the case's reminder lists, all writable, and no calendars or reminders. */
 function appleListsFor(
   lists: readonly EvalReminderList[]
 ): NonNullable<ProposeDeps["apple"]>["client"] {
@@ -164,6 +164,7 @@ function appleListsFor(
       Promise.resolve({
         calendars: lists.map((l) => ({ ...l, writable: true })),
       }),
+    listReminders: () => Promise.resolve({ reminders: [] }),
   }
 }
 

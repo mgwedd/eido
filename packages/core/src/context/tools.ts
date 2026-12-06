@@ -85,17 +85,45 @@ function actsOnExistingTodoOnly(text: string): boolean {
  * the id and calendar id the Events block shows, so like the Things verbs above it is offered only
  * for a calendar request and the caller drops it unless the best matching event can take it. The
  * create kinds (#948) name a calendar or reminder list the Apple targets block shows, so the caller
- * drops them unless the Apple connector is configured and listed a writable one. The gate has no
- * Apple event delete, so there is no cancel kind to offer, and `apple.reminder_complete` needs the id
- * of an existing reminder, which no block of the pack shows, so it is not offered.
+ * drops them unless the Apple connector is configured and listed a writable one.
+ * `apple.reminder_complete` (#956) names an existing reminder by the id the Reminders block shows,
+ * so it is offered only for a request that names completing a reminder and the caller drops it
+ * unless a listed reminder matched. The gate has no Apple event delete, so there is no cancel kind
+ * to offer.
  */
 export const APPLE_EVENT_UPDATE_KIND = "apple.event_update"
 export const APPLE_EVENT_CREATE_KIND = "apple.event_create"
 export const APPLE_REMINDER_CREATE_KIND = "apple.reminder_create"
+export const APPLE_REMINDER_COMPLETE_KIND = "apple.reminder_complete"
 
 /** A request for a reminder, which `apple.reminder_create` carries out. */
 const REMINDER_WORDS = /\b(reminders?|remind(s|ed|ing)?)\b/i
 const REMINDER_WORDS_ALL = new RegExp(REMINDER_WORDS.source, "gi")
+
+/**
+ * A request that names an existing reminder (the noun, not "remind me") and finishing it: "mark the
+ * passport reminder as done". "Remind me to finish the report" names no existing reminder.
+ */
+const REMINDER_NOUN = /\breminders?\b/i
+const REMINDER_DONE =
+  /\b(complet(e|es|ed|ing)|finish(es|ed|ing)?|done|(check|tick)(ed)?\s+off)\b/i
+
+/**
+ * Whether a request marks an existing reminder done. The caller leaves `apple.reminder_create` out
+ * beside `apple.reminder_complete` unless `namesReminderCreation`, so the model cannot add a
+ * second reminder for what the owner only finished.
+ */
+export function namesReminderCompletion(text: string): boolean {
+  return REMINDER_NOUN.test(text) && REMINDER_DONE.test(text)
+}
+
+const REMINDER_CREATION =
+  /\b(add|create|make|new|set(\s+up)?)\b|\bremind(s)?\s+(me|us)\b/i
+
+/** Whether a request asks for a new reminder: "add a reminder to ...", "remind me to ...". */
+export function namesReminderCreation(text: string): boolean {
+  return REMINDER_CREATION.test(text.replace(FIELD_ADD, ""))
+}
 
 // A request that starts something on the calendar. An update such as "move the dentist
 // appointment" holds none of these, so it is not offered a create beside the update.
@@ -177,6 +205,10 @@ export function selectTools(
         )
       if (name === APPLE_REMINDER_CREATE_KIND)
         return request.task === "propose" && REMINDER_WORDS.test(request.text)
+      if (name === APPLE_REMINDER_COMPLETE_KIND)
+        return (
+          request.task === "propose" && namesReminderCompletion(request.text)
+        )
       if (isRead(tool)) return true
       if (request.task !== "propose") return false
       if (

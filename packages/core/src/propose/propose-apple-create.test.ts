@@ -34,14 +34,18 @@ const LISTS = {
 
 function fakeClient(
   overrides: Partial<
-    Pick<AppleClient, "listCalendars" | "listReminderLists">
+    Pick<AppleClient, "listCalendars" | "listReminderLists" | "listReminders">
   > = {}
 ) {
   return {
     listCalendars: vi.fn(() => Promise.resolve(CALENDARS)),
     listReminderLists: vi.fn(() => Promise.resolve(LISTS)),
+    listReminders: vi.fn(() => Promise.resolve({ reminders: [] })),
     ...overrides,
-  } satisfies Pick<AppleClient, "listCalendars" | "listReminderLists">
+  } satisfies Pick<
+    AppleClient,
+    "listCalendars" | "listReminderLists" | "listReminders"
+  >
 }
 
 async function setup(

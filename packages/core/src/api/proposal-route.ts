@@ -28,10 +28,13 @@ export interface ProposalRouteDeps {
   maxIntentsPerRequest: number
   /**
    * Set when the Apple connector is configured (`EIDO_APPLE_CALENDARS`): the Helper read client
-   * and the calendars the owner exposed. Unset: no Apple create kind is offered.
+   * and the calendars the owner exposed. Unset: no Apple write kind is offered.
    */
   apple?: {
-    client: Pick<AppleClient, "listCalendars" | "listReminderLists">
+    client: Pick<
+      AppleClient,
+      "listCalendars" | "listReminderLists" | "listReminders"
+    >
     selection: AppleCalendarSelection
   }
   now?: () => Date
