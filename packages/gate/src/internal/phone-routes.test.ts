@@ -1369,24 +1369,29 @@ describe("phoneHandler: session", () => {
     expect(JSON.stringify(failed.body)).not.toContain("secretmarker")
   })
 
+  const UNDO_REFUSED = "this execution cannot be undone"
+  const UNDO_FAILED = "undo could not be completed"
+  const UNDO_UNKNOWN = "the undo may have run; its outcome is unknown"
+
   it.each([
-    ["not_found", 404, "not_found"],
-    ["undo_not_allowed", 409, "already_decided"],
-    ["no_inverse", 409, "already_decided"],
-    ["unsafe_inverse", 409, "already_decided"],
-    ["invalid_inverse", 409, "already_decided"],
-    ["record_mismatch", 409, "already_decided"],
-    ["outcome_unresolved", 409, "already_decided"],
-    ["outcome_unknown", 409, "already_decided"],
-    ["upstream_error", 503, "unavailable"],
-    ["session_unavailable", 503, "unavailable"],
-    ["connector_unavailable", 503, "unavailable"],
-    ["connector_misconfigured", 503, "unavailable"],
-    ["unknown_writer", 503, "unavailable"],
-    ["changed_during_execution", 503, "unavailable"],
+    ["not_found", 404, "not_found", "no such execution"],
+    ["undo_not_allowed", 409, "already_decided", UNDO_REFUSED],
+    ["no_inverse", 409, "already_decided", UNDO_REFUSED],
+    ["unsafe_inverse", 409, "already_decided", UNDO_REFUSED],
+    ["invalid_inverse", 409, "already_decided", UNDO_REFUSED],
+    ["record_mismatch", 409, "already_decided", UNDO_REFUSED],
+    // The undo may have run (#922): never the 409 that says nothing moved.
+    ["outcome_unresolved", 503, "unavailable", UNDO_UNKNOWN],
+    ["outcome_unknown", 503, "unavailable", UNDO_UNKNOWN],
+    ["changed_during_execution", 503, "unavailable", UNDO_UNKNOWN],
+    ["upstream_error", 503, "unavailable", UNDO_FAILED],
+    ["session_unavailable", 503, "unavailable", UNDO_FAILED],
+    ["connector_unavailable", 503, "unavailable", UNDO_FAILED],
+    ["connector_misconfigured", 503, "unavailable", UNDO_FAILED],
+    ["unknown_writer", 503, "unavailable", UNDO_FAILED],
   ] as const)(
     "maps executor refusal %s to a bounded response",
-    async (executorCode, status, errorCode) => {
+    async (executorCode, status, errorCode, message) => {
       enrol(auth)
       const cookie = await signIn()
       const reply = await call(
@@ -1399,12 +1404,6 @@ describe("phoneHandler: session", () => {
         }
       )
       expect([reply.status, code(reply)]).toEqual([status, errorCode])
-      const message =
-        status === 404
-          ? "no such execution"
-          : status === 409
-            ? "this execution cannot be undone"
-            : "undo could not be completed"
       expect(reply.body).toEqual({ code: errorCode, message })
     }
   )

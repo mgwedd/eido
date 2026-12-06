@@ -359,6 +359,24 @@ unix("session bridge client", () => {
     expect(sentNothing(error)).toBe(false)
   })
 
+  test.each([
+    ["with no reply at all", Buffer.alloc(0)],
+    ["after half a reply frame", Buffer.from([0, 0, 0, 40, 0x7b, 0x22])],
+  ])(
+    "a bridge that read the whole request and then closed %s is an unknown outcome, never session_unavailable (#922)",
+    async (_name, raw) => {
+      const bridge = await fake(() => ({ raw }))
+      const error = await createSessionBridge(bridge.socketPath, TEST_OWNER_UID)
+        .call(things, call)
+        .catch((e: unknown) => e)
+      // The request reached the bridge in full, so it may have run before the connection ended.
+      expect(bridge.requests).toHaveLength(1)
+      expect(error).not.toBeInstanceOf(SessionUnavailableError)
+      expect(error).toBeInstanceOf(SessionBridgeOutcomeUnknownError)
+      expect(sentNothing(error)).toBe(false)
+    }
+  )
+
   test("a connection broken while the request is being written is an unknown outcome", async () => {
     const { dir, remove } = socketDir()
     cleanups.push(remove)

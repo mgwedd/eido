@@ -193,10 +193,10 @@ describe("Activity undo state around a file restore attempt", () => {
     // The helper is back and the restore would now succeed; the attempt is still never repeated.
     f.helper.mockImplementation(implementation)
     const retry = await call(f.handler, `/executions/${id}/undo`, f.cookie)
-    expect(retry.status).toBe(409)
+    expect(retry.status).toBe(503)
     expect(retry.body).toEqual({
-      code: "already_decided",
-      message: "this execution cannot be undone",
+      code: "unavailable",
+      message: "the undo may have run; its outcome is unknown",
     })
     expect((await projection(f.handler, f.cookie, id))?.undo).toBe("none")
     expect(f.helperOps()).toEqual(["trash", "list", "restore"])

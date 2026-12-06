@@ -312,13 +312,22 @@ export async function undo(
     if (result.code === "not_found") {
       return apiError(404, "not_found", "no such execution")
     }
+    // The undo may have run: the same rule that reports an execute as `unknown` (#922). It is
+    // never "cannot be undone" (409), which tells the owner nothing moved; the claim is kept, so
+    // a retry answers the same and the attempt is never repeated.
+    if (notRunOutcome(result.code, null) === "unknown") {
+      return apiError(
+        503,
+        "unavailable",
+        "the undo may have run; its outcome is unknown"
+      )
+    }
     if (
       result.code === "upstream_error" ||
       result.code === "session_unavailable" ||
       result.code === "connector_unavailable" ||
       result.code === "connector_misconfigured" ||
-      result.code === "unknown_writer" ||
-      result.code === "changed_during_execution"
+      result.code === "unknown_writer"
     ) {
       return apiError(503, "unavailable", "undo could not be completed")
     }
