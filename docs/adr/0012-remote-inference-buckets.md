@@ -1,0 +1,58 @@
+# 0012: Inference is local by default; a remote provider only for owner-assigned buckets
+
+Status: accepted (#1053). Not built: epic #1054. Every decision below is owner-reversible by amending this ADR; none is a claim about shipped code.
+Related: ADR 0001, 0003, 0005; #281 (fence), #304 (sensitivity), #471 (outbound allowlist), #306 and #303 (Apple).
+
+## Context
+
+The owner wants to choose, per kind of task, whether the local model or a remote vendor answers, for work that is not privacy sensitive. Today nothing can leave: `loopbackBaseUrl` (`packages/core/src/inference/client.ts`) refuses any non-loopback host and "Inference is local" is an invariant. Every model call goes through one `ModelClient` on the inference queue (`packages/core/src/inference/queue.ts`). The call sites today:
+
+| Task kind                  | Call site and lane                                                              | What the prompt holds                                   | Remote                             |
+| -------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------- |
+| `ask.plan`                 | `ask/ask.ts` step 1, foreground                                                 | today's date and the owner's typed question             | candidate                          |
+| `ask.answer`               | `ask/ask.ts` step 2, foreground                                                 | context pack: mail, documents, digests, history         | local only: fenced material        |
+| `conversation.compact`     | `conversation/compact.ts`, foreground (Ask) or background (digest)              | earlier turns, including answers built from material    | local only: derived from material  |
+| `digest.summarize`         | `digest/build.ts`, `runBatched`, background                                     | mail threads                                            | local only: mail                   |
+| `extraction.fields`        | `extraction/pipeline.ts` through `queuedModelClient`, background                | document and attachment passages                        | local only: files                  |
+| `extraction.document_type` | `extraction/document-type.ts`, background                                       | document text                                           | local only: files                  |
+| `propose.intents`          | `propose/propose.ts`, foreground; reply drafts (`api/reply-draft-route.ts`) too | owner's text, context pack, calendar, to-dos, reminders | local only: calendar and mail      |
+| `propose.sensitivity`      | `propose/sensitivity.ts`, from the Things and Apple facades                     | the text of a proposed write                            | local only: it is the guard (#304) |
+
+Triage and the brief call no model. The eval runners (`eval/`) use fixtures and stay local.
+
+## Decision
+
+1. **Invariant.** `AGENTS.md` now reads: "Inference is local by default. A request reaches a remote model only through the gate, for a task kind on the remote-eligible list in code, under an assignment the owner signed; mail, calendar, file and finance content and any fenced material never leave the Mac (ADR 0012; not built yet, so today every request is local)." The parenthesis goes when the epic closes.
+2. **Remote-eligible list.** A constant in the gate names the task kinds that may go remote. It starts as `ask.plan` only. Adding a kind is a code change with its own issue and review; no configuration, bucket or signed policy can add one.
+3. **Buckets.** A bucket is `{ name, kinds, maxInputTokens?, provider }`, where `provider` is `"local"` or `{ vendor, model }`. The ordered bucket list is evaluated first match wins; no match means local. A filter can only narrow. The filter vocabulary is `maxInputTokens` alone: sensitivity is a fixed deny (5), not an owner setting, and a `source` filter has nothing to select while material cannot leave.
+4. **Storage and editing.** The bucket list is gate control state: a signed `policy.set` with target `inference-routes`, stored and anchored like the sensitivity overlay (`packages/gate/src/internal/sensitivity.ts`, ADR 0005). Only the owner's passkey creates or changes it; a change replaces the whole list. Core reads the approved list from the gate's data-plane socket and holds no copy that outlives a request. The settings page has no design yet (#1058); until it ships there is no way to sign an assignment, so everything stays local.
+5. **Deny that no bucket overrides.** Checked twice, and either check refusing means the request runs locally:
+   - Core: the remote provider accepts only requests whose every message is a plain string. A request with a fenced block (`PromptPart`, #281) is refused before it is serialised, so no connector material can be sent. Vendor APIs take strings, so the token-level fence could not protect it anyway.
+   - Gate: the proxy checks the kind against the list in (2), the signed assignment, a per-kind size limit in code (`ask.plan`: 4 KiB of user text) and rate limit (`ask.plan`: 60 an hour), and runs `isDeterministicSensitive` over the outgoing text (addresses, phone numbers, long digit runs, health, legal and money terms). A match stays local.
+   - Residual risk: the gate cannot prove a short string holds no private fact. A compromised core could leak at most the per-kind size times the rate limit, and each call is audited.
+6. **Credentials and egress.** Vendor API keys live in the gate's vault, set by the signed secret ceremony (#661). Core calls `POST /inference/remote` on the data-plane socket with `{ kind, system, messages, jsonSchema?, maxTokens? }`; the gate adds the key and calls the vendor with `fetch`. One host per vendor: `api.anthropic.com`, `api.openai.com`, declared in `@eido/schemas` and added to the pf allowlist by `infra/host/egress.ts` (#471). A remote call is not an external write: it changes nothing outside. The signed assignment is its standing approval, so no approval per call.
+7. **Audit.** One audit-chain row per remote call, `inference.remote`, whose detail holds: task kind, bucket name, vendor, model, SHA-256 of the request and of the reply, input and output token counts, start time, duration, outcome. No prompt or reply text is stored or logged by the gate.
+8. **Provider interface.** `InferenceRequest` gains a required `kind`. `createRoutedClient({ local, remote, routes })` returns a `ModelClient`, so the queue and every caller keep `client.complete(request)`; the only caller change is naming its kind. `loopbackBaseUrl` stays and still guards the local provider. A remote refusal, error or timeout falls back to the local provider; remote is never required. A remote reply is model output: parsed by the caller's schema, never trusted.
+9. **Vendors.** Two, from their own documentation read on 2026-12-06:
+   - Anthropic API: no training on inputs or outputs by default; deleted within 30 days; flagged content kept up to 2 years ([retention](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), [training](https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training)).
+   - OpenAI API, Chat Completions only (the Responses API stores state for 30 days by default): no training by default; abuse-monitoring logs up to 30 days ([your data](https://developers.openai.com/api/docs/guides/your-data)).
+   - Unverified for both: whether a person reads flagged prompts on a standard account. Zero data retention needs each vendor's approval and is not assumed.
+   - Not included: the Gemini API. Its terms give no retention period for paid abuse logs and allow human review on the unpaid tier ([terms](https://aistudio.google.com/docs/terms)).
+
+## Apple
+
+- Private Cloud Compute is not a remote vendor (#306): it needs a managed entitlement and an App Store or ad-hoc provisioned app, takes strings only, can run on Google Cloud with no way to pin, leaves through macOS system daemons the gate cannot proxy, audit or allowlist, and has no API to confirm "Improve Siri & Apple Intelligence" is off.
+- Eido exposes no App Intents or Spotlight entities to Siri (#303): their results cannot be pinned on-device.
+- Either reopens only if Apple documents a path the gate can pin and audit.
+- Possible later local provider, not a ticket: Apple's on-device model (`SystemLanguageModel`, macOS 26+, about 3B parameters, 4,096-token context, per #306). It is local, so the invariant is untouched, but it would be called from the Swift helper (`apps/helper`), and its small context and string-only prompt mean it could serve only buckets with no fenced material.
+
+## Not decided, not built
+
+- Which further task kinds become remote-eligible. With (5), only `ask.plan` qualifies today, so the first build mostly proves the path (#1059).
+- Sending redacted or summarised material, streaming, tool use by a remote model, token probabilities, cost budgets, more than one local model.
+
+## Consequences
+
+- A bucket can never widen what leaves; only a code change to the list in (2) can, and that is a reviewed boundary change.
+- With no assignment, or with the gate or vendor down, Eido behaves as today.
+- The gate gains its first outbound call that carries prompt text. Its dependency allowlist does not change (`fetch` only).
