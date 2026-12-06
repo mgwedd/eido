@@ -1,4 +1,4 @@
-/* global APPROVAL_QUEUE_URL, SIGN_IN_URL, classifyRequest, isCacheableResponse, notificationForPush */
+/* global ACTIVITY_URL, APPROVAL_QUEUE_URL, SIGN_IN_URL, classifyRequest, isCacheableResponse, notificationForPush */
 /* Eido service worker. Routing and push rules live in sw-routing.js. */
 importScripts("/sw-routing.js")
 
@@ -99,7 +99,10 @@ self.addEventListener("push", function (event) {
 self.addEventListener("notificationclick", function (event) {
   event.notification.close()
   var data = event.notification.data
-  var path = data && data.url === SIGN_IN_URL ? SIGN_IN_URL : APPROVAL_QUEUE_URL
+  var path = APPROVAL_QUEUE_URL
+  if (data && (data.url === SIGN_IN_URL || data.url === ACTIVITY_URL)) {
+    path = data.url
+  }
   var target = new URL(path, self.location.origin).href
   event.waitUntil(
     self.clients

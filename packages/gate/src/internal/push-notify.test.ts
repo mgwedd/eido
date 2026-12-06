@@ -1,4 +1,10 @@
-import { createECDH, randomBytes, randomUUID } from "node:crypto"
+import {
+  createDecipheriv,
+  createECDH,
+  createHmac,
+  randomBytes,
+  randomUUID,
+} from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { append } from "./audit"
@@ -8,7 +14,12 @@ import {
   withControlApproval,
 } from "./control-approvals"
 import { propose } from "./intents"
-import { createPushNotifier, pushPayload, recoveryPayload } from "./push-notify"
+import {
+  createPushNotifier,
+  executionPayload,
+  pushPayload,
+  recoveryPayload,
+} from "./push-notify"
 import { generateVapidPrivateKey } from "./push-crypto"
 import {
   PushHostRefused,
@@ -832,6 +843,227 @@ describe("recovery alert push (issue 682)", () => {
       )
     } finally {
       noKey.close()
+      s.cleanup()
+    }
+  })
+})
+
+describe("execution alert push (#952)", () => {
+  function hkdf(salt: Buffer, ikm: Buffer, info: Buffer, size: number): Buffer {
+    const prk = createHmac("sha256", salt).update(ikm).digest()
+    return createHmac("sha256", prk)
+      .update(info)
+      .update(Buffer.from([1]))
+      .digest()
+      .subarray(0, size)
+  }
+
+  /** Decrypts an RFC 8291 aes128gcm body with the receiver's own keys, as the phone would. */
+  function open(
+    body: Uint8Array,
+    receiver: ReturnType<typeof createECDH>,
+    auth: string
+  ): string {
+    const wire = Buffer.from(body)
+    const salt = wire.subarray(0, 16)
+    const keyLength = wire.readUInt8(20)
+    const senderPublic = wire.subarray(21, 21 + keyLength)
+    const ikm = hkdf(
+      Buffer.from(auth, "base64url"),
+      receiver.computeSecret(senderPublic),
+      Buffer.concat([
+        Buffer.from("WebPush: info\0"),
+        receiver.getPublicKey(undefined, "uncompressed"),
+        senderPublic,
+      ]),
+      32
+    )
+    const cek = hkdf(
+      salt,
+      ikm,
+      Buffer.from("Content-Encoding: aes128gcm\0"),
+      16
+    )
+    const nonce = hkdf(salt, ikm, Buffer.from("Content-Encoding: nonce\0"), 12)
+    const record = wire.subarray(21 + keyLength)
+    const decipher = createDecipheriv("aes-128-gcm", cek, nonce)
+    decipher.setAuthTag(record.subarray(-16))
+    const padded = Buffer.concat([
+      decipher.update(record.subarray(0, -16)),
+      decipher.final(),
+    ])
+    // The last byte of the single record is the 0x02 padding delimiter.
+    return padded.subarray(0, -1).toString("utf8")
+  }
+
+  function subscribeWithKeys(s: ReturnType<typeof setup>, name: string) {
+    const receiver = createECDH("prime256v1")
+    receiver.generateKeys()
+    const auth = randomBytes(16).toString("base64url")
+    const subscription = {
+      endpoint: `https://web.push.apple.com/send/${name}`,
+      p256dh: receiver
+        .getPublicKey(undefined, "uncompressed")
+        .toString("base64url"),
+      auth,
+    }
+    const id = registerPushSubscription(
+      s.db,
+      subscription,
+      controlAuthorization(s.db, preparePushRegistration(s.db, subscription))
+    )
+    return { id, endpoint: subscription.endpoint, receiver, auth }
+  }
+
+  it.each(["refused", "failed", "unknown"] as const)(
+    "carries only the %s outcome, no intent and no version drift",
+    (outcome) => {
+      expect(executionPayload(outcome)).toBe(`{"v":1,"execution":"${outcome}"}`)
+    }
+  )
+
+  it("sends the outcome at once to every verified subscription, encrypted for each", async () => {
+    const s = setup()
+    const targets = [subscribeWithKeys(s, "one"), subscribeWithKeys(s, "two")]
+    const bodies = new Map<string, Uint8Array>()
+    const notifier = createPushNotifier({
+      db: s.db,
+      now: () => 5_000,
+      subject: "mailto:ops@example.invalid",
+      privateKey: () => Promise.resolve(privateKey()),
+      fetch: (url, init) => {
+        bodies.set(requestUrl(url), init?.body as Uint8Array)
+        return Promise.resolve(new Response(null, { status: 201 }))
+      },
+    })
+    try {
+      await notifier.notifyExecution("unknown")
+      expect(bodies.size).toBe(2)
+      for (const target of targets) {
+        const body = bodies.get(target.endpoint)
+        if (body === undefined) throw new Error("nothing was sent")
+        expect(open(body, target.receiver, target.auth)).toBe(
+          '{"v":1,"execution":"unknown"}'
+        )
+      }
+      expect(
+        auditRows(s.db)
+          .filter((row) => row.action === "push.execution_sent")
+          .map((row) => row.target)
+          .sort()
+      ).toEqual(targets.map((t) => t.id).sort())
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
+  it("audits each delivery under push.execution_, never as a pending or recovery push", async () => {
+    const s = setup()
+    const [gone, failing, fine] = ["gone", "failing", "fine"].map((name) =>
+      subscribeWithKeys(s, name)
+    )
+    if (gone === undefined || failing === undefined || fine === undefined)
+      throw new Error("no subscriptions")
+    const statuses = new Map([
+      [gone.endpoint, 410],
+      [failing.endpoint, 503],
+      [fine.endpoint, 201],
+    ])
+    const notifier = createPushNotifier({
+      db: s.db,
+      now: () => 5_000,
+      subject: "mailto:ops@example.invalid",
+      privateKey: () => Promise.resolve(privateKey()),
+      fetch: (url) =>
+        Promise.resolve(
+          new Response(null, { status: statuses.get(requestUrl(url)) ?? 500 })
+        ),
+    })
+    try {
+      await notifier.notifyExecution("refused")
+      const pushRows = auditRows(s.db).filter((row) =>
+        row.action.startsWith("push.")
+      )
+      expect(
+        pushRows
+          .filter((row) => row.action.startsWith("push.execution_"))
+          .map((row) => [row.action, row.target])
+          .sort()
+      ).toEqual(
+        [
+          ["push.execution_gone", gone.id],
+          ["push.execution_failed", failing.id],
+          ["push.execution_sent", fine.id],
+        ].sort()
+      )
+      expect(
+        pushRows.filter(
+          (row) =>
+            row.action === "push.sent" ||
+            row.action.startsWith("push.recovery_")
+        )
+      ).toEqual([])
+      expect(pushSubscriptions(s.db).map((item) => item.id)).not.toContain(
+        gone.id
+      )
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
+  it("audits an unavailable key and an egress that is no longer approved, and sends nothing", async () => {
+    const s = setup()
+    const first = subscribeWithKeys(s, "first")
+    const second = subscribeWithKeys(s, "second")
+    s.db
+      .prepare("UPDATE push_subscriptions SET endpoint = ? WHERE id = ?")
+      .run("https://web.push.apple.com/send/attacker", second.id)
+    const notifier = createPushNotifier({
+      db: s.db,
+      subject: "mailto:ops@example.invalid",
+      privateKey: () => Promise.resolve(undefined),
+      fetch: () => Promise.reject(new Error("nothing may be sent")),
+    })
+    try {
+      await notifier.notifyExecution("failed")
+      expect(
+        auditRows(s.db)
+          .filter((row) => row.action.startsWith("push.execution_"))
+          .map((row) => [row.action, row.target])
+          .sort()
+      ).toEqual(
+        [
+          ["push.execution_unavailable", first.id],
+          ["push.execution_refused_egress", second.id],
+        ].sort()
+      )
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
+  it("does not read the vault or send when nobody is subscribed or the notifier is closed", async () => {
+    const s = setup()
+    let keyReads = 0
+    const notifier = createPushNotifier({
+      db: s.db,
+      subject: "mailto:ops@example.invalid",
+      privateKey: () => {
+        keyReads++
+        return Promise.resolve(privateKey())
+      },
+      fetch: () => Promise.reject(new Error("nothing may be sent")),
+    })
+    try {
+      await notifier.notifyExecution("refused")
+      subscribeWithKeys(s, "late")
+      notifier.close()
+      await notifier.notifyExecution("refused")
+      expect(keyReads).toBe(0)
+    } finally {
       s.cleanup()
     }
   })

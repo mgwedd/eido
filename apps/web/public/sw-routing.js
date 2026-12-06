@@ -44,6 +44,14 @@ var APPROVAL_QUEUE_URL = "/queue"
 var PUSH_TITLE = "Eido approval queue"
 var SIGN_IN_URL = "/unlock"
 var RECOVERY_TITLE = "Eido recovery started"
+var ACTIVITY_URL = "/activity"
+var EXECUTION_TITLE = "Eido"
+// Copy for an approved write that did not run (#952), one line per outcome.
+var EXECUTION_BODIES = {
+  refused: "Not sent: the gate refused it. Tap to review.",
+  failed: "Failed: nothing was sent. Tap to review.",
+  unknown: "Not sure it went through. Check before trying again.",
+}
 
 var STATIC_PATH =
   /^\/(_next\/static\/|manifest\.webmanifest$|favicon\.ico$|icon\/|apple-icon)/
@@ -78,9 +86,10 @@ function isCacheableResponse(response) {
 
 /**
  * Return only generic notification content from a versioned push payload: the
- * pending-count shape {v:1,pending} or the recovery alert {v:1,recovery:"started"}.
- * Any other shape returns null. The recovery alert has a fixed title, no body, and
- * opens the sign-in page.
+ * pending-count shape {v:1,pending}, the recovery alert {v:1,recovery:"started"} or the
+ * execution alert {v:1,execution:"refused"|"failed"|"unknown"}. Any other shape returns
+ * null. The recovery alert has a fixed title, no body, and opens the sign-in page. The
+ * execution alert has fixed copy per outcome and opens the activity page.
  */
 function notificationForPush(payload) {
   var message
@@ -96,6 +105,20 @@ function notificationForPush(payload) {
   var keys = Object.keys(message)
   if (keys.length !== 2 || keys.indexOf("v") === -1 || message.v !== 1) {
     return null
+  }
+
+  if (keys.indexOf("execution") !== -1) {
+    if (
+      typeof message.execution !== "string" ||
+      !Object.prototype.hasOwnProperty.call(EXECUTION_BODIES, message.execution)
+    ) {
+      return null
+    }
+    return {
+      title: EXECUTION_TITLE,
+      body: EXECUTION_BODIES[message.execution],
+      url: ACTIVITY_URL,
+    }
   }
 
   if (keys.indexOf("recovery") !== -1) {

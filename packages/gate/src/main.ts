@@ -925,6 +925,8 @@ export async function runGate(
               publicKey: async () => vapidPublicKey(await readKey(push.keys)),
               notifyPending: () => notifier?.notifyPending(),
               notifyRecovery: async () => notifier?.notifyRecovery(),
+              notifyExecution: async (outcome) =>
+                notifier?.notifyExecution(outcome),
             },
           }),
     })

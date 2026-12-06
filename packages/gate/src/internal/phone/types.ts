@@ -7,6 +7,7 @@ import type { FileHelper } from "../files/file-helper"
 import type { WebSessionKeyPair } from "../sessions"
 import type { SupervisorClient } from "../supervisor-client"
 import type { WebAuthnConfig } from "../webauthn"
+import type { NotRunOutcome } from "./execution-outcome"
 
 export type PhoneState = {
   db: DatabaseSync
@@ -19,6 +20,8 @@ export type PhoneState = {
     notifyPending: () => void
     /** Alerts every verified subscription that a passkey recovery started (issue 682). */
     notifyRecovery: () => Promise<void>
+    /** Alerts every verified subscription that an approved write did not run (#952). */
+    notifyExecution: (outcome: NotRunOutcome) => Promise<void>
   }
   backupStampPath?: string
   /** The owner's re-reviewed manifest for a drifted connector (#97); undefined when none is placed. */

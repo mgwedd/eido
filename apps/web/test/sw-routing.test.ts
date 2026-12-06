@@ -18,7 +18,7 @@ const source = readFileSync(
   "utf8"
 )
 const exported: unknown = runInNewContext(
-  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, APPROVAL_QUEUE_URL, SIGN_IN_URL })`,
+  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, APPROVAL_QUEUE_URL, SIGN_IN_URL, ACTIVITY_URL })`,
   { URL }
 )
 const {
@@ -27,6 +27,7 @@ const {
   notificationForPush,
   APPROVAL_QUEUE_URL,
   SIGN_IN_URL,
+  ACTIVITY_URL,
 } = exported as {
   classifyRequest: (request: Request) => Kind
   isCacheableResponse: (response: Response) => boolean
@@ -35,6 +36,7 @@ const {
   ) => { title: string; body: string | undefined; url: string } | null
   APPROVAL_QUEUE_URL: string
   SIGN_IN_URL: string
+  ACTIVITY_URL: string
 }
 
 const ORIGIN = "https://eido.example.ts.net"
@@ -184,9 +186,123 @@ describe("push notification routing", () => {
     expect(notificationForPush("null")).toBeNull()
   })
 
+  test.each([
+    ["refused", "Not sent: the gate refused it. Tap to review."],
+    ["failed", "Failed: nothing was sent. Tap to review."],
+    ["unknown", "Not sure it went through. Check before trying again."],
+  ])(
+    "shows the %s execution alert with its own copy and the activity page",
+    (outcome, body) => {
+      expect(notificationForPush(`{"v":1,"execution":"${outcome}"}`)).toEqual({
+        title: "Eido",
+        body,
+        url: "/activity",
+      })
+    }
+  )
+
+  test("refuses execution payloads that are not exactly a known outcome", () => {
+    expect(notificationForPush('{"v":1,"execution":"executed"}')).toBeNull()
+    expect(notificationForPush('{"v":1,"execution":"toString"}')).toBeNull()
+    expect(notificationForPush('{"v":1,"execution":"__proto__"}')).toBeNull()
+    expect(notificationForPush('{"v":1,"execution":true}')).toBeNull()
+    expect(notificationForPush('{"v":2,"execution":"failed"}')).toBeNull()
+    expect(notificationForPush('{"execution":"failed"}')).toBeNull()
+    expect(
+      notificationForPush('{"v":1,"execution":"failed","intent":"abc"}')
+    ).toBeNull()
+    expect(
+      notificationForPush('{"v":1,"execution":"failed","recovery":"started"}')
+    ).toBeNull()
+  })
+
   test("notification clicks target the approval queue", () => {
     expect(APPROVAL_QUEUE_URL).toBe("/queue")
     expect(SIGN_IN_URL).toBe("/unlock")
+    expect(ACTIVITY_URL).toBe("/activity")
+  })
+
+  test("clicking an execution alert opens the activity page, and focuses it when already open", async () => {
+    const workerSource = readFileSync(
+      path.join(__dirname, "..", "public", "sw.js"),
+      "utf8"
+    )
+    const listeners = new Map<string, (event: unknown) => void>()
+    const opened: string[] = []
+    const focused: string[] = []
+    const shown: { title: string; options: unknown }[] = []
+    let windows: { url: string; focus: () => Promise<void> }[] = []
+    const worker = {
+      location: { origin: ORIGIN },
+      registration: {
+        showNotification: (title: string, options: unknown) => {
+          shown.push({ title, options })
+          return Promise.resolve()
+        },
+      },
+      clients: {
+        matchAll: () => Promise.resolve(windows),
+        openWindow: (url: string) => {
+          opened.push(url)
+          return Promise.resolve()
+        },
+      },
+      addEventListener: (name: string, listener: (event: unknown) => void) => {
+        listeners.set(name, listener)
+      },
+    }
+    runInNewContext(`${source}\n${workerSource}`, {
+      self: worker,
+      URL,
+      importScripts: () => undefined,
+    })
+    const push = listeners.get("push")
+    const click = listeners.get("notificationclick")
+    if (push === undefined || click === undefined)
+      throw new Error("push or click listener is missing")
+
+    let pushed: Promise<unknown> | undefined
+    push({
+      data: { text: () => '{"v":1,"execution":"unknown"}' },
+      waitUntil: (promise: Promise<unknown>) => {
+        pushed = promise
+      },
+    })
+    await pushed
+    expect(shown).toEqual([
+      {
+        title: "Eido",
+        options: {
+          body: "Not sure it went through. Check before trying again.",
+          data: { url: "/activity" },
+        },
+      },
+    ])
+
+    let waited: Promise<unknown> | undefined
+    const event = {
+      notification: { close: () => undefined, data: { url: "/activity" } },
+      waitUntil: (promise: Promise<unknown>) => {
+        waited = promise
+      },
+    }
+    click(event)
+    await waited
+    expect(opened).toEqual([`${ORIGIN}/activity`])
+
+    windows = [
+      {
+        url: `${ORIGIN}/activity`,
+        focus: () => {
+          focused.push("activity")
+          return Promise.resolve()
+        },
+      },
+    ]
+    click(event)
+    await waited
+    expect(focused).toEqual(["activity"])
+    expect(opened).toEqual([`${ORIGIN}/activity`])
   })
 
   test("clicking a recovery alert opens the sign-in page, not the queue", async () => {

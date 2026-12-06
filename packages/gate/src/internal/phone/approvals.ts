@@ -99,7 +99,13 @@ async function runApproved(
   if (active === undefined) executionInFlight.set(state.db, running)
   running.add(id)
   try {
-    return executionOutcome(state, id, await execute(id))
+    const outcome = executionOutcome(state, id, await execute(id))
+    // The owner learns of a write that did not run even when the phone is closed (#952). A push
+    // that cannot be sent never changes the outcome the reply reports.
+    if (outcome !== "executed") {
+      void state.push?.notifyExecution(outcome).catch(() => undefined)
+    }
+    return outcome
   } finally {
     running.delete(id)
     if (running.size === 0) executionInFlight.delete(state.db)
