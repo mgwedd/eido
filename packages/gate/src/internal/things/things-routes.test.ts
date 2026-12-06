@@ -9,6 +9,8 @@ import type {
 } from "@eido/schemas"
 import { payloadHash } from "../canonical"
 import { getConnectorHealth } from "../connector-health"
+import { thingsProbe } from "./things-adapter"
+import { controlHandler } from "../routes"
 import { setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import type { GateRequest } from "../http"
@@ -390,5 +392,88 @@ describe("Things gate routes", () => {
       things
     )
     expect(otherReply).toBeUndefined()
+  })
+
+  describe("re-enabling after automation_denied (#1021)", () => {
+    const denied = makeStubThings({
+      listTodos: () =>
+        Promise.reject(new ThingsError("automation_denied", "denied")),
+      listAreas: () =>
+        Promise.reject(new ThingsError("automation_denied", "denied")),
+    })
+
+    const thingsHealth = (setUp: Setup) =>
+      getConnectorHealth(setUp.db).filter(
+        (connector) => connector.name === THINGS_CONNECTOR
+      )
+
+    function connect(setUp: Setup, reads: ThingsReads) {
+      return controlHandler(
+        () => ({
+          db: setUp.db,
+          policy: setUp.policy,
+          probes: { [THINGS_CONNECTOR]: thingsProbe(reads) },
+        }),
+        () => new Date("2026-11-02T09:00:00.000Z")
+      )({
+        method: "POST",
+        path: `/connectors/${THINGS_CONNECTOR}/connected`,
+        query: new URLSearchParams(),
+        headers: {},
+        body: () => Promise.resolve({ ok: true, text: "" }),
+      })
+    }
+
+    test("a connector the read route disabled is enabled again once Automation works", async () => {
+      s = setup()
+      await thingsRoute(req("GET", "/things/lists/Today"), s.db, denied)
+      expect(thingsHealth(s)).toEqual([
+        {
+          name: THINGS_CONNECTOR,
+          health: "open",
+          consecutiveFailures: 0,
+          lastError: "auth_failed",
+        },
+      ])
+      const refused = await thingsRoute(
+        req("GET", "/things/lists/Today"),
+        s.db,
+        makeStubThings()
+      )
+      expect(refused?.status).toBe(503)
+
+      const reply = await connect(s, makeStubThings())
+      expect(reply.status).toBe(200)
+      expect(thingsHealth(s)).toEqual([
+        { name: THINGS_CONNECTOR, health: "healthy", consecutiveFailures: 0 },
+      ])
+      const read = await thingsRoute(
+        req("GET", "/things/lists/Today"),
+        s.db,
+        makeStubThings()
+      )
+      expect(read?.status).toBe(200)
+    })
+
+    test("while macOS still refuses Automation the connector stays disabled", async () => {
+      s = setup()
+      await thingsRoute(req("GET", "/things/lists/Today"), s.db, denied)
+      const reply = await connect(s, denied)
+      expect(reply.status).toBe(200)
+      expect(thingsHealth(s)).toEqual([
+        {
+          name: THINGS_CONNECTOR,
+          health: "open",
+          consecutiveFailures: 0,
+          lastError: "auth_failed",
+        },
+      ])
+      const read = await thingsRoute(
+        req("GET", "/things/lists/Today"),
+        s.db,
+        makeStubThings()
+      )
+      expect(read?.status).toBe(503)
+    })
   })
 })

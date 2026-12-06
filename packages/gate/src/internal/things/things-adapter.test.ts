@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
-import { createThingsReads } from "./things-adapter"
+import { createThingsReads, thingsProbe } from "./things-adapter"
 import type { ThingsScriptRunner } from "./runner"
-import { FIELD_SEPARATOR, RECORD_SEPARATOR } from "./runner"
+import { FIELD_SEPARATOR, RECORD_SEPARATOR, ThingsError } from "./runner"
 
 describe("ThingsReads adapter", () => {
   const sampleTodoRow = [
@@ -125,5 +125,39 @@ describe("ThingsReads adapter", () => {
 
     const tags = await adapter.listTags()
     expect(tags.tags).toEqual(["Tag1", "Tag2"])
+  })
+})
+
+describe("thingsProbe", () => {
+  test("is one read of the areas list and runs no other script", async () => {
+    const calls: Array<{
+      script: string
+      argv: readonly string[] | undefined
+    }> = []
+    const runner: ThingsScriptRunner = (script, argv) => {
+      calls.push({ script, argv })
+      return Promise.resolve("")
+    }
+    await expect(thingsProbe(createThingsReads(runner))()).resolves.toBe("ok")
+    expect(calls).toEqual([{ script: "list-areas", argv: [] }])
+  })
+
+  test("a refused Automation permission is auth_failed", async () => {
+    const runner: ThingsScriptRunner = () =>
+      Promise.reject(new ThingsError("automation_denied", "denied"))
+    await expect(thingsProbe(createThingsReads(runner))()).resolves.toBe(
+      "auth_failed"
+    )
+  })
+
+  test.each([
+    new ThingsError("session_unavailable", "bridge down"),
+    new ThingsError("things_unavailable", "Things is not running"),
+    new Error("-1743 private to-do title"),
+  ])("any other failure is unavailable: %s", async (error) => {
+    const runner: ThingsScriptRunner = () => Promise.reject(error)
+    await expect(thingsProbe(createThingsReads(runner))()).resolves.toBe(
+      "unavailable"
+    )
   })
 })

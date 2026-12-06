@@ -6,8 +6,10 @@ import type {
   GateThingsTodoItem,
   GateThingsTodoList,
 } from "@eido/schemas"
+import type { ConnectorProbe } from "../connector-connect"
 import type { ThingsScriptRunner } from "./runner"
 import {
+  ThingsError,
   parseAreaList,
   parseProjectList,
   parseProjectRow,
@@ -67,5 +69,26 @@ export function createThingsReads(
       const raw = await runner("list-tags", [])
       return parseTagList(raw)
     },
+  }
+}
+
+/**
+ * Explicit owner reconnect (#1021): one read of the areas list, which needs Eido's Automation
+ * access to Things and writes nothing. The outcome is bounded: Things content never leaves
+ * the probe, and only a refused Automation permission counts as `auth_failed`, so only that
+ * lets the check re-enable a connector the gate disabled for it.
+ */
+export function thingsProbe(
+  reads: Pick<ThingsReads, "listAreas">
+): ConnectorProbe {
+  return async () => {
+    try {
+      await reads.listAreas()
+      return "ok"
+    } catch (error) {
+      return error instanceof ThingsError && error.code === "automation_denied"
+        ? "auth_failed"
+        : "unavailable"
+    }
   }
 }
