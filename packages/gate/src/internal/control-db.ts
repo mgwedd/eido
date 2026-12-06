@@ -92,7 +92,10 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      used_at   TEXT
    ) STRICT;`,
   // Durable, single-attempt claims survive process restarts: an uncertain external outcome is
-  // never retried automatically. Successful results and inverses are bound to an audit row.
+  // never retried automatically, so a claim row that is never completed stays and refuses every
+  // retry. The one exception is a request that was certainly never sent (the session bridge was
+  // unreachable, #893): the executor deletes that claim so the same intent can run again.
+  // Successful results and inverses are bound to an audit row.
   `CREATE TABLE execution_attempts (
      intent_id TEXT NOT NULL REFERENCES intents(id),
      direction TEXT NOT NULL CHECK(direction IN ('execute', 'undo')),

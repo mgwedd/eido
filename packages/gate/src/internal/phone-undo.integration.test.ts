@@ -321,9 +321,16 @@ describe("phone Undo through real executor and Gmail writers", () => {
     expect(JSON.stringify(failed.body)).not.toContain(
       "synthetic-upstream-secret"
     )
-    expect((await call(handler, `/executions/${id}/undo`, cookie)).status).toBe(
-      409
-    )
+    // The retry finds the claim and cannot tell whether the first call landed (#922): unknown,
+    // not the 409 that says nothing can be undone.
+    const retry = await call(handler, `/executions/${id}/undo`, cookie)
+    expect([retry.status, retry.body]).toEqual([
+      503,
+      {
+        code: "unavailable",
+        message: "the undo may have run; its outcome is unknown",
+      },
+    ])
     expect(f.transport).toHaveBeenCalledTimes(2)
     expect(auditRows(f.db).filter((row) => row.action === "undo")).toEqual([])
     expect(

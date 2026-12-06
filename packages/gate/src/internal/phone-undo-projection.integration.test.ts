@@ -97,7 +97,13 @@ describe("Activity undo state after a mail undo attempt", () => {
       (await call(f.handler, `/executions/${id}/undo`, cookie)).status
     ).toBe(503)
     const retry = await call(f.handler, `/executions/${id}/undo`, cookie)
-    expect(retry.status).toBe(409)
+    expect([retry.status, retry.body]).toEqual([
+      503,
+      {
+        code: "unavailable",
+        message: "the undo may have run; its outcome is unknown",
+      },
+    ])
     expect((await projection(f.handler, cookie, id))?.undo).toBe("none")
     // Execute, the unresolved undo, and no retry: the writer was never called a third time.
     expect(f.transport).toHaveBeenCalledTimes(2)
