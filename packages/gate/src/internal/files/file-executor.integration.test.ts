@@ -188,10 +188,10 @@ describe("native file executor lifecycle", () => {
         expect([...f.disk.values()]).toEqual([content, content])
       } else expect(f.disk).toEqual(new Map([["a.txt", content]]))
       expect((await f.executor.undo(proposed.intentId)).ok).toBe(true)
-      // A create's Undo reads the file back first and trashes it only while it holds the created bytes.
+      // A create's Undo is one trash call; the helper checks the created bytes in that call.
       expect(f.helper.mock.calls.map(([request]) => request.op)).toEqual(
         intent.kind === "file.create"
-          ? ["create", "read", "trash"]
+          ? ["create", "trash"]
           : // A move back first lists the destination folder for a name already taken.
             ["move", "list", "move"]
       )

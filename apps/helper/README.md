@@ -365,20 +365,20 @@ the table and the directory differ.
 **`file`.** `request` is one request to the file helper (ADR 0006), checked
 against the bridge's copy of `gate-file-helper-request` in `packages/schemas`:
 
-| File op    | Fields                          |
-| ---------- | ------------------------------- |
-| `identify` | `path`                          |
-| `list`     | `root`, `path` (may be empty)   |
-| `read`     | `root`, `path`, `maxBytes`      |
-| `create`   | `root`, `path`, `contentBase64` |
-| `move`     | `root`, `from`, `to`            |
-| `trash`    | `root`, `path`, `trashName`     |
-| `restore`  | `root`, `trashName`, `path`     |
+| File op    | Fields                                                      |
+| ---------- | ----------------------------------------------------------- |
+| `identify` | `path`                                                      |
+| `list`     | `root`, `path` (may be empty)                               |
+| `read`     | `root`, `path`, `maxBytes`                                  |
+| `create`   | `root`, `path`, `contentBase64`                             |
+| `move`     | `root`, `from`, `to`                                        |
+| `trash`    | `root`, `path`, `trashName`, and optionally `contentSha256` |
+| `restore`  | `root`, `trashName`, `path`                                 |
 
 `root` is exactly `{path, dev, ino, trashDir}`: `dev` and `ino` are 1 to 40
 lowercase hex digits, and `trashDir` is 1 to 64 of `A-Z a-z 0-9 . _ -`, not ending
 in `.`. Paths are 1 to 4096 Unicode scalars, `trashName` 1 to 255,
-`contentBase64` at most 4,000,000, all without NUL; `maxBytes` is an integer from
+`contentBase64` at most 4,000,000, all without NUL; `contentSha256` 64 lowercase hex digits; `maxBytes` is an integer from
 1 to 8388608. An op outside the table is `unknown_op`; a missing, extra, or
 invalid field is `invalid_request`. The bridge rebuilds the request from these
 fields alone, serializes it with sorted keys, and writes it to the helper's stdin.

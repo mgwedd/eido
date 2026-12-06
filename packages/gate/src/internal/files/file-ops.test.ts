@@ -245,6 +245,8 @@ describe("confined file operations", () => {
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
     )
     expect(request.path).toBe("a.txt")
+    // A signed Trash moves whatever is there: no content check rides on it.
+    expect(request).not.toHaveProperty("contentSha256")
     db.close()
   })
 

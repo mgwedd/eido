@@ -548,6 +548,42 @@ final class BridgeTests: XCTestCase {
     XCTAssertTrue(try XCTUnwrap(runner.calls.first).executable.hasSuffix("/file-helper"))
   }
 
+  @MainActor func testFileTrashPassesItsExpectedDigestToThePinnedHelper() async throws {
+    let handler = try makeHandler()
+    // The published SHA-256 of "abc".
+    let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let response = try decode(
+      await handler.handle(
+        try JSONSerialization.data(withJSONObject: [
+          "op": "file",
+          "request": ["op": "trash", "root": root, "path": "a.txt", "trashName": "t-1", "contentSha256": digest],
+        ])))
+    XCTAssertEqual(response["ok"] as? Bool, true)
+    let expected =
+      #"{"contentSha256":""# + digest + #"","op":"trash","path":"a.txt","root":{"dev":""# + approved.dev
+      + #"","ino":""# + approved.ino + #"","path":""# + approved.path
+      + #"","trashDir":".eido-trash"},"trashName":"t-1"}"#
+    XCTAssertEqual(try XCTUnwrap(runner.calls.first).stdin, Data(expected.utf8))
+  }
+
+  @MainActor func testFileDigestIsRefusedOutsideTrashOrWhenNotLowercaseHex() async throws {
+    let handler = try makeHandler()
+    let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let refused: [[String: Any]] = [
+      ["op": "trash", "root": root, "path": "a", "trashName": "t", "contentSha256": digest.uppercased()],
+      ["op": "trash", "root": root, "path": "a", "trashName": "t", "contentSha256": String(digest.dropFirst())],
+      ["op": "trash", "root": root, "path": "a", "trashName": "t", "contentSha256": 7],
+      ["op": "restore", "root": root, "trashName": "t", "path": "a", "contentSha256": digest],
+      ["op": "move", "root": root, "from": "a", "to": "b", "contentSha256": digest],
+    ]
+    for request in refused {
+      let response = try decode(
+        await handler.handle(try JSONSerialization.data(withJSONObject: ["op": "file", "request": request])))
+      XCTAssertEqual(response["code"] as? String, "invalid_request", "\(request)")
+    }
+    XCTAssertEqual(runner.calls, [])
+  }
+
   @MainActor func testFileOpOutputLimitsFollowTheGate() async throws {
     let handler = try makeHandler()
     let requests: [([String: Any], Int)] = [

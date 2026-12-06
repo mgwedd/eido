@@ -8,6 +8,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::MetadataExt;
 
+use crate::sha256::Sha256;
 use crate::{Code, Error, Identity};
 
 #[cfg(target_os = "linux")]
@@ -248,6 +249,69 @@ pub fn read_file(parent: &Dir, name: &str, max_bytes: usize) -> Result<Vec<u8>, 
         });
     }
     Ok(bytes)
+}
+
+/// A regular file opened once, without following links, so the bytes that were
+/// checked and the file that is moved are the same object.
+pub struct Source(File);
+
+pub fn open_source(parent: &Dir, name: &str) -> Result<Source, Error> {
+    let file = open_at(parent.0.as_raw_fd(), name, O_NOFOLLOW | O_NONBLOCK, 0)?;
+    if !file.metadata().map_err(|e| error(&e))?.is_file() {
+        return Err(Error {
+            code: Code::Io,
+            message: "target is not a regular file",
+        });
+    }
+    Ok(Source(file))
+}
+
+impl Source {
+    /// SHA-256 of the whole file read through the open handle, or `None` when it
+    /// holds more than `limit` bytes (such a file cannot be the one expected).
+    pub fn digest(&self, limit: u64) -> Result<Option<[u8; 32]>, Error> {
+        use std::os::unix::fs::FileExt;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut offset = 0u64;
+        loop {
+            let read = match self.0.read_at(&mut buffer, offset) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(error(&e)),
+            };
+            offset += read as u64;
+            if offset > limit {
+                return Ok(None);
+            }
+            hasher.update(&buffer[..read]);
+        }
+        Ok(Some(hasher.finish()))
+    }
+
+    /// True when `name` under `dir` is this very file (same device and inode).
+    /// An entry that cannot be opened, or is another object, is not.
+    pub fn is_at(&self, dir: &Dir, name: &str) -> Result<bool, Error> {
+        let Ok(other) = open_at(dir.0.as_raw_fd(), name, O_NOFOLLOW | O_NONBLOCK, 0) else {
+            return Ok(false);
+        };
+        let ours = self.0.metadata().map_err(|e| error(&e))?;
+        let theirs = other.metadata().map_err(|e| error(&e))?;
+        Ok(ours.dev() == theirs.dev() && ours.ino() == theirs.ino())
+    }
+
+    /// Renames without replacing. Unix has no rename by handle, so this goes by name;
+    /// `is_at` is how the caller proves the name still led to this file.
+    pub fn relocate(
+        &self,
+        from_dir: &Dir,
+        from: &str,
+        to_dir: &Dir,
+        to: &str,
+    ) -> Result<(), Error> {
+        rename_no_replace(from_dir, from, to_dir, to)
+    }
 }
 
 extern "C" {

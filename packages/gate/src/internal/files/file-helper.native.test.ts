@@ -117,4 +117,41 @@ describe.skipIf(binary === undefined)("the native file helper", () => {
     expect(readdirSync(rootPath)).toEqual([])
     db.close()
   }, 30_000)
+
+  test("trashes a file only while its bytes match the expected SHA-256", async () => {
+    const rootPath = join(realpathSync.native(base), "checked")
+    mkdirSync(rootPath)
+    const db = openControlDb(":memory:")
+    const run = await helper()
+    const prepared = await prepareFileRoots(db, run, {
+      roots: [{ id: "checked", path: rootPath, trashDir: ".eido-trash" }],
+    })
+    const roots: unknown = JSON.parse(prepared.payload)
+    setFileRoots(db, roots, controlAuthorization(db, prepared))
+    const root = approvedFileRoot(db, "checked")
+    if (root === undefined) throw new Error("missing approved root")
+    const trash = (contentSha256: string, trashName: string) =>
+      run({ op: "trash", root, path: "a.txt", trashName, contentSha256 })
+    // The published SHA-256 of "abc".
+    const abc =
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    writeFileSync(join(rootPath, "a.txt"), "abd")
+
+    expect(await trash(abc, "first")).toMatchObject({
+      ok: false,
+      code: "content_changed",
+    })
+    expect(readFileSync(join(rootPath, "a.txt"), "utf8")).toBe("abd")
+    expect(readdirSync(rootPath).filter((n) => n !== ".eido-trash")).toEqual([
+      "a.txt",
+    ])
+
+    writeFileSync(join(rootPath, "a.txt"), "abc")
+    expect(await trash(abc, "second")).toEqual({ ok: true, op: "trash" })
+    expect(readdirSync(rootPath)).toEqual([".eido-trash"])
+    expect(readFileSync(join(rootPath, ".eido-trash", "second"), "utf8")).toBe(
+      "abc"
+    )
+    db.close()
+  }, 30_000)
 })

@@ -485,7 +485,7 @@ public enum FileOps {
   /// The file helper's own stdin bound (`MAX_REQUEST_BYTES`).
   public static let helperRequestLimit = 4 * 1024 * 1024
 
-  enum Field { case root, path, listPath, content, trashName, readLimit }
+  enum Field { case root, path, listPath, content, trashName, readLimit, digest }
 
   static let table: [String: [String: Field]] = [
     "identify": ["path": .path],
@@ -497,6 +497,12 @@ public enum FileOps {
     "restore": ["root": .root, "trashName": .trashName, "path": .path],
   ]
 
+  /// Fields an op may carry besides its table fields. A `trash` that names the SHA-256 of the
+  /// bytes it expects moves the file only while they still hash to it.
+  static let optional: [String: [String: Field]] = [
+    "trash": ["contentSha256": .digest]
+  ]
+
   /// The stdout bound per op, as the gate's file-helper wrapper sets it.
   public static func outputLimit(_ op: String) -> Int {
     op == "read" ? 12 * 1024 * 1024 : op == "list" ? 512 * 1024 : 64 * 1024
@@ -505,11 +511,14 @@ public enum FileOps {
   static func rebuild(_ request: [String: Any]) throws -> (String, [String: Any]) {
     guard let op = request["op"] as? String else { throw BridgeFailure.invalidRequest }
     guard let fields = table[op] else { throw BridgeFailure.unknownOp }
-    guard Set(request.keys) == Set(fields.keys).union(["op"]) else {
-      throw BridgeFailure.invalidRequest
-    }
+    let extras = optional[op] ?? [:]
+    let keys = Set(request.keys)
+    guard keys.isSuperset(of: Set(fields.keys).union(["op"])),
+      keys.isSubset(of: Set(fields.keys).union(extras.keys).union(["op"]))
+    else { throw BridgeFailure.invalidRequest }
     var rebuilt: [String: Any] = ["op": op]
-    for (key, rule) in fields {
+    for (key, rule) in fields.merging(extras, uniquingKeysWith: { first, _ in first })
+    where keys.contains(key) {
       rebuilt[key] = try value(request[key], rule)
     }
     return (op, rebuilt)
@@ -544,6 +553,11 @@ public enum FileOps {
         rule == .path ? (1, 4096) : rule == .listPath ? (0, 4096) : rule == .trashName ? (1, 255)
         : (0, 4_000_000)
       guard let value = raw as? String, text(value, min, max) else {
+        throw BridgeFailure.invalidRequest
+      }
+      return value
+    case .digest:
+      guard let value = raw as? String, matches(value, #"^[0-9a-f]{64}\z"#) else {
         throw BridgeFailure.invalidRequest
       }
       return value
