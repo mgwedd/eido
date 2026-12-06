@@ -294,6 +294,7 @@ describe("phoneHandler: push subscriptions", () => {
       publicKey: () => Promise.resolve("synthetic-public-key"),
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
+      notifyExecution: () => Promise.resolve(),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -329,6 +330,7 @@ describe("phoneHandler: push subscriptions", () => {
       publicKey: () => Promise.resolve("synthetic-public-key"),
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
+      notifyExecution: () => Promise.resolve(),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -375,6 +377,7 @@ describe("phoneHandler: push subscriptions", () => {
       publicKey: () => Promise.resolve("synthetic-public-key"),
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
+      notifyExecution: () => Promise.resolve(),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -425,6 +428,7 @@ describe("phoneHandler: push subscriptions", () => {
       publicKey: () => Promise.resolve("synthetic-public-key"),
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
+      notifyExecution: () => Promise.resolve(),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -1839,6 +1843,97 @@ describe("phoneHandler: approvals", () => {
       expect(reply.body).toMatchObject({
         state: "approved",
         execution: "failed",
+      })
+    })
+
+    describe("push for a write that did not run (#952)", () => {
+      const notifyExecution = vi.fn<(outcome: string) => Promise<void>>(() =>
+        Promise.resolve()
+      )
+      beforeEach(() => {
+        notifyExecution.mockReset()
+        notifyExecution.mockImplementation(() => Promise.resolve())
+        state.push = {
+          publicKey: () => Promise.resolve("synthetic-public-key"),
+          notifyPending: () => undefined,
+          notifyRecovery: () => Promise.resolve(),
+          notifyExecution,
+        }
+      })
+
+      it.each([
+        ["session_unavailable", "refused"],
+        ["outcome_unknown", "unknown"],
+        ["changed_during_execution", "unknown"],
+      ] as const)(
+        "pushes the outcome when a decision's write ends %s",
+        async (executorCode, outcome) => {
+          const id = pendingSend()
+          await approve(id, () =>
+            Promise.resolve({ ok: false, code: executorCode })
+          )
+          expect(notifyExecution.mock.calls).toEqual([[outcome]])
+        }
+      )
+
+      it("pushes failed when the executor moved the intent to failed", async () => {
+        const id = pendingSend()
+        await approve(id, (intent) => {
+          s.db
+            .prepare("UPDATE intents SET state = 'failed' WHERE id = ?")
+            .run(intent)
+          return Promise.resolve({ ok: false, code: "upstream_error" })
+        })
+        expect(notifyExecution.mock.calls).toEqual([["failed"]])
+      })
+
+      it("sends no push when the write ran", async () => {
+        const id = pendingSend()
+        await approve(id, () =>
+          Promise.resolve({ ok: true, upstreamRef: null, result: null })
+        )
+        expect(notifyExecution).not.toHaveBeenCalled()
+      })
+
+      it("sends no push for an approval that runs nothing", async () => {
+        const id = pendingSend()
+        await approve(id)
+        expect(notifyExecution).not.toHaveBeenCalled()
+      })
+
+      it("pushes when a retry's write is refused again, and not when it runs", async () => {
+        const refused = pendingSend()
+        s.db
+          .prepare("UPDATE intents SET state = 'approved' WHERE id = ?")
+          .run(refused)
+        await call("POST", `/executions/${refused}/retry`, {
+          cookie,
+          body: {},
+          execute: () =>
+            Promise.resolve({ ok: false, code: "session_unavailable" }),
+        })
+        expect(notifyExecution.mock.calls).toEqual([["refused"]])
+
+        const ran = pendingSend()
+        s.db
+          .prepare("UPDATE intents SET state = 'approved' WHERE id = ?")
+          .run(ran)
+        await call("POST", `/executions/${ran}/retry`, {
+          cookie,
+          body: {},
+          execute: () =>
+            Promise.resolve({ ok: true, upstreamRef: null, result: null }),
+        })
+        expect(notifyExecution).toHaveBeenCalledTimes(1)
+      })
+
+      it("still answers with the outcome when the push cannot be sent", async () => {
+        notifyExecution.mockRejectedValue(new Error("push service down"))
+        const id = pendingSend()
+        const reply = await approve(id, () =>
+          Promise.resolve({ ok: false, code: "outcome_unknown" })
+        )
+        expect(reply.body).toMatchObject({ execution: "unknown" })
       })
     })
 
@@ -4281,6 +4376,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
       publicKey: () => Promise.resolve("synthetic-public-key"),
       notifyPending: () => undefined,
       notifyRecovery,
+      notifyExecution: () => Promise.resolve(),
     }
   })
 

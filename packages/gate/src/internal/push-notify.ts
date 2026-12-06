@@ -31,12 +31,37 @@ export function recoveryPayload(): string {
   return JSON.stringify({ v: 1, recovery: "started" })
 }
 
+/** How an approved write ended when it did not run (#913); the same names as the execution reply. */
+export type ExecutionNotRun = "refused" | "failed" | "unknown"
+
+/**
+ * The execution alert's only wire payload: that an approved write did not run, and how. It names
+ * no intent, kind or content, so the phone cannot show anything beyond the outcome.
+ */
+export function executionPayload(outcome: ExecutionNotRun): string {
+  return JSON.stringify({ v: 1, execution: outcome })
+}
+
 function auditRecoveryPush(db: DatabaseSync, action: string, id: string): void {
   append(db, {
     actor: "system",
     action: `push.recovery_${action}`,
     target: id,
     detailHash: payloadHash({ subscriptionId: id, recovery: "started" }),
+  })
+}
+
+function auditExecutionPush(
+  db: DatabaseSync,
+  action: string,
+  id: string,
+  outcome: ExecutionNotRun
+): void {
+  append(db, {
+    actor: "system",
+    action: `push.execution_${action}`,
+    target: id,
+    detailHash: payloadHash({ subscriptionId: id, execution: outcome }),
   })
 }
 
@@ -178,6 +203,28 @@ export function createPushNotifier(options: PushOptions) {
     }
   }
 
+  /**
+   * Alerts every verified subscription at once that an approved write did not run (#952). Not
+   * coalesced: the owner decides what to do next. The payload names the outcome and nothing else.
+   */
+  async function notifyExecution(outcome: ExecutionNotRun): Promise<void> {
+    if (closed) return
+    const subscriptions = pushSubscriptions(options.db)
+    if (subscriptions.length === 0) return
+    const key = await options.privateKey()
+    const current = now()
+    for (const subscription of subscriptions) {
+      await deliver(
+        subscription,
+        executionPayload(outcome),
+        key,
+        current,
+        (action) =>
+          auditExecutionPush(options.db, action, subscription.id, outcome)
+      )
+    }
+  }
+
   async function flushDue(): Promise<boolean> {
     if (closed || sending) return false
     const current = now()
@@ -219,6 +266,7 @@ export function createPushNotifier(options: PushOptions) {
   return {
     notifyPending,
     notifyRecovery,
+    notifyExecution,
     flushDue,
     close: () => {
       closed = true
