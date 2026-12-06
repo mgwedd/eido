@@ -172,7 +172,7 @@ export class SessionBridgeRefusal extends Error {
 export type SessionBridgeRequest =
   | { op: "eventkit"; request: unknown }
   | { op: "things"; script: string; sha256: string; argv: string[] }
-  | { op: "file"; request: unknown }
+  | { op: "file"; request: unknown; sha256: string }
 
 export type SessionBridgeCall = {
   /** The whole exchange, connect to close. */

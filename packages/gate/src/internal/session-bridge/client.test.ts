@@ -131,6 +131,7 @@ describe("session bridge client checks", () => {
     const big = {
       op: "file",
       request: "x".repeat(BRIDGE_MAX_REQUEST_BYTES),
+      sha256: "b".repeat(64),
     } as const
     // The path is absent: had the size check come later, this would be session_unavailable.
     await expect(
@@ -634,7 +635,7 @@ unix("session bridge concurrency and deadline", () => {
     )
     await vi.waitFor(() => expect(bridge.connections()).toBe(8))
     const write = client.call(
-      { op: "file", request: "write" },
+      { op: "file", request: "write", sha256: "b".repeat(64) },
       { timeoutMs: 2000, maxResponseBytes: 1024 }
     )
     await new Promise((resolve) => setTimeout(resolve, 100))
@@ -642,7 +643,11 @@ unix("session bridge concurrency and deadline", () => {
     expect(bridge.connections()).toBe(8)
     expect(await write).toEqual({ ok: true, result: { stdoutBase64: "aGk=" } })
     expect(bridge.connections()).toBe(9)
-    expect(bridge.requests[8]).toEqual({ op: "file", request: "write" })
+    expect(bridge.requests[8]).toEqual({
+      op: "file",
+      request: "write",
+      sha256: "b".repeat(64),
+    })
     for (const read of await Promise.all(reads))
       expect(read).toBeInstanceOf(SessionBridgeOutcomeUnknownError)
   }, 30_000)

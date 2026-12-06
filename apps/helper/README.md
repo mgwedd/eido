@@ -396,8 +396,8 @@ The request may also carry `"sha256"`, the file helper's SHA-256 the caller
 pinned: `{"op":"file","request":{...},"sha256":"<64 lowercase hex>"}`. A value
 other than the bridge's own `--file-helper-sha256` is `unavailable`, refused
 before the roots check and without starting anything; a value that is not 64
-lowercase hex digits is `invalid_request`. Without the field the bridge runs its
-own pinned helper, as before.
+lowercase hex digits is `invalid_request`. The gate always sends it; without the
+field the bridge runs its own pinned helper.
 
 Before any of that, the request's `root` must be one the owner approved: its
 `path`, `dev` and `ino` must equal one entry in the approved list, and the
@@ -549,7 +549,8 @@ change the copy between the check before a run and the `exec`, since macOS has n
 between creating `eido-tmp.<random>` and the rename leaves that empty directory
 behind; nothing removes it, and it holds no file. The gate's own file helper
 runner (`packages/gate`) still hashes and then runs by path; that is #903. The
-gate does not yet send its pin on file requests (#904).
+gate sends its pin on every file request, so a gate and bridge pinned to
+different helpers fail closed.
 
 **Descriptors in a child.** The runner starts every child with Foundation's
 `Process`. On macOS 27.2.1 it spawns with `POSIX_SPAWN_CLOEXEC_DEFAULT`, so a child
