@@ -344,6 +344,7 @@ describe("per-field confidence", () => {
   test("extraction with amount below threshold proposes confirm.field and writes no obligations", async () => {
     const proposed: IntentProposal[] = []
     const gate = {
+      ...fakeGate(),
       propose: vi.fn((proposal: IntentProposal) => {
         proposed.push(proposal)
         return Promise.resolve({

@@ -2,7 +2,12 @@
 // names, example.invalid addresses) and a stub-model harness. Imported by tests only.
 import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError } from "@eido/gate"
-import type { IntentClient, IntentProposal, ProposeResult } from "@eido/gate"
+import type {
+  IntentClient,
+  IntentProposal,
+  IntentStatus,
+  ProposeResult,
+} from "@eido/gate"
 import { ingest, mail, sha } from "../context/context.test-support"
 import { createModelClient } from "../inference/client"
 import { createInferenceQueue } from "../inference/queue"
@@ -17,17 +22,23 @@ export { sha }
 /** One scripted answer of the fake gate: a stored result, or a refusal it throws. */
 export type GateAnswer = ProposeResult | GateRequestError
 
+function kindOf(intent: object): string {
+  return "kind" in intent && typeof intent.kind === "string" ? intent.kind : ""
+}
+
 /**
- * A fake of the gate's `propose` call. It records every proposal and answers from `script` in
- * order (the last answer repeats); by default it stores each intent as pending.
+ * A fake of the gate's `propose` and `status` calls. It records every proposal and answers from
+ * `script` in order (the last answer repeats); by default it stores each intent as pending.
+ * `status` reports the intents it stored and answers 404 for any other id, as the gate does.
  */
 export function fakeGate(script: GateAnswer[] = []): Pick<
   IntentClient,
-  "propose"
+  "propose" | "status"
 > & {
   proposals: IntentProposal[]
 } {
   const proposals: IntentProposal[] = []
+  const stored = new Map<string, IntentStatus>()
   return {
     proposals,
     propose: (proposal) => {
@@ -37,9 +48,24 @@ export function fakeGate(script: GateAnswer[] = []): Pick<
         tier: "approval",
         state: "pending",
       }
-      return answer instanceof GateRequestError
-        ? Promise.reject(answer)
-        : Promise.resolve(answer)
+      if (answer instanceof GateRequestError) return Promise.reject(answer)
+      stored.set(answer.id, {
+        id: answer.id,
+        kind: kindOf(proposal.intent),
+        tier: answer.tier,
+        state: answer.state,
+        edited_from: null,
+        discarded: false,
+      })
+      return Promise.resolve(answer)
+    },
+    status: (id) => {
+      const known = stored.get(id)
+      return known === undefined
+        ? Promise.reject(
+            new GateRequestError(404, "not_found", "no such intent")
+          )
+        : Promise.resolve(known)
     },
   }
 }

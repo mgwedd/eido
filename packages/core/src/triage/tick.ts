@@ -4,6 +4,11 @@ import type { IntentClient, IntentProposal } from "@eido/gate"
 import { writeQueueFor } from "../db/write-queue"
 import { validateTriageConfig } from "./config"
 import type { TriageConfig } from "./config"
+import {
+  confirmFieldTarget,
+  pendingConfirmCard,
+  withConfirmFieldGuard,
+} from "./confirm-guard"
 import { localDay } from "./day"
 import type { EventKind } from "./score"
 import { cardsDecidedBetween, decideEvent, queuedEvents } from "./store"
@@ -24,7 +29,7 @@ export type CardBuilder = (
 export type TriageDeps = {
   db: DatabaseSync
   /** The gate's intent API (`createIntentClient` from `@eido/gate`). */
-  gate: Pick<IntentClient, "propose">
+  gate: Pick<IntentClient, "propose" | "status">
   /** One builder per event kind that can become a card. */
   cards: Partial<Record<EventKind, CardBuilder>>
 }
@@ -49,6 +54,19 @@ async function propose(
   if (proposal === undefined)
     return { disposition: "digest", reason: "no_card_builder" }
   try {
+    // The confirm-card route may have proposed a card for this field first: it is this event's card.
+    const target = confirmFieldTarget(event)
+    const existing =
+      target === undefined
+        ? undefined
+        : await pendingConfirmCard(
+            deps.db,
+            deps.gate,
+            target.extractionId,
+            target.field
+          )
+    if (existing !== undefined)
+      return { disposition: "card", intentId: existing }
     const stored = await deps.gate.propose({ ...proposal, origin: "proactive" })
     // A policy-refused intent resolves as a stored, rejected intent; it is no card.
     if (stored.state === "rejected")
@@ -76,17 +94,32 @@ async function run(
   const result = { cards: 0, digest: 0, ledger: 0 }
   const decidedAt = now.toISOString()
   for (const event of queuedEvents(deps.db)) {
-    let decision: Decision
-    if (event.kind !== "confirm-field" && event.score < cfg.ledgerOnlyBelow) {
-      decision = { disposition: "ledger", reason: "low-score" }
-    } else if (cardsToday >= cfg.cardBudget.perDay) {
-      decision = { disposition: "digest", reason: "budget" }
-    } else {
-      decision = await propose(deps, event)
+    const decide = async (): Promise<Decision> => {
+      let decision: Decision
+      if (event.kind !== "confirm-field" && event.score < cfg.ledgerOnlyBelow) {
+        decision = { disposition: "ledger", reason: "low-score" }
+      } else if (cardsToday >= cfg.cardBudget.perDay) {
+        decision = { disposition: "digest", reason: "budget" }
+      } else {
+        decision = await propose(deps, event)
+      }
+      await writeQueueFor(deps.db).run(() => {
+        decideEvent(deps.db, event.id, { ...decision, decidedAt })
+      })
+      return decision
     }
-    await writeQueueFor(deps.db).run(() => {
-      decideEvent(deps.db, event.id, { ...decision, decidedAt })
-    })
+    // The proposal and its record are one step under the field's guard, so the route sees the
+    // card this tick proposed and this tick sees the card the route proposed.
+    const target = confirmFieldTarget(event)
+    const decision =
+      target === undefined
+        ? await decide()
+        : await withConfirmFieldGuard(
+            deps.db,
+            target.extractionId,
+            target.field,
+            decide
+          )
     result[decision.disposition === "card" ? "cards" : decision.disposition] +=
       1
     if (decision.disposition === "card") cardsToday += 1
@@ -101,7 +134,8 @@ async function run(
  * Decides every queued event, highest score first: below `ledgerOnlyBelow` it is recorded in the
  * ledger; otherwise it becomes a card while fewer than `cardBudget.perDay` cards were created
  * this local day, else it goes to the digest with reason `budget`. A card is an intent proposed
- * through the gate with `origin: "proactive"`; when the gate refuses or fails, or no builder
+ * through the gate with `origin: "proactive"` (a confirm-field event whose field already has a
+ * pending card, from the confirm-card route, takes that card instead of proposing another); when the gate refuses or fails, or no builder
  * exists for the kind, the event goes to the digest with that reason and uses no budget. The
  * budget is counted from this table, so a restart or a second tick cannot spend it twice. Ticks
  * on one database run one after another. No model call, no network beyond the gate.
