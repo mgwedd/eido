@@ -66,6 +66,33 @@ describe("session bridge config", () => {
     )
   })
 
+  const socketOf = (bytes: number) =>
+    "/srv/run/" +
+    "a".repeat(bytes - "/srv/run/".length - ".sock".length) +
+    ".sock"
+
+  test("accepts a socket path of exactly 103 bytes", () => {
+    const path = socketOf(103)
+    expect(
+      sessionBridgeConfig(
+        env(path, String(OWNER)),
+        darwin(tree({ [path]: entry("socket", OWNER, 0o600) }))
+      )
+    ).toEqual({ sessionBridge: { socketPath: path, ownerUid: OWNER } })
+  })
+
+  test("refuses a socket path of 104 bytes at start", () => {
+    const path = socketOf(104)
+    expect(() =>
+      sessionBridgeConfig(
+        env(path, String(OWNER)),
+        darwin(tree({ [path]: entry("socket", OWNER, 0o600) }))
+      )
+    ).toThrow(
+      "EIDO_SESSION_BRIDGE_SOCKET must be at most 103 bytes, the longest Unix socket path"
+    )
+  })
+
   test("refuses a relative socket path", () => {
     expect(() =>
       sessionBridgeConfig(env("run/bridge.sock", "501"), darwin(tree()))

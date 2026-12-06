@@ -47,6 +47,11 @@ export const CASES: FixtureCase[] = [
       /error\s+web-test-fixtures-are-test-only:\s+\S*apps\/web\/app\/bad-fixture-alias-import\.ts\b/,
   },
   {
+    label: "product code importing a test-support file (bad-test-support-import.ts)",
+    pattern:
+      /error\s+test-support-is-test-only:\s+\S*packages\/gate\/src\/internal\/bad-test-support-import\.ts\b/,
+  },
+  {
     label: "core importing the UI package (bad-ui-import.ts)",
     pattern:
       /error\s+core-imports-no-apps-or-ui:\s+\S*packages\/core\/src\/bad-ui-import\.ts\b/,

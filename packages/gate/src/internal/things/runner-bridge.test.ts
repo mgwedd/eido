@@ -123,6 +123,37 @@ unix("Things through the session bridge", () => {
     ])
   })
 
+  // The reply limit is the Things output limit's base64 size, not the bridge's 24 MiB frame
+  // limit: a header one byte over it is refused before any body is read.
+  const header = (length: number) => {
+    const bytes = Buffer.alloc(4)
+    bytes.writeUInt32BE(length, 0)
+    return bytes
+  }
+
+  test("a reply declared one byte over the Things limit is refused before decode", async () => {
+    const bridge = await fake(() => ({ raw: header(6_990_573) }))
+    const run = bridgeThingsRunner(
+      createSessionBridge(bridge.socketPath, TEST_OWNER_UID)
+    )
+    const error = await run("list-areas").catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: "things_unavailable" })
+    expect((error as Error).cause).toMatchObject({
+      message: "session bridge frame refused",
+    })
+  })
+
+  test("a reply declared exactly at the Things limit is not refused by the frame check", async () => {
+    const bridge = await fake(() => ({ raw: header(6_990_572) }))
+    const run = bridgeThingsRunner(
+      createSessionBridge(bridge.socketPath, TEST_OWNER_UID)
+    )
+    const error = await run("list-areas").catch((e: unknown) => e)
+    expect((error as Error).cause).toMatchObject({
+      message: "session bridge closed early",
+    })
+  })
+
   test("a refused connection is session_unavailable and nothing is spawned", async () => {
     const { dir, remove } = socketDir()
     cleanups.push(remove)

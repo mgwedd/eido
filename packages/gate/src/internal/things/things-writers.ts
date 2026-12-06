@@ -79,12 +79,28 @@ export function thingsAddUrl(
  */
 export const THINGS_OUTCOME_UNKNOWN = "eido:outcome_unknown"
 
-/** The id a creating script printed, or an unknown outcome when it printed the marker. */
-function createdId(output: string): string {
+/**
+ * A Things id: 22 base-62 characters (Things prints 22; 21 is allowed for a shorter encoding of the
+ * same kind). Anything else is not an id Things made, and it must not become an `upstreamRef` or
+ * the target of an undo.
+ */
+const THINGS_ID = /^[A-Za-z0-9]{21,22}$/
+
+/**
+ * The id a script printed. A creating script's marker is an unknown outcome, and so is any other
+ * text that is not a Things id: the script ran, and nothing it printed says what it changed. The
+ * message never repeats the text, which came from outside the gate.
+ */
+function returnedId(output: string): string {
   const id = output.trim()
   if (id === THINGS_OUTCOME_UNKNOWN) {
     throw new SessionBridgeOutcomeUnknownError(
       "Things was asked to create the item and the result could not be confirmed"
+    )
+  }
+  if (!THINGS_ID.test(id)) {
+    throw new SessionBridgeOutcomeUnknownError(
+      "Things returned an id that is not in the Things id format"
     )
   }
   return id
@@ -122,7 +138,7 @@ export function createThingsTransport(
     }
     const intent = checked.value
 
-    let createdOrUpdatedId = ""
+    let createdOrUpdatedId: string
     switch (intent.kind) {
       case "things.add_todo": {
         const { title, notes, when, deadline, tags, checklist } = intent.args
@@ -143,7 +159,7 @@ export function createThingsTransport(
             ? thingsAddUrl("add", { title: title ?? "", evening, checklist })
             : "",
         ])
-        createdOrUpdatedId = createdId(output)
+        createdOrUpdatedId = returnedId(output)
         break
       }
       case "things.update_todo": {
@@ -161,25 +177,25 @@ export function createThingsTransport(
           project ?? keep,
           area ?? keep,
         ])
-        createdOrUpdatedId = output.trim()
+        createdOrUpdatedId = returnedId(output)
         break
       }
       case "things.schedule_todo": {
         const { id, when } = intent.args
         const output = await runner("schedule-todo", [id, when])
-        createdOrUpdatedId = output.trim()
+        createdOrUpdatedId = returnedId(output)
         break
       }
       case "things.complete_todo": {
         const { id } = intent.args
         const output = await runner("complete-todo", [id])
-        createdOrUpdatedId = output.trim()
+        createdOrUpdatedId = returnedId(output)
         break
       }
       case "things.cancel_todo": {
         const { id } = intent.args
         const output = await runner("cancel-todo", [id])
-        createdOrUpdatedId = output.trim()
+        createdOrUpdatedId = returnedId(output)
         break
       }
       case "things.add_project": {
@@ -195,7 +211,7 @@ export function createThingsTransport(
             ? thingsAddUrl("add-project", { title, evening: true })
             : "",
         ])
-        createdOrUpdatedId = createdId(output)
+        createdOrUpdatedId = returnedId(output)
         break
       }
       default:
@@ -205,7 +221,7 @@ export function createThingsTransport(
     }
 
     return {
-      upstreamRef: createdOrUpdatedId.length > 0 ? createdOrUpdatedId : null,
+      upstreamRef: createdOrUpdatedId,
       result: { id: createdOrUpdatedId },
     }
   }

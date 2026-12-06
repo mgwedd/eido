@@ -59,7 +59,7 @@ describe("Things executor writers and transport", () => {
     const recordedCalls: { script: string; argv?: readonly string[] }[] = []
     const fakeRunner: ThingsScriptRunner = (script, argv) => {
       recordedCalls.push({ script, argv })
-      return Promise.resolve("new-created-id-456")
+      return Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7")
     }
 
     const transport = createThingsTransport(fakeRunner)
@@ -86,8 +86,8 @@ describe("Things executor writers and transport", () => {
 
     const result = await transport(request)
     expect(result).toEqual({
-      upstreamRef: "new-created-id-456",
-      result: { id: "new-created-id-456" },
+      upstreamRef: "Hf7rPQ6kxxKx5Y2gqaUJr7",
+      result: { id: "Hf7rPQ6kxxKx5Y2gqaUJr7" },
     })
     expect(recordedCalls).toHaveLength(1)
     expect(recordedCalls[0]).toEqual({
@@ -107,7 +107,7 @@ describe("Things executor writers and transport", () => {
     const recordedCalls: { script: string; argv?: readonly string[] }[] = []
     const fakeRunner: ThingsScriptRunner = (script, argv) => {
       recordedCalls.push({ script, argv })
-      return Promise.resolve("item-id-789")
+      return Promise.resolve("Ab3dEf6HjKm9PqRs2TuVwX")
     }
 
     const transport = createThingsTransport(fakeRunner)
@@ -288,26 +288,71 @@ describe("Things executor writers and transport", () => {
     }
   })
 
-  test("transport handles empty returned id", async () => {
-    const transport = createThingsTransport(() => Promise.resolve("  "))
-    const result = await transport({
-      connector: THINGS_CONNECTOR,
-      operation: "add_todo",
-      url: "things:things.add_todo",
-      method: "POST",
-      body: JSON.stringify({ kind: "things.add_todo", args: {} }),
-      idempotencyKey: "k",
-      intentKind: "things.add_todo",
-    })
-    expect(result.upstreamRef).toBeNull()
-    expect(result.result).toEqual({ id: "" })
-  })
+  test.each([
+    ["an empty output", "  "],
+    ["a hyphenated word", "todo-abc"],
+    ["a 23-character id", "Hf7rPQ6kxxKx5Y2gqaUJr7a"],
+    ["a 20-character id", "Hf7rPQ6kxxKx5Y2gqaUJ"],
+    ["an id with a path in it", "Hf7rPQ6kxxKx5Y2/../r7"],
+    ["an id followed by text", "Hf7rPQ6kxxKx5Y2gqaUJr7 extra"],
+    ["the marker followed by text", `${THINGS_OUTCOME_UNKNOWN} later`],
+  ])(
+    "transport refuses %s as an unknown outcome and returns no reference",
+    async (_name, output) => {
+      const transport = createThingsTransport(() => Promise.resolve(output))
+      const error = await transport({
+        connector: THINGS_CONNECTOR,
+        operation: "add_todo",
+        url: "things:things.add_todo",
+        method: "POST",
+        body: JSON.stringify({ kind: "things.add_todo", args: {} }),
+        idempotencyKey: "k",
+        intentKind: "things.add_todo",
+      }).then(
+        (value) => value,
+        (caught: unknown) => caught
+      )
+      expect(outcomeUnknown(error)).toBe(true)
+      // The message is fixed text: it never repeats what came back from outside the gate.
+      expect(error).toHaveProperty(
+        "message",
+        "Things returned an id that is not in the Things id format"
+      )
+    }
+  )
+
+  test.each([
+    ["things.update_todo", { id: "Ab3dEf6HjKm9PqRs2TuVwX" }],
+    ["things.schedule_todo", { id: "Ab3dEf6HjKm9PqRs2TuVwX", when: "today" }],
+    ["things.complete_todo", { id: "Ab3dEf6HjKm9PqRs2TuVwX" }],
+    ["things.cancel_todo", { id: "Ab3dEf6HjKm9PqRs2TuVwX" }],
+    ["things.add_project", { title: "Garden" }],
+  ] as const)(
+    "%s: a script that prints something that is not an id is an unknown outcome",
+    async (kind, args) => {
+      const error = await createThingsTransport(() =>
+        Promise.resolve("not an id")
+      )({
+        connector: THINGS_CONNECTOR,
+        operation: kind,
+        url: `things:${kind}`,
+        method: "POST",
+        body: JSON.stringify({ kind, args }),
+        idempotencyKey: "k",
+        intentKind: kind,
+      }).then(
+        () => undefined,
+        (caught: unknown) => caught
+      )
+      expect(outcomeUnknown(error)).toBe(true)
+    }
+  )
 
   test("transport handles minimal update_todo and add_project args", async () => {
     const calls: { script: string; argv?: readonly string[] }[] = []
     const transport = createThingsTransport((script, argv) => {
       calls.push({ script, argv })
-      return Promise.resolve("res-id")
+      return Promise.resolve("Zy8xWv5UtSr2QpNm4LkJhG")
     })
 
     await transport({
@@ -355,7 +400,7 @@ describe("Things evening, someday and checklist", () => {
     const calls: { script: string; argv: readonly string[] }[] = []
     const transport = createThingsTransport((script, argv = []) => {
       calls.push({ script, argv })
-      return Promise.resolve("new-id")
+      return Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7")
     })
     const result = transport({
       connector: THINGS_CONNECTOR,
@@ -546,18 +591,17 @@ describe("Things creation after the URL was opened", () => {
     }
   )
 
-  test("an id, or any other text, is not an unknown outcome", async () => {
-    await expect(
-      send("things.add_todo", { title: "Water", when: "evening" }, "id-1\n")
-    ).resolves.toEqual({ upstreamRef: "id-1", result: { id: "id-1" } })
-    // Only the fixed marker counts, never text that merely mentions it.
+  test("a valid id is the reference and the result", async () => {
     await expect(
       send(
         "things.add_todo",
         { title: "Water", when: "evening" },
-        `${THINGS_OUTCOME_UNKNOWN} later`
+        "Hf7rPQ6kxxKx5Y2gqaUJr7\n"
       )
-    ).resolves.toMatchObject({ upstreamRef: `${THINGS_OUTCOME_UNKNOWN} later` })
+    ).resolves.toEqual({
+      upstreamRef: "Hf7rPQ6kxxKx5Y2gqaUJr7",
+      result: { id: "Hf7rPQ6kxxKx5Y2gqaUJr7" },
+    })
   })
 
   test.each(["add-todo", "add-project"])(

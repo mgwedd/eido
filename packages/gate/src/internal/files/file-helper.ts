@@ -8,7 +8,7 @@ import type {
   GateFileHelperResponse,
 } from "@eido/schemas"
 import {
-  BRIDGE_MAX_RESPONSE_BYTES,
+  bridgeResponseLimit,
   SessionBridgeRefusal,
   SessionUnavailableError,
   bridgeStdout,
@@ -127,7 +127,7 @@ async function viaBridge(
       { op: "file", request },
       {
         timeoutMs: BRIDGE_TIMEOUT_MS,
-        maxResponseBytes: BRIDGE_MAX_RESPONSE_BYTES,
+        maxResponseBytes: bridgeResponseLimit(limit),
       }
     )
   } catch (error) {

@@ -195,6 +195,16 @@ unix("EventKit through the session bridge", () => {
       { json: { ok: false, code: "unknown_op" } },
       false,
     ],
+    [
+      "a bridge refusal of the request's own form",
+      { json: { ok: false, code: "invalid_request" } },
+      false,
+    ],
+    [
+      "a bridge refusal of the request's size",
+      { json: { ok: false, code: "frame_too_large" } },
+      false,
+    ],
     ["an answer outside the schema", { json: { ok: true } }, true],
     [
       "an answer over the Helper's 1 MiB limit",

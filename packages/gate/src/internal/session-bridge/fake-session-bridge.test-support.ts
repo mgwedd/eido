@@ -92,9 +92,14 @@ export async function startFakeSessionBridge(
       if (buffered.length < 4) return
       const length = buffered.readUInt32BE(0)
       if (buffered.length < 4 + length) return
-      const request: unknown = JSON.parse(
-        buffered.subarray(4, 4 + length).toString("utf8")
-      )
+      let request: unknown
+      try {
+        request = JSON.parse(buffered.subarray(4, 4 + length).toString("utf8"))
+      } catch {
+        // The real bridge closes a connection whose frame is not JSON (apps/helper/README.md).
+        socket.destroy()
+        return
+      }
       requests.push(request)
       const reply = answer(request)
       if ("hang" in reply) return
