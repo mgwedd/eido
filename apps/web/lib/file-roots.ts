@@ -69,6 +69,10 @@ export const FILE_ROOTS_MESSAGES = {
 export const folderMissingMessage = (id: string) =>
   `${id} doesn't exist on the host. Remove it or fix the path.`
 
+/** The folder the host's approved folders list does not name, by the id it was asked for under. */
+export const folderNotApprovedMessage = (id: string) =>
+  `${id} is not on the host's approved folders list. Add it on the Mac first.`
+
 const fail = (message: string, unreachable = false): FileRootsFailure => ({
   ok: false,
   unreachable,
@@ -215,9 +219,11 @@ export async function prepareFileRoots(
     (error, status) =>
       error.code === "root_missing"
         ? folderMissingMessage(error.rootId)
-        : status === 503
-          ? FILE_ROOTS_MESSAGES.noHelper
-          : FILE_ROOTS_MESSAGES.unidentified,
+        : error.code === "root_not_approved"
+          ? folderNotApprovedMessage(error.rootId)
+          : status === 503
+            ? FILE_ROOTS_MESSAGES.noHelper
+            : FILE_ROOTS_MESSAGES.unidentified,
     signal
   )
   if (!prepare.ok) return prepare.outcome
@@ -275,9 +281,11 @@ export async function signFileRoots(
     (error, status) =>
       error.code === "root_changed"
         ? FILE_ROOTS_MESSAGES.changed
-        : status === 503
-          ? FILE_ROOTS_MESSAGES.cannotCheck
-          : FILE_ROOTS_MESSAGES.refused
+        : error.code === "root_not_approved"
+          ? folderNotApprovedMessage(error.rootId)
+          : status === 503
+            ? FILE_ROOTS_MESSAGES.cannotCheck
+            : FILE_ROOTS_MESSAGES.refused
   )
   if (!complete.ok) return complete.outcome
   return validateGateFileRootsSaved(complete.json).ok

@@ -2,7 +2,9 @@ import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { getCursor, ingestBatch } from "../../index/index"
 import type { DocumentHeadChange, IndexedDocument } from "../../index/index"
+import { writeQueueFor } from "../../db/write-queue"
 import { insertObligation } from "../../ledger/store"
+import type { ObligationStatus } from "../../ledger/types"
 import type { IngestEntities } from "../ingest-entity"
 import { EntityRequiredError } from "../ingest-entity"
 import type { ThingsClient } from "@eido/gate"
@@ -58,6 +60,35 @@ function recordTodoFacts(db: DatabaseSync, items: GateThingsTodoItem[]): void {
     const digest = todoDigest(item)
     insert.run(digest, item.id, item.status, item.dueDate, digest)
   }
+}
+
+/**
+ * Resolve the obligations that earlier versions of a to-do left open, so a changed to-do keeps
+ * one. Each version is its own document and an obligation keeps its source document, so the
+ * previous obligation is closed and the new version gets its own. Returns how many obligations
+ * of any status earlier versions of this to-do have, counted before the closing.
+ */
+function closeEarlierVersions(
+  db: DatabaseSync,
+  sourceRef: string,
+  currentDocId: string,
+  closeAs: ObligationStatus
+): Promise<number> {
+  return writeQueueFor(db).run(() => {
+    const earlier = db
+      .prepare(
+        `SELECT o.id, o.status FROM obligations o JOIN documents d ON d.sha256 = o.doc_id
+         WHERE d.source = ? AND d.source_ref = ? AND o.doc_id != ?`
+      )
+      .all(THINGS_CONNECTOR, sourceRef, currentDocId)
+    const close = db.prepare(
+      "UPDATE obligations SET status = ? WHERE id = ? AND status = 'open'"
+    )
+    for (const row of earlier) {
+      if (row["status"] === "open") close.run(closeAs, Number(row["id"]))
+    }
+    return earlier.length
+  })
 }
 
 export async function syncThingsTodos({
@@ -158,24 +189,34 @@ export async function syncThingsTodos({
 
   let obligationsCreated = 0
   for (const { item, doc, entityId } of itemsWithDocs) {
-    if (item.dueDate) {
-      const action = item.name.length > 0 ? item.name : "Things to-do"
-      await insertObligation(db, {
-        entityId,
-        docId: doc.sha256,
-        action,
-        party: item.area ?? undefined,
-        dueAt: item.dueDate,
-        status:
-          item.status === "completed"
-            ? "done"
-            : item.status === "canceled"
-              ? "dismissed"
-              : "open",
-        span: { start: 0, end: action.length },
-      })
-      obligationsCreated++
-    }
+    const finished = item.status !== "open"
+    const status: ObligationStatus =
+      item.status === "completed"
+        ? "done"
+        : item.status === "canceled"
+          ? "dismissed"
+          : "open"
+    // A completed or canceled to-do closes its earlier obligation as done or dismissed; an edit
+    // supersedes it, so it is dismissed and the new version's obligation takes over.
+    const earlierCount = await closeEarlierVersions(
+      db,
+      doc.sourceRef,
+      doc.sha256,
+      finished ? status : "dismissed"
+    )
+    // A finished to-do whose earlier version had an obligation is already recorded by closing it.
+    if (!item.dueDate || (finished && earlierCount > 0)) continue
+    const action = item.name.length > 0 ? item.name : "Things to-do"
+    await insertObligation(db, {
+      entityId,
+      docId: doc.sha256,
+      action,
+      party: item.area ?? undefined,
+      dueAt: item.dueDate,
+      status,
+      span: { start: 0, end: action.length },
+    })
+    obligationsCreated++
   }
 
   return {

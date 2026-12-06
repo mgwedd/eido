@@ -20,18 +20,18 @@ const body = (state: FolderReviewState) => () => (
 )
 
 // Too many and bad id are the editor's rows (folder-editor.states.test.tsx).
-/** The signed list reads back, then the host cannot identify `missing` when asked again. */
-function folderMissing(missing: string) {
+/** The signed list reads back, then the host refuses `rootId` with `code` when asked again. */
+function folderRefused(
+  code: "root_missing" | "root_not_approved",
+  rootId: string
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn((input: string) =>
       Promise.resolve(
         input === "/api/gate/file-roots"
           ? Response.json(signedRoots)
-          : Response.json(
-              { code: "root_missing", rootId: missing, message: "missing" },
-              { status: 422 }
-            )
+          : Response.json({ code, rootId, message: "refused" }, { status: 422 })
       )
     )
   )
@@ -87,9 +87,16 @@ describeStates("Allowed folders review", [
   },
   {
     state: "folder missing",
-    render: () => folderMissing("studio"),
+    render: () => folderRefused("root_missing", "studio"),
     role: "alert",
     message: "studio doesn't exist on the host. Remove it or fix the path.",
+  },
+  {
+    state: "not on the host's list",
+    render: () => folderRefused("root_not_approved", "studio"),
+    role: "alert",
+    message:
+      "studio is not on the host's approved folders list. Add it on the Mac first.",
   },
   {
     state: "changed since review",
