@@ -330,9 +330,9 @@ argument that looks like an `osascript` flag is only an argument to the script's
 `on run argv`), environment `PATH=/usr/bin:/bin`, a 10-second limit, and a 5 MiB
 stdout limit, as the gate's own Things runner uses. Exit 0 returns
 `{"ok":true,"result":{"stdoutBase64":"..."}}`. An Automation refusal (`-1743`)
-returns `automation_denied`; a script killed at the 10-second limit returns `timeout`
-(it may already have run, so the gate records the write as an unknown outcome, #926); any other
-failure or overflow returns `unavailable`, which proves nothing ran. Stderr is never returned. `add-todo` and `add-project` open a Things URL
+returns `automation_denied`; a script killed at the 10-second limit or the 5 MiB stdout limit returns `timeout`
+(it may already have run, so the gate records the write as an unknown outcome, #926, #1033); any other
+failure returns `unavailable`, which proves nothing ran. Stderr is never returned. `add-todo` and `add-project` open a Things URL
 for evening and checklists; if anything fails after that open they exit 0 and print the
 fixed marker `eido:outcome_unknown`, which the gate records as an unknown outcome, never a
 failure, so the write is not run twice.
@@ -573,7 +573,7 @@ exact figure. The descriptor test was run on macOS 27.2.1 only.
 
 Failure is `{"ok":false,"code":"..."}` and never echoes request values, paths, or
 OS messages. Bridge codes are `invalid_request`, `unknown_op`, `unknown_script`,
-`frame_too_large`, `automation_denied`, `root_not_approved`, `timeout` (things only), and `unavailable`; `eventkit` responses
+`frame_too_large`, `automation_denied`, `root_not_approved`, `timeout` (things only; a time or output limit), and `unavailable`; `eventkit` responses
 also carry the request-mode codes. A refused request ends only its own connection.
 
 ### What the tests do not prove

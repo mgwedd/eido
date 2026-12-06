@@ -8,11 +8,34 @@ import {
   createThingsTransport,
   thingsAddUrl,
 } from "./things-writers"
-import { SCRIPTS_DIR } from "./runner"
+import { SCRIPTS_DIR, THINGS_WRITE_SCRIPTS } from "./runner"
+import { sample } from "../test-fixtures"
 import { THINGS_CONNECTOR } from "./things-routes"
 import type { ThingsScriptRunner } from "./runner"
 import type { WriteRequest } from "../executor"
 import type { Intent } from "@eido/schemas"
+
+describe("the Things write script list", () => {
+  test("is exactly the scripts the writers run, so no write's overflow is read as a clean failure", async () => {
+    const ran = new Set<string>()
+    const transport = createThingsTransport((script) => {
+      ran.add(script)
+      return Promise.resolve("Ab3dEf6HjKm9PqRs2TuVwX")
+    })
+    for (const writer of THINGS_WRITERS) {
+      await transport({
+        connector: THINGS_CONNECTOR,
+        operation: writer.kind,
+        url: `things:${writer.kind}`,
+        method: "POST",
+        body: JSON.stringify(sample(writer.kind)),
+        idempotencyKey: `idem-${writer.kind}`,
+        intentKind: writer.kind,
+      })
+    }
+    expect([...ran].sort()).toEqual([...THINGS_WRITE_SCRIPTS].sort())
+  })
+})
 
 describe("Things executor writers and transport", () => {
   test("AC 3: add_todo has cancel_todo inverse; other writers have null inverse", () => {

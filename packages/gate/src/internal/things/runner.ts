@@ -42,6 +42,35 @@ export class ThingsError extends Error {
   }
 }
 
+/**
+ * The scripts that change Things, by name without the suffix: the ones `things-writers.ts` runs.
+ * A write killed at the output limit may already have changed Things, so its overflow is an
+ * unknown outcome (#1033); a read's overflow proves nothing about Things and stays a clean failure.
+ */
+export const THINGS_WRITE_SCRIPTS: ReadonlySet<string> = new Set([
+  "add-todo",
+  "update-todo",
+  "schedule-todo",
+  "complete-todo",
+  "cancel-todo",
+  "add-project",
+])
+
+/**
+ * The error for a script whose output went past `MAX_OUTPUT_BYTES`. The child was killed (or its
+ * reply was refused) after it started, so a write script may have run in part or in full.
+ */
+function overflowError(scriptName: string): ThingsError {
+  const message = "osascript output exceeded limit"
+  return THINGS_WRITE_SCRIPTS.has(scriptName)
+    ? new ThingsError("things_unavailable", message, {
+        cause: new SessionBridgeOutcomeUnknownError(
+          "the Things script was stopped at the output limit after it started"
+        ),
+      })
+    : new ThingsError("things_unavailable", message)
+}
+
 export type ThingsScriptRunner = (
   scriptName: string,
   argv?: readonly string[]
@@ -86,12 +115,7 @@ export async function runThingsScript(
         killed = true
         clearTimeout(timer)
         child.kill("SIGKILL")
-        reject(
-          new ThingsError(
-            "things_unavailable",
-            "osascript output exceeded limit"
-          )
-        )
+        reject(overflowError(scriptName))
       }
     })
 
@@ -194,14 +218,15 @@ export function bridgeThingsRunner(bridge: SessionBridge): ThingsScriptRunner {
           "automation_denied",
           "macOS Automation permission denied for Things"
         )
-      // The bridge killed the script at its limit (#926): the script may have run.
+      // The bridge killed the script at its time or output limit (#926, #1033): the script may
+      // have run, so `timeout` is never a clean failure. A write that overflows is the same.
       if (error instanceof SessionBridgeRefusal && error.code === "timeout")
         throw new ThingsError(
           "things_unavailable",
-          "Things timed out through the session bridge",
+          "Things was stopped at a limit through the session bridge",
           {
             cause: new SessionBridgeOutcomeUnknownError(
-              "the session bridge timed out the Things script"
+              "the session bridge stopped the Things script at a limit"
             ),
           }
         )
@@ -211,11 +236,7 @@ export function bridgeThingsRunner(bridge: SessionBridge): ThingsScriptRunner {
         { cause: error }
       )
     }
-    if (stdout.length > MAX_OUTPUT_BYTES)
-      throw new ThingsError(
-        "things_unavailable",
-        "osascript output exceeded limit"
-      )
+    if (stdout.length > MAX_OUTPUT_BYTES) throw overflowError(scriptName)
     return stdout.toString("utf8")
   }
 }

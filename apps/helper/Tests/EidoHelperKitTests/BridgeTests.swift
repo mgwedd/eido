@@ -485,7 +485,7 @@ final class BridgeTests: XCTestCase {
       ),
       (.exited(status: 1, stdout: Data(), stderr: Data("synthetic failure".utf8)), "unavailable"),
       (.timedOut, "timeout"),
-      (.overflow, "unavailable"),
+      (.overflow, "timeout"),
       (.failedToStart, "unavailable"),
     ]
     for (outcome, code) in outcomes {

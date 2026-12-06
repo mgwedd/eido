@@ -12,7 +12,9 @@ import {
   setup,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
-import { runThingsScript } from "./runner"
+import { answeringBridge } from "../session-bridge/fake-session-bridge.test-support"
+import { MAX_OUTPUT_BYTES, bridgeThingsRunner, runThingsScript } from "./runner"
+import type { ThingsScriptRunner } from "./runner"
 import { THINGS_WRITERS, createThingsTransport } from "./things-writers"
 
 const mocked = vi.hoisted(() => ({ spawn: vi.fn() }))
@@ -49,8 +51,8 @@ function thingsManifest(): ConnectorManifest {
   }
 }
 
-/** An approved to-do write, run through the real executor, writer, transport and direct runner. */
-function approvedWrite() {
+/** An approved to-do write, run through the real executor, writer, transport and `runner`. */
+function approvedWrite(runner: ThingsScriptRunner = runThingsScript) {
   s = setup([thingsManifest()])
   const proposed = propose(s.db, s.policy, {
     intent: sample("things.complete_todo"),
@@ -82,7 +84,7 @@ function approvedWrite() {
     executor: createExecutor(
       s.db,
       THINGS_WRITERS,
-      createThingsTransport(runThingsScript)
+      createThingsTransport(runner)
     ),
   }
 }
@@ -122,5 +124,73 @@ describe("a direct Things write through the executor (#926)", () => {
     expect(actions).toContain("execute.failed.upstream_error")
     expect(actions).not.toContain("execute.outcome_unknown")
     expect(intentStatus(f.db, f.id)?.state).toBe("failed")
+  })
+})
+
+/** What the executor must have done after a write that may have run: kept its claim, never retried. */
+async function expectUnknownAndClaimed(f: ReturnType<typeof approvedWrite>) {
+  const actions = auditRows(f.db)
+    .filter((row) => row.target === f.id)
+    .map((row) => row.action)
+  expect(actions).toContain("execute.outcome_unknown")
+  expect(actions.some((a) => a.startsWith("execute.failed"))).toBe(false)
+  expect(intentStatus(f.db, f.id)?.state).toBe("approved")
+  expect(await f.executor.execute(f.id)).toEqual({
+    ok: false,
+    code: "outcome_unresolved",
+  })
+  expect(verifyChain(f.db).ok).toBe(true)
+}
+
+describe("a Things write that overflows its output limit (#1033)", () => {
+  it("through the direct runner is outcome unknown, its claim is kept and a retry is outcome_unresolved", async () => {
+    const f = approvedWrite()
+    const first = f.executor.execute(f.id)
+    await vi.advanceTimersByTimeAsync(0)
+    child.stdout.emit("data", Buffer.alloc(MAX_OUTPUT_BYTES + 1, 0x61))
+    expect(await first).toEqual({ ok: false, code: "outcome_unknown" })
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL")
+    await expectUnknownAndClaimed(f)
+    expect(mocked.spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it("through the session bridge, stdout over the limit is outcome unknown and a retry is outcome_unresolved", async () => {
+    const bridge = answeringBridge({
+      ok: true,
+      result: {
+        stdoutBase64: Buffer.alloc(MAX_OUTPUT_BYTES + 1, 0x61).toString(
+          "base64"
+        ),
+      },
+    })
+    const f = approvedWrite(bridgeThingsRunner(bridge))
+    expect(await f.executor.execute(f.id)).toEqual({
+      ok: false,
+      code: "outcome_unknown",
+    })
+    await expectUnknownAndClaimed(f)
+    expect(bridge.requests).toHaveLength(1)
+  })
+
+  it("through the session bridge, the bridge's overflow kill (code timeout) is outcome unknown and a retry is outcome_unresolved", async () => {
+    const bridge = answeringBridge({ ok: false, code: "timeout" })
+    const f = approvedWrite(bridgeThingsRunner(bridge))
+    expect(await f.executor.execute(f.id)).toEqual({
+      ok: false,
+      code: "outcome_unknown",
+    })
+    await expectUnknownAndClaimed(f)
+    expect(bridge.requests).toHaveLength(1)
+  })
+
+  it("through the session bridge, an exactly-at-limit answer is not an overflow", async () => {
+    const bridge = answeringBridge({
+      ok: true,
+      result: {
+        stdoutBase64: Buffer.from("Ab3dEf6HjKm9PqRs2TuVwX").toString("base64"),
+      },
+    })
+    const f = approvedWrite(bridgeThingsRunner(bridge))
+    expect(await f.executor.execute(f.id)).toMatchObject({ ok: true })
   })
 })

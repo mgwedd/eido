@@ -391,7 +391,7 @@ public enum BridgeFailure: String, Error, Encodable {
   /// A file op named a root (or an `identify` path) the owner has not approved, or the
   /// directory at that path is no longer the one the owner approved (#865).
   case rootNotApproved = "root_not_approved"
-  /// A Things script was killed at its time limit, so it may already have run (#926).
+  /// A Things script was killed at its time or output limit, so it may already have run (#926, #1033).
   case timeout
   case unavailable
 }
