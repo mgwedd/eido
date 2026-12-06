@@ -12,7 +12,17 @@ import type { DriveChange, DriveClient, DriveFile } from "./client"
 /** The connector name in the ledger, the gate's health record and the egress proxy. */
 export const DRIVE_CONNECTOR = "drive"
 
-type Cursor = { phase: "list" | "changes"; token: string; page?: string }
+/**
+ * `reconcileSince` marks a listing that restarted after the changes token expired: the time the recovery began.
+ * A re-list cannot report removals, so when it ends, an indexed file whose head the listing never touched since
+ * then is gone from Drive.
+ */
+type Cursor = {
+  phase: "list" | "changes"
+  token: string
+  page?: string
+  reconcileSince?: string
+}
 function cursor(raw: string): Cursor {
   let value: unknown
   try {
@@ -27,7 +37,8 @@ function cursor(raw: string): Cursor {
     !["list", "changes"].includes(String(value.phase)) ||
     !("token" in value) ||
     typeof value.token !== "string" ||
-    ("page" in value && typeof value.page !== "string")
+    ("page" in value && typeof value.page !== "string") ||
+    ("reconcileSince" in value && typeof value.reconcileSince !== "string")
   )
     throw new DriveError("invalid_response")
   return {
@@ -36,13 +47,18 @@ function cursor(raw: string): Cursor {
     ...("page" in value && typeof value.page === "string"
       ? { page: value.page }
       : {}),
+    ...("reconcileSince" in value && typeof value.reconcileSince === "string"
+      ? { reconcileSince: value.reconcileSince }
+      : {}),
   }
 }
 /**
  * A cursor and its documents commit in one transaction. The pre-list changes token closes the initial listing race.
  * When Drive expires the saved changes token (HTTP 410), the cursor is dropped and the listing restarts from a fresh
  * start page token. Documents already indexed stay: ingest dedupes by hash. Once per run, so a feed that keeps
- * answering 410 fails instead of looping.
+ * answering 410 fails instead of looping. A re-list cannot see removals, so the cursor remembers when the recovery
+ * began and the final listing page removes each indexed file the listing did not mention since (a file deleted or
+ * trashed while the cursor was expired), in the same commit that moves the cursor on.
  */
 export async function syncDrive(options: {
   db: DatabaseSync
@@ -100,6 +116,7 @@ export async function syncDrive(options: {
         current = {
           phase: "list",
           token: await options.client.startPageToken(),
+          reconcileSince: new Date().toISOString(),
         }
         await commit([], [], current)
         continue
@@ -145,12 +162,18 @@ export async function syncDrive(options: {
       heads.push({ source: "drive", sourceRef: file.id, sha256 })
     }
     let next: Cursor
-    if (current.phase === "list")
-      next =
-        nextPageToken === undefined
-          ? { phase: "changes", token: current.token }
-          : { ...current, page: nextPageToken }
-    else {
+    if (current.phase === "list") {
+      if (nextPageToken === undefined) {
+        next = { phase: "changes", token: current.token }
+        if (current.reconcileSince !== undefined)
+          for (const sourceRef of unlisted(
+            options.db,
+            current.reconcileSince,
+            latest
+          ))
+            heads.push({ source: "drive", sourceRef, sha256: null })
+      } else next = { ...current, page: nextPageToken }
+    } else {
       const token = nextPageToken ?? newStartPageToken
       if (typeof token !== "string") throw new DriveError("invalid_response")
       next = { phase: "changes", token }
@@ -163,6 +186,20 @@ export async function syncDrive(options: {
     current = next
     if (done) return { inserted, skipped }
   }
+}
+/** Indexed Drive files no listing page has touched since `since`, other than those on the page being committed. */
+function unlisted(
+  db: DatabaseSync,
+  since: string,
+  onLastPage: ReadonlyMap<string, DriveChange>
+) {
+  return db
+    .prepare(
+      "SELECT source_ref FROM document_heads WHERE source = 'drive' AND sha256 IS NOT NULL AND updated_at < ?"
+    )
+    .all(since)
+    .map((row) => String(row["source_ref"]))
+    .filter((sourceRef) => !onLastPage.has(sourceRef))
 }
 function supported(file: DriveFile) {
   return (
