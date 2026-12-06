@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateSessionBridgeIdempotencyKey",
+  "description": "The key of one session bridge write (#911): 1 to 256 printable ASCII characters, which the bridge hashes to name its journal entry. The gate sends the intent id, or <id>:undo for an undo.",
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 256,
+  "pattern": "^[!-~]+$"
+}

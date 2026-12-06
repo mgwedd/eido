@@ -13,6 +13,8 @@ import XCTest
   var requestedStart: Date?
   var requestedEnd: Date?
   var fail = false
+  /// Blocks each save this long, standing in for an EventKit save that does not come back.
+  var saveDelay: TimeInterval = 0
   func authorized(reminders: Bool) -> Bool { allowed }
   func calendars(reminders: Bool) throws -> [CalendarValue] {
     calendarReads += 1
@@ -33,6 +35,7 @@ import XCTest
   func event(id: String) throws -> EventValue? { eventRows[id] }
   func reminder(id: String) throws -> ReminderValue? { reminderRows[id] }
   func saveEvent(_ value: EventValue, existingId: String?) throws -> String {
+    if saveDelay > 0 { usleep(useconds_t(saveDelay * 1_000_000)) }
     writes += 1
     var saved = value
     saved.id = existingId ?? "created-event"
@@ -40,6 +43,7 @@ import XCTest
     return saved.id
   }
   func saveReminder(_ value: ReminderValue, existingId: String?) throws -> String {
+    if saveDelay > 0 { usleep(useconds_t(saveDelay * 1_000_000)) }
     writes += 1
     var saved = value
     saved.id = existingId ?? "created-reminder"

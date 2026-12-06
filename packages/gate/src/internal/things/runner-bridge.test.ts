@@ -18,6 +18,7 @@ import {
   startFakeSessionBridge,
 } from "../session-bridge/fake-session-bridge.test-support"
 import type { FakeAnswer } from "../session-bridge/fake-session-bridge.test-support"
+import { validateGateSessionBridgeRequest } from "@eido/schemas"
 import { createThingsReads } from "./things-adapter"
 import {
   MAX_OUTPUT_BYTES,
@@ -297,6 +298,48 @@ describe("Things answers from the session bridge", () => {
       bridgeThingsRunner(bridge)("delete-all")
     ).rejects.toMatchObject({ code: "things_unavailable" })
     expect(bridge.requests).toEqual([])
+  })
+})
+
+describe("Things idempotency key through the bridge (#911)", () => {
+  const ok = { ok: true, result: { stdoutBase64: "" } }
+
+  test.each([
+    "add-todo",
+    "update-todo",
+    "schedule-todo",
+    "complete-todo",
+    "cancel-todo",
+    "add-project",
+  ])("a %s write sends its key in the request", async (script) => {
+    const bridge = answeringBridge(ok)
+    await bridgeThingsRunner(bridge)(script, ["a"], {
+      idempotencyKey: "intent-7",
+    })
+    expect(bridge.requests).toEqual([
+      expect.objectContaining({
+        op: "things",
+        script,
+        idempotencyKey: "intent-7",
+      }),
+    ])
+    // What the helper's Swift parser accepts is what this schema describes.
+    expect(validateGateSessionBridgeRequest(bridge.requests[0]).ok).toBe(true)
+  })
+
+  test("a read never sends the key it was given", async () => {
+    const bridge = answeringBridge(ok)
+    await bridgeThingsRunner(bridge)("list-areas", [], {
+      idempotencyKey: "intent-7",
+    })
+    expect(bridge.requests).toHaveLength(1)
+    expect(bridge.requests[0]).not.toHaveProperty("idempotencyKey")
+  })
+
+  test("a write called without a key sends none", async () => {
+    const bridge = answeringBridge(ok)
+    await bridgeThingsRunner(bridge)("add-todo", ["a"])
+    expect(bridge.requests[0]).not.toHaveProperty("idempotencyKey")
   })
 })
 

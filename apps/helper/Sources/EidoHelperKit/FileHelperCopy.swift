@@ -198,7 +198,7 @@ public final class PinnedExecutable: @unchecked Sendable {
     return bytes
   }
 
-  private static func openParent(_ parent: String, owner: uid_t) throws -> Int32 {
+  static func openParent(_ parent: String, owner: uid_t) throws -> Int32 {
     let fd = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     guard fd >= 0 else {
       throw errno == ELOOP || errno == ENOTDIR

@@ -535,12 +535,16 @@ final class BridgeTests: XCTestCase {
       #"{"maxBytes":1024,"op":"read","path":"notes/a.txt","root":{"dev":""# + approved.dev
       + #"","ino":""# + approved.ino + #"","path":""# + approved.path
       + #"","trashDir":".eido-trash"}}"#
+    // The child gets what is left of the bridge's 30 s budget, so just under it (#911).
+    let call = try XCTUnwrap(runner.calls.first)
+    XCTAssertGreaterThan(call.timeout, 29)
+    XCTAssertLessThanOrEqual(call.timeout, 30)
     XCTAssertEqual(
       runner.calls,
       [
         .init(
           executable: try XCTUnwrap(installed).path, arguments: [], environment: [:],
-          stdin: Data(expected.utf8), outputLimit: 12 * 1024 * 1024, timeout: 30)
+          stdin: Data(expected.utf8), outputLimit: 12 * 1024 * 1024, timeout: call.timeout)
       ])
     // The path run is the private copy, not `--file-helper`.
     let copies = try canonical(directory) + "/copies/"
@@ -845,7 +849,7 @@ final class BridgeTests: XCTestCase {
     let options = BridgeOptions(
       socket: directory + "/bridge.sock", peerUser: NSUserName(), thingsScripts: repoScripts,
       fileHelper: directory + "/file-helper", fileHelperSHA256: fileHelperSHA,
-      fileHelperCopyDir: copies)
+      fileHelperCopyDir: copies, idempotencyDir: directory + "/journal")
     var unknown = options
     unknown.peerUser = "eido-no-such-user"
     var unpinned = options
@@ -911,7 +915,7 @@ final class BridgeTests: XCTestCase {
       BridgeOptions(
         socket: directory + "/bridge.sock", peerUser: NSUserName(), thingsScripts: repoScripts,
         fileHelper: original, fileHelperSHA256: scriptHelperSHA, fileRoots: list,
-        fileHelperCopyDir: copies),
+        fileHelperCopyDir: copies, idempotencyDir: directory + "/journal"),
       runner: SystemProcessRunner(), store: { FakeStore() })
     defer {
       server.stop()
@@ -1190,6 +1194,12 @@ final class BridgeTests: XCTestCase {
           socket: "/tmp/s", peerUser: "_eidogate", thingsScripts: "/opt/t", fileHelper: "/opt/f",
           fileHelperSHA256: sha, fileRoots: "/opt/r.json")))
     XCTAssertEqual(
+      HelperMode.parse(bridge + ["--idempotency-dir", "/opt/j"]),
+      .bridge(
+        BridgeOptions(
+          socket: "/tmp/s", peerUser: "_eidogate", thingsScripts: "/opt/t", fileHelper: "/opt/f",
+          fileHelperSHA256: sha, idempotencyDir: "/opt/j")))
+    XCTAssertEqual(
       HelperMode.parse(bridge + ["--file-helper-copy-dir", "/opt/c"]),
       .bridge(
         BridgeOptions(
@@ -1212,6 +1222,7 @@ final class BridgeTests: XCTestCase {
       bridge + ["--file-roots", "r.json"],
       bridge + ["--file-roots", "/opt/r.json", "--file-roots", "/opt/q.json"],
       bridge + ["--file-roots"],
+      bridge + ["--idempotency-dir", "j"],
       bridge + ["--file-helper-copy-dir", "c"],
       bridge + ["--file-helper-copy-dir", "/opt/c", "--file-helper-copy-dir", "/opt/d"],
     ]

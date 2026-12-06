@@ -65,7 +65,11 @@ export function createAppleTransport(run: AppleRunner): WriteTransport {
     const helper = helperRequest(intent.value)
     if (request.operation !== helper.operation)
       throw new AppleError("invalid_request")
-    const result = validateGateAppleItemRef(await run(helper))
+    const result = validateGateAppleItemRef(
+      await run(helper, {
+        idempotencyKey: request.idempotencyKey,
+      })
+    )
     if (!result.ok) throw new AppleError("unavailable")
     return { upstreamRef: result.value.id, result: result.value }
   }

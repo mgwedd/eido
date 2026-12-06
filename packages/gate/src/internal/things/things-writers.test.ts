@@ -37,6 +37,35 @@ describe("the Things write script list", () => {
   })
 })
 
+describe("the idempotency key of a Things write (#911)", () => {
+  test("every writer hands its request's key to the runner with its script", async () => {
+    const keys = new Map<string, string | undefined>()
+    const transport = createThingsTransport((script, _argv, options) => {
+      keys.set(script, options?.idempotencyKey)
+      return Promise.resolve("Ab3dEf6HjKm9PqRs2TuVwX")
+    })
+    for (const writer of THINGS_WRITERS) {
+      await transport({
+        connector: THINGS_CONNECTOR,
+        operation: writer.kind,
+        url: `things:${writer.kind}`,
+        method: "POST",
+        body: JSON.stringify(sample(writer.kind)),
+        idempotencyKey: `key-for-${writer.kind}`,
+        intentKind: writer.kind,
+      })
+    }
+    expect(Object.fromEntries(keys)).toEqual({
+      "add-todo": "key-for-things.add_todo",
+      "update-todo": "key-for-things.update_todo",
+      "schedule-todo": "key-for-things.schedule_todo",
+      "complete-todo": "key-for-things.complete_todo",
+      "cancel-todo": "key-for-things.cancel_todo",
+      "add-project": "key-for-things.add_project",
+    })
+  })
+})
+
 describe("Things executor writers and transport", () => {
   test("AC 3: add_todo has cancel_todo inverse; other writers have null inverse", () => {
     const addTodoWriter = THINGS_WRITERS.find(

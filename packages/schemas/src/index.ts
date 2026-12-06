@@ -46,6 +46,7 @@ export {
   validateGateKeychainResult,
   validateGateFileHelperRequest,
   validateGateFileHelperResponse,
+  validateGateSessionBridgeRequest,
   validateGateSessionBridgeResponse,
   validateGateFileRoots,
   validateGateLocalFileRequest,

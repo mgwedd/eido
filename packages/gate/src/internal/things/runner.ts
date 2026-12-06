@@ -71,9 +71,16 @@ function overflowError(scriptName: string): ThingsError {
     : new ThingsError("things_unavailable", message)
 }
 
+/**
+ * The key of the write being run (#911). Through the session bridge a write script carries it,
+ * and a second request with the same key is answered from the bridge's journal instead of
+ * running again. A read script, and the direct osascript runner, ignore it.
+ */
+export type ThingsCallOptions = { idempotencyKey?: string }
 export type ThingsScriptRunner = (
   scriptName: string,
-  argv?: readonly string[]
+  argv?: readonly string[],
+  options?: ThingsCallOptions
 ) => Promise<string>
 
 /**
@@ -189,7 +196,7 @@ function scriptDigests(): ReadonlyMap<string, string> {
  */
 export function bridgeThingsRunner(bridge: SessionBridge): ThingsScriptRunner {
   const digests = scriptDigests()
-  return async (scriptName, argv = []) => {
+  return async (scriptName, argv = [], call = {}) => {
     const sha256 = digests.get(scriptName)
     if (sha256 === undefined)
       throw new ThingsError("things_unavailable", "Unknown Things script")
@@ -197,7 +204,16 @@ export function bridgeThingsRunner(bridge: SessionBridge): ThingsScriptRunner {
     try {
       stdout = await bridgeStdout(
         bridge,
-        { op: "things", script: scriptName, sha256, argv: [...argv] },
+        {
+          op: "things",
+          script: scriptName,
+          sha256,
+          argv: [...argv],
+          ...(call.idempotencyKey !== undefined &&
+          THINGS_WRITE_SCRIPTS.has(scriptName)
+            ? { idempotencyKey: call.idempotencyKey }
+            : {}),
+        },
         {
           timeoutMs: BRIDGE_SCRIPT_TIMEOUT_MS,
           maxResponseBytes: bridgeResponseLimit(MAX_OUTPUT_BYTES),

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateSessionBridgeRequest",
+  "description": "One request the gate sends to the session bridge (apps/helper/README.md, #826). An eventkit or things write carries idempotencyKey (the intent id, or <id>:undo): the bridge claims the key before it runs the write and answers a second request with the same key from its journal, never running the write again (#911). A read does not send a key, and a file op never does.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "op": { "const": "eventkit" },
+        "request": { "$ref": "gate-apple-request.schema.json" },
+        "idempotencyKey": {
+          "$ref": "gate-session-bridge-idempotency-key.schema.json"
+        }
+      },
+      "required": ["op", "request"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": { "const": "things" },
+        "script": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "argv": { "type": "array", "items": { "type": "string" } },
+        "idempotencyKey": {
+          "$ref": "gate-session-bridge-idempotency-key.schema.json"
+        }
+      },
+      "required": ["op", "script", "sha256", "argv"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": { "const": "file" },
+        "request": { "$ref": "gate-file-helper-request.schema.json" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      },
+      "required": ["op", "request"],
+      "additionalProperties": false
+    }
+  ]
+}
