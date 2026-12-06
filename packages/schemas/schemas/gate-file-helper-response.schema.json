@@ -58,7 +58,8 @@
             "not_a_directory",
             "symlink",
             "io",
-            "unsupported"
+            "unsupported",
+            "content_changed"
           ]
         },
         "message": {

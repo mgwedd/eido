@@ -11,6 +11,7 @@
 mod base64;
 mod json;
 mod names;
+mod sha256;
 mod sys;
 
 #[cfg(test)]
@@ -29,6 +30,7 @@ pub enum Code {
     Symlink,
     Io,
     Unsupported,
+    ContentChanged,
 }
 
 impl Code {
@@ -43,6 +45,7 @@ impl Code {
             Code::Symlink => "symlink",
             Code::Io => "io",
             Code::Unsupported => "unsupported",
+            Code::ContentChanged => "content_changed",
         }
     }
 }
@@ -104,6 +107,7 @@ enum Request {
         root: Root,
         path: String,
         trash_name: String,
+        content_sha256: Option<[u8; 32]>,
     },
     Restore {
         root: Root,
@@ -226,11 +230,26 @@ fn parse_request(input: &str) -> Result<Request, Error> {
             })
         }
         "trash" => {
-            exact_keys(&v, &["op", "root", "path", "trashName"])?;
+            let hashed = v.get("contentSha256").is_some();
+            let mut keys = vec!["op", "root", "path", "trashName"];
+            if hashed {
+                keys.push("contentSha256");
+            }
+            exact_keys(&v, &keys)?;
+            let content_sha256 = if hashed {
+                let text = string(&v, "contentSha256")?;
+                Some(
+                    sha256::parse_hex(&text)
+                        .ok_or(bad("contentSha256 must be 64 lowercase hex digits"))?,
+                )
+            } else {
+                None
+            };
             Ok(Request::Trash {
                 root: root(&v)?,
                 path: string(&v, "path")?,
                 trash_name: string(&v, "trashName")?,
+                content_sha256,
             })
         }
         "restore" => {
@@ -343,6 +362,53 @@ fn trash_identity(trash: Option<&Dir>) -> Result<Option<Identity>, Error> {
     trash.map(sys::identity).transpose()
 }
 
+fn content_changed(message: &'static str) -> Error {
+    Error {
+        code: Code::ContentChanged,
+        message,
+    }
+}
+
+/// Moves `name` into the trash only if its bytes hash to `expected`.
+///
+/// The file is opened once, without following links, and hashed through that
+/// handle; a mismatch moves nothing. After the move the same handle is hashed
+/// again and, where the platform renames by name, the entry now in the trash
+/// must be that same file. Anything else puts the entry back with a no-replace
+/// rename and reports `content_changed`, so a swap or a write that slips in
+/// between the check and the move is never left in the trash.
+fn trash_if_content_matches(
+    from_dir: &Dir,
+    name: &str,
+    trash: &Dir,
+    trash_name: &str,
+    expected: &[u8; 32],
+) -> Result<(), Error> {
+    let limit = MAX_REQUEST_BYTES as u64;
+    let source = sys::open_source(from_dir, name)?;
+    if source.digest(limit)?.as_ref() != Some(expected) {
+        return Err(content_changed(
+            "file content differs from the expected digest",
+        ));
+    }
+    before_mutation();
+    source.relocate(from_dir, name, trash, trash_name)?;
+    let intact =
+        source.is_at(trash, trash_name)? && source.digest(limit)?.as_ref() == Some(expected);
+    if intact {
+        return Ok(());
+    }
+    source
+        .relocate(trash, trash_name, from_dir, name)
+        .map_err(|_| Error {
+            code: Code::Io,
+            message: "file content changed during the move and it could not be put back",
+        })?;
+    Err(content_changed(
+        "file content changed during the move; it was put back",
+    ))
+}
+
 fn execute(request: Request) -> Result<Response, Error> {
     match request {
         Request::Read {
@@ -438,6 +504,7 @@ fn execute(request: Request) -> Result<Response, Error> {
             root,
             path,
             trash_name,
+            content_sha256,
         } => {
             let comps = names::relative(&path)?;
             names::component(&trash_name)?;
@@ -446,12 +513,17 @@ fn execute(request: Request) -> Result<Response, Error> {
             guard_user_path(&root_dir, &root, Some(&sys::identity(&trash)?), &comps)?;
             let parent = walk_parent(&root_dir, &comps)?;
             before_mutation();
-            sys::rename_no_replace(
-                parent.as_ref().unwrap_or(&root_dir),
-                last(&comps),
-                &trash,
-                &trash_name,
-            )?;
+            let from_dir = parent.as_ref().unwrap_or(&root_dir);
+            match content_sha256 {
+                None => sys::rename_no_replace(from_dir, last(&comps), &trash, &trash_name)?,
+                Some(expected) => trash_if_content_matches(
+                    from_dir,
+                    last(&comps),
+                    &trash,
+                    &trash_name,
+                    &expected,
+                )?,
+            }
             Ok(Response::Done("trash"))
         }
         Request::Restore {

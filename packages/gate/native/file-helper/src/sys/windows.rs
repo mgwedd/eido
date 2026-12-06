@@ -12,6 +12,7 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::ptr::null_mut;
 
+use crate::sha256::Sha256;
 use crate::{Code, Error, Identity};
 
 type Handle = *mut c_void;
@@ -79,6 +80,7 @@ const SYNCHRONIZE: u32 = 0x0010_0000;
 const DELETE: u32 = 0x0001_0000;
 const FILE_LIST_DIRECTORY: u32 = 0x1;
 const FILE_TRAVERSE: u32 = 0x20;
+const FILE_READ_DATA: u32 = 0x1;
 const FILE_READ_ATTRIBUTES: u32 = 0x80;
 const FILE_GENERIC_WRITE: u32 = 0x0012_0116;
 const FILE_SHARE_ALL: u32 = 0x7;
@@ -336,6 +338,11 @@ pub fn rename_no_replace(from_dir: &Dir, from: &str, to_dir: &Dir, to: &str) -> 
         FILE_OPEN,
         0,
     )?;
+    rename_handle(&source, to_dir, to)
+}
+
+/// Renames the object `source` is open on, so the name it had when opened no longer matters.
+fn rename_handle(source: &File, to_dir: &Dir, to: &str) -> Result<(), Error> {
     let name = wide(to)?;
     // FILE_RENAME_INFORMATION: a 4-byte flags/ReplaceIfExists field padded to
     // pointer alignment, RootDirectory, a 4-byte FileNameLength, then the name.
@@ -415,6 +422,72 @@ pub fn read_file(parent: &Dir, name: &str, max_bytes: usize) -> Result<Vec<u8>, 
         });
     }
     Ok(bytes)
+}
+
+/// A regular file opened once, without following links, so the bytes that were
+/// checked and the file that is moved are the same object.
+pub struct Source(File);
+
+pub fn open_source(parent: &Dir, name: &str) -> Result<Source, Error> {
+    let access = FILE_READ_DATA | DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+    let file = nt_open(parent, name, access, 0, FILE_OPEN, FILE_NON_DIRECTORY_FILE)?;
+    let meta = file.metadata().map_err(|e| io_error(&e))?;
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(Error {
+            code: Code::Symlink,
+            message: "target is a reparse point",
+        });
+    }
+    if !meta.is_file() {
+        return Err(Error {
+            code: Code::Io,
+            message: "target is not a regular file",
+        });
+    }
+    Ok(Source(file))
+}
+
+impl Source {
+    /// SHA-256 of the whole file read through the open handle, or `None` when it
+    /// holds more than `limit` bytes (such a file cannot be the one expected).
+    pub fn digest(&self, limit: u64) -> Result<Option<[u8; 32]>, Error> {
+        use std::os::windows::fs::FileExt;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut offset = 0u64;
+        loop {
+            let read = match self.0.seek_read(&mut buffer, offset) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(io_error(&e)),
+            };
+            offset += read as u64;
+            if offset > limit {
+                return Ok(None);
+            }
+            hasher.update(&buffer[..read]);
+        }
+        Ok(Some(hasher.finish()))
+    }
+
+    /// The handle moves with the file, so after a rename through it there is no
+    /// name to re-check: whatever it is open on is what moved.
+    pub fn is_at(&self, _dir: &Dir, _name: &str) -> Result<bool, Error> {
+        Ok(true)
+    }
+
+    /// Renames this very file through its handle, without replacing; the names of
+    /// the source are not consulted.
+    pub fn relocate(
+        &self,
+        _from_dir: &Dir,
+        _from: &str,
+        to_dir: &Dir,
+        to: &str,
+    ) -> Result<(), Error> {
+        rename_handle(&self.0, to_dir, to)
+    }
 }
 
 /// FILE_ID_BOTH_DIR_INFO is requested directly on the opened directory handle.

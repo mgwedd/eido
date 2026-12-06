@@ -18,18 +18,18 @@ The gate runs a small native helper, `packages/gate/native/file-helper`, written
 
 There is one request per process. The request is one JSON object on stdin; the response is one JSON object on stdout. The helper is spawned with no arguments, an empty environment and no shell. The gate caps stdout at 64 KiB and discards stderr. The schemas `gate-file-helper-request` and `gate-file-helper-response` in `packages/schemas` are the source of truth. The gate validates the request before spawning and the reply before trusting it, with no casts. The helper's own parser refuses numbers, arrays, literals, duplicate keys and unknown fields.
 
-| op         | request                         | success                                                  |
-| ---------- | ------------------------------- | -------------------------------------------------------- |
-| `identify` | `path` (absolute)               | `canonicalPath`, `dev`, `ino` (digits and lowercase hex) |
-| `create`   | `root`, `path`, `contentBase64` | `{ok:true, op}`                                          |
-| `move`     | `root`, `from`, `to`            | `{ok:true, op}`                                          |
-| `trash`    | `root`, `path`, `trashName`     | `{ok:true, op}`                                          |
-| `restore`  | `root`, `trashName`, `path`     | `{ok:true, op}`                                          |
+| op         | request                                                                    | success                                                  |
+| ---------- | -------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `identify` | `path` (absolute)                                                          | `canonicalPath`, `dev`, `ino` (digits and lowercase hex) |
+| `create`   | `root`, `path`, `contentBase64`                                            | `{ok:true, op}`                                          |
+| `move`     | `root`, `from`, `to`                                                       | `{ok:true, op}`                                          |
+| `trash`    | `root`, `path`, `trashName`, optionally `contentSha256` (64 lowercase hex) | `{ok:true, op}`                                          |
+| `restore`  | `root`, `trashName`, `path`                                                | `{ok:true, op}`                                          |
 
 | `read` | `root`, `path`, `maxBytes` (1–8 MiB) | `{ok:true, op, contentBase64}` |
 | `list` | `root`, `path` (empty for root) | `{ok:true, op, entries:[{name,kind}], truncated}` |
 
-A `root` is `{path, dev, ino, trashDir}`, exactly as approved. Paths in requests are relative to the root and use `/` separators. A refusal is `{ok:false, code, message}`, where `code` is one of the following: `bad_request`, `invalid_path`, `root_changed`, `not_found`, `exists`, `not_a_directory`, `symlink`, `io` or `unsupported`. The gate audits codes only, never the message.
+A `root` is `{path, dev, ino, trashDir}`, exactly as approved. Paths in requests are relative to the root and use `/` separators. A refusal is `{ok:false, code, message}`, where `code` is one of the following: `bad_request`, `invalid_path`, `root_changed`, `not_found`, `exists`, `not_a_directory`, `symlink`, `content_changed`, `io` or `unsupported`. The gate audits codes only, never the message.
 
 There is no operation that unlinks, removes, truncates or replaces. A Rust test (`the_helper_source_has_no_destructive_calls`) scans the helper's source for those calls.
 
@@ -44,6 +44,7 @@ Every operation follows the same steps:
    - **create:** `O_CREAT | O_EXCL | O_NOFOLLOW` (`FILE_CREATE` on Windows), then write and `fsync`. The create never opens an existing entry, so existing data cannot be overwritten. A crash mid-write leaves a new, partial file and no lost data.
    - **move:** rename with no replacement. Linux uses `renameat2(RENAME_NOREPLACE)`, macOS uses `renameatx_np(RENAME_EXCL)`, and Windows uses `FileRenameInformation` with `ReplaceIfExists = FALSE`. Any entry at the destination makes the move fail with `exists`, including a dangling link and one created after validation.
    - **trash:** a no-replace rename into `<root>/<trashDir>/<trashName>`. The bytes stay on disk. The gate picks a random UUID name and retries only on `exists`, up to three times. User paths cannot name the trash directory (case-insensitive ASCII match).
+     With `contentSha256` the trash is checked: the helper opens the file once without following links and hashes it through that handle. On a mismatch it moves nothing and refuses with `content_changed`. Otherwise it relocates with no replace and verifies again: on Unix it renames by name, then compares the moved entry's device and inode with the opened handle and hashes through the same handle once more; on Windows it renames through the handle itself. If the check fails after the move, the helper moves the entry back with a no-replace rename and refuses with `content_changed`; if that rollback fails, it refuses with `io`. A file over 4 MiB counts as a mismatch. Without `contentSha256` the trash is unchecked, as for `file.delete`.
    - **restore:** a no-replace rename back from the trash. It refuses when the destination exists or the root was replaced.
 
 Because every step after the root is relative to an already-open handle, swapping an ancestor after it was opened changes nothing: the operation stays in the directory it opened. Each mutation is a single atomic syscall, so a crash leaves the entry either at its old name or at its new one.

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { GateFileHelperRequest, Intent } from "@eido/schemas"
 import { issueNonce, verifyApproval } from "../approvals"
@@ -38,6 +39,9 @@ const SOURCE = "private-source-name-a1.txt"
 const RENAMED = "private-renamed-name-b2.txt"
 const MOVED = "private-folder-c3/private-source-name-a1.txt"
 const CREATED = "private-created-name-d4.txt"
+// SHA-256 of BYTES, from `printf private-bytes-5e19 | shasum -a 256`.
+const SHA256_OF_BYTES =
+  "c39e88101bd7121d99f81828bfc73127f9dee2e94494438d7ed0baeebd4b17aa"
 const PRIVATE_TEXT = [BYTES, SOURCE, RENAMED, MOVED, CREATED, ROOT.path]
 
 let s: Setup | undefined
@@ -114,6 +118,18 @@ async function world() {
         ok: false,
         code: "not_found",
         message: "not found",
+      })
+    // The real helper compares the bytes with the expected digest in the call that moves the file.
+    if (
+      request.op === "trash" &&
+      request.contentSha256 !== undefined &&
+      createHash("sha256").update(bytes, "utf8").digest("hex") !==
+        request.contentSha256
+    )
+      return Promise.resolve({
+        ok: false,
+        code: "content_changed",
+        message: "content changed",
       })
     disk.set(to, bytes)
     disk.delete(from)
@@ -269,8 +285,13 @@ describe("phone Undo through the real executor and file operations", () => {
       [CREATED, BYTES],
       [SOURCE, BYTES],
     ])
-    // Read back first: the trash runs only while the file holds the created bytes.
-    await undoTwice(f, id, ["read", "trash"])
+    // One trash call, no read: it carries the SHA-256 of the created bytes, written out by hand.
+    await undoTwice(f, id, ["trash"])
+    expect(f.helper.mock.calls.at(-1)?.[0]).toMatchObject({
+      op: "trash",
+      path: CREATED,
+      contentSha256: SHA256_OF_BYTES,
+    })
     expect(f.snapshot()).toEqual([
       [`${ROOT.trashDir}/<trashed>`, BYTES],
       [SOURCE, BYTES],
@@ -336,16 +357,19 @@ describe("phone Undo through the real executor and file operations", () => {
     const before = f.actions().length
     const response = await call(f.handler, `/executions/${id}/undo`, f.cookie)
     expect(response.status).toBe(409)
-    // Refused before the attempt is claimed: no undo.started, nothing moved.
-    expect(f.actions().slice(before)).toEqual(["undo.refused.unsafe_inverse"])
-    expect(helperOps(f).slice(-1)).toEqual(["read"])
+    // The helper's check refused it with nothing moved, and the claim was released.
+    expect(f.actions().slice(before)).toEqual([
+      "undo.started",
+      "undo.refused.unsafe_inverse",
+    ])
+    expect(helperOps(f).slice(-1)).toEqual(["trash"])
     expect(f.snapshot()).toEqual([
       [CREATED, "private-owner-edit-6c02"],
       [SOURCE, BYTES],
     ])
     expect((await projection(f.handler, f.cookie, id))?.undo).toBe("available")
     f.disk.set(CREATED, BYTES)
-    await undoTwice(f, id, ["read", "trash"])
+    await undoTwice(f, id, ["trash"])
     expect(f.snapshot()).toEqual([
       [`${ROOT.trashDir}/<trashed>`, BYTES],
       [SOURCE, BYTES],
@@ -366,6 +390,7 @@ describe("phone Undo through the real executor and file operations", () => {
     expect(response.status).toBe(409)
     expect(f.actions().at(-1)).toBe("undo.refused.unsafe_inverse")
     expect(f.disk.get(CREATED)).toBe(replaced)
+    expect((await projection(f.handler, f.cookie, id))?.undo).toBe("available")
   })
 
   it("refuses to trash a created file that is gone, and moves nothing", async () => {
@@ -401,6 +426,27 @@ describe("phone Undo through the real executor and file operations", () => {
     expect(f.actions().at(-1)).toBe("undo.refused.unsafe_inverse")
     expect(f.helper).not.toHaveBeenCalled()
     expect(f.snapshot()).toEqual([[SOURCE, BYTES]])
+  })
+
+  it("refuses a create's stored trash that has no content hash, as one recorded before the hash existed", async () => {
+    const f = await world()
+    const id = f.recordExecuted(
+      {
+        kind: "file.create",
+        args: { root: "docs", path: CREATED, content: BYTES },
+      },
+      (root) => ({
+        op: "trash",
+        root,
+        path: CREATED,
+        trashName: "0b6c51c6-3f3e-4b7e-9d1a-5f0c2b7a8e41",
+      })
+    )
+    expect((await projection(f.handler, f.cookie, id))?.undo).toBe("none")
+    const response = await call(f.handler, `/executions/${id}/undo`, f.cookie)
+    expect(response.status).toBe(409)
+    expect(f.actions().at(-1)).toBe("undo.refused.unsafe_inverse")
+    expect(f.helper).not.toHaveBeenCalled()
   })
 
   it.each([
