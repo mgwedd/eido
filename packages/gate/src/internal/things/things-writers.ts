@@ -137,6 +137,8 @@ export function createThingsTransport(
       throw new Error(`invalid intent: ${checked.errors.join("; ")}`)
     }
     const intent = checked.value
+    // The bridge runs a keyed write once, so a retry of an unknown outcome cannot repeat it (#911).
+    const keyed = { idempotencyKey: request.idempotencyKey }
 
     let createdOrUpdatedId: string
     switch (intent.kind) {
@@ -149,16 +151,20 @@ export function createThingsTransport(
             "a title is required to add a to-do with a checklist or for this evening"
           )
         }
-        const output = await runner("add-todo", [
-          title ?? "",
-          notes ?? "",
-          when ?? "",
-          deadline ?? "",
-          (tags ?? []).join(","),
-          viaUrl
-            ? thingsAddUrl("add", { title: title ?? "", evening, checklist })
-            : "",
-        ])
+        const output = await runner(
+          "add-todo",
+          [
+            title ?? "",
+            notes ?? "",
+            when ?? "",
+            deadline ?? "",
+            (tags ?? []).join(","),
+            viaUrl
+              ? thingsAddUrl("add", { title: title ?? "", evening, checklist })
+              : "",
+          ],
+          keyed
+        )
         createdOrUpdatedId = returnedId(output)
         break
       }
@@ -166,51 +172,59 @@ export function createThingsTransport(
         const { id, title, notes, when, deadline, tags, list, project, area } =
           intent.args
         const keep = "__EIDO_KEEP__"
-        const output = await runner("update-todo", [
-          id,
-          title ?? keep,
-          notes ?? keep,
-          when ?? keep,
-          deadline ?? keep,
-          tags ? tags.join(",") : keep,
-          list ?? keep,
-          project ?? keep,
-          area ?? keep,
-        ])
+        const output = await runner(
+          "update-todo",
+          [
+            id,
+            title ?? keep,
+            notes ?? keep,
+            when ?? keep,
+            deadline ?? keep,
+            tags ? tags.join(",") : keep,
+            list ?? keep,
+            project ?? keep,
+            area ?? keep,
+          ],
+          keyed
+        )
         createdOrUpdatedId = returnedId(output)
         break
       }
       case "things.schedule_todo": {
         const { id, when } = intent.args
-        const output = await runner("schedule-todo", [id, when])
+        const output = await runner("schedule-todo", [id, when], keyed)
         createdOrUpdatedId = returnedId(output)
         break
       }
       case "things.complete_todo": {
         const { id } = intent.args
-        const output = await runner("complete-todo", [id])
+        const output = await runner("complete-todo", [id], keyed)
         createdOrUpdatedId = returnedId(output)
         break
       }
       case "things.cancel_todo": {
         const { id } = intent.args
-        const output = await runner("cancel-todo", [id])
+        const output = await runner("cancel-todo", [id], keyed)
         createdOrUpdatedId = returnedId(output)
         break
       }
       case "things.add_project": {
         const { title, notes, when, deadline, tags, area } = intent.args
-        const output = await runner("add-project", [
-          title,
-          notes ?? "",
-          when ?? "",
-          deadline ?? "",
-          (tags ?? []).join(","),
-          area ?? "",
-          when === "evening"
-            ? thingsAddUrl("add-project", { title, evening: true })
-            : "",
-        ])
+        const output = await runner(
+          "add-project",
+          [
+            title,
+            notes ?? "",
+            when ?? "",
+            deadline ?? "",
+            (tags ?? []).join(","),
+            area ?? "",
+            when === "evening"
+              ? thingsAddUrl("add-project", { title, evening: true })
+              : "",
+          ],
+          keyed
+        )
         createdOrUpdatedId = returnedId(output)
         break
       }

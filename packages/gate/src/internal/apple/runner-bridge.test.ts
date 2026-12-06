@@ -11,6 +11,7 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { validateGateSessionBridgeRequest } from "@eido/schemas"
 import {
   SessionBridgeOutcomeUnknownError,
   SessionUnavailableError,
@@ -176,6 +177,37 @@ unix("EventKit through the session bridge", () => {
     expect(spawned.calls).toBe(0)
   })
 
+  test("a keyed write sends its key in the request, and a replayed answer is returned as the result", async () => {
+    const bridge = await fake(() => ({
+      json: { ok: true, result: { id: "event-1" } },
+    }))
+    const run = createAppleRunner(helper(), {
+      ...darwin,
+      bridge: createSessionBridge(bridge.socketPath, TEST_OWNER_UID),
+    })
+    const write = {
+      operation: "complete_reminder",
+      args: { id: "reminder-1" },
+    } as const
+    await expect(run(write, { idempotencyKey: "intent-9" })).resolves.toEqual({
+      id: "event-1",
+    })
+    expect(bridge.requests).toEqual([
+      { op: "eventkit", request: write, idempotencyKey: "intent-9" },
+    ])
+    expect(validateGateSessionBridgeRequest(bridge.requests[0]).ok).toBe(true)
+  })
+
+  test("a read never sends the key it was given", async () => {
+    const bridge = await fake(() => ({ json: ANSWER }))
+    const run = createAppleRunner(helper(), {
+      ...darwin,
+      bridge: createSessionBridge(bridge.socketPath, TEST_OWNER_UID),
+    })
+    await run(request, { idempotencyKey: "intent-9" })
+    expect(bridge.requests).toEqual([{ op: "eventkit", request }])
+  })
+
   test("the Helper's own refusal code passes through", async () => {
     const bridge = await fake(() => ({
       json: { ok: false, code: "not_found" },
@@ -204,6 +236,13 @@ unix("EventKit through the session bridge", () => {
       "a bridge refusal of the request's size",
       { json: { ok: false, code: "frame_too_large" } },
       false,
+    ],
+    // The bridge stopped waiting for EventKit at its limit, or refused a repeat of a key whose
+    // first attempt has no outcome (#911): the write may have happened.
+    [
+      "the bridge's timeout code",
+      { json: { ok: false, code: "timeout" } },
+      true,
     ],
     ["an answer outside the schema", { json: { ok: true } }, true],
     [

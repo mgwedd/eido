@@ -169,9 +169,20 @@ export class SessionBridgeRefusal extends Error {
   }
 }
 
+/**
+ * A write carries the key of its intent (`idempotencyKey`, #911): the bridge runs a keyed write
+ * once and answers a second request with the same key from its journal. Reads and file ops send
+ * none (`GateSessionBridgeRequest`).
+ */
 export type SessionBridgeRequest =
-  | { op: "eventkit"; request: unknown }
-  | { op: "things"; script: string; sha256: string; argv: string[] }
+  | { op: "eventkit"; request: unknown; idempotencyKey?: string }
+  | {
+      op: "things"
+      script: string
+      sha256: string
+      argv: string[]
+      idempotencyKey?: string
+    }
   | { op: "file"; request: unknown; sha256: string }
 
 export type SessionBridgeCall = {

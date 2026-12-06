@@ -19,8 +19,8 @@ import type { SessionBridge } from "../session-bridge/client"
 export const APPLE_MAX_BYTES = 1024 * 1024
 export const APPLE_TIMEOUT_MS = 30_000
 /**
- * The bridge runs EventKit in process; its limit is the native runner's 30 s (#866 follows up
- * on enforcing it there). With the bridge's receive and reply limits the worst case is 50 s.
+ * The bridge runs EventKit in process and stops waiting for a call at 30 s (#911), the same
+ * limit as the native runner. With the bridge's receive and reply limits the worst case is 50 s.
  */
 export const APPLE_BRIDGE_TIMEOUT_MS = bridgeTimeout(APPLE_TIMEOUT_MS)
 /** Helper processes one runner keeps alive at once; a call beyond it is refused, not queued. */
@@ -37,7 +37,25 @@ export class AppleError extends Error {
     this.code = code
   }
 }
-export type AppleRunner = (request: GateAppleRequest) => Promise<unknown>
+/**
+ * The key of the write being sent (#911). Through the session bridge a write carries it, and a
+ * second request with the same key is answered from the bridge's journal instead of running
+ * again. A read, and the direct Helper child, ignore it.
+ */
+export type AppleCallOptions = { idempotencyKey?: string }
+export type AppleRunner = (
+  request: GateAppleRequest,
+  options?: AppleCallOptions
+) => Promise<unknown>
+
+/** The operations that change Calendar or Reminders; only these carry a key to the bridge. */
+const APPLE_WRITE_OPERATIONS: ReadonlySet<GateAppleRequest["operation"]> =
+  new Set([
+    "create_event",
+    "update_event",
+    "create_reminder",
+    "complete_reminder",
+  ])
 
 function trustedParents(
   path: string,
@@ -94,12 +112,20 @@ const PROTOCOL_FAULT_CODES: ReadonlySet<string> = new Set([
 async function viaBridge(
   bridge: SessionBridge,
   request: GateAppleRequest,
-  timeoutMs: number
+  timeoutMs: number,
+  idempotencyKey: string | undefined
 ): Promise<unknown> {
   let answer: unknown
   try {
     answer = await bridge.call(
-      { op: "eventkit", request },
+      {
+        op: "eventkit",
+        request,
+        ...(idempotencyKey !== undefined &&
+        APPLE_WRITE_OPERATIONS.has(request.operation)
+          ? { idempotencyKey }
+          : {}),
+      },
       { timeoutMs, maxResponseBytes: APPLE_MAX_BYTES }
     )
   } catch (error) {
@@ -121,6 +147,15 @@ async function viaBridge(
     PROTOCOL_FAULT_CODES.has(envelope.value.code)
   )
     throw new AppleError("unavailable")
+  // The bridge stopped waiting for EventKit at its limit, or refused a repeat of a key whose
+  // first attempt has no recorded outcome (#911): the write may have happened, so this is not a
+  // clean failure.
+  if (envelope.ok && !envelope.value.ok && envelope.value.code === "timeout")
+    throw new AppleError("unavailable", {
+      cause: new SessionBridgeOutcomeUnknownError(
+        "the session bridge stopped the EventKit call at its limit"
+      ),
+    })
   const response = validateGateAppleResponse(answer)
   if (!response.ok) {
     // One of the bridge's other codes answers that the request was refused. Anything else outside
@@ -150,7 +185,7 @@ export function createAppleRunner(
   } = {}
 ): AppleRunner {
   let running = 0
-  return async (request) => {
+  return async (request, call = {}) => {
     if (
       (options.platform ?? process.platform) !== "darwin" ||
       helper === undefined ||
@@ -207,7 +242,8 @@ export function createAppleRunner(
         return await viaBridge(
           options.bridge,
           checked.value,
-          options.timeoutMs ?? APPLE_BRIDGE_TIMEOUT_MS
+          options.timeoutMs ?? APPLE_BRIDGE_TIMEOUT_MS,
+          call.idempotencyKey
         )
       } finally {
         running -= 1

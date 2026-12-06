@@ -18,6 +18,10 @@ public struct BridgeOptions: Equatable {
   /// Where the private copy of the file helper is made (#866). Absent means the user's cache
   /// directory (`PinnedExecutable.defaultParent`).
   public var fileHelperCopyDir: String? = nil
+  /// The idempotency journal's directory (#911), made if missing; its parent must pass the
+  /// same checks as the copy directory. Absent means `IdempotencyJournal.directoryName` in the
+  /// user's cache directory.
+  public var idempotencyDir: String? = nil
 }
 
 /// How the executable runs, chosen from its arguments only.
@@ -39,7 +43,7 @@ public enum HelperMode: Equatable {
       guard
         [
           "--socket", "--peer-user", "--things-scripts", "--file-helper", "--file-helper-sha256",
-          "--file-roots", "--file-helper-copy-dir",
+          "--file-roots", "--file-helper-copy-dir", "--idempotency-dir",
         ].contains(flag), values[flag] == nil
       else { return nil }
       values[flag] = arguments[index + 1]
@@ -48,7 +52,8 @@ public enum HelperMode: Equatable {
       let scripts = values["--things-scripts"], let helper = values["--file-helper"],
       let sha256 = values["--file-helper-sha256"],
       ([socket, scripts, helper]
-        + [values["--file-roots"], values["--file-helper-copy-dir"]].compactMap { $0 }).allSatisfy({
+        + [values["--file-roots"], values["--file-helper-copy-dir"], values["--idempotency-dir"]]
+        .compactMap { $0 }).allSatisfy({
         $0.hasPrefix("/") && !$0.contains("\0")
       }),
       !peerUser.isEmpty, isSHA256(sha256)
@@ -58,7 +63,8 @@ public enum HelperMode: Equatable {
       BridgeOptions(
         socket: socket, peerUser: peerUser, thingsScripts: scripts, fileHelper: helper,
         fileHelperSHA256: sha256, fileRoots: roots,
-        fileHelperCopyDir: values["--file-helper-copy-dir"]))
+        fileHelperCopyDir: values["--file-helper-copy-dir"],
+        idempotencyDir: values["--idempotency-dir"]))
   }
 
   /// Only request mode ends with its parent. The bridge is started by launchd and lives
@@ -286,6 +292,12 @@ public enum ThingsScripts {
       sha256: "447f30b4ee81751a6743478f33f37fbc99ae56f5d0c0bf91c5a3a04c73ae05f4", argc: 9),
   ]
 
+  /// The scripts that change Things. Only these are covered by an idempotency key; a read
+  /// script always runs.
+  public static let writes: Set<String> = [
+    "add-project", "add-todo", "cancel-todo", "complete-todo", "schedule-todo", "update-todo",
+  ]
+
   public static let osascript = "/usr/bin/osascript"
   public static let outputLimit = 5 * 1024 * 1024
   public static let timeout: TimeInterval = 10
@@ -302,6 +314,49 @@ public enum ThingsScripts {
       loaded[id] = bytes
     }
     return loaded
+  }
+}
+
+public enum BridgeLimits {
+  /// The longest the bridge spends on one EventKit or file-helper op once it has the request:
+  /// for a file op, the approved-roots check, the helper copy check and the child together.
+  /// The gate waits `bridgeTimeout(30_000)`: 10 s to send the request, this, 10 s to read the
+  /// reply and a 5 s margin (`packages/gate/src/internal/session-bridge/client.ts`), so it
+  /// must stay at or below 30 s.
+  public static let operationSeconds: TimeInterval = 30
+}
+
+/// Tells the first of two racers to finish from the second.
+private final class Settled: @unchecked Sendable {
+  private let lock = NSLock()
+  private var settled = false
+  func first() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    if settled { return false }
+    settled = true
+    return true
+  }
+}
+
+/// `work`'s answer, or nil once `limit` seconds have passed first. An EventKit call cannot be
+/// cancelled, so past the limit `work` keeps running and its answer goes to `afterLimit`,
+/// where the journal can still record what the write did.
+func within(
+  _ limit: TimeInterval, work: @escaping @Sendable () async -> Data,
+  afterLimit: @escaping @Sendable (Data) -> Void
+) async -> Data? {
+  let settled = Settled()
+  return await withCheckedContinuation { continuation in
+    let timer = Task.detached {
+      try? await Task.sleep(nanoseconds: UInt64(max(limit, 0) * 1_000_000_000))
+      if settled.first() { continuation.resume(returning: nil) }
+    }
+    Task.detached {
+      let answer = await work()
+      timer.cancel()
+      if settled.first() { continuation.resume(returning: answer) } else { afterLimit(answer) }
+    }
   }
 }
 
@@ -326,14 +381,23 @@ public final class BridgeHandler: @unchecked Sendable {
   let roots: ApprovedRoots
   let runner: ProcessRunner
   let eventKit: EventKitOps
+  let journal: IdempotencyJournal?
+  let operationSeconds: TimeInterval
   let log: @Sendable (String) -> Void
 
+  /// `journal` holds the first outcome of each keyed write. Without one a write that carries a
+  /// key is refused (`unavailable`), because the bridge cannot promise it runs once.
+  /// `operationSeconds` is `BridgeLimits.operationSeconds`; tests shorten it.
   @MainActor public init(
     scripts: [String: Data], fileHelper: PinnedExecutable, roots: ApprovedRoots,
     runner: ProcessRunner, store: @escaping @MainActor () -> CalendarStore,
+    journal: IdempotencyJournal? = nil,
+    operationSeconds: TimeInterval = BridgeLimits.operationSeconds,
     log: @escaping @Sendable (String) -> Void = { BridgeLog.standardError($0) }
   ) {
     self.log = log
+    self.journal = journal
+    self.operationSeconds = operationSeconds
     self.scripts = scripts
     self.fileHelper = fileHelper
     self.roots = roots
@@ -349,62 +413,109 @@ public final class BridgeHandler: @unchecked Sendable {
       return BridgeFrame.failure(error as? BridgeFailure ?? .invalidRequest)
     }
     switch request {
-    case .eventKit(let data):
-      return await eventKit.handle(data)
-    case .things(let id, let sha256, let argv):
+    case .eventKit(let data, let key):
+      if let early = claim(key) { return early }
+      let eventKit = self.eventKit
+      let journal = self.journal
+      let answer = await within(
+        operationSeconds, work: { await eventKit.handle(data) },
+        afterLimit: { late in if let key { journal?.complete(key, response: late) } })
+      // Past the limit the write may still finish, so the gate must not read this as proof that
+      // nothing ran.
+      guard let answer else { return BridgeFrame.failure(.timeout) }
+      record(key, answer)
+      return answer
+    case .things(let id, let sha256, let argv, let key):
       guard let pin = ThingsScripts.table[id], pin.sha256 == sha256, let source = scripts[id]
       else { return BridgeFrame.failure(.unknownScript) }
       guard argv.count == pin.argc else { return BridgeFrame.failure(.invalidRequest) }
-      let outcome = await offload {
-        self.runner.run(
-          executable: ThingsScripts.osascript, arguments: ["-"] + argv,
-          environment: ["PATH": "/usr/bin:/bin"], stdin: source,
-          outputLimit: ThingsScripts.outputLimit, timeout: ThingsScripts.timeout)
-      }
-      // A script killed at its time or output limit may already have changed Things, so the gate
-      // must not read the answer as proof that nothing ran (#926, #1033).
-      switch outcome {
-      case .timedOut, .overflow: return BridgeFrame.failure(.timeout)
-      default: break
-      }
-      guard case .exited(let status, let stdout, let stderr) = outcome else {
-        return BridgeFrame.failure(.unavailable)
-      }
-      if status == 0 { return BridgeFrame.success(stdout: stdout) }
-      let text = String(decoding: stderr, as: UTF8.self)
-      return BridgeFrame.failure(
-        text.contains("-1743") || text.contains("Not authorized to send Apple events")
-          ? .automationDenied : .unavailable)
+      if let early = claim(key) { return early }
+      let answer = await runThings(source: source, argv: argv)
+      record(key, answer)
+      return answer
     case .file(let op, let target, let stdin, let sha256):
-      // A request pinned to another file helper is refused before anything else: the bridge
-      // runs only the binary it was started with.
-      if let sha256, sha256 != fileHelper.sha256 { return BridgeFrame.failure(.unavailable) }
-      // The approved-roots check runs first: a root the owner has not approved never reaches
-      // the file helper, which is not even started.
-      guard await offload({ self.roots.admits(target) }) else {
-        return BridgeFrame.failure(.rootNotApproved)
-      }
-      let outcome = await offload { () -> ProcessOutcome? in
-        // Only the private copy runs, and only while it is still the file made at start with
-        // the pinned bytes.
-        // A copy that fails leaves one log line naming why, so a purged cache directory or a
-        // changed copy is told apart from any other `unavailable`.
-        let copy: String
-        switch self.fileHelper.verify() {
-        case .verified(let path): copy = path
-        case .failed(let reason):
-          self.log("file helper copy not run: \(reason.rawValue)")
-          return nil
-        }
-        return self.runner.run(
-          executable: copy, arguments: [], environment: [:], stdin: stdin,
-          outputLimit: FileOps.outputLimit(op), timeout: PinnedExecutable.timeout)
-      }
-      guard case .exited(0, let stdout, _) = outcome else {
-        return BridgeFrame.failure(.unavailable)
-      }
-      return BridgeFrame.success(stdout: stdout)
+      return await runFile(op: op, target: target, stdin: stdin, sha256: sha256)
     }
+  }
+
+  /// The answer to send at once for a keyed write that must not run: its first outcome, or a
+  /// refusal code. Nil means run it (it is not keyed, or this is the key's first request).
+  private func claim(_ key: String?) -> Data? {
+    guard let key else { return nil }
+    guard let journal else { return BridgeFrame.failure(.unavailable) }
+    switch journal.claim(key) {
+    case .run: return nil
+    case .replay(let first): return first
+    case .refuse(let code): return BridgeFrame.failure(code)
+    }
+  }
+
+  private func record(_ key: String?, _ answer: Data) {
+    if let key { journal?.complete(key, response: answer) }
+  }
+
+  private func runThings(source: Data, argv: [String]) async -> Data {
+    let outcome = await offload {
+      self.runner.run(
+        executable: ThingsScripts.osascript, arguments: ["-"] + argv,
+        environment: ["PATH": "/usr/bin:/bin"], stdin: source,
+        outputLimit: ThingsScripts.outputLimit, timeout: ThingsScripts.timeout)
+    }
+    // A script killed at its time or output limit may already have changed Things, so the gate
+    // must not read the answer as proof that nothing ran (#926, #1033).
+    switch outcome {
+    case .timedOut, .overflow: return BridgeFrame.failure(.timeout)
+    default: break
+    }
+    guard case .exited(let status, let stdout, let stderr) = outcome else {
+      return BridgeFrame.failure(.unavailable)
+    }
+    if status == 0 { return BridgeFrame.success(stdout: stdout) }
+    let text = String(decoding: stderr, as: UTF8.self)
+    return BridgeFrame.failure(
+      text.contains("-1743") || text.contains("Not authorized to send Apple events")
+        ? .automationDenied : .unavailable)
+  }
+
+  /// One budget covers the whole op: the approved-roots check, the helper copy check and the
+  /// child, which gets what is left. The gate's wait counts `operationSeconds` and a 5 s margin
+  /// and nothing else, so work before the child must come out of the child's time. If the
+  /// budget is spent before the child can start, nothing ran and the answer is `unavailable`.
+  private func runFile(op: String, target: FileTarget, stdin: Data, sha256: String?) async -> Data {
+    let deadline = Date().addingTimeInterval(operationSeconds)
+    // A request pinned to another file helper is refused before anything else: the bridge
+    // runs only the binary it was started with.
+    if let sha256, sha256 != fileHelper.sha256 { return BridgeFrame.failure(.unavailable) }
+    // The approved-roots check runs first: a root the owner has not approved never reaches
+    // the file helper, which is not even started.
+    guard await offload({ self.roots.admits(target) }) else {
+      return BridgeFrame.failure(.rootNotApproved)
+    }
+    let outcome = await offload { () -> ProcessOutcome? in
+      // Only the private copy runs, and only while it is still the file made at start with
+      // the pinned bytes.
+      // A copy that fails leaves one log line naming why, so a purged cache directory or a
+      // changed copy is told apart from any other `unavailable`.
+      let copy: String
+      switch self.fileHelper.verify() {
+      case .verified(let path): copy = path
+      case .failed(let reason):
+        self.log("file helper copy not run: \(reason.rawValue)")
+        return nil
+      }
+      let left = deadline.timeIntervalSinceNow
+      guard left > 0 else {
+        self.log("file op not run: budget spent before the helper started")
+        return nil
+      }
+      return self.runner.run(
+        executable: copy, arguments: [], environment: [:], stdin: stdin,
+        outputLimit: FileOps.outputLimit(op), timeout: min(left, PinnedExecutable.timeout))
+    }
+    guard case .exited(0, let stdout, _) = outcome else {
+      return BridgeFrame.failure(.unavailable)
+    }
+    return BridgeFrame.success(stdout: stdout)
   }
 
   /// Child processes block, so they run on a GCD thread rather than the Swift task pool.
@@ -431,6 +542,12 @@ public enum BridgeStartError: String, Error {
   case fileHelperCopyUnsafe = "file_helper_copy_unsafe"
   /// The private copy could not be made, or did not read back with the pin.
   case fileHelperCopyFailed = "file_helper_copy_failed"
+  /// The idempotency journal's directory, or a directory above it, is a symbolic link, not
+  /// owned by the bridge's user, writable by group or others, or carries an ACL entry for
+  /// another principal.
+  case idempotencyJournalUnsafe = "idempotency_journal_unsafe"
+  /// The idempotency journal's directory could not be made or opened.
+  case idempotencyJournalFailed = "idempotency_journal_failed"
   case socketFailed = "socket_failed"
 }
 
@@ -678,12 +795,15 @@ private func send(_ fd: Int32, _ body: Data) {
   guard let copyParent = options.fileHelperCopyDir ?? PinnedExecutable.defaultParent() else {
     throw BridgeStartError.fileHelperCopyFailed
   }
+  // Opened before the file helper's copy is made, so a refused start has nothing to remove.
+  let journal = try openJournal(options)
   let fileHelper = try PinnedExecutable.install(
     source: options.fileHelper, sha256: options.fileHelperSHA256, parent: copyParent)
   do {
     let roots = try ApprovedRoots.atStart(options.fileRoots)
     let handler = BridgeHandler(
-      scripts: scripts, fileHelper: fileHelper, roots: roots, runner: runner, store: store)
+      scripts: scripts, fileHelper: fileHelper, roots: roots, runner: runner, store: store,
+      journal: journal)
     let server = BridgeServer(
       path: options.socket, peerUID: peerUID, credentials: credentials, handler: handler)
     try server.start()
@@ -693,4 +813,17 @@ private func send(_ fd: Int32, _ body: Data) {
     fileHelper.remove()
     throw error
   }
+}
+
+/// The journal at `--idempotency-dir`, or in the user's cache directory when it is not given.
+private func openJournal(_ options: BridgeOptions) throws -> IdempotencyJournal {
+  if let directory = options.idempotencyDir {
+    let url = URL(fileURLWithPath: directory)
+    return try IdempotencyJournal.open(
+      parent: url.deletingLastPathComponent().path, name: url.lastPathComponent)
+  }
+  guard let parent = PinnedExecutable.defaultParent() else {
+    throw BridgeStartError.idempotencyJournalFailed
+  }
+  return try IdempotencyJournal.open(parent: parent)
 }

@@ -232,11 +232,12 @@ eido-helper --bridge \
   --file-helper <absolute path> \
   --file-helper-sha256 <lowercase hex> \
   [--file-roots <absolute path>] \
-  [--file-helper-copy-dir <absolute directory>]
+  [--file-helper-copy-dir <absolute directory>] \
+  [--idempotency-dir <absolute directory>]
 ```
 
-Each flag is given once, in any order. All but `--file-roots` and
-`--file-helper-copy-dir` are required;
+Each flag is given once, in any order. All but `--file-roots`,
+`--file-helper-copy-dir` and `--idempotency-dir` are required;
 anything else writes `invalid_request` to stdout and exits 1. At start the
 bridge, in this order:
 
@@ -244,22 +245,24 @@ bridge, in this order:
 2. reads every Things script in the table below from `--things-scripts`, checks
    each file's SHA-256 against the hash built into the bridge, and keeps the
    checked bytes in memory;
-3. reads `--file-helper` once and checks its SHA-256 against
+3. opens the idempotency journal (see [Idempotency keys](#idempotency-keys));
+4. reads `--file-helper` once and checks its SHA-256 against
    `--file-helper-sha256`, then runs from a private copy of those bytes (see
    [The file helper's private copy](#the-file-helpers-private-copy));
-4. reads the owner's approved file roots from `--file-roots` (see
+5. reads the owner's approved file roots from `--file-roots` (see
    [Approved file roots](#approved-file-roots)). Without the flag no root is
    approved and every `file` op is refused; the bridge then writes the notice
    `file_roots_absent` to stderr, or `file_roots_empty` for a list with no
    roots, and goes on starting;
-5. binds the socket with mode `0600`. A stale socket at the path is replaced; a
+6. binds the socket with mode `0600`. A stale socket at the path is replaced; a
    socket that still accepts connections (another bridge) or any other kind of
    file there is refused.
 
 Any failure stops the start before the socket exists: the bridge writes one code
 to stderr (`peer_user_unknown`, `things_scripts_mismatch`, `file_helper_mismatch`,
 `file_helper_copy_unsafe`, `file_helper_copy_failed`, `file_roots_unsafe`,
-`file_roots_invalid`, or `socket_failed`) and exits 1, leaving no socket and no
+`file_roots_invalid`, `idempotency_journal_unsafe`, `idempotency_journal_failed`,
+or `socket_failed`) and exits 1, leaving no socket and no
 private copy behind. It never serves with a partial table. It does not
 watch its parent (launchd). SIGTERM or SIGINT stops accepting and removes the
 socket (unless another bridge has since replaced it), lets accepted requests
@@ -306,7 +309,9 @@ script, a path to run, a shell word, or an environment variable.
 ### Operations
 
 Every request is an object whose `op` selects one of three entries. Unknown keys
-are refused with `invalid_request`, and an unknown `op` with `unknown_op`.
+are refused with `invalid_request`, and an unknown `op` with `unknown_op`. An
+`eventkit` or `things` request may also carry `idempotencyKey` (see
+[Idempotency keys](#idempotency-keys)); a `file` request may not.
 
 | `op`       | Fields                                        | What runs                                    |
 | ---------- | --------------------------------------------- | -------------------------------------------- |
@@ -321,6 +326,16 @@ codes as the [one-request protocol](#one-request-process-protocol). The EventKit
 store is opened on the first `eventkit` request, so a bridge that never serves one
 never opens EventKit.
 
+The bridge stops waiting for an EventKit call after **30 seconds** and answers
+`timeout`. The gate's own EventKit limit is 30 seconds (`APPLE_TIMEOUT_MS`), and it
+waits `bridgeTimeout(30 s)` = 55 seconds (10 s to receive, the call, 10 s to
+reply, and 5 s slack), so the bridge answers before the gate gives up. An
+EventKit call cannot be cancelled: the store may finish the write after the bridge
+has answered, so `timeout` means the event or reminder may exist. The gate records
+it as an unknown outcome, never a failure. A call that finishes late is recorded
+in the journal (see below), so a retry with the same key is answered with the
+call's real result.
+
 **`things`.** `script` must name an entry in the table and `sha256` must equal its
 built-in hash, or the request is `unknown_script`. `argv` must have exactly the
 listed number of strings, each at most 65536 Unicode scalars with no NUL, or the
@@ -331,7 +346,9 @@ argument that looks like an `osascript` flag is only an argument to the script's
 stdout limit, as the gate's own Things runner uses. Exit 0 returns
 `{"ok":true,"result":{"stdoutBase64":"..."}}`. An Automation refusal (`-1743`)
 returns `automation_denied`; a script killed at the 10-second limit or the 5 MiB stdout limit returns `timeout`
-(it may already have run, so the gate records the write as an unknown outcome, #926, #1033); any other
+(it may already have run, so the gate records the write as an unknown outcome, #926, #1033);
+a request whose `idempotencyKey` was already claimed with no outcome recorded also returns
+`timeout` (see [Idempotency keys](#idempotency-keys)); any other
 failure returns `unavailable`, which proves nothing ran. Stderr is never returned. `add-todo` and `add-project` open a Things URL
 for evening and checklists; if anything fails after that open they exit 0 and print the
 fixed marker `eido:outcome_unknown`, which the gate records as an unknown outcome, never a
@@ -386,11 +403,18 @@ The bridge runs only its private copy of the helper (never `--file-helper`
 itself), with no arguments and an empty environment, after checking that the
 copy is still the file it made at start and still has the pinned SHA-256 (a
 changed copy is `unavailable` and never runs),
-with a 30-second limit and the gate's stdout limits (12 MiB for `read`, 512 KiB
+with a 30-second limit for the whole op and the gate's stdout limits (12 MiB for `read`, 512 KiB
 for `list`, 64 KiB otherwise). Exit 0 returns
 `{"ok":true,"result":{"stdoutBase64":"..."}}` with the helper's own JSON response
 inside; anything else is `unavailable`. The helper confines every path to the
 root, as it does for the gate today.
+
+The 30 seconds cover the work before the child starts as well (the approved-roots
+check and the helper's hash check), which the gate's 55-second wait counts as part
+of the same budget. The child gets what is left of the 30 seconds, at most its own
+30-second limit. If the budget is already spent before the child would start, the
+bridge does not start it and answers `unavailable`, and logs `file op not run:
+budget spent before the helper started` to stderr; nothing ran.
 
 The request may also carry `"sha256"`, the file helper's SHA-256 the caller
 pinned: `{"op":"file","request":{...},"sha256":"<64 lowercase hex>"}`. A value
@@ -406,6 +430,56 @@ following symbolic links, must have that device, inode and canonical path.
 `identify` is admitted only for a `path` that is exactly an approved root, and
 only while that directory still has the listed identity. Anything else is
 `root_not_approved`, and the file helper is not started (#865).
+
+### Idempotency keys
+
+The gate sends the key of the intent it is executing (`<id>`, or `<id>:undo` for an
+undo) with every EventKit and Things **write**, as `"idempotencyKey"` on the
+request next to `op` (#911):
+`{"op":"eventkit","request":{...},"idempotencyKey":"<key>"}`. A key is 1 to 256
+bytes, each a printable ASCII character from `!` to `~`; anything else is
+`invalid_request`. The key is only read for the writes: `create_event`,
+`update_event`, `create_reminder` and `complete_reminder`, and the Things scripts
+`add-project`, `add-todo`, `cancel-todo`, `complete-todo`, `schedule-todo` and
+`update-todo`. On a read it is ignored, and a keyless write runs as before.
+
+The bridge records every keyed write in a journal and never runs a key twice:
+
+| What the journal holds for the key    | What the bridge does                               |
+| ------------------------------------- | -------------------------------------------------- |
+| nothing                               | claims the key, runs the write, records its answer |
+| an answer                             | sends that same answer again; nothing runs         |
+| a claim with no answer                | `timeout`; nothing runs                            |
+| nothing, and the claim cannot be made | `unavailable`; nothing runs                        |
+
+A claim with no answer is a first request still in flight, or one the bridge never
+finished because the helper stopped; either way what happened to the write is
+unknown, which is what `timeout` tells the gate. The answer recorded for a write is
+the one the first request got, including a `timeout` for a call that ran over the
+limit, and the late result of an EventKit call that finished after that. The
+bridge does not start without its journal.
+
+**The journal is on disk, not in memory**, because the case that matters is a helper
+restart (an update, a crash, a log-out) between the first request and the gate's
+retry. A memory-only journal would forget the key and run the write a second time.
+With the file, the claim made before the restart still refuses. The cost is that
+a claim whose write never ran (the helper stopped between the claim and the call) is
+also refused, so that write is not retried automatically and the owner sees it as
+an unknown outcome. The gate's own execution log is the first guard against a
+repeat; the journal is the second, at the point that can no longer be undone.
+
+It is one file per key in `--idempotency-dir`, or in the user's cache directory when
+the flag is absent, in a directory named `eido-idempotency`. The name is the
+SHA-256 of the key, so a key never becomes a path. The directory's parent is
+checked as the file helper's copy directory is (owned by the user, no group or
+other write bit, no unsafe ancestor, no foreign ACL entry, a local volume), and the
+journal directory itself must be mode `0700` and owned by the user, or the bridge
+does not start (`idempotency_journal_unsafe`, or `idempotency_journal_failed` when
+it cannot be made or opened). A file is created exclusively with mode `0600` and
+flushed before the write runs, and the answer replaces it by rename, so a crash
+leaves either the claim or the whole answer. Entries older than 30 days are removed
+when the bridge starts, together with any half-written file. A `file` op carries no
+key.
 
 ### Approved file roots
 
@@ -573,7 +647,9 @@ exact figure. The descriptor test was run on macOS 27.2.1 only.
 
 Failure is `{"ok":false,"code":"..."}` and never echoes request values, paths, or
 OS messages. Bridge codes are `invalid_request`, `unknown_op`, `unknown_script`,
-`frame_too_large`, `automation_denied`, `root_not_approved`, `timeout` (things only; a time or output limit), and `unavailable`; `eventkit` responses
+`frame_too_large`, `automation_denied`, `root_not_approved`, `timeout` (the write may have run: a Things script over its time
+or output limit, an EventKit call over 30 seconds, or a repeat of a key whose first
+attempt has no recorded outcome), and `unavailable`; `eventkit` responses
 also carry the request-mode codes. A refused request ends only its own connection.
 
 ### What the tests do not prove

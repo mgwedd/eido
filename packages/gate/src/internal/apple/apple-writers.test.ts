@@ -15,6 +15,7 @@ import { kindTier } from "../policy"
 import { sample, setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import type { GateAppleRequest } from "@eido/schemas"
+import type { AppleRunner } from "./runner"
 
 let state: Setup | undefined
 afterEach(() => {
@@ -45,7 +46,7 @@ function fixture(
     origin: "reactive",
   })
   if (!proposed.ok) throw new Error(proposed.code)
-  const run = vi.fn(() => Promise.resolve({ id: "created-1" }))
+  const run = vi.fn<AppleRunner>(() => Promise.resolve({ id: "created-1" }))
   const executor = createExecutor(state.db, writers, createAppleTransport(run))
   return { s: state, id: proposed.intentId, executor, run }
 }
@@ -114,10 +115,15 @@ describe("Apple approval-only native writes", () => {
         upstreamRef: "created-1",
         result: { id: "created-1" },
       })
-      expect(run).toHaveBeenCalledWith({
-        operation: APPLE_DESTINATIONS[kind].slice("eventkit:".length),
-        args: sample(kind).args,
-      })
+      // The executor's key for the first run is the intent id; the bridge runs a keyed write
+      // once (#911).
+      expect(run).toHaveBeenCalledWith(
+        {
+          operation: APPLE_DESTINATIONS[kind].slice("eventkit:".length),
+          args: sample(kind).args,
+        },
+        { idempotencyKey: id }
+      )
       expect(run).toHaveBeenCalledTimes(1)
       await executor.execute(id)
       expect(run).toHaveBeenCalledTimes(1)

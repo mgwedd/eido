@@ -24,6 +24,13 @@ public enum Operation: String, Decodable {
     self == .listReminderLists || self == .listReminders || self == .createReminder
       || self == .completeReminder
   }
+
+  /// The operations that change Calendar or Reminders. Only these are covered by an
+  /// idempotency key; a read always runs.
+  public var writes: Bool {
+    self == .createEvent || self == .updateEvent || self == .createReminder
+      || self == .completeReminder
+  }
 }
 
 public struct Arguments: Decodable {
@@ -391,7 +398,9 @@ public enum BridgeFailure: String, Error, Encodable {
   /// A file op named a root (or an `identify` path) the owner has not approved, or the
   /// directory at that path is no longer the one the owner approved (#865).
   case rootNotApproved = "root_not_approved"
-  /// A Things script was killed at its time or output limit, so it may already have run (#926, #1033).
+  /// A Things script was killed at its time or output limit, or an EventKit call ran past the
+  /// bridge's limit, so the write may already have run (#926, #1033, #911). Also the answer to
+  /// a second request for an idempotency key whose first request has no recorded outcome.
   case timeout
   case unavailable
 }
@@ -428,10 +437,12 @@ public enum BridgeFrame {
 
 /// A bridge request after parsing. Every case carries only values the op table allows.
 public enum BridgeRequest: Equatable {
-  /// A request-mode EventKit request, re-serialized from the parsed object.
-  case eventKit(Data)
-  /// A pinned Things script by id, with the SHA-256 the caller expects and its arguments.
-  case things(script: String, sha256: String, argv: [String])
+  /// A request-mode EventKit request, re-serialized from the parsed object, and the
+  /// idempotency key the gate sent with a write. A key on a read is dropped here.
+  case eventKit(Data, idempotencyKey: String? = nil)
+  /// A pinned Things script by id, with the SHA-256 the caller expects and its arguments, and
+  /// the idempotency key the gate sent with a write script. A key on a read script is dropped.
+  case things(script: String, sha256: String, argv: [String], idempotencyKey: String? = nil)
   /// A file-helper request rebuilt from table-defined fields only, as the helper's stdin, and
   /// the root (or `identify` path) it names, for the approved-roots check, and the file
   /// helper's SHA-256 the caller pinned, when it sent one.
@@ -444,19 +455,28 @@ public enum BridgeRequest: Equatable {
     let keys = Set(object.keys)
     switch op {
     case "eventkit":
-      guard keys == ["op", "request"], let request = object["request"] as? [String: Any],
+      guard keys.isSuperset(of: ["op", "request"]),
+        keys.isSubset(of: ["op", "request", "idempotencyKey"]),
+        let request = object["request"] as? [String: Any],
         let body = try? JSONSerialization.data(withJSONObject: request)
       else { throw BridgeFailure.invalidRequest }
-      return .eventKit(body)
+      let key = try idempotencyKey(object)
+      let writes = (request["operation"] as? String).flatMap(Operation.init(rawValue:))?.writes
+      return .eventKit(body, idempotencyKey: writes == true ? key : nil)
     case "things":
-      guard keys == ["op", "script", "sha256", "argv"], let script = object["script"] as? String,
+      guard keys.isSuperset(of: ["op", "script", "sha256", "argv"]),
+        keys.isSubset(of: ["op", "script", "sha256", "argv", "idempotencyKey"]),
+        let script = object["script"] as? String,
         let sha256 = object["sha256"] as? String, let list = object["argv"] as? [Any]
       else { throw BridgeFailure.invalidRequest }
+      let key = try idempotencyKey(object)
       let argv = list.compactMap { $0 as? String }
       guard argv.count == list.count,
         argv.allSatisfy({ $0.unicodeScalars.count <= 65_536 && !$0.contains("\0") })
       else { throw BridgeFailure.invalidRequest }
-      return .things(script: script, sha256: sha256, argv: argv)
+      return .things(
+        script: script, sha256: sha256, argv: argv,
+        idempotencyKey: ThingsScripts.writes.contains(script) ? key : nil)
     case "file":
       guard keys == ["op", "request"] || keys == ["op", "request", "sha256"],
         let request = object["request"] as? [String: Any]
@@ -477,6 +497,20 @@ public enum BridgeRequest: Equatable {
       throw BridgeFailure.unknownOp
     }
   }
+}
+
+/// The longest idempotency key the bridge accepts: printable ASCII with no space, so a key is
+/// one visible token. The gate sends its intent id, with `:undo` for an undo.
+let idempotencyKeyLimit = 256
+
+/// The optional `idempotencyKey` of a bridge request: absent, or a string of 1 to
+/// `idempotencyKeyLimit` characters from `!` to `~`. Anything else is `invalid_request`.
+private func idempotencyKey(_ object: [String: Any]) throws -> String? {
+  guard let value = object["idempotencyKey"] else { return nil }
+  guard let key = value as? String, !key.isEmpty, key.utf8.count <= idempotencyKeyLimit,
+    key.utf8.allSatisfy({ $0 >= 0x21 && $0 <= 0x7e })
+  else { throw BridgeFailure.invalidRequest }
+  return key
 }
 
 /// The file-helper op table: each op, the fields it takes, and the rule for each field. It
