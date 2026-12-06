@@ -38,7 +38,12 @@ function cursor(raw: string): Cursor {
       : {}),
   }
 }
-/** A cursor and its documents commit in one transaction. The pre-list changes token closes the initial listing race. */
+/**
+ * A cursor and its documents commit in one transaction. The pre-list changes token closes the initial listing race.
+ * When Drive expires the saved changes token (HTTP 410), the cursor is dropped and the listing restarts from a fresh
+ * start page token. Documents already indexed stay: ingest dedupes by hash. Once per run, so a feed that keeps
+ * answering 410 fails instead of looping.
+ */
 export async function syncDrive(options: {
   db: DatabaseSync
   client: DriveClient
@@ -69,6 +74,7 @@ export async function syncDrive(options: {
   if (saved === null) await commit([], [], current)
   let inserted = 0
   let skipped = 0
+  let recovered = false
   for (;;) {
     let events: DriveChange[]
     let nextPageToken: string | undefined
@@ -80,7 +86,24 @@ export async function syncDrive(options: {
       events = page.files.map((file) => ({ kind: "upsert", file }))
       nextPageToken = page.nextPageToken
     } else {
-      const page = await options.client.changes(current.token)
+      let page: Awaited<ReturnType<DriveClient["changes"]>>
+      try {
+        page = await options.client.changes(current.token)
+      } catch (error) {
+        if (
+          !(error instanceof DriveError) ||
+          error.code !== "cursor_expired" ||
+          recovered
+        )
+          throw error
+        recovered = true
+        current = {
+          phase: "list",
+          token: await options.client.startPageToken(),
+        }
+        await commit([], [], current)
+        continue
+      }
       events = page.changes
       nextPageToken = page.nextPageToken
       newStartPageToken = page.newStartPageToken

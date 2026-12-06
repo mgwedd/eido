@@ -17,6 +17,8 @@ export async function fakeDrive() {
   const requests: { path: string; query: URLSearchParams; method: string }[] =
     []
   const failures = new Set<string>()
+  /** Changes page tokens that answer 410, as Drive does for an expired token. */
+  const expired = new Set<string>()
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1")
     requests.push({
@@ -54,6 +56,10 @@ export async function fakeDrive() {
       return
     }
     if (url.pathname === "/drive/v3/changes") {
+      if (expired.has(url.searchParams.get("pageToken") ?? "")) {
+        json({}, 410)
+        return
+      }
       const page = changes.get(url.searchParams.get("pageToken") ?? "") ?? {
         newStartPageToken: "end",
       }
@@ -108,6 +114,7 @@ export async function fakeDrive() {
     changes,
     requests,
     failures,
+    expired,
     transport,
     close: () =>
       new Promise<void>((resolve, reject) =>

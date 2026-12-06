@@ -273,6 +273,70 @@ describe("Drive sync cursor", () => {
     }
     await expect(syncDrive(missing)).rejects.toBeInstanceOf(EntityRequiredError)
   })
+  it("recovers when the saved changes token has expired, re-listing without duplicating indexed documents", async () => {
+    const f = await fixture()
+    f.fake.files.set(one.id, one)
+    f.fake.files.set(two.id, two)
+    expect(await syncDrive(f)).toEqual({ inserted: 2, skipped: 0 })
+    const rows = () =>
+      f.db
+        .prepare(
+          "SELECT sha256, source_ref FROM documents WHERE source = 'drive' ORDER BY source_ref"
+        )
+        .all()
+    const before = rows()
+    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
+      '{"phase":"changes","token":"end"}'
+    )
+
+    f.fake.files.set("three", {
+      id: "three",
+      name: "Third",
+      mimeType: "text/plain",
+      text: "Third body",
+    })
+    f.fake.expired.add("end")
+    f.fake.changes.set("start", { newStartPageToken: "fresh" })
+    expect(await syncDrive(f)).toEqual({ inserted: 1, skipped: 2 })
+
+    expect(rows().map((row) => row["source_ref"])).toEqual([
+      "one",
+      "three",
+      "two",
+    ])
+    expect(rows().filter((row) => row["source_ref"] !== "three")).toEqual(
+      before
+    )
+    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
+      '{"phase":"changes","token":"fresh"}'
+    )
+    expect(
+      f.fake.requests.filter((request) =>
+        request.path.endsWith("startPageToken")
+      )
+    ).toHaveLength(2)
+  })
+  it("persists the dropped cursor and gives up when the fresh token also expires in the same run", async () => {
+    const f = await fixture()
+    f.fake.files.set(one.id, one)
+    await syncDrive(f)
+    f.fake.expired.add("end")
+    f.fake.expired.add("start")
+    await expect(syncDrive(f)).rejects.toMatchObject({
+      code: "cursor_expired",
+    })
+    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
+      '{"phase":"changes","token":"start"}'
+    )
+    expect(
+      f.fake.requests.filter((request) =>
+        request.path.endsWith("startPageToken")
+      )
+    ).toHaveLength(2)
+    expect(documents(f.db)).toEqual([
+      { source_ref: "one", entity_id: f.entity.id },
+    ])
+  })
   it.each([
     "{}",
     '{"phase":"changes","token":1}',
