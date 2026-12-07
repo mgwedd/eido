@@ -52,6 +52,8 @@ import { fileReadRoute } from "./files/file-reads"
 import { controlStatusRoute } from "./control-status-route"
 import { fileRootRoute } from "./file-root-routes"
 import { inferenceRoute } from "./inference/routes"
+import type { RemoteInference } from "./inference/proxy"
+import type { Vault } from "./vault/vault"
 import type { WebAuthnConfig } from "./webauthn"
 
 // The gate's routes. The data-plane listener serves the intent API (propose, and three
@@ -74,6 +76,10 @@ export type GateState = {
   probes?: ConnectorProbes
   /** Google sign-in through the gate (#662): the `connect` command starts and polls it here. */
   google?: GoogleConnect
+  /** The vault that holds the vendor keys (#1056); the control listener sets and removes them. */
+  vault?: Vault
+  /** `POST /inference/remote` (#1056); absent, the route answers 503. */
+  inference?: RemoteInference
 }
 
 const MAX_ERRORS = 50

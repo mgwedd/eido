@@ -282,6 +282,27 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      payload_hash TEXT NOT NULL,
      approval_id TEXT NOT NULL REFERENCES control_approvals(id)
    ) STRICT;`,
+  // One row per remote inference call (#1056, ADR 0012 decision 7), linked to its
+  // inference.remote audit row, whose detail hash is the hash of exactly these fields. Hashes
+  // and counts only: no prompt, reply or key. Append-only, like the audit log.
+  `CREATE TABLE inference_remote_calls (
+     audit_seq INTEGER PRIMARY KEY REFERENCES audit_log(seq),
+     kind TEXT NOT NULL,
+     bucket TEXT,
+     vendor TEXT,
+     model TEXT,
+     request_sha256 TEXT NOT NULL,
+     reply_sha256 TEXT,
+     input_tokens INTEGER,
+     output_tokens INTEGER,
+     started_at TEXT NOT NULL,
+     duration_ms INTEGER NOT NULL,
+     outcome TEXT NOT NULL,
+     headroom TEXT NOT NULL CHECK (headroom IN ('off', 'used', 'unavailable')),
+     headroom_retrievals INTEGER NOT NULL
+   ) STRICT;
+   CREATE TRIGGER inference_remote_calls_no_update BEFORE UPDATE ON inference_remote_calls BEGIN SELECT RAISE(ABORT, 'inference_remote_calls is append-only'); END;
+   CREATE TRIGGER inference_remote_calls_no_delete BEFORE DELETE ON inference_remote_calls BEGIN SELECT RAISE(ABORT, 'inference_remote_calls is append-only'); END;`,
 ]
 
 function userVersion(db: DatabaseSync): number {

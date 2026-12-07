@@ -52,6 +52,9 @@ import {
   loopbackHost,
 } from "./internal/http"
 import type { Handler, Log, LoopbackHost } from "./internal/http"
+import { headroomAddress } from "./internal/inference/headroom"
+import type { HeadroomAddress } from "./internal/inference/headroom"
+import { createRemoteInference } from "./internal/inference/proxy"
 import { fileLog } from "./internal/log"
 import { defaultBackupStampPath } from "./internal/backup-status"
 import { phoneHandler } from "./internal/phone-routes"
@@ -248,6 +251,11 @@ export type GateConfig = {
   backupStampPath?: string
   /** The stack supervisor's socket (#659); absent outside the stack, so the admin routes answer 503. */
   supervisorSocketPath?: string
+  /**
+   * Where Headroom answers for the buckets that set `headroomProxy` (#1056): loopback TCP or a
+   * Unix socket, never another host, or `gateConfig` throws. Unused by buckets without it.
+   */
+  headroom?: HeadroomAddress
   /** The gate vault the Admin page's connector secret routes seal into (#661). */
   vault?: VaultConfig
   /** Google sign-in through the gate (#662); absent without EIDO_GOOGLE_REDIRECT_URI. */
@@ -402,6 +410,7 @@ export function gateConfig(
     socketPath: read(REQUIRED.socketPath),
     controlSocketPath: read(REQUIRED.controlSocketPath),
     webAuthn: { rpId: read(REQUIRED.rpId), origin: read(REQUIRED.origin) },
+    headroom: headroomAddress(env),
     ...(backupStampPath === undefined ? {} : { backupStampPath }),
     ...(supervisorSocket === ""
       ? {}
@@ -902,7 +911,15 @@ export async function runGate(
     // Policy is read through the getter, so only routes that use it are denied while a gate that
     // started locked waits for its checkpoint to verify.
     const gate = runningGate()
+    const inference = createRemoteInference({
+      db: gate.db,
+      ...(secretVault === undefined ? {} : { vault: secretVault }),
+      sensitivity: () => gate.policy.sensitivity,
+      headroom: config.headroom ?? headroomAddress({}),
+      log,
+    })
     const state = () => ({
+      inference,
       probes,
       ...(google === undefined ? {} : { google }),
       ...(secretVault === undefined ? {} : { vault: secretVault }),

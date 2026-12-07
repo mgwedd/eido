@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateInferenceKeyPrepare",
+  "description": "Body of POST /inference/keys/prepare (#1056): which vendor key the owner is about to set or remove. The gate answers with the control ceremony the passkey signs. The key itself is never part of it.",
+  "type": "object",
+  "properties": {
+    "vendor": { "$ref": "inference-vendor.schema.json" },
+    "action": { "type": "string", "enum": ["set", "remove"] }
+  },
+  "required": ["vendor", "action"],
+  "additionalProperties": false
+}

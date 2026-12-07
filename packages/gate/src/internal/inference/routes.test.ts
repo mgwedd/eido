@@ -197,6 +197,70 @@ describe("GET /inference/routes on the data plane", () => {
   })
 })
 
+describe("POST /inference/remote on the data plane", () => {
+  async function remote(
+    state: Parameters<typeof inferenceRoute>[1],
+    body: GateRequest["body"],
+    listener: "data" | "control" = "data"
+  ): Promise<Reply | undefined> {
+    return inferenceRoute(
+      { ...request("POST", "/inference/remote"), body },
+      state,
+      listener
+    )
+  }
+  const text =
+    (value: string): GateRequest["body"] =>
+    () =>
+      Promise.resolve({ ok: true, text: value })
+
+  it("hands the parsed body to the proxy and returns what it answers", async () => {
+    const seen: unknown[] = []
+    const reply = await remote(
+      {
+        ...newState(),
+        inference: (value) => {
+          seen.push(value)
+          return Promise.resolve({
+            status: 200,
+            body: { marker: "from-proxy" },
+          })
+        },
+      },
+      text('{"kind":"ask.plan"}')
+    )
+    expect(reply).toEqual({ status: 200, body: { marker: "from-proxy" } })
+    expect(seen).toEqual([{ kind: "ask.plan" }])
+  })
+
+  it("is unavailable when the gate has no proxy configured", async () => {
+    const reply = await remote(newState(), text("{}"))
+    expect([reply?.status, reply && errorCode(reply)]).toEqual([
+      503,
+      "unavailable",
+    ])
+  })
+
+  it("refuses a body that is not JSON or is over the limit without calling the proxy", async () => {
+    let calls = 0
+    const state = {
+      ...newState(),
+      inference: () => {
+        calls += 1
+        return Promise.resolve({ status: 200, body: {} })
+      },
+    }
+    const notJson = await remote(state, text("not json"))
+    const tooBig = await remote(state, () => Promise.resolve({ ok: false }))
+    expect([notJson?.status, tooBig?.status]).toEqual([400, 413])
+    expect(calls).toBe(0)
+  })
+
+  it("is not routed on the control listener", async () => {
+    expect(await remote(newState(), text("{}"), "control")).toBeUndefined()
+  })
+})
+
 describe("the signed change over the control routes", () => {
   it("stores the whole list, appends an audit row and serves it", async () => {
     const state = newState()
