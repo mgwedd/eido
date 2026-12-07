@@ -228,7 +228,8 @@ function AdminInferenceView() {
       const result = await changeKey(signed.current, vendor, action, read)
       if (!mounted.current) return
       if (result.kind === "expired") sessionEnded.current()
-      const refreshed = result.kind === "saved" ? await reloadCapabilities() : true
+      const refreshed =
+        result.kind === "saved" ? await reloadCapabilities() : true
       if (!mounted.current) return
       const notice = keyNotice(vendor, action, result)
       update((ready) => ({
@@ -309,8 +310,7 @@ function AdminInferenceView() {
         update((ready) => {
           const { editor } = ready
           if (editor === null) return ready
-          if (editor.isNew)
-            return reselect(ready, ready.draft, 0)
+          if (editor.isNew) return reselect(ready, ready.draft, 0)
           const applied = ready.draft.find(
             (item) => item.key === editor.bucket.key
           )
@@ -352,8 +352,7 @@ function AdminInferenceView() {
       onSign: () => {
         void (async () => {
           const ready = latest.current
-          if (ready.status !== "ready" || ready.sign.phase === "signing")
-            return
+          if (ready.status !== "ready" || ready.sign.phase === "signing") return
           update((item) => ({ ...item, sign: { phase: "signing" } }))
           const fields = [
             ...changedRows(summarize(ready.saved, ready.draft)).map(

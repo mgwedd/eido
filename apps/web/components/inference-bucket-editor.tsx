@@ -382,7 +382,9 @@ function BucketEditor({
               onChange({ ...bucket, name: event.target.value })
             }
           />
-          <FieldDescription>1–64 characters. Unique in the list.</FieldDescription>
+          <FieldDescription>
+            1–64 characters. Unique in the list.
+          </FieldDescription>
           {problems.name === undefined ? null : (
             <FieldError>{problems.name}</FieldError>
           )}
@@ -443,7 +445,9 @@ function BucketEditor({
             value={bucket.maxInputTokens}
             inputMode="numeric"
             autoComplete="off"
-            aria-invalid={problems.maxInputTokens === undefined ? undefined : true}
+            aria-invalid={
+              problems.maxInputTokens === undefined ? undefined : true
+            }
             onChange={(event) =>
               onChange({ ...bucket, maxInputTokens: event.target.value })
             }
@@ -473,7 +477,9 @@ function BucketEditor({
           {primaryMissing && typeof bucket.provider !== "string" ? (
             <KeyMissing
               vendor={bucket.provider.vendor}
-              next={bucket.steps.length > 0 ? "the next step" : "the local model"}
+              next={
+                bucket.steps.length > 0 ? "the next step" : "the local model"
+              }
               onSetKey={onSetKey}
             />
           ) : null}

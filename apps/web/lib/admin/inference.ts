@@ -154,7 +154,9 @@ function wireBucket(bucket: DraftBucket): InferenceBucket {
   }
 }
 
-export const toRoutes = (draft: readonly DraftBucket[]): GateInferenceRoutes => ({
+export const toRoutes = (
+  draft: readonly DraftBucket[]
+): GateInferenceRoutes => ({
   buckets: draft.map(wireBucket),
 })
 
@@ -207,7 +209,9 @@ export function localOnlyKinds(
   kinds: readonly InferenceTaskKind[],
   capabilities: Pick<GateInferenceCapabilities, "remoteEligibleKinds">
 ): InferenceTaskKind[] {
-  return kinds.filter((kind) => !capabilities.remoteEligibleKinds.includes(kind))
+  return kinds.filter(
+    (kind) => !capabilities.remoteEligibleKinds.includes(kind)
+  )
 }
 
 function modelProblem(provider: DraftProvider): string | undefined {
@@ -287,7 +291,9 @@ export function listProblem(
       )
     )
   )
-  return bad === undefined ? undefined : `${bad.name || "A bucket"} needs a fix.`
+  return bad === undefined
+    ? undefined
+    : `${bad.name || "A bucket"} needs a fix.`
 }
 
 /** Missing keys on the vendors a bucket names, as the card's flag line, or undefined. */
@@ -298,7 +304,9 @@ export function keyFlag(
   const primary = bucket.provider
   if (isVendor(primary) && !keySet(primary.vendor))
     return `No ${VENDOR_LABELS[primary.vendor]} key. ${
-      bucket.steps.length > 0 ? "Skips to step 1." : "Falls back to the local model."
+      bucket.steps.length > 0
+        ? "Skips to step 1."
+        : "Falls back to the local model."
     }`
   for (const [index, step] of bucket.steps.entries())
     if (isVendor(step) && !keySet(step.vendor))
@@ -395,7 +403,8 @@ function stepChanges(
 
 function describeChange(before: DraftBucket, after: DraftBucket): string[] {
   const out: string[] = []
-  if (before.name !== after.name) out.push(`Name ${before.name} → ${after.name}`)
+  if (before.name !== after.name)
+    out.push(`Name ${before.name} → ${after.name}`)
   const added = after.kinds.filter((kind) => !before.kinds.includes(kind))
   const dropped = before.kinds.filter((kind) => !after.kinds.includes(kind))
   if (added.length > 0) out.push(`kinds ${added.join(", ")} added`)
@@ -615,14 +624,12 @@ export async function changeKey(
       kind: "refused",
       reason: "a key is 8–512 printable characters with no spaces",
     }
-  const prepared = await prepareControl(
-    {
-      preparePath: "/inference/keys/prepare",
-      prepareBody: { vendor, action },
-      target: `inference_key:${vendor}`,
-      payload: keyPayload(vendor, action),
-    }
-  )
+  const prepared = await prepareControl({
+    preparePath: "/inference/keys/prepare",
+    prepareBody: { vendor, action },
+    target: `inference_key:${vendor}`,
+    payload: keyPayload(vendor, action),
+  })
   if (prepared.kind === "expired") return { kind: "expired" }
   if (prepared.kind !== "ok")
     return { kind: "refused", reason: reasonOf(prepared, "key change") }
@@ -645,9 +652,7 @@ export async function changeKey(
         action === "set" ? "/inference/keys/set" : "/inference/keys/remove",
         validateGateInferenceKeySaved,
         () =>
-          action === "set"
-            ? { vendor, key: readKey().trim() }
-            : { vendor },
+          action === "set" ? { vendor, key: readKey().trim() } : { vendor },
         "authorization"
       )
   )

@@ -91,23 +91,28 @@ describe("bucketProblems", () => {
   })
 
   it("refuses a name the gate would refuse", () => {
-    expect(bucketProblems(bucket({ name: "" }), others, capabilities).name).toBe(
+    expect(
+      bucketProblems(bucket({ name: "" }), others, capabilities).name
+    ).toBe(
       "Use 1–64 characters: letters, digits, spaces, . _ -, starting with a letter or digit."
     )
     expect(
       bucketProblems(bucket({ name: "-lead" }), others, capabilities).name
     ).toBeDefined()
     expect(
-      bucketProblems(bucket({ name: "a".repeat(65) }), others, capabilities).name
+      bucketProblems(bucket({ name: "a".repeat(65) }), others, capabilities)
+        .name
     ).toBeDefined()
     expect(
-      bucketProblems(bucket({ name: "a".repeat(64) }), others, capabilities).name
+      bucketProblems(bucket({ name: "a".repeat(64) }), others, capabilities)
+        .name
     ).toBeUndefined()
   })
 
   it("refuses a name another bucket has", () => {
     expect(
-      bucketProblems(bucket({ name: "Private asks" }), others, capabilities).name
+      bucketProblems(bucket({ name: "Private asks" }), others, capabilities)
+        .name
     ).toBe("Another bucket already has this name.")
   })
 
@@ -116,7 +121,8 @@ describe("bucketProblems", () => {
       bucketProblems(bucket({ kinds: [] }), others, capabilities).kinds
     ).toBe("Pick at least one task kind.")
     expect(
-      bucketProblems(bucket({ kinds: ["ask.plan"] }), others, capabilities).kinds
+      bucketProblems(bucket({ kinds: ["ask.plan"] }), others, capabilities)
+        .kinds
     ).toBe("ask.plan already sits in another bucket.")
     expect(
       bucketProblems(
@@ -142,7 +148,11 @@ describe("bucketProblems", () => {
   })
 
   it("checks a vendor model in the primary and in a step", () => {
-    const vendor = { vendor: "anthropic", model: "", headroomProxy: false } as const
+    const vendor = {
+      vendor: "anthropic",
+      model: "",
+      headroomProxy: false,
+    } as const
     expect(
       bucketProblems(
         bucket({ kinds: ["digest.summarize"], provider: vendor }),
@@ -162,7 +172,11 @@ describe("bucketProblems", () => {
   })
 
   it("keeps a kind that may not leave this Mac off a vendor, in the primary or a step", () => {
-    const vendor = { vendor: "anthropic", model: "m-1", headroomProxy: false } as const
+    const vendor = {
+      vendor: "anthropic",
+      model: "m-1",
+      headroomProxy: false,
+    } as const
     expect(
       bucketProblems(
         bucket({ kinds: ["propose.intents"], provider: vendor }),
@@ -232,7 +246,10 @@ describe("keyFlag", () => {
   it("flags a step with no key by its place", () => {
     expect(
       keyFlag(
-        bucket({ provider: "local", steps: ["apple-on-device", vendor("openai")] }),
+        bucket({
+          provider: "local",
+          steps: ["apple-on-device", vendor("openai")],
+        }),
         keys([])
       )
     ).toBe("No OpenAI key. Step 2 is skipped.")
@@ -260,7 +277,11 @@ describe("editing helpers", () => {
       model: "",
       headroomProxy: false,
     })
-    const current = { vendor: "gemini", model: "g-1", headroomProxy: true } as const
+    const current = {
+      vendor: "gemini",
+      model: "g-1",
+      headroomProxy: true,
+    } as const
     expect(providerFor("vendor", capabilities, current)).toBe(current)
     expect(
       providerFor("vendor", { ...capabilities, vendors: [] }, "local")
@@ -279,7 +300,10 @@ describe("summarize", () => {
   })
 
   it("names an added bucket and a removed one", () => {
-    const fresh = bucket({ kinds: ["propose.intents"], provider: "apple-on-device" })
+    const fresh = bucket({
+      kinds: ["propose.intents"],
+      provider: "apple-on-device",
+    })
     const rows = changedRows(summarize(saved.slice(0, 2), [saved[0]!, fresh]))
     expect(rows).toStrictEqual([
       {
@@ -303,7 +327,11 @@ describe("summarize", () => {
       name: "Digests",
       kinds: ["digest.summarize", "extraction.fields"],
       maxInputTokens: "",
-      provider: { vendor: "anthropic", model: "claude-example-2", headroomProxy: true },
+      provider: {
+        vendor: "anthropic",
+        model: "claude-example-2",
+        headroomProxy: true,
+      },
       steps: ["apple-on-device", "local"],
     }
     const [row] = changedRows(summarize([summaries], [edited]))
@@ -321,7 +349,10 @@ describe("summarize", () => {
   })
 
   it("notices a changed step and a dropped step", () => {
-    const withSteps = { ...summaries, steps: ["apple-on-device", "local"] as const }
+    const withSteps = {
+      ...summaries,
+      steps: ["apple-on-device", "local"] as const,
+    }
     const [changed] = changedRows(
       summarize([withSteps], [{ ...withSteps, steps: ["local"] }])
     )
@@ -441,7 +472,9 @@ describe("saveRoutes", () => {
     expect(await saveRoutes(signed, draft, fields)).toStrictEqual({
       kind: "saved",
     })
-    expect(gate.calls.map((call) => `${call.method} ${call.path}`)).toStrictEqual([
+    expect(
+      gate.calls.map((call) => `${call.method} ${call.path}`)
+    ).toStrictEqual([
       "POST /inference/routes/prepare",
       "POST /inference/routes/complete",
     ])
@@ -573,8 +606,7 @@ describe("changeKey", () => {
               : {}),
           })
         ),
-      "POST /inference/keys/set": () =>
-        json(200, { vendor, action: "set" }),
+      "POST /inference/keys/set": () => json(200, { vendor, action: "set" }),
       "POST /inference/keys/remove": () =>
         json(200, { vendor, action: "remove" }),
       ...extra,
@@ -628,14 +660,16 @@ describe("changeKey", () => {
       path: "/inference/keys/remove",
       body: { vendor: "anthropic" },
     })
-    expect(JSON.stringify(gate.calls[1]?.body)).not.toContain("key\"")
+    expect(JSON.stringify(gate.calls[1]?.body)).not.toContain('key"')
   })
 
   it("refuses a key that is too short or has a space, before asking the gate", async () => {
     const gate = stub("anthropic", "set")
     const { signed } = confirming()
     for (const typed of ["short", "has a space in it", ""])
-      expect(await changeKey(signed, "anthropic", "set", () => typed)).toStrictEqual({
+      expect(
+        await changeKey(signed, "anthropic", "set", () => typed)
+      ).toStrictEqual({
         kind: "refused",
         reason: "a key is 8–512 printable characters with no spaces",
       })
@@ -654,7 +688,9 @@ describe("changeKey", () => {
         ),
     })
     const { signed, shown } = confirming()
-    expect(await changeKey(signed, "anthropic", "set", () => KEY)).toStrictEqual({
+    expect(
+      await changeKey(signed, "anthropic", "set", () => KEY)
+    ).toStrictEqual({
       kind: "refused",
       reason:
         "the gate prepared a different key change than asked, so nothing was signed",
@@ -664,22 +700,29 @@ describe("changeKey", () => {
 
   it("reports the gate's reason for a refusal, a cancelled prompt and an ended session", async () => {
     stub("anthropic", "set", {
-      "POST /inference/keys/set": () => json(503, { code: "busy", message: "The gate is busy." }),
+      "POST /inference/keys/set": () =>
+        json(503, { code: "busy", message: "The gate is busy." }),
     })
     const { signed } = confirming()
-    expect(await changeKey(signed, "anthropic", "set", () => KEY)).toStrictEqual({
+    expect(
+      await changeKey(signed, "anthropic", "set", () => KEY)
+    ).toStrictEqual({
       kind: "refused",
       reason: "The gate is busy.",
     })
     stub("anthropic", "set")
     stubPasskey(() => Promise.resolve(null))
-    expect(await changeKey(signed, "anthropic", "set", () => KEY)).toStrictEqual({
+    expect(
+      await changeKey(signed, "anthropic", "set", () => KEY)
+    ).toStrictEqual({
       kind: "cancelled",
     })
     stub("anthropic", "set", {
       "POST /inference/keys/prepare": () => json(401, {}),
     })
-    expect(await changeKey(signed, "anthropic", "set", () => KEY)).toStrictEqual({
+    expect(
+      await changeKey(signed, "anthropic", "set", () => KEY)
+    ).toStrictEqual({
       kind: "expired",
     })
   })
@@ -687,9 +730,12 @@ describe("changeKey", () => {
   it("reports an unreachable gate at prepare", async () => {
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("network")))
     const { signed } = confirming()
-    expect(await changeKey(signed, "anthropic", "remove", () => "")).toStrictEqual(
-      { kind: "refused", reason: "the gate could not be reached" }
-    )
+    expect(
+      await changeKey(signed, "anthropic", "remove", () => "")
+    ).toStrictEqual({
+      kind: "refused",
+      reason: "the gate could not be reached",
+    })
   })
 })
 

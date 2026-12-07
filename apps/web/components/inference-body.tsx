@@ -103,18 +103,14 @@ function Loading() {
   )
 }
 
-function Empty({
-  canAdd,
-  onAdd,
-}: {
-  canAdd: boolean
-  onAdd: () => void
-}) {
+function Empty({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => void }) {
   return (
     <Card>
       <CardContent className="flex flex-col items-start gap-3">
         <div role="status" className="flex flex-col gap-1">
-          <h2 className="text-base font-semibold">Everything runs on this Mac</h2>
+          <h2 className="text-base font-semibold">
+            Everything runs on this Mac
+          </h2>
           <p className="text-sm text-muted-foreground">
             No buckets are set, so every request uses the local model. Add a
             bucket to route a task kind to Apple on-device or a vendor.
@@ -304,10 +300,7 @@ function Ready({
         </Alert>
       ) : null}
       {state.sign.phase === "saved" && !dirty ? (
-        <p
-          role="status"
-          className="rounded-xl border px-3 py-2 text-sm"
-        >
+        <p role="status" className="rounded-xl border px-3 py-2 text-sm">
           Routing saved and signed. It applies to the next request.
         </p>
       ) : null}

@@ -102,7 +102,10 @@ function stubGate(list: GateInferenceRoutes = routes, extra: Extra = {}) {
       )
     },
     "POST /inference/keys/set": (call) =>
-      json(200, { vendor: (call.body as { vendor: string }).vendor, action: "set" }),
+      json(200, {
+        vendor: (call.body as { vendor: string }).vendor,
+        action: "set",
+      }),
     "POST /inference/keys/remove": (call) =>
       json(200, {
         vendor: (call.body as { vendor: string }).vendor,
@@ -161,10 +164,7 @@ async function click(scope: ParentNode, name: string) {
 }
 
 /** The nth input or select whose label reads `label`. */
-function field(
-  label: string,
-  nth = 0
-): HTMLInputElement & HTMLSelectElement {
+function field(label: string, nth = 0): HTMLInputElement & HTMLSelectElement {
   const labelled = [...container.querySelectorAll("label")].filter(
     (l) => l.textContent === label
   )[nth]
@@ -257,7 +257,9 @@ describe("loading", () => {
   })
 
   it("says when the answer is unusable", async () => {
-    stubGate(routes, { "GET /inference/capabilities": () => json(200, { x: 1 }) })
+    stubGate(routes, {
+      "GET /inference/capabilities": () => json(200, { x: 1 }),
+    })
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "Could not read the routing list from the gate."
@@ -292,7 +294,9 @@ describe("editing a bucket", () => {
     await render()
     typeInto(field("Name"), "Digests")
     await apply()
-    expect(bar()?.textContent).toContain("1 bucket edited. Not live until signed.")
+    expect(bar()?.textContent).toContain(
+      "1 bucket edited. Not live until signed."
+    )
     expect(bucketNames()[0]).toBe("Bucket 1, Digests")
     await click(container, "Review and sign")
     await waitFor(prompting)
@@ -304,11 +308,16 @@ describe("editing a bucket", () => {
     await settle()
     const [renamed, ...rest] = sentList(gate).buckets
     expect(renamed?.name).toBe("Digests")
-    expect(rest.map((b) => b.name)).toStrictEqual(["Private asks", "Extraction"])
+    expect(rest.map((b) => b.name)).toStrictEqual([
+      "Private asks",
+      "Extraction",
+    ])
     expect(calls(gate, "/inference/routes/complete")[0]?.body).toMatchObject({
       authorization: { id: "routes-1", assertion: FAKE_ASSERTION },
     })
-    expect(text()).toContain("Routing saved and signed. It applies to the next request.")
+    expect(text()).toContain(
+      "Routing saved and signed. It applies to the next request."
+    )
     expect(bar()).toBeNull()
   })
 
@@ -379,9 +388,8 @@ describe("editing a bucket", () => {
       "Model needs 1–64 characters: letters, digits, . _ : -, starting with a letter or digit."
     )
     typeInto(field("Model"), "model-1")
-    const headroom = container.querySelector<HTMLButtonElement>(
-      '[role="switch"]'
-    )
+    const headroom =
+      container.querySelector<HTMLButtonElement>('[role="switch"]')
     act(() => headroom?.click())
     await apply()
     expect(text()).toContain("No OpenAI key is set.")
@@ -593,7 +601,11 @@ describe("the list", () => {
     const key = async (name: string, init: KeyboardEventInit) => {
       await act(async () => {
         button(container, name).dispatchEvent(
-          new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })
+          new KeyboardEvent("keydown", {
+            bubbles: true,
+            cancelable: true,
+            ...init,
+          })
         )
         await tick(10)
       })
@@ -629,7 +641,8 @@ describe("the list", () => {
 
   it("flags a vendor bucket whose key is not set, with where it falls to", async () => {
     stubGate(routes, {
-      "GET /inference/capabilities": () => json(200, withKey("anthropic", false)),
+      "GET /inference/capabilities": () =>
+        json(200, withKey("anthropic", false)),
     })
     await render()
     expect(text()).toContain("No Anthropic key. Skips to step 1.")
@@ -674,9 +687,7 @@ describe("signing the list", () => {
     typeInto(field("Name"), "Digests")
     await apply()
     await click(container, "Review and sign")
-    await waitFor(
-      () => container.querySelector('[role="alert"]') !== null
-    )
+    await waitFor(() => container.querySelector('[role="alert"]') !== null)
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "Not saved: Too many buckets for this gate. The list is unchanged."
     )
@@ -743,8 +754,7 @@ describe("vendor keys", () => {
   it("sets a key: sent only with the signed approval, never shown, and the card refreshes", async () => {
     let set = false
     const gate = stubGate(routes, {
-      "GET /inference/capabilities": () =>
-        json(200, withKey("openai", set)),
+      "GET /inference/capabilities": () => json(200, withKey("openai", set)),
       "POST /inference/keys/set": () => {
         set = true
         return json(200, { vendor: "openai", action: "set" })
@@ -765,9 +775,9 @@ describe("vendor keys", () => {
       vendor: "openai",
       action: "set",
     })
-    expect(JSON.stringify(calls(gate, "/inference/keys/prepare"))).not.toContain(
-      KEY
-    )
+    expect(
+      JSON.stringify(calls(gate, "/inference/keys/prepare"))
+    ).not.toContain(KEY)
     expect(calls(gate, "/inference/keys/set")[0]?.body).toMatchObject({
       vendor: "openai",
       key: KEY,
@@ -849,8 +859,7 @@ describe("vendor keys", () => {
   it("removes a key after a signed confirmation", async () => {
     let set = true
     const gate = stubGate(routes, {
-      "GET /inference/capabilities": () =>
-        json(200, withKey("anthropic", set)),
+      "GET /inference/capabilities": () => json(200, withKey("anthropic", set)),
       "POST /inference/keys/remove": () => {
         set = false
         return json(200, { vendor: "anthropic", action: "remove" })
@@ -901,9 +910,7 @@ describe("vendor keys", () => {
     await pick("3, Extraction")
     await click(container, "Vendor")
     choose(field("Vendor"), "gemini")
-    const note = container.querySelector<HTMLElement>(
-      '[role="status"] button'
-    )
+    const note = container.querySelector<HTMLElement>('[role="status"] button')
     expect(note?.textContent).toBe("Set key")
     await act(async () => {
       note?.click()
@@ -930,9 +937,7 @@ describe("vendor keys", () => {
     await click(container, "Vendor")
     choose(field("Vendor"), "openai")
     await act(async () => {
-      container
-        .querySelector<HTMLElement>('[role="status"] button')
-        ?.click()
+      container.querySelector<HTMLElement>('[role="status"] button')?.click()
       await tick(10)
     })
     expect(keyField()).not.toBeNull()
