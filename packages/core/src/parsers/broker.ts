@@ -2,12 +2,15 @@ import { createHash } from "node:crypto"
 import {
   chmodSync,
   lstatSync,
+  readFileSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs"
-import { connect, createServer } from "node:net"
+import { createServer } from "node:net"
 import type { Server, Socket } from "node:net"
+import { uptime } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
@@ -43,7 +46,10 @@ const NO_SHA256 = "0".repeat(64)
 const RESPONSE_GRACE_MS = 2_000
 
 export type BrokerConfig = {
-  /** The Unix socket path to listen on. A stale socket file at the path is replaced. */
+  /**
+   * The Unix socket path to listen on. A socket file a dead broker left is replaced; a running
+   * broker's pid lock beside it (`<path>.lock`) refuses a second one.
+   */
   socketPath: string
   /** The broker's own scratch dir (private, 0700): documents and child work dirs live here. */
   scratchDir: string
@@ -171,37 +177,83 @@ function respond(socket: Socket, result: ParseResult): void {
   socket.once("close", () => clearTimeout(grace))
 }
 
-/** Whether something is accepting connections on the socket at `path`. */
-function isListening(path: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const probe = connect(path)
-    probe.once("connect", () => {
-      probe.destroy()
-      resolve(true)
-    })
-    probe.once("error", () => {
-      probe.destroy()
-      resolve(false)
-    })
-  })
+const LOCK_SUFFIX = ".lock"
+
+/** Whether a process with this pid exists. A process another user owns still exists (EPERM). */
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return !(
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ESRCH"
+    )
+  }
+}
+
+/** Whether the lock file at `path` names a broker that is still running. */
+function lockIsHeld(path: string): boolean {
+  let pid: number
+  let writtenMs: number
+  try {
+    pid = Number(readFileSync(path, "utf8").trim())
+    writtenMs = statSync(path).mtimeMs
+  } catch {
+    return false
+  }
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  // A lock from before the last boot names a pid that has since been given to another process.
+  if (writtenMs < Date.now() - uptime() * 1000) return false
+  return processExists(pid)
 }
 
 /**
- * Removes a leftover socket file of a broker that died. It refuses to remove anything else,
- * and a socket that a running broker still listens on.
+ * Claims the socket path for this process through a pid lock file beside it, and removes the
+ * socket file a dead broker left. Whether a broker still listens is not asked of the socket: that
+ * needs a connect, which the parser's no-network preload and sandbox profile both forbid (#1126).
+ * It refuses to remove anything but a socket, and refuses while the lock's process runs.
+ * Returns the function that gives the lock back.
  */
-async function clearStaleSocket(path: string): Promise<void> {
-  let isSocket: boolean
+function claimSocketPath(path: string): () => void {
   try {
-    isSocket = lstatSync(path).isSocket()
-  } catch {
-    return
+    if (!lstatSync(path).isSocket()) {
+      throw new Error("the broker's socket path is not a socket")
+    }
+  } catch (error) {
+    if (!(
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ENOENT"
+    )) {
+      throw error
+    }
   }
-  if (!isSocket) throw new Error("the broker's socket path is not a socket")
-  if (await isListening(path)) {
-    throw new Error("another broker is already listening on the socket path")
+  const lock = `${path}${LOCK_SUFFIX}`
+  for (let attempt = 0; ; attempt++) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 })
+      break
+    } catch (error) {
+      const exists =
+        error instanceof Error && "code" in error && error.code === "EEXIST"
+      if (!exists || attempt > 0) throw error
+      if (lockIsHeld(lock)) {
+        throw new Error(
+          "another broker is already listening on the socket path"
+        )
+      }
+      unlinkSync(lock)
+    }
   }
-  unlinkSync(path)
+  try {
+    rmSync(path, { force: true })
+  } catch (error) {
+    unlinkSync(lock)
+    throw error
+  }
+  return () => rmSync(lock, { force: true })
 }
 
 export async function startBroker(config: BrokerConfig): Promise<Broker> {
@@ -209,7 +261,7 @@ export async function startBroker(config: BrokerConfig): Promise<Broker> {
   const entry = config.workerEntry ?? WORKER
   const requestTimeoutMs = config.requestTimeoutMs ?? 30_000
   preparePrivateScratchRoot(config.scratchDir)
-  await clearStaleSocket(config.socketPath)
+  const releaseSocketPath = claimSocketPath(config.socketPath)
 
   const sockets = new Set<Socket>()
   const jobs = new Set<Promise<void>>()
@@ -301,15 +353,21 @@ export async function startBroker(config: BrokerConfig): Promise<Broker> {
     jobs.add(job)
   })
   // Anything the server itself reports after it is listening is not a reason to stop serving.
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(config.socketPath, () => {
-      server.off("error", reject)
-      server.on("error", () => undefined)
-      resolve()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(config.socketPath, () => {
+        server.off("error", reject)
+        server.on("error", () => undefined)
+        resolve()
+      })
     })
-  })
-  chmodSync(config.socketPath, config.socketMode ?? 0o660)
+    chmodSync(config.socketPath, config.socketMode ?? 0o660)
+  } catch (error) {
+    server.close()
+    releaseSocketPath()
+    throw error
+  }
 
   return {
     close: async () => {
@@ -320,6 +378,7 @@ export async function startBroker(config: BrokerConfig): Promise<Broker> {
       for (const socket of sockets) socket.destroy()
       await closed
       await Promise.allSettled([...jobs])
+      releaseSocketPath()
     },
   }
 }
