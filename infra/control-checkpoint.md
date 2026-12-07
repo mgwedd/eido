@@ -83,9 +83,13 @@ refused (`PASS keychain-add`, `PASS keychain-modify`, each next to its gate-user
 example run 47762941389), and so are reading the gate keychain item, the control socket and the
 control database (`docs/isolation-tests.md`). The probes use canary items, not the checkpoint's own
 item, in a keychain the job builds; they show the data user cannot write that keychain file or
-read it. What a runner does not show: the owner's login-session Keychain, and a run against the
-checkpoint item itself. Those stay with the owner's host (#811, `docs/isolation-tests.md`
-"Recording a run"), and until then treat the checkpoint as defence against database tampering and
-rollback, plus the separation CI shows, not as proof under a real login session.
+read it. The job then starts the real gate: `host keychain set` makes the gate keychain with a
+generated passphrase, the gate unlocks it with no login session (`keychain_unlocked`), starts, and
+logs no `control_checkpoint_denied` after the unlock (the "Verify the gate started headless" step).
+What a runner does not show: the owner's login-session Keychain, a probe against the checkpoint
+item itself as another user, a reboot, and `keychain rotate`. Those stay with the owner's host
+(`docs/isolation-tests.md` "Recording a run"), and until then treat the checkpoint as defence
+against database tampering and rollback, plus the separation CI shows, not as proof under a real
+login session.
 
 Push subscriptions are not part of the checkpointed state.

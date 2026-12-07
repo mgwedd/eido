@@ -3,7 +3,10 @@
 //   guard                       the runner's own network still resolves and connects
 //   snapshot                    print the plane's observable state, one line per fact
 //   diff <a> <b>                two snapshots must hold the same lines (idempotency)
-//   verify <part>               users | modes | sockets | acl | pf | launchd
+//   verify <part>               users | modes | sockets | acl | pf | launchd | syntax | egress-live
+//                               | parser | parser-sandbox | keychain-default | gate-start | removed
+//                               `gate-start --passphrase-stdin` reads the generated passphrase from
+//                               stdin and fails if it appears in a log, a plist or a process listing
 //   seed                        write the databases and a blob the denied-action and backup steps use
 //   keychain                    create and unlock the gate keychain the isolation script reads
 //   stand-ins                   listen on the plane's sockets and ports until killed (the real
@@ -850,6 +853,419 @@ export function judgeIsolationLog(log: string, exitStatus: number): Check[] {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The egress allowlist, the parser, the lock settings, the real gate start and the removal (#811)
+
+export type CurlResult = { code: string; status: number | null }
+
+const isHttpStatus = (code: string): boolean => /^[1-5]\d\d$/.test(code)
+
+export type EgressLiveFacts = {
+  /** `pfctl -a com.apple/eido.egress -sr` */
+  rules: string
+  /** `pfctl -a com.apple/eido.egress -t eido_egress -T show` */
+  table: string
+  /** `launchctl print system/com.eido.plane.egress`, undefined when not loaded. */
+  job: string | undefined
+  /** The egress job's stderr log. */
+  errLog: string
+  /** The allowlisted host, as the gate user. */
+  listed: CurlResult
+  /** A host that is not on the list, as the gate user. */
+  unlisted: CurlResult
+  /** The same unlisted host as an unrestricted user: proves the network and host are up. */
+  control: CurlResult
+}
+
+/** `infra/llama-server.md` "Outbound allowlist" > "Check", one line each (#471). */
+export function judgeEgressLive(f: EgressLiveFacts, gateUid: number): Check[] {
+  const loopback = (port: number) =>
+    ruleFor(
+      f.rules,
+      gateUid,
+      /\bpass\b/,
+      /\blo0\b/,
+      new RegExp(`\\b${String(port)}\\b`)
+    )
+  const addresses = f.table
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => /^[0-9a-f:.]+(\/\d+)?$/i.test(l) && /[.:]/.test(l))
+  const exit = f.job === undefined ? null : /last exit code = (\d+)/.exec(f.job)
+  const checks: Check[] = [...judgeEgress(f.rules, gateUid)]
+  for (const port of [1025, 1143])
+    checks.push(
+      loopback(port)
+        ? pass(`egress gate may open loopback ${String(port)}`)
+        : fail(`egress gate may open loopback ${String(port)}`, "no such rule")
+    )
+  checks.push(
+    addresses.length > 0
+      ? pass("egress table lists addresses")
+      : fail("egress table lists addresses", "the table is empty"),
+    exit?.[1] === "0"
+      ? pass("egress job last exit code 0")
+      : fail(
+          "egress job last exit code 0",
+          f.job === undefined
+            ? "the job is not loaded"
+            : `last exit code ${exit?.[1] ?? "not shown"}`
+        ),
+    /was not added/.test(f.errLog)
+      ? fail(
+          "egress.err.log has no 'was not added' line",
+          f.errLog
+            .split("\n")
+            .filter((l) => /was not added/.test(l))
+            .join("; ")
+        )
+      : pass("egress.err.log has no 'was not added' line"),
+    isHttpStatus(f.listed.code)
+      ? pass(
+          "egress allowlisted host reachable as the gate user",
+          f.listed.code
+        )
+      : fail(
+          "egress allowlisted host reachable as the gate user",
+          `HTTP ${f.listed.code}, curl exit ${String(f.listed.status)}`
+        ),
+    f.unlisted.code === "000" && f.unlisted.status === 7
+      ? pass("egress unlisted host refused for the gate user", "curl exit 7")
+      : fail(
+          "egress unlisted host refused for the gate user",
+          `HTTP ${f.unlisted.code}, curl exit ${String(f.unlisted.status)}; want 000 and exit 7`
+        ),
+    isHttpStatus(f.control.code)
+      ? pass(
+          "egress.control unlisted host reachable as an unrestricted user",
+          f.control.code
+        )
+      : fail(
+          "egress.control unlisted host reachable as an unrestricted user",
+          `HTTP ${f.control.code}: the refusal above would prove nothing`
+        )
+  )
+  return checks
+}
+
+export type ParserDaemonFacts = {
+  /** `launchctl print system/com.eido.plane.parser`, undefined when not loaded. */
+  launchd: string | undefined
+  /** `ps -axww -o uid=,command=` (a user name is cut to 8 characters there, so the uid is matched). */
+  processes: string
+  runDirAces: readonly Ace[]
+  socketAces: readonly Ace[]
+}
+
+/** The parser daemon on the plane: the right user, the sandbox and the preload on its command line. */
+export function judgeParserDaemon(
+  f: ParserDaemonFacts,
+  parseUid: number
+): Check[] {
+  const checks: Check[] = []
+  if (f.launchd === undefined)
+    return [fail("parser launchd", "not loaded in the system domain")]
+  const has = (re: RegExp) => re.test(f.launchd ?? "")
+  checks.push(
+    has(/^\s*state = running\s*$/m)
+      ? pass("parser launchd state running")
+      : fail(
+          "parser launchd state running",
+          `state is ${/^\s*state = (.*)$/m.exec(f.launchd)?.[1] ?? "not shown"}`
+        ),
+    has(/^\s*username = _eidoparse\s*$/m)
+      ? pass("parser launchd runs as _eidoparse")
+      : fail("parser launchd runs as _eidoparse", "no such username line"),
+    has(/^\s*program = \/usr\/bin\/sandbox-exec\s*$/m) &&
+      has(/^\s*\/\S.*\/parser\.sb\s*$/m)
+      ? pass("parser launchd runs under sandbox-exec with parser.sb")
+      : fail(
+          "parser launchd runs under sandbox-exec with parser.sb",
+          "program or profile argument missing"
+        ),
+    has(/^\s*\.\/src\/parsers\/no-network\.ts\s*$/m)
+      ? pass("parser launchd preloads no-network.ts")
+      : fail("parser launchd preloads no-network.ts", "no such argument")
+  )
+  const running = f.processes
+    .split("\n")
+    .some(
+      (l) =>
+        new RegExp(`^\\s*${String(parseUid)}\\s`).test(l) &&
+        /broker-main\.ts/.test(l)
+    )
+  checks.push(
+    running
+      ? pass("parser broker process runs as _eidoparse")
+      : fail(
+          "parser broker process runs as _eidoparse",
+          "no broker-main.ts process owned by _eidoparse"
+        ),
+    f.runDirAces.length === 0
+      ? pass("parser-run directory has no ACL")
+      : fail(
+          "parser-run directory has no ACL",
+          f.runDirAces.map((a) => `${a.kind}:${a.who}`).join(", ")
+        ),
+    f.socketAces.length === 0
+      ? pass("parser.sock has no ACL")
+      : fail(
+          "parser.sock has no ACL",
+          f.socketAces.map((a) => `${a.kind}:${a.who}`).join(", ")
+        )
+  )
+  return checks
+}
+
+export type ParserSandboxFacts = {
+  /** A second `sandbox-exec -f parser.sb` inside the first, as `_eidoparse`. */
+  nested: CurlResult
+  /** `dscacheutil -q host` under parser.sb, as `_eidoparse`: stdout. */
+  dnsSandboxed: string
+  /** The same lookup without the profile, as `_eidoparse`: stdout. */
+  dnsControl: string
+  /** A connect to the proxy port from a process preloading no-network.ts: output. */
+  preload: { status: number | null; output: string }
+  /** The same connect without the preload. */
+  preloadControl: { status: number | null; output: string }
+  /** `nc -z` to each plane loopback port as `_eidoparse` (pf blocks it) and `_eidodata` (pf passes it). */
+  reach: { port: number; parser: number | null; data: number | null }[]
+}
+
+export function judgeParserSandbox(f: ParserSandboxFacts): Check[] {
+  const resolved = (out: string) => /ip(v6)?_address:/.test(out)
+  const checks: Check[] = [
+    f.nested.status === 0
+      ? pass("parser nested sandbox-exec runs under parser.sb")
+      : fail(
+          "parser nested sandbox-exec runs under parser.sb",
+          `exit ${String(f.nested.status)}`
+        ),
+    resolved(f.dnsControl)
+      ? pass("parser.dns.control name resolves without the profile")
+      : fail(
+          "parser.dns.control name resolves without the profile",
+          "the lookup returned no address, so the probe below shows nothing"
+        ),
+    resolved(f.dnsSandboxed)
+      ? fail("parser dns blocked under parser.sb", "the name resolved")
+      : pass("parser dns blocked under parser.sb"),
+    /NetworkBlockedError/.test(f.preload.output) && f.preload.status !== 0
+      ? pass("parser no-network preload throws on net.connect")
+      : fail(
+          "parser no-network preload throws on net.connect",
+          `exit ${String(f.preload.status)}: ${f.preload.output.trim().slice(0, 200)}`
+        ),
+    f.preloadControl.status === 0 && /connected/.test(f.preloadControl.output)
+      ? pass("parser.preload.control connect works without the preload")
+      : fail(
+          "parser.preload.control connect works without the preload",
+          `exit ${String(f.preloadControl.status)}: ${f.preloadControl.output.trim().slice(0, 200)}`
+        ),
+  ]
+  for (const r of f.reach) {
+    checks.push(
+      r.data === 0
+        ? pass(
+            `parser.reach.control data user reaches loopback ${String(r.port)}`
+          )
+        : fail(
+            `parser.reach.control data user reaches loopback ${String(r.port)}`,
+            `nc exit ${String(r.data)}`
+          ),
+      r.parser !== null && r.parser !== 0
+        ? pass(`parser user cannot reach loopback ${String(r.port)}`)
+        : fail(
+            `parser user cannot reach loopback ${String(r.port)}`,
+            `nc exit ${String(r.parser)}`
+          )
+    )
+  }
+  return checks
+}
+
+/** A fresh keychain keeps macOS's default: lock after a timeout and on sleep. */
+export function judgeKeychainDefault(info: string): Check[] {
+  return /lock-on-sleep/.test(info) &&
+    /timeout=\d+s/.test(info) &&
+    !/no-timeout/.test(info)
+    ? [
+        pass(
+          "keychain default lock settings before set-keychain-settings",
+          info.trim()
+        ),
+      ]
+    : [
+        fail(
+          "keychain default lock settings before set-keychain-settings",
+          `want lock-on-sleep and timeout=<n>s, got: ${info.trim()}`
+        ),
+      ]
+}
+
+/** The gate keychain after `host keychain set`: never locks on a timer or on sleep. */
+export function judgeKeychainConfigured(info: string): Check[] {
+  return /no-timeout/.test(info) && !/lock-on-sleep/.test(info)
+    ? [pass("gate keychain no-timeout and no lock on sleep", info.trim())]
+    : [
+        fail(
+          "gate keychain no-timeout and no lock on sleep",
+          `want no-timeout without lock-on-sleep, got: ${info.trim()}`
+        ),
+      ]
+}
+
+export type GateStartFacts = {
+  /** The gate's own JSON-lines log. */
+  log: string
+  /** `launchctl print system/com.eido.plane.gate`, undefined when not loaded. */
+  launchd: string | undefined
+  /** `ps -axww -o uid=,command=`: launchd runs the launcher as root, which drops to the gate user. */
+  processes: string
+  /** Every file that could hold the passphrase, with its text. */
+  scanned: readonly { name: string; text: string }[]
+  /** The generated passphrase; never printed. */
+  secret: string
+}
+
+function logEvents(log: string): string[] {
+  const out: string[] = []
+  for (const line of log.split("\n")) {
+    try {
+      const parsed: unknown = JSON.parse(line)
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        "event" in parsed &&
+        typeof parsed.event === "string"
+      )
+        out.push(parsed.event)
+    } catch {
+      // Not a JSON line.
+    }
+  }
+  return out
+}
+
+/** The real gate, started by launchd with the passphrase from `host keychain set` (#821, #824). */
+export function judgeGateStart(f: GateStartFacts, gateUid: number): Check[] {
+  const events = logEvents(f.log)
+  const unlock = events
+    .map((e, i) => ({ e, i }))
+    .filter(
+      ({ e }) => e === "keychain_unlocked" || e === "keychain_unlock_failed"
+    )
+    .at(-1)
+  const checks: Check[] = [
+    unlock?.e === "keychain_unlocked"
+      ? pass("gate log keychain_unlocked, the last unlock event")
+      : fail(
+          "gate log keychain_unlocked, the last unlock event",
+          `events: ${events.join(", ") || "none"}`
+        ),
+    unlock !== undefined && events.slice(unlock.i).includes("started")
+      ? pass("gate log started after the unlock")
+      : fail(
+          "gate log started after the unlock",
+          `events: ${events.join(", ") || "none"}`
+        ),
+    // The checkpoint record lives in the gate keychain, so a gate that read and wrote it headless
+    // logs no denial between the unlock and `started`.
+    unlock !== undefined &&
+    !events.slice(unlock.i).includes("control_checkpoint_denied")
+      ? pass("gate log no control_checkpoint_denied after the unlock")
+      : fail(
+          "gate log no control_checkpoint_denied after the unlock",
+          `events: ${events.join(", ") || "none"}`
+        ),
+  ]
+  const has = (re: RegExp) => re.test(f.launchd ?? "")
+  checks.push(
+    has(/^\s*state = running\s*$/m)
+      ? pass("gate launchd state running")
+      : fail(
+          "gate launchd state running",
+          f.launchd === undefined ? "not loaded" : "not running"
+        ),
+    has(/^\s*domain = system\s*$/m)
+      ? pass("gate launchd domain system, no login session")
+      : fail("gate launchd domain system, no login session", "no domain line"),
+    f.processes
+      .split("\n")
+      .some((line) =>
+        new RegExp(`^\\s*${String(gateUid)}\\s+.*\\./src/main\\.ts`).test(line)
+      )
+      ? pass("gate process runs as _eidogate")
+      : fail(
+          "gate process runs as _eidogate",
+          `no process of uid ${String(gateUid)} running ./src/main.ts`
+        )
+  )
+  if (f.secret === "")
+    checks.push(fail("passphrase leak scan", "no passphrase was given"))
+  else {
+    const leaked = f.scanned.filter((s) => s.text.includes(f.secret))
+    checks.push(
+      leaked.length === 0
+        ? pass("passphrase leak scan", `${String(f.scanned.length)} files`)
+        : fail("passphrase leak scan", leaked.map((s) => s.name).join(", "))
+    )
+  }
+  return checks
+}
+
+export type RemovedFacts = {
+  /** Users and groups still in the directory. */
+  accounts: readonly string[]
+  /** Paths the removal should delete that still exist. */
+  paths: readonly string[]
+  /** Rules still loaded, per anchor. */
+  anchors: Readonly<Record<string, string>>
+  /** Labels still loaded in the system domain. */
+  loaded: readonly string[]
+  /** ACEs left on the owner's stack directories. */
+  aces: readonly { path: string; count: number }[]
+}
+
+/** `host plane remove` leaves nothing behind but what its note says it keeps. */
+export function judgeRemoved(f: RemovedFacts): Check[] {
+  const none = (name: string, left: readonly string[]): Check =>
+    left.length === 0 ? pass(name) : fail(name, left.join(", "))
+  return [
+    none("removed users and groups", f.accounts),
+    none(
+      "removed policy files, app copy, run dir, parser dirs and plists",
+      f.paths
+    ),
+    none(
+      "removed pf rules",
+      Object.entries(f.anchors)
+        .filter(([, rules]) => rules.trim() !== "")
+        .map(([anchor]) => anchor)
+    ),
+    none("removed launchd jobs", f.loaded),
+    none(
+      "removed ACL entries on the owner's stack directories",
+      f.aces
+        .filter((a) => a.count > 0)
+        .map((a) => `${a.path} (${String(a.count)})`)
+    ),
+  ]
+}
+
+export function judgeSyntax(
+  results: readonly { name: string; status: number | null; stderr: string }[]
+): Check[] {
+  return results.map((r) =>
+    r.status === 0
+      ? pass(`pf syntax ${r.name}`)
+      : fail(
+          `pf syntax ${r.name}`,
+          `${r.stderr.trim()} (exit ${String(r.status)})`
+        )
+  )
+}
+
+// ---------------------------------------------------------------------------------------------
 // The edges: processes, files, sockets
 
 function run(cmd: string, args: readonly string[], input?: string): Ran {
@@ -1029,6 +1445,291 @@ function snapshotLines(stackDir: string): string[] {
 // ---------------------------------------------------------------------------------------------
 // Commands
 
+const GATE_KEYCHAIN = `${ROOT}/home/gate/Library/Keychains/eido/eido.keychain-db`
+const GATE_LOG = `${ROOT}/gate/gate.log`
+const PARSER_SOCKET = `${ROOT}/parser-run/parser.sock`
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+/** The HTTP status and curl's exit status for one request; `000` when no connection was made. */
+function curlResult(user: string | undefined, url: string): CurlResult {
+  const args = [
+    "-sS",
+    "-o",
+    "/dev/null",
+    "-w",
+    "%{http_code}",
+    "--max-time",
+    "10",
+    url,
+  ]
+  const r =
+    user === undefined
+      ? run("/usr/bin/curl", args)
+      : asUser(user, "/usr/bin/curl", args)
+  return { code: r.stdout.trim(), status: r.status }
+}
+
+/** A request that may meet a slow first connection: up to three tries, the first answer wins. */
+function curlRetried(user: string, url: string): CurlResult {
+  let last = curlResult(user, url)
+  for (let i = 1; i < 3 && !isHttpStatus(last.code); i++) {
+    sleepSync(2000)
+    last = curlResult(user, url)
+  }
+  return last
+}
+
+function readText(path: string): string {
+  try {
+    return readFileSync(path, "utf8")
+  } catch {
+    return ""
+  }
+}
+
+function egressLive(flags: Flags, ids: PlaneIds): Check[] {
+  const job = run("/bin/launchctl", ["print", "system/com.eido.plane.egress"])
+  return judgeEgressLive(
+    {
+      rules: run("/sbin/pfctl", ["-a", EGRESS_ANCHOR, "-sr"]).stdout,
+      table: run("/sbin/pfctl", [
+        "-a",
+        EGRESS_ANCHOR,
+        "-t",
+        EGRESS_TABLE,
+        "-T",
+        "show",
+      ]).stdout,
+      job: job.status === 0 ? job.stdout : undefined,
+      errLog: readText(`${LOGS}/pf/egress.err.log`),
+      listed: curlRetried("_eidogate", `https://${flags.publicHost}/token`),
+      unlisted: curlResult("_eidogate", "https://example.com"),
+      control: curlResult(undefined, "https://example.com"),
+    },
+    ids.gate
+  )
+}
+
+function parserDaemon(ids: PlaneIds): Check[] {
+  // The daemon starts at apply and binds its socket a moment later.
+  for (let i = 0; i < 30; i++) {
+    const printed = run("/bin/launchctl", [
+      "print",
+      "system/com.eido.plane.parser",
+    ])
+    if (
+      /^\s*state = running\s*$/m.test(printed.stdout) &&
+      existsSocketAt(PARSER_SOCKET)
+    )
+      break
+    sleepSync(1000)
+  }
+  const printed = run("/bin/launchctl", [
+    "print",
+    "system/com.eido.plane.parser",
+  ])
+  const want = socketModes().filter((m) => m.path === PARSER_SOCKET)
+  return [
+    ...judgeParserDaemon(
+      {
+        launchd: printed.status === 0 ? printed.stdout : undefined,
+        processes: run("/bin/ps", ["-axww", "-o", "uid=,command="]).stdout,
+        runDirAces: lsAces(`${ROOT}/parser-run`),
+        socketAces: existsSocketAt(PARSER_SOCKET) ? lsAces(PARSER_SOCKET) : [],
+      },
+      ids.parse
+    ),
+    ...judgeModes(want, statPaths(want.map((w) => w.path))),
+  ]
+}
+
+function parserSandbox(flags: Flags): Check[] {
+  const profile = `${ROOT}/policy/parser.sb`
+  const sandboxed = (user: string, cmd: string, args: readonly string[]) =>
+    asUser(user, "/usr/bin/sandbox-exec", ["-f", profile, cmd, ...args])
+  const lookupArgs = ["-q", "host", "-a", "name", flags.publicHost]
+  const nested = sandboxed("_eidoparse", "/usr/bin/sandbox-exec", [
+    "-f",
+    profile,
+    "/usr/bin/true",
+  ])
+  const connectScript = `const s = require("node:net").connect({ host: "127.0.0.1", port: ${String(flags.egressPort)} });
+    s.on("connect", () => { console.log("connected"); process.exit(0) });
+    s.on("error", (e) => { console.log("error " + e.message); process.exit(3) })`
+  const node = `${ROOT}/bin/node`
+  const both = (r: Ran) => ({ status: r.status, output: r.stdout + r.stderr })
+  return judgeParserSandbox({
+    nested: { code: "", status: nested.status },
+    dnsSandboxed: sandboxed("_eidoparse", "/usr/bin/dscacheutil", lookupArgs)
+      .stdout,
+    dnsControl: asUser("_eidoparse", "/usr/bin/dscacheutil", lookupArgs).stdout,
+    preload: both(
+      run(node, [
+        "--import",
+        `${ROOT}/app/packages/core/src/parsers/no-network.ts`,
+        "-e",
+        connectScript,
+      ])
+    ),
+    preloadControl: both(run(node, ["-e", connectScript])),
+    reach: [flags.egressPort, flags.llamaPort].map((port) => {
+      const nc = ["-z", "-w", "3", "127.0.0.1", String(port)]
+      return {
+        port,
+        parser: asUser("_eidoparse", "/usr/bin/nc", nc).status,
+        data: asUser("_eidodata", "/usr/bin/nc", nc).status,
+      }
+    }),
+  })
+}
+
+function gateSecurity(args: readonly string[]): Ran {
+  return run("/usr/bin/sudo", [
+    "-n",
+    "-u",
+    "_eidogate",
+    "-H",
+    "env",
+    `HOME=${ROOT}/home/gate`,
+    "/usr/bin/security",
+    ...args,
+  ])
+}
+
+/** What `security create-keychain` leaves, which `host keychain set` then changes (throwaway keychain). */
+function gateKeychainDefault(): Check[] {
+  const path = `${ROOT}/home/gate/Library/Keychains/eido/default-probe.keychain-db`
+  const created = gateSecurity(["create-keychain", "-p", "throwaway", path])
+  if (created.status !== 0)
+    return [
+      fail(
+        "keychain default create",
+        `${created.stderr.trim()} (exit ${String(created.status)})`
+      ),
+    ]
+  const info = gateSecurity(["show-keychain-info", path])
+  gateSecurity(["delete-keychain", path])
+  return judgeKeychainDefault(info.stdout + info.stderr)
+}
+
+/** Files that could hold the passphrase if the unlock path leaked it. */
+function leakSurface(): { name: string; text: string }[] {
+  const out: { name: string; text: string }[] = []
+  const walk = (dir: string, pick: (name: string) => boolean) => {
+    let names: string[] = []
+    try {
+      names = readdirSync(dir, { recursive: true, encoding: "utf8" })
+    } catch {
+      return
+    }
+    for (const name of names) {
+      const path = `${dir}/${name}`
+      try {
+        if (statSync(path).isFile() && pick(name))
+          out.push({ name: path, text: readText(path) })
+      } catch {
+        // Gone while walking.
+      }
+    }
+  }
+  walk(LOGS, () => true)
+  walk(`${ROOT}/policy`, () => true)
+  walk(DAEMON_DIR, (n) => n.startsWith("com.eido.plane."))
+  out.push({ name: GATE_LOG, text: readText(GATE_LOG) })
+  out.push({
+    name: "ps -axww",
+    text: run("/bin/ps", ["-axww", "-o", "command="]).stdout,
+  })
+  for (const label of LABELS)
+    out.push({
+      name: `launchctl print ${label}`,
+      text: run("/bin/launchctl", ["print", `system/${label}`]).stdout,
+    })
+  return out
+}
+
+function gateStart(secret: string, ids: PlaneIds): Check[] {
+  const printed = run("/bin/launchctl", ["print", "system/com.eido.plane.gate"])
+  const info = gateSecurity(["show-keychain-info", GATE_KEYCHAIN])
+  return [
+    ...judgeGateStart(
+      {
+        log: readText(GATE_LOG),
+        launchd: printed.status === 0 ? printed.stdout : undefined,
+        processes: run("/bin/ps", ["-axww", "-o", "uid=,command="]).stdout,
+        scanned: leakSurface(),
+        secret,
+      },
+      ids.gate
+    ),
+    ...judgeKeychainConfigured(info.stdout + info.stderr),
+  ]
+}
+
+function planeSyntax(): Check[] {
+  return judgeSyntax(
+    [
+      ["eido-plane.pf", PF_ANCHOR],
+      ["eido-egress.pf", EGRESS_ANCHOR],
+    ].map(([file, anchor]) => {
+      const r = run("/sbin/pfctl", [
+        "-a",
+        anchor ?? "",
+        "-nf",
+        `${ROOT}/policy/${file ?? ""}`,
+      ])
+      return { name: file ?? "", status: r.status, stderr: r.stderr }
+    })
+  )
+}
+
+function removed(flags: Flags): Check[] {
+  const exists = (kind: "Users" | "Groups", name: string) =>
+    run("/usr/bin/dscl", [".", "-read", `/${kind}/${name}`]).status === 0
+  const accounts = [
+    ...["_eidogate", "_eidodata", "_eidoparse"]
+      .filter((n) => exists("Users", n))
+      .map((n) => `user ${n}`),
+    ...["_eidogate", "_eidodata", "_eidoparse", "_eidoipc"]
+      .filter((n) => exists("Groups", n))
+      .map((n) => `group ${n}`),
+  ]
+  const gone = [
+    `${ROOT}/policy`,
+    `${ROOT}/app`,
+    `${ROOT}/run`,
+    `${ROOT}/parser-run`,
+    `${ROOT}/parser`,
+    `${ROOT}/home/parser`,
+    `${LOGS}/parser`,
+    ...LABELS.map((l) => `${DAEMON_DIR}/${l}.plist`),
+  ]
+  const owned = [
+    `${flags.stackDir}/run`,
+    `${flags.stackDir}/run/${SUPERVISOR_DIR_NAME}`,
+    inferenceDirPath(flags.stackDir),
+    inferenceSocketPath(flags.stackDir),
+    `${flags.stackDir}/run/${SUPERVISOR_DIR_NAME}/${SUPERVISOR_SOCKET_NAME}`,
+  ]
+  return judgeRemoved({
+    accounts,
+    paths: gone.filter((p) => statPaths([p]).has(p)),
+    anchors: {
+      [PF_ANCHOR]: run("/sbin/pfctl", ["-a", PF_ANCHOR, "-sr"]).stdout,
+      [EGRESS_ANCHOR]: run("/sbin/pfctl", ["-a", EGRESS_ANCHOR, "-sr"]).stdout,
+    },
+    loaded: LABELS.filter(
+      (l) => run("/bin/launchctl", ["print", `system/${l}`]).status === 0
+    ),
+    aces: owned
+      .filter((p) => statPaths([p]).has(p))
+      .map((path) => ({ path, count: lsAces(path).length })),
+  })
+}
+
 type Flags = {
   firstId: number
   stackDir: string
@@ -1072,7 +1773,7 @@ async function networkGuard(host: string): Promise<Check[]> {
   return checks
 }
 
-function verifyPart(part: string, flags: Flags): Check[] {
+function verifyPart(part: string, flags: Flags, secret: string): Check[] {
   const ids = planeIds(flags.firstId)
   switch (part) {
     case "users":
@@ -1113,6 +1814,20 @@ function verifyPart(part: string, flags: Flags): Check[] {
       ]
     case "launchd":
       return judgeLaunchd(launchdFacts())
+    case "syntax":
+      return planeSyntax()
+    case "egress-live":
+      return egressLive(flags, ids)
+    case "parser":
+      return parserDaemon(ids)
+    case "parser-sandbox":
+      return parserSandbox(flags)
+    case "keychain-default":
+      return gateKeychainDefault()
+    case "gate-start":
+      return gateStart(secret, ids)
+    case "removed":
+      return removed(flags)
     default:
       throw new Error(`unknown part ${part}`)
   }
@@ -1376,6 +2091,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       "llama-port": { type: "string", default: "18081" },
       "public-host": { type: "string", default: "oauth2.googleapis.com" },
       "pid-file": { type: "string", default: "/var/run/eido-ci-stand-ins.pid" },
+      "passphrase-stdin": { type: "boolean", default: false },
     },
   })
   const flags: Flags = {
@@ -1413,7 +2129,15 @@ export async function main(argv: readonly string[]): Promise<number> {
       return report("idempotency", checks)
     }
     case "verify":
-      return report(`verify ${arg ?? ""}`, verifyPart(arg ?? "", flags))
+      return report(
+        `verify ${arg ?? ""}`,
+        verifyPart(
+          arg ?? "",
+          flags,
+          // The generated passphrase, piped in so it is in no argument and no environment.
+          values["passphrase-stdin"] ? readFileSync(0, "utf8").trim() : ""
+        )
+      )
     case "seed":
       return report("seed", seed(ids))
     case "keychain":
