@@ -203,8 +203,8 @@ function isVendor(provider: InferenceBucket["provider"]): provider is Vendor {
 const bytes = (text: string) => Buffer.byteLength(text, "utf8")
 
 /**
- * The refusals that need no I/O, in order: the kind, the signed list, the assignment, the size,
- * the bucket's token filter, then the sensitivity rules. The first bucket that lists the kind
+ * The refusals that need no I/O, in order: the kind, the signed list, the assignment, the
+ * bucket's token filter, the named step, the size, then the sensitivity rules. The first bucket that lists the kind
  * and whose filter the request fits is the match; a filter only narrows.
  */
 function plan(
@@ -238,8 +238,12 @@ function plan(
       tokens <= candidate.maxInputTokens
   )
   if (bucket === undefined) return { ok: false, reason: "over_token_limit" }
-  const provider = bucket.provider
-  if (!isVendor(provider))
+  // Step 0 is the bucket's `provider`, step n is `escalateTo[n - 1]`. A step the bucket lacks, or
+  // one that is not a vendor, is no assignment: the gate never names a vendor of its own accord.
+  const provider = [bucket.provider, ...(bucket.escalateTo ?? [])][
+    request.step ?? 0
+  ]
+  if (provider === undefined || !isVendor(provider))
     return { ok: false, reason: "no_assignment", bucket: bucket.name }
   if (
     messageBytes > limits.maxMessageBytes ||

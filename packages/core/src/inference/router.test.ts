@@ -155,7 +155,9 @@ describe("with no bucket", () => {
     const logs: string[] = []
     const client = createRoutedClient({
       local: local.client,
-      remote: { complete: () => Promise.reject(new Error("must not run")) },
+      remote: createRemoteClient({
+        remote: () => Promise.reject(new Error("must not run")),
+      }),
       routes: () => {
         sent.push("read")
         return Promise.reject(new GateUnavailableError("socket gone"))
@@ -340,7 +342,9 @@ describe("a remote failure", () => {
     const failure = new Error("local down")
     const client = createRoutedClient({
       local: { complete: () => Promise.reject(failure) },
-      remote: { complete: () => Promise.reject(new Error("must not run")) },
+      remote: createRemoteClient({
+        remote: () => Promise.reject(new Error("must not run")),
+      }),
       routes: () => Promise.resolve({ buckets: [] }),
     })
     await expect(client.complete(request("ask.plan"))).rejects.toBe(failure)
@@ -552,7 +556,9 @@ describe("escalation across provider steps", () => {
           return Promise.resolve(result("garbage"))
         },
       },
-      remote: { complete: () => Promise.reject(new Error("must not run")) },
+      remote: createRemoteClient({
+        remote: () => Promise.reject(new Error("must not run")),
+      }),
       apple: apple.client,
       routes: () =>
         Promise.resolve({
@@ -646,9 +652,9 @@ describe("escalation across provider steps", () => {
     })
 
     test("never reaches a vendor even when every listed step is a vendor", async () => {
-      const remote: ModelClient = {
-        complete: () => Promise.reject(new Error("must not run")),
-      }
+      const remote = createRemoteClient({
+        remote: () => Promise.reject(new Error("must not run")),
+      })
       const local = recorder("local text")
       const client = createRoutedClient({
         local: local.client,
@@ -668,32 +674,76 @@ describe("escalation across provider steps", () => {
   })
 
   describe("a vendor step after the first", () => {
-    test("is not called: the gate answers from the bucket's own provider only", async () => {
-      const second = bucket(["ask.plan"], {
-        escalateTo: [{ vendor: "openai", model: "model-b" }],
+    const OPENAI = { vendor: "openai", model: "model-b" } as const
+    const GEMINI = { vendor: "gemini", model: "model-c" } as const
+    const down = () =>
+      Promise.reject(new GateRequestError(502, "vendor_error", "down"))
+    const stepsSent = (sent: GateInferenceRemoteRequest[]) =>
+      sent.map((req) => req.step)
+
+    test("is reached when the bucket's provider is Apple, by naming step 1", async () => {
+      const behindApple = bucket(["ask.plan"], {
+        provider: "apple-on-device",
+        escalateTo: [OPENAI],
       })
-      const { client, gate, local, logs } = setup([second], () =>
-        Promise.reject(new GateRequestError(502, "vendor_error", "down"))
+      const apple = recorder("")
+      const { client, gate, local } = setup(
+        [behindApple],
+        remoteReplying(GOOD),
+        { apple: apple.client }
       )
-      expect((await client.complete(planRequest())).text).toBe("local text")
-      expect(gate.sent).toHaveLength(1)
-      expect(local.requests).toHaveLength(1)
-      expect(logs.map((l) => l.fields["reason"])).toEqual([
-        "vendor_error",
-        "vendor_step_unaddressable",
+      expect((await client.complete(planRequest())).text).toBe(GOOD)
+      expect(apple.requests).toHaveLength(1)
+      expect(stepsSent(gate.sent)).toEqual([1])
+      expect(local.requests).toEqual([])
+    })
+
+    test("a chain of two vendors calls each once, in order", async () => {
+      const twoVendors = bucket(["ask.plan"], { escalateTo: [OPENAI] })
+      const { client, gate, local, logs } = setup([twoVendors], (req) =>
+        req.step === undefined ? down() : remoteReplying(GOOD)(req)
+      )
+      expect((await client.complete(planRequest())).text).toBe(GOOD)
+      expect(stepsSent(gate.sent)).toEqual([undefined, 1])
+      expect(local.requests).toEqual([])
+      expect(logs).toEqual([
+        {
+          event: "inference.escalate",
+          fields: {
+            kind: "ask.plan",
+            bucket: "plans",
+            provider: "remote",
+            reason: "vendor_error",
+            next: "remote",
+          },
+        },
       ])
     })
 
-    test("behind a local provider is not called either", async () => {
-      const behindLocal = bucket(["ask.plan"], {
-        provider: "apple-on-device",
-        escalateTo: [ANTHROPIC],
+    test("the third vendor of a full chain is asked for as step 2", async () => {
+      const full = bucket(["ask.plan"], { escalateTo: [OPENAI, GEMINI] })
+      const { client, gate } = setup([full], (req) =>
+        (req.step ?? 0) < 2 ? down() : remoteReplying(GOOD)(req)
+      )
+      expect((await client.complete(planRequest())).text).toBe(GOOD)
+      expect(stepsSent(gate.sent)).toEqual([undefined, 1, 2])
+    })
+
+    test("a chain whose last step is local keeps each vendor's own index", async () => {
+      const endsLocal = bucket(["ask.plan"], {
+        escalateTo: [OPENAI, "local"],
       })
-      const { client, gate, local } = setup([behindLocal], undefined, {
-        apple: recorder("").client,
-      })
+      const { client, gate, local } = setup([endsLocal], down)
       expect((await client.complete(planRequest())).text).toBe("local text")
-      expect(gate.sent).toEqual([])
+      expect(stepsSent(gate.sent)).toEqual([undefined, 1])
+      expect(local.requests).toHaveLength(1)
+    })
+
+    test("after the vendors all fail, local answers once", async () => {
+      const twoVendors = bucket(["ask.plan"], { escalateTo: [OPENAI] })
+      const { client, gate, local } = setup([twoVendors], down)
+      expect((await client.complete(planRequest())).text).toBe("local text")
+      expect(gate.sent).toHaveLength(2)
       expect(local.requests).toHaveLength(1)
     })
   })

@@ -24,7 +24,13 @@
       "type": "object",
       "description": "A JSON Schema the reply must follow. Core still parses the reply with its own schema."
     },
-    "maxTokens": { "type": "integer", "minimum": 1, "maximum": 8192 }
+    "maxTokens": { "type": "integer", "minimum": 1, "maximum": 8192 },
+    "step": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2,
+      "description": "Which provider of the matching bucket answers: 0 is its provider, n is escalateTo[n - 1]. Omitted means 0. The gate refuses a step the bucket lacks or one that is not a vendor, and applies the same checks to every step (ADR 0012, escalation amendment)."
+    }
   },
   "required": ["kind", "system", "messages"],
   "additionalProperties": false

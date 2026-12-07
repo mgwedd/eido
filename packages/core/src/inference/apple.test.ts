@@ -9,6 +9,7 @@ import type {
   FakeHelperAnswer,
   FakeHelperRequest,
 } from "./fake-on-device-helper.test-support"
+import { createRemoteClient } from "./remote"
 import { createRoutedClient } from "./router"
 import type { InferenceRequest, InferenceResult, ModelClient } from "./types"
 
@@ -519,9 +520,9 @@ describe("the apple slot of the routed client", () => {
     const local = fakeLocal()
     const routed = createRoutedClient({
       local,
-      remote: {
-        complete: () => Promise.reject(new Error("remote must not run")),
-      },
+      remote: createRemoteClient({
+        remote: () => Promise.reject(new Error("remote must not run")),
+      }),
       apple: createAppleOnDeviceClient({
         socketPath: helper.socketPath,
         local,
