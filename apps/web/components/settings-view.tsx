@@ -27,6 +27,10 @@ import {
   SelectValue,
 } from "@eido/ui/components/select"
 import { Skeleton } from "@eido/ui/components/skeleton"
+import {
+  SettingsSectionSkeleton,
+  SimpleFinRowsSkeleton,
+} from "@/components/skeletons"
 import { Switch } from "@eido/ui/components/switch"
 import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { InfoTip } from "@/components/info-tip"
@@ -884,8 +888,7 @@ function SimpleFinAccountsSection() {
           <p role="status" className="sr-only">
             Loading SimpleFIN accounts…
           </p>
-          <Skeleton className="h-11 w-full" />
-          <Skeleton className="h-11 w-full" />
+          <SimpleFinRowsSkeleton />
         </>
       )
     if (load.status === "offline")
@@ -1073,11 +1076,11 @@ function SettingsBody({
         <PhoneRows />
         <AppearanceSection key="appearance" />
         <NotificationsSection key="notifications" device={pushDevice} />
-        <Skeleton className="h-32 w-full" />
-        <Skeleton className="h-32 w-full" />
-        <Skeleton className="h-20 w-full" />
+        <SettingsSectionSkeleton section="passkeys" />
+        <SettingsSectionSkeleton section="permissions" />
+        <SettingsSectionSkeleton section="data" />
         <SimpleFinAccountsSection key="simplefin" />
-        <Skeleton className="h-24 w-full" />
+        <SettingsSectionSkeleton section="security" />
         {about ? <AboutSection info={about} /> : null}
       </>
     )

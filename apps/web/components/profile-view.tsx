@@ -8,7 +8,7 @@ import { Avatar, AvatarFallback } from "@eido/ui/components/avatar"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { ProfileSkeleton } from "@/components/skeletons"
 import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { InfoTip } from "@/components/info-tip"
 import { interceptSignOut } from "@/lib/auth/sign-out"
@@ -513,14 +513,7 @@ function ProfileBody({
         <p role="status" className="sr-only">
           Loading profile…
         </p>
-        <div className="grid items-start gap-4 md:grid-cols-2">
-          <div className="flex flex-col gap-4">
-            <Skeleton className="h-24 w-full" />
-            <Skeleton className="h-96 w-full" />
-            <Skeleton className="h-24 w-full" />
-          </div>
-          <Skeleton className="h-64 w-full" />
-        </div>
+        <ProfileSkeleton />
       </>
     )
   if (state.status === "unreachable")

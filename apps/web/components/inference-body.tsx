@@ -14,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@eido/ui/components/dialog"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { AdminRoutingSkeleton } from "@/components/skeletons"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
 import { BucketEditor } from "@/components/inference-bucket-editor"
 import { BucketList } from "@/components/inference-bucket-list"
@@ -96,9 +96,7 @@ function Loading() {
       aria-label="Loading routing"
       className="flex flex-col gap-3"
     >
-      <Skeleton className="h-6 w-48" />
-      <Skeleton className="h-32 w-full" />
-      <Skeleton className="h-32 w-full" />
+      <AdminRoutingSkeleton />
     </div>
   )
 }

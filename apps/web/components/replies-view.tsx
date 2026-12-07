@@ -12,7 +12,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@eido/ui/components/card"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { RepliesSkeleton } from "@/components/skeletons"
 import {
   Table,
   TableBody,
@@ -432,28 +432,7 @@ export function RepliesView({
           <div className="sr-only" role="status" aria-live="polite">
             Loading replies owed…
           </div>
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card>
-              <CardHeader className="pb-3">
-                <Skeleton className="h-5 w-40" />
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-3">
-                <Skeleton className="h-5 w-40" />
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-              </CardContent>
-            </Card>
-          </div>
+          <RepliesSkeleton />
         </div>
       ) : error ? (
         <Card className="border-destructive/40 bg-destructive/5" role="alert">

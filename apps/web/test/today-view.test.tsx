@@ -3,8 +3,15 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { TodayView } from "../components/needs-you"
-import { pendingIntents } from "./fixtures/today"
 import { eventsReply } from "./fixtures/today-events"
+import {
+  briefWith,
+  confirmCardResponse,
+  pendingIntents,
+} from "./fixtures/today"
+
+const push = vi.fn()
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -26,6 +33,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  push.mockClear()
   act(() => root.unmount())
   container.remove()
   vi.unstubAllGlobals()
@@ -242,4 +250,47 @@ test("an event title is never logged, whether the load works or fails", async ()
   } finally {
     for (const spy of spies) spy.mockRestore()
   }
+})
+
+test("opening a deferred confirm card from the brief navigates in the app, not with a page load", async () => {
+  const assign = vi.fn()
+  vi.stubGlobal("location", { pathname: "/", search: "", assign })
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url, init) => {
+      const urlStr = toUrlString(url)
+      if (urlStr.includes("/api/gate/approvals"))
+        return Promise.resolve(Response.json({ intents: [] }))
+      if (urlStr.includes("/api/core/brief/latest"))
+        return Promise.resolve(
+          Response.json(
+            briefWith([
+              {
+                kind: "deferred",
+                text: 'Confirm total: "$12.00"',
+                ledger: { type: "extraction", id: "17" },
+              },
+            ])
+          )
+        )
+      if (init?.method === "POST")
+        return Promise.resolve(
+          Response.json(confirmCardResponse, { status: 201 })
+        )
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+  )
+  await render()
+  await act(async () => {
+    container
+      .querySelector<HTMLButtonElement>(
+        "section[aria-labelledby='morning-brief-deferred-heading'] button"
+      )
+      ?.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  expect(push).toHaveBeenCalledExactlyOnceWith(
+    "/queue?intent=intent-extraction-fixture"
+  )
+  expect(assign).not.toHaveBeenCalled()
 })

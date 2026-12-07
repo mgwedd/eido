@@ -4,7 +4,7 @@ import Link from "next/link"
 
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { ConnectorsCardSkeleton } from "@/components/skeletons"
 import type { Connector } from "@/lib/connectors"
 import {
   connectorRow,
@@ -61,8 +61,7 @@ export function ConnectorsCard({
             <p role="status" className="sr-only">
               Loading connectors…
             </p>
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
+            <ConnectorsCardSkeleton />
           </>
         ) : null}
         {state.status === "error" ? (

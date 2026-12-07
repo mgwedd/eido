@@ -2,10 +2,11 @@
 
 import * as React from "react"
 import { ChevronRight } from "lucide-react"
+import Link from "next/link"
 import type { CoreApiBrief } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { MorningBriefSkeleton } from "@/components/skeletons"
 import {
   filterRenderableBriefLines,
   formatBriefHeaderMeta,
@@ -86,9 +87,7 @@ export function MorningBriefCard({
             <p role="status" className="sr-only">
               Loading morning brief…
             </p>
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-5/6" />
-            <Skeleton className="mt-1 h-3 w-1/2" />
+            <MorningBriefSkeleton />
           </>
         ) : null}
 
@@ -119,12 +118,12 @@ export function MorningBriefCard({
                     return (
                       <span key={`more-${idx}`} className="inline">
                         {" "}
-                        <a
+                        <Link
                           href="/ledger"
                           className="font-medium underline underline-offset-4 hover:text-primary"
                         >
                           {line.text}
-                        </a>
+                        </Link>
                       </span>
                     )
                   }
@@ -139,13 +138,13 @@ export function MorningBriefCard({
                       key={`${line.ledger.type}-${line.ledger.id}-${idx}`}
                     >
                       <span>{line.text}</span>
-                      <a
+                      <Link
                         href={spanUrl}
                         aria-label={`Source citation for: ${line.text}`}
                         className="mx-1 inline-flex items-center rounded border border-border bg-muted/60 px-1 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                       >
                         [{idx + 1}]
-                      </a>{" "}
+                      </Link>{" "}
                     </React.Fragment>
                   )
                 })}
@@ -187,7 +186,7 @@ export function MorningBriefCard({
                             />
                           </button>
                         ) : (
-                          <a
+                          <Link
                             href={ledgerObligationUrl(line.ledger.id)}
                             aria-label={`Open in Ledger: ${line.text}`}
                             className={rowClass}
@@ -197,7 +196,7 @@ export function MorningBriefCard({
                               aria-hidden="true"
                               className="size-3.5 shrink-0 text-muted-foreground"
                             />
-                          </a>
+                          </Link>
                         )}
                       </li>
                     )
