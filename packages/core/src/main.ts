@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import {
   createAuditClient,
+  createInferenceClient,
   createIntentClient,
   createFileClient,
   createProtonMailClient,
@@ -50,7 +51,11 @@ import {
   readContextTokens,
   readModelId,
   createInferenceQueue,
+  createAppleOnDeviceClient,
+  createRemoteClient,
+  createRoutedClient,
 } from "./inference/index"
+import type { InferenceGate } from "./inference/index"
 import { LedgerError } from "./ledger/errors"
 import { createObligationStateStore } from "./ledger/obligation-state"
 import type { ObligationStateStore } from "./ledger/obligation-state"
@@ -177,6 +182,7 @@ export const DATA_PLANE_ENV = [
   "EIDO_SIMPLEFIN_SYNC_TIME",
   "EIDO_APPLE_CALENDARS",
   "EIDO_PARSER_SOCKET",
+  "EIDO_ON_DEVICE_SOCKET",
 ] as const
 
 /**
@@ -197,6 +203,12 @@ export const DEFAULT_CORE_HOST = "127.0.0.1"
 export const DEFAULT_CORE_PORT = 8789
 export const ASK_CONTEXT_BUDGET_TOKENS = 3000
 export const ASK_REPLY_TOKENS = 512
+/**
+ * How long the router waits for the remote or the on-device provider before it runs the request on
+ * the local model. The helper waits up to 60 s for Apple's model, so the limit sits just above it;
+ * the router's own 30 s would cut off an answer the helper is still giving.
+ */
+export const INFERENCE_PROVIDER_TIMEOUT_MS = 65_000
 /** Reply drafts (`POST /replies/draft`) core may propose per hour; past it the route answers busy. */
 export const DRAFT_PROPOSALS_PER_HOUR = 30
 /** Requests to `POST /proposals` core may answer per hour; past it the route answers busy. */
@@ -297,6 +309,21 @@ export type DataPlaneConfig = {
   drive?: { proxyUrl: string }
   /** Apple calendars core reads through the gate (#751); sync is off when `EIDO_APPLE_CALENDARS` is unset. */
   appleCalendars?: AppleCalendarSelection
+  /**
+   * Eido Helper's inference socket (`EIDO_ON_DEVICE_SOCKET`, an absolute path). Unset leaves the
+   * router's Apple slot empty, so a bucket naming `apple-on-device` runs on the local model.
+   */
+  onDeviceSocket?: string
+}
+
+/** The helper's inference socket from `EIDO_ON_DEVICE_SOCKET`: absent when unset, else an absolute path. */
+export function onDeviceSocketPath(env: Env): string | undefined {
+  const socket = env["EIDO_ON_DEVICE_SOCKET"]
+  if (socket === undefined) return undefined
+  if (!isAbsolute(socket)) {
+    throw new Error("EIDO_ON_DEVICE_SOCKET must be an absolute path")
+  }
+  return socket
 }
 
 function portOf(value: string, name = "EIDO_CORE_PORT"): number {
@@ -546,6 +573,7 @@ export function dataPlaneConfig(env: Env): DataPlaneConfig {
   const appleCalendars = parseAppleCalendarSelection(
     env["EIDO_APPLE_CALENDARS"]
   )
+  const onDeviceSocket = onDeviceSocketPath(env)
   return {
     dataDir,
     dbPath: join(dataDir, DATA_DB_FILE),
@@ -556,6 +584,7 @@ export function dataPlaneConfig(env: Env): DataPlaneConfig {
     ...(simplefin === undefined ? {} : { simplefin }),
     ...(drive === undefined ? {} : { drive }),
     ...(appleCalendars === undefined ? {} : { appleCalendars }),
+    ...(onDeviceSocket === undefined ? {} : { onDeviceSocket }),
   }
 }
 
@@ -947,9 +976,18 @@ export function dataPlaneParser(
     : gmailParser(dataDir, parserSocket)
 }
 
+/**
+ * The inference queue over the routed client (ADR 0012). The local llama.cpp client answers every
+ * request no signed bucket sends elsewhere, and every fallback. `inference` is the gate's data-plane
+ * route to the signed bucket list and the remote proxy; `onDeviceSocket` fills the router's Apple
+ * slot. Local model unset still means no queue: a remote provider never replaces the local one.
+ */
 function createModelQueueProvider(
   modelBaseUrl: string | undefined,
-  chatTemplateKwargs?: Readonly<Record<string, unknown>>
+  chatTemplateKwargs: Readonly<Record<string, unknown>> | undefined,
+  inference: Pick<InferenceGate, "routes" | "remote">,
+  log: DataPlane["log"],
+  onDeviceSocket?: string
 ): {
   getQueue: () => Promise<InferenceQueue>
   getModelId: () => Promise<string>
@@ -972,7 +1010,25 @@ function createModelQueueProvider(
             ...(chatTemplateKwargs === undefined ? {} : { chatTemplateKwargs }),
           })
           modelContextTokens = contextTokens
-          return createInferenceQueue(client)
+          return createInferenceQueue(
+            createRoutedClient({
+              local: client,
+              remote: createRemoteClient(inference),
+              ...(onDeviceSocket === undefined
+                ? {}
+                : {
+                    apple: createAppleOnDeviceClient({
+                      socketPath: onDeviceSocket,
+                      local: client,
+                      onFallback: (reason) =>
+                        log("inference.apple_fallback", { reason }),
+                    }),
+                  }),
+              routes: inference.routes,
+              remoteTimeoutMs: INFERENCE_PROVIDER_TIMEOUT_MS,
+              log,
+            })
+          )
         } catch (error) {
           queuePromise = undefined
           throw error
@@ -1031,10 +1087,6 @@ export function openDataPlaneDb(
  * POST /audit, and logs the configuration and variable names.
  */
 export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
-  const model = createModelQueueProvider(
-    config.api.modelBaseUrl,
-    config.api.chatTemplateKwargs
-  )
   // The files connector reads PDFs through the same parser (a sandboxed child, or the broker when
   // EIDO_PARSER_SOCKET is set). The sandbox's private scratch is unsupported on Windows, so
   // without Gmail there the plane starts with no parser and the files connector parses PDFs in
@@ -1058,6 +1110,13 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       { mode: 0o600 }
     )
   }
+  const model = createModelQueueProvider(
+    config.api.modelBaseUrl,
+    config.api.chatTemplateKwargs,
+    createInferenceClient({ socketPath: config.gateSocket }),
+    log,
+    config.onDeviceSocket
+  )
   const db = openDataPlaneDb(config.dbPath, log)
   const conversationIndex = openConversationIndex(conversationIndexPath)
   secureDataFiles([config.dbPath, conversationIndexPath])

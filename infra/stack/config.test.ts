@@ -625,6 +625,8 @@ describe("DATA_PLANE_ENV against the stack", () => {
   const LEFT_OUT: Readonly<Record<string, string>> = {
     EIDO_PARSER_SOCKET:
       "names the parser broker's socket; only the split plane sets it (infra/host/plane.ts)",
+    EIDO_ON_DEVICE_SOCKET:
+      "names Eido Helper's inference socket; only the host plane sets it, with the helper's LaunchAgent (#1069)",
   }
 
   const dataPlaneEnv = (): string[] => {
