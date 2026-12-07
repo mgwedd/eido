@@ -363,7 +363,7 @@ describe("status", () => {
     w.deps.platform = "linux"
     await main(["status", "--no-serve"], w.deps)
     expect(w.out.at(-1)).toBe(
-      "login agent: launchd only; not on this platform yet (#455)"
+      "login agent: launchd only; the host is a Mac (ADR 0013)"
     )
     expect(w.launchctlCalls).toEqual([])
   })
@@ -446,7 +446,7 @@ describe("install and uninstall", () => {
     windows.deps.platform = "win32"
     expect(await main(["install"], windows.deps)).toBe(1)
     expect(windows.err).toEqual([
-      "FAIL: stack install needs launchd and is macOS only so far; Task Scheduler on Windows is #455",
+      "FAIL: stack install needs launchd and is macOS only (ADR 0013)",
     ])
     const noUid = world({ uid: undefined })
     expect(await main(["uninstall"], noUid.deps)).toBe(1)
@@ -803,7 +803,7 @@ describe("bootstrap (#648)", () => {
     )
   })
 
-  it("off macOS starts the stack and points at #455 for login start", async () => {
+  it("off macOS starts the stack and points at ADR 0013 for login start", async () => {
     const w = world({ settings: { text: FILLED } })
     w.deps.platform = "linux"
     const root = "/home/u/.local/share/eido-dev"
@@ -832,7 +832,7 @@ describe("bootstrap (#648)", () => {
     expect(code).toBe(0)
     expect(w.launchctlCalls).toEqual([])
     expect(w.out).toContain(
-      "Start at login is macOS only so far (Task Scheduler on Windows is #455); after a restart run pnpm stack:prod --background."
+      "Start at login is macOS only (ADR 0013); after a restart run pnpm stack:prod --background."
     )
   })
 

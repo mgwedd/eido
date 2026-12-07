@@ -321,7 +321,7 @@ describe("readStackSettings", () => {
     )
   })
 
-  it("skips the mode check on Windows, which has no mode bits (ACLs are #455)", () => {
+  it("skips the mode check on Windows, which has no mode bits (ACLs are not checked, ADR 0013)", () => {
     const { files } = disk({
       [PATH]: { text: "EIDO_WEB_PORT=3001\n", mode: 0o100666 },
     })

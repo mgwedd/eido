@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "StackError",
-  "description": "A refusal from the stack supervisor (#644). unsupported: the route needs launchd, on macOS only so far (#455).",
+  "description": "A refusal from the stack supervisor (#644). unsupported: the route needs launchd, on macOS only (ADR 0013).",
   "type": "object",
   "properties": {
     "error": {

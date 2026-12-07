@@ -150,7 +150,7 @@ export function agentState(
 export function agentStatusLine(state: AgentState): string {
   switch (state.kind) {
     case "unsupported":
-      return "login agent: launchd only; not on this platform yet (#455)"
+      return "login agent: launchd only; the host is a Mac (ADR 0013)"
     case "not installed":
       return "login agent: not installed (pnpm stack:install starts the stack at login)"
     case "not loaded":

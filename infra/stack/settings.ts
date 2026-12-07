@@ -1,6 +1,6 @@
 // The stack's settings store (#625): `stack.env` under the stack dir, non-secret `KEY=value`
 // lines written by the system (setup, `llama use`, a future setup UI), mode 0600 on macOS and
-// Linux. Windows has no mode bits; its ACL check is part of #455, so none is done there yet. Every stack
+// Linux. Windows has no mode bits; there is no ACL check (ADR 0013). Every stack
 // command loads it; a variable already set in the environment wins. Only allowlisted keys are
 // accepted, so a typo or a secret fails loudly. Secrets never go here: client secrets, the Bridge
 // password and tokens stay in the gate vault, and the Auth0 values stay in apps/web/.env.local.

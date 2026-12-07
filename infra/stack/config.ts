@@ -96,7 +96,7 @@ export const PASS_THROUGH = {
     // without one. The second name is the fallback (#946).
     "EIDO_PROTON_CALENDAR_OWNER_ADDRESS",
     "EIDO_OWNER_ADDRESS",
-    // The development file vault: the only gate vault on Windows and Linux for now (#455).
+    // The development file vault: the only gate vault on Windows and Linux for now (ADR 0013).
     "EIDO_DEV_VAULT",
     "EIDO_GATE_VAULT_FILE",
     // Where the gate reaches the optional Headroom proxy. `host plane` reads the same two
