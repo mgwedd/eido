@@ -147,8 +147,12 @@ describe("when Bridge's own limit trips before the gate's", () => {
   // The gate budget is configurable and Bridge's is not, so they can drift apart. Whatever status
   // Bridge uses must reach core as an ordinary failure and must not disable the connector. Which
   // status it really is, is only known from a live account (#547); 403 is not tried here because
-  // the proxy reads any 401 or 403 as a revoked credential.
-  for (const status of [402, 429]) {
+  // the proxy reads any 401 or 403 as a revoked credential. A 429 also backs the connector off
+  // (`rate_limited`, honouring Retry-After); a 402 is passed through as it always was.
+  for (const [status, lastError] of [
+    [402, null],
+    [429, "rate_limited"],
+  ] as const) {
     test(`status ${String(status)} passes through, the connector stays enabled and a later day works`, async () => {
       const { fake, read, stored } = await connected(
         { dailyLimit: 2, limitStatus: status },
@@ -161,7 +165,7 @@ describe("when Bridge's own limit trips before the gate's", () => {
       expect(JSON.parse(await refused.text())).toMatchObject({
         errors: [expect.stringMatching(/limit of 2/)],
       })
-      expect(stored()).toEqual({ enabled: 1, last_error: null })
+      expect(stored()).toEqual({ enabled: 1, last_error: lastError })
       expect(fake.calls.at(-1)).toMatchObject({ authorized: true, status })
     })
   }
