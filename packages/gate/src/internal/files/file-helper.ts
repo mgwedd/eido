@@ -9,6 +9,7 @@ import type {
 } from "@eido/schemas"
 import {
   bridgeResponseLimit,
+  SessionBridgeOutcomeUnknownError,
   SessionBridgeRefusal,
   SessionUnavailableError,
   bridgeStdout,
@@ -138,6 +139,14 @@ async function viaBridge(
       error.code === "root_not_approved"
     )
       throw new HostRootNotApproved()
+    // The bridge killed the helper at its deadline (#1049): the op may already have changed the
+    // file system, so the outcome is unknown, never a clean failure.
+    if (error instanceof SessionBridgeRefusal && error.code === "timeout")
+      throw failed(
+        new SessionBridgeOutcomeUnknownError(
+          "the session bridge stopped the file helper at its deadline"
+        )
+      )
     // Keeps a sent request's unknown outcome visible to the executor (#893).
     throw failed(error)
   }

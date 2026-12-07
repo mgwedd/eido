@@ -363,13 +363,13 @@ private final class Settled: @unchecked Sendable {
   }
 }
 
-/// `work`'s answer, or nil once `limit` seconds have passed first. An EventKit call cannot be
-/// cancelled, so past the limit `work` keeps running and its answer goes to `afterLimit`,
-/// where the journal can still record what the write did.
-func within(
-  _ limit: TimeInterval, work: @escaping @Sendable () async -> Data,
-  afterLimit: @escaping @Sendable (Data) -> Void
-) async -> Data? {
+/// `work`'s answer, or nil once `limit` seconds have passed first. `work` cannot be cancelled
+/// (an EventKit call, a blocked system call), so past the limit it keeps running and its answer
+/// goes to `afterLimit`, where the journal can still record what the write did.
+func within<Answer: Sendable>(
+  _ limit: TimeInterval, work: @escaping @Sendable () async -> Answer,
+  afterLimit: @escaping @Sendable (Answer) -> Void
+) async -> Answer? {
   let settled = Settled()
   return await withCheckedContinuation { continuation in
     let timer = Task.detached {
@@ -408,7 +408,7 @@ public protocol FrameHandler: Sendable {
 public final class BridgeHandler: FrameHandler, @unchecked Sendable {
   let scripts: [String: Data]
   let fileHelper: PinnedExecutable
-  let roots: ApprovedRoots
+  let roots: any RootAdmission
   let runner: ProcessRunner
   let eventKit: EventKitOps
   let journal: IdempotencyJournal?
@@ -419,7 +419,7 @@ public final class BridgeHandler: FrameHandler, @unchecked Sendable {
   /// key is refused (`unavailable`), because the bridge cannot promise it runs once.
   /// `operationSeconds` is `BridgeLimits.operationSeconds`; tests shorten it.
   @MainActor public init(
-    scripts: [String: Data], fileHelper: PinnedExecutable, roots: ApprovedRoots,
+    scripts: [String: Data], fileHelper: PinnedExecutable, roots: any RootAdmission,
     runner: ProcessRunner, store: @escaping @MainActor () -> CalendarStore,
     journal: IdempotencyJournal? = nil,
     operationSeconds: TimeInterval = BridgeLimits.operationSeconds,
@@ -507,45 +507,79 @@ public final class BridgeHandler: FrameHandler, @unchecked Sendable {
         ? .automationDenied : .unavailable)
   }
 
+  /// What the work before the file helper starts decided.
+  private enum FilePreparation: Sendable {
+    case rootNotApproved
+    case notRun
+    case ready(copy: String)
+  }
+
   /// One budget covers the whole op: the approved-roots check, the helper copy check and the
   /// child, which gets what is left. The gate's wait counts `operationSeconds` and a 5 s margin
-  /// and nothing else, so work before the child must come out of the child's time. If the
-  /// budget is spent before the child can start, nothing ran and the answer is `unavailable`.
+  /// and nothing else, so work before the child must come out of the child's time, and it is
+  /// raced against the budget: a call there that never returns is answered `unavailable` at the
+  /// limit, because nothing ran. The child starts only from the answer of that race, so work
+  /// that finishes late starts nothing. A child killed at its deadline is answered `timeout`:
+  /// it may already have changed the file system, as for an EventKit call at its limit.
   private func runFile(op: String, target: FileTarget, stdin: Data, sha256: String?) async -> Data {
     let deadline = Date().addingTimeInterval(operationSeconds)
     // A request pinned to another file helper is refused before anything else: the bridge
     // runs only the binary it was started with.
     if let sha256, sha256 != fileHelper.sha256 { return BridgeFrame.failure(.unavailable) }
-    // The approved-roots check runs first: a root the owner has not approved never reaches
-    // the file helper, which is not even started.
-    guard await offload({ self.roots.admits(target) }) else {
-      return BridgeFrame.failure(.rootNotApproved)
+    let budget = deadline.timeIntervalSinceNow
+    guard budget > 0 else {
+      log("file op not run: budget spent before the helper started")
+      return BridgeFrame.failure(.unavailable)
     }
-    let outcome = await offload { () -> ProcessOutcome? in
-      // Only the private copy runs, and only while it is still the file made at start with
-      // the pinned bytes.
-      // A copy that fails leaves one log line naming why, so a purged cache directory or a
-      // changed copy is told apart from any other `unavailable`.
-      let copy: String
-      switch self.fileHelper.verify() {
-      case .verified(let path): copy = path
-      case .failed(let reason):
-        self.log("file helper copy not run: \(reason.rawValue)")
-        return nil
-      }
-      let left = deadline.timeIntervalSinceNow
-      guard left > 0 else {
-        self.log("file op not run: budget spent before the helper started")
-        return nil
-      }
-      return self.runner.run(
+    let roots = self.roots
+    let fileHelper = self.fileHelper
+    let log = self.log
+    let prepared = await within(
+      budget,
+      work: { () async -> FilePreparation in
+        await self.offload { () -> FilePreparation in
+          // The approved-roots check runs first: a root the owner has not approved never
+          // reaches the file helper, which is not even started.
+          guard roots.admits(target) else { return .rootNotApproved }
+          // Only the private copy runs, and only while it is still the file made at start with
+          // the pinned bytes. A copy that fails leaves one log line naming why, so a purged
+          // cache directory or a changed copy is told apart from any other `unavailable`.
+          switch fileHelper.verify() {
+          case .verified(let path): return .ready(copy: path)
+          case .failed(let reason):
+            log("file helper copy not run: \(reason.rawValue)")
+            return .notRun
+          }
+        }
+      },
+      // Finished late, the checks decided nothing: no child is started from their answer.
+      afterLimit: { _ in })
+    guard let prepared else {
+      log("file op not run: a check before the helper started outlasted the budget")
+      return BridgeFrame.failure(.unavailable)
+    }
+    let copy: String
+    switch prepared {
+    case .rootNotApproved: return BridgeFrame.failure(.rootNotApproved)
+    case .notRun: return BridgeFrame.failure(.unavailable)
+    case .ready(let path): copy = path
+    }
+    let left = deadline.timeIntervalSinceNow
+    guard left > 0 else {
+      log("file op not run: budget spent before the helper started")
+      return BridgeFrame.failure(.unavailable)
+    }
+    let runner = self.runner
+    let outcome = await self.offload {
+      runner.run(
         executable: copy, arguments: [], environment: [:], stdin: stdin,
         outputLimit: FileOps.outputLimit(op), timeout: min(left, PinnedExecutable.timeout))
     }
-    guard case .exited(0, let stdout, _) = outcome else {
-      return BridgeFrame.failure(.unavailable)
+    switch outcome {
+    case .exited(0, let stdout, _): return BridgeFrame.success(stdout: stdout)
+    case .timedOut: return BridgeFrame.failure(.timeout)
+    default: return BridgeFrame.failure(.unavailable)
     }
-    return BridgeFrame.success(stdout: stdout)
   }
 
   /// Child processes block, so they run on a GCD thread rather than the Swift task pool.
