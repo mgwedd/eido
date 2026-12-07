@@ -53,13 +53,17 @@ const launch: Deps["launch"] = (spec, options) => {
     `=== ${spec.name} start ${new Date().toISOString()}\n`
   )
   const env = { ...process.env, ...spec.env }
-  const detached = process.platform !== "win32"
+  // Off Windows every service leads its own process group (stop signals the group). On Windows
+  // there are no groups, and a child outlives its parent only when detached (Node's documented
+  // meaning there), so a background start detaches; a foreground one dies with the supervisor.
+  const detached = process.platform !== "win32" || options.background
   if (options.background) {
     const fd = openSync(options.logFile, "a")
     const child = spawn(spec.command, spec.args, {
       cwd: spec.cwd,
       env,
       detached,
+      windowsHide: true,
       stdio: ["ignore", fd, fd],
     })
     closeSync(fd)
