@@ -37,8 +37,8 @@ const byName = (config: ReturnType<typeof buildStackConfig>, name: string) => {
 
 describe("allowedHosts", () => {
   it("lists loopback by address and name, the tailnet host and the host on the edge port", () => {
-    expect(allowedHosts(8788, HOST, 8443)).toBe(
-      `127.0.0.1:8788,localhost:8788,${HOST},${HOST}:8443`
+    expect(allowedHosts(8791, HOST, 8443)).toBe(
+      `127.0.0.1:8791,localhost:8791,${HOST},${HOST}:8443`
     )
   })
 })
@@ -47,7 +47,7 @@ describe("buildStackConfig", () => {
   it("starts gate, core and web in that order on the default ports", () => {
     const config = buildStackConfig(input())
     expect(config.processes.map((p) => p.name)).toEqual(["gate", "core", "web"])
-    expect(config.ports).toEqual({ web: 3000, core: 8789, gate: 8788 })
+    expect(config.ports).toEqual({ web: 3000, core: 8789, gate: 8791 })
     expect(config.edgePort).toBe(DEFAULTS.edgePort)
     expect(Object.values(config.ports)).not.toContain(8787)
   })
@@ -82,11 +82,11 @@ describe("buildStackConfig", () => {
       EIDO_WEBAUTHN_ORIGIN: `https://${HOST}:8443`,
       EIDO_GOOGLE_REDIRECT_URI: `https://${HOST}:8443/api/gate/connect/google/callback`,
       EIDO_GATE_PHONE_HOST: "127.0.0.1",
-      EIDO_GATE_PHONE_PORT: "8788",
+      EIDO_GATE_PHONE_PORT: "8791",
       EIDO_GATE_PHONE_BASE_PATH: "",
-      EIDO_GATE_PHONE_ALLOWED_HOSTS: `127.0.0.1:8788,localhost:8788,${HOST},${HOST}:8443`,
+      EIDO_GATE_PHONE_ALLOWED_HOSTS: `127.0.0.1:8791,localhost:8791,${HOST},${HOST}:8443`,
     })
-    expect(gate.healthUrl).toBe("http://127.0.0.1:8788/passkey/status")
+    expect(gate.healthUrl).toBe("http://127.0.0.1:8791/passkey/status")
   })
 
   it("points core at the gate socket with an empty base path", () => {
@@ -214,7 +214,7 @@ describe("buildStackConfig", () => {
       "--core-port",
       "8789",
       "--gate-port",
-      "8788",
+      "8791",
     ])
   })
 
@@ -226,7 +226,7 @@ describe("buildStackConfig", () => {
           EIDO_EDGE_PORT: "9443",
           EIDO_WEB_PORT: "3001",
           EIDO_CORE_PORT: "8791",
-          EIDO_GATE_PHONE_PORT: "8790",
+          EIDO_GATE_PHONE_PORT: "8792",
           EIDO_STACK_DIR: "/data",
           EIDO_STACK_LOG_DIR: "/logs",
           EIDO_WEBAUTHN_ORIGIN: "https://other.example.ts.net",
@@ -235,7 +235,7 @@ describe("buildStackConfig", () => {
       })
     )
     expect(config.tailnetHost).toBe("other.example.ts.net")
-    expect(config.ports).toEqual({ web: 3001, core: 8791, gate: 8790 })
+    expect(config.ports).toEqual({ web: 3001, core: 8791, gate: 8792 })
     expect(config.runDir).toBe("/data/run")
     expect(config.logDir).toBe("/logs")
     expect(config.url).toBe("https://other.example.ts.net:9443/")
@@ -277,7 +277,7 @@ describe("buildStackConfig", () => {
       buildStackConfig(input({ env: { EIDO_WEB_PORT: "abc" } }))
     ).toThrow(/EIDO_WEB_PORT/)
     expect(() =>
-      buildStackConfig(input({ env: { EIDO_WEB_PORT: "8788" } }))
+      buildStackConfig(input({ env: { EIDO_WEB_PORT: "8791" } }))
     ).toThrow(/must differ/)
   })
 })
@@ -487,14 +487,14 @@ describe("core settings passed through (#935)", () => {
 })
 
 describe("the gate's read egress proxy (#936)", () => {
-  const PROXY = "http://127.0.0.1:8790"
+  const PROXY = "http://127.0.0.1:8792"
 
   it("gives the gate a port and core the Gmail URL once the setup prompt's read client is set", () => {
     const config = buildStackConfig(
       input({ env: { EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid" } })
     )
-    expect(config.egressPort).toBe(8790)
-    expect(byName(config, "gate").env["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(config.egressPort).toBe(8792)
+    expect(byName(config, "gate").env["EIDO_GATE_EGRESS_PORT"]).toBe("8792")
     expect(byName(config, "core").env["EIDO_GMAIL_PROXY_URL"]).toBe(PROXY)
     expect(byName(config, "core").env).not.toHaveProperty(
       "EIDO_SIMPLEFIN_PROXY_URL"
@@ -517,7 +517,7 @@ describe("the gate's read egress proxy (#936)", () => {
     const config = buildStackConfig(
       input({ env: { EIDO_DRIVE_CLIENT_ID: "drive.example.invalid" } })
     )
-    expect(byName(config, "gate").env["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(byName(config, "gate").env["EIDO_GATE_EGRESS_PORT"]).toBe("8792")
     expect(byName(config, "core").env["EIDO_DRIVE_PROXY_URL"]).toBe(PROXY)
     expect(byName(config, "core").env).not.toHaveProperty(
       "EIDO_GMAIL_PROXY_URL"
@@ -537,7 +537,7 @@ describe("the gate's read egress proxy (#936)", () => {
     const gate = byName(config, "gate").env
     const core = byName(config, "core").env
     expect(gate["EIDO_DRIVE_CLIENT_ID"]).toBe("drive.example.invalid")
-    expect(gate["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(gate["EIDO_GATE_EGRESS_PORT"]).toBe("8792")
     expect(core["EIDO_DRIVE_PROXY_URL"]).toBe(PROXY)
     for (const name of [
       "EIDO_DRIVE_CLIENT_ID",
@@ -572,7 +572,7 @@ describe("the gate's read egress proxy (#936)", () => {
       input({ env: { EIDO_GATE_SIMPLEFIN: "1" } })
     )
     expect(byName(config, "gate").env["EIDO_GATE_SIMPLEFIN"]).toBe("1")
-    expect(byName(config, "gate").env["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(byName(config, "gate").env["EIDO_GATE_EGRESS_PORT"]).toBe("8792")
     expect(byName(config, "core").env["EIDO_SIMPLEFIN_PROXY_URL"]).toBe(PROXY)
     expect(byName(config, "core").env).not.toHaveProperty(
       "EIDO_GMAIL_PROXY_URL"

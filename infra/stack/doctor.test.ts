@@ -515,12 +515,12 @@ describe("runDoctor", () => {
         mode: "prod",
       })
     )
-    m.listeners.set(8788, "p701\ncnode\n")
+    m.listeners.set(8791, "p701\ncnode\n")
     m.groups.set(701, 700)
     m.listeners.set(3000, "p5695\ncnode\n")
     m.groups.set(5695, 5695)
     expect((await only(m, "ports")).map((c) => [c.status, c.summary])).toEqual([
-      ["ok", "8788 (gate) is held by the running stack (pid 700)"],
+      ["ok", "8791 (gate) is held by the running stack (pid 700)"],
       ["ok", "8789 (core) is free"],
       ["fail", "3000 (web) is in use by pid 5695 (node)"],
     ])
@@ -532,7 +532,7 @@ describe("runDoctor", () => {
 
   it("reports a stack setting the config refuses", async () => {
     const m = machine()
-    m.deps.env = { ...m.deps.env, EIDO_WEB_PORT: "8788" }
+    m.deps.env = { ...m.deps.env, EIDO_WEB_PORT: "8791" }
     expect((await only(m, "stack-config"))[0]).toMatchObject({
       status: "fail",
       summary:
@@ -707,12 +707,12 @@ describe("runDoctor on Windows", () => {
       })
     )
     m.netstat.stdout = [
-      "  TCP    127.0.0.1:8788    0.0.0.0:0    LISTENING    700",
+      "  TCP    127.0.0.1:8791    0.0.0.0:0    LISTENING    700",
       "  TCP    0.0.0.0:3000      0.0.0.0:0    LISTENING    4120",
     ].join("\r\n")
     const ports = await only(m, "ports")
     expect(ports.map((c) => [c.status, c.summary])).toEqual([
-      ["ok", "8788 (gate) is held by the running stack (pid 700)"],
+      ["ok", "8791 (gate) is held by the running stack (pid 700)"],
       ["ok", "8789 (core) is free"],
       ["fail", "3000 (web) is in use by pid 4120"],
     ])

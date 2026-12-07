@@ -278,7 +278,7 @@ export function world(
       if (url === "http://127.0.0.1:8080/health")
         return Promise.resolve(new Response(null, { status: 200 }))
       for (const [name, port, path] of [
-        ["gate", 8788, "/passkey/status"],
+        ["gate", 8791, "/passkey/status"],
         ["core", 8789, "/connectors/health"],
       ] as const)
         if (

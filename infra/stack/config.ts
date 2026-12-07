@@ -32,9 +32,9 @@ export const DEFAULTS = {
   webPort: 3000,
   /** Same as core's default; 8787 belongs to another app on the Mac (#372). */
   corePort: 8789,
-  gatePort: 8788,
+  gatePort: 8791,
   /** The gate's read egress proxy on 127.0.0.1, started when a read connector is configured. */
-  egressPort: 8790,
+  egressPort: 8792,
 } as const
 
 /** Environment variables that override a default; each is read in `buildStackConfig`. */

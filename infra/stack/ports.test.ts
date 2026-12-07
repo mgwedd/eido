@@ -67,7 +67,7 @@ describe("listenersOn", () => {
 
 describe("busyPorts", () => {
   const ports = [
-    { name: "gate", port: 8788, variable: "EIDO_GATE_PHONE_PORT" },
+    { name: "gate", port: 8791, variable: "EIDO_GATE_PHONE_PORT" },
     { name: "core", port: 8789, variable: "EIDO_CORE_PORT" },
     { name: "web", port: 3000, variable: "EIDO_WEB_PORT" },
   ]
@@ -84,9 +84,9 @@ describe("busyPorts", () => {
   })
 
   it("reports every busy port and every holder", async () => {
-    const lsof = fakeLsof({ 8788: "p1\ncnode\np2\n", 8789: "p3\ncnode\n" })
+    const lsof = fakeLsof({ 8791: "p1\ncnode\np2\n", 8789: "p3\ncnode\n" })
     expect(await busyPorts(lsof.exec, ports, "darwin")).toEqual([
-      "port 8788 (gate) is in use by pid 1 (node), pid 2; stop it or set EIDO_GATE_PHONE_PORT",
+      "port 8791 (gate) is in use by pid 1 (node), pid 2; stop it or set EIDO_GATE_PHONE_PORT",
       "port 8789 (core) is in use by pid 3 (node); stop it or set EIDO_CORE_PORT",
     ])
   })
@@ -100,7 +100,7 @@ const NETSTAT = [
   "  TCP    0.0.0.0:3000           0.0.0.0:0              LISTENING       4120",
   "  TCP    127.0.0.1:30000        0.0.0.0:0              LISTENING       77",
   "  TCP    [::]:3000              [::]:0                 LISTENING       4120",
-  "  TCP    127.0.0.1:8788         0.0.0.0:0              LISTENING       5100",
+  "  TCP    127.0.0.1:8791         0.0.0.0:0              LISTENING       5100",
   "  TCP    127.0.0.1:52011        127.0.0.1:3000         ESTABLISHED     900",
   "  UDP    0.0.0.0:3000           *:*                                    12",
   "",
@@ -124,7 +124,7 @@ describe("listenersOn on Windows", () => {
       calls.push([command, ...args])
       return Promise.resolve({ code: 0, stdout: NETSTAT, stderr: "" })
     }
-    expect(await listenersOn(exec, 8788, "win32")).toEqual([
+    expect(await listenersOn(exec, 8791, "win32")).toEqual([
       { pid: 5100, command: "" },
     ])
     expect(calls).toEqual([["netstat", "-ano", "-p", "TCP"]])

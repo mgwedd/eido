@@ -219,13 +219,13 @@ describe("coreProfile", () => {
     const profile = coreProfile(layout, {
       core: 8789,
       llama: 8080,
-      egress: 8790,
+      egress: 8792,
     })
     expect(profile).toContain(
       '(allow network-outbound (remote ip "localhost:8080"))\n'
     )
     expect(profile).toContain(
-      '(allow network-outbound (remote ip "localhost:8790"))\n'
+      '(allow network-outbound (remote ip "localhost:8792"))\n'
     )
   })
 
@@ -268,11 +268,11 @@ describe("pfAnchor", () => {
   it("passes the egress proxy and llama-server on 127.0.0.1 before the blocks", () => {
     const rules = pfAnchor(layout, {
       core: 8789,
-      egress: 8790,
+      egress: 8792,
       llama: 8080,
     }).split("\n")
     expect(rules[2]).toBe(
-      "pass out quick on lo0 inet proto tcp from any to 127.0.0.1 port { 8790, 8080 } user 452 flags S/SA keep state"
+      "pass out quick on lo0 inet proto tcp from any to 127.0.0.1 port { 8792, 8080 } user 452 flags S/SA keep state"
     )
     expect(rules[3]).toBe(
       "block return out quick proto tcp from any to any user 452 flags S/SA"
@@ -417,7 +417,7 @@ describe("planeServices", () => {
     expect(services.core.env["EIDO_GATE_SOCKET"]).toBe(layout.gateSocket)
     expect(services.core.env["HOME"]).toBe(layout.dataHome)
     // The Google client id is a read client, so the plane runs the proxy on the default port.
-    expect(services.ports).toEqual({ core: 8789, egress: 8790 })
+    expect(services.ports).toEqual({ core: 8789, egress: 8792 })
   })
 
   it("points core at the egress proxy and llama-server on 127.0.0.1", () => {
@@ -428,13 +428,13 @@ describe("planeServices", () => {
           EIDO_LLAMA_PORT: "8080",
           EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
         },
-        egressPort: 8790,
+        egressPort: 8792,
       })
     )
-    expect(services.ports).toEqual({ core: 8789, llama: 8080, egress: 8790 })
-    expect(services.gate.env["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(services.ports).toEqual({ core: 8789, llama: 8080, egress: 8792 })
+    expect(services.gate.env["EIDO_GATE_EGRESS_PORT"]).toBe("8792")
     expect(services.core.env["EIDO_GMAIL_PROXY_URL"]).toBe(
-      "http://127.0.0.1:8790"
+      "http://127.0.0.1:8792"
     )
     expect(services.core.env["EIDO_LLAMA_HOST"]).toBe("127.0.0.1")
     expect(services.core.env["EIDO_LLAMA_PORT"]).toBe("8080")
@@ -449,14 +449,14 @@ describe("planeServices", () => {
         },
       })
     )
-    expect(services.ports.egress).toBe(8790)
-    expect(services.gate.env["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(services.ports.egress).toBe(8792)
+    expect(services.gate.env["EIDO_GATE_EGRESS_PORT"]).toBe("8792")
     expect(services.gate.env["EIDO_GATE_SIMPLEFIN"]).toBe("1")
     expect(services.core.env["EIDO_GMAIL_PROXY_URL"]).toBe(
-      "http://127.0.0.1:8790"
+      "http://127.0.0.1:8792"
     )
     expect(services.core.env["EIDO_SIMPLEFIN_PROXY_URL"]).toBe(
-      "http://127.0.0.1:8790"
+      "http://127.0.0.1:8792"
     )
   })
 
@@ -464,9 +464,9 @@ describe("planeServices", () => {
     const services = planeServices(
       input({ settings: { EIDO_DRIVE_CLIENT_ID: "drive.example.invalid" } })
     )
-    expect(services.ports.egress).toBe(8790)
+    expect(services.ports.egress).toBe(8792)
     expect(services.core.env["EIDO_DRIVE_PROXY_URL"]).toBe(
-      "http://127.0.0.1:8790"
+      "http://127.0.0.1:8792"
     )
   })
 
@@ -566,7 +566,7 @@ describe("supervisorAces", () => {
 })
 
 describe("applySteps", () => {
-  const steps = applySteps(input({ egressPort: 8790 }))
+  const steps = applySteps(input({ egressPort: 8792 }))
   const all = lines(steps)
   const at = (text: string) => {
     const index = all.indexOf(text)
@@ -787,7 +787,7 @@ describe("applySteps", () => {
     const pf = steps.find(
       (step) => step.argv.join(" ") === `/usr/bin/tee ${layout.pfRules}`
     )
-    expect(pf?.stdin).toContain("port { 8790 } user 452")
+    expect(pf?.stdin).toContain("port { 8792 } user 452")
   })
 
   it("writes the gate's egress anchor and host list from the allowlist, and checks then loads the anchor before any job starts", () => {
