@@ -26,6 +26,7 @@ import {
 describe("labels", () => {
   test("names known connectors and passes others through", () => {
     expect(displayName("gmail")).toBe("Gmail")
+    expect(displayName("messages")).toBe("Messages")
     expect(displayName("local-folders")).toBe("local-folders")
   })
   test("a disabled connector reads Disabled whatever its health", () => {

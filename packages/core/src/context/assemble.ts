@@ -40,6 +40,8 @@ export interface AssembleOptions {
 }
 
 const MAX_DEPTH = 2
+/** The index source of Messages documents (ADR 0014). */
+const MESSAGES_SOURCE = "messages"
 type NeighbourEdge = Exclude<MemberEdge, "seed">
 const EDGE_RANK: Record<NeighbourEdge, number> = {
   reply: 0,
@@ -215,8 +217,36 @@ function memberBody(db: DatabaseSync, doc: Doc): string {
   }).text
 }
 
+/** The sender of a Messages document, from its facts; absent when the owner sent it. */
+export function messageSender(
+  db: DatabaseSync,
+  sha256: string
+): string | undefined {
+  const sender = db
+    .prepare("SELECT sender FROM message_facts WHERE sha256 = ?")
+    .get(sha256)?.["sender"]
+  return typeof sender === "string" ? sender : undefined
+}
+
+/** A Messages document: fenced as `message`, its sender and date as the block's own fields. */
+function messageEntry(db: DatabaseSync, doc: Doc, tag: string): PackBlock {
+  const from = messageSender(db, doc.sha256)
+  return {
+    tag,
+    label: doc.source,
+    block: fence(
+      toMaterial(doc.body, {
+        source: "message",
+        date: doc.occurredAt,
+        ...(from === undefined ? {} : { from }),
+      })
+    ),
+  }
+}
+
 /** Every indexed document came from a connector, so it was written by someone else: fenced. */
 function entryFor(db: DatabaseSync, doc: Doc, tag: string): PackBlock {
+  if (doc.source === MESSAGES_SOURCE) return messageEntry(db, doc, tag)
   const source = doc.attachmentOf === undefined ? "mail" : "attachment"
   const signals = mailSignalNotes(db, doc.sha256)
   return {
