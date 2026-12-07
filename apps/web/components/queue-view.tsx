@@ -409,7 +409,7 @@ function ApprovalCard({
       status: "error",
       message:
         result.error.code === "verification_failed"
-          ? "What you saw and what is stored differ. The intent was rejected and an alert was logged."
+          ? "Signature refused. The gate logged this. Nothing was sent."
           : result.error.message,
     })
   }
@@ -651,7 +651,8 @@ function ApprovalCard({
           {card.status === "mismatch" ? (
             <div className="flex flex-col items-start gap-2">
               <p role="alert" className="text-sm">
-                Payload changed. Reload the card.
+                The payload hash does not match what the gate stored. Nothing
+                was signed or sent.
               </p>
               <Button
                 variant="outline"
@@ -775,7 +776,7 @@ function ApprovalCard({
                 id={`note-${intent.id}`}
                 className="text-xs text-muted-foreground"
               >
-                Agent&apos;s note · written by the model, not part of the action
+                Model&apos;s note · not part of the action
               </h3>
               <p className="text-sm break-words whitespace-pre-wrap">
                 {card.prepared.rationale}
@@ -786,7 +787,7 @@ function ApprovalCard({
             <span>{waiting}</span>
             {card.status === "ready" ? (
               <span>
-                Hashed on this device ·{" "}
+                Payload hash ·{" "}
                 <code>{shortHash(card.prepared.payloadHash)}</code>
               </span>
             ) : null}
@@ -808,7 +809,7 @@ function ApprovalCard({
       </Card>
       {action.status === "signing" ? (
         <p role="status" className="text-sm">
-          {isConfirm ? "Confirming…" : `Waiting for ${copy.waitingFor}`}
+          {isConfirm ? "Confirming…" : "Waiting for your passkey"}
         </p>
       ) : null}
       {action.status === "cancelled" ? (
@@ -882,7 +883,7 @@ function ApprovalCard({
               size="lg"
               className="min-h-11"
               disabled={!canEdit}
-              aria-label="Edit before approving"
+              aria-label="Edit and approve"
               aria-expanded={editOpen}
               aria-keyshortcuts="e"
               onClick={() => {
@@ -890,7 +891,7 @@ function ApprovalCard({
                 setEditOpen(true)
               }}
             >
-              Edit
+              Edit and approve
               <ShortcutKeys keys={["e"]} />
             </Button>
           ) : null}
@@ -903,6 +904,7 @@ function ApprovalCard({
               onClick={() => void approve()}
             >
               Approve
+              <span className="hidden md:inline"> with passkey</span>
               <ShortcutKeys keys={["a"]} />
             </Button>
           ) : (

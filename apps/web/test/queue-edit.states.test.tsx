@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { QueueEditForm } from "../components/queue-edit-sheet"
 import { type EditRefusal, editRefusal } from "../lib/queue/edit"
+import { stubIphone } from "./platform"
 import { describeStates } from "./render-states"
 
 const PAYLOAD = JSON.stringify({
@@ -29,6 +30,15 @@ describeStates("queue edit before approving", [
   {
     state: "signing",
     render: form(true, null),
+    role: "status",
+    message: "Waiting for your passkey",
+  },
+  {
+    state: "signing on an iPhone",
+    render: () => {
+      stubIphone()
+      return form(true, null)()
+    },
     role: "status",
     message: "Waiting for your passkey",
   },

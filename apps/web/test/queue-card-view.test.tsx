@@ -204,7 +204,7 @@ describe("Queue card", () => {
     expect(view.textContent).toContain("Context used · 2 linked sources")
     expect(view.textContent).toContain("The thread waited three days.")
     expect(view.textContent).toContain(
-      `Hashed on this device · ${HASH.slice(0, 4)} ${HASH.slice(4, 8)}`
+      `Payload hash · ${HASH.slice(0, 4)} ${HASH.slice(4, 8)}`
     )
     expect(view.querySelector("time")?.getAttribute("title")).toBe(
       "2026-10-17T10:00:00.000Z"
@@ -217,7 +217,7 @@ describe("Queue card", () => {
     routed({ payload: changed, hash: changedHash })
     const view = await render()
     expect(view.textContent).toContain(
-      `Hashed on this device · ${changedHash.slice(0, 4)} ${changedHash.slice(4, 8)}`
+      `Payload hash · ${changedHash.slice(0, 4)} ${changedHash.slice(4, 8)}`
     )
   })
 
@@ -230,7 +230,7 @@ describe("Queue card", () => {
     const view = await render()
     await click("Approve")
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "Payload changed. Reload the card."
+      "The payload hash does not match what the gate stored. Nothing was signed or sent."
     )
     expect(button("Approve")?.disabled).toBe(true)
   })
@@ -239,7 +239,7 @@ describe("Queue card", () => {
     routed({ hash: "0".repeat(64) })
     const view = await render()
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "Payload changed. Reload the card."
+      "The payload hash does not match what the gate stored. Nothing was signed or sent."
     )
     expect(button("Approve")?.disabled).toBe(true)
   })
@@ -297,13 +297,13 @@ describe("Queue card", () => {
     expect(document.activeElement?.textContent).toContain("Queue clear")
   })
 
-  test("the agent note is a region named by its written-by-the-model heading", async () => {
+  test("the model's note is a region named by its heading", async () => {
     routed()
     const view = await render()
     const note = view.querySelector('section[aria-labelledby^="note-"]')
     expect(note?.getAttribute("aria-labelledby")).toBe("note-intent-a")
     expect(view.querySelector("#note-intent-a")?.textContent).toContain(
-      "written by the model"
+      "Model's note · not part of the action"
     )
   })
 
@@ -365,6 +365,25 @@ describe("Queue card", () => {
     await click("Approve")
     expect(view.querySelector('[role="status"]')?.textContent).toBe("Approved")
     expect(view.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  test("the signing line says passkey even on a device that unlocks with Face ID", async () => {
+    stubIphone()
+    routed()
+    signApproval.mockReturnValue(new Promise(() => undefined))
+    const view = await render()
+    await click("Approve")
+    const statuses = [...view.querySelectorAll('[role="status"]')].map((n) =>
+      n.textContent?.trim()
+    )
+    expect(statuses).toContain("Waiting for your passkey")
+  })
+
+  test("the buttons read Approve with passkey and Edit and approve", async () => {
+    routed()
+    await render()
+    expect(button("Approve")?.textContent).toBe("Approve with passkeya")
+    expect(button("Edit")?.textContent).toBe("Edit and approvee")
   })
 
   test("a second tap while signing does nothing", async () => {
@@ -515,7 +534,7 @@ describe("Queue card", () => {
     const view = await render()
     await click("Approve")
     expect(view.textContent).toContain(
-      "What you saw and what is stored differ. The intent was rejected and an alert was logged."
+      "Signature refused. The gate logged this. Nothing was sent."
     )
   })
 })
