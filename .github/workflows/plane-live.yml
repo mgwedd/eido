@@ -263,19 +263,22 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          echo "== egress anchor"; sudo pfctl -a com.apple/eido.egress -sr
-          echo "== table"; sudo pfctl -a com.apple/eido.egress -t eido_egress -T show
-          echo "== launchctl egress"; sudo launchctl print system/com.eido.plane.egress | grep -E 'state|last exit|runs'
-          echo "== err log"; sudo cat /Library/Logs/Eido/pf/egress.err.log
-          echo "== curl allowed"; sudo -u _eidogate /usr/bin/curl -sS -o /dev/null -w '%{http_code}\n' --max-time 10 https://oauth2.googleapis.com/token; echo "exit $?"
-          echo "== curl unlisted"; sudo -u _eidogate /usr/bin/curl -sS -o /dev/null -w '%{http_code}\n' --max-time 10 https://example.com; echo "exit $?"
-          echo "== parser launchd"; sudo launchctl print system/com.eido.plane.parser | grep -E 'state|username|last exit|runs'
-          echo "== gate launchd"; sudo launchctl print system/com.eido.plane.gate 2>&1 | head -5
-          ls -lde "$PLANE_ROOT/parser-run" "$PLANE_ROOT/parser-run/parser.sock"
-          echo "== services"; grep -E '[[:space:]](1025|1143)/tcp' /etc/services
+          sudo launchctl bootstrap system /Library/LaunchDaemons/com.eido.plane.parser.plist
+          sleep 5
+          echo "== parser launchd"; sudo launchctl print system/com.eido.plane.parser | head -60
+          ls -lde "$PLANE_ROOT/parser-run"; sudo ls -lde "$PLANE_ROOT/parser-run/parser.sock"
+          sudo ps -axo user,command | grep -E 'broker|no-network' | grep -v grep
+          sudo launchctl bootout system/com.eido.plane.parser
+          echo "== nested sandbox"
+          sudo -n -u _eidoparse /usr/bin/sandbox-exec -f "$PLANE_ROOT/policy/parser.sb" /usr/bin/sandbox-exec -f "$PLANE_ROOT/policy/parser.sb" /usr/bin/true; echo "exit $?"
+          echo "== dscacheutil"
+          sudo -n -u _eidoparse /usr/bin/sandbox-exec -f "$PLANE_ROOT/policy/parser.sb" /usr/bin/dscacheutil -q host -a name example.com; echo "exit $?"
           echo "== real gate"
           sudo kill "$(sudo cat /var/run/eido-ci-stand-ins.pid)"; sleep 2
           sudo rm -f "$PLANE_ROOT/home/gate/Library/Keychains/eido/eido.keychain-db" "$PLANE_ROOT/gate/eido-control.db"*
+          sudo launchctl bootstrap system /Library/LaunchDaemons/com.eido.plane.gate.plist
+          sleep 3
+          sudo ls -le "$PLANE_ROOT/gate"
           node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts infra/host/bin.ts keychain set > "$RUNNER_TEMP/keychain-set.zsh"
           PASS="$(openssl rand -hex 16)"
           export PASS
@@ -291,10 +294,10 @@ jobs:
             exit [lindex $result 3]
           '
           echo "expect exit $?"
-          sleep 15
-          sudo cat "$PLANE_ROOT/gate/gate.log" | tail -20
-          sudo ls -le "$PLANE_ROOT/gate"
-          sudo launchctl print system/com.eido.plane.gate | grep -E 'state|last exit|runs'
+          sleep 20
+          sudo launchctl print system/com.eido.plane.gate | grep -E 'state|last exit|runs|program|username'
+          sudo ls -le "$PLANE_ROOT/gate" /Library/Logs/Eido/*
+          sudo sh -c 'tail -n 30 "$1"/gate/gate.log /Library/Logs/Eido/gate/*.log' sh "$PLANE_ROOT"
           sudo -u _eidogate env HOME="$PLANE_ROOT/home/gate" /usr/bin/security show-keychain-info "$PLANE_ROOT/home/gate/Library/Keychains/eido/eido.keychain-db"
       - name: Runner network after
         if: always()
