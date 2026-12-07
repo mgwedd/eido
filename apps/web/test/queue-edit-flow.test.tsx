@@ -141,7 +141,7 @@ const button = (label: string) =>
   )
 const editButton = () =>
   document.querySelector<HTMLButtonElement>(
-    'button[aria-label="Edit before approving"]'
+    'button[aria-label="Edit and approve"]'
   )
 const dialog = () => document.querySelector('[role="dialog"]')
 
@@ -192,7 +192,7 @@ const fieldValue = (label: string) => {
 describe("Edit before approving", () => {
   test("the Edit button shows the e key and opens the editor with the card's values", async () => {
     await render(OK)
-    expect(editButton()?.textContent).toBe("Edite")
+    expect(editButton()?.textContent).toBe("Edit and approvee")
     expect(editButton()?.getAttribute("aria-expanded")).toBe("false")
     act(() => {
       editButton()?.click()

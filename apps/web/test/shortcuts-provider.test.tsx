@@ -128,6 +128,7 @@ test("? opens the legend with every working shortcut", () => {
   const dialog = document.querySelector('[role="dialog"]')
   expect(dialog?.textContent).toContain("Keyboard shortcuts")
   expect(dialog?.textContent).toContain("Approve with passkey")
+  expect(dialog?.textContent).toContain("Edit and approve")
   expect(dialog?.textContent).toContain("Send question")
 })
 
