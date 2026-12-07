@@ -82,7 +82,7 @@ describe("llama verify", () => {
     const h = harness({ env: { EIDO_LLAMA_MODEL: "nope" } })
     expect(await main(["verify"], h.deps)).toBe(1)
     expect(h.err).toEqual([
-      'FAIL: unknown model profile "nope"; the profiles are gemma-4-26b-a4b, qwen3.6-35b-a3b, gpt-oss-20b',
+      'FAIL: unknown model profile "nope"; the profiles are gemma-4-26b-a4b, qwen3.6-35b-a3b, gpt-oss-20b, gemma-4-e4b',
     ])
   })
 })
@@ -435,6 +435,7 @@ describe("llama list", () => {
       "* gemma-4-26b-a4b: gemma-4-26B-A4B-it Q4_0 (QAT), on disk, verified, default, active",
       "  qwen3.6-35b-a3b: Qwen3.6-35B-A3B UD-Q4_K_M, wrong size (5 bytes), unverified",
       "  gpt-oss-20b: gpt-oss-20b MXFP4, not on disk, unverified",
+      "  gemma-4-e4b: gemma-4-E4B-it Q4_0 (QAT), not on disk, verified",
     ])
   })
 
@@ -459,7 +460,7 @@ describe("llama list", () => {
   it("fails when the active id is not a profile", async () => {
     const h = harness({ files: { [SETTINGS]: "EIDO_LLAMA_MODEL=gone\n" } })
     expect(await main(["list"], h.deps)).toBe(1)
-    expect(h.out).toHaveLength(3)
+    expect(h.out).toHaveLength(4)
     expect(h.err).toEqual([
       'FAIL: the active profile "gone" is not in model.lock; run llama use with one of the ids above',
     ])
