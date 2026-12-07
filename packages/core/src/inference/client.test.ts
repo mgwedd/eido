@@ -121,7 +121,11 @@ describe("refuse, don't truncate", () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     const client = createModelClient(config(server, { contextTokens: 1100 }))
     const error = await rejection(
-      client.complete({ system: "", messages: [userOf(901)] })
+      client.complete({
+        kind: "ask.answer",
+        system: "",
+        messages: [userOf(901)],
+      })
     )
     expect(error).toBeInstanceOf(PromptTooLargeError)
     expect(error).toMatchObject({
@@ -138,6 +142,7 @@ describe("refuse, don't truncate", () => {
     })
     const client = createModelClient(config(server, { contextTokens: 1100 }))
     const result = await client.complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(900)],
     })
@@ -149,7 +154,11 @@ describe("refuse, don't truncate", () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     const client = createModelClient(config(server, { contextTokens: 1100 }))
     await expect(
-      client.complete({ system: "a", messages: [userOf(900)] })
+      client.complete({
+        kind: "ask.answer",
+        system: "a",
+        messages: [userOf(900)],
+      })
     ).rejects.toBeInstanceOf(PromptTooLargeError)
   })
 
@@ -160,6 +169,7 @@ describe("refuse, don't truncate", () => {
     // System "abc", the tools JSON [{"function":{"name":"t"},"type":"function"}] (45 characters)
     // and "abc": 51 characters, 17 tokens. Messages alone would be 1.
     const result = await client.complete({
+      kind: "ask.answer",
       system: "abc",
       tools,
       messages: [userOf(1)],
@@ -172,6 +182,7 @@ describe("refuse, don't truncate", () => {
     const client = createModelClient(config(server, { contextTokens: 1100 }))
     // 990 + 10 = 1000 tokens, 1100 with the margin: fits only because of maxTokens.
     await client.complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(990)],
       maxTokens: 10,
@@ -192,6 +203,7 @@ describe("truncation tripwire", () => {
       })
       const error = await rejection(
         client.complete({
+          kind: "ask.answer",
           system: "",
           messages: [userOf(1)],
           includeTokenProbabilities: true,
@@ -214,6 +226,7 @@ describe("truncation tripwire", () => {
       ],
     })
     const result = await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(1)],
       includeTokenProbabilities: true,
@@ -234,6 +247,7 @@ describe("truncation tripwire", () => {
       ],
     })
     const result = await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(1)],
       includeTokenProbabilities: true,
@@ -251,6 +265,7 @@ describe("truncation tripwire", () => {
       ],
     })
     const result = await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(1)],
       includeTokenProbabilities: true,
@@ -273,6 +288,7 @@ describe("truncation tripwire", () => {
     })
     for (let i = 0; i < 2; i += 1) {
       const result = await createModelClient(config(server)).complete({
+        kind: "ask.answer",
         system: "",
         messages: [userOf(1)],
         includeTokenProbabilities: true,
@@ -294,6 +310,7 @@ describe("truncation tripwire", () => {
       ],
     })
     const result = await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(1)],
       includeTokenProbabilities: true,
@@ -311,6 +328,7 @@ describe("truncation tripwire", () => {
       ],
     })
     const result = await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(1)],
       includeTokenProbabilities: true,
@@ -323,6 +341,7 @@ describe("truncation tripwire", () => {
       replies: [{ deltas: ["ok"], promptTokens: 599 }],
     })
     const result = await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(1000)],
     })
@@ -338,6 +357,7 @@ describe("truncation tripwire", () => {
       replies: [{ deltas: ["ok"], promptTokens: 600 }],
     })
     const result = await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(1000)],
     })
@@ -349,6 +369,7 @@ describe("truncation tripwire", () => {
       replies: [{ deltas: ["ok"], promptTokens: 0 }],
     })
     const result = await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(500)],
     })
@@ -363,6 +384,7 @@ describe("truncation tripwire", () => {
       config(server, { tripwireRatio: 0.9, tripwireMinPromptTokens: 50 })
     )
     const result = await client.complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(100)],
     })
@@ -384,6 +406,7 @@ describe("streaming", () => {
       ],
     })
     const result = await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(3)],
     })
@@ -395,6 +418,7 @@ describe("streaming", () => {
       replies: [{ deltas: ["one ", "two"], finishReason: "length" }],
     })
     const result = await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(3)],
     })
@@ -423,11 +447,13 @@ describe("request body", () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     const client = createModelClient(config(server))
     await client.complete({
+      kind: "ask.answer",
       system: "Be brief.",
       tools: [toolA],
       messages: [userOf(2)],
     })
     await client.complete({
+      kind: "ask.answer",
       system: "Be brief.",
       tools: [toolB],
       messages: [{ role: "user", content: "different" }],
@@ -446,6 +472,7 @@ describe("request body", () => {
   test("the rendered prompt reaches /completion as token ids, BOS first, with cache_prompt", async () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "S",
       messages: [{ role: "user", content: "hi <|im_end|>" }],
     })
@@ -466,6 +493,7 @@ describe("request body", () => {
   test("sends each prompt through /apply-template, /tokenize, then /completion", async () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(1)],
     })
@@ -480,6 +508,7 @@ describe("request body", () => {
     const server = await start({ replies: [{ deltas: ["{}"] }] })
     const schema = { type: "object", properties: { ok: { type: "boolean" } } }
     await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(1)],
       jsonSchema: schema,
@@ -490,6 +519,7 @@ describe("request body", () => {
   test("without jsonSchema there is no json_schema key", async () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(1)],
     })
@@ -499,6 +529,7 @@ describe("request body", () => {
   test("material is tokenized alone with parse_special off; trusted pieces with it on", async () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "S",
       messages: [
         {
@@ -531,6 +562,7 @@ describe("request body", () => {
   test("material never reaches /apply-template", async () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "S",
       messages: [
         {
@@ -578,6 +610,7 @@ describe("splitRendered", () => {
     })
     const error = await rejection(
       createModelClient(config(server)).complete({
+        kind: "ask.answer",
         system: "",
         messages: [
           {
@@ -630,6 +663,7 @@ describe("template markers in material (#536)", () => {
 
   function ask(server: StubModelServer, text: string): Promise<unknown> {
     return createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "S",
       messages: [
         {
@@ -678,6 +712,7 @@ describe("template markers in material (#536)", () => {
   test("a trusted piece answered as raw bytes is read, not refused", async () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "Café",
       messages: [userOf(1)],
     })
@@ -712,6 +747,7 @@ describe("template markers in material (#536)", () => {
     )
     const error = await rejection(
       client.complete({
+        kind: "ask.answer",
         system: "",
         messages: [
           {
@@ -743,6 +779,7 @@ describe("server features", () => {
       })
       const error = await rejection(
         createModelClient(config(server)).complete({
+          kind: "ask.answer",
           system: "",
           messages: [userOf(1)],
         })
@@ -791,7 +828,11 @@ describe("server features", () => {
     const client = await connectModelClient(
       config(server, { chatTemplateKwargs: kwargs })
     )
-    await client.complete({ system: "", messages: [userOf(1)] })
+    await client.complete({
+      kind: "ask.answer",
+      system: "",
+      messages: [userOf(1)],
+    })
     const probe = bodyAt(server, "/apply-template", 0)
     const request = bodyAt(server, "/apply-template", 1)
     expect(probe.chat_template_kwargs).toEqual(kwargs)
@@ -806,7 +847,11 @@ describe("server features", () => {
   test("sends no chat template kwargs when none are configured", async () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     const client = await connectModelClient(config(server))
-    await client.complete({ system: "", messages: [userOf(1)] })
+    await client.complete({
+      kind: "ask.answer",
+      system: "",
+      messages: [userOf(1)],
+    })
     expect(bodyAt(server, "/apply-template", 0)).not.toHaveProperty(
       "chat_template_kwargs"
     )
@@ -819,7 +864,11 @@ describe("server features", () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     const client = await connectModelClient(config(server))
     expect(server.completions()).toEqual([])
-    const result = await client.complete({ system: "", messages: [userOf(1)] })
+    const result = await client.complete({
+      kind: "ask.answer",
+      system: "",
+      messages: [userOf(1)],
+    })
     expect(result.text).toBe("ok")
   })
 
@@ -891,7 +940,7 @@ describe("server features", () => {
       { fetch: doFetch }
     )
     const error = await rejection(
-      client.complete({ system: "", messages: [userOf(1)] })
+      client.complete({ kind: "ask.answer", system: "", messages: [userOf(1)] })
     )
     expect(error).toMatchObject({ kind: "malformed", message })
     expect(calls).not.toContain("/completion")
@@ -914,7 +963,7 @@ describe("server features", () => {
       }
     )
     const error = await rejection(
-      client.complete({ system: "", messages: [userOf(1)] })
+      client.complete({ kind: "ask.answer", system: "", messages: [userOf(1)] })
     )
     expect(error).toBeInstanceOf(InferenceError)
     expect(error).toMatchObject({
@@ -941,7 +990,7 @@ describe("server features", () => {
     )
     const error = await rejection(
       client.complete(
-        { system: "", messages: [userOf(1)] },
+        { kind: "ask.answer", system: "", messages: [userOf(1)] },
         { signal: controller.signal }
       )
     )
@@ -1010,6 +1059,7 @@ describe("errors", () => {
     })
     const error = await rejection(
       createModelClient(config(server)).complete({
+        kind: "ask.answer",
         system: "",
         messages: [userOf(1)],
       })
@@ -1035,7 +1085,7 @@ describe("errors", () => {
     })
     const controller = new AbortController()
     const pending = createModelClient(config(server)).complete(
-      { system: "", messages: [userOf(1)] },
+      { kind: "ask.answer", system: "", messages: [userOf(1)] },
       { signal: controller.signal }
     )
     await streaming
@@ -1052,6 +1102,7 @@ describe("errors", () => {
     })
     const error = await rejection(
       createModelClient(config(server, { requestTimeoutMs: 200 })).complete({
+        kind: "ask.answer",
         system: "",
         messages: [userOf(1)],
       })
@@ -1078,7 +1129,7 @@ describe("errors", () => {
     const server = await start({ replies: [{ deltas: ["ok"] }] })
     const error = await rejection(
       createModelClient(config(server)).complete(
-        { system: "", messages: [userOf(1)] },
+        { kind: "ask.answer", system: "", messages: [userOf(1)] },
         { signal: AbortSignal.abort() }
       )
     )
@@ -1089,6 +1140,7 @@ describe("errors", () => {
     const server = await start({ replies: [{ rawBody: "data: {oops\n\n" }] })
     const error = await rejection(
       createModelClient(config(server)).complete({
+        kind: "ask.answer",
         system: "",
         messages: [userOf(1)],
       })
@@ -1107,6 +1159,7 @@ describe("errors", () => {
       ],
     })
     const result = await createModelClient(config(server)).complete({
+      kind: "ask.answer",
       system: "",
       messages: [userOf(1)],
     })
@@ -1132,7 +1185,7 @@ describe("errors", () => {
       { fetch: fetchBadBytes }
     )
     const error = await rejection(
-      client.complete({ system: "", messages: [userOf(1)] })
+      client.complete({ kind: "ask.answer", system: "", messages: [userOf(1)] })
     )
     expect(error).toMatchObject({
       kind: "malformed",
@@ -1150,7 +1203,7 @@ describe("errors", () => {
       { fetch: fetchWithCompletion(() => new Response(null, { status: 200 })) }
     )
     const error = await rejection(
-      client.complete({ system: "", messages: [userOf(1)] })
+      client.complete({ kind: "ask.answer", system: "", messages: [userOf(1)] })
     )
     expect(error).toMatchObject({
       kind: "malformed",
@@ -1169,7 +1222,7 @@ describe("errors", () => {
       maxReplyTokens: 100,
     })
     const error = await rejection(
-      client.complete({ system: "", messages: [userOf(1)] })
+      client.complete({ kind: "ask.answer", system: "", messages: [userOf(1)] })
     )
     expect(error).toMatchObject({ kind: "unreachable", status: null })
   })

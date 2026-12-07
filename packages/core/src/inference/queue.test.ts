@@ -65,7 +65,11 @@ async function settle(): Promise<void> {
 
 function ask(client: ModelClient, label: string): Promise<string> {
   return client
-    .complete({ system: "s", messages: [{ role: "user", content: label }] })
+    .complete({
+      kind: "ask.answer",
+      system: "s",
+      messages: [{ role: "user", content: label }],
+    })
     .then((r) => r.text)
 }
 
@@ -225,7 +229,9 @@ describe("errors and abort", () => {
       complete: () => Promise.reject(tooLarge),
     })
     await expect(
-      q.run("foreground", (c) => c.complete({ system: "s", messages: [] }))
+      q.run("foreground", (c) =>
+        c.complete({ kind: "ask.answer", system: "s", messages: [] })
+      )
     ).rejects.toBe(tooLarge)
   })
 })
@@ -307,6 +313,7 @@ describe("runBatched", () => {
   const batchJob = (c: ModelClient, batch: string[]) =>
     c
       .complete({
+        kind: "ask.answer",
         system: "s",
         messages: batch.map((content) => ({ role: "user", content })),
       })

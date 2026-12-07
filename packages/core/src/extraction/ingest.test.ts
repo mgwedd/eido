@@ -43,6 +43,7 @@ const REPLY: InferenceResult = {
 }
 
 const request = (marker: string): InferenceRequest => ({
+  kind: "ask.answer",
   system: marker,
   messages: [],
 })

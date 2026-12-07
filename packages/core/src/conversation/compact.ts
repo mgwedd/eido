@@ -189,6 +189,7 @@ export async function summarizeTurns(
     try {
       const result = await deps.queue.run(lane, (client) =>
         client.complete({
+          kind: "conversation.compact",
           system: SYSTEM_PROMPT,
           messages: [{ role: "user", content }],
           jsonSchema: SUMMARY_SCHEMA,

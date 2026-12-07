@@ -462,6 +462,7 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
         try {
           reply = await model.complete(
             {
+              kind: "extraction.fields",
               system: EXTRACTION_SYSTEM_PROMPT,
               messages,
               jsonSchema: { ...extractionCandidatesJsonSchema },
