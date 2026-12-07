@@ -96,6 +96,7 @@ describe("callGate", () => {
       kind: "refused",
       status: 503,
       code: "supervisor_unavailable",
+      message: "Down.",
     })
   })
 
