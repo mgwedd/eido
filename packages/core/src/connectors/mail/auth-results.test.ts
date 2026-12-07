@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest"
+import { raw } from "../proton/memory-source.test-support"
 import { parseAuthenticationResults, trustedAuthResults } from "./auth-results"
+import { parseMessage } from "./parse"
+import { computeMailSignals } from "./phishing"
 
 describe("parseAuthenticationResults", () => {
   test("reads the authserv-id and the spf, dkim and dmarc verdicts, lower-cased", () => {
@@ -77,5 +80,66 @@ describe("trustedAuthResults", () => {
       dmarc: "fail",
     })
     expect(trustedAuthResults(["mx.example.com; dmarc=fail"])).toBeUndefined()
+  })
+})
+
+// Messages as Proton Bridge hands them over (#468): the receiving Proton host's header is the
+// topmost one. The shapes follow what Proton writes (a folded header, comments after each
+// verdict); the addresses are synthetic. Which authserv-id a real Bridge shows is checked live.
+describe("a message as Proton Bridge hands it over", () => {
+  const PROTON_PASS =
+    'Authentication-Results: mailin042.protonmail.ch;\r\n dkim=pass (2048-bit key) header.d=example.com header.i=@example.com header.b="AbCd1234";\r\n dmarc=pass (p=none dis=none) header.from=example.com;\r\n spf=pass smtp.mailfrom=ada@example.com'
+  const PROTON_FAIL =
+    "Authentication-Results: mailin042.protonmail.ch;\r\n dkim=fail (bad signature) header.d=example.com;\r\n dmarc=fail (p=reject dis=none) header.from=example.com;\r\n spf=fail smtp.mailfrom=ada@example.com"
+  const PLANTED_PASS =
+    "Authentication-Results: mailin001.protonmail.ch; dkim=pass; dmarc=pass; spf=pass"
+  const body = [
+    "From: Ada Example <ada@example.com>",
+    "To: Assistant <assistant@example.com>",
+    "Subject: Invoice",
+    "Message-ID: <inv-1@example.com>",
+    "",
+    "hello",
+  ]
+  const signalKinds = async (lines: string[]): Promise<string[]> =>
+    computeMailSignals(await parseMessage(raw(lines)), {}).map((s) => s.kind)
+
+  test("a folded header is read whole, so each failing method raises its own signal", async () => {
+    expect(await signalKinds([PROTON_FAIL, ...body])).toEqual([
+      "spf_fail",
+      "dkim_fail",
+      "dmarc_fail",
+    ])
+  })
+
+  test("a header with every verdict passing raises nothing", async () => {
+    expect(await signalKinds([PROTON_PASS, ...body])).toEqual([])
+  })
+
+  describe("between two Proton accounts, where the message may carry no header of its own", () => {
+    test("with no header at all nothing is raised: no verdict is trusted", async () => {
+      expect(await signalKinds(body)).toEqual([])
+    })
+
+    test("a sender's own header can only say pass, which raises nothing, as no header does", async () => {
+      expect(await signalKinds([PLANTED_PASS, ...body])).toEqual([])
+    })
+
+    test("a sender planting a pass under the host's real fail does not hide it", async () => {
+      expect(await signalKinds([PROTON_FAIL, PLANTED_PASS, ...body])).toEqual([
+        "spf_fail",
+        "dkim_fail",
+        "dmarc_fail",
+      ])
+    })
+
+    test("a sender's failing header from a name that only imitates Proton's host is not trusted", async () => {
+      const lookalike =
+        "Authentication-Results: mailin042.protonmail.ch.example.invalid; dmarc=fail"
+      expect(await signalKinds([lookalike, ...body])).toEqual([])
+      const notProton =
+        "Authentication-Results: protonmail.ch.example.com; dmarc=fail"
+      expect(await signalKinds([notProton, ...body])).toEqual([])
+    })
   })
 })
