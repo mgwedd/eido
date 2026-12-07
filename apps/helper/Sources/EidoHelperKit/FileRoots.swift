@@ -35,10 +35,16 @@ public enum FileTarget: Equatable, Sendable {
   case identify(path: String)
 }
 
+/// Decides whether a file op's target is an approved root. The bridge asks it before any file
+/// helper starts; tests stand in a double that blocks.
+public protocol RootAdmission: Sendable {
+  func admits(_ target: FileTarget) -> Bool
+}
+
 /// The file roots the owner approved, read once at bridge start from a file the owner owns
 /// and only the owner can write. Every file op is compared with it before the file helper
 /// runs; an empty set refuses every file op.
-public struct ApprovedRoots: Equatable, Sendable {
+public struct ApprovedRoots: Equatable, Sendable, RootAdmission {
   public let roots: [ApprovedRoot]
 
   /// No file roots: every file op is refused. Used when `--file-roots` is not given.
