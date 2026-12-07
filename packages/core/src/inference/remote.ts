@@ -56,9 +56,12 @@ export class RemoteRequestRefusedError extends Error {
  * The gate request for `req`, or a `RemoteRequestRefusedError`. Every message must be a plain
  * string: an array of parts is refused even when each part is text, because a block is only
  * known by its type and vendor APIs take strings, so the token-level fence cannot protect it.
+ * `step` names which provider of the matching bucket answers (0 is its `provider`, n is
+ * `escalateTo[n - 1]`); step 0 is left off the wire, where it is the default.
  */
 export function toRemoteRequest(
-  req: InferenceRequest
+  req: InferenceRequest,
+  step = 0
 ): GateInferenceRemoteRequest {
   if (req.tools !== undefined && req.tools.length > 0) {
     throw new RemoteRequestRefusedError("tools")
@@ -82,25 +85,33 @@ export function toRemoteRequest(
     messages,
     ...(req.jsonSchema === undefined ? {} : { jsonSchema: req.jsonSchema }),
     ...(req.maxTokens === undefined ? {} : { maxTokens: req.maxTokens }),
+    ...(step === 0 ? {} : { step }),
   }
 }
 
+/** The remote provider: answers from the bucket's `provider`, or from one step of its chain. */
+export interface RemoteProvider extends ModelClient {
+  /** A client whose every call names `step` in the gate request (see `toRemoteRequest`). */
+  atStep(step: number): ModelClient
+}
+
 /**
- * A `ModelClient` that answers through the gate. The reply is model output: the caller parses it
+ * A `RemoteProvider` that answers through the gate. The reply is model output: the caller parses it
  * with its own schema, as it does a local reply. The gate's reply carries no finish reason, so
  * a reply that used the whole `maxTokens` is reported as `length` and the caller's existing
  * handling of a cut-off reply applies.
  */
 export function createRemoteClient(
   gate: Pick<InferenceGate, "remote">
-): ModelClient {
-  return {
+): RemoteProvider {
+  const atStep = (step: number): ModelClient => ({
     async complete(req, opts) {
-      const request = toRemoteRequest(req)
+      const request = toRemoteRequest(req, step)
       const reply = await gate.remote(request, opts)
       return resultOf(request, reply)
     },
-  }
+  })
+  return { complete: (req, opts) => atStep(0).complete(req, opts), atStep }
 }
 
 function resultOf(

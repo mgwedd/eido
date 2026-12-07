@@ -2,6 +2,7 @@ import type { GateInferenceRoutes, InferenceBucket } from "@eido/schemas"
 import { estimateTokens } from "./budget"
 import { promptText } from "./request"
 import { RemoteRequestRefusedError, toRemoteRequest } from "./remote"
+import type { RemoteProvider } from "./remote"
 import type {
   CompleteOptions,
   InferenceRequest,
@@ -30,8 +31,11 @@ export type RouteLog = (
 export interface RoutedClientDeps {
   /** The llama.cpp provider. Answers every request no bucket assigns elsewhere, and every fallback. */
   local: ModelClient
-  /** The remote provider (`createRemoteClient`): it reaches a vendor only through the gate. */
-  remote: ModelClient
+  /**
+   * The remote provider (`createRemoteClient`): it reaches a vendor only through the gate, and
+   * names the step of the bucket's chain a call is for.
+   */
+  remote: RemoteProvider
   /**
    * The Apple on-device provider (#1064). Until it is built the slot stays empty and a bucket
    * naming `apple-on-device` runs on `local`.
@@ -56,16 +60,6 @@ class ReplyRejectedError extends Error {
     super(`the provider's reply was rejected: ${code}`)
     this.name = "ReplyRejectedError"
     this.code = code
-  }
-}
-
-/** A vendor step the gate cannot be asked for; see `step` in `createRoutedClient`. */
-class StepUnaddressableError extends Error {
-  readonly code = "vendor_step_unaddressable"
-
-  constructor() {
-    super("the gate answers remote calls from the bucket's own provider only")
-    this.name = "StepUnaddressableError"
   }
 }
 
@@ -283,13 +277,11 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
     if (provider === "local") return local.complete(req, opts)
     if (provider === "apple-on-device")
       return apple === undefined ? undefined : attempt(apple, req, opts)
-    // The gate answers a remote call from the bucket's own `provider` and the request names no
-    // step, so a vendor listed in `escalateTo` cannot be asked for: calling `remote` again
-    // would call the first vendor twice.
-    if (index > 0) throw new StepUnaddressableError()
     // Refuses fenced material, tools and token probabilities before anything is serialised.
     toRemoteRequest(req)
-    return attempt(remote, req, opts)
+    // The gate resolves the vendor from the bucket it matches; `index` is the position in
+    // `[provider, ...escalateTo]`, which `chainOf` keeps even when it drops a trailing local.
+    return attempt(remote.atStep(index), req, opts)
   }
 
   return {

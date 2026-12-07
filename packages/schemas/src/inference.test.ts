@@ -311,6 +311,17 @@ describe("the remote call shapes", () => {
     ).toBe(true)
   })
 
+  it("takes a step from 0 to 2 and refuses one outside a chain of three providers", () => {
+    for (const step of [0, 1, 2])
+      expect(validateGateInferenceRemoteRequest({ ...request, step }).ok).toBe(
+        true
+      )
+    for (const step of [-1, 3, 1.5, "1"])
+      expect(validateGateInferenceRemoteRequest({ ...request, step }).ok).toBe(
+        false
+      )
+  })
+
   it("refuses a message that is not a plain string, so fenced parts cannot be sent", () => {
     expect(
       validateGateInferenceRemoteRequest({

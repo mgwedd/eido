@@ -1037,3 +1037,278 @@ describe("with Headroom", () => {
     })
   })
 })
+
+describe("escalation steps", () => {
+  const OPENAI = { vendor: "openai", model: "model-b" } as const
+  const GEMINI = { vendor: "gemini", model: "model-c" } as const
+  const CHAIN: GateInferenceRoutes = {
+    buckets: [
+      {
+        name: "planner",
+        kinds: ["ask.plan"],
+        provider: { vendor: "anthropic", model: "example-model" },
+        escalateTo: [OPENAI, GEMINI],
+      },
+    ],
+  }
+
+  async function keyed(rigged: Rig, ...vendors: VendorName[]): Promise<Rig> {
+    for (const vendor of vendors) await withKey(rigged, vendor)
+    return rigged
+  }
+
+  it.each([
+    {
+      step: 0,
+      vendor: "anthropic",
+      model: "example-model",
+      url: "https://api.anthropic.com/v1/messages",
+    },
+    {
+      step: 1,
+      vendor: "openai",
+      model: "model-b",
+      url: "https://api.openai.com/v1/chat/completions",
+    },
+    {
+      step: 2,
+      vendor: "gemini",
+      model: "model-c",
+      url: "https://generativelanguage.googleapis.com/v1beta/models/model-c:generateContent",
+    },
+  ] as const)(
+    "step $step calls $vendor and names it in the reply and the audit row",
+    async ({ step, vendor, model, url }) => {
+      const rigged = await keyed(
+        rig({ routes: CHAIN }),
+        "anthropic",
+        "openai",
+        "gemini"
+      )
+      const reply = await rigged.call({ ...REQUEST, step })
+      expect(reply).toMatchObject({
+        status: 200,
+        body: { bucket: "planner", vendor, model },
+      })
+      expect(rigged.sent.map((entry) => entry.url)).toEqual([url])
+      expect(callRows(rigged.db)[0]).toMatchObject({
+        bucket: "planner",
+        vendor,
+        model,
+        outcome: "ok",
+      })
+    }
+  )
+
+  it("an omitted step is the bucket's own provider", async () => {
+    const rigged = await keyed(rig({ routes: CHAIN }), "anthropic", "openai")
+    await rigged.call(REQUEST)
+    expect(rigged.sent.map((entry) => entry.url)).toEqual([
+      "https://api.anthropic.com/v1/messages",
+    ])
+  })
+
+  it("steps behind an Apple provider are reached, while step 0 stays refused", async () => {
+    const rigged = await keyed(
+      rig({
+        routes: {
+          buckets: [
+            {
+              name: "device-first",
+              kinds: ["ask.plan"],
+              provider: "apple-on-device",
+              escalateTo: [OPENAI],
+            },
+          ],
+        },
+      }),
+      "openai"
+    )
+    const first = await rigged.call({ ...REQUEST, step: 0 })
+    expect(errorOf(first)).toEqual({
+      code: "remote_refused",
+      reason: "no_assignment",
+    })
+    const second = await rigged.call({ ...REQUEST, step: 1 })
+    expect(second).toMatchObject({ status: 200, body: { vendor: "openai" } })
+    expect(rigged.sent).toHaveLength(1)
+  })
+
+  describe("refuses and sends nothing", () => {
+    async function refused(
+      rigged: Rig,
+      body: unknown,
+      expected: { status: number; reason: string; kind?: string }
+    ) {
+      const reply = await rigged.call(body)
+      expect(rigged.sent).toEqual([])
+      expect([reply.status, errorOf(reply)]).toEqual([
+        expected.status,
+        { code: "remote_refused", reason: expected.reason },
+      ])
+      expect(callRows(rigged.db)).toMatchObject([
+        {
+          kind: expected.kind ?? "ask.plan",
+          outcome: `refused:${expected.reason}`,
+        },
+      ])
+    }
+
+    it("a step beyond the bucket's chain", async () => {
+      const rigged = await keyed(
+        rig({
+          routes: {
+            buckets: [
+              {
+                name: "planner",
+                kinds: ["ask.plan"],
+                provider: { vendor: "anthropic", model: "example-model" },
+                escalateTo: [OPENAI],
+              },
+            ],
+          },
+        }),
+        "anthropic",
+        "openai",
+        "gemini"
+      )
+      await refused(
+        rigged,
+        { ...REQUEST, step: 2 },
+        { status: 403, reason: "no_assignment" }
+      )
+      expect(callRows(rigged.db)[0]).toMatchObject({
+        bucket: "planner",
+        vendor: null,
+      })
+    })
+
+    it("a step on a bucket with no escalation", async () => {
+      const rigged = await keyed(rig(), "anthropic")
+      await refused(
+        rigged,
+        { ...REQUEST, step: 1 },
+        { status: 403, reason: "no_assignment" }
+      )
+    })
+
+    it("a step that is local or Apple, not a vendor", async () => {
+      const rigged = await keyed(
+        rig({
+          routes: {
+            buckets: [
+              {
+                name: "planner",
+                kinds: ["ask.plan"],
+                provider: { vendor: "anthropic", model: "example-model" },
+                escalateTo: ["apple-on-device", "local"],
+              },
+            ],
+          },
+        }),
+        "anthropic"
+      )
+      await refused(
+        rigged,
+        { ...REQUEST, step: 1 },
+        { status: 403, reason: "no_assignment" }
+      )
+      expect(errorOf(await rigged.call({ ...REQUEST, step: 2 })).reason).toBe(
+        "no_assignment"
+      )
+      expect(rigged.sent).toEqual([])
+    })
+
+    it("a step on a kind outside the remote-eligible list", async () => {
+      const rigged = await keyed(rig({ routes: CHAIN }), "openai")
+      await refused(
+        rigged,
+        { ...REQUEST, kind: "ask.answer", step: 1 },
+        { status: 403, reason: "kind_not_eligible", kind: "ask.answer" }
+      )
+    })
+
+    it("a step when no signed bucket lists the kind", async () => {
+      const rigged = await keyed(
+        rig({
+          routes: {
+            buckets: [
+              {
+                name: "answers",
+                kinds: ["ask.answer"],
+                provider: "local",
+                escalateTo: ["apple-on-device"],
+              },
+            ],
+          },
+        }),
+        "openai"
+      )
+      await refused(
+        rigged,
+        { ...REQUEST, step: 1 },
+        { status: 403, reason: "no_assignment" }
+      )
+    })
+
+    it("a step whose vendor has no key, naming that vendor and not the first", async () => {
+      const rigged = await keyed(rig({ routes: CHAIN }), "anthropic")
+      await refused(
+        rigged,
+        { ...REQUEST, step: 1 },
+        { status: 403, reason: "no_key" }
+      )
+      expect(callRows(rigged.db)[0]).toMatchObject({
+        vendor: "openai",
+        model: "model-b",
+      })
+    })
+
+    it("a step on a request over the size limit, as step 0 is", async () => {
+      const rigged = await keyed(rig({ routes: CHAIN }), "openai")
+      await refused(
+        rigged,
+        {
+          ...REQUEST,
+          messages: [{ role: "user", content: "x".repeat(5000) }],
+          step: 1,
+        },
+        { status: 413, reason: "too_large" }
+      )
+    })
+
+    it("a step on text that matches the sensitivity rules, as step 0 is", async () => {
+      const rigged = await keyed(rig({ routes: CHAIN }), "openai")
+      await refused(
+        rigged,
+        {
+          ...REQUEST,
+          messages: [{ role: "user", content: "a diagnosis-lorem note" }],
+          step: 1,
+        },
+        { status: 403, reason: "sensitive" }
+      )
+    })
+
+    it("a step outside 0 to 2 as an invalid request", async () => {
+      const rigged = await keyed(rig({ routes: CHAIN }), "openai")
+      const reply = await rigged.call({ ...REQUEST, step: 3 })
+      expect(reply.status).toBe(400)
+      expect(rigged.sent).toEqual([])
+    })
+  })
+
+  it("every step counts against the kind's hourly limit", async () => {
+    const rigged = await keyed(
+      rig({ routes: CHAIN }),
+      "anthropic",
+      "openai",
+      "gemini"
+    )
+    for (let call = 0; call < 60; call += 1)
+      await rigged.call({ ...REQUEST, step: call % 3 })
+    const over = await rigged.call({ ...REQUEST, step: 1 })
+    expect(over.status).toBe(429)
+    expect(rigged.sent).toHaveLength(60)
+  })
+})
