@@ -7,7 +7,16 @@
 // and `Step`s; `plane.ts` wires them in and nothing here touches the system.
 import { escapeXml } from "../llama/launchd.ts"
 
-import { asOwner, type Step } from "./plane-base.ts"
+import {
+  checkInference,
+  inferencePaths,
+  inferenceProgramArguments,
+  inferenceRemoveSteps,
+  type InferencePaths,
+} from "./inference-socket.ts"
+import { asOwner, withoutAces, type Ace, type Step } from "./plane-base.ts"
+
+export { withoutAces, type Ace }
 
 export const BRIDGE_LABEL = "com.eido.plane.bridge"
 export const BRIDGE_SOCKET_DIR_NAME = "session-bridge"
@@ -37,6 +46,11 @@ export type BridgePaths = {
   /** Owned by the owner at 0700, under the owner's stack run dir. */
   socketDir: string
   socket: string
+  /**
+   * The helper's inference socket for core (#1069), served by the same agent from a directory of
+   * its own: the bridge's directory admits the gate user, this one the core user.
+   */
+  inference: InferencePaths
   plistDir: string
   plist: string
   /** The owner's private log directory, shared with the stack's own agent. */
@@ -62,6 +76,7 @@ export function bridgePaths(input: {
     thingsScripts: `${input.app}/packages/gate/src/internal/things/scripts`,
     socketDir,
     socket: `${socketDir}/${BRIDGE_SOCKET_NAME}`,
+    inference: inferencePaths(input.ownerRunDir),
     plistDir,
     plist: `${plistDir}/${BRIDGE_LABEL}.plist`,
     logDir,
@@ -106,17 +121,20 @@ export function checkBridge(paths: BridgePaths, input: BridgeInput): void {
     throw new Error(
       `the bridge socket path ${paths.socket} is ${String(Buffer.byteLength(paths.socket))} bytes; a Unix socket path must be shorter than ${String(SUN_PATH_BYTES)}`
     )
+  checkInference(paths.inference)
 }
 
 /**
  * What launchd runs. The helper and the file helper are the root-owned copies. The list of file
  * roots is the owner's own file. The file helper's private copy directory is left to the
- * helper's default (the owner's per-user cache directory); see infra/plane-split.md.
+ * helper's default (the owner's per-user cache directory); see infra/plane-split.md. The two
+ * inference flags (#1069) close the list: the helper's own check wants them together.
  */
 export function bridgeProgramArguments(
   paths: BridgePaths,
   input: BridgeInput,
-  peerUser: string
+  peerUser: string,
+  inferencePeerUser: string
 ): string[] {
   return [
     paths.helper,
@@ -133,6 +151,7 @@ export function bridgeProgramArguments(
     input.fileHelperSha256,
     "--file-roots",
     input.fileRoots,
+    ...inferenceProgramArguments(paths.inference, inferencePeerUser),
   ]
 }
 
@@ -146,9 +165,10 @@ const str = (value: string) => `<string>${escapeXml(value)}</string>`
 export function bridgePlist(
   paths: BridgePaths,
   input: BridgeInput,
-  peerUser: string
+  peerUser: string,
+  inferencePeerUser: string
 ): string {
-  const args = bridgeProgramArguments(paths, input, peerUser)
+  const args = bridgeProgramArguments(paths, input, peerUser, inferencePeerUser)
     .map((arg) => `    ${str(arg)}`)
     .join("\n")
   return [
@@ -187,8 +207,6 @@ export function bridgePlist(
   ].join("\n")
 }
 
-export type Ace = { path: string; ace: string }
-
 /**
  * The ACL entries that let the gate user, and nobody else, connect to the bridge's socket.
  * `searchPath` lists the directories above the socket dir, from the owner's home down to the
@@ -211,16 +229,6 @@ export function bridgeAces(
       ace: `${gateUser} allow read,write,file_inherit,only_inherit`,
     },
   ]
-}
-
-const sameAce = (a: Ace, b: Ace) => a.path === b.path && a.ace === b.ace
-
-/** `aces` without the entries `already` holds: the same entry added twice would be listed twice. */
-export function withoutAces(
-  aces: readonly Ace[],
-  already: readonly Ace[]
-): Ace[] {
-  return aces.filter((ace) => !already.some((held) => sameAce(held, ace)))
 }
 
 /**
@@ -300,7 +308,8 @@ export function bridgeAgentSteps(
   paths: BridgePaths,
   input: BridgeInput,
   owner: string,
-  peerUser: string
+  peerUser: string,
+  inferencePeerUser: string
 ): Step[] {
   const domain = `gui/${String(input.ownerUid)}`
   const steps: Step[] = [
@@ -309,7 +318,7 @@ export function bridgeAgentSteps(
     { argv: [INSTALL, "-d", "-m", "0700", paths.logDir] },
     {
       argv: ["/bin/sh", "-eu", "-c", WRITE_AGENT_PLIST, "sh", paths.plist],
-      stdin: bridgePlist(paths, input, peerUser),
+      stdin: bridgePlist(paths, input, peerUser, inferencePeerUser),
     },
     {
       argv: [LAUNCHCTL, "bootout", `${domain}/${BRIDGE_LABEL}`],
@@ -340,6 +349,7 @@ export function bridgeStopSteps(
 export function bridgeRemoveSteps(paths: BridgePaths, owner: string): Step[] {
   return [
     asOwner(owner, { argv: [RM, "-rf", paths.socketDir] }),
+    ...inferenceRemoveSteps(paths.inference, owner),
     { argv: [RM, "-rf", paths.dir] },
   ]
 }

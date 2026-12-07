@@ -3,6 +3,7 @@ import {
   BLOB_HASH,
   aclSnapshotLines,
   diffSnapshots,
+  inferenceModes,
   judgeAcl,
   judgeDenied,
   judgeIsolationLog,
@@ -227,6 +228,112 @@ describe("judgeAcl", () => {
     expect(judgeAcl(facts).find((c) => c.status === "FAIL")?.name).toBe(
       "acl /h/run/supervisor/s.sock"
     )
+  })
+})
+
+describe("judgeAcl with the inference directory", () => {
+  const gateSearch = parseAces(LS_SEARCH)
+  const dataSearch = parseAces(" 2: user:_eidodata allow search")
+  const dataInherit = parseAces(
+    " 3: user:_eidodata allow list,add_file,search,file_inherit,only_inherit"
+  )
+  const dataSocket = parseAces(" 0: user:_eidodata inherited allow read,write")
+  const base = () => ({
+    ancestors: new Map<string, Ace[]>([
+      ["/h", [...gateSearch, ...dataSearch]],
+      ["/h/run", [...gateSearch, ...dataSearch]],
+    ]),
+    supervisorDir: {
+      path: "/h/run/supervisor",
+      aces: [...gateSearch, ...parseAces(LS_INHERIT)],
+    },
+    inference: {
+      dir: { path: "/h/run/inference", aces: [...dataSearch, ...dataInherit] },
+      socket: { path: "/h/run/inference/on-device.sock", aces: dataSocket },
+    },
+  })
+  const failures = (facts: ReturnType<typeof base>) =>
+    judgeAcl(facts)
+      .filter((c) => c.status === "FAIL")
+      .map((c) => c.name)
+
+  test("accepts the data user's traversal entries and one inheriting entry", () => {
+    expect(failures(base())).toEqual([])
+  })
+
+  test("without the inference directory, the data user on an ancestor still fails", () => {
+    const { ancestors, supervisorDir } = base()
+    expect(
+      judgeAcl({ ancestors, supervisorDir })
+        .filter((c) => c.status === "FAIL")
+        .map((c) => c.name)
+    ).toEqual(["acl names only _eidogate"])
+  })
+
+  test("fails an ancestor that gives the data user more than search", () => {
+    const facts = base()
+    facts.ancestors.set("/h", [
+      ...gateSearch,
+      ...parseAces(" 2: user:_eidodata allow search,file_inherit"),
+    ])
+    expect(failures(facts).sort()).toEqual([
+      "acl /h data search",
+      "acl names only _eidogate",
+    ])
+  })
+
+  test("fails an ancestor the data user cannot traverse", () => {
+    const facts = base()
+    facts.ancestors.set("/h/run", gateSearch)
+    expect(failures(facts)).toEqual(["acl /h/run data search"])
+  })
+
+  test("fails a duplicated inheriting entry", () => {
+    const facts = base()
+    facts.inference.dir.aces = [...dataSearch, ...dataInherit, ...dataInherit]
+    expect(failures(facts)).toEqual(["acl /h/run/inference"])
+  })
+
+  test("fails the gate user named on the directory", () => {
+    const facts = base()
+    facts.inference.dir.aces.push(...gateSearch)
+    expect(failures(facts)).toEqual([
+      "acl /h/run/inference names only _eidodata",
+    ])
+  })
+
+  test("fails the gate user's entry on the socket", () => {
+    const facts = base()
+    facts.inference.socket.aces = [
+      ...dataSocket,
+      ...parseAces(" 1: user:_eidogate allow read,write"),
+    ]
+    expect(failures(facts)).toEqual([
+      "acl /h/run/inference names only _eidodata",
+    ])
+  })
+
+  test("fails a socket the inheriting entry did not reach", () => {
+    const facts = base()
+    facts.inference.socket.aces = []
+    expect(failures(facts)).toEqual(["acl /h/run/inference/on-device.sock"])
+  })
+})
+
+describe("inferenceModes", () => {
+  test("the directory is the owner's 0700 and the helper's socket 0600", () => {
+    expect(
+      inferenceModes("/s", "runner", "staff", true).map(
+        (m) => `${m.path} ${m.owner}:${m.group} ${m.mode} ${m.type}`
+      )
+    ).toEqual([
+      "/s/run/inference runner:staff 700 Directory",
+      "/s/run/inference/on-device.sock runner:staff 600 Socket",
+    ])
+  })
+
+  test("lists no socket before one exists", () => {
+    expect(inferenceModes("/s", "runner", "staff", false)).toHaveLength(1)
   })
 })
 

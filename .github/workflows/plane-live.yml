@@ -2,8 +2,9 @@ name: plane-live
 
 # Builds the split plane on a macOS runner and checks it: users, ownership and modes, the
 # supervisor ACL, the pf anchors, launchd, idempotency of a second apply, the denied actions of
-# infra/plane-split.md "Verify" step 6, scripts/check-isolation-live.ts, and a backup restore that
-# keeps owners and modes (#1093). Not a required check; `ci.yml`'s `check` is unchanged.
+# infra/plane-split.md "Verify" step 6 (which includes the helper's inference socket, #1069),
+# scripts/check-isolation-live.ts, and a backup restore that keeps owners and modes (#1093). Not a
+# required check; `ci.yml`'s `check` is unchanged.
 # What a runner cannot show is listed in infra/plane-split.md ("What CI proves").
 #
 # The job creates users and loads pf rules on the runner, a throwaway VM. Every pf rule it loads is
@@ -81,13 +82,32 @@ jobs:
           install -d -m 0700 "$HOME/Library/Application Support/eido-dev" \
             "$HOME/Library/Application Support/eido-dev/run"
 
+      # The session bridge's inputs (#827, #1069). The runner cannot run the real helper or the file
+      # helper (no Swift build, no Apple model), so the bridge's agent runs a stand-in that only
+      # sleeps. The plan, the directories, the ACL and the agent's flags are the real ones.
+      - name: Stand-in helpers for the session bridge
+        run: |
+          STAND_INS="$RUNNER_TEMP/bridge-stand-ins"
+          install -d -m 0755 "$STAND_INS"
+          printf '#!/bin/sh\nexec /bin/sleep 86400\n' > "$STAND_INS/eido-helper"
+          printf '#!/bin/sh\nexec /bin/sleep 86400\n' > "$STAND_INS/eido-file-helper"
+          printf '%s\n' "$RUNNER_TEMP" > "$STAND_INS/file-roots"
+          chmod 0755 "$STAND_INS/eido-helper" "$STAND_INS/eido-file-helper"
+          chmod 0644 "$STAND_INS/file-roots"
+          shasum -a 256 "$STAND_INS/eido-file-helper" | cut -d' ' -f1 > "$STAND_INS/file-helper.sha256"
+
       - name: Plan the plane
         run: |
           EIDO_TAILNET_HOST=eido-ci.example.invalid EIDO_LLAMA_PORT="$LLAMA_PORT" \
             node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts \
             infra/host/bin.ts plane plan --owner "$(id -un)" \
             --node "$PLANE_ROOT/bin/node" --checkout "$GITHUB_WORKSPACE" \
-            --egress-port "$EGRESS_PORT" > "$RUNNER_TEMP/plane.sh"
+            --egress-port "$EGRESS_PORT" \
+            --bridge-helper "$RUNNER_TEMP/bridge-stand-ins/eido-helper" \
+            --bridge-file-helper "$RUNNER_TEMP/bridge-stand-ins/eido-file-helper" \
+            --bridge-file-helper-sha256 "$(cat "$RUNNER_TEMP/bridge-stand-ins/file-helper.sha256")" \
+            --bridge-file-roots "$RUNNER_TEMP/bridge-stand-ins/file-roots" \
+            > "$RUNNER_TEMP/plane.sh"
           cat "$RUNNER_TEMP/plane.sh"
 
       - name: Apply the plan
@@ -110,9 +130,9 @@ jobs:
           sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
             scripts/ci-plane-live.ts verify modes | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: "Verify the supervisor ACL"
+      - name: "Verify the supervisor and inference directory ACLs"
         run: |
-          ls -lde "$HOME/Library/Application Support/eido-dev/run/supervisor" || true
+          ls -lde "$HOME/Library/Application Support/eido-dev/run/supervisor" "$HOME/Library/Application Support/eido-dev/run/inference" || true
           sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
             scripts/ci-plane-live.ts verify acl \
             --stack-dir "$HOME/Library/Application Support/eido-dev" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -171,7 +191,7 @@ jobs:
           cat "$RUNNER_TEMP/stand-ins.log"
           grep -q "stand-ins ready" "$RUNNER_TEMP/stand-ins.log"
 
-      - name: "Verify the sockets' owners and modes, and the supervisor socket's ACL"
+      - name: "Verify the sockets' owners and modes, and the supervisor and inference sockets' ACLs"
         run: |
           sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
             scripts/ci-plane-live.ts verify sockets | tee -a "$GITHUB_STEP_SUMMARY"

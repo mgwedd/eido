@@ -62,6 +62,10 @@ describe("the bridge's paths", () => {
       thingsScripts: `${ROOT}/app/packages/gate/src/internal/things/scripts`,
       socketDir: SOCKET_DIR,
       socket: `${SOCKET_DIR}/bridge.sock`,
+      inference: {
+        socketDir: `${RUN_DIR}/inference`,
+        socket: `${RUN_DIR}/inference/on-device.sock`,
+      },
       plistDir: "/Users/owner/Library/LaunchAgents",
       plist: "/Users/owner/Library/LaunchAgents/com.eido.plane.bridge.plist",
       logDir: "/Users/owner/Library/Logs/eido-dev",
@@ -72,7 +76,7 @@ describe("the bridge's paths", () => {
 })
 
 describe("the bridge agent's plist", () => {
-  const plist = bridgePlist(paths, bridge, "_eidogate")
+  const plist = bridgePlist(paths, bridge, "_eidogate", "_eidodata")
 
   it("runs in the owner's graphical session, as the owner, and starts at login", () => {
     expect(plist).toContain(
@@ -85,7 +89,9 @@ describe("the bridge agent's plist", () => {
   })
 
   it("runs the root-owned helper with the bridge flags, the gate user as the only peer and the owner's roots list", () => {
-    expect(bridgeProgramArguments(paths, bridge, "_eidogate")).toEqual([
+    expect(
+      bridgeProgramArguments(paths, bridge, "_eidogate", "_eidodata")
+    ).toEqual([
       `${ROOT}/bridge/eido-helper`,
       "--bridge",
       "--socket",
@@ -100,6 +106,10 @@ describe("the bridge agent's plist", () => {
       SHA,
       "--file-roots",
       "/Users/owner/Library/Application Support/eido-dev/file-roots.txt",
+      "--inference-socket",
+      `${RUN_DIR}/inference/on-device.sock`,
+      "--inference-peer-user",
+      "_eidodata",
     ])
     expect(plist).toContain(
       "  <array>\n    <string>/Library/Application Support/Eido/bridge/eido-helper</string>\n    <string>--bridge</string>\n"
@@ -195,7 +205,7 @@ describe("the gate daemon's environment", () => {
 
   it("is the same socket path the agent listens on", () => {
     const { env } = planeServices(input()).gate
-    const args = bridgeProgramArguments(paths, bridge, "_eidogate")
+    const args = bridgeProgramArguments(paths, bridge, "_eidogate", "_eidodata")
     expect(env["EIDO_SESSION_BRIDGE_SOCKET"]).toBe(
       args[args.indexOf("--socket") + 1]
     )
@@ -264,8 +274,8 @@ describe("applySteps with the bridge", () => {
     )
     // A symlink source (the `current` link) is copied by content, and the agent is given the copy.
     expect(
-      bridgeProgramArguments(paths, bridge, "_eidogate")[
-        bridgeProgramArguments(paths, bridge, "_eidogate").indexOf(
+      bridgeProgramArguments(paths, bridge, "_eidogate", "_eidodata")[
+        bridgeProgramArguments(paths, bridge, "_eidogate", "_eidodata").indexOf(
           "--file-helper"
         ) + 1
       ]
