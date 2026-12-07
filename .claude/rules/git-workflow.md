@@ -13,4 +13,4 @@
 - Pushing: if the SSH remote lacks keys (sandbox), push with `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push -q https://github.com/mgwedd/eido.git HEAD:<branch>`.
 - Push straight to `main` only when the user asks for it. Otherwise open a PR and let the user merge.
 - Never run bare `git stash`: the stack is shared across worktrees. Prefer a WIP commit to set work aside. If you must stash, use `git stash push -u -m <tag>`, take the entry's SHA from `git stash list --format='%H %gs'`, restore with `git stash apply <sha>` (not pop), then drop the entry by its current `stash@{n}`, found by tag.
-- After the PR merges: `git worktree remove <path>` and delete the branch.
+- After the PR merges (or the task is dropped), clean up at once: `orca worktree rm --worktree path:<path> --delete-branch`, or `git worktree remove <path>` and delete the branch where Orca is not running. A finished task leaves no worktree or session behind.
