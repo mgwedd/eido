@@ -1,5 +1,7 @@
 // Live-host isolation check for the Wave 1 plane split (#56): run on the Mac, after the users,
-// sandbox profiles and pf rules from #70 are in place. Not run in CI (no Mac, no users).
+// sandbox profiles and pf rules from #70 are in place. `.github/workflows/plane-live.yml` runs it on a
+// macOS runner against a plane it builds there (#1093); the owner's host still runs it for what a VM
+// cannot show (docs/isolation-tests.md).
 //
 //   sudo node scripts/check-isolation-live.ts --gate-user <gate user> --data-user <data user> \
 //     --intent-socket <path> --control-socket <path> --control-db <path> --gate-keychain <path> \
