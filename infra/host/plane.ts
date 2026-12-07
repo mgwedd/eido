@@ -76,6 +76,19 @@ import {
   type BridgeInput,
   type BridgePaths,
 } from "./session-bridge.ts"
+import {
+  MESSAGES_READER_SOCKET_ENV,
+  MESSAGES_READER_UID_ENV,
+  checkMessagesReader,
+  messagesReaderAgentSteps,
+  messagesReaderInstallSteps,
+  messagesReaderPaths,
+  messagesReaderRemoveSteps,
+  messagesReaderSocketDirSteps,
+  messagesReaderStopSteps,
+  type MessagesReaderInput,
+  type MessagesReaderPaths,
+} from "./messages-reader.ts"
 
 export {
   DAEMON_DIR,
@@ -161,6 +174,8 @@ export type PlaneLayout = {
   parser: ParserPaths
   /** The session bridge's helper copies, socket directories, login agent and logs (#827, #1069). */
   bridge: BridgePaths
+  /** Messages reader's binary copy, socket directory, login agent and logs (#1147). */
+  messagesReader: MessagesReaderPaths
   plists: {
     pf: string
     egress: string
@@ -248,6 +263,11 @@ export function planeLayout(input: {
     bridge: bridgePaths({
       root,
       app: `${root}/app`,
+      ownerHome: input.ownerHome,
+      ownerRunDir,
+    }),
+    messagesReader: messagesReaderPaths({
+      root,
       ownerHome: input.ownerHome,
       ownerRunDir,
     }),
@@ -439,6 +459,12 @@ export type PlaneInput = {
    * variable; given, the plan installs the agent and points the gate at its socket.
    */
   bridge?: BridgeInput
+  /**
+   * The Messages reader (#1147, ADR 0014). Independent of the bridge: left out, the plan makes no
+   * reader and the gate gets no reader variables; given, the plan installs the agent and points
+   * the gate at its socket.
+   */
+  messagesReader?: MessagesReaderInput
 }
 
 /** Where a setting would point a service somewhere the plane does not allow. */
@@ -497,6 +523,8 @@ export function planeServices(input: PlaneInput): PlaneServices {
     )
   checkSettings(input.settings)
   if (input.bridge !== undefined) checkBridge(layout.bridge, input.bridge)
+  if (input.messagesReader !== undefined)
+    checkMessagesReader(layout.messagesReader, input.messagesReader)
   const config = buildStackConfig({
     mode: "prod",
     platform: "darwin",
@@ -551,6 +579,15 @@ export function planeServices(input: PlaneInput): PlaneServices {
             : {
                 [BRIDGE_SOCKET_ENV]: layout.bridge.socket,
                 [BRIDGE_UID_ENV]: String(input.bridge.ownerUid),
+              }),
+          // Both together as well (ADR 0014): the gate refuses a reader socket without the owner uid.
+          ...(input.messagesReader === undefined
+            ? {}
+            : {
+                [MESSAGES_READER_SOCKET_ENV]: layout.messagesReader.socket,
+                [MESSAGES_READER_UID_ENV]: String(
+                  input.messagesReader.ownerUid
+                ),
               }),
           // The root backup daemon writes the stamp; without this the gate looks under its own
           // home and reports the backup as never run (#801).
@@ -826,6 +863,21 @@ export function inferenceSocketAces(layout: PlaneLayout): Ace[] {
 }
 
 /**
+ * The ACL entries for the Messages reader's socket directory (#1147): the bridge's shape on the
+ * reader's own directory, for the gate user. Entries on the directories above, which the
+ * supervisor's already grant, are left out so no entry is added twice.
+ */
+export function messagesReaderSocketAces(layout: PlaneLayout): Ace[] {
+  return withoutAces(
+    bridgeAces(layout.messagesReader, NAMES.gate, [
+      ...supervisorAncestors(layout),
+      layout.ownerRunDir,
+    ]),
+    supervisorAces(layout)
+  )
+}
+
+/**
  * The entry an earlier generator put on the run dir itself, which every file created there
  * inherited. Apply and remove drop it (`chmod -a` fails when it is absent, so they tolerate that).
  */
@@ -932,6 +984,12 @@ export function applySteps(input: PlaneInput): Step[] {
     ...(input.bridge === undefined
       ? []
       : bridgeInstallSteps(layout.bridge, input.bridge)),
+    ...(input.messagesReader === undefined
+      ? []
+      : messagesReaderInstallSteps(
+          layout.messagesReader,
+          input.messagesReader
+        )),
     ...file(
       layout.coreProfile,
       coreProfile(
@@ -988,6 +1046,13 @@ export function applySteps(input: PlaneInput): Step[] {
           layout.owner,
           bridgeSocketAces(layout)
         )),
+    ...(input.messagesReader === undefined
+      ? []
+      : messagesReaderSocketDirSteps(
+          layout.messagesReader,
+          layout.owner,
+          messagesReaderSocketAces(layout)
+        )),
     ...(input.bridge === undefined
       ? []
       : inferenceSocketDirSteps(
@@ -1015,6 +1080,14 @@ export function applySteps(input: PlaneInput): Step[] {
           NAMES.gate,
           NAMES.data
         )),
+    ...(input.messagesReader === undefined
+      ? []
+      : messagesReaderAgentSteps(
+          layout.messagesReader,
+          input.messagesReader,
+          layout.owner,
+          ids.gateUid
+        )),
   ]
 }
 
@@ -1040,6 +1113,12 @@ export function removeSteps(layout: PlaneLayout, accounts: Accounts): Step[] {
       layout.owner,
       accounts.users.get(layout.owner)
     ),
+    // The same: every step tolerates the reader never having been applied.
+    ...messagesReaderStopSteps(
+      layout.messagesReader,
+      layout.owner,
+      accounts.users.get(layout.owner)
+    ),
     { argv: ["/bin/rm", "-f", layout.gateLauncher] },
     { argv: [PFCTL, "-a", PF_ANCHOR, "-F", "all"], mayFail: true },
     { argv: [PFCTL, "-a", EGRESS_ANCHOR, "-F", "all"], mayFail: true },
@@ -1047,6 +1126,7 @@ export function removeSteps(layout: PlaneLayout, accounts: Accounts): Step[] {
       ...supervisorAces(layout),
       legacyRunDirAce(layout),
       ...bridgeSocketAces(layout),
+      ...messagesReaderSocketAces(layout),
       ...inferenceSocketAces(layout),
     ].map(({ path, ace }) =>
       asOwner(layout.owner, {
@@ -1063,6 +1143,7 @@ export function removeSteps(layout: PlaneLayout, accounts: Accounts): Step[] {
     { argv: ["/bin/rm", "-rf", layout.policyDir, layout.app, layout.runDir] },
     { argv: ["/bin/rm", "-rf", ...parserRemovePaths(layout.parser)] },
     ...bridgeRemoveSteps(layout.bridge, layout.owner),
+    ...messagesReaderRemoveSteps(layout.messagesReader, layout.owner),
   ]
 }
 

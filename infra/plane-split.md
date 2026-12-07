@@ -27,6 +27,7 @@ The gate and the data plane (core) run as two hidden macOS users, each under its
 | Supervisor socket                       | ACL entries give `_eidogate` search on your home down to `run/supervisor/` in your stack dir, and read and write on `supervisor.sock` through an entry inherited only in that directory. The rest of `run/` stays closed to it. `_eidodata` gets none.                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Session bridge (opt in)                 | `<Eido dir>/bridge` (`root:wheel` 0755) holds root-owned copies of `eido-helper` and the file helper. `~/Library/LaunchAgents/com.eido.plane.bridge.plist` runs `eido-helper --bridge` in your login session (Aqua only) with a minimal environment and no secrets. Its socket is `bridge.sock` in `run/session-bridge/` of your stack dir (you, 0700); ACL entries give `_eidogate` search on your home down to that directory and read and write on the socket through an entry inherited only there. `_eidodata`, `_eidoparse` and `_eidoipc` get none. The gate daemon gets `EIDO_SESSION_BRIDGE_SOCKET` (the socket) and `EIDO_SESSION_BRIDGE_UID` (your uid). |
 | Inference socket (with the bridge)      | `inference/on-device.sock` in `run/inference/` of your stack dir (you, 0700), a second directory beside the bridge's. The same agent serves it (`--inference-socket <path> --inference-peer-user _eidodata`). ACL entries give `_eidodata` search on your home down to the directory and read and write on the socket through an entry inherited only there. `_eidogate`, `_eidoparse` and `_eidoipc` get none, and the gate's bridge directory still admits `_eidogate` only. Core gets `EIDO_ON_DEVICE_SOCKET` (the socket); its sandbox profile admits that one Unix socket path.                                                                                |
+| Messages reader (opt in)                | `<Eido dir>/messages-reader` (`root:wheel` 0755) holds a root-owned copy of `eido-messages-reader`. `~/Library/LaunchAgents/com.eido.messages.reader.plist` runs it in your login session with `--socket <socket> --gate-uid <_eidogate uid>`. Its socket is `reader.sock` in `run/messages-reader/` of your stack dir (you, 0700); ACL entries give `_eidogate` search down to that directory and read and write on the socket through an entry inherited only there. The gate daemon gets `EIDO_MESSAGES_READER_SOCKET` and `EIDO_MESSAGES_READER_UID` (your uid).                                                                                                |
 
 What core may reach: the gate's data-plane socket, the parser's socket, `127.0.0.1` on the gate's egress proxy port (`EIDO_GATE_EGRESS_PORT`, default 8792, or `--egress-port`) and on the llama-server port (`EIDO_LLAMA_PORT`), inbound connections on its own port, and, with the session bridge, the helper's inference socket (a Unix socket, one path-literal line in `core.sb`; pf filters TCP and UDP only, so it is not involved). The sandbox denies all other network, DNS included, and denies reads of the gate's data dir and home. pf blocks every new outbound TCP connection and all UDP from `_eidodata`, except to those two loopback ports.
 
@@ -54,7 +55,7 @@ The script holds no password. `grep -i password ~/eido-plane.sh` prints the `dsc
 
 If the uids or gids are taken, the plan stops and names the account that holds them. Pass a free `--first-id` (401 to 496).
 
-To make the session bridge in the same run, add the four `--bridge-*` flags to `plane plan` (see "Session bridge").
+To make the session bridge in the same run, add the four `--bridge-*` flags to `plane plan` (see "Session bridge"). To read Messages, add `--messages-reader <path>` (see "Messages reader").
 
 Then create the gate keychain and its unlock item with `host keychain set` (see "Set and rotate the gate keychain passphrase" below).
 
@@ -292,6 +293,27 @@ A directory that fails them stops the bridge at start with `file_helper_copy_uns
 The bridge also keeps an idempotency journal (#911): one small file per EventKit or Things write key, so a retry of a write whose outcome the gate does not know is never run twice, even across a helper restart. The LaunchAgent does not pass `--idempotency-dir`; the default is `eido-idempotency` in the same per-user cache directory, made on first start, subject to the same requirements as the copy directory plus mode `0700` for the journal directory itself. A directory that fails them stops the bridge with `idempotency_journal_unsafe` or `idempotency_journal_failed`. Deleting the directory while the bridge is stopped forgets every key, so do not clear it between a write and its retry. See [Idempotency keys](../apps/helper/README.md#idempotency-keys).
 
 Live checks (owner's host, not run in CI): the socket ACL and that a peer other than `_eidogate` is refused, the bridge starting at login and stopping at logout, and Things, EventKit and file writes working from `_eidogate`.
+
+## Messages reader
+
+The gate reads Messages through `eido-messages-reader` (#1147, ADR 0014), not through the session bridge: chat.db opens only with Full Disk Access, which you grant to that one binary, so the bridge never holds it. The reader is opt in. `plane plan` without `--messages-reader` makes no reader and leaves `EIDO_MESSAGES_READER_SOCKET` and `EIDO_MESSAGES_READER_UID` unset for the gate.
+
+```sh
+node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan \
+  --messages-reader <path to eido-messages-reader> > ~/eido-plane.sh
+```
+
+The plan stops when the path is relative or not a file, the file is writable by group or others, or the socket path is 104 bytes or longer. The script:
+
+1. Copies the binary to `<Eido dir>/messages-reader/eido-messages-reader` as `root:wheel` 0755, replacing anything there, so neither your account nor the gate's can swap the binary that holds Full Disk Access.
+2. Makes `run/messages-reader/` in your stack dir (you, 0700) with the gate's ACL entries, the same shape as the bridge's: `_eidogate allow search` on each directory down to it and `_eidogate allow read,write,file_inherit,only_inherit` on it. `_eidodata`, `_eidoparse` and `_eidoipc` get none.
+3. Installs `~/Library/LaunchAgents/com.eido.messages.reader.plist` as you (Aqua only, `PATH` as the only environment, logs in `~/Library/Logs/eido-dev/messages-reader.{out,err}.log`) and loads it with `launchctl bootout` then `bootstrap gui/<your uid>`. The reader admits `_eidogate`'s uid for every operation, and your uid for `status` and `doctor` only.
+
+Then grant Full Disk Access to the installed copy, which is the path macOS ties the grant to: System Settings > Privacy & Security > Full Disk Access, add `<Eido dir>/messages-reader/eido-messages-reader` and enable it, then `launchctl kickstart -k gui/$(id -u)/com.eido.messages.reader`. Repeat it when the plan installs a changed binary.
+
+`pnpm stack:doctor` (split plane, macOS) has a `messages reader` check. It asks the reader's socket for `doctor` as you and prints one of: not installed (a warning), not running, no Full Disk Access (with the step above), schema mismatch (chat.db has a layout the reader does not know, or the reader and this checkout differ), or ok with the row counts of chats, messages, handles and attachments. It never prints an identifier or message text.
+
+Live checks (owner's host, not run in CI): the grant applying to the root-owned copy, the socket ACL admitting `_eidogate` and refusing every other account, and the check reporting counts once access is granted.
 
 ## Approved file roots
 
