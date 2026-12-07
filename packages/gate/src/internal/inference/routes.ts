@@ -1,8 +1,14 @@
 import type { DatabaseSync } from "node:sqlite"
-import { validateGateInferenceRoutesCompletion } from "@eido/schemas"
+import {
+  INFERENCE_VENDOR_HOSTS,
+  validateGateInferenceRoutesCompletion,
+  validateInferenceVendor,
+} from "@eido/schemas"
 import type {
+  GateInferenceCapabilities,
   GateInferenceRoutes,
   GateInferenceRoutesPrepared,
+  InferenceVendor,
 } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
@@ -11,11 +17,19 @@ import type { WebAuthnConfig } from "../webauthn"
 import {
   approvedInferenceRoutes,
   InferenceRoutesInvalid,
+  MAX_BUCKETS,
+  MAX_ESCALATION_STEPS,
   prepareInferenceRoutes,
+  REMOTE_ELIGIBLE_KINDS,
   setInferenceRoutes,
 } from "./assignments"
 import type { RemoteInference } from "./proxy"
-import { prepareVendorKey, removeVendorKey, setVendorKey } from "./vendor-key"
+import {
+  prepareVendorKey,
+  removeVendorKey,
+  setVendorKey,
+  vendorKeyEntry,
+} from "./vendor-key"
 
 type InferenceRouteState = {
   db: DatabaseSync
@@ -59,6 +73,45 @@ export function getInferenceRoutes(db: DatabaseSync): Reply {
       "unavailable",
       "the inference routes cannot be verified"
     )
+  }
+}
+
+/** The vendors the gate can call: the keys of the one host list, so they cannot drift from it. */
+const VENDORS: readonly InferenceVendor[] = Object.keys(
+  INFERENCE_VENDOR_HOSTS
+).flatMap((name) => {
+  const vendor = validateInferenceVendor(name)
+  return vendor.ok ? [vendor.value] : []
+})
+
+/**
+ * `GET /inference/capabilities` (phone listener, session): what the settings page may offer.
+ * The remote-eligible kinds and vendors come from code, the limits are the schema's, and `keys`
+ * says only whether each vendor has a key in the vault. A key is read to answer that and is
+ * never put in the reply. A vault that cannot be read (locked keychain) is 503, not "no key".
+ */
+export async function getInferenceCapabilities(
+  state: Pick<InferenceRouteState, "vault">
+): Promise<Reply> {
+  try {
+    const keys = await Promise.all(
+      VENDORS.map(async (vendor) => ({
+        vendor,
+        set:
+          state.vault !== undefined &&
+          (await state.vault.get(vendorKeyEntry(vendor))) !== undefined,
+      }))
+    )
+    const body: GateInferenceCapabilities = {
+      remoteEligibleKinds: [...REMOTE_ELIGIBLE_KINDS],
+      vendors: [...VENDORS],
+      keys,
+      maxBuckets: MAX_BUCKETS,
+      maxEscalationSteps: MAX_ESCALATION_STEPS,
+    }
+    return { status: 200, body }
+  } catch {
+    return apiError(503, "unavailable", "the vendor keys cannot be checked")
   }
 }
 

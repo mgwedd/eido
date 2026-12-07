@@ -117,8 +117,8 @@ public enum OnDeviceCode: String, Error, Sendable {
 }
 
 public enum OnDeviceLimits {
-  /// Characters (Unicode scalars) a prompt or its instructions may hold. The context is 4,096
-  /// tokens, so anything near this is refused by the model anyway; the cap bounds what is read.
+  /// Characters (Unicode scalars) a prompt or its instructions may hold. The context is 8,192
+  /// tokens (4,096 before macOS 27), so anything near this is refused by the model anyway; the cap bounds what is read.
   public static let textScalars = 32_768
   /// The most reply tokens a request may ask for: the whole context.
   public static let maxTokens = 4_096

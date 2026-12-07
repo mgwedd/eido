@@ -20,15 +20,21 @@ import type {
 // case to the local llama.cpp client, which stays the fallback:
 // - a request with a fenced block (#281), a tool, token probabilities or a seed, which the helper's
 //   plain-prompt protocol cannot carry or honour;
-// - a request that does not fit the model's 4,096-token context;
+// - a request that does not fit the model's 8,192-token context (macOS 27.2; macOS 26 has 4,096 and
+//   answers a prompt past that with `context_exceeded`, which also falls back);
 // - a model that is unavailable here, or a helper that is down, slow, or answers anything but a reply.
 // The first three are decided before the helper sees any prompt text. The model's availability is
 // asked with a request that carries none. A caller's abort is never a reason to fall back.
 //
 // Nothing here logs or throws a prompt or a reply: `onFallback` gets one fixed word.
 
-/** The model's context window in tokens (Apple's `SystemLanguageModel`). */
-export const APPLE_CONTEXT_TOKENS = 4096
+/**
+ * The model's context window in tokens (Apple's `SystemLanguageModel.contextSize`): 8,192 on macOS
+ * 27.2, the Mac Eido runs on (checked by hand, #1070). macOS 26 has 4,096; there a prompt between
+ * the two passes core's estimate, the helper answers `context_exceeded` and the request falls back
+ * to llama.cpp, so the larger budget costs one wasted helper call and never a wrong answer.
+ */
+export const APPLE_CONTEXT_TOKENS = 8192
 
 /** Tokens reserved for the reply when a request sets no `maxTokens`. */
 export const APPLE_DEFAULT_REPLY_TOKENS = 1024

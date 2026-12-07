@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateInferenceCapabilities",
+  "description": "Body of GET /inference/capabilities on the phone listener (ADR 0012, escalation amendment): what the settings page may offer. remoteEligibleKinds is the gate's REMOTE_ELIGIBLE_KINDS, vendors the vendors it can call, keys whether each vendor has a key in the vault, and the two limits are the most buckets in a list and the most escalation steps in a bucket. Never carries a key.",
+  "type": "object",
+  "properties": {
+    "remoteEligibleKinds": {
+      "type": "array",
+      "items": { "$ref": "inference-task-kind.schema.json" }
+    },
+    "vendors": {
+      "type": "array",
+      "items": { "$ref": "inference-vendor.schema.json" }
+    },
+    "keys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "vendor": { "$ref": "inference-vendor.schema.json" },
+          "set": { "type": "boolean" }
+        },
+        "required": ["vendor", "set"],
+        "additionalProperties": false
+      }
+    },
+    "maxBuckets": { "type": "integer", "minimum": 1 },
+    "maxEscalationSteps": { "type": "integer", "minimum": 0 }
+  },
+  "required": [
+    "remoteEligibleKinds",
+    "vendors",
+    "keys",
+    "maxBuckets",
+    "maxEscalationSteps"
+  ],
+  "additionalProperties": false
+}

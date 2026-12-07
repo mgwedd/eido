@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   INFERENCE_VENDOR_HOSTS,
+  validateGateInferenceCapabilities,
   validateGateInferenceRemoteReply,
   validateGateInferenceRemoteRequest,
   validateGateInferenceRoutes,
@@ -129,6 +130,79 @@ describe("inference buckets", () => {
     expect(validateInferenceBucket({ ...bucket, source: "mail" }).ok).toBe(
       false
     )
+  })
+})
+
+describe("bucket escalation steps", () => {
+  const vendor = { vendor: "openai", model: "m" }
+
+  it("takes up to two steps, each shaped like a provider", () => {
+    expect(validateInferenceBucket({ ...bucket, escalateTo: [] }).ok).toBe(true)
+    expect(
+      validateInferenceBucket({
+        ...bucket,
+        escalateTo: [vendor, "apple-on-device"],
+      }).ok
+    ).toBe(true)
+  })
+
+  it("refuses three steps, an unknown provider and a malformed vendor step", () => {
+    expect(
+      validateInferenceBucket({
+        ...bucket,
+        escalateTo: ["local", "local", "local"],
+      }).ok
+    ).toBe(false)
+    expect(
+      validateInferenceBucket({ ...bucket, escalateTo: ["remote"] }).ok
+    ).toBe(false)
+    expect(
+      validateInferenceBucket({
+        ...bucket,
+        escalateTo: [{ vendor: "mistral", model: "m" }],
+      }).ok
+    ).toBe(false)
+    expect(
+      validateInferenceBucket({
+        ...bucket,
+        escalateTo: [{ vendor: "openai", model: "m", apiKey: "k" }],
+      }).ok
+    ).toBe(false)
+  })
+})
+
+describe("GateInferenceCapabilities", () => {
+  const capabilities = {
+    remoteEligibleKinds: ["ask.plan"],
+    vendors: ["anthropic"],
+    keys: [{ vendor: "anthropic", set: true }],
+    maxBuckets: 16,
+    maxEscalationSteps: 2,
+  }
+
+  it("takes the documented shape", () => {
+    expect(validateGateInferenceCapabilities(capabilities).ok).toBe(true)
+  })
+
+  it("refuses a key value, an unknown vendor and an unknown kind", () => {
+    expect(
+      validateGateInferenceCapabilities({
+        ...capabilities,
+        keys: [{ vendor: "anthropic", set: true, key: "k" }],
+      }).ok
+    ).toBe(false)
+    expect(
+      validateGateInferenceCapabilities({
+        ...capabilities,
+        keys: [{ vendor: "mistral", set: true }],
+      }).ok
+    ).toBe(false)
+    expect(
+      validateGateInferenceCapabilities({
+        ...capabilities,
+        remoteEligibleKinds: ["ask.nothing"],
+      }).ok
+    ).toBe(false)
   })
 })
 
