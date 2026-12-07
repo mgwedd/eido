@@ -330,6 +330,27 @@ describe("daemonPlist", () => {
     )
     expect(job).not.toContain("KeepAlive")
   })
+
+  it("loads at boot unless a job opts out, for a service and for a periodic job alike", () => {
+    const base = {
+      label: "com.eido.plane.pf",
+      user: "root",
+      group: "wheel",
+      args: ["/bin/sh"],
+      cwd: "/",
+      env: {},
+      outLog: "/l/out",
+      errLog: "/l/err",
+    }
+    const loadsAtBoot = "  <key>RunAtLoad</key>\n  <true/>\n"
+    expect(plist).toContain(loadsAtBoot)
+    expect(daemonPlist({ ...base, keepAlive: false, interval: 300 })).toContain(
+      loadsAtBoot
+    )
+    expect(
+      daemonPlist({ ...base, keepAlive: false, runAtLoad: false })
+    ).toContain("  <key>RunAtLoad</key>\n  <false/>\n")
+  })
 })
 
 describe("shellQuote", () => {
@@ -592,6 +613,24 @@ describe("applySteps", () => {
     )
   })
 
+  it("holds no password: the only password text is the disabled-login marker, and no command takes a secret on its line", () => {
+    const script = renderScript(steps)
+    const passwordLines = script
+      .split("\n")
+      .filter((text) => /password/i.test(text))
+    const marker =
+      /^\/usr\/bin\/dscl \. -create \/(Users|Groups)\/_eido\w+ Password '\*'$/
+    // The launcher only reads the unlock item (`-w` prints it to a pipe); nothing is written.
+    const readsUnlockItem =
+      /^(if ! )?'\/usr\/bin\/env' '-i' 'HOME=\/var\/root' '\/usr\/bin\/security' 'find-generic-password' '-s' 'com\.eido\.gate\.keychain-unlock' (?:'-w' )?'\/Library\/Keychains\/System\.keychain'/
+    expect(
+      passwordLines.filter(
+        (text) => !marker.test(text) && !readsUnlockItem.test(text)
+      )
+    ).toEqual([])
+    expect(script).not.toMatch(/passwd|create-keychain|unlock-keychain/)
+  })
+
   it("gives each plane its own private dirs and the data plane only the socket dir through the group", () => {
     expect(all).toContain(
       "/usr/sbin/chown _eidogate:_eidogate /Library/Application Support/Eido/gate"
@@ -732,6 +771,15 @@ describe("applySteps", () => {
       expect(calls[out + 2]).toContain(
         `/bin/launchctl bootstrap system /Library/LaunchDaemons/${label}.plist`
       )
+    }
+  })
+
+  it("writes all five daemon plists with RunAtLoad true, so a reboot brings the plane back (#70)", () => {
+    for (const name of ["pf", "egress", "gate", "parser", "core"] as const) {
+      const plist = steps.find(
+        (step) => line(step) === `/usr/bin/tee ${layout.plists[name]}`
+      )?.stdin
+      expect(plist, name).toContain("  <key>RunAtLoad</key>\n  <true/>\n")
     }
   })
 
