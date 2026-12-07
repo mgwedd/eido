@@ -85,6 +85,11 @@ export function world(
     ["/repo/apps/web/.env.local", WEB_ENV],
     ["/repo/infra/model.lock", lockText],
     ["/repo/packages/gate/package.json", gatePackageJson],
+    // The plane's app copy (infra/host/plane.ts), where split mode reads the gate's scripts.
+    [
+      "/Library/Application Support/Eido/app/packages/gate/package.json",
+      gatePackageJson,
+    ],
   ])
   const stats = new Map<string, FileStat>([
     [KEYCHAIN, { isFile: true, mode: 0o100600, size: 1 }],

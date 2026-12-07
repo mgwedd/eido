@@ -3,8 +3,9 @@
 // a production vault there is #455. Then it asks for the settings that are not set and writes
 // stack.env. It is deliberately small: a setup UI is expected to replace the prompts. `security`
 // runs with the terminal inherited, so the keychain password goes from the user to `security` and
-// never passes through this process, its arguments or its environment.
-import { pathsFor, type Env, type Platform } from "./config.ts"
+// never passes through this process, its arguments or its environment. In split plane mode
+// (EIDO_STACK_PLANE=split, #795) it creates no keychain and sets no vault: it writes the settings alone.
+import { pathsFor, planeOf, type Env, type Platform } from "./config.ts"
 import { defaultKeychainPath, defaultVaultFile, quote } from "./doctor.ts"
 import type { Exec } from "./ports.ts"
 import {
@@ -128,7 +129,13 @@ export async function runSetup(
   fileSettings: StackSettings
 ): Promise<number> {
   const settings: StackSettings = { ...fileSettings }
-  if (deps.platform === "darwin") {
+  if (planeOf(deps.env) === "split")
+    // The plane's gate owns its keychain under _eidogate (`host keychain set`, #823); nothing of
+    // the gate's is created or named under the owner's account.
+    deps.out(
+      "keychain: the plane's gate keychain is created by `host keychain set`; none was created under your account (infra/plane-split.md)"
+    )
+  else if (deps.platform === "darwin") {
     if (!(await ensureKeychain(deps, settings))) return 1
   } else ensureDevVault(deps, settings)
   for (const key of PROMPTED) {

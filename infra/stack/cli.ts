@@ -22,8 +22,10 @@
 //   first enrolment code with the first-run page's address. Once a passkey exists it issues no code.
 // Split mode (#779): `EIDO_STACK_PLANE=split` in stack.env, for a host where the plane split (#70,
 // infra/plane-split.md) runs the gate and core as LaunchDaemons. The stack then starts web alone;
-// status and doctor report the plane's gate, core and parser daemons, and stop leaves them running. `gate`, `setup`
-// and `bootstrap` act on the owner's own gate, so they refuse there (#795).
+// status and doctor report the plane's gate, core and parser daemons, and stop leaves them running.
+// `gate` runs the tool as `_eidogate` through sudo (host/plane-gate.ts) and `setup` writes settings
+// only and creates no keychain (#795). `bootstrap` installs and starts a stack under the owner's own
+// account, so it refuses there.
 // Every command first loads stack.env (settings.ts); a variable set in the environment wins.
 // Start runs doctor's blocking checks before anything else and stops on a failure.
 import {
@@ -38,6 +40,8 @@ import {
   buildAgentPlist,
   type AgentState,
 } from "./agent.ts"
+import { planeGateCommand } from "../host/plane-gate.ts"
+import { DEFAULT_FIRST_ID, planeLayout } from "../host/plane.ts"
 import { main as serveRoutes } from "../tailscale/cli.ts"
 import type { Fetch } from "../tailscale/measure.ts"
 import { parseDnsName } from "../tailscale/serve-routes.ts"
@@ -272,9 +276,9 @@ export function configFor(
 /** Whether `EIDO_STACK_PLANE=split` is in effect: the gate and core are the plane's daemons. */
 const isSplit = (deps: Deps): boolean => planeOf(deps.env) === "split"
 
-/** The message for a command that acts on the owner's own gate, in split mode. */
-const splitRefusal = (command: string): string =>
-  `${command} acts on the gate under your own account, and EIDO_STACK_PLANE=split puts the gate under _eidogate (infra/plane-split.md). It is not supported in split mode yet (#795).`
+/** The message for `stack:bootstrap` in split mode: it installs a gate and core under the owner's own account. */
+const BOOTSTRAP_REFUSAL =
+  "stack:bootstrap installs and starts a gate and core under your own account, and EIDO_STACK_PLANE=split runs them as LaunchDaemons under _eidogate and _eidodata. Follow infra/plane-split.md, then run pnpm stack:setup and pnpm stack:gate enrol-code."
 
 function serveDeps(deps: Deps) {
   const bin = tailscaleBin(deps.platform)
@@ -426,15 +430,43 @@ export function gateScriptArgs(
   return words.slice(1)
 }
 
+/**
+ * A gate tool in split mode (#795): the plane's gate holds the control socket and the keychain
+ * under `_eidogate`, so the tool runs as that user through sudo, which asks for the owner's
+ * password in this terminal. The command is printed first. The script's arguments come from the
+ * plane's app copy, the tree the gate daemon runs.
+ */
+async function splitGate(
+  deps: Deps,
+  script: GateScript,
+  args: readonly string[]
+): Promise<number> {
+  const layout = planeLayout({
+    owner: deps.env["USER"] ?? "",
+    ownerHome: deps.home,
+    firstId: DEFAULT_FIRST_ID,
+    env: deps.env,
+  })
+  const packageJson = deps.files.read(
+    pathsFor(deps.platform).join(layout.app, "packages", "gate", "package.json")
+  )
+  const command = planeGateCommand({
+    layout,
+    node: deps.nodePath,
+    scriptArgs: gateScriptArgs(packageJson, script),
+    script,
+    args,
+  })
+  deps.out(`$ ${command.line}`)
+  return await deps.interactive(command.command, command.args)
+}
+
 async function gate(
   deps: Deps,
   script: GateScript,
   args: readonly string[]
 ): Promise<number> {
-  if (isSplit(deps)) {
-    deps.err(splitRefusal(`stack:gate ${script}`))
-    return 1
-  }
+  if (isSplit(deps)) return await splitGate(deps, script, args)
   const spec = await gateSpec(deps)
   const packageJson = deps.files.read(
     pathsFor(deps.platform).join(spec.cwd, "package.json")
@@ -868,6 +900,25 @@ async function firstCode(deps: Deps, healthy: boolean): Promise<number> {
   return code
 }
 
+/**
+ * The end of setup in split mode (#795): no code is issued here, since that takes the owner's sudo
+ * password and a running plane gate. Say how to get the first one instead.
+ */
+async function splitFirstCode(deps: Deps, healthy: boolean): Promise<number> {
+  if (!healthy) return 0
+  let host: string
+  try {
+    host = await resolveHost(deps, true)
+  } catch {
+    host = "localhost"
+  }
+  const enrol = new URL("enroll", configFor(deps, "prod", host).url).href
+  deps.out(
+    `To enrol your phone: with the plane running (pnpm stack:status), run pnpm stack:gate enrol-code and enter the code at ${enrol}`
+  )
+  return 0
+}
+
 /** Whether the running gate reports a passkey (GET /passkey/status, `enrolled`); false when it cannot be read. */
 async function passkeyEnrolled(
   deps: Deps,
@@ -978,10 +1029,6 @@ export async function main(
       case "doctor":
         return await doctor(withSettings, parsed.flags)
       case "setup": {
-        if (isSplit(withSettings)) {
-          deps.err(splitRefusal("stack:setup"))
-          return 1
-        }
         const code = await runSetup(withSettings, settingsPath, fileSettings)
         if (code !== 0) return code
         const written = readStackSettings(
@@ -994,12 +1041,14 @@ export async function main(
           env: applyStackSettings(deps.env, written),
         }
         const checked = await doctor(setUp, parsed.flags)
-        const issued = await firstCode(setUp, checked === 0)
+        const issued = isSplit(setUp)
+          ? await splitFirstCode(setUp, checked === 0)
+          : await firstCode(setUp, checked === 0)
         return issued === 0 ? checked : issued
       }
       case "bootstrap":
         if (isSplit(withSettings)) {
-          deps.err(splitRefusal("stack:bootstrap"))
+          deps.err(BOOTSTRAP_REFUSAL)
           return 1
         }
         return await bootstrap(deps, settingsPath, fileSettings)

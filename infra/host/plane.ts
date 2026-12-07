@@ -110,7 +110,7 @@ export const DEFAULT_FIRST_ID = 451
 
 /** How often the pf job reloads the anchor, in case something flushed it. */
 export const PF_RELOAD_SECONDS = 300
-const SERVICE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+export const SERVICE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
 export type PlaneLayout = {
   owner: string
