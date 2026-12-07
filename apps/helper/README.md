@@ -369,7 +369,8 @@ to stderr (`peer_user_unknown`, `things_scripts_mismatch`, `file_helper_mismatch
 `file_helper_copy_unsafe`, `file_helper_copy_failed`, `file_roots_unsafe`,
 `file_roots_invalid`, `idempotency_journal_unsafe`, `idempotency_journal_failed`,
 `build_hash_unavailable`, `socket_unsafe`, or `socket_failed`) and exits 1, leaving no socket and no
-private copy behind. It never serves with a partial table. It does not
+private copy behind. A socket path longer than the Unix limit (about 100 bytes, set by the stack dir's
+length) is `socket_failed`: use a shorter stack dir. It never serves with a partial table. It does not
 watch its parent (launchd). SIGTERM or SIGINT stops accepting and removes the
 socket (unless another bridge has since replaced it, by device and inode), lets
 accepted requests finish for up to 15 seconds, then ends every child still

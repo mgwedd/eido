@@ -351,4 +351,4 @@ These steps are the owner's, on the Mac, because only a live account answers the
 - live Apple Calendar and Reminders checks on a synthetic calendar (#766);
 - seeing the result on `/connectors`.
 
-The checklists for these live in #812 (Google, SimpleFIN and Proton, with real accounts), #811 (the Mac host) and #766 (Apple). The sections above say what to record for each. Record statuses, error codes, counts and dates only.
+The sections above say what to record for each; #812 (Google, SimpleFIN and Proton, with real accounts) and #766 (Apple) were closed with these as accepted limits, and the dogfood week (#41) exercises them. Record statuses, error codes, counts and dates only.
