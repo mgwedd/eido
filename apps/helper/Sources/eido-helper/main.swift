@@ -50,13 +50,21 @@ import Foundation
 
   /// Agent mode: serves the session bridge until SIGTERM or SIGINT, then removes the socket.
   @MainActor static func runBridge(_ options: BridgeOptions) async {
-    let server: BridgeServer
+    // The on-device model socket starts first, so a refused bridge start can stop it again.
+    var inference: BridgeServer<OnDeviceHandler>?
+    if let inferenceOptions = options.inference {
+      do {
+        inference = try startOnDeviceServer(inferenceOptions)
+      } catch {
+        refuseStart(error)
+      }
+    }
+    let server: BridgeServer<BridgeHandler>
     do {
       server = try startBridge(options) { EventKitStore() }
     } catch {
-      let code = (error as? BridgeStartError)?.rawValue ?? BridgeStartError.socketFailed.rawValue
-      FileHandle.standardError.write(Data("\(code)\n".utf8))
-      exit(1)
+      inference?.stop()
+      refuseStart(error)
     }
     for number in [SIGTERM, SIGINT] {
       signal(number, SIG_IGN)
@@ -65,8 +73,10 @@ import Foundation
         // Stop accepting, then let accepted requests finish (bounded below launchd's
         // 20-second exit timeout) before exiting.
         server.stop()
+        inference?.stop()
         DispatchQueue.global().async {
           _ = server.waitForConnections(timeout: drainSeconds)
+          _ = inference?.waitForConnections(timeout: drainSeconds)
           server.removeFileHelperCopy()
           exit(0)
         }
@@ -78,6 +88,13 @@ import Foundation
     while true {
       try? await Task.sleep(nanoseconds: 3_600_000_000_000)
     }
+  }
+
+  /// Names the failed start by its fixed code on standard error, which launchd keeps, and exits.
+  static func refuseStart(_ error: Error) -> Never {
+    let code = (error as? BridgeStartError)?.rawValue ?? BridgeStartError.socketFailed.rawValue
+    FileHandle.standardError.write(Data("\(code)\n".utf8))
+    exit(1)
   }
 
   static let drainSeconds: TimeInterval = 15

@@ -1,4 +1,10 @@
 export {
+  APPLE_CONTEXT_TOKENS,
+  APPLE_DEFAULT_REPLY_TOKENS,
+  createAppleOnDeviceClient,
+} from "./apple"
+export type { AppleFallbackReason, AppleOnDeviceConfig } from "./apple"
+export {
   DEFAULT_CHARS_PER_TOKEN,
   DEFAULT_MARGIN_RATIO,
   estimateTokens,

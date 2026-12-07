@@ -22,6 +22,19 @@ public struct BridgeOptions: Equatable {
   /// same checks as the copy directory. Absent means `IdempotencyJournal.directoryName` in the
   /// user's cache directory.
   public var idempotencyDir: String? = nil
+  /// The on-device model socket (#1064), served beside the bridge socket for one other user:
+  /// the data plane, which holds prompts the gate must never see. Both flags or neither.
+  public var inference: InferenceOptions? = nil
+}
+
+/// Where the on-device model is served and for whom.
+public struct InferenceOptions: Equatable {
+  public var socket: String
+  public var peerUser: String
+  public init(socket: String, peerUser: String) {
+    self.socket = socket
+    self.peerUser = peerUser
+  }
 }
 
 /// How the executable runs, chosen from its arguments only.
@@ -43,7 +56,8 @@ public enum HelperMode: Equatable {
       guard
         [
           "--socket", "--peer-user", "--things-scripts", "--file-helper", "--file-helper-sha256",
-          "--file-roots", "--file-helper-copy-dir", "--idempotency-dir",
+          "--file-roots", "--file-helper-copy-dir", "--idempotency-dir", "--inference-socket",
+          "--inference-peer-user",
         ].contains(flag), values[flag] == nil
       else { return nil }
       values[flag] = arguments[index + 1]
@@ -52,19 +66,29 @@ public enum HelperMode: Equatable {
       let scripts = values["--things-scripts"], let helper = values["--file-helper"],
       let sha256 = values["--file-helper-sha256"],
       ([socket, scripts, helper]
-        + [values["--file-roots"], values["--file-helper-copy-dir"], values["--idempotency-dir"]]
+        + [
+          values["--file-roots"], values["--file-helper-copy-dir"], values["--idempotency-dir"],
+          values["--inference-socket"],
+        ]
         .compactMap { $0 }).allSatisfy({
         $0.hasPrefix("/") && !$0.contains("\0")
       }),
       !peerUser.isEmpty, isSHA256(sha256)
     else { return nil }
+    // The on-device model's socket and its peer come together or not at all.
+    var inference: InferenceOptions?
+    switch (values["--inference-socket"], values["--inference-peer-user"]) {
+    case (nil, nil): inference = nil
+    case (let path?, let user?) where !user.isEmpty: inference = InferenceOptions(socket: path, peerUser: user)
+    default: return nil
+    }
     let roots = values["--file-roots"]
     return .bridge(
       BridgeOptions(
         socket: socket, peerUser: peerUser, thingsScripts: scripts, fileHelper: helper,
         fileHelperSHA256: sha256, fileRoots: roots,
         fileHelperCopyDir: values["--file-helper-copy-dir"],
-        idempotencyDir: values["--idempotency-dir"]))
+        idempotencyDir: values["--idempotency-dir"], inference: inference))
   }
 
   /// Only request mode ends with its parent. The bridge is started by launchd and lives
@@ -373,9 +397,15 @@ func within(
   }
 }
 
+/// Turns one request frame body into one response body. The bridge and the on-device model
+/// socket each have their own, so a socket serves only its own ops.
+public protocol FrameHandler: Sendable {
+  func handle(_ body: Data) async -> Data
+}
+
 /// Turns one request body into one response body. Holds no tokens and makes no approval,
 /// policy or audit decision: the gate has made them before it calls.
-public final class BridgeHandler: @unchecked Sendable {
+public final class BridgeHandler: FrameHandler, @unchecked Sendable {
   let scripts: [String: Data]
   let fileHelper: PinnedExecutable
   let roots: ApprovedRoots
@@ -551,17 +581,21 @@ public enum BridgeStartError: String, Error {
   case socketFailed = "socket_failed"
 }
 
-/// Listens on a Unix socket and serves one request per connection.
-public final class BridgeServer: @unchecked Sendable {
+/// The limits every socket server shares.
+public enum BridgeServerLimits {
   public static let defaultMaxConnections = 8
   /// The whole request (header and body) must arrive within this, and each response write
   /// within it too.
   public static let ioTimeoutSeconds: TimeInterval = 10
+}
+
+/// Listens on a Unix socket and serves one request per connection to its handler.
+public final class BridgeServer<Handler: FrameHandler>: @unchecked Sendable {
 
   let path: String
   let peerUID: uid_t
   let credentials: PeerCredentials
-  let handler: BridgeHandler
+  let handler: Handler
   let maxConnections: Int
   let ioTimeout: TimeInterval
   private let idle = NSCondition()
@@ -570,9 +604,9 @@ public final class BridgeServer: @unchecked Sendable {
   private var boundInode: ino_t?
 
   public init(
-    path: String, peerUID: uid_t, credentials: PeerCredentials, handler: BridgeHandler,
-    maxConnections: Int = BridgeServer.defaultMaxConnections,
-    ioTimeout: TimeInterval = BridgeServer.ioTimeoutSeconds
+    path: String, peerUID: uid_t, credentials: PeerCredentials, handler: Handler,
+    maxConnections: Int = BridgeServerLimits.defaultMaxConnections,
+    ioTimeout: TimeInterval = BridgeServerLimits.ioTimeoutSeconds
   ) {
     self.ioTimeout = ioTimeout
     self.path = path
@@ -635,12 +669,6 @@ public final class BridgeServer: @unchecked Sendable {
       unlink(path)
     }
     boundInode = nil
-  }
-
-  /// Deletes the file helper's private copy. Called after `waitForConnections`, once no
-  /// accepted request can still run it.
-  public func removeFileHelperCopy() {
-    handler.fileHelper.remove()
   }
 
   /// Waits until no accepted connection is still being served, or the timeout passes. True
@@ -729,6 +757,14 @@ public final class BridgeServer: @unchecked Sendable {
   }
 }
 
+extension BridgeServer where Handler == BridgeHandler {
+  /// Deletes the file helper's private copy. Called after `waitForConnections`, once no
+  /// accepted request can still run it.
+  public func removeFileHelperCopy() {
+    handler.fileHelper.remove()
+  }
+}
+
 /// A socket timeout for `seconds`, never zero (which would mean no timeout).
 private func interval(_ seconds: TimeInterval) -> timeval {
   let whole = Int(seconds)
@@ -787,7 +823,7 @@ private func send(_ fd: Int32, _ body: Data) {
   _ options: BridgeOptions, runner: ProcessRunner = SystemProcessRunner(),
   credentials: PeerCredentials = SocketPeerCredentials(),
   store: @escaping @MainActor () -> CalendarStore
-) throws -> BridgeServer {
+) throws -> BridgeServer<BridgeHandler> {
   guard let peerUID = userID(named: options.peerUser) else {
     throw BridgeStartError.peerUserUnknown
   }
