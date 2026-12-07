@@ -220,17 +220,23 @@ function modelProblem(provider: DraftProvider): string | undefined {
   return undefined
 }
 
-/** Who holds each kind in the other buckets, for the picker and the one-bucket rule. */
-export function kindOwners(
-  draft: readonly DraftBucket[],
-  exceptKey: string
-): Map<InferenceTaskKind, string> {
-  const owners = new Map<InferenceTaskKind, string>()
-  for (const bucket of draft) {
-    if (bucket.key === exceptKey) continue
-    for (const kind of bucket.kinds) owners.set(kind, bucket.name)
+/**
+ * The kinds of `kinds` that an earlier bucket also holds, with that bucket's name. Such a kind
+ * reaches the later bucket only when every earlier match is skipped, for example when the
+ * request is longer than the earlier bucket's input limit.
+ */
+export function fallThroughKinds(
+  kinds: readonly InferenceTaskKind[],
+  earlier: readonly DraftBucket[]
+): Map<InferenceTaskKind, string[]> {
+  const found = new Map<InferenceTaskKind, string[]>()
+  for (const kind of kinds) {
+    const names = earlier
+      .filter((bucket) => bucket.kinds.includes(kind))
+      .map((bucket) => bucket.name)
+    if (names.length > 0) found.set(kind, names)
   }
-  return owners
+  return found
 }
 
 /** What is wrong with one bucket, against the rest of the list. Empty when it can be applied. */
@@ -247,12 +253,6 @@ export function bucketProblems(
     problems.name = "Another bucket already has this name."
 
   if (bucket.kinds.length === 0) problems.kinds = "Pick at least one task kind."
-  else {
-    const owners = kindOwners(others, bucket.key)
-    const taken = bucket.kinds.filter((kind) => owners.has(kind))
-    if (taken.length > 0)
-      problems.kinds = `${taken.join(", ")} already ${taken.length === 1 ? "sits" : "sit"} in another bucket.`
-  }
 
   const limit = bucket.maxInputTokens.trim()
   if (limit !== "") {

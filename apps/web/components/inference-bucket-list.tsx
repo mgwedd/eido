@@ -7,12 +7,13 @@ import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import {
+  fallThroughKinds,
   keyFlag,
   providerLabel,
   type DraftBucket,
   type DraftProvider,
 } from "@/lib/admin/inference"
-import type { InferenceVendor } from "@eido/schemas"
+import type { InferenceTaskKind, InferenceVendor } from "@eido/schemas"
 
 /** The providers a bucket tries in order, ending with the implicit local model. */
 function Chain({ bucket }: { bucket: DraftBucket }) {
@@ -54,6 +55,7 @@ function BucketCard({
   bucket,
   index,
   count,
+  fallThrough,
   selected,
   keySet,
   onSelect,
@@ -61,6 +63,8 @@ function BucketCard({
 }: {
   bucket: DraftBucket
   index: number
+  /** Kinds an earlier bucket also holds: this bucket gets them only when that one is skipped. */
+  fallThrough: readonly InferenceTaskKind[]
   count: number
   selected: boolean
   keySet: (vendor: InferenceVendor) => boolean
@@ -109,6 +113,12 @@ function BucketCard({
                 </Badge>
               ))}
             </span>
+            {fallThrough.length === 0 ? null : (
+              <span className="text-xs text-muted-foreground">
+                Fall-through for {fallThrough.join(", ")}: used when an earlier
+                bucket does not match.
+              </span>
+            )}
             <Chain bucket={bucket} />
             {flag === undefined ? null : (
               <span className="flex items-center gap-1.5 text-xs text-destructive">
@@ -190,6 +200,9 @@ function BucketList({
             bucket={bucket}
             index={index}
             count={buckets.length}
+            fallThrough={[
+              ...fallThroughKinds(bucket.kinds, buckets.slice(0, index)).keys(),
+            ]}
             selected={bucket.key === selected}
             keySet={keySet}
             onSelect={() => onSelect(bucket.key)}

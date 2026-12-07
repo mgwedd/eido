@@ -7,6 +7,7 @@ import {
   changeKey,
   changedRows,
   checkedRoutes,
+  fallThroughKinds,
   fromRoutes,
   keyFlag,
   listProblem,
@@ -116,21 +117,30 @@ describe("bucketProblems", () => {
     ).toBe("Another bucket already has this name.")
   })
 
-  it("needs a kind, and one no other bucket holds", () => {
+  it("needs a kind, and lets another bucket hold the same one", () => {
     expect(
       bucketProblems(bucket({ kinds: [] }), others, capabilities).kinds
     ).toBe("Pick at least one task kind.")
-    expect(
-      bucketProblems(bucket({ kinds: ["ask.plan"] }), others, capabilities)
-        .kinds
-    ).toBe("ask.plan already sits in another bucket.")
     expect(
       bucketProblems(
         bucket({ kinds: ["ask.plan", "ask.answer"] }),
         others,
         capabilities
       ).kinds
-    ).toBe("ask.plan, ask.answer already sit in another bucket.")
+    ).toBeUndefined()
+  })
+
+  it("names the earlier buckets that hold a kind, and only those", () => {
+    const found = fallThroughKinds(
+      ["digest.summarize", "ask.plan", "propose.intents"],
+      [summaries, privateAsks]
+    )
+    expect([...found]).toStrictEqual([
+      ["digest.summarize", ["Summaries"]],
+      ["ask.plan", ["Private asks"]],
+    ])
+    expect(fallThroughKinds(["ask.plan"], [summaries]).size).toBe(0)
+    expect(fallThroughKinds(["ask.plan"], []).size).toBe(0)
   })
 
   it("takes a limit of 1 to 1,000,000 whole tokens", () => {

@@ -342,19 +342,44 @@ describe("editing a bucket", () => {
     expect(text()).toContain("Another bucket already has this name.")
   })
 
-  it("keeps a kind from a second bucket and a local-only kind from a vendor", async () => {
+  it("keeps a local-only kind from a vendor, and leaves a kind another bucket holds open", async () => {
     stubGate()
     await render()
     const chip = (kind: string) => button(container, kind)
     // Summaries holds a vendor, so only remote-eligible kinds are open to it.
     expect(chip("ask.plan").disabled).toBe(true)
-    expect(chip("ask.plan").title).toBe("In Private asks")
-    expect(chip("propose.intents").disabled).toBe(true)
-    expect(chip("propose.intents").title).toBe(
+    expect(chip("ask.plan").title).toBe(
       "Stays on this Mac while a vendor is in the chain."
     )
-    expect(chip("extraction.fields").title).toBe("In Extraction")
+    expect(chip("extraction.fields").disabled).toBe(false)
+    expect(chip("extraction.fields").title).toBe("")
     expect(chip("digest.summarize").getAttribute("aria-pressed")).toBe("true")
+  })
+
+  it("lets a later bucket take a kind an earlier one holds, and says it is a fall-through", async () => {
+    const gate = stubGate()
+    await render()
+    expect(text()).not.toContain("Fall-through")
+    expect(text()).not.toContain("also sits in")
+    await pick("3, Extraction")
+    await click(container, "digest.summarize")
+    expect(text()).toContain(
+      "digest.summarize also sits in Summaries, which comes first. This bucket takes it only when that one does not match."
+    )
+    await apply()
+    expect(text()).not.toContain("Another bucket")
+    expect(text()).toContain(
+      "Fall-through for digest.summarize: used when an earlier bucket does not match."
+    )
+    await pick("1, Summaries")
+    expect(text()).not.toContain("also sits in")
+    await click(container, "Review and sign")
+    await sign()
+    expect(sentList(gate).buckets.map((b) => b.kinds)).toStrictEqual([
+      ["digest.summarize", "conversation.compact"],
+      ["ask.plan", "ask.answer"],
+      ["digest.summarize", "extraction.fields"],
+    ])
   })
 
   it("adds and removes a kind", async () => {

@@ -28,7 +28,7 @@ import {
   TASK_KINDS,
   VENDOR_LABELS,
   bucketProblems,
-  kindOwners,
+  fallThroughKinds,
   localOnlyKinds,
   moveItem,
   newVendorProvider,
@@ -350,7 +350,10 @@ function BucketEditor({
   const problems = showErrors
     ? bucketProblems(bucket, others, capabilities)
     : {}
-  const owners = kindOwners(others, bucket.key)
+  const fallThrough = fallThroughKinds(
+    bucket.kinds,
+    others.slice(0, position - 1)
+  )
   const blocked = localOnlyKinds(bucket.kinds, capabilities)
   const hasVendor =
     typeof bucket.provider !== "string" ||
@@ -406,19 +409,16 @@ function BucketEditor({
             className="flex-wrap"
           >
             {TASK_KINDS.map((kind) => {
-              const owner = owners.get(kind)
               const barred = hasVendor && !eligible.includes(kind)
               return (
                 <ToggleGroupItem
                   key={kind}
                   value={kind}
-                  disabled={owner !== undefined || barred}
+                  disabled={barred}
                   title={
-                    owner !== undefined
-                      ? `In ${owner}`
-                      : barred
-                        ? "Stays on this Mac while a vendor is in the chain."
-                        : undefined
+                    barred
+                      ? "Stays on this Mac while a vendor is in the chain."
+                      : undefined
                   }
                   className="min-h-11 font-mono"
                 >
@@ -428,11 +428,23 @@ function BucketEditor({
             })}
           </ToggleGroup>
           <FieldDescription>
-            One to eight. A kind sits in one bucket only.{" "}
+            One to eight. A kind may sit in several buckets: the first whose
+            input limit fits takes it.{" "}
             {eligible.length === 0
               ? "No kind may leave this Mac."
               : `Vendors serve ${eligible.join(", ")} only; the other kinds stay on this Mac.`}
           </FieldDescription>
+          {fallThrough.size === 0 ? null : (
+            <p className="text-sm text-muted-foreground">
+              {[...fallThrough]
+                .map(
+                  ([kind, names]) =>
+                    `${kind} also sits in ${names.join(", ")}, which comes first.`
+                )
+                .join(" ")}{" "}
+              This bucket takes it only when that one does not match.
+            </p>
+          )}
           {problems.kinds === undefined ? null : (
             <FieldError>{problems.kinds}</FieldError>
           )}
