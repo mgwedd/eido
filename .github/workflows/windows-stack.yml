@@ -79,8 +79,13 @@ jobs:
         shell: pwsh
         run: node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts infra/llama/bin.ts fetch --build-only
 
+      # Setup ends by running the doctor, which fails here (no Tailscale, no model, no llama-server),
+      # so its exit code is not the check. What matters is the settings file it wrote.
       - name: Setup (writes the development vault settings)
-        run: pnpm stack:setup
+        run: |
+          pnpm stack:setup --no-serve || echo "setup exited $? (its closing doctor; see the checks above)"
+          grep -E '^EIDO_DEV_VAULT=' "$LOCALAPPDATA/eido-dev/stack.env" \
+            || { echo "setup did not write the development vault settings"; exit 1; }
 
       # Informational: with no model and no running llama-server the doctor reports failures
       # that a start allows (the Admin page downloads a model). Start runs the blocking subset.
