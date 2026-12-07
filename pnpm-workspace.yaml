@@ -24,6 +24,9 @@ minimumReleaseAgeExclude:
   - happy-dom
   - body-parser
   - fast-uri
+  # Next.js 16.5.1 security advisory (#1149), published 2026-12-07; remove once it ages out on 2026-12-14.
+  - next
+  - "@next/*"
 strictDepBuilds: true
 # pdfjs-dist (core's PDF parser, #43) lists a native canvas as optional; the parsers only read text
 # and raw image pixels, so the native module is never installed.

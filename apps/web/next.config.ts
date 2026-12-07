@@ -35,7 +35,8 @@ const nextConfig: NextConfig = {
   // `next dev` rewrites apps/web/AGENTS.md on every run unless this is off (#377).
   agentRules: false,
   // `forbidden()` answers refused pages with a real 403 (app/forbidden.tsx, #370).
-  experimental: { authInterrupts: true },
+  // `agentUpgrade: "security"` lets Next.js nudge agents about security releases only.
+  experimental: { authInterrupts: true, agentUpgrade: "security" },
   transpilePackages: ["@eido/ui"],
   allowedDevOrigins: tailnetHost ? [tailnetHost] : [],
   headers() {

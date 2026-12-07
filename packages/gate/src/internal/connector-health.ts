@@ -24,9 +24,10 @@ export type ReadAttempt = {
 }
 
 /**
- * The read-only projection served to the data plane and Today API. A connector whose manifest
- * sets a daily rate limit also reports today's request count and limit; once the budget is spent
- * it shows as degraded with "Daily limit" until the next local midnight (`nextSyncAt`).
+ * The read-only projection served to the data plane and Today API. A connector with a daily
+ * request limit (its manifest's, or the Google default for Gmail and Drive) also reports today's
+ * request count and limit; once the budget is spent it shows as degraded with "Daily limit" until
+ * the next local midnight (`nextSyncAt`).
  */
 export function getConnectorHealth(
   db: DatabaseSync,
@@ -212,14 +213,18 @@ export function recordConnectorReadSuccess(
   }
 }
 
-/** Record a network/handshake failure using the manifest's breaker and backoff policy. */
+/**
+ * Record a network/handshake failure, or a rate limit, using the manifest's breaker and backoff
+ * policy. An upstream `Retry-After` (already capped by the caller) sets the floor of the wait.
+ */
 export function recordConnectorReadFailure(
   db: DatabaseSync,
   name: string,
-  errorCode: "handshake_failed" | "timeout" | "unavailable",
+  errorCode: "handshake_failed" | "timeout" | "unavailable" | "rate_limited",
   attempt: ReadAttempt,
   now = Date.now(),
-  random = Math.random
+  random = Math.random,
+  retryAfterMs = 0
 ): void {
   const row = db
     .prepare(
@@ -241,10 +246,12 @@ export function recordConnectorReadFailure(
   const ceiling = Math.min(maxMs, baseMs * BACKOFF_FACTOR ** (failures - 1))
   const state = failures >= failureThreshold ? "open" : "degraded"
   const jittered = jitter ? Math.floor(random() * ceiling) : ceiling
-  const delay =
+  const delay = Math.max(
+    retryAfterMs,
     state === "open"
       ? Math.max(jittered, manifest.health.breaker.halfOpenProbeAfterMs)
       : jittered
+  )
   db.prepare(
     `UPDATE connectors SET health = ?, consecutive_failures = ?,
        next_attempt_at = ?, last_error = ?, probe_started_at = NULL,
