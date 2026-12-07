@@ -105,6 +105,102 @@ verification runs on the intended Mac host against a dedicated synthetic calenda
 and reminder list only, deleted afterwards; do not capture personal content in
 issue comments or logs.
 
+## Live EventKit check (#766)
+
+This is the owner's run of the live checks for #79 and #766, on the Mac host, with a
+signed Helper that holds the Calendar grant. Everything below uses a scratch
+calendar and invented titles. Record counts and pass or fail in #766; never paste
+titles, notes, locations or ids from a real calendar.
+
+Setup, the permission grant and the pin are in
+[Build and permission setup](#build-and-permission-setup). The commands that
+check connector health (`/connectors/apple-eventkit/connected`), find the calendar
+id with `list_calendars`, set `EIDO_APPLE_CALENDARS` to that one id and read
+`list_events` by hand are in the "Live check (#766)" section of
+[`infra/connectors.md`](../../infra/connectors.md); do its steps 1 to 4 first. Do
+not run the stack on a host you use for anything else: use a disposable macOS user,
+non-default ports and a temporary data directory.
+
+Create these in the calendar named `Eido synthetic` (and no other events in it).
+Four items come from three events, because a repeating event is read as one item
+per occurrence:
+
+| Event     | Create it as                                     | Items |
+| --------- | ------------------------------------------------ | ----- |
+| plain     | one event tomorrow, 09:00 to 09:30               | 1     |
+| all-day   | an all-day event the day after tomorrow          | 1     |
+| repeating | weekly from tomorrow, ending after 2 occurrences | 2     |
+
+Then run the sequence. Each row is read from the `apple_calendar_synced` line that
+core logs after a sync (every five minutes). The fields are counts only; the line
+carries no title. `skipped` and `dropped` stay 0 throughout.
+
+| Step | Do                                                                     | Expect in the log                      | Index afterwards              |
+| ---- | ---------------------------------------------------------------------- | -------------------------------------- | ----------------------------- |
+| 1    | Wait for the first sync after creating the events.                     | `fetched` 4, `ingested` 4, `retired` 0 | 4 live items for the calendar |
+| 2    | Change nothing; wait for the next sync.                                | `fetched` 4, `ingested` 0, `retired` 0 | unchanged                     |
+| 3    | Delete the plain event; wait for the next sync.                        | `fetched` 3, `ingested` 0, `retired` 1 | 3 live items                  |
+| 4    | Add an event that started 15 days ago and ends tomorrow; wait.         | `fetched` 4, `ingested` 1, `retired` 0 | 4 live items                  |
+| 5    | Delete that event; wait.                                               | `fetched` 3, `ingested` 0, `retired` 1 | 3 live items                  |
+| 6    | Delete the calendar; set `EIDO_APPLE_CALENDARS` back and restart core. | none                                   | none                          |
+
+Step 4 is the #774 check: EventKit's `predicateForEvents` returns an event that
+overlaps the window, and core retires such an event when a whole read no longer
+returns it. Hand-run `list_events` over the same window first and count that it
+includes the long event. No other calendar may appear in any log line. With no
+default or assigned entity nothing is stored and `ingested` is 0.
+
+The #816 check needs four more events, read by hand with `list_events` and then
+through the gate's `GET /apple/events`: a plain event, an event with an invited
+attendee, a repeating event, and one occurrence of it edited on its own. Expect
+`hasAttendees` true only on the invited event and `recurring` true on the last two,
+which also carry `recurrence:` ids.
+
+Writes go through the request box, which proposes Apple event and reminder
+intents (`apple.event_create`, `apple.event_update`, `apple.reminder_create`,
+`apple.reminder_complete`) while `EIDO_APPLE_CALENDARS` is set. Run them against
+the scratch calendar and a scratch Reminders list named `Eido synthetic`:
+
+1. Ask for a new event in the scratch calendar, approve it with the passkey. Pass:
+   the event appears in Calendar.app, and `/activity` lists the executed intent
+   (its audit row).
+2. Ask to change that event's time, approve. Pass: Calendar.app shows the new time.
+3. Ask for a reminder in the scratch list, approve, then ask to complete it and
+   approve. Pass: Reminders.app shows it created, then completed.
+4. Deletes: nothing offers one, and that is the pass. The Helper has no delete operation and no
+   `apple.*` delete kind exists (#890 was closed as not planned). Do not call the
+   Helper's operations by hand in place of these steps; that skips the approval the
+   check is about.
+
+### What the automated tests cover and what only the live run proves
+
+`sync.test.ts` in `packages/core/src/connectors/apple-calendar` replays the
+sequence against a fake gate read client (the describe block "the live check
+sequence (#766)": steps 1 to 3 in one test, steps 4 and 5 in another). It asserts
+the `fetched`, `ingested` and `retired` counts of those steps from core's side, and
+that core reads only the enabled calendar over the 14-day to 180-day window. The
+Helper's own tests (`swift test --package-path apps/helper`) run against an
+in-memory fake store and cover its protocol, range and all-day rules,
+recurrence and attendee flags, skipped-item counts and the refusal of delete.
+Neither touches a real calendar database or a macOS permission.
+
+Only a signed Helper with the Calendar grant, reading a real calendar, can show:
+
+- the grant is attributed to the exact installed binary and launch context, and
+  a missing grant returns `permission_denied` rather than an empty calendar;
+- EventKit's `predicateForEvents` returns an event that started before the window
+  and ends inside it (the fake store returns whatever the test puts in it);
+- EventKit expands a repeating series into occurrences with the
+  `recurrence:<id>:<UTC start>` ids the Helper builds, and a detached occurrence is
+  read as its own item;
+- `hasAttendees` and `recurring` come out right for events created by Calendar.app;
+- an all-day event lands on its own date on the host's time zone and daylight
+  saving rules;
+- a read of a real store finishes inside the Helper's 30-second limit.
+
+That is the accepted limit of the automated work: these six points stay with the
+owner's run, recorded in #766, and are not claimed by any test.
+
 ## One-request process protocol
 
 Write one UTF-8 JSON object to stdin, then close stdin. The process writes one
