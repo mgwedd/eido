@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InferenceVendor",
+  "description": "A remote model vendor the gate may call (ADR 0012, decision 9). Each has exactly one host, listed in INFERENCE_VENDOR_HOSTS.",
+  "type": "string",
+  "enum": ["anthropic", "openai", "gemini"]
+}

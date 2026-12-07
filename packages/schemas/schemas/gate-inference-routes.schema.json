@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateInferenceRoutes",
+  "description": "The owner-signed, ordered inference bucket list (ADR 0012, decisions 3 and 4): the body of GET /inference/routes on the data-plane socket, and the list a signed change replaces whole. First matching bucket wins; no match means local. Stored only through a signed policy.set control approval on target inference-routes. Holds no keys.",
+  "type": "object",
+  "properties": {
+    "buckets": {
+      "type": "array",
+      "maxItems": 16,
+      "items": { "$ref": "inference-bucket.schema.json" }
+    }
+  },
+  "required": ["buckets"],
+  "additionalProperties": false
+}

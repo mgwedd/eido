@@ -54,6 +54,14 @@ export {
   validateGateFileRootsPrepared,
   validateGateFileRootsCompletion,
   validateGateFileRootsSaved,
+  validateGateInferenceRoutes,
+  validateGateInferenceRoutesPrepared,
+  validateGateInferenceRoutesCompletion,
+  validateGateInferenceRoutesSaved,
+  validateGateInferenceRemoteRequest,
+  validateGateInferenceRemoteReply,
+  validateInferenceBucket,
+  validateInferenceTaskKind,
   validateGateEditRequest,
   validateGateEnrolOptions,
   validateGateEnrolOptionsRequest,
@@ -176,6 +184,7 @@ export {
 export { validateConnectorManifest } from "./manifest"
 export { REVIEWED_MANIFESTS } from "./reviewed-manifests"
 export { WEB_PUSH_HOSTS } from "./web-push"
+export { INFERENCE_VENDOR_HOSTS } from "./inference-vendors"
 export { gateAuditDisplayActor } from "./gate-audit-display"
 export { allDayDate, appleEventDatesError } from "./apple-dates"
 export {

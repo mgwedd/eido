@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateInferenceRoutesSaved",
+  "description": "Response of POST /inference/routes/complete (#1055): the signed bucket list replaced the stored list.",
+  "type": "object",
+  "properties": {
+    "saved": { "const": true }
+  },
+  "required": ["saved"],
+  "additionalProperties": false
+}
