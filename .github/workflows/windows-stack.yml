@@ -83,7 +83,7 @@ jobs:
       # so its exit code is not the check. What matters is the settings file it wrote.
       - name: Setup (writes the development vault settings)
         run: |
-          pnpm stack:setup --no-serve || echo "setup exited $? (its closing doctor; see the checks above)"
+          pnpm stack:setup || echo "setup exited $? (its closing doctor; see the checks above)"
           grep -E '^EIDO_DEV_VAULT=' "$LOCALAPPDATA/eido-dev/stack.env" \
             || { echo "setup did not write the development vault settings"; exit 1; }
 
