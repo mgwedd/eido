@@ -11,6 +11,7 @@
     "tailscale",
     "stack",
     "backup",
+    "audit-review",
     "bridge",
     "llama",
     "host",
