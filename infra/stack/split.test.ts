@@ -210,7 +210,7 @@ describe("stack commands in split mode", () => {
     })
     expect(await main(["prod", "--background", "--no-serve"], w.deps)).toBe(0)
     expect(w.procs.map((p) => p.spec.name)).toEqual(["web"])
-    expect(w.procs[0]?.spec.env["EIDO_GATE_PHONE_PORT"]).toBe("8788")
+    expect(w.procs[0]?.spec.env["EIDO_GATE_PHONE_PORT"]).toBe("8791")
     expect(w.dirs).toContain(RUN)
     expect(w.dirs).not.toContain(`${STACK}/gate`)
     expect(w.dirs).not.toContain(`${STACK}/core`)
@@ -234,7 +234,7 @@ describe("stack commands in split mode", () => {
     w.out.length = 0
     expect(await main(["status", "--no-serve"], w.deps)).toBe(1)
     expect(w.out.slice(0, 4)).toEqual([
-      "gate: com.eido.plane.gate is running (pid 4242); 127.0.0.1:8788 health answers 200",
+      "gate: com.eido.plane.gate is running (pid 4242); 127.0.0.1:8791 health answers 200",
       `core: com.eido.plane.core is loaded but not running (state waiting, last exit code 78); ${LOGS}; 127.0.0.1:8789 health no answer`,
       "parser: com.eido.plane.parser is running (pid 4242)",
       "web: running (pid 1000, prod); 127.0.0.1:3000 listener pid 1000 (node); health answers 204",
@@ -254,7 +254,7 @@ describe("stack commands in split mode", () => {
     const w = world({ env: SPLIT, plane: { core: "not-loaded" } })
     await main(["status", "--no-serve"], w.deps)
     expect(w.out[0]).toBe(
-      "gate: com.eido.plane.gate is not installed; apply the plane script first (infra/plane-split.md); 127.0.0.1:8788 health no answer"
+      "gate: com.eido.plane.gate is not installed; apply the plane script first (infra/plane-split.md); 127.0.0.1:8791 health no answer"
     )
     expect(w.out[1]).toBe(
       "core: com.eido.plane.core is installed but not loaded; run the plane script again (infra/plane-split.md); 127.0.0.1:8789 health no answer"
@@ -505,7 +505,7 @@ describe("doctor in split mode", () => {
     })
     expect(await main(["doctor", "--no-serve"], w.deps)).toBe(0)
     expect(w.out).toContain(
-      "OK   ports: com.eido.plane.gate is running (pid 4242); http://127.0.0.1:8788/passkey/status answers 200"
+      "OK   ports: com.eido.plane.gate is running (pid 4242); http://127.0.0.1:8791/passkey/status answers 200"
     )
     expect(w.out).toContain(
       "OK   ports: com.eido.plane.core is running (pid 4242); http://127.0.0.1:8789/connectors/health answers 200"
@@ -562,7 +562,7 @@ describe("doctor in split mode", () => {
     })
     expect(await main(["doctor", "--no-serve"], w.deps)).toBe(1)
     expect(w.out).toContain(
-      "FAIL ports: com.eido.plane.gate is running (pid 4242); http://127.0.0.1:8788/passkey/status answers 503"
+      "FAIL ports: com.eido.plane.gate is running (pid 4242); http://127.0.0.1:8791/passkey/status answers 503"
     )
   })
 

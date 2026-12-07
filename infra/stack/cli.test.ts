@@ -62,7 +62,7 @@ describe("start", () => {
     expect(w.serve.Web?.[`${HOST}:8443`]?.Handlers).toEqual({
       "/": { Proxy: "http://127.0.0.1:3000" },
       "/api/core": { Proxy: "http://127.0.0.1:8789" },
-      "/api/gate": { Proxy: "http://127.0.0.1:8788" },
+      "/api/gate": { Proxy: "http://127.0.0.1:8791" },
     })
     expect(JSON.stringify(w.serve.Web?.[`${HOST}:443`])).toBe(before443)
     // The host comes from tailscale status, never from the config.
@@ -129,11 +129,11 @@ describe("start", () => {
         EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
         EIDO_GATE_SIMPLEFIN: "1",
       },
-      foreign: { 8790: "p77\ncnode\n" },
+      foreign: { 8792: "p77\ncnode\n" },
     })
     expect(await main(["dev", "--no-serve"], w.deps)).toBe(1)
     expect(w.err).toContain(
-      "FAIL: port 8790 (gate egress proxy) is in use by pid 77 (node); stop it or set EIDO_GATE_EGRESS_PORT"
+      "FAIL: port 8792 (gate egress proxy) is in use by pid 77 (node); stop it or set EIDO_GATE_EGRESS_PORT"
     )
     expect(w.procs).toEqual([])
   })
@@ -312,7 +312,7 @@ describe("status", () => {
     w.out.length = 0
     expect(await main(["status"], w.deps)).toBe(0)
     expect(w.out[0]).toBe(
-      "gate: running (pid 1000, dev); 127.0.0.1:8788 listener pid 1000 (node); health answers 200"
+      "gate: running (pid 1000, dev); 127.0.0.1:8791 listener pid 1000 (node); health answers 200"
     )
     expect(w.out[2]).toBe(
       "web: running (pid 1002, dev); 127.0.0.1:3000 listener pid 1002 (node); health answers 204"
@@ -331,7 +331,7 @@ describe("status", () => {
     )
     expect(await main(["status", "--no-serve"], w.deps)).toBe(1)
     expect(w.out).toEqual([
-      "gate: not started by the stack; 127.0.0.1:8788 nothing listening; health no answer",
+      "gate: not started by the stack; 127.0.0.1:8791 nothing listening; health no answer",
       "core: not started by the stack; 127.0.0.1:8789 nothing listening; health no answer",
       "web: stale pid file (pid 4242 is gone); 127.0.0.1:3000 nothing listening; health no answer",
       "login agent: not installed (pnpm stack:install starts the stack at login)",

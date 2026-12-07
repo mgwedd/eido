@@ -25,7 +25,7 @@ describe("parseEdgeConfig", () => {
       port: 8443,
       webPort: 3000,
       corePort: 8789,
-      gatePort: 8788,
+      gatePort: 8791,
     })
     expect(DEFAULT_EIDO_PORT).toBe(8443)
   })
@@ -82,7 +82,7 @@ describe("applyCommands", () => {
         "--bg",
         "--https=8443",
         "--set-path=/api/gate",
-        "http://127.0.0.1:8788",
+        "http://127.0.0.1:8791",
       ],
     ])
   })

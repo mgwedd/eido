@@ -59,7 +59,7 @@ The steps below set up the whole stack on the Mac that will host Eido. Run them 
 
    It asks for the gate keychain password, a contact address for web push (`EIDO_PUSH_VAPID_SUBJECT`, a `mailto:` value) and the Gmail client IDs (press Enter to skip them). The enrolment code expires after 10 minutes.
 
-4. Confirm web (3000), core (8789), the gate (8788) and the supervisor are running:
+4. Confirm web (3000), core (8789), the gate (8791) and the supervisor are running:
 
    ```bash
    pnpm stack:status

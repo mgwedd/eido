@@ -14,7 +14,7 @@ The phone PWA and the Mac browser reach three things: the Next shell, core's API
 | ----------- | ----------------------- | ------------------------------------------ |
 | `/`         | `http://127.0.0.1:3000` | Next: shell, service worker, manifest      |
 | `/api/core` | `http://127.0.0.1:8789` | core's API, no auth                        |
-| `/api/gate` | `http://127.0.0.1:8788` | the gate's phone listener: passkey session |
+| `/api/gate` | `http://127.0.0.1:8791` | the gate's phone listener: passkey session |
 
 - **Eido has its own HTTPS port, 8443.** The origin is `https://<host>.ts.net:8443`. The issue text assumed port 443; that is superseded, because the host runs other tailnet apps that `tailscale serve` exposes on 443, and Eido must not collide with them.
 - **No other route on Eido's port.** Never the gate's control socket (enrolment codes and the other owner-local commands, #78): it is a Unix socket, Mac-local only. The gate's admin routes are not on it: they are phone-listener routes under `/api/gate`, reachable through this origin behind the passkey tiers of ADR 0009. Routes on other ports belong to other apps and are left alone.
@@ -42,7 +42,7 @@ Serve proxies only to `http://127.0.0.1` targets, so each backend binds loopback
 
 - Next: `127.0.0.1:3000`.
 - Core: `EIDO_CORE_HOST=127.0.0.1`, `EIDO_CORE_PORT=8789` (core's default). 8787 belongs to another app on the host, which also serves it through `tailscale serve`, so it is not an Eido default (#372).
-- Gate phone listener: `EIDO_GATE_PHONE_HOST=127.0.0.1`, `EIDO_GATE_PHONE_PORT=8788`. The listener has no default port; 8788 is the script's default.
+- Gate phone listener: `EIDO_GATE_PHONE_HOST=127.0.0.1`, `EIDO_GATE_PHONE_PORT=8791`. The listener has no default port; 8791 is the script's default.
 - Core's `EIDO_CORE_BASE_PATH` and `EIDO_CORE_ALLOWED_HOSTS`, and the gate's `EIDO_GATE_PHONE_BASE_PATH` and `EIDO_GATE_PHONE_ALLOWED_HOSTS`, follow from the measurements below: serve strips the mount prefix, so both base paths are empty.
 
 ## Serve behaviour (measured)

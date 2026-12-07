@@ -83,7 +83,7 @@ describe("settingProblem", () => {
     expect(settingProblem("EIDO_GATE_EGRESS_PORT", "0")).toMatch(
       /EIDO_GATE_EGRESS_PORT/
     )
-    expect(settingProblem("EIDO_GATE_EGRESS_PORT", "8790")).toBeUndefined()
+    expect(settingProblem("EIDO_GATE_EGRESS_PORT", "8792")).toBeUndefined()
     expect(settingProblem("EIDO_PUSH_VAPID_SUBJECT", "owner")).toBe(
       "EIDO_PUSH_VAPID_SUBJECT must be a mailto: address or an https: URL"
     )
@@ -385,9 +385,9 @@ describe("applyStackSettings", () => {
     expect(
       applyStackSettings(
         { EIDO_WEB_PORT: "4000", EIDO_CORE_PORT: undefined },
-        { EIDO_WEB_PORT: "3001", EIDO_CORE_PORT: "8790" }
+        { EIDO_WEB_PORT: "3001", EIDO_CORE_PORT: "8792" }
       )
-    ).toEqual({ EIDO_WEB_PORT: "4000", EIDO_CORE_PORT: "8790" })
+    ).toEqual({ EIDO_WEB_PORT: "4000", EIDO_CORE_PORT: "8792" })
   })
 })
 

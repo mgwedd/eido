@@ -11,7 +11,7 @@ export const DEFAULT_WEB_PORT = 3000
 /** Core's own default (`DEFAULT_CORE_PORT` in packages/core/src/main.ts). */
 export const DEFAULT_CORE_PORT = 8789
 /** The gate's phone listener has no default; EIDO_GATE_PHONE_PORT must be set to this. */
-export const DEFAULT_GATE_PORT = 8788
+export const DEFAULT_GATE_PORT = 8791
 
 export type EdgeConfig = {
   /** The HTTPS port serve listens on for Eido. */

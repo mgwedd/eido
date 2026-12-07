@@ -64,7 +64,7 @@ export async function loadWebSessionPublicKey(): Promise<KeyObject | null> {
   const existing = getWebSessionPublicKey()
   if (existing) return existing
 
-  const gatePort = process.env["EIDO_GATE_PHONE_PORT"] ?? "8788"
+  const gatePort = process.env["EIDO_GATE_PHONE_PORT"] ?? "8791"
   const gateHost = process.env["EIDO_GATE_PHONE_HOST"] ?? "127.0.0.1"
   try {
     const res = await fetch(`http://${gateHost}:${gatePort}/auth/jwt-key`, {

@@ -99,14 +99,14 @@ describe("host plane plan", () => {
     })
     expect(
       await plane(
-        ["plan", "--egress-port", "8790", "--node", "/usr/local/bin/node"],
+        ["plan", "--egress-port", "8792", "--node", "/usr/local/bin/node"],
         h.deps
       )
     ).toBe(0)
     expect(h.calls).not.toContain("tailscale status --json")
     const script = h.out.join("\n")
     expect(script).toContain("<string>https://box.example.ts.net:8443</string>")
-    expect(script).toContain("port { 8790, 8080 } user 452")
+    expect(script).toContain("port { 8792, 8080 } user 452")
     expect(script).toContain("<string>/usr/local/bin/node</string>")
   })
 

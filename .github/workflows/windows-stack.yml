@@ -2,7 +2,7 @@ name: windows-stack
 
 # Runs the real stack lifecycle on a windows-latest runner, a throwaway VM (#813): `stack:setup`,
 # `stack:prod --background`, `stack:status`, `stack:stop`, then `netstat -ano -p TCP` for a listener
-# on 3000, 8788 or 8789, and `stack:status` once more. Not a required check; `ci.yml`'s `check` is
+# on 3000, 8791 or 8789, and `stack:status` once more. Not a required check; `ci.yml`'s `check` is
 # unchanged. What a runner cannot show is listed in infra/README.md ("Windows and Linux").
 #
 # The runner has no Tailscale, so the stack starts with `--no-serve` (backends only, no serve routes),
@@ -78,10 +78,10 @@ jobs:
 
       - name: Ports are free before the start
         run: |
-          if netstat -ano -p TCP | grep -E ':(3000|8788|8789)[[:space:]]+[^[:space:]]+[[:space:]]+LISTENING'; then
+          if netstat -ano -p TCP | grep -E ':(3000|8791|8789)[[:space:]]+[^[:space:]]+[[:space:]]+LISTENING'; then
             echo "a port the stack uses is already held on the runner"; exit 1
           fi
-          echo "ports 3000, 8788 and 8789: no listener"
+          echo "ports 3000, 8791 and 8789: no listener"
 
       # PowerShell, not Git Bash: the fetch unpacks the zip with `tar`, which must be Windows' own
       # bsdtar (System32). Git Bash puts GNU tar first, which reads `C:` as a remote host.
@@ -111,7 +111,7 @@ jobs:
       # after `stack:prod` has exited.
       - name: Start, status, stop and status again
         run: |
-          LISTEN=':(3000|8788|8789)[[:space:]]+[^[:space:]]+[[:space:]]+LISTENING'
+          LISTEN=':(3000|8791|8789)[[:space:]]+[^[:space:]]+[[:space:]]+LISTENING'
           echo "::group::stack:prod --no-serve --background"
           pnpm stack:prod --no-serve --background
           echo "::endgroup::"
@@ -124,7 +124,7 @@ jobs:
               "$RUNNER_TEMP/status-up.txt" || { echo "$name is not up"; exit 1; }
           done
           NETSTAT="$(netstat -ano -p TCP)"
-          for port in 3000 8788 8789; do
+          for port in 3000 8791 8789; do
             echo "$NETSTAT" | grep -E ":$port[[:space:]]+[^[:space:]]+[[:space:]]+LISTENING" \
               || { echo "nothing listens on $port while the stack runs"; exit 1; }
           done
@@ -136,7 +136,7 @@ jobs:
           if netstat -ano -p TCP | grep -E "$LISTEN"; then
             echo "a listener is left after stack:stop"; exit 1
           fi
-          echo "ports 3000, 8788 and 8789: no listener"
+          echo "ports 3000, 8791 and 8789: no listener"
           STATUS=0
           pnpm stack:status --no-serve | tee "$RUNNER_TEMP/status-down.txt" || STATUS=$?
           [ "$STATUS" -eq 1 ] || { echo "stack:status exited $STATUS, expected 1 (down)"; exit 1; }
