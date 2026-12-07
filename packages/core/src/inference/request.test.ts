@@ -31,6 +31,7 @@ describe("promptText", () => {
     expect(
       promptText(
         {
+          kind: "ask.answer",
           system: "S",
           tools: [tool],
           messages: [
@@ -46,7 +47,12 @@ describe("promptText", () => {
   test("an empty tool list adds nothing", () => {
     expect(
       promptText(
-        { system: "S", tools: [], messages: [{ role: "user", content: "U" }] },
+        {
+          kind: "ask.answer",
+          system: "S",
+          tools: [],
+          messages: [{ role: "user", content: "U" }],
+        },
         "b"
       )
     ).toBe("SU")
@@ -56,7 +62,11 @@ describe("promptText", () => {
     const block = fence(toMaterial("body", { source: "document" }))
     expect(
       promptText(
-        { system: "", messages: [{ role: "user", content: ["Q ", block] }] },
+        {
+          kind: "ask.answer",
+          system: "",
+          messages: [{ role: "user", content: ["Q ", block] }],
+        },
         "b1"
       )
     ).toBe('Q <material id="b1" source="document">\nbody\n</material id="b1">')
@@ -72,6 +82,7 @@ describe("buildTemplateBody", () => {
     expect(
       buildTemplateBody(
         {
+          kind: "ask.answer",
           system: "S",
           tools: [tool],
           messages: [{ role: "user", content: [block, "Q"] }],
@@ -89,7 +100,11 @@ describe("buildTemplateBody", () => {
 
   test("leaves out tools when the list is empty", () => {
     const body: unknown = JSON.parse(
-      buildTemplateBody({ system: "S", tools: [], messages: [] }, "b", (s) => s)
+      buildTemplateBody(
+        { kind: "ask.answer", system: "S", tools: [], messages: [] },
+        "b",
+        (s) => s
+      )
     )
     expect(body).not.toHaveProperty("tools")
   })
@@ -100,6 +115,7 @@ describe("buildCompletionBody", () => {
     expect(
       buildCompletionBody(
         {
+          kind: "ask.answer",
           system: "S",
           messages: [],
           temperature: 0.2,
@@ -117,7 +133,11 @@ describe("buildCompletionBody", () => {
 
   test("without a schema, temperature or seed those keys are left out", () => {
     const body: unknown = JSON.parse(
-      buildCompletionBody({ system: "S", messages: [] }, [1], 8)
+      buildCompletionBody(
+        { kind: "ask.answer", system: "S", messages: [] },
+        [1],
+        8
+      )
     )
     expect(Object.keys(body as object)).toEqual([
       "prompt",
@@ -130,7 +150,12 @@ describe("buildCompletionBody", () => {
   test("uses the non-streaming probability response only when requested", () => {
     const body: unknown = JSON.parse(
       buildCompletionBody(
-        { system: "S", messages: [], includeTokenProbabilities: true },
+        {
+          kind: "ask.answer",
+          system: "S",
+          messages: [],
+          includeTokenProbabilities: true,
+        },
         [1],
         8
       )

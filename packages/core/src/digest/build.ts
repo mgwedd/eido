@@ -201,6 +201,7 @@ export async function buildDigestLines(
       },
       async (batch, client) => {
         const result = await client.complete({
+          kind: "digest.summarize",
           system,
           messages: [{ role: "user", content: batch.flat() }],
           jsonSchema: LINES_SCHEMA,

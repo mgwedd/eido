@@ -226,6 +226,7 @@ async function run(
   let planned
   try {
     planned = await client.complete({
+      kind: "ask.plan",
       system: PLAN_SYSTEM,
       messages: [{ role: "user", content: planContent }],
       jsonSchema: PLAN_SCHEMA,
@@ -387,6 +388,7 @@ async function run(
   let answered
   try {
     answered = await client.complete({
+      kind: "ask.answer",
       system: ANSWER_SYSTEM,
       messages: [
         {

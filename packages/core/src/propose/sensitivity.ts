@@ -92,6 +92,7 @@ export async function classifySensitivity(
     try {
       const call = options.model.complete(
         {
+          kind: "propose.sensitivity",
           system: SYSTEM_PROMPT,
           messages: [{ role: "user", content: text }],
           jsonSchema: SENSITIVITY_JSON_SCHEMA,

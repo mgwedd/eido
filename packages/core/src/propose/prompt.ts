@@ -208,6 +208,7 @@ export function buildProposalRequest(
     `\n\n${task.join("\n\n")}`,
   ]
   return {
+    kind: "propose.intents",
     system: PROPOSE_SYSTEM_PROMPT,
     messages: [{ role: "user", content }],
     // Narrowing the grammar made other requests drift from "none" to a forced kind, so it applies
