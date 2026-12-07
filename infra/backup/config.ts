@@ -6,7 +6,11 @@
 // plane's directories instead (#782).
 import { isAbsolute, join, posix } from "node:path"
 
-import { PLANE_LOGS, PLANE_ROOT } from "../host/plane-base.ts"
+import {
+  PLANE_BACKUP_STAMP,
+  PLANE_LOGS,
+  PLANE_ROOT,
+} from "../host/plane-base.ts"
 import { buildStackConfig, type Env } from "../stack/config.ts"
 import { BackupError } from "./errors.ts"
 
@@ -89,9 +93,9 @@ export function planeBackupConfig(repository: string): BackupConfig {
     stagingDir,
     repository,
     logDir: PLANE_BACKUP_LOG_DIR,
-    // 0644 in the plane's log directory, so the gate user could read it. Nothing reads it there yet:
-    // the gate's daemon is not given the path (#801).
-    stampFile: posix.join(PLANE_LOGS, "backup-last-success"),
+    // 0644 in the plane's log directory, so the gate user can read it: the gate daemon's
+    // EIDO_BACKUP_STAMP_FILE names this path (#801).
+    stampFile: PLANE_BACKUP_STAMP,
     passwordFile: `${PLANE_BACKUP_DIR}/restic-password`,
   }
 }

@@ -10,6 +10,11 @@ export { shellQuote }
 /** Where the plane lives: outside every home, so neither service user reads the owner's files. */
 export const PLANE_ROOT = "/Library/Application Support/Eido"
 export const PLANE_LOGS = "/Library/Logs/Eido"
+/**
+ * The plane backup's last-success stamp (#782): the root backup daemon writes it, the gate daemon
+ * reads it through EIDO_BACKUP_STAMP_FILE (#801). One constant, so neither can name another path.
+ */
+export const PLANE_BACKUP_STAMP = `${PLANE_LOGS}/backup-last-success`
 export const DAEMON_DIR = "/Library/LaunchDaemons"
 
 /** launchd's umask for the plane's daemons: sockets and files start private. */

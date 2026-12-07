@@ -762,6 +762,15 @@ describe("applySteps", () => {
     )
   })
 
+  it("tells the gate daemon where the plane backup writes its stamp (#801)", () => {
+    const plist = steps.find(
+      (step) => line(step) === `/usr/bin/tee ${layout.plists.gate}`
+    )?.stdin
+    expect(plist).toContain(
+      "    <key>EIDO_BACKUP_STAMP_FILE</key>\n    <string>/Library/Logs/Eido/backup-last-success</string>\n"
+    )
+  })
+
   it("writes the launcher root-owned and read-only after the app copy, before the gate's plist", () => {
     const launcher = "/Library/Application Support/Eido/app/gate-launcher.zsh"
     const write = at(`/usr/bin/tee ${launcher}`)

@@ -34,6 +34,7 @@ import {
   asOwner,
   DAEMON_DIR,
   daemonPlist,
+  PLANE_BACKUP_STAMP,
   PLANE_LOGS,
   PLANE_ROOT,
   renderStep,
@@ -532,6 +533,9 @@ export function planeServices(input: PlaneInput): PlaneServices {
                 [BRIDGE_SOCKET_ENV]: layout.bridge.socket,
                 [BRIDGE_UID_ENV]: String(input.bridge.ownerUid),
               }),
+          // The root backup daemon writes the stamp; without this the gate looks under its own
+          // home and reports the backup as never run (#801).
+          EIDO_BACKUP_STAMP_FILE: PLANE_BACKUP_STAMP,
           HOME: layout.gateHome,
           PATH: SERVICE_PATH,
         },

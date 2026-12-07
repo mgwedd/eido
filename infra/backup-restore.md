@@ -61,7 +61,7 @@ Set up, once. Nothing here is run by an agent:
 
 4. Retire your own LaunchAgent: `launchctl bootout gui/$(id -u)/com.eido.backup; rm -f ~/Library/LaunchAgents/com.eido.backup.plist`. `backup plist` refuses when `EIDO_BACKUP_PLANE=split`.
 
-Each successful run writes the stamp `/Library/Logs/Eido/backup-last-success` (0644, so `_eidogate` can read it). Nothing reads it yet: the gate's daemon is not given the path, so the gate reports the backup as never run on a split host until #801 lands, and `backup check` judges the newest snapshot's age in the repository, not the stamp. Check and restore on a split host need root and `EIDO_BACKUP_PLANE=split`, which selects the plane's paths and the passphrase file. Run them with the same root-owned binaries as the daemon:
+Each successful run writes the stamp `/Library/Logs/Eido/backup-last-success` (0644, so `_eidogate` can read it). The gate's daemon is given the path (`EIDO_BACKUP_STAMP_FILE` in its plist; re-apply the plane script once to pick it up), so the gate's backup status reads it. `backup check` judges the newest snapshot's age in the repository, not the stamp. Check and restore on a split host need root and `EIDO_BACKUP_PLANE=split`, which selects the plane's paths and the passphrase file. Run them with the same root-owned binaries as the daemon:
 
 ```bash
 sudo env PATH=/usr/bin:/bin EIDO_BACKUP_PLANE=split EIDO_BACKUP_REPO="$EIDO_BACKUP_REPO" \
