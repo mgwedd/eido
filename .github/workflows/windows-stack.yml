@@ -73,7 +73,10 @@ jobs:
           fi
           echo "ports 3000, 8788 and 8789: no listener"
 
+      # PowerShell, not Git Bash: the fetch unpacks the zip with `tar`, which must be Windows' own
+      # bsdtar (System32). Git Bash puts GNU tar first, which reads `C:` as a remote host.
       - name: Install the pinned llama-server build (no model)
+        shell: pwsh
         run: node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts infra/llama/bin.ts fetch --build-only
 
       - name: Setup (writes the development vault settings)
