@@ -259,6 +259,43 @@ jobs:
             backup-owners "$RESTORE" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "backup-restore: ok"
 
+      - name: DIAG egress and real gate
+        continue-on-error: true
+        run: |
+          set +e
+          echo "== egress anchor"; sudo pfctl -a com.apple/eido.egress -sr
+          echo "== table"; sudo pfctl -a com.apple/eido.egress -t eido_egress -T show
+          echo "== launchctl egress"; sudo launchctl print system/com.eido.plane.egress | grep -E 'state|last exit|runs'
+          echo "== err log"; sudo cat /Library/Logs/Eido/pf/egress.err.log
+          echo "== curl allowed"; sudo -u _eidogate /usr/bin/curl -sS -o /dev/null -w '%{http_code}\n' --max-time 10 https://oauth2.googleapis.com/token; echo "exit $?"
+          echo "== curl unlisted"; sudo -u _eidogate /usr/bin/curl -sS -o /dev/null -w '%{http_code}\n' --max-time 10 https://example.com; echo "exit $?"
+          echo "== parser launchd"; sudo launchctl print system/com.eido.plane.parser | grep -E 'state|username|last exit|runs'
+          echo "== gate launchd"; sudo launchctl print system/com.eido.plane.gate 2>&1 | head -5
+          ls -lde "$PLANE_ROOT/parser-run" "$PLANE_ROOT/parser-run/parser.sock"
+          echo "== services"; grep -E '[[:space:]](1025|1143)/tcp' /etc/services
+          echo "== real gate"
+          sudo kill "$(sudo cat /var/run/eido-ci-stand-ins.pid)"; sleep 2
+          sudo rm -f "$PLANE_ROOT/home/gate/Library/Keychains/eido/eido.keychain-db" "$PLANE_ROOT/gate/eido-control.db"*
+          node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts infra/host/bin.ts keychain set > "$RUNNER_TEMP/keychain-set.zsh"
+          PASS="$(openssl rand -hex 16)"
+          export PASS
+          expect -c '
+            set timeout 60
+            spawn sudo zsh -f $env(RUNNER_TEMP)/keychain-set.zsh
+            expect "New gate keychain passphrase: "
+            send "$env(PASS)\r"
+            expect "Type it again: "
+            send "$env(PASS)\r"
+            expect eof
+            catch wait result
+            exit [lindex $result 3]
+          '
+          echo "expect exit $?"
+          sleep 15
+          sudo cat "$PLANE_ROOT/gate/gate.log" | tail -20
+          sudo ls -le "$PLANE_ROOT/gate"
+          sudo launchctl print system/com.eido.plane.gate | grep -E 'state|last exit|runs'
+          sudo -u _eidogate env HOME="$PLANE_ROOT/home/gate" /usr/bin/security show-keychain-info "$PLANE_ROOT/home/gate/Library/Keychains/eido/eido.keychain-db"
       - name: Runner network after
         if: always()
         run: |
