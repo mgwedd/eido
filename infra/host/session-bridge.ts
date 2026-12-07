@@ -160,24 +160,22 @@ const str = (value: string) => `<string>${escapeXml(value)}</string>`
 /**
  * A login agent, not a daemon: `Aqua` limits it to the owner's graphical session, so it starts
  * at login and stops at logout, and it has no `UserName`, so it runs as the owner. The
- * environment holds `PATH` only.
+ * environment holds `PATH` only. The messages reader (messages-reader.ts) is the same shape.
  */
-export function bridgePlist(
-  paths: BridgePaths,
-  input: BridgeInput,
-  peerUser: string,
-  inferencePeerUser: string
-): string {
-  const args = bridgeProgramArguments(paths, input, peerUser, inferencePeerUser)
-    .map((arg) => `    ${str(arg)}`)
-    .join("\n")
+export function loginAgentPlist(agent: {
+  label: string
+  args: readonly string[]
+  outLog: string
+  errLog: string
+}): string {
+  const args = agent.args.map((arg) => `    ${str(arg)}`).join("\n")
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
     '<plist version="1.0">',
     "<dict>",
     "  <key>Label</key>",
-    `  ${str(BRIDGE_LABEL)}`,
+    `  ${str(agent.label)}`,
     "  <key>LimitLoadToSessionType</key>",
     `  ${str("Aqua")}`,
     "  <key>ProgramArguments</key>",
@@ -198,13 +196,27 @@ export function bridgePlist(
     "  <key>ProcessType</key>",
     "  <string>Standard</string>",
     "  <key>StandardOutPath</key>",
-    `  ${str(paths.outLog)}`,
+    `  ${str(agent.outLog)}`,
     "  <key>StandardErrorPath</key>",
-    `  ${str(paths.errLog)}`,
+    `  ${str(agent.errLog)}`,
     "</dict>",
     "</plist>",
     "",
   ].join("\n")
+}
+
+export function bridgePlist(
+  paths: BridgePaths,
+  input: BridgeInput,
+  peerUser: string,
+  inferencePeerUser: string
+): string {
+  return loginAgentPlist({
+    label: BRIDGE_LABEL,
+    args: bridgeProgramArguments(paths, input, peerUser, inferencePeerUser),
+    outLog: paths.outLog,
+    errLog: paths.errLog,
+  })
 }
 
 /**
@@ -216,7 +228,7 @@ export function bridgePlist(
  * no other principal gains write access to the socket dir (the gate refuses one that has).
  */
 export function bridgeAces(
-  paths: BridgePaths,
+  paths: Pick<BridgePaths, "socketDir">,
   gateUser: string,
   searchPath: readonly string[]
 ): Ace[] {
@@ -294,7 +306,7 @@ export function bridgeSocketDirSteps(
 
 // Write and lint a fresh plist beside its destination before replacing it. On macOS
 // mv -h replaces a link to a directory instead of moving the file through the link.
-const WRITE_AGENT_PLIST = [
+export const WRITE_AGENT_PLIST = [
   'tmp=$(/usr/bin/mktemp "$1.XXXXXX")',
   "trap '/bin/rm -f \"$tmp\"' EXIT",
   '/bin/cat > "$tmp"',

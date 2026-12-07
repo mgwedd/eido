@@ -24,6 +24,7 @@ import {
   removeSteps,
   renderScript,
 } from "./plane.ts"
+import type { MessagesReaderInput } from "./messages-reader.ts"
 import type { BridgeInput } from "./session-bridge.ts"
 
 export type RunResult = { code: number; stdout: string; stderr: string }
@@ -46,7 +47,7 @@ export type PlaneDeps = {
 }
 
 export const PLANE_USAGE =
-  "usage: host plane <plan|remove> [--owner <user>] [--node <path>] [--checkout <dir>] [--first-id <n>] [--egress-port <port>] [--bridge-helper <path> --bridge-file-helper <path> --bridge-file-helper-sha256 <hex> --bridge-file-roots <path>]"
+  "usage: host plane <plan|remove> [--owner <user>] [--node <path>] [--checkout <dir>] [--first-id <n>] [--egress-port <port>] [--bridge-helper <path> --bridge-file-helper <path> --bridge-file-helper-sha256 <hex> --bridge-file-roots <path>] [--messages-reader <path>]"
 
 const BRIDGE_FLAGS = [
   "bridge-helper",
@@ -103,6 +104,33 @@ function bridgeInput(
   }
 }
 
+/**
+ * The Messages reader's setting (#1147): the owner's built `eido-messages-reader`. It must be a
+ * file that group and others cannot write, since the root-owned copy that holds Full Disk Access
+ * is made from it.
+ */
+function messagesReaderInput(
+  path: string | undefined,
+  ownerUid: number | undefined,
+  files: PlaneDeps["files"]
+): MessagesReaderInput | undefined {
+  if (path === undefined) return undefined
+  if (ownerUid === undefined)
+    throw new Error("the owner has no user id in the account list")
+  if (!path.startsWith("/"))
+    throw new Error(
+      `--messages-reader must be an absolute path, not ${JSON.stringify(path)}`
+    )
+  const stat = files.stat(path)
+  if (stat === undefined || !stat.isFile)
+    throw new Error(`--messages-reader ${path} is not a file`)
+  if ((stat.mode & 0o022) !== 0)
+    throw new Error(
+      `--messages-reader ${path} has mode ${(stat.mode & 0o777).toString(8).padStart(4, "0")}; remove write access for group and others`
+    )
+  return { ownerUid, reader: path }
+}
+
 async function read(
   deps: PlaneDeps,
   command: string,
@@ -136,6 +164,7 @@ export async function plane(
         "bridge-file-helper": { type: "string" },
         "bridge-file-helper-sha256": { type: "string" },
         "bridge-file-roots": { type: "string" },
+        "messages-reader": { type: "string" },
       },
     })
   } catch (error) {
@@ -208,6 +237,11 @@ export async function plane(
         : given
     const egress = values["egress-port"]
     const bridge = bridgeInput(values, accounts.users.get(owner), deps.files)
+    const messagesReader = messagesReaderInput(
+      values["messages-reader"],
+      accounts.users.get(owner),
+      deps.files
+    )
     const steps = applySteps({
       layout,
       checkout: values.checkout ?? deps.repoRoot,
@@ -216,6 +250,7 @@ export async function plane(
       settings,
       allowlist: egressTargets(deps.manifests, settings),
       ...(bridge === undefined ? {} : { bridge }),
+      ...(messagesReader === undefined ? {} : { messagesReader }),
       ...(egress === undefined
         ? {}
         : { egressPort: parsePort(egress, "--egress-port") }),

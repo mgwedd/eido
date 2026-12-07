@@ -269,6 +269,74 @@ describe("host plane plan with the session bridge", () => {
   })
 })
 
+describe("host plane plan with the messages reader", () => {
+  const READER =
+    "/Users/owner/dev/eido/apps/helper/.build/release/eido-messages-reader"
+  const files = { [READER]: { text: "binary", mode: 0o100755 } }
+  const flags = ["plan", "--messages-reader", READER]
+
+  it("plans the agent in the owner's domain and points the gate at its socket", async () => {
+    const h = harness(HOST, { files })
+    expect(await plane(flags, h.deps)).toBe(0)
+    const script = h.out.join("\n")
+    expect(script).toContain(
+      "/usr/bin/sudo -n -u owner -- /bin/launchctl bootstrap gui/501 /Users/owner/Library/LaunchAgents/com.eido.messages.reader.plist"
+    )
+    expect(script).toContain(
+      `/usr/bin/install -o root -g wheel -m 0755 ${READER} '/Library/Application Support/Eido/messages-reader/eido-messages-reader'`
+    )
+    expect(script).toContain(
+      "<key>EIDO_MESSAGES_READER_UID</key>\n    <string>501</string>"
+    )
+    expect(script).toContain(
+      "<key>EIDO_MESSAGES_READER_SOCKET</key>\n    <string>/Users/owner/Library/Application Support/eido-dev/run/messages-reader/reader.sock</string>"
+    )
+    expect(h.err).toEqual([])
+  })
+
+  it("plans no reader without the flag", async () => {
+    const h = harness(HOST, { files })
+    expect(await plane(["plan"], h.deps)).toBe(0)
+    expect(h.out.join("\n")).not.toContain("messages")
+  })
+
+  it("stops on a relative path", async () => {
+    const h = harness(HOST, { files })
+    expect(
+      await plane(["plan", "--messages-reader", "eido-messages-reader"], h.deps)
+    ).toBe(1)
+    expect(h.err).toEqual([
+      '--messages-reader must be an absolute path, not "eido-messages-reader"',
+    ])
+    expect(h.out).toEqual([])
+  })
+
+  it("stops when the file does not exist", async () => {
+    const h = harness(HOST)
+    expect(await plane(flags, h.deps)).toBe(1)
+    expect(h.err).toEqual([`--messages-reader ${READER} is not a file`])
+  })
+
+  it("stops when the binary is group-writable, since it will hold Full Disk Access", async () => {
+    const h = harness(HOST, {
+      files: { [READER]: { text: "binary", mode: 0o100775 } },
+    })
+    expect(await plane(flags, h.deps)).toBe(1)
+    expect(h.err).toEqual([
+      `--messages-reader ${READER} has mode 0775; remove write access for group and others`,
+    ])
+  })
+
+  it("stops when the owner has no user id in the account list", async () => {
+    const h = harness(
+      { ...HOST, "/usr/bin/dscl . -list /Users UniqueID": ok("_www 70\n") },
+      { files }
+    )
+    expect(await plane(flags, h.deps)).toBe(1)
+    expect(h.err).toEqual(["the owner has no user id in the account list"])
+  })
+})
+
 describe("host plane remove", () => {
   it("prints the removal script for the accounts that exist, with the note on kept data", async () => {
     const h = harness({

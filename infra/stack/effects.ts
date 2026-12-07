@@ -23,6 +23,7 @@ import { sha256File } from "../llama/verify.ts"
 
 import type { Deps } from "./cli.ts"
 import { platformOf } from "./config.ts"
+import { queryReaderDoctor } from "./messages-reader-client.ts"
 import type { RunResult } from "./ports.ts"
 import { processControl } from "./process-control.ts"
 import { lineWriter } from "./supervise.ts"
@@ -186,6 +187,7 @@ export function stackEffects(): Deps {
     },
     nodeVersion: process.version,
     sha256: sha256File,
+    readerDoctor: queryReaderDoctor,
     // The terminal is inherited, so a password prompt goes straight from the user to the program.
     interactive: (command, args, options = {}) =>
       new Promise((resolve) => {
