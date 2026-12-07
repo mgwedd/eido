@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateResolveResult",
+  "description": "Response 200 of POST /executions/{id}/resolve: the owner's answer is recorded and the intent has left the unknown state. state is executed when the owner said the write happened, failed when they said it did not (nothing was sent).",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "state": {
+      "type": "string",
+      "enum": ["executed", "failed"],
+      "maxLength": 32
+    }
+  },
+  "required": ["id", "state"],
+  "additionalProperties": false
+}
