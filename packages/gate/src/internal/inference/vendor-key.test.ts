@@ -16,8 +16,8 @@ import { inferenceRoute } from "./routes"
 import { vendorKeyEntry } from "./vendor-key"
 
 // Synthetic keys only. The first is stored by a signed ceremony; the second must never be.
-const KEY = "sk-test-not-a-real-key-0001"
-const OTHER_KEY = "sk-test-not-a-real-key-0002"
+const KEY = "fake-vendor-key-0001"
+const OTHER_KEY = "fake-vendor-key-0002"
 
 type State = {
   db: DatabaseSync
@@ -264,7 +264,7 @@ describe("setting a key", () => {
     const { authorization } = await prepareAndSign(state, "openai", "set")
     const reply = await control(state, "/inference/keys/set", {
       vendor: "openai",
-      key: "sk-has a space-0001",
+      key: "fake key with a space",
       authorization,
     })
     expect([reply.status, errorCode(reply)]).toEqual([400, "invalid_request"])

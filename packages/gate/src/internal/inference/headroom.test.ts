@@ -48,7 +48,7 @@ describe("headroomAddress", () => {
     ["https", "https://127.0.0.1:8787"],
     ["a path", "http://127.0.0.1:8787/v1"],
     ["a query", "http://127.0.0.1:8787/?a=b"],
-    ["credentials", "http://user:pw@127.0.0.1:8787"],
+    ["credentials", "http://user:password@127.0.0.1:8787"],
     ["text that is not a URL", "not a url"],
   ])("refuses %s, so the key never leaves the host", (_name, url) => {
     expect(() => headroomAddress({ EIDO_HEADROOM_URL: url })).toThrow(

@@ -23,7 +23,7 @@ import { vendorKeyEntry } from "./vendor-key"
 // Everything here is synthetic: invented keys and text, no network. The vendor is an injected
 // fetch that records the request; Headroom is a stand-in HTTP server on loopback.
 
-const KEY = "sk-test-not-a-real-key-0001"
+const KEY = "fake-vendor-key-0001"
 const PROMPT = "lorem-prompt-ipsum-dolor-1"
 const SYSTEM = "lorem-system-sit-amet-2"
 const REPLY_TEXT = "lorem-reply-consectetur-3"
