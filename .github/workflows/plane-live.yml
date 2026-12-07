@@ -99,6 +99,7 @@ jobs:
       - name: Plan the plane
         run: |
           EIDO_TAILNET_HOST=eido-ci.example.invalid EIDO_LLAMA_PORT="$LLAMA_PORT" \
+            EIDO_GMAIL_READ_CLIENT_ID=ci-gmail-read.invalid \
             node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts \
             infra/host/bin.ts plane plan --owner "$(id -un)" \
             --node "$PLANE_ROOT/bin/node" --checkout "$GITHUB_WORKSPACE" \
@@ -299,6 +300,10 @@ jobs:
           sudo ls -le "$PLANE_ROOT/gate" /Library/Logs/Eido/*
           sudo sh -c 'tail -n 30 "$1"/gate/gate.log /Library/Logs/Eido/gate/*.log' sh "$PLANE_ROOT"
           sudo -u _eidogate env HOME="$PLANE_ROOT/home/gate" /usr/bin/security show-keychain-info "$PLANE_ROOT/home/gate/Library/Keychains/eido/eido.keychain-db"
+          sudo cat "$PLANE_ROOT/gate/gate.log" | head -40
+          sudo ps -axo user,command | grep -E 'osascript|gate' | grep -v grep
+          sudo launchctl print system/com.eido.plane.gate | grep -E 'domain|session'
+          stat -f %Su /dev/console
       - name: Runner network after
         if: always()
         run: |
