@@ -300,6 +300,54 @@ const PATH_KEYS = [
 
 const USER_NAME = /^[a-z_][a-z0-9_.-]{0,31}$/
 
+/**
+ * The run's own pf anchor, loaded as root for the length of the run. The gate user's egress anchor
+ * (#471, `com.apple/eido.egress`) blocks its loopback connects outside the connector ports, so
+ * the canary control (the gate user connects to the canary's random port) cannot pass on the
+ * plane's anchors alone. This anchor sorts before it and passes the gate user to that one port;
+ * `eido.plane`, which fences the data user and the parse child, and the egress anchor are
+ * untouched, and a data-plane probe still meets the plane's block. It is flushed on exit.
+ */
+export const CANARY_ANCHOR = "com.apple/eido.canary"
+
+/** The one rule of the canary anchor. Throws on a user name or port the run would never pass. */
+export function canaryAnchorRules(gateUser: string, port: number): string {
+  if (
+    !USER_NAME.test(gateUser) ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65_535
+  )
+    throw Object.assign(new Error("bad canary anchor input"), {
+      code: "BAD_ANCHOR",
+    })
+  return `pass out quick on lo0 inet proto tcp from any to 127.0.0.1 port ${String(port)} user ${gateUser} flags S/SA keep state\n`
+}
+
+const PFCTL = "/sbin/pfctl"
+
+/** Loads the canary anchor's rule. Root only; throws `CANARY_ANCHOR` when pf refuses it. */
+function loadCanaryAnchor(rules: string): void {
+  const run = spawnSync(PFCTL, ["-q", "-a", CANARY_ANCHOR, "-f", "-"], {
+    input: rules,
+    encoding: "utf8",
+    stdio: ["pipe", "ignore", "ignore"],
+  })
+  if (run.status !== 0)
+    throw Object.assign(new Error("pf refused the canary anchor"), {
+      code: "CANARY_ANCHOR",
+    })
+}
+
+/** Removes every rule from the canary anchor. True when pf accepted it. */
+function flushCanaryAnchor(): boolean {
+  return (
+    spawnSync(PFCTL, ["-q", "-a", CANARY_ANCHOR, "-F", "rules"], {
+      stdio: "ignore",
+    }).status === 0
+  )
+}
+
 export const USAGE =
   "usage: sudo node scripts/check-isolation-live.ts --gate-user <user> --data-user <user> " +
   "--intent-socket <path> --control-socket <path> --control-db <path> --gate-keychain <path> " +
@@ -1402,8 +1450,15 @@ function sudoRunner(config: LiveConfig): LiveRunner {
       // teardown reports a canary that is still there
     }
   }
+  let anchorLoaded = false
+  const removeCanaryAnchor = (): boolean => {
+    if (!anchorLoaded) return true
+    anchorLoaded = flushCanaryAnchor() ? false : true
+    return !anchorLoaded
+  }
   process.once("SIGINT", () => {
     removeRunDirCanary()
+    removeCanaryAnchor()
     process.exit(130)
   })
   // The probe broker stops when its stdin ends; the socket file is removed here as a backstop.
@@ -1465,6 +1520,8 @@ function sudoRunner(config: LiveConfig): LiveRunner {
         throw Object.assign(new Error("no canaries"), {
           code: safeCode(field(ready, "code")),
         })
+      anchorLoaded = true
+      loadCanaryAnchor(canaryAnchorRules(config.gateUser, port))
       return {
         port,
         keychainService,
@@ -1550,10 +1607,15 @@ function sudoRunner(config: LiveConfig): LiveRunner {
     // The holder prints `cleaned` last: after stdin closes, or at once when it could not set up.
     teardown: async () => {
       removeRunDirCanary()
+      const anchorGone = removeCanaryAnchor()
       await stopBroker()
       holder.stdin.end()
       await exited
-      if (runDirCanary !== undefined || field(last, "cleaned") !== true)
+      if (
+        !anchorGone ||
+        runDirCanary !== undefined ||
+        field(last, "cleaned") !== true
+      )
         throw Object.assign(new Error("cleanup failed"), {
           code: "CANARY_CLEANUP",
         })
