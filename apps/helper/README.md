@@ -550,8 +550,14 @@ file must be a regular file with one hard link, owned by the user the bridge
 runs as, with no group or other write bit (`chmod 600` is the intent) and no
 access control list entry that allows a write; deny-only entries are accepted.
 Its type, links, ownership, mode and ACL are read from the same open descriptor
-the list is read from. A list that fails those checks stops the start with
-`file_roots_unsafe`; a relative path, a missing, unreadable, malformed, or
+the list is read from. The volume of the list and of each directory above it
+must also report owners truthfully: one mounted with ownership ignored
+(`MNT_IGNORE_OWNERSHIP`, an external drive with "Ignore ownership on volume")
+shows every file as owned by the current user, so the owner check would prove
+nothing there. The bridge reads the mount flags with `fstatfs` on the open
+descriptors, and refuses the list when that flag is set or the flags cannot be
+read. Keep the list on the boot volume. A list that fails those checks stops
+the start with `file_roots_unsafe`; a relative path, a missing, unreadable, malformed, or
 over-1-MiB list stops it with `file_roots_invalid`. A change to the list takes
 effect when the bridge is restarted. The LaunchAgent in #827 will pass the flag.
 

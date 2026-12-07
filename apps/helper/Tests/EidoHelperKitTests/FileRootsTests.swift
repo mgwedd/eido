@@ -256,6 +256,61 @@ final class FileRootsTests: XCTestCase {
     XCTAssertEqual(try ApprovedRoots.load(path: path), ApprovedRoots.none)
   }
 
+  /// Mount flags of a local volume that honours ownership, except that the descriptors whose
+  /// inode is in `ignoring` report `MNT_IGNORE_OWNERSHIP`: an external disk with "Ignore
+  /// ownership on volume". The injected stand-in for `fstatfs` (#929).
+  func volume(ignoring paths: [String]) throws -> (Int32) -> UInt32? {
+    let inodes = try paths.map { try XCTUnwrap(UInt64(identity($0).ino)) }
+    return { fd in
+      var info = stat()
+      guard fstat(fd, &info) == 0 else { return nil }
+      let flags = UInt32(MNT_LOCAL) | UInt32(MNT_JOURNALED)
+      return inodes.contains(UInt64(info.st_ino)) ? flags | UInt32(MNT_IGNORE_OWNERSHIP) : flags
+    }
+  }
+
+  func testLoadRefusesAListOnAVolumeThatIgnoresOwnership() throws {
+    let path = try list(#"{"roots":[]}"#)
+    assertRefused(
+      try ApprovedRoots.load(path: path, volumeFlags: try volume(ignoring: [path])),
+      .fileRootsUnsafe, "the list's own volume")
+  }
+
+  func testLoadRefusesAListReadThroughADirectoryOnAVolumeThatIgnoresOwnership() throws {
+    let path = try list(#"{"roots":[]}"#)
+    assertRefused(
+      try ApprovedRoots.load(path: path, volumeFlags: try volume(ignoring: [directory])),
+      .fileRootsUnsafe, "the list's directory")
+    assertRefused(
+      try ApprovedRoots.load(path: path, volumeFlags: try volume(ignoring: ["/"])),
+      .fileRootsUnsafe, "the root directory")
+  }
+
+  func testLoadReadsAListOnAVolumeThatHonoursOwnership() throws {
+    let path = try list(#"{"roots":[]}"#)
+    XCTAssertEqual(
+      try ApprovedRoots.load(path: path, volumeFlags: try volume(ignoring: [])), ApprovedRoots.none)
+  }
+
+  func testLoadRefusesAListWhoseVolumeFlagsCannotBeRead() throws {
+    let path = try list(#"{"roots":[]}"#)
+    assertRefused(try ApprovedRoots.load(path: path, volumeFlags: { _ in nil }), .fileRootsUnsafe)
+  }
+
+  func testOnlyTheIgnoreOwnershipFlagMakesAVolumeUnsafe() {
+    let local = UInt32(MNT_LOCAL)
+    XCTAssertTrue(ApprovedRoots.flagsHonourOwnership(local | UInt32(MNT_JOURNALED)))
+    XCTAssertFalse(ApprovedRoots.flagsHonourOwnership(local | UInt32(MNT_IGNORE_OWNERSHIP)))
+  }
+
+  func testTheListsRealVolumeHonoursOwnership() throws {
+    // The default reads the real mount flags: a temporary directory is on the boot volume.
+    let fd = open(directory, O_RDONLY | O_DIRECTORY)
+    defer { close(fd) }
+    XCTAssertTrue(ApprovedRoots.volumeHonoursOwnership(fd, ApprovedRoots.mountFlags))
+    XCTAssertNil(ApprovedRoots.mountFlags(-1))
+  }
+
   func testDirectoryModeAllowsOnlyTheOwnerOrRootAndASharedDirectoryIfSticky() {
     func info(uid: uid_t, mode: mode_t) -> stat {
       var value = stat()
