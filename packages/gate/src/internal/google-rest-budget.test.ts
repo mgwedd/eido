@@ -73,7 +73,8 @@ const manifest: ConnectorManifest = {
 
 const cleanups: Array<() => Promise<void> | void> = []
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0)) await cleanup()
+  // Last registered first: a proxy closes before its database, and a database before its directory.
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
 async function vaultWithToken(): Promise<InMemoryVault> {
