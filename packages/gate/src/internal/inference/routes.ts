@@ -6,6 +6,7 @@ import type {
 } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
+import type { Vault } from "../vault/vault"
 import type { WebAuthnConfig } from "../webauthn"
 import {
   approvedInferenceRoutes,
@@ -13,10 +14,14 @@ import {
   prepareInferenceRoutes,
   setInferenceRoutes,
 } from "./assignments"
+import type { RemoteInference } from "./proxy"
+import { prepareVendorKey, removeVendorKey, setVendorKey } from "./vendor-key"
 
 type InferenceRouteState = {
   db: DatabaseSync
   webAuthn?: WebAuthnConfig
+  vault?: Vault
+  inference?: RemoteInference
 }
 
 async function readJson(
@@ -124,20 +129,45 @@ export async function completeInferenceRoutesRoute(
 }
 
 /**
+ * `POST /inference/remote`: one model call to a vendor, decided and audited by the gate
+ * (proxy.ts). A body that is not JSON is refused before the proxy sees it.
+ */
+async function remoteRoute(
+  request: GateRequest,
+  state: InferenceRouteState
+): Promise<Reply> {
+  if (state.inference === undefined)
+    return apiError(503, "unavailable", "remote inference is not configured")
+  const parsed = await readJson(request)
+  if (!parsed.ok) return parsed.reply
+  return state.inference(parsed.value)
+}
+
+/**
  * The `/inference/` prefix. The data-plane socket serves the approved list (core reads it
- * before each remote decision). The control listener serves the signed change: the phone
- * listener serves the same two handlers behind a session (phone-routes.ts).
+ * before each remote decision) and the remote call. The control listener serves the signed
+ * changes, the bucket list and the vendor keys: the phone listener serves the bucket handlers
+ * behind a session (phone-routes.ts).
  */
 export async function inferenceRoute(
   request: GateRequest,
   state: InferenceRouteState,
   listener: "data" | "control"
 ): Promise<Reply | undefined> {
-  if (listener === "data")
-    return request.method === "GET" && request.path === "/inference/routes"
-      ? getInferenceRoutes(state.db)
-      : undefined
+  if (listener === "data") {
+    if (request.method === "GET" && request.path === "/inference/routes")
+      return getInferenceRoutes(state.db)
+    if (request.method === "POST" && request.path === "/inference/remote")
+      return remoteRoute(request, state)
+    return undefined
+  }
   if (request.method !== "POST") return undefined
+  if (request.path === "/inference/keys/prepare")
+    return prepareVendorKey(request, state)
+  if (request.path === "/inference/keys/set")
+    return setVendorKey(request, state)
+  if (request.path === "/inference/keys/remove")
+    return removeVendorKey(request, state)
   if (request.path === "/inference/routes/prepare")
     return prepareInferenceRoutesRoute(request, state)
   if (request.path === "/inference/routes/complete")

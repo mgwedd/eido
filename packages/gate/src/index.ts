@@ -33,6 +33,11 @@ export type {
   ThingsClient,
   AppleClient,
 } from "./internal/client"
+export {
+  RemoteInferenceError,
+  createInferenceClient,
+} from "./internal/inference/client"
+export type { InferenceClient } from "./internal/inference/client"
 
 export type IntentKind = Intent["kind"]
 export type ProposeResult = GateProposeResult

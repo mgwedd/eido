@@ -326,7 +326,7 @@ Any change of a model file or of the llama.cpp build:
 
 ## Outbound allowlist
 
-The gate is the only process that holds credentials and talks to outside services, so it is the one whose outbound traffic is default-deny. The gate user (`_eidogate`, from the plane split in `infra/plane-split.md`) may open TCP on port 443 to the hosts below and to the Proton Bridge ports on loopback, and nothing else: every other new TCP connection and all UDP from that user is blocked. Core is fenced separately by the plane anchor and `core.sb`. Your own user, llama-server and the rest of the Mac are not limited by this.
+The gate is the only process that holds credentials and talks to outside services, so it is the one whose outbound traffic is default-deny. The gate user (`_eidogate`, from the plane split in `infra/plane-split.md`) may open TCP on port 443 to the hosts below and to the loopback ports below (the Proton Bridge ports and Headroom's default port), and nothing else: every other new TCP connection and all UDP from that user is blocked. Core is fenced separately by the plane anchor and `core.sb`. Your own user, llama-server and the rest of the Mac are not limited by this.
 
 ### Why pf and not LuLu
 
@@ -344,16 +344,34 @@ The gate is the only process that holds credentials and talks to outside service
 
 ### Hosts
 
-| Host                      | Why                                                                                                          |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `oauth2.googleapis.com`   | Google token exchange and refresh (gate `oauth-refresh.ts`, `connect/oauth.ts`; also in the Gmail manifest)  |
-| `gmail.googleapis.com`    | Gmail connector manifest                                                                                     |
-| `www.googleapis.com`      | Drive connector manifest                                                                                     |
-| `web.push.apple.com`      | Web Push to Safari and the iPhone home-screen app (`WEB_PUSH_HOSTS`, `@eido/schemas`; gate `push-notify.ts`) |
-| `bridge.simplefin.org`    | SimpleFIN setup-token claim (gate `connect/simplefin-claim.ts`)                                              |
-| `127.0.0.1:1025`, `:1143` | Proton Bridge SMTP and IMAP (Proton Mail manifest `egress.local`)                                            |
+| Host                                | Why                                                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `oauth2.googleapis.com`             | Google token exchange and refresh (gate `oauth-refresh.ts`, `connect/oauth.ts`; also in the Gmail manifest)  |
+| `gmail.googleapis.com`              | Gmail connector manifest                                                                                     |
+| `www.googleapis.com`                | Drive connector manifest                                                                                     |
+| `web.push.apple.com`                | Web Push to Safari and the iPhone home-screen app (`WEB_PUSH_HOSTS`, `@eido/schemas`; gate `push-notify.ts`) |
+| `bridge.simplefin.org`              | SimpleFIN setup-token claim (gate `connect/simplefin-claim.ts`)                                              |
+| `api.anthropic.com`                 | Remote inference, Anthropic (`INFERENCE_VENDOR_HOSTS`, `@eido/schemas`; gate `inference/proxy.ts`)           |
+| `api.openai.com`                    | Remote inference, OpenAI (same list)                                                                         |
+| `generativelanguage.googleapis.com` | Remote inference, Gemini (same list)                                                                         |
+| `127.0.0.1:1025`, `:1143`           | Proton Bridge SMTP and IMAP (Proton Mail manifest `egress.local`)                                            |
+| `127.0.0.1:8787`                    | Headroom's default address, for a bucket with `headroomProxy` (`BASE_LOCAL` in `infra/host/egress.ts`)       |
 
 The list is the output of `egressTargets` for the manifests on `main`; the infra tests pin it. A new connector manifest adds its hosts the next time you run the plan.
+
+### Headroom in front of the vendors
+
+A bucket whose provider sets `headroomProxy` (ADR 0012, amendment for #1056) sends its vendor request to Headroom on loopback, which compresses it and forwards it to the vendor. This is the gate's only use of Headroom, and it adds a local process that sees the vendor key header and the prompt text.
+
+- Where: the gate dials `http://127.0.0.1:8787` by default. `EIDO_HEADROOM_URL` names another loopback address, and `EIDO_HEADROOM_SOCKET` an absolute Unix socket path; setting both, a non-loopback host, `https`, a path, a query or credentials stops the gate at startup. pf allows only the default port. Another port needs it added to `BASE_LOCAL` and a new plan. A Unix socket needs no rule.
+- Outbound: Headroom's own calls to the vendor go to the three vendor hosts above. When Headroom runs as the gate user they fall under the allowlist, so no other host is added for it. A Headroom that runs as another user is not limited by this anchor.
+- Start it yourself. The gate never starts, stops or restarts Headroom, and the stack supervisor does not manage it. When nothing answers, the gate sends the request directly with the same checks, and the audit row says `headroom: unavailable`.
+- Allowed flags: the gate sends one non-streaming request and reads one reply.
+  - Any compression mode that keeps the reply a plain vendor reply: the defaults, or `--lossless`, or `--no-ccr` (no retrieval markers are emitted).
+  - With the defaults, a reply can hold a retrieval marker (`<<ccr:HASH,...>>`). The gate resolves it with `GET /v1/retrieve/{hash}` on the same loopback address and accepts the original only if it is text the gate itself sent (so a hash it did not send is refused). That needs a TCP address: Headroom answers retrieval only to a loopback TCP peer, so with a Unix socket the gate cannot resolve a marker and resends directly.
+  - `--ccr-inline-resolve` makes Headroom resolve markers itself. It supports Anthropic and OpenAI only, not Gemini (Headroom 0.45.0), so leave it off for a Gemini bucket.
+  - Not allowed: anything that makes Headroom stream the reply, call a tool or serve MCP to the gate. The gate does not use them.
+- Headroom 0.45.0 has a route for each of the three vendors. Compression changes what the vendor receives; the audit's request hash is of the text the gate checked, before compression.
 
 ### Apply
 

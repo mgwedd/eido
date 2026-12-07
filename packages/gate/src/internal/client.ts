@@ -121,11 +121,11 @@ export type AuditClient = {
   record: (entry: GateAuditRecordRequest) => Promise<GateAuditRecordResult>
 }
 
-type Answer = { status: number; body: unknown }
+export type Answer = { status: number; body: unknown }
 
 const DEFAULT_TIMEOUT_MS = 2000
 
-function call(
+export function call(
   options: Required<IntentClientOptions>,
   method: "GET" | "POST",
   path: string,
@@ -178,14 +178,14 @@ function badResponse(status: number, what: string): GateRequestError {
   )
 }
 
-function refusal(answer: Answer): GateRequestError {
+export function refusal(answer: Answer): GateRequestError {
   const error = validateGateApiError(answer.body)
   return error.ok
     ? new GateRequestError(answer.status, error.value.code, error.value.message)
     : badResponse(answer.status, "GateApiError")
 }
 
-function expect<T>(
+export function expect<T>(
   answer: Answer,
   statuses: readonly number[],
   validate: (value: unknown) => ValidationResult<T>,

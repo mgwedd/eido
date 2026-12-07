@@ -1,10 +1,11 @@
 import { expect, it } from "vitest"
 import * as gate from "./index"
 
-it("exports only the intent API, audit, mail/file clients, and web session verification", () => {
+it("exports only the intent API, audit, mail/file/inference clients, and web session verification", () => {
   expect(Object.keys(gate).sort()).toEqual([
     "GateRequestError",
     "GateUnavailableError",
+    "RemoteInferenceError",
     "SESSION_COOKIE",
     "SESSION_COOKIE_PATH",
     "WEB_SESSION_COOKIE",
@@ -15,6 +16,7 @@ it("exports only the intent API, audit, mail/file clients, and web session verif
     "createAppleClient",
     "createAuditClient",
     "createFileClient",
+    "createInferenceClient",
     "createIntentClient",
     "createProtonMailClient",
     "createThingsClient",

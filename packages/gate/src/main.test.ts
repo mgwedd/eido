@@ -247,7 +247,27 @@ describe("gateConfig", () => {
       socketPath: "/d/gate.sock",
       controlSocketPath: "/d/control.sock",
       webAuthn: WEBAUTHN,
+      headroom: { kind: "tcp", host: "127.0.0.1", port: 8787 },
     })
+  })
+  it("reads where Headroom answers from EIDO_HEADROOM_URL or EIDO_HEADROOM_SOCKET, loopback only (#1056)", () => {
+    const base = {
+      EIDO_GATE_DATA_DIR: "/d",
+      EIDO_GATE_SOCKET: "/d/gate.sock",
+      EIDO_GATE_CONTROL_SOCKET: "/d/control.sock",
+      EIDO_WEBAUTHN_RP_ID: WEBAUTHN.rpId,
+      EIDO_WEBAUTHN_ORIGIN: WEBAUTHN.origin,
+    }
+    expect(
+      gateConfig({ ...base, EIDO_HEADROOM_URL: "http://127.0.0.1:9000" })
+        .headroom
+    ).toEqual({ kind: "tcp", host: "127.0.0.1", port: 9000 })
+    expect(
+      gateConfig({ ...base, EIDO_HEADROOM_SOCKET: "/d/headroom.sock" }).headroom
+    ).toEqual({ kind: "unix", socketPath: "/d/headroom.sock" })
+    expect(() =>
+      gateConfig({ ...base, EIDO_HEADROOM_URL: "http://192.0.2.7:8787" })
+    ).toThrow("loopback")
   })
   it("reads the calendar owner address from EIDO_PROTON_CALENDAR_OWNER_ADDRESS, then EIDO_OWNER_ADDRESS (#946)", () => {
     const base = {

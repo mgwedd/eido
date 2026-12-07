@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateInferenceKeyRemove",
+  "description": "Body of POST /inference/keys/remove (#1056): the vendor and the control approval the passkey signed over the prepared remove ceremony. The gate deletes the key from its vault.",
+  "type": "object",
+  "properties": {
+    "vendor": { "$ref": "inference-vendor.schema.json" },
+    "authorization": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "nonce": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "assertion": { "$ref": "gate-webauthn-assertion.schema.json" }
+      },
+      "required": ["id", "nonce", "assertion"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["vendor", "authorization"],
+  "additionalProperties": false
+}

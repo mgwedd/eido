@@ -3,7 +3,11 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { REVIEWED_MANIFESTS, WEB_PUSH_HOSTS } from "@eido/schemas"
+import {
+  INFERENCE_VENDOR_HOSTS,
+  REVIEWED_MANIFESTS,
+  WEB_PUSH_HOSTS,
+} from "@eido/schemas"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -40,7 +44,10 @@ describe("egressTargets", () => {
   it("lists the committed manifests' hosts with the gate's own, and the Bridge ports on loopback", () => {
     expect(egressTargets(REVIEWED_MANIFESTS)).toEqual({
       hosts: [
+        "api.anthropic.com",
+        "api.openai.com",
         "bridge.simplefin.org",
+        "generativelanguage.googleapis.com",
         "gmail.googleapis.com",
         "oauth2.googleapis.com",
         "web.push.apple.com",
@@ -49,8 +56,34 @@ describe("egressTargets", () => {
       local: [
         { host: "127.0.0.1", port: 1025 },
         { host: "127.0.0.1", port: 1143 },
+        { host: "127.0.0.1", port: 8787 },
       ],
     })
+  })
+
+  it("allows the host of every remote inference vendor, and the hosts the proxy calls are the ones in the list", () => {
+    const { hosts } = egressTargets(REVIEWED_MANIFESTS)
+    for (const host of Object.values(INFERENCE_VENDOR_HOSTS)) {
+      expect(isHostName(host)).toBe(true)
+      expect(hosts).toContain(host)
+    }
+    expect(Object.values(INFERENCE_VENDOR_HOSTS).sort()).toEqual([
+      "api.anthropic.com",
+      "api.openai.com",
+      "generativelanguage.googleapis.com",
+    ])
+  })
+
+  it("allows the gate to reach Headroom on its default loopback port", () => {
+    expect(egressTargets({}).local).toEqual([{ host: "127.0.0.1", port: 8787 }])
+  })
+
+  it("stops on a base loopback endpoint that is not loopback", () => {
+    expect(() =>
+      egressTargets({}, [], [{ host: "192.0.2.1", port: 8787 }])
+    ).toThrow(
+      "the base list: local endpoint 192.0.2.1:8787 is not 127.0.0.1 or ::1"
+    )
   })
 
   it("allows every Web Push host the gate sends to, each a plain name pf can resolve", () => {
@@ -69,10 +102,11 @@ describe("egressTargets", () => {
       "proton-again": REVIEWED_MANIFESTS["proton-mail"],
     }
     expect(
-      egressTargets(manifests, [
-        { host: "API.Example.com." },
-        { host: "gmail.googleapis.com" },
-      ])
+      egressTargets(
+        manifests,
+        [{ host: "API.Example.com." }, { host: "gmail.googleapis.com" }],
+        []
+      )
     ).toEqual({
       hosts: [
         "api.example.com",

@@ -6,6 +6,7 @@
 // accumulate until the anchor is next loaded (a reboot or a new plan), which covers the rotating
 // address pools behind Google's API hosts. Pure functions; plane.ts writes the files and the job.
 import {
+  INFERENCE_VENDOR_HOSTS,
   WEB_PUSH_HOSTS,
   validateConnectorManifest,
   type ConnectorManifest,
@@ -40,6 +41,21 @@ export const BASE_HOSTS: ReadonlyArray<{ host: string; reason: string }> = [
     reason:
       "SimpleFIN setup-token claim (packages/gate/src/internal/connect/simplefin-claim.ts)",
   },
+  // One host per vendor, from the list the gate refuses a bucket against (ADR 0012, decision 9).
+  ...Object.values(INFERENCE_VENDOR_HOSTS).map((host) => ({
+    host,
+    reason:
+      "Remote inference through an owner-signed bucket (packages/gate/src/internal/inference/proxy.ts)",
+  })),
+]
+
+/**
+ * Loopback endpoints the gate dials that no manifest names. Headroom's default address, which the
+ * gate's inference proxy tries when a bucket sets `headroomProxy` (ADR 0012, decision 7). A Unix
+ * socket needs no rule, and another port needs a new plan with that port here.
+ */
+export const BASE_LOCAL: ReadonlyArray<LocalEndpoint> = [
+  { host: "127.0.0.1", port: 8787 },
 ]
 
 /** The only loopback addresses the gate dials (the Proton Bridge hosts, gate bridge/config.ts). */
@@ -74,7 +90,8 @@ export type EgressTargets = {
  */
 export function egressTargets(
   manifests: Readonly<Record<string, unknown>>,
-  base: ReadonlyArray<{ host: string }> = BASE_HOSTS
+  base: ReadonlyArray<{ host: string }> = BASE_HOSTS,
+  baseLocal: ReadonlyArray<LocalEndpoint> = BASE_LOCAL
 ): EgressTargets {
   const hosts = new Set<string>()
   const local = new Map<string, LocalEndpoint>()
@@ -85,6 +102,13 @@ export function egressTargets(
     else problems.push(`${from}: ${JSON.stringify(host)} is not a host name`)
   }
   for (const { host } of base) addHost(host, "the base list")
+  for (const { host, port } of baseLocal) {
+    if (LOOPBACK.has(host)) local.set(`${host} ${String(port)}`, { host, port })
+    else
+      problems.push(
+        `the base list: local endpoint ${host}:${String(port)} is not 127.0.0.1 or ::1`
+      )
+  }
   const checked: ConnectorManifest[] = []
   for (const [name, value] of Object.entries(manifests)) {
     const result = validateConnectorManifest(value)

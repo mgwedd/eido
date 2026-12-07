@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateInferenceKeySaved",
+  "description": "Response of POST /inference/keys and POST /inference/keys/remove (#1056): the vendor whose key was set or removed. Never carries the key.",
+  "type": "object",
+  "properties": {
+    "vendor": { "$ref": "inference-vendor.schema.json" },
+    "action": { "type": "string", "enum": ["set", "remove"] }
+  },
+  "required": ["vendor", "action"],
+  "additionalProperties": false
+}
