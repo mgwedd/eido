@@ -6,5 +6,5 @@
 - Never compute the expected value with the code under test. Expected values come from the spec, an independent implementation, or a hand-written literal.
 - Never write a test whose only purpose is to raise a coverage number: no calling code without asserting on its result, no asserting `toBeDefined` or "does not throw" in place of a behaviour, no snapshots of anything nobody reviewed.
 - One assertion per distinct behaviour. Repeating a call to assert the same claim again is padding.
-- Never lower a threshold, exclude files, or add ignore comments to make coverage pass. If code is untestable, change the code or open an issue.
+- Never lower a threshold, exclude files, or add ignore comments to make coverage pass. If code is untestable, change the code or say so in the PR.
 - Delete a test that cannot fail. If a reviewer asks "what bug does this catch?" and there is no answer, it goes.

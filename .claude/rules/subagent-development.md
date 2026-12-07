@@ -32,7 +32,7 @@ Set `model` on every dispatch.
 - The files it owns, and the files it must not touch.
 - The rules to read before it starts, and the design and plan links from the issue.
 - Done criteria: the issue's acceptance criteria and the checks to run.
-- How to report: PR link, CI status, anything not done or not verified, and follow-up issues opened.
+- How to report: PR link, CI status, anything not done or not verified. The agent fixes what it finds or drops it; it does not file follow-ups for later.
 
 `.claude/agents/issue-implementer.md` is a project subagent that already carries the repo flow; give it the issue number and any extra constraints.
 
@@ -42,3 +42,4 @@ Set `model` on every dispatch.
 - A subagent's report is a claim, not proof. Verify it with the diff and the check results.
 - There is no review routing or required reviewer. The owners are Michael and Salome; the dispatcher's check above is the review step.
 - Subagents never merge.
+- When a subagent's PR merges or is abandoned, remove its worktree and Orca session (`.claude/rules/git-workflow.md`).
