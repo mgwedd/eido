@@ -437,9 +437,12 @@ describe(
 
 const CORE_SRC = fileURLToPath(new URL("..", import.meta.url))
 
-// The harness is the one core file that names the gate's control DB and control socket: it
-// starts the gate. It runs only in tests and never in the data plane.
-const HARNESS = "planes/spawn-planes.ts"
+// The harnesses are the only core files that name the gate's control DB and control socket: they
+// start the gate. They run only in tests and never in the data plane.
+const HARNESSES = [
+  "planes/spawn-planes.ts",
+  "inference/routed-inference.test-support.ts",
+]
 
 const CONTROL_DB_ACCESS = [
   "eido-control.db",
@@ -462,7 +465,7 @@ function sourceFiles(dir: string): string[] {
 describe("the data-plane source tree", () => {
   it("isolation: the data-plane source has no handle to, or path for, the gate's control DB", () => {
     const hits = sourceFiles(CORE_SRC)
-      .filter((path) => relative(CORE_SRC, path) !== HARNESS)
+      .filter((path) => !HARNESSES.includes(relative(CORE_SRC, path)))
       .flatMap((path) => {
         const text = readFileSync(path, "utf8")
         return CONTROL_DB_ACCESS.filter((needle) => text.includes(needle)).map(
