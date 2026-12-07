@@ -9,6 +9,7 @@ import type {
   FakeHelperAnswer,
   FakeHelperRequest,
 } from "./fake-on-device-helper.test-support"
+import { createRoutedClient } from "./router"
 import type { InferenceRequest, InferenceResult, ModelClient } from "./types"
 
 const LOCAL_TEXT = '{"answer":"from llama.cpp"}'
@@ -68,6 +69,7 @@ const reply = (text: string): FakeHelperAnswer => ({
 const request = (
   overrides: Partial<InferenceRequest> = {}
 ): InferenceRequest => ({
+  kind: "ask.answer",
   system: "You answer questions.",
   messages: [{ role: "user", content: "What is due on Friday?" }],
   ...overrides,
@@ -89,7 +91,6 @@ describe("createAppleOnDeviceClient", () => {
     const fallbacks: AppleFallbackReason[] = []
     const client = createAppleOnDeviceClient({
       socketPath: helper.socketPath,
-      kind: "ask.answer",
       local,
       onFallback: (reason) => fallbacks.push(reason),
       ...options,
@@ -119,6 +120,15 @@ describe("createAppleOnDeviceClient", () => {
     ])
     expect(local.calls).toEqual([])
     expect(fallbacks).toEqual([])
+  })
+
+  it("sends the request's own kind, whichever task it is for", async () => {
+    const { client, helper } = await setup(helperThat(() => reply("ok")))
+    await client.complete(request({ kind: "digest.summarize" }))
+    expect(helper.requests[1]).toMatchObject({
+      op: "respond",
+      kind: "digest.summarize",
+    })
   })
 
   it("appends the JSON schema to the instructions and labels the roles of a conversation", async () => {
@@ -346,7 +356,6 @@ describe("createAppleOnDeviceClient", () => {
       const fallbacks: AppleFallbackReason[] = []
       const client = createAppleOnDeviceClient({
         socketPath: "/tmp/eido-no-such-helper.sock",
-        kind: "ask.answer",
         local,
         onFallback: (reason) => fallbacks.push(reason),
       })
@@ -383,7 +392,6 @@ describe("createAppleOnDeviceClient", () => {
       let calls = 0
       const client = createAppleOnDeviceClient({
         socketPath: helper.socketPath,
-        kind: "ask.answer",
         local: {
           complete: () => {
             calls += 1
@@ -443,7 +451,6 @@ describe("createAppleOnDeviceClient", () => {
       const signals: (AbortSignal | undefined)[] = []
       const client = createAppleOnDeviceClient({
         socketPath: helper.socketPath,
-        kind: "ask.answer",
         local: {
           complete: (_req, opts) => {
             signals.push(opts?.signal)
@@ -471,5 +478,65 @@ describe("createAppleOnDeviceClient", () => {
 
   it("defaults to the on-device model's 4,096-token context", () => {
     expect(APPLE_CONTEXT_TOKENS).toBe(4096)
+  })
+})
+
+describe("the apple slot of the routed client", () => {
+  let helper: FakeHelper | null = null
+  afterEach(async () => {
+    await helper?.close()
+    helper = null
+  })
+
+  const routedFor = async (
+    answer: (request: FakeHelperRequest) => FakeHelperAnswer
+  ) => {
+    helper = await startFakeHelper(answer)
+    const local = fakeLocal()
+    const routed = createRoutedClient({
+      local,
+      remote: {
+        complete: () => Promise.reject(new Error("remote must not run")),
+      },
+      apple: createAppleOnDeviceClient({
+        socketPath: helper.socketPath,
+        local,
+      }),
+      routes: () =>
+        Promise.resolve({
+          buckets: [
+            {
+              name: "private",
+              kinds: ["propose.sensitivity"],
+              provider: "apple-on-device",
+            },
+          ],
+        }),
+    })
+    return { routed, local, helper }
+  }
+
+  it("sends a bucket's kind to the helper and returns the reply", async () => {
+    const { routed, local, helper } = await routedFor(
+      helperThat(() => reply('{"answer":"private"}'))
+    )
+    const result = await routed.complete(
+      request({ kind: "propose.sensitivity" })
+    )
+    expect(parseAnswer(result.text)).toBe("private")
+    expect(helper.requests[1]).toMatchObject({
+      op: "respond",
+      kind: "propose.sensitivity",
+    })
+    expect(local.calls).toEqual([])
+  })
+
+  it("runs a kind no bucket names on llama.cpp without touching the helper", async () => {
+    const { routed, local, helper } = await routedFor(
+      helperThat(() => reply("never"))
+    )
+    await routed.complete(request({ kind: "ask.answer" }))
+    expect(local.calls).toHaveLength(1)
+    expect(helper.requests).toEqual([])
   })
 })

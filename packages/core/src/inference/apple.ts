@@ -1,5 +1,4 @@
 import { connect } from "node:net"
-import type { InferenceTaskKind } from "@eido/schemas"
 import { estimateTokens, requiredTokens } from "./budget"
 import { InferenceError } from "./errors"
 import { plainContent } from "./fence"
@@ -51,8 +50,6 @@ export type AppleFallbackReason =
 export interface AppleOnDeviceConfig {
   /** The helper's inference socket: an absolute path. */
   socketPath: string
-  /** The task kind this client serves, sent to the helper with each prompt. */
-  kind: InferenceTaskKind
   /** Where a request goes when the on-device model cannot take it: the llama.cpp client. */
   local: ModelClient
   /** Default `APPLE_CONTEXT_TOKENS`. */
@@ -264,7 +261,7 @@ export function createAppleOnDeviceClient(
         config.socketPath,
         {
           op: "respond",
-          kind: config.kind,
+          kind: req.kind,
           prompt: input.prompt,
           instructions: input.instructions,
           ...(req.maxTokens === undefined ? {} : { maxTokens: req.maxTokens }),

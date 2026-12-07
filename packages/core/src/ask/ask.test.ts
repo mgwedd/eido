@@ -675,6 +675,7 @@ describe("foreground lane", () => {
       { tokensOf: () => 1, maxBatchTokens: 1 },
       (batch, c) =>
         c.complete({
+          kind: "ask.answer",
           system: "background",
           messages: batch.map((content) => ({ role: "user", content })),
         })

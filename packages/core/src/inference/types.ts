@@ -1,7 +1,10 @@
+import type { InferenceTaskKind } from "@eido/schemas"
 import type { PromptPart } from "./fence"
 
-// Types for the llama-server client. Inference is local: the client talks to a loopback
-// llama-server only, holds no credentials, and never reaches a hosted model API.
+// Types for the model clients. Inference is local by default (ADR 0012): the llama-server client
+// talks to a loopback server only, holds no credentials, and never reaches a hosted model API. A
+// request goes elsewhere only through the routed client (router.ts), for a task kind an
+// owner-signed bucket assigns, and a remote request goes through the gate, never from core.
 
 /** Where llama-server listens and how big a request may be. Every number comes from config. */
 export interface ModelServerConfig {
@@ -50,6 +53,8 @@ export interface ToolDef {
 }
 
 export interface InferenceRequest {
+  /** What the call is for. The router picks the provider by it; every call site names one. */
+  kind: InferenceTaskKind
   /** The stable prefix, identical across requests. */
   system: string
   /** Stable and ordered; part of the prefix. */

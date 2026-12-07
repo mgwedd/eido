@@ -20,6 +20,8 @@ var SENSITIVE_SEGMENTS = [
   "executions",
   "connector-settings",
   "file-roots",
+  // The bucket list reaches the phone the same way (#1055).
+  "inference",
   "backup",
   "permissions",
   "push",

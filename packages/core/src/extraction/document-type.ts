@@ -80,6 +80,7 @@ export async function classifyDocumentType(
   try {
     const result = await model.complete(
       {
+        kind: "extraction.document_type",
         system: SYSTEM_PROMPT,
         messages: [message],
         jsonSchema: { ...DOCUMENT_TYPE_CLASSIFICATION_JSON_SCHEMA },

@@ -39,6 +39,7 @@ import {
   validateGateRepinPrepared,
   validateGateRepinResult,
   validateGateNotRunList,
+  validateGateResolveResult,
   validateGateRetryResult,
   validateGateUndoResult,
 } from "@eido/schemas"
@@ -1298,6 +1299,7 @@ describe("phoneHandler: session", () => {
     ["POST", "/approvals/x/edit"],
     ["POST", "/executions/x/undo"],
     ["POST", "/executions/x/retry"],
+    ["POST", "/executions/x/resolve"],
     ["GET", "/executions/not-run"],
     ["GET", "/file-roots"],
     ["POST", "/file-roots/prepare"],
@@ -2483,6 +2485,105 @@ describe("phoneHandler: approvals", () => {
         kind: "things.update_todo",
       })
       expect(parsed.value.items[0]).not.toHaveProperty("connector")
+    })
+  })
+
+  describe("POST /executions/:id/resolve (#981)", () => {
+    const HASH = "0".repeat(64)
+
+    /** An approved write the executor sent and never heard back from. */
+    function unknownWrite(): string {
+      const id = pendingSend()
+      s.db.prepare("UPDATE intents SET state = 'approved' WHERE id = ?").run(id)
+      s.db
+        .prepare(
+          "INSERT INTO execution_attempts (intent_id, direction, started_at) VALUES (?, 'execute', ?)"
+        )
+        .run(id, START.toISOString())
+      append(s.db, {
+        actor: "executor",
+        action: "execute.outcome_unknown",
+        target: id,
+        detailHash: HASH,
+      })
+      return id
+    }
+
+    const resolveCall = (id: string, body: unknown) =>
+      call("POST", `/executions/${id}/resolve`, { cookie, body })
+
+    async function notRunIds(): Promise<string[]> {
+      const reply = await call("GET", "/executions/not-run", { cookie })
+      const parsed = validateGateNotRunList(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      return parsed.value.items.map((item) => item.id)
+    }
+
+    it("answers executed and takes the write off the not-run list", async () => {
+      const id = unknownWrite()
+      expect(await notRunIds()).toEqual([id])
+      const reply = await resolveCall(id, { happened: true })
+      expect(reply.status).toBe(200)
+      expect(validateGateResolveResult(reply.body)).toEqual({
+        ok: true,
+        value: { id, state: "executed" },
+      })
+      expect(intentState(id)).toBe("executed")
+      expect(await notRunIds()).toEqual([])
+    })
+
+    it("answers failed and takes the write off the not-run list, since the owner settled it", async () => {
+      const id = unknownWrite()
+      const reply = await resolveCall(id, { happened: false })
+      expect(validateGateResolveResult(reply.body)).toEqual({
+        ok: true,
+        value: { id, state: "failed" },
+      })
+      expect(intentState(id)).toBe("failed")
+      expect(await notRunIds()).toEqual([])
+    })
+
+    it("keeps an executor failure on the not-run list", async () => {
+      const id = pendingSend()
+      s.db.prepare("UPDATE intents SET state = 'failed' WHERE id = ?").run(id)
+      append(s.db, {
+        actor: "executor",
+        action: "execute.failed.upstream_error",
+        target: id,
+        detailHash: HASH,
+      })
+      expect(await notRunIds()).toEqual([id])
+    })
+
+    it("409s outcome_not_unknown for a second answer and leaves the first", async () => {
+      const id = unknownWrite()
+      await resolveCall(id, { happened: false })
+      const again = await resolveCall(id, { happened: true })
+      expect([again.status, code(again)]).toEqual([409, "outcome_not_unknown"])
+      expect(intentState(id)).toBe("failed")
+    })
+
+    it("404s an unknown intent", async () => {
+      const reply = await resolveCall("nope", { happened: true })
+      expect([reply.status, code(reply)]).toEqual([404, "not_found"])
+    })
+
+    it("400s an id longer than 64 characters", async () => {
+      const reply = await resolveCall("x".repeat(65), { happened: true })
+      expect([reply.status, code(reply)]).toEqual([400, "invalid_request"])
+    })
+
+    it.each([
+      [{}],
+      [{ happened: "yes" }],
+      [{ happened: true, extra: 1 }],
+      [[]],
+      [null],
+    ])("400s a body that is not { happened: boolean } (%j)", async (body) => {
+      const id = unknownWrite()
+      const reply = await resolveCall(id, body)
+      expect([reply.status, code(reply)]).toEqual([400, "invalid_request"])
+      expect(intentState(id)).toBe("approved")
     })
   })
 

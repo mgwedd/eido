@@ -133,7 +133,9 @@ export function approvedInferenceRoutes(db: DatabaseSync): GateInferenceRoutes {
     try {
       if (view !== undefined && !view.approvalAnchored(approvalId))
         throw new InferenceRoutesUnverified()
-      const routes = checkedInferenceRoutes(JSON.parse(String(row["payload_json"])))
+      const routes = checkedInferenceRoutes(
+        JSON.parse(String(row["payload_json"]))
+      )
       const hash = payloadHash(routes)
       const latest = db
         .prepare(

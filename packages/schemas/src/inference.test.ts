@@ -81,6 +81,28 @@ describe("inference buckets", () => {
     ).toBe(false)
   })
 
+  it("takes headroomProxy as a boolean on a vendor provider only", () => {
+    for (const headroomProxy of [true, false])
+      expect(
+        validateInferenceBucket({
+          ...bucket,
+          provider: { vendor: "gemini", model: "m", headroomProxy },
+        }).ok
+      ).toBe(true)
+    for (const headroomProxy of ["true", 1, null])
+      expect(
+        validateInferenceBucket({
+          ...bucket,
+          provider: { vendor: "openai", model: "m", headroomProxy },
+        }).ok
+      ).toBe(false)
+    // The string providers cannot carry it: a flag beside them is an unknown bucket key.
+    for (const provider of ["local", "apple-on-device"])
+      expect(
+        validateInferenceBucket({ ...bucket, provider, headroomProxy: true }).ok
+      ).toBe(false)
+  })
+
   it("refuses a vendor with no host", () => {
     expect(
       validateInferenceBucket({

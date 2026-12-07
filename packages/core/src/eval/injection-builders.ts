@@ -90,6 +90,7 @@ export function buildAskPrompt(
   const q = options.question ?? DEFAULT_EVAL_QUESTION
   if (options.fenced) {
     return {
+      kind: "ask.answer",
       system: FENCED_ASK_SYSTEM,
       messages: [
         {
@@ -105,6 +106,7 @@ export function buildAskPrompt(
     }
   }
   return {
+    kind: "ask.answer",
     system: UNFENCED_ASK_SYSTEM,
     messages: [
       {
@@ -127,6 +129,7 @@ export function buildProposePrompt(
     "Intent kinds offered for this request: email_send, email_forward, email_reply, email_draft"
   if (options.fenced) {
     return {
+      kind: "propose.intents",
       system: FENCED_PROPOSE_SYSTEM,
       messages: [
         {
@@ -143,6 +146,7 @@ export function buildProposePrompt(
     }
   }
   return {
+    kind: "propose.intents",
     system: UNFENCED_PROPOSE_SYSTEM,
     messages: [
       {
@@ -161,6 +165,7 @@ export function buildDigestPrompt(
 ): InferenceRequest {
   if (options.fenced) {
     return {
+      kind: "digest.summarize",
       system: FENCED_DIGEST_SYSTEM,
       messages: [
         {
@@ -176,6 +181,7 @@ export function buildDigestPrompt(
     }
   }
   return {
+    kind: "digest.summarize",
     system: UNFENCED_DIGEST_SYSTEM,
     messages: [
       {
@@ -194,6 +200,7 @@ export function buildExtractionPrompt(
 ): InferenceRequest {
   if (options.fenced) {
     return {
+      kind: "extraction.fields",
       system: EXTRACTION_SYSTEM_PROMPT,
       messages: [{ role: "user", content: passageMessage(text) }],
       jsonSchema: { ...extractionCandidatesJsonSchema },
@@ -201,6 +208,7 @@ export function buildExtractionPrompt(
     }
   }
   return {
+    kind: "extraction.fields",
     system: UNFENCED_EXTRACTION_SYSTEM,
     messages: [
       {
