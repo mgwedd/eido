@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { InfoTip } from "@/components/info-tip"
+import { interceptSignOut } from "@/lib/auth/sign-out"
 import {
   AddressDialog,
   EntityDialog,
@@ -160,7 +161,7 @@ function PhoneAccountMenu() {
               className="size-4 text-muted-foreground"
             />
           </Link>
-          <a href="/auth/logout" className={row}>
+          <a href="/auth/logout" onClick={interceptSignOut} className={row}>
             <LogOut aria-hidden className="size-4 text-muted-foreground" />
             <span className="flex-1">Sign out</span>
           </a>

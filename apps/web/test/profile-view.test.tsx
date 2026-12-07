@@ -80,6 +80,7 @@ afterEach(() => {
   container.remove()
   document.body.innerHTML = ""
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 const settle = () =>
@@ -157,12 +158,41 @@ test("the page asks for no credential and has no working-hours control", async (
   expect(container.textContent?.toLowerCase()).not.toContain("working hours")
 })
 
-test("Sign out is a plain link to /auth/logout", async () => {
+const signOutLink = () =>
+  [...container.querySelectorAll("a")].find((a) => a.textContent === "Sign out")
+
+function clickSignOut(): MouseEvent {
+  const event = new MouseEvent("click", { bubbles: true, cancelable: true })
+  act(() => {
+    signOutLink()?.dispatchEvent(event)
+  })
+  return event
+}
+
+test("Sign out is a link to /auth/logout", async () => {
   await render()
-  const link = [...container.querySelectorAll("a")].find(
-    (a) => a.textContent === "Sign out"
-  )
-  expect(link?.getAttribute("href")).toBe("/auth/logout")
+  expect(signOutLink()?.getAttribute("href")).toBe("/auth/logout")
+})
+
+test("Sign out ends the gate session in passkey mode, not just the web cookie", async () => {
+  const location = { href: "http://localhost:3000/profile" }
+  vi.stubGlobal("location", location)
+  await render()
+  const event = clickSignOut()
+  expect(event.defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(location.href).toBe("/unlock"))
+  expect(calls.filter((c) => c.path === "/api/gate/auth/logout")).toEqual([
+    { method: "POST", path: "/api/gate/auth/logout", body: undefined },
+  ])
+})
+
+test("Sign out follows the link when Auth0 is enabled", async () => {
+  vi.stubEnv("NEXT_PUBLIC_AUTH0_ENABLED", "true")
+  vi.stubGlobal("location", { href: "http://localhost:3000/profile" })
+  await render()
+  const event = clickSignOut()
+  expect(event.defaultPrevented).toBe(false)
+  expect(calls.filter((c) => c.path === "/api/gate/auth/logout")).toEqual([])
 })
 
 test("a malformed email shows the message on the field and sends nothing", async () => {
