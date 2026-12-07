@@ -104,7 +104,34 @@ pnpm stack:status
 
 `stack.env` keeps its mode 0600 when you append to it. `stack:install` loads the agent, which starts web with `EIDO_GATE_PHONE_HOST=127.0.0.1` and `EIDO_GATE_PHONE_PORT` set to the gate's phone port, so web talks to `com.eido.plane.gate`. `stack:status` and `stack:doctor` then report `com.eido.plane.gate`, `com.eido.plane.core` and the parser broker `com.eido.plane.parser` from `launchctl print system/<label>`, add the loopback health URL for the gate and core, and name one that is not installed, not loaded or stopped. The broker has no health URL, so its line is the launchd state alone (running with its pid, or stopped with its last exit code); a stopped broker makes core's document parses fail, and doctor fails on it. `stack:stop` stops web and says it leaves the plane's daemons alone; the supervisor lists the daemons but never starts or stops them.
 
-In split mode `stack:setup`, `stack:bootstrap` and `stack:gate` refuse, because they act on a gate under your own account (#795).
+`stack:bootstrap` refuses in split mode: it installs and starts a gate and core under your own account.
+
+## First run: settings, enrolment and connectors
+
+With the plane applied, its keychain created (`host keychain set`) and the daemons loaded (`pnpm stack:status` shows them running):
+
+1. `pnpm stack:setup` writes `stack.env` only. In split mode it creates no keychain, creates no development vault and writes no `EIDO_GATE_KEYCHAIN_PATH`: nothing of the gate's is created or named under your account. It asks for the unset settings, runs `stack:doctor`, and ends with where to get the first code instead of issuing one.
+2. `pnpm stack:gate enrol-code` issues the first phone enrolment code from the plane's gate, and you enter it at the first-run page `https://<host>.ts.net:8443/enroll`. The same command is the recovery path for a new or lost phone.
+3. `pnpm stack:gate connect <connector>` stores a connector credential in the plane's gate vault (`infra/connectors.md` lists the connectors). `pnpm stack:gate passkeys` lists and revokes the enrolled passkeys.
+
+Each `stack:gate` command prints the line it runs, then runs it:
+
+```sh
+/usr/bin/sudo -u _eidogate -- /bin/sh -c 'cd "$1" && shift && exec /usr/bin/env -i "$@"' sh \
+  '/Library/Application Support/Eido/app/packages/gate' \
+  'EIDO_GATE_DATA_DIR=/Library/Application Support/Eido/gate' \
+  'EIDO_GATE_CONTROL_SOCKET=/Library/Application Support/Eido/run/gate-control.sock' \
+  'HOME=/Library/Application Support/Eido/home/gate' PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+  /bin/node --disable-warning=ExperimentalWarning --import ./src/ts-hooks.ts ./src/enrol-code.ts
+```
+
+(`connect` also gets `EIDO_GATE_KEYCHAIN_PATH`, the plane's `home/gate/Library/Keychains/eido/eido.keychain-db`; the node path is the one running `pnpm`.) What that means:
+
+- `sudo` asks for your password in your terminal; there is no `-n`. Run the command as printed yourself if you would rather not have `pnpm` start `sudo`.
+- The tool runs as `_eidogate` in the plane's app copy, so it reaches the gate's control socket (which only `_eidogate` can) and the plane's gate directory. Your own gate directory, keychain and home are not touched, and your environment does not reach it: `env -i` rebuilds it from the variables above, the way the gate daemon's is.
+- Your account never reads the plane's vault. The gate daemon unlocked the keychain at start (see "Gate keychain unlock at start"); `connect` writes the credential through it as `_eidogate` and the secret prompt is read by the tool on your terminal, not passed in argv or env.
+- The node must be readable by `_eidogate`, so outside `/Users`; with a node inside `/Users` the command stops and says so. Run `pnpm` with the node you gave `--node` when you applied the plane.
+- It needs `EIDO_STACK_PLANE=split` in `stack.env` and your login name in `USER`, because the plane's layout is derived from the owner.
 
 ## Verify
 
