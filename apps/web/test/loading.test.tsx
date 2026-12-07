@@ -9,6 +9,7 @@ import { ConnectorsBody } from "../components/connectors-view"
 import { ConnectorCardsSkeleton } from "../components/skeletons"
 import ActivityLoading from "../app/(shell)/activity/loading"
 import AdminConnectorsLoading from "../app/(shell)/admin/connectors/loading"
+import AdminDevLoading from "../app/(shell)/admin/dev/loading"
 import AdminDevicesLoading from "../app/(shell)/admin/devices/loading"
 import AdminInferenceLoading from "../app/(shell)/admin/inference/loading"
 import AdminStatusLoading from "../app/(shell)/admin/loading"
@@ -67,6 +68,7 @@ const ROUTES = {
   "settings/recovery": RecoveryLoading,
   admin: AdminStatusLoading,
   "admin/connectors": AdminConnectorsLoading,
+  "admin/dev": AdminDevLoading,
   "admin/devices": AdminDevicesLoading,
   "admin/inference": AdminInferenceLoading,
   "admin/model": AdminModelLoading,
@@ -102,6 +104,7 @@ describe("the Admin loading fills the tab body only", () => {
     ["status", AdminStatusLoading],
     ["connectors", AdminConnectorsLoading],
     ["model", AdminModelLoading],
+    ["dev", AdminDevLoading],
     ["devices", AdminDevicesLoading],
     ["inference", AdminInferenceLoading],
   ] as const)("%s draws no title or tab bar of its own", (_tab, Loading) => {
