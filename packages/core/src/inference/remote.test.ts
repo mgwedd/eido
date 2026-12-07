@@ -142,6 +142,11 @@ describe("toRemoteRequest", () => {
     }
   )
 
+  test("names a step after the first and leaves step 0 off the wire", () => {
+    expect(toRemoteRequest(PLAN, 2)).toMatchObject({ step: 2 })
+    expect("step" in toRemoteRequest(PLAN, 0)).toBe(false)
+  })
+
   test("accepts an empty tool list", () => {
     expect(toRemoteRequest({ ...PLAN, tools: [] }).kind).toBe("ask.plan")
   })
@@ -172,6 +177,14 @@ describe("createRemoteClient", () => {
       truncationSuspected: false,
       finishReason: "stop",
     })
+  })
+
+  test("atStep names the step in every call it makes", async () => {
+    const { gate, sent } = fakeGate()
+    const remote = createRemoteClient(gate)
+    await remote.atStep(1).complete(PLAN)
+    await remote.complete(PLAN)
+    expect(sent.map((s) => s.request.step)).toEqual([1, undefined])
   })
 
   test("reports a reply that used the whole reply limit as length", async () => {
