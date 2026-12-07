@@ -269,10 +269,10 @@ These runs used the launcher on port 18091, outside launchd.
   - `ok: JSON-schema request`
   - `ok: template check passed on b11149 with meta-llama-3.1-8b-instruct-q4_0.gguf`
 
-Not yet recorded, still to do by the owner (#472, closed: the code is on `main` and these checks moved to #811 and #622). The results are recorded in #811 and #622, not here:
+Not yet recorded, still to do by the owner (#472, closed: the code is on `main`). The results are recorded on the dogfood issue (#41) and #622, not here:
 
-1. **Under launchd (#811):** run `llama install`, then `llama status` (expect `state running`). Then `kill` the `llama-server` pid shown by `lsof -nP -iTCP:8080 -sTCP:LISTEN`. After about 10 s `llama status` should show a new pid and `runs` one higher.
-2. **Reachability from another host (#811):**
+1. **Under launchd:** run `llama install`, then `llama status` (expect `state running`). Then `kill` the `llama-server` pid shown by `lsof -nP -iTCP:8080 -sTCP:LISTEN`. After about 10 s `llama status` should show a new pid and `runs` one higher.
+2. **Reachability from another host:**
    - From another tailnet device, `curl -m 5 http://<host>.ts.net:8080/health` and `curl -m 5 http://<tailnet IP>:8080/health` must both fail to connect.
    - From a LAN device, `curl -m 5 http://<LAN IP>:8080/health` must fail too.
    - On the host, `llama status` must show only `127.0.0.1`.

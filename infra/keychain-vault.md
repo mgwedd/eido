@@ -126,7 +126,7 @@ Every failure message names the state it left. The cases:
 | The gate restart                                     | done                      | done               | `sudo launchctl kickstart -k system/com.eido.plane.gate`                                                                    |
 
 A gate that is already running should keep its keychain unlocked through a
-rotation and use the new passphrase from its next start; #811 checks this.
+rotation and use the new passphrase from its next start; CI does not run `keychain rotate` (`infra/plane-split.md`, "What a runner cannot show").
 
 If both the item and the passphrase are lost, the keychain cannot be opened. Stop
 the gate, move the keychain aside as `_eidogate`, run set for a new one, enroll
@@ -134,8 +134,8 @@ the connectors again (`infra/connectors.md`), and set a new
 `EIDO_PROFILE_AUDIT_EPOCH`: the old epoch's profile audit key was in the lost
 keychain (see "Profile audit pseudonyms" below).
 
-None of this has run on a live host yet; the live run (set and rotate once, the
-gate unlocks after each) is #811.
+The plane CI job runs `host keychain set` and the headless unlock (#1125). `keychain rotate`
+and `repair` have not run on a live host: run each once, and check the gate unlocks after each.
 
 ## Storage and boundary
 
