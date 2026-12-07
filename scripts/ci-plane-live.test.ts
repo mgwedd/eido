@@ -5,6 +5,7 @@ import {
   diffSnapshots,
   judgeAcl,
   judgeDenied,
+  judgeIsolationLog,
   judgeEgress,
   judgeLaunchd,
   judgeModes,
@@ -392,5 +393,68 @@ describe("resultLine", () => {
     const s = { name: "y", status: "SKIP" as const, detail: "" }
     expect(resultLine("p", [s, f])).toBe("RESULT p FAIL")
     expect(resultLine("p", [s])).toBe("RESULT p PASS")
+  })
+})
+
+describe("judgeIsolationLog", () => {
+  const timeout = (probe: string) =>
+    `FAIL ${probe}: the probe did not run (error)`
+  const control = (probe: string) => `PASS ${probe}.control`
+
+  test("turns a keychain write timeout into a SKIP when its control passed", () => {
+    const log = [
+      "PASS dns (ENOTFOUND)",
+      timeout("keychain-add"),
+      control("keychain-add"),
+    ].join("\n")
+    const checks = judgeIsolationLog(log, 1)
+    expect(checks.map((c) => `${c.status} ${c.name}`)).toEqual([
+      "PASS dns",
+      "SKIP keychain-add",
+      "PASS keychain-add.control",
+    ])
+  })
+
+  test("keeps the FAIL when the control did not pass", () => {
+    const log = ["PASS dns (ENOTFOUND)", timeout("keychain-modify")].join("\n")
+    expect(judgeIsolationLog(log, 1).map((c) => c.status)).toEqual([
+      "PASS",
+      "FAIL",
+    ])
+  })
+
+  test("keeps a keychain write that went through as a FAIL", () => {
+    const log = [
+      "FAIL keychain-add: reached as data-plane user",
+      control("keychain-add"),
+    ].join("\n")
+    expect(judgeIsolationLog(log, 1)[0]?.status).toBe("FAIL")
+  })
+
+  test("keeps the timeout of any other probe as a FAIL", () => {
+    const log = ["PASS dns (ENOTFOUND)", timeout("loopback-canary")].join("\n")
+    expect(judgeIsolationLog(log, 1)[1]?.status).toBe("FAIL")
+  })
+
+  test("fails when the script exited non-zero without a FAIL line", () => {
+    const checks = judgeIsolationLog("PASS dns (ENOTFOUND)", 2)
+    expect(checks.map((c) => c.status)).toEqual(["PASS", "FAIL"])
+  })
+
+  test("fails when the script printed nothing", () => {
+    expect(judgeIsolationLog("", 0).map((c) => c.status)).toEqual(["FAIL"])
+  })
+})
+
+describe("judgeIsolationLog exit status", () => {
+  test("accepts a non-zero exit when the only FAIL lines were the skipped probes", () => {
+    const log = [
+      "PASS keychain-modify.control",
+      "FAIL keychain-modify: the probe did not run (error)",
+    ].join("\n")
+    expect(judgeIsolationLog(log, 1).map((c) => c.status)).toEqual([
+      "PASS",
+      "SKIP",
+    ])
   })
 })
