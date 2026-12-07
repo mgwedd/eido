@@ -1,0 +1,249 @@
+name: plane-live
+
+# Builds the split plane on a macOS runner and checks it: users, ownership and modes, the
+# supervisor ACL, the pf anchors, launchd, idempotency of a second apply, the denied actions of
+# infra/plane-split.md "Verify" step 6, scripts/check-isolation-live.ts, and a backup restore that
+# keeps owners and modes (#1093). Not a required check; `ci.yml`'s `check` is unchanged.
+# What a runner cannot show is listed in infra/plane-split.md ("What CI proves").
+#
+# The job creates users and loads pf rules on the runner, a throwaway VM. Every pf rule it loads is
+# scoped to a service user's uid, so the runner's own network is untouched; the first and last steps
+# prove it.
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - "scripts/check-isolation-live.ts"
+      - "scripts/isolation-*.ts"
+      - "scripts/ci-plane-live.ts"
+      - "packages/gate/src/**"
+      - ".github/workflows/plane-live.yml"
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plane-live-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  DO_NOT_TRACK: "1"
+  PLANE_ROOT: /Library/Application Support/Eido
+  PLANE_LOGS: /Library/Logs/Eido
+  EGRESS_PORT: "18080"
+  LLAMA_PORT: "18081"
+  PUBLIC_HOST: oauth2.googleapis.com
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plane:
+    name: plane (macos)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Enable corepack
+        run: corepack enable
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Runner network before
+        run: |
+          node --disable-warning=ExperimentalWarning scripts/ci-plane-live.ts guard \
+            --public-host "$PUBLIC_HOST" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The plan refuses a node under /Users, and the daemons must run a root-owned binary, so the
+      # plane gets its own copies. restic is for the backup step.
+      - name: Install root-owned node and restic
+        run: |
+          brew install restic
+          sudo install -d -o root -g wheel -m 0755 "$PLANE_ROOT" "$PLANE_ROOT/bin"
+          sudo install -o root -g wheel -m 0755 "$(command -v node)" "$PLANE_ROOT/bin/node"
+          sudo install -o root -g wheel -m 0755 "$(command -v restic)" "$PLANE_ROOT/bin/restic"
+          "$PLANE_ROOT/bin/node" --version
+          # The supervisor socket's directory, which the plane's apply expects to exist.
+          install -d -m 0700 "$HOME/Library/Application Support/eido-dev" \
+            "$HOME/Library/Application Support/eido-dev/run"
+
+      - name: Plan the plane
+        run: |
+          EIDO_TAILNET_HOST=eido-ci.example.invalid EIDO_LLAMA_PORT="$LLAMA_PORT" \
+            node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts \
+            infra/host/bin.ts plane plan --owner "$(id -un)" \
+            --node "$PLANE_ROOT/bin/node" --checkout "$GITHUB_WORKSPACE" \
+            --egress-port "$EGRESS_PORT" > "$RUNNER_TEMP/plane.sh"
+          cat "$RUNNER_TEMP/plane.sh"
+
+      - name: Apply the plan
+        run: sudo sh "$RUNNER_TEMP/plane.sh"
+
+      - name: Snapshot after the first apply
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts snapshot --stack-dir "$HOME/Library/Application Support/eido-dev" \
+            > "$RUNNER_TEMP/snapshot-1.txt"
+          wc -l "$RUNNER_TEMP/snapshot-1.txt"
+
+      - name: "Verify users and groups"
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify users | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: "Verify owners and modes"
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify modes | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: "Verify the supervisor ACL"
+        run: |
+          ls -lde "$HOME/Library/Application Support/eido-dev/run/supervisor" || true
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify acl \
+            --stack-dir "$HOME/Library/Application Support/eido-dev" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: "Verify the pf anchors"
+        run: |
+          sudo pfctl -a com.apple/eido.plane -sr || true
+          sudo pfctl -a com.apple/eido.egress -sr || true
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify pf \
+            --egress-port "$EGRESS_PORT" --llama-port "$LLAMA_PORT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: "Verify the launchd labels"
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify launchd | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply the plan a second time
+        run: sudo sh "$RUNNER_TEMP/plane.sh"
+
+      - name: "Idempotency: second apply changes nothing"
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts snapshot --stack-dir "$HOME/Library/Application Support/eido-dev" \
+            > "$RUNNER_TEMP/snapshot-2.txt"
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts diff "$RUNNER_TEMP/snapshot-1.txt" "$RUNNER_TEMP/snapshot-2.txt" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The real gate, parser and core daemons need a keychain passphrase the VM does not have, so
+      # they would only crash-loop. Stand-in listeners take their sockets and ports below.
+      - name: Stop the plane's daemons
+        run: |
+          for name in gate parser core; do
+            sudo launchctl bootout "system/com.eido.plane.$name" || true
+          done
+
+      - name: Seed databases, a blob and the gate keychain
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts seed | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts keychain | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Start stand-in listeners
+        run: |
+          sudo nohup "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts stand-ins \
+            --stack-dir "$HOME/Library/Application Support/eido-dev" \
+            --egress-port "$EGRESS_PORT" --llama-port "$LLAMA_PORT" \
+            > "$RUNNER_TEMP/stand-ins.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            if grep -q "stand-ins ready" "$RUNNER_TEMP/stand-ins.log"; then break; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/stand-ins.log"
+          grep -q "stand-ins ready" "$RUNNER_TEMP/stand-ins.log"
+
+      - name: "Verify the sockets' owners and modes, and the supervisor socket's ACL"
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify sockets | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify acl \
+            --stack-dir "$HOME/Library/Application Support/eido-dev" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: "Denied actions (Verify step 6)"
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts denied | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The gate user's egress anchor passes only the table's addresses, so the isolation script's
+      # public-host control needs the host's address in it, as the egress job would put it.
+      - name: "Isolation (scripts/check-isolation-live.ts)"
+        run: |
+          STACK="$HOME/Library/Application Support/eido-dev"
+          PUBLIC_IP="$(node --disable-warning=ExperimentalWarning scripts/ci-plane-live.ts resolve --public-host "$PUBLIC_HOST")"
+          sudo pfctl -q -a com.apple/eido.egress -t eido_egress -T add "$PUBLIC_IP"
+          cd "$PLANE_ROOT/app"
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/check-isolation-live.ts \
+            --gate-user _eidogate --data-user _eidodata \
+            --intent-socket "$PLANE_ROOT/run/gate-data-plane.sock" \
+            --control-socket "$PLANE_ROOT/run/gate-control.sock" \
+            --control-db "$PLANE_ROOT/gate/eido-control.db" \
+            --gate-keychain "$PLANE_ROOT/home/gate/Library/Keychains/eido/eido.keychain-db" \
+            --proxy-port "$EGRESS_PORT" --llama-port "$LLAMA_PORT" \
+            --parser-profile "$PLANE_ROOT/policy/parser.sb" \
+            --parser-socket "$PLANE_ROOT/parser-run/parser.sock" \
+            --data-db "$PLANE_ROOT/data/eido-data.db" \
+            --data-profile "$PLANE_ROOT/policy/core.sb" \
+            --public-host "$PUBLIC_HOST" --public-ip "$PUBLIC_IP" \
+            --stack-dir "$STACK" | tee "$RUNNER_TEMP/isolation.log"
+          echo "isolation: ok"
+          { echo '#### isolation'; echo '```'; cat "$RUNNER_TEMP/isolation.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Backup and restore keep owners and modes (#782)"
+        run: |
+          REPO=/var/eido-ci-backup-repo
+          RESTORE=/var/eido-ci-restore
+          PLANE_NODE="$PLANE_ROOT/bin/node"
+          EIDO_BACKUP_PLANE=split EIDO_BACKUP_REPO="$REPO" \
+            node --disable-warning=ExperimentalWarning infra/backup/bin.ts plane \
+            --node "$PLANE_NODE" --restic "$PLANE_ROOT/bin/restic" \
+            > "$RUNNER_TEMP/backup-plane.sh"
+          cat "$RUNNER_TEMP/backup-plane.sh"
+          sudo sh "$RUNNER_TEMP/backup-plane.sh"
+          sudo install -d -m 0700 "$REPO"
+          sudo sh -c 'head -c 32 /dev/urandom | base64 > "$1/backup/restic-password"' sh "$PLANE_ROOT"
+          sudo env HOME="$PLANE_ROOT/backup" RESTIC_PASSWORD_FILE="$PLANE_ROOT/backup/restic-password" \
+            "$PLANE_ROOT/bin/restic" init --repo "$REPO"
+          BACKUP=(sudo env HOME="$PLANE_ROOT/backup" PATH=/usr/bin:/bin EIDO_BACKUP_PLANE=split EIDO_BACKUP_REPO="$REPO"
+            EIDO_RESTIC_BIN="$PLANE_ROOT/bin/restic"
+            "$PLANE_NODE" --disable-warning=ExperimentalWarning "$PLANE_ROOT/app/infra/backup/bin.ts")
+          "${BACKUP[@]}" run
+          sudo install -d -m 0700 "$RESTORE"
+          "${BACKUP[@]}" restore "$RESTORE"
+          sudo "$PLANE_NODE" --disable-warning=ExperimentalWarning scripts/ci-plane-live.ts \
+            backup-owners "$RESTORE" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "backup-restore: ok"
+
+      - name: Runner network after
+        if: always()
+        run: |
+          node --disable-warning=ExperimentalWarning scripts/ci-plane-live.ts guard \
+            --public-host "$PUBLIC_HOST" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Diagnostics and cleanup
+        if: always()
+        run: |
+          if [ -f /var/run/eido-ci-stand-ins.pid ]; then sudo kill "$(sudo cat /var/run/eido-ci-stand-ins.pid)" || true; fi
+          sudo sh -c 'tail -n 40 /Library/Logs/Eido/*/*.log 2>/dev/null' || true
+          sudo pfctl -a com.apple/eido.plane -sr || true
+          sudo pfctl -sa 2>/dev/null | head -n 20 || true

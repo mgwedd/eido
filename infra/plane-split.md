@@ -302,6 +302,35 @@ This boots out and deletes the five daemons (core first, then the parser), flush
 
 To go back to the single-user stack, remove the `EIDO_STACK_PLANE=split` line from `stack.env` and run `pnpm stack:install`.
 
+## What CI proves
+
+`.github/workflows/plane-live.yml` (#1093) builds the plane on a throwaway macOS runner and checks it. It is not a required check: it runs on pull requests that touch `infra/`, `scripts/check-isolation-live.ts`, `scripts/ci-plane-live.ts` or `packages/gate/src/`, on pushes to `main`, weekly and on demand. Each step prints `PASS`, `FAIL`, `SKIP` or `INFO` lines (helper: `scripts/ci-plane-live.ts`) and the job fails on any `FAIL`.
+
+| Step name in the log                            | What it proves                                                                                                                                              | Verify step |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Verify users and groups                         | the three users and four groups exist with the ids `plane plan` picks, `_eidoipc` has exactly `_eidogate _eidodata`, none is in `admin`                     | 1           |
+| Verify owners and modes                         | owner, group and mode of every directory and policy file the plan creates                                                                                   | 2           |
+| Verify the supervisor ACL                       | the allow entry on the supervisor directory is inheriting and only for the gate user, the ancestors grant `search` only, no ACE for the data or parser user | 3           |
+| Verify the pf anchors                           | both anchors loaded with the data user's, parser's and gate's uid-scoped rules                                                                              | 4           |
+| Verify the launchd labels                       | the five `com.eido.plane.*` plists and labels are loaded                                                                                                    | 5           |
+| Idempotency: second apply changes nothing       | a snapshot of the tree, owners, modes, policy file hashes, account records, anchor rules, ACLs and launchd labels is the same after a second apply          | Update      |
+| Verify the sockets' owners and modes            | the four sockets (stand-in listeners) have the owners and modes the plan prescribes                                                                         | 2           |
+| Denied actions (Verify step 6)                  | each denied cross-user action is refused with a permission error, and the same action by its owner succeeds (the control)                                   | 6           |
+| Isolation (`scripts/check-isolation-live.ts`)   | every probe of that script, run as root, with its positive controls                                                                                         | 7           |
+| Backup and restore keep owners and modes (#782) | the root backup daemon's script applies, `backup run` and `backup restore` work, and restored files keep their owners and modes                             | Back up     |
+
+Two steps bracket the job, "Runner network before" and "Runner network after": a DNS lookup and a TCP connection to a public host. Every pf rule the plane loads is scoped to a service user's uid, so the runner's own network stays up, and the last step proves it.
+
+What a runner cannot show, and only the owner's host can (these are skipped, not claimed):
+
+- The real daemons. The gate, parser and core daemons need the gate keychain passphrase, which a runner does not have, so the job boots them out after the launchd check and starts stand-in listeners on their sockets and ports. The gate's behaviour behind those sockets is covered by the gate's own tests.
+- The login-session Keychain across users, and the keychain unlock at start (#822): the runner has no GUI login. The job builds the gate keychain for the isolation script's canary probes, as `_eidogate`, without a session.
+- pf on the host's real network path (Tailscale, the LAN, the egress allowlist reaching the real connector hosts): the job adds one public address to the egress table for the isolation script's controls.
+- Gatekeeper and the sandbox under a real login session, `plane remove` (it would delete the runner's users, which later steps need), and survival of a reboot (Verify step 8).
+- The session bridge and file helper (#781): they need a GUI session.
+
+The owner's sitting (#811) shrinks to those items.
+
 ## Open follow-ups
 
 - #777: the isolation script's data-plane probes under `core.sb`.
