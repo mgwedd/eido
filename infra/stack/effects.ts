@@ -118,10 +118,11 @@ const groupAlive = (pid: number) => {
 export function stackEffects(): Deps {
   const platform = platformOf(process.platform)
   const control = processControl(platform, exec)
+  const env = process.env
   return {
     platform,
     control,
-    env: process.env,
+    env,
     home: homedir(),
     repoRoot,
     nodePath: process.execPath,
@@ -129,10 +130,21 @@ export function stackEffects(): Deps {
     exec,
     build: () =>
       new Promise((resolve) => {
-        const child = spawn("pnpm", ["turbo", "run", "build"], {
-          cwd: repoRoot,
-          stdio: "inherit",
-        })
+        // Windows cannot spawn `pnpm` (a .cmd shim) without a shell, so the build runs through the
+        // pnpm that ran this command (npm_execpath), the way bootstrap's install does.
+        const script = env["npm_execpath"]
+        const viaNode = script !== undefined && /pnpm/.test(script)
+        const child = spawn(
+          viaNode ? process.execPath : "pnpm",
+          viaNode
+            ? [script, "turbo", "run", "build"]
+            : ["turbo", "run", "build"],
+          {
+            cwd: repoRoot,
+            stdio: "inherit",
+            shell: !viaNode && process.platform === "win32",
+          }
+        )
         child.once("exit", (code) => resolve(code ?? 1))
         child.once("error", () => resolve(1))
       }),
