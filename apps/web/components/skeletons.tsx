@@ -294,6 +294,11 @@ export function AdminRoutingSkeleton() {
   )
 }
 
+/** Admin Dev: the diagnostics block under the panel's toolbar. */
+export function AdminDevSkeleton() {
+  return <Skeleton className="h-40 w-full" />
+}
+
 /** Admin Devices has no read to wait on; this is the "Add a device" card the page opens with. */
 export function AdminDevicesSkeleton() {
   return (

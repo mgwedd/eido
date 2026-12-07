@@ -1,6 +1,7 @@
 import {
   ActivityRowsSkeleton,
   AdminConnectorsSkeleton,
+  AdminDevSkeleton,
   AdminDevicesSkeleton,
   AdminModelsSkeleton,
   AdminRoutingSkeleton,
@@ -251,6 +252,14 @@ export function AdminInferenceLoading() {
   return (
     <RouteSkeleton className="gap-3">
       <AdminRoutingSkeleton />
+    </RouteSkeleton>
+  )
+}
+
+export function AdminDevLoading() {
+  return (
+    <RouteSkeleton>
+      <AdminDevSkeleton />
     </RouteSkeleton>
   )
 }

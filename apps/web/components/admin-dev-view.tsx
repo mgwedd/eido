@@ -7,9 +7,9 @@ import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
-import { Skeleton } from "@eido/ui/components/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
+import { AdminDevSkeleton } from "@/components/skeletons"
 import { EGRESS_HINTS, type EgressReason } from "@/lib/dev-panel/egress"
 import {
   LEVELS,
@@ -430,7 +430,7 @@ export function DevBody({
           <p role="status" data-region="summary" className="sr-only">
             Loading diagnostics…
           </p>
-          <Skeleton className="h-40 w-full" />
+          <AdminDevSkeleton />
         </>
       ) : (
         <>
