@@ -12,6 +12,7 @@ import {
   headroomExchange,
   resolveMarkers,
 } from "./headroom"
+import { socketAddress } from "../test-fixtures"
 import { closedPort, fakeHeadroom } from "./headroom.test-support"
 import type { FakeHeadroom } from "./headroom.test-support"
 
@@ -132,7 +133,7 @@ describe("headroomExchange", () => {
   it("reaches a Unix socket and names the host localhost", async () => {
     const dir = mkdtempSync(join(tmpdir(), "eido-hr-"))
     dirs.push(dir)
-    const socketPath = join(dir, "h.sock")
+    const socketPath = socketAddress(dir, "h.sock")
     const hosts: string[] = []
     const server = createServer((req, res) => {
       hosts.push(req.headers.host ?? "")
