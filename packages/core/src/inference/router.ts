@@ -1,12 +1,23 @@
 import type { GateInferenceRoutes, InferenceBucket } from "@eido/schemas"
 import { estimateTokens } from "./budget"
 import { promptText } from "./request"
-import { RemoteRequestRefusedError } from "./remote"
-import type { CompleteOptions, InferenceRequest, ModelClient } from "./types"
+import { RemoteRequestRefusedError, toRemoteRequest } from "./remote"
+import type {
+  CompleteOptions,
+  InferenceRequest,
+  InferenceResult,
+  ModelClient,
+} from "./types"
 
-// The routed client (ADR 0012, decision 8). It returns a `ModelClient`, so the queue and every
-// caller keep `client.complete(request)`; the only caller change is naming the request's `kind`.
-// Local is the default and the fallback: a remote provider is never required.
+// The routed client (ADR 0012, decision 8 and the escalation amendment). It returns a
+// `ModelClient`, so the queue and every caller keep `client.complete(request)`; the only caller
+// change is naming the request's `kind`. A bucket's `provider` is the first step and its
+// `escalateTo` the steps after it; local is the final, implicit step, so a remote provider is
+// never required. A step that errors, times out, refuses, or answers with an empty reply, with
+// text that is not JSON, or with JSON that fails the request's schema hands the same request to
+// the next step. A caller abort is rethrown and never escalates.
+
+type Step = InferenceBucket["provider"]
 
 /** A remote call is abandoned, and the request runs locally, after this long. */
 export const DEFAULT_REMOTE_TIMEOUT_MS = 30_000
@@ -37,6 +48,27 @@ export interface RoutedClientDeps {
   log?: RouteLog
 }
 
+/** A step answered, but not with a usable reply. `code` is the fixed reason word the log gets. */
+class ReplyRejectedError extends Error {
+  readonly code: "empty_reply" | "invalid_json" | "schema_mismatch"
+
+  constructor(code: ReplyRejectedError["code"]) {
+    super(`the provider's reply was rejected: ${code}`)
+    this.name = "ReplyRejectedError"
+    this.code = code
+  }
+}
+
+/** A vendor step the gate cannot be asked for; see `step` in `createRoutedClient`. */
+class StepUnaddressableError extends Error {
+  readonly code = "vendor_step_unaddressable"
+
+  constructor() {
+    super("the gate answers remote calls from the bucket's own provider only")
+    this.name = "StepUnaddressableError"
+  }
+}
+
 class RemoteTimeoutError extends Error {
   constructor() {
     super("the remote provider did not answer in time")
@@ -60,6 +92,138 @@ export function matchBucket(
     inputTokens ??= estimateTokens(promptText(req, "0"))
     return inputTokens <= bucket.maxInputTokens
   })
+}
+
+/**
+ * The steps tried before the implicit local one: the bucket's `provider`, then `escalateTo`. A
+ * chain that already ends on `"local"` drops it, since local is called last either way.
+ */
+function chainOf(bucket: InferenceBucket): readonly Step[] {
+  const steps = [bucket.provider, ...(bucket.escalateTo ?? [])]
+  return steps.at(-1) === "local" ? steps.slice(0, -1) : steps
+}
+
+function labelOf(step: Step): string {
+  if (typeof step === "string") return step
+  return "remote"
+}
+
+/**
+ * Throws `ReplyRejectedError` when the reply is empty or, for a request in JSON-schema mode, is
+ * not JSON or does not match the schema. A request with no schema takes free text, so only
+ * emptiness is checked.
+ */
+function checkReply(reply: InferenceResult, req: InferenceRequest): void {
+  if (reply.text.trim() === "") throw new ReplyRejectedError("empty_reply")
+  if (req.jsonSchema === undefined) return
+  let value: unknown
+  try {
+    value = JSON.parse(reply.text)
+  } catch {
+    throw new ReplyRejectedError("invalid_json")
+  }
+  if (!matchesSchema(req.jsonSchema, value))
+    throw new ReplyRejectedError("schema_mismatch")
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function hasType(type: unknown, value: unknown): boolean {
+  switch (type) {
+    case "object":
+      return isRecord(value)
+    case "array":
+      return Array.isArray(value)
+    case "string":
+      return typeof value === "string"
+    case "number":
+      return typeof value === "number" && Number.isFinite(value)
+    case "integer":
+      return typeof value === "number" && Number.isInteger(value)
+    case "boolean":
+      return typeof value === "boolean"
+    case "null":
+      return value === null
+    default:
+      return true
+  }
+}
+
+function patternMatches(pattern: unknown, value: string): boolean {
+  if (typeof pattern !== "string") return true
+  try {
+    return new RegExp(pattern, "u").test(value)
+  } catch {
+    // The caller's own pattern is not the model's fault.
+    return true
+  }
+}
+
+/**
+ * Whether `value` satisfies `schema` for the keywords request schemas use: `type`, `enum`,
+ * `const`, `properties`, `required`, `additionalProperties: false`, `items`, `minItems`,
+ * `maxItems`, `minLength`, `maxLength`, `pattern`, `minimum` and `maximum`. Any other keyword is
+ * not enforced here; the caller still parses the reply with its own schema. Core has no JSON
+ * Schema dependency, and `@eido/schemas` does not export its validator.
+ */
+function matchesSchema(schema: unknown, value: unknown): boolean {
+  if (!isRecord(schema)) return true
+  if (!hasType(schema["type"], value)) return false
+  const allowed = schema["enum"]
+  if (
+    Array.isArray(allowed) &&
+    !allowed.some((entry) => JSON.stringify(entry) === JSON.stringify(value))
+  )
+    return false
+  if (
+    "const" in schema &&
+    JSON.stringify(schema["const"]) !== JSON.stringify(value)
+  )
+    return false
+  if (typeof value === "string") {
+    const length = [...value].length
+    const min = schema["minLength"]
+    const max = schema["maxLength"]
+    if (typeof min === "number" && length < min) return false
+    if (typeof max === "number" && length > max) return false
+    if (!patternMatches(schema["pattern"], value)) return false
+  }
+  if (typeof value === "number") {
+    const min = schema["minimum"]
+    const max = schema["maximum"]
+    if (typeof min === "number" && value < min) return false
+    if (typeof max === "number" && value > max) return false
+  }
+  if (Array.isArray(value)) {
+    const min = schema["minItems"]
+    const max = schema["maxItems"]
+    if (typeof min === "number" && value.length < min) return false
+    if (typeof max === "number" && value.length > max) return false
+    if (!value.every((item) => matchesSchema(schema["items"], item)))
+      return false
+  }
+  if (isRecord(value)) {
+    const properties = isRecord(schema["properties"])
+      ? schema["properties"]
+      : {}
+    const required = schema["required"]
+    if (
+      Array.isArray(required) &&
+      required.some((key) => typeof key === "string" && !(key in value))
+    )
+      return false
+    if (
+      schema["additionalProperties"] === false &&
+      Object.keys(value).some((key) => !(key in properties))
+    )
+      return false
+    for (const [key, sub] of Object.entries(properties)) {
+      if (key in value && !matchesSchema(sub, value[key])) return false
+    }
+  }
+  return true
 }
 
 export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
@@ -110,32 +274,56 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
     }
   }
 
+  async function step(
+    provider: Step,
+    index: number,
+    req: InferenceRequest,
+    opts: CompleteOptions | undefined
+  ): Promise<InferenceResult | undefined> {
+    if (provider === "local") return local.complete(req, opts)
+    if (provider === "apple-on-device")
+      return apple === undefined ? undefined : attempt(apple, req, opts)
+    // The gate answers a remote call from the bucket's own `provider` and the request names no
+    // step, so a vendor listed in `escalateTo` cannot be asked for: calling `remote` again
+    // would call the first vendor twice.
+    if (index > 0) throw new StepUnaddressableError()
+    // Refuses fenced material, tools and token probabilities before anything is serialised.
+    toRemoteRequest(req)
+    return attempt(remote, req, opts)
+  }
+
   return {
     async complete(req, opts) {
       const bucket = matchBucket(await buckets(), req)
-      const provider = bucket?.provider
-      if (
-        bucket === undefined ||
-        provider === undefined ||
-        provider === "local"
-      )
-        return local.complete(req, opts)
-      // An empty Apple slot is local, not a failure.
-      const target = provider === "apple-on-device" ? apple : remote
-      if (target === undefined) return local.complete(req, opts)
-      try {
-        return await attempt(target, req, opts)
-      } catch (error) {
-        // The caller gave up: running the request again would answer nobody.
-        if (opts?.signal?.aborted === true) throw error
-        log?.("inference.fallback_local", {
-          kind: req.kind,
-          bucket: bucket.name,
-          provider: provider === "apple-on-device" ? provider : "remote",
-          reason: reasonOf(error),
-        })
-        return local.complete(req, opts)
+      if (bucket === undefined) return local.complete(req, opts)
+      const steps = chainOf(bucket)
+      for (const [index, provider] of steps.entries()) {
+        if (index > 0) opts?.signal?.throwIfAborted()
+        try {
+          const reply = await step(provider, index, req, opts)
+          // An empty Apple slot is local, not a failure.
+          if (reply === undefined) continue
+          opts?.signal?.throwIfAborted()
+          checkReply(reply, req)
+          return reply
+        } catch (error) {
+          // The caller gave up: running the request again would answer nobody.
+          if (opts?.signal?.aborted === true) throw error
+          const next = steps[index + 1]
+          const fields = {
+            kind: req.kind,
+            bucket: bucket.name,
+            provider: labelOf(provider),
+            reason: reasonOf(error),
+          }
+          if (next === undefined) {
+            log?.("inference.fallback_local", fields)
+          } else {
+            log?.("inference.escalate", { ...fields, next: labelOf(next) })
+          }
+        }
       }
+      return local.complete(req, opts)
     },
   }
 }

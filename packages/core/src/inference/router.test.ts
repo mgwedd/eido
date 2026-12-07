@@ -387,6 +387,401 @@ describe("the Apple on-device slot", () => {
   })
 })
 
+describe("escalation across provider steps", () => {
+  const CHAIN = bucket(["ask.plan"], { escalateTo: ["apple-on-device"] })
+  const SCHEMA = {
+    type: "object",
+    additionalProperties: false,
+    required: ["wants"],
+    properties: { wants: { type: "string", enum: ["count", "find"] } },
+  }
+  const GOOD = '{"wants":"find"}'
+
+  function planRequest(): InferenceRequest {
+    return { ...request("ask.plan"), jsonSchema: SCHEMA }
+  }
+
+  function remoteReplying(text: string): RemoteStep {
+    return () =>
+      Promise.resolve({
+        text,
+        bucket: "plans",
+        vendor: "anthropic",
+        model: "model-a",
+        inputTokens: 10,
+        outputTokens: 2,
+      })
+  }
+
+  /** Vendor, then Apple, then local; `apple` answers `appleText`. */
+  function chain(step: RemoteStep, appleText = GOOD) {
+    const apple = recorder(appleText)
+    const rig = setup([CHAIN], step, { apple: apple.client })
+    return { ...rig, apple }
+  }
+
+  test("an error from the first step goes to the next step with the same request", async () => {
+    const { client, apple, local, logs } = chain(() =>
+      Promise.reject(new GateRequestError(502, "vendor_error", "down"))
+    )
+    const req = planRequest()
+    expect((await client.complete(req)).text).toBe(GOOD)
+    expect(apple.requests).toEqual([req])
+    expect(local.requests).toEqual([])
+    expect(logs).toEqual([
+      {
+        event: "inference.escalate",
+        fields: {
+          kind: "ask.plan",
+          bucket: "plans",
+          provider: "remote",
+          reason: "vendor_error",
+          next: "apple-on-device",
+        },
+      },
+    ])
+  })
+
+  test("a timeout goes to the next step and cancels the slow one", async () => {
+    vi.useFakeTimers()
+    let signal: AbortSignal | undefined
+    const { client, apple, logs } = chain((_req, opts) => {
+      signal = opts?.signal
+      return new Promise(() => undefined)
+    })
+    // The fake timers must be on before the router starts its own timer.
+    const pending = client.complete(planRequest())
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect((await pending).text).toBe(GOOD)
+    expect(signal?.aborted).toBe(true)
+    expect(apple.requests).toHaveLength(1)
+    expect(logs[0]?.fields["reason"]).toBe("RemoteTimeoutError")
+  })
+
+  test("a refusal goes to the next step", async () => {
+    const { client, apple, logs } = chain(() =>
+      Promise.reject(new GateRequestError(403, "not_assigned", "refused"))
+    )
+    expect((await client.complete(planRequest())).text).toBe(GOOD)
+    expect(apple.requests).toHaveLength(1)
+    expect(logs[0]?.fields["reason"]).toBe("not_assigned")
+  })
+
+  test("an empty reply goes to the next step", async () => {
+    const { client, apple, logs } = chain(remoteReplying("  \n"))
+    expect((await client.complete(planRequest())).text).toBe(GOOD)
+    expect(apple.requests).toHaveLength(1)
+    expect(logs[0]?.fields["reason"]).toBe("empty_reply")
+  })
+
+  test("a reply that is not valid JSON goes to the next step", async () => {
+    const { client, apple, logs } = chain(remoteReplying("Sure! wants: find"))
+    expect((await client.complete(planRequest())).text).toBe(GOOD)
+    expect(apple.requests).toHaveLength(1)
+    expect(logs[0]?.fields["reason"]).toBe("invalid_json")
+  })
+
+  test("a reply that fails the request's schema goes to the next step", async () => {
+    const { client, apple, logs } = chain(remoteReplying('{"wants":"guess"}'))
+    expect((await client.complete(planRequest())).text).toBe(GOOD)
+    expect(apple.requests).toHaveLength(1)
+    expect(logs[0]?.fields["reason"]).toBe("schema_mismatch")
+  })
+
+  test("a reply that satisfies the schema stays with the first step", async () => {
+    const { client, apple, local, gate } = chain(
+      remoteReplying('{"wants":"count"}')
+    )
+    expect((await client.complete(planRequest())).text).toBe(
+      '{"wants":"count"}'
+    )
+    expect(gate.sent).toHaveLength(1)
+    expect(apple.requests).toEqual([])
+    expect(local.requests).toEqual([])
+  })
+
+  test("free text is not checked as JSON when the request has no schema", async () => {
+    const { client, apple } = chain(remoteReplying("The rent is due Friday."))
+    expect((await client.complete(request("ask.plan"))).text).toBe(
+      "The rent is due Friday."
+    )
+    expect(apple.requests).toEqual([])
+  })
+
+  test("each step that fails hands over in order, and local answers last", async () => {
+    const { client, apple, local, logs } = chain(
+      remoteReplying("not json"),
+      "also not json"
+    )
+    // The final local step is not checked: it is the answer.
+    expect((await client.complete(planRequest())).text).toBe("local text")
+    expect(apple.requests).toHaveLength(1)
+    expect(local.requests).toHaveLength(1)
+    expect(
+      logs.map((l) => [l.event, l.fields["provider"], l.fields["next"]])
+    ).toEqual([
+      ["inference.escalate", "remote", "apple-on-device"],
+      ["inference.fallback_local", "apple-on-device", undefined],
+    ])
+  })
+
+  test("an empty Apple slot is skipped and the vendor failure ends on local", async () => {
+    const { client, local } = setup([CHAIN], () =>
+      Promise.reject(new GateRequestError(502, "vendor_error", "down"))
+    )
+    expect((await client.complete(planRequest())).text).toBe("local text")
+    expect(local.requests).toHaveLength(1)
+  })
+
+  test("a chain that ends on local calls it once", async () => {
+    const { client, local } = setup(
+      [bucket(["ask.plan"], { escalateTo: ["local"] })],
+      remoteReplying("")
+    )
+    expect((await client.complete(planRequest())).text).toBe("local text")
+    expect(local.requests).toHaveLength(1)
+  })
+
+  test("a local step before other steps is checked like any step", async () => {
+    const apple = recorder(GOOD)
+    const localCalls: InferenceRequest[] = []
+    const client = createRoutedClient({
+      local: {
+        complete: (req) => {
+          localCalls.push(req)
+          return Promise.resolve(result("garbage"))
+        },
+      },
+      remote: { complete: () => Promise.reject(new Error("must not run")) },
+      apple: apple.client,
+      routes: () =>
+        Promise.resolve({
+          buckets: [
+            bucket(["ask.plan"], {
+              provider: "local",
+              escalateTo: ["apple-on-device"],
+            }),
+          ],
+        }),
+    })
+    expect((await client.complete(planRequest())).text).toBe(GOOD)
+    expect(apple.requests).toHaveLength(1)
+    // Local ran first and Apple answered; the implicit last step did not run a second time.
+    expect(localCalls).toHaveLength(1)
+  })
+
+  test("the local step's own error is thrown, not swallowed", async () => {
+    const failure = new Error("local down")
+    const client = createRoutedClient({
+      local: { complete: () => Promise.reject(failure) },
+      remote: createRemoteClient(
+        fakeGate([CHAIN], () =>
+          Promise.reject(new GateRequestError(502, "vendor_error", "down"))
+        ).gate
+      ),
+      routes: () => Promise.resolve({ buckets: [CHAIN] }),
+    })
+    await expect(client.complete(planRequest())).rejects.toBe(failure)
+  })
+
+  describe("a caller abort", () => {
+    test("during a step is rethrown and no later step runs", async () => {
+      const controller = new AbortController()
+      const { client, apple, local } = chain(() => {
+        controller.abort()
+        return Promise.reject(new DOMException("aborted", "AbortError"))
+      })
+      await expect(
+        client.complete(planRequest(), { signal: controller.signal })
+      ).rejects.toMatchObject({ name: "AbortError" })
+      expect(apple.requests).toEqual([])
+      expect(local.requests).toEqual([])
+    })
+
+    test("while a step answers with an unusable reply is rethrown, not escalated", async () => {
+      const controller = new AbortController()
+      const { client, apple, local } = chain((req) => {
+        controller.abort()
+        return remoteReplying("")(req)
+      })
+      await expect(
+        client.complete(planRequest(), { signal: controller.signal })
+      ).rejects.toMatchObject({ name: "AbortError" })
+      expect(apple.requests).toEqual([])
+      expect(local.requests).toEqual([])
+    })
+
+    test("during a later step stops the chain before local", async () => {
+      const controller = new AbortController()
+      const apple: ModelClient = {
+        complete: () => {
+          controller.abort()
+          return Promise.reject(new DOMException("aborted", "AbortError"))
+        },
+      }
+      const { client, local } = setup(
+        [CHAIN],
+        () => Promise.reject(new GateRequestError(502, "vendor_error", "down")),
+        { apple }
+      )
+      await expect(
+        client.complete(planRequest(), { signal: controller.signal })
+      ).rejects.toMatchObject({ name: "AbortError" })
+      expect(local.requests).toEqual([])
+    })
+  })
+
+  describe("fenced material", () => {
+    const fenced = request("ask.plan", [
+      "Question: ",
+      fence(toMaterial("Pay to IBAN 0000", { source: "mail" })),
+    ])
+
+    test("never reaches the vendor step; the next step answers", async () => {
+      const { client, apple, gate, logs } = chain(remoteReplying(GOOD))
+      expect((await client.complete(fenced)).text).toBe(GOOD)
+      expect(gate.sent).toEqual([])
+      expect(apple.requests).toEqual([fenced])
+      expect(logs[0]?.fields["reason"]).toBe("fenced-material")
+    })
+
+    test("never reaches a vendor even when every listed step is a vendor", async () => {
+      const remote: ModelClient = {
+        complete: () => Promise.reject(new Error("must not run")),
+      }
+      const local = recorder("local text")
+      const client = createRoutedClient({
+        local: local.client,
+        remote,
+        routes: () =>
+          Promise.resolve({
+            buckets: [
+              bucket(["ask.plan"], {
+                escalateTo: [{ vendor: "openai", model: "model-b" }],
+              }),
+            ],
+          }),
+      })
+      expect((await client.complete(fenced)).text).toBe("local text")
+      expect(local.requests).toEqual([fenced])
+    })
+  })
+
+  describe("a vendor step after the first", () => {
+    test("is not called: the gate answers from the bucket's own provider only", async () => {
+      const second = bucket(["ask.plan"], {
+        escalateTo: [{ vendor: "openai", model: "model-b" }],
+      })
+      const { client, gate, local, logs } = setup([second], () =>
+        Promise.reject(new GateRequestError(502, "vendor_error", "down"))
+      )
+      expect((await client.complete(planRequest())).text).toBe("local text")
+      expect(gate.sent).toHaveLength(1)
+      expect(local.requests).toHaveLength(1)
+      expect(logs.map((l) => l.fields["reason"])).toEqual([
+        "vendor_error",
+        "vendor_step_unaddressable",
+      ])
+    })
+
+    test("behind a local provider is not called either", async () => {
+      const behindLocal = bucket(["ask.plan"], {
+        provider: "apple-on-device",
+        escalateTo: [ANTHROPIC],
+      })
+      const { client, gate, local } = setup([behindLocal], undefined, {
+        apple: recorder("").client,
+      })
+      expect((await client.complete(planRequest())).text).toBe("local text")
+      expect(gate.sent).toEqual([])
+      expect(local.requests).toHaveLength(1)
+    })
+  })
+
+  describe("the schema check", () => {
+    const PLAN = {
+      type: "object",
+      additionalProperties: false,
+      required: ["terms", "wants"],
+      properties: {
+        terms: {
+          type: "array",
+          minItems: 1,
+          maxItems: 2,
+          items: { type: "string", minLength: 2, maxLength: 5 },
+        },
+        after: { type: "string", pattern: "^\\d{4}$" },
+        count: { type: "integer", minimum: 1, maximum: 9 },
+        wants: { type: "string", enum: ["count", "find"] },
+        flag: { type: "boolean" },
+        nothing: { type: "null" },
+        fixed: { const: 7 },
+      },
+    }
+
+    async function escalates(text: string): Promise<boolean> {
+      const apple = recorder("apple text")
+      const { client } = setup([CHAIN], remoteReplying(text), {
+        apple: apple.client,
+      })
+      await client.complete({ ...request("ask.plan"), jsonSchema: PLAN })
+      return apple.requests.length === 1
+    }
+
+    test.each([
+      [
+        "a full valid reply",
+        '{"terms":["ab"],"wants":"find","after":"2026","count":3,"flag":true,"nothing":null,"fixed":7}',
+      ],
+      ["only the required fields", '{"terms":["ab","cdefg"],"wants":"count"}'],
+    ])("keeps %s", async (_name, text) => {
+      expect(await escalates(text)).toBe(false)
+    })
+
+    test.each([
+      ["a missing required field", '{"terms":["ab"]}'],
+      ["an extra field", '{"terms":["ab"],"wants":"find","extra":1}'],
+      ["a wrong type", '{"terms":"ab","wants":"find"}'],
+      ["a value outside the enum", '{"terms":["ab"],"wants":"other"}'],
+      ["too few items", '{"terms":[],"wants":"find"}'],
+      ["too many items", '{"terms":["ab","cd","ef"],"wants":"find"}'],
+      ["a string that is too short", '{"terms":["a"],"wants":"find"}'],
+      ["a string that is too long", '{"terms":["abcdef"],"wants":"find"}'],
+      [
+        "a string that misses the pattern",
+        '{"terms":["ab"],"wants":"find","after":"x"}',
+      ],
+      [
+        "a number below the minimum",
+        '{"terms":["ab"],"wants":"find","count":0}',
+      ],
+      [
+        "a number above the maximum",
+        '{"terms":["ab"],"wants":"find","count":10}',
+      ],
+      [
+        "a fraction where an integer is required",
+        '{"terms":["ab"],"wants":"find","count":1.5}',
+      ],
+      [
+        "a string where a boolean is required",
+        '{"terms":["ab"],"wants":"find","flag":"yes"}',
+      ],
+      [
+        "a value that is not null",
+        '{"terms":["ab"],"wants":"find","nothing":0}',
+      ],
+      [
+        "a value that differs from const",
+        '{"terms":["ab"],"wants":"find","fixed":8}',
+      ],
+      ["a top-level array", "[]"],
+    ])("rejects %s", async (_name, text) => {
+      expect(await escalates(text)).toBe(true)
+    })
+  })
+})
+
 describe("matchBucket", () => {
   test("is undefined when no bucket names the kind", () => {
     expect(
