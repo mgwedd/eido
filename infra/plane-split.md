@@ -291,7 +291,7 @@ A directory that fails them stops the bridge at start with `file_helper_copy_uns
 
 The bridge also keeps an idempotency journal (#911): one small file per EventKit or Things write key, so a retry of a write whose outcome the gate does not know is never run twice, even across a helper restart. The LaunchAgent does not pass `--idempotency-dir`; the default is `eido-idempotency` in the same per-user cache directory, made on first start, subject to the same requirements as the copy directory plus mode `0700` for the journal directory itself. A directory that fails them stops the bridge with `idempotency_journal_unsafe` or `idempotency_journal_failed`. Deleting the directory while the bridge is stopped forgets every key, so do not clear it between a write and its retry. See [Idempotency keys](../apps/helper/README.md#idempotency-keys).
 
-Live checks (owner; e2e in #811): the socket ACL and that a peer other than `_eidogate` is refused, the bridge starting at login and stopping at logout, and Things, EventKit and file writes working from `_eidogate`.
+Live checks (owner's host, not run in CI): the socket ACL and that a peer other than `_eidogate` is refused, the bridge starting at login and stopping at logout, and Things, EventKit and file writes working from `_eidogate`.
 
 ## Approved file roots
 
