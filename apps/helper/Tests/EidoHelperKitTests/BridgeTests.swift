@@ -253,9 +253,9 @@ final class BridgeTests: XCTestCase {
 
   @MainActor func startServer(
     handler: BridgeHandler, credentials: PeerCredentials = SocketPeerCredentials(),
-    peerUID: uid_t = getuid(), maxConnections: Int = BridgeServer.defaultMaxConnections,
-    ioTimeout: TimeInterval = BridgeServer.ioTimeoutSeconds
-  ) throws -> (BridgeServer, String) {
+    peerUID: uid_t = getuid(), maxConnections: Int = BridgeServerLimits.defaultMaxConnections,
+    ioTimeout: TimeInterval = BridgeServerLimits.ioTimeoutSeconds
+  ) throws -> (BridgeServer<BridgeHandler>, String) {
     let path = directory + "/bridge.sock"
     let server = BridgeServer(
       path: path, peerUID: peerUID, credentials: credentials, handler: handler,

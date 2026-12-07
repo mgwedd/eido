@@ -2,7 +2,9 @@
 
 The macOS 14+ native adapter for Apple Calendar and Reminders, tracked by #749
 (part of #79). It uses EventKit and contains no network client, credentials,
-delete operation, or package dependencies. In request mode the gate starts a fresh
+delete operation, or package dependencies. It also runs Apple's on-device
+language model for core, with no network and no Private Cloud Compute (see
+[On-device model](#on-device-model)). In request mode the gate starts a fresh
 process for each operation, with private anonymous stdin/stdout pipes, and checks
 the response against the shared schemas. Read operations reach it through the
 gate's read client; writes run only after the gate verifies signed approval. In
@@ -233,11 +235,13 @@ eido-helper --bridge \
   --file-helper-sha256 <lowercase hex> \
   [--file-roots <absolute path>] \
   [--file-helper-copy-dir <absolute directory>] \
-  [--idempotency-dir <absolute directory>]
+  [--idempotency-dir <absolute directory>] \
+  [--inference-socket <absolute path> --inference-peer-user <core user name>]
 ```
 
 Each flag is given once, in any order. All but `--file-roots`,
-`--file-helper-copy-dir` and `--idempotency-dir` are required;
+`--file-helper-copy-dir`, `--idempotency-dir` and the pair `--inference-socket` and
+`--inference-peer-user` (both or neither; see [On-device model](#on-device-model)) are required;
 anything else writes `invalid_request` to stdout and exits 1. At start the
 bridge, in this order:
 
@@ -664,3 +668,70 @@ connects through the #827 ACL, which app macOS credits with the Automation and
 EventKit grants when launchd starts the bridge, or how the bridge behaves while
 the screen is locked or another user is switched in. Those are checked on the
 host when #827 installs the LaunchAgent.
+
+## On-device model
+
+Apple's on-device language model (`SystemLanguageModel`, macOS 26 and later, about
+3 billion parameters, a 4,096-token context) is a local inference provider for
+core (#1064, ADR 0012, "Apple"). The helper runs one prompt on this Mac and returns
+the reply. Core's `apple-on-device` provider (`packages/core/src/inference/apple.ts`)
+is the client. Prompts hold mail and documents, so they never go to the gate and
+never through the session bridge's operation table: the helper serves them on a
+second socket, for core's OS user only.
+
+```sh
+eido-helper --bridge ... \
+  --inference-socket <absolute path> \
+  --inference-peer-user <core user name>
+```
+
+The two flags come together or not at all; without them no inference socket exists.
+The socket is bound with mode `0600` and checks each connection's peer uid with
+`getpeereid` against `--peer-user`'s uid, exactly as the bridge socket does, then
+closes a connection from any other uid with no response. The directory's ACL must
+admit the core user (#827). At most two connections are served at once. The
+inference socket starts before the bridge and stops with it; if the bridge fails to
+start, the inference socket is removed.
+
+Framing is the bridge's: a 4-byte big-endian length, then UTF-8 JSON, one request
+and one response per connection. Two operations exist:
+
+| Request                                                                                                      | Result                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{"op":"availability"}`                                                                                      | `{"available":true}`, or `{"available":false,"reason":"unsupported_os"\|"device_not_eligible"\|"apple_intelligence_not_enabled"\|"model_not_ready"\|"other"}`. It carries no text. |
+| `{"op":"respond","kind":"ask.answer","prompt":"...","instructions":"...","maxTokens":512,"temperature":0.2}` | `{"text":"..."}`. `kind`, `prompt` required; the rest optional.                                                                                                                    |
+
+`kind` is an inference task kind from `@eido/schemas`. `prompt` and `instructions`
+are at most 32,768 characters and not empty, `maxTokens` is 1 to 4,096 and
+`temperature` is 0 to 2; any other field or value is `invalid_request`. A reply
+that is empty or over 262,144 bytes is `failed`.
+
+Failure is `{"ok":false,"code":"..."}` with a code from `invalid_request`,
+`unknown_op`, `frame_too_large`, `unavailable` (the model is not available here),
+`context_exceeded` (instructions, prompt and reply do not fit 4,096 tokens),
+`timeout` (no reply within 60 seconds) and `failed`. A code never echoes a request
+value or reply text.
+
+What the helper never does, and the tests hold it to:
+
+- It makes no network call and names no network type. The only model it builds is
+  `SystemLanguageModel.default`, which runs on the device. It never references a
+  Private Cloud Compute model, and a model reported unavailable stays unavailable
+  rather than becoming another model.
+- It writes no prompt or reply text anywhere. The one log line per prompt is
+  `on-device <kind>: <code>` on stderr.
+- It reads the framework only behind `canImport(FoundationModels)` and
+  `#available(macOS 26.0, *)`, so the package builds and tests on macOS 14 and
+  later, where the model reports `unsupported_os`.
+
+Core decides before it contacts the helper: a request with a fenced block (#281),
+a tool, token probabilities or a seed, or one whose estimate does not fit the
+context, goes to llama.cpp, and the helper sees nothing of it. A model that is
+unavailable, a helper that is down or slow, or any helper error code also falls
+back to llama.cpp. The availability probe that precedes each prompt carries no
+text.
+
+The tests run a fake model on real sockets and read the source for network and
+Private Cloud Compute symbols. They do not run Apple's model: whether the live model
+answers on the owner's host, and how it behaves under a locked screen, is checked
+there (see the follow-up issues on the PR).
