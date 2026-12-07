@@ -76,7 +76,9 @@ describe.each(Object.entries(ROUTES))("loading for /%s", (_route, Loading) => {
   test("is a busy frame of skeleton blocks and nothing else", () => {
     show(Loading)
     expect(container.querySelector("[aria-busy=true]")).not.toBeNull()
-    expect(container.querySelectorAll("[data-slot=skeleton]").length).toBeGreaterThan(0)
+    expect(
+      container.querySelectorAll("[data-slot=skeleton]").length
+    ).toBeGreaterThan(0)
     // No text and no controls: nothing a person could read as their data, or click.
     expect(container.textContent).toBe("")
     expect(
@@ -113,7 +115,9 @@ describe("every page has a loading file", () => {
 
   function walk(dir: string): string[] {
     return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-      entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]
+      entry.isDirectory()
+        ? walk(join(dir, entry.name))
+        : [join(dir, entry.name)]
     )
   }
 
@@ -126,7 +130,11 @@ describe("every page has a loading file", () => {
 
   /** The nearest loading file at or above the page's own segment. */
   function owner(page: string): string | undefined {
-    for (let dir = page; ; dir = dir.slice(0, Math.max(0, dir.lastIndexOf("/")))) {
+    for (
+      let dir = page;
+      ;
+      dir = dir.slice(0, Math.max(0, dir.lastIndexOf("/")))
+    ) {
       if (files.includes(dir === "" ? "loading.tsx" : `${dir}/loading.tsx`))
         return dir
       if (dir === "") return undefined
@@ -147,7 +155,10 @@ describe("the route skeleton and the view's own loading look the same", () => {
   test("Connectors draws the same cards while it loads", () => {
     act(() =>
       root.render(
-        <ConnectorsBody state={{ status: "loading" }} onRetry={() => undefined} />
+        <ConnectorsBody
+          state={{ status: "loading" }}
+          onRetry={() => undefined}
+        />
       )
     )
     const inView = container.innerHTML
