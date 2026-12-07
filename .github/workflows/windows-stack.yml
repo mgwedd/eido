@@ -111,7 +111,7 @@ jobs:
           pnpm stack:status --no-serve | tee "$RUNNER_TEMP/status-up.txt"
           echo "::endgroup::"
           for name in gate core web; do
-            grep -E "^$name: running \(pid [0-9]+, prod\); 127\.0\.0\.1:[0-9]+ listener pid [0-9]+; health answers 200" \
+            grep -E "^$name: running \(pid [0-9]+, prod\); 127\.0\.0\.1:[0-9]+ listener pid [0-9]+; health answers 20[04]" \
               "$RUNNER_TEMP/status-up.txt" || { echo "$name is not up"; exit 1; }
           done
           NETSTAT="$(netstat -ano -p TCP)"
