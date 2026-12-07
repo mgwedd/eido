@@ -74,7 +74,7 @@ jobs:
           echo "ports 3000, 8788 and 8789: no listener"
 
       - name: Install the pinned llama-server build (no model)
-        run: pnpm --filter @eido/infra llama fetch --build-only
+        run: node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts infra/llama/bin.ts fetch --build-only
 
       - name: Setup (writes the development vault settings)
         run: pnpm stack:setup
