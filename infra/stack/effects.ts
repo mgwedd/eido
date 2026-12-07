@@ -53,13 +53,17 @@ const launch: Deps["launch"] = (spec, options) => {
     `=== ${spec.name} start ${new Date().toISOString()}\n`
   )
   const env = { ...process.env, ...spec.env }
-  const detached = process.platform !== "win32"
+  // Off Windows every service leads its own process group (stop signals the group). On Windows
+  // there are no groups, and a child outlives its parent only when detached (Node's documented
+  // meaning there), so a background start detaches; a foreground one dies with the supervisor.
+  const detached = process.platform !== "win32" || options.background
   if (options.background) {
     const fd = openSync(options.logFile, "a")
     const child = spawn(spec.command, spec.args, {
       cwd: spec.cwd,
       env,
       detached,
+      windowsHide: true,
       stdio: ["ignore", fd, fd],
     })
     closeSync(fd)
@@ -118,10 +122,11 @@ const groupAlive = (pid: number) => {
 export function stackEffects(): Deps {
   const platform = platformOf(process.platform)
   const control = processControl(platform, exec)
+  const env = process.env
   return {
     platform,
     control,
-    env: process.env,
+    env,
     home: homedir(),
     repoRoot,
     nodePath: process.execPath,
@@ -129,10 +134,21 @@ export function stackEffects(): Deps {
     exec,
     build: () =>
       new Promise((resolve) => {
-        const child = spawn("pnpm", ["turbo", "run", "build"], {
-          cwd: repoRoot,
-          stdio: "inherit",
-        })
+        // Windows cannot spawn `pnpm` (a .cmd shim) without a shell, so the build runs through the
+        // pnpm that ran this command (npm_execpath), the way bootstrap's install does.
+        const script = env["npm_execpath"]
+        const viaNode = script !== undefined && /pnpm/.test(script)
+        const child = spawn(
+          viaNode ? process.execPath : "pnpm",
+          viaNode
+            ? [script, "turbo", "run", "build"]
+            : ["turbo", "run", "build"],
+          {
+            cwd: repoRoot,
+            stdio: "inherit",
+            shell: !viaNode && process.platform === "win32",
+          }
+        )
         child.once("exit", (code) => resolve(code ?? 1))
         child.once("error", () => resolve(1))
       }),
