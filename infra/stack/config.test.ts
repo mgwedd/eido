@@ -524,6 +524,30 @@ describe("the gate's read egress proxy (#936)", () => {
     )
   })
 
+  it("gives Drive to core only as the loopback proxy URL; the client id and the vault stay with the gate", () => {
+    const config = buildStackConfig(
+      input({
+        env: {
+          EIDO_DRIVE_CLIENT_ID: "drive.example.invalid",
+          EIDO_GATE_VAULT_FILE: "/var/empty/vault.json",
+          EIDO_DEV_VAULT: "1",
+        },
+      })
+    )
+    const gate = byName(config, "gate").env
+    const core = byName(config, "core").env
+    expect(gate["EIDO_DRIVE_CLIENT_ID"]).toBe("drive.example.invalid")
+    expect(gate["EIDO_GATE_EGRESS_PORT"]).toBe("8790")
+    expect(core["EIDO_DRIVE_PROXY_URL"]).toBe(PROXY)
+    for (const name of [
+      "EIDO_DRIVE_CLIENT_ID",
+      "EIDO_GOOGLE_CLIENT_ID",
+      "EIDO_GATE_VAULT_FILE",
+      "EIDO_DEV_VAULT",
+    ])
+      expect(core).not.toHaveProperty(name)
+  })
+
   it("gives core the Drive and Gmail URLs for the shared Google client, and no Drive URL for a Gmail-only read client", () => {
     const shared = byName(
       buildStackConfig(

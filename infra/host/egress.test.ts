@@ -63,6 +63,15 @@ describe("egressTargets", () => {
     })
   })
 
+  it("allows every host the Drive manifest names, and the token host the proxy refreshes through", () => {
+    const manifest = REVIEWED_MANIFESTS["drive"]
+    if (typeof manifest !== "object" || manifest === null)
+      throw new Error("no drive manifest")
+    const { hosts } = egressTargets({ drive: manifest }, {})
+    expect(hosts).toContain("www.googleapis.com")
+    expect(hosts).toContain("oauth2.googleapis.com")
+  })
+
   it("allows the host of every remote inference vendor, and the hosts the proxy calls are the ones in the list", () => {
     const { hosts } = egressTargets(REVIEWED_MANIFESTS, {})
     for (const host of Object.values(INFERENCE_VENDOR_HOSTS)) {
