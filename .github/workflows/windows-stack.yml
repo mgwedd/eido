@@ -95,12 +95,21 @@ jobs:
       - name: Doctor (no serve)
         run: pnpm stack:doctor --no-serve || echo "doctor exited $? (see the checks above)"
 
-      - name: Start the prod stack in the background
-        run: pnpm stack:prod --no-serve --background
-
-      - name: Status lists web, core and gate up, and the ports listen
+      # One step for the whole lifecycle: the runner ends every process a step started when the step
+      # finishes (the stack was up at the end of its start step and gone at the start of the next), so
+      # a start in one step and a status in another would test the runner, not the stack. What this
+      # still proves is that `--background` outlives the command that started it: the status runs
+      # after `stack:prod` has exited.
+      - name: Start, status, stop and status again
         run: |
+          LISTEN=':(3000|8788|8789)[[:space:]]+[^[:space:]]+[[:space:]]+LISTENING'
+          echo "::group::stack:prod --no-serve --background"
+          pnpm stack:prod --no-serve --background
+          echo "::endgroup::"
+
+          echo "::group::stack:status lists web, core and gate up"
           pnpm stack:status --no-serve | tee "$RUNNER_TEMP/status-up.txt"
+          echo "::endgroup::"
           for name in gate core web; do
             grep -E "^$name: running \(pid [0-9]+, prod\); 127\.0\.0\.1:[0-9]+ listener pid [0-9]+; health answers 200" \
               "$RUNNER_TEMP/status-up.txt" || { echo "$name is not up"; exit 1; }
@@ -111,12 +120,11 @@ jobs:
               || { echo "nothing listens on $port while the stack runs"; exit 1; }
           done
 
-      - name: Stop the stack
-        run: pnpm stack:stop
+          echo "::group::stack:stop"
+          pnpm stack:stop
+          echo "::endgroup::"
 
-      - name: No listener on 3000, 8788 or 8789, and status reports down
-        run: |
-          if netstat -ano -p TCP | grep -E ':(3000|8788|8789)[[:space:]]+[^[:space:]]+[[:space:]]+LISTENING'; then
+          if netstat -ano -p TCP | grep -E "$LISTEN"; then
             echo "a listener is left after stack:stop"; exit 1
           fi
           echo "ports 3000, 8788 and 8789: no listener"
