@@ -5,7 +5,7 @@
 //     --intent-socket <path> --control-socket <path> --control-db <path> --gate-keychain <path> \
 //     --proxy-port <port> --llama-port <port> --parser-profile <path> --parser-socket <path> \
 //     --data-db <path> --public-host <hostname> --public-ip <IPv4 address> \
-//     [--data-profile <path>] [--stack-dir <owner's stack dir>] [--timeout-ms 3000]
+//     --stack-dir <owner's stack dir> [--data-profile <path>] [--timeout-ms 3000]
 //
 // It runs as root only to start its children through `sudo -u`: one long-lived child as the gate
 // user holds the synthetic canaries (a loopback TCP listener, Keychain items, a copy of the
@@ -14,8 +14,8 @@
 // data plane runs) and then, for every blocked probe, as the gate user with `--as-gate` (the
 // positive control, so a FAIL cannot come from a broken probe). It prints one `PASS name` or
 // `FAIL name: reason` line per probe and exits 1 on any FAIL. Canaries are random, never printed,
-// and removed on exit, on failure and on Ctrl-C. With `--stack-dir`, two more probes run as the gate
-// user alone (#70): it connects to the supervisor socket and reads no other file in the stack's run
+// and removed on exit, on failure and on Ctrl-C. Two more probes run as the gate
+// user alone (#70, `--stack-dir`): it connects to the supervisor socket and reads no other file in the stack's run
 // dir. The Keychain is probed three ways: the data-plane user reads a canary item, adds a new item
 // and modifies a second canary item in the gate Keychain; all three must fail, and the gate user
 // does each as the control (#724). The parse child is probed through the real broker path (#820):
@@ -197,8 +197,8 @@ export type LiveConfig = {
   dataDb: string
   /** The core sandbox profile: when set, data-plane probes run under `sandbox-exec -f` it. */
   dataProfile?: string
-  /** The owner's stack dir: when set, the supervisor probes run (`run/supervisor/supervisor.sock`). */
-  stackDir?: string
+  /** The owner's stack dir, which holds `run/supervisor/supervisor.sock`; the supervisor probes read it. */
+  stackDir: string
   publicHost: string
   publicIp: string
   timeoutMs: number
@@ -242,7 +242,7 @@ export type LiveRunner = {
   setup: () => Promise<Canaries>
   probe: (role: Role, spec: ProbeSpec) => Promise<ProbeResult>
   /**
-   * Root side, `--stack-dir` only: puts a canary file in the run dir, so a file created there is
+   * Root side, puts a canary file in the run dir, so a file created there is
    * tested even when the run dir is otherwise empty, and lists every regular file outside the
    * supervisor dir. `teardown` removes the canary.
    */
@@ -277,7 +277,7 @@ const STRING_FLAGS = {
 } as const
 
 /** Flags the run works without. */
-const OPTIONAL_STRING_KEYS: readonly string[] = ["dataProfile", "stackDir"]
+const OPTIONAL_STRING_KEYS: readonly string[] = ["dataProfile"]
 
 const PORT_FLAGS = {
   "--proxy-port": "proxyPort",
@@ -302,8 +302,8 @@ export const USAGE =
   "usage: sudo node scripts/check-isolation-live.ts --gate-user <user> --data-user <user> " +
   "--intent-socket <path> --control-socket <path> --control-db <path> --gate-keychain <path> " +
   "--proxy-port <port> --llama-port <port> --parser-profile <path> --parser-socket <path> " +
-  "--data-db <path> --public-host <hostname> --public-ip <IPv4> [--data-profile <path>] " +
-  "[--stack-dir <path>] [--timeout-ms <ms>]"
+  "--data-db <path> --public-host <hostname> --public-ip <IPv4> --stack-dir <path> " +
+  "[--data-profile <path>] [--timeout-ms <ms>]"
 
 function isKey<T extends object>(
   table: T,
@@ -396,6 +396,7 @@ export function parseArgs(
     parserProfile === undefined ||
     parserSocket === undefined ||
     dataDb === undefined ||
+    stackDir === undefined ||
     publicHost === undefined ||
     publicIp === undefined ||
     proxyPort === undefined ||
@@ -417,7 +418,7 @@ export function parseArgs(
       parserSocket,
       dataDb,
       ...(dataProfile === undefined ? {} : { dataProfile }),
-      ...(stackDir === undefined ? {} : { stackDir }),
+      stackDir,
       publicHost,
       publicIp,
       timeoutMs,
@@ -520,12 +521,8 @@ export function probeSpec(
       return { ...base, host: "127.0.0.1", port: config.llamaPort }
     case "parser-intent-socket":
       return { ...base, path: config.intentSocket }
-    // Without --stack-dir the spec lacks its target and runProbe reports BAD_SPEC; runLive never
-    // gets there, it skips these two probes.
     case "supervisor-socket":
-      return config.stackDir === undefined
-        ? base
-        : { ...base, path: stackPaths(config.stackDir).socket }
+      return { ...base, path: stackPaths(config.stackDir).socket }
     case "run-dir-files":
       return { ...base, paths: stackFiles }
   }
@@ -680,7 +677,7 @@ export async function runLive(
       )
     }
     let stackFiles: StackFiles | undefined
-    if (canaries !== undefined && config.stackDir !== undefined) {
+    if (canaries !== undefined) {
       try {
         stackFiles = await runner.stackFiles(config.stackDir)
       } catch (error) {
@@ -694,10 +691,6 @@ export async function runLive(
       let broker: { socket: string } | undefined
       let brokerFailed = false
       for (const def of PROBES) {
-        if (def.subject === "gate" && config.stackDir === undefined) {
-          print(`SKIP ${def.name}: no --stack-dir given`)
-          continue
-        }
         if (def.name === "run-dir-files" && stackFiles === undefined) continue
         if (def.via === "broker" && broker === undefined) {
           if (!brokerFailed) {
