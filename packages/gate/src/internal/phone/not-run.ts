@@ -3,6 +3,7 @@ import type { GateNotRunList } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
 import { intentBindings } from "../connectors"
+import { RESOLVED_NOT_HAPPENED } from "../resolve-unknown"
 import { notRunOutcome } from "./execution-outcome"
 import type { PhoneState } from "./types"
 
@@ -51,7 +52,9 @@ function connectorOf(
  * Every approved write whose latest execution attempt did not complete, newest first. The latest
  * attempt is read per intent from the whole audit log, so the list does not depend on how far the
  * audit page has been scrolled. An intent that later executed has `executed` as its state and is
- * left out, as is any intent that is neither waiting to run again (`approved`) nor `failed`.
+ * left out, as is any intent that is neither waiting to run again (`approved`) nor `failed`. An
+ * intent the owner answered "it did not happen" for (#981) is `failed` with that answer on its
+ * history, so it is left out too: the question is settled and nothing is waiting to run.
  */
 export function notRunList(state: PhoneState): Reply {
   const rows = state.db
@@ -60,6 +63,9 @@ export function notRunList(state: PhoneState): Reply {
        FROM audit_log a JOIN intents i ON i.id = a.target
        WHERE ${ATTEMPT}
          AND i.tier = 'approval' AND i.state IN ('approved', 'failed')
+         AND NOT EXISTS (
+           SELECT 1 FROM intent_events e
+           WHERE e.intent_id = i.id AND e.reason = '${RESOLVED_NOT_HAPPENED}')
          AND a.seq = (
            SELECT MAX(a.seq) FROM audit_log a
            WHERE a.target = i.id AND ${ATTEMPT})
