@@ -39,10 +39,11 @@ concurrency:
 env:
   TURBO_TELEMETRY_DISABLED: "1"
   DO_NOT_TRACK: "1"
-  # Answers to the prompts of `stack:setup` (it reads stdin with readline, which a CI step has no
-  # terminal for). Both are reserved example values; nothing reads them at start.
+  # The answer to `stack:setup`'s first prompt (a reserved example address; nothing reads it at
+  # start). Its other prompts are the Gmail and Drive client ids, left unset on purpose: with Gmail
+  # off core starts without the document parser, whose private scratch is unsupported on Windows
+  # (packages/core/src/main.ts, dataPlaneParser).
   EIDO_PUSH_VAPID_SUBJECT: mailto:ci@example.invalid
-  EIDO_GOOGLE_CLIENT_ID: ci-client.example.invalid
 
 defaults:
   run:
@@ -81,9 +82,11 @@ jobs:
 
       # Setup ends by running the doctor, which fails here (no Tailscale, no model, no llama-server),
       # so its exit code is not the check. What matters is the settings file it wrote.
+      # Setup opens a fresh readline per prompt, so each blank answer (a client id left unset) is fed
+      # as its own write, spaced out; lines that arrive together would all go to the first prompt.
       - name: Setup (writes the development vault settings)
         run: |
-          pnpm stack:setup || echo "setup exited $? (its closing doctor; see the checks above)"
+          (sleep 6; echo; sleep 3; echo; sleep 3; echo) | pnpm stack:setup || echo "setup exited $? (its closing doctor; see the checks above)"
           grep -E '^EIDO_DEV_VAULT=' "$LOCALAPPDATA/eido-dev/stack.env" \
             || { echo "setup did not write the development vault settings"; exit 1; }
 
