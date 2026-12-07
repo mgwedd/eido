@@ -817,6 +817,88 @@ EventKit grants when launchd starts the bridge, or how the bridge behaves while
 the screen is locked or another user is switched in. Those are checked on the
 host when #827 installs the LaunchAgent.
 
+## Messages reader
+
+`eido-messages-reader` (#1147, ADR 0014) is a separate executable in this package
+that reads the Messages database (`~/Library/Messages/chat.db`) for the gate. It
+does not link `EidoHelperKit`: the Full Disk Access grant it needs goes to this
+binary alone, not to the EventKit helper. Its logic lives in the
+`EidoMessagesReaderKit` library target. Its embedded Info.plist carries the bundle
+identifier `com.eido.messages-reader`.
+
+```sh
+swift build --package-path apps/helper -c release --product eido-messages-reader
+apps/helper/.build/release/eido-messages-reader --socket <absolute path> --gate-uid <uid> [--db <absolute path>]
+```
+
+- `--socket`: the Unix socket to serve. Its directory must be owned by the
+  reader's user with mode `0700` (created with that mode when missing); the
+  socket is `0600`. A live socket at the path is refused and a stale one replaced.
+- `--gate-uid`: the gate's OS user. It must differ from the reader's own uid.
+- `--db`: the database, `~/Library/Messages/chat.db` by default.
+
+The owner is the uid the reader runs as. A failed start writes one code to
+standard error and exits 1: `invalid_arguments`, `build_hash_unavailable`,
+`socket_unsafe` or `socket_failed`. SIGTERM and SIGINT stop accepting, let
+accepted requests finish, remove the socket and exit.
+
+### Peers and framing
+
+Each connection's peer uid comes from `getpeereid`. The gate's uid may call every
+operation. The owner may call `status` and `doctor` only; anything else answers
+`not_permitted`. Any other uid is disconnected without a reply.
+
+Frames are a 4-byte big-endian length followed by that many bytes of JSON, one
+request and one reply per connection. A request over 1 MiB answers
+`frame_too_large`; a client that stalls for 10 seconds is disconnected. Replies
+are at most 16 MiB: a sync page that would exceed it is halved until it fits.
+Replies are `{"ok":true,"result":...}` or `{"ok":false,"code":...}` with code
+`invalid_request`, `frame_too_large`, `not_permitted`, `no_full_disk_access`,
+`schema_mismatch` or `unavailable`. Requests and results are the
+`messages-reader-*` schemas in `packages/schemas`.
+
+### Operations
+
+- `status`: the SHA-256 of the reader's executable and whether the database
+  opened read-only.
+- `doctor`: whether the database opened, and row counts of chats, messages,
+  handles and attachments (null without Full Disk Access). No identifiers or text.
+- `conversations`: every chat with its guid, service, style, display name,
+  participant handles and last message time. No message text.
+- `sync`: up to `limit` (1 to 500) messages of the named chats, oldest first,
+  that are new since `cursor.rowid` or edited or unsent since `cursor.changedAt`
+  (Apple nanoseconds as a decimal string). A null cursor starts from the
+  beginning. The reply's `nextCursor` resumes the sync and `more` says another
+  page is waiting.
+- `present`: which of the given message guids are still linked to the named
+  chats, so core can drop messages deleted on the Mac.
+
+### What it reads
+
+The database is opened read-only and never written. A missing required table or
+column answers `schema_mismatch`; a refused open answers `no_full_disk_access`.
+It never reads `chat_recoverable_message_join`, so messages in Recently Deleted
+are not returned.
+
+A message's content is its `text`, or the text decoded from its
+`attributedBody` typedstream when `text` is NULL. An edited message carries its
+current text and `editedAt`. Content is `unsent` when the sender retracted it,
+`redacted` when it holds a one-time code, and `none` for an attachment-only
+message. Tapbacks, system rows and empty rows are dropped. Attachments are
+`{name, mime, bytes}` only, with stickers and hidden attachments left out. Dates
+are ISO 8601 UTC.
+
+Grant Full Disk Access to the installed `eido-messages-reader` binary in System
+Settings, Privacy & Security. The reader sends nothing and has no network client.
+
+### What the reader tests do not prove
+
+The tests build synthetic `chat.db` files from column lists written to match
+macOS 14 and later. They do not show the real schema on every macOS release, the
+exact typedstream layout Messages writes for every kind of message, or how Full
+Disk Access is credited when launchd starts the reader. Those are checked on the
+host.
+
 ## On-device model
 
 Apple's on-device language model (`SystemLanguageModel`, macOS 26 and later, about

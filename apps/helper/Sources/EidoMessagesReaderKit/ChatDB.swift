@@ -1,0 +1,302 @@
+import Foundation
+
+/// The columns the reader reads, per table. Every one is checked with `PRAGMA table_info` before
+/// any query, and a missing one answers `schema_mismatch`: the reader never guesses at a schema
+/// it has not checked. `chat_recoverable_message_join` (Recently Deleted) is deliberately absent:
+/// it is never read.
+public enum ChatSchema {
+  public static let required: [String: [String]] = [
+    "message": [
+      "ROWID", "guid", "text", "attributedBody", "handle_id", "service", "date", "date_edited",
+      "date_retracted", "is_from_me", "associated_message_type", "item_type",
+      "is_system_message", "thread_originator_guid", "message_summary_info",
+    ],
+    "chat": ["ROWID", "guid", "style", "display_name", "service_name"],
+    "handle": ["ROWID", "id"],
+    "chat_message_join": ["chat_id", "message_id"],
+    "chat_handle_join": ["chat_id", "handle_id"],
+    "attachment": [
+      "ROWID", "transfer_name", "mime_type", "total_bytes", "is_sticker", "hide_attachment",
+    ],
+    "message_attachment_join": ["message_id", "attachment_id"],
+  ]
+}
+
+/// chat.db's `chat.style` for a group chat and a direct chat. Other values fall back to the
+/// participant count.
+private let groupStyle: Int64 = 43
+private let directStyle: Int64 = 45
+
+/// Read-only access to chat.db for the reader's operations.
+public final class ChatDB {
+  let db: ReadOnlyDatabase
+
+  /// Opens chat.db read-only and checks every column the reader needs.
+  public init(path: String) throws {
+    db = try ReadOnlyDatabase(path: path)
+    for (table, columns) in ChatSchema.required {
+      let present = try db.columns(of: table)
+      guard columns.allSatisfy(present.contains) else { throw ChatDBError.schemaMismatch }
+    }
+  }
+
+  /// True when chat.db opens read-only and answers a query. No schema check: `status` reports
+  /// only whether the file is readable.
+  public static func readable(path: String) -> Bool {
+    (try? ReadOnlyDatabase(path: path)) != nil
+  }
+
+  // MARK: doctor
+
+  public func counts() throws -> RowCounts {
+    func count(_ table: String) throws -> Int64 {
+      try db.rows("SELECT count(*) FROM \(table)") { $0.int(0) }.first ?? 0
+    }
+    return RowCounts(
+      chats: try count("chat"), messages: try count("message"), handles: try count("handle"),
+      attachments: try count("attachment"))
+  }
+
+  // MARK: conversations
+
+  /// Every conversation's metadata, newest first, at most 2,000. A chat whose guid cannot be put
+  /// on the wire is left out.
+  public func conversations() throws -> [Conversation] {
+    try db.snapshot {
+      var participants: [Int64: [String]] = [:]
+      for (chat, handle) in try db.rows(
+        """
+        SELECT j.chat_id, h.id FROM chat_handle_join j JOIN handle h ON h.ROWID = j.handle_id
+        ORDER BY j.rowid
+        """, map: { ($0.int(0), $0.text(1)) })
+      {
+        guard let handle = bounded(handle, WireLimits.handleLength),
+          participants[chat, default: []].count < WireLimits.participants
+        else { continue }
+        participants[chat, default: []].append(handle)
+      }
+      let chats = try db.rows(
+        """
+        SELECT c.ROWID, c.guid, c.service_name, c.style, c.display_name,
+          (SELECT MAX(m.date) FROM chat_message_join j JOIN message m ON m.ROWID = j.message_id
+           WHERE j.chat_id = c.ROWID) AS last
+        FROM chat c ORDER BY last IS NULL, last DESC, c.ROWID DESC
+        """
+      ) { row -> Conversation? in
+        guard let guid = row.text(1), isWireGUID(guid) else { return nil }
+        let members = participants[row.int(0)] ?? []
+        let style = row.optionalInt(3)
+        let isGroup = style == groupStyle || (style != directStyle && members.count > 1)
+        let name = row.text(4).map { clipped($0, to: WireLimits.displayNameLength) }
+        return Conversation(
+          guid: guid, service: wireService(row.text(2)), style: isGroup ? "group" : "direct",
+          displayName: name?.isEmpty == false ? name : nil, participants: members,
+          lastMessageAt: row.optionalInt(5).map(isoDate))
+      }
+      return Array(chats.compactMap { $0 }.prefix(WireLimits.conversations))
+    }
+  }
+
+  // MARK: present
+
+  /// The guids in `guids` that `chat_message_join` still links to one of `chats`, in request
+  /// order, each once.
+  public func present(chats: [String], guids: [String]) throws -> [String] {
+    var found = Set<String>()
+    let chatValues = chats.map(SQLValue.text)
+    let chatList = placeholders(chats.count)
+    for start in stride(from: 0, to: guids.count, by: 500) {
+      let chunk = Array(guids[start..<min(start + 500, guids.count)])
+      let rows = try db.rows(
+        """
+        SELECT DISTINCT m.guid FROM message m
+        JOIN chat_message_join j ON j.message_id = m.ROWID JOIN chat c ON c.ROWID = j.chat_id
+        WHERE c.guid IN (\(chatList)) AND m.guid IN (\(placeholders(chunk.count)))
+        """, chatValues + chunk.map(SQLValue.text)
+      ) { $0.text(0) }
+      found.formUnion(rows.compactMap { $0 })
+    }
+    var seen = Set<String>()
+    return guids.filter { found.contains($0) && seen.insert($0).inserted }
+  }
+
+  // MARK: sync
+
+  /// One page of `sync`, read from one snapshot. First the messages at or below `cursor.rowid`
+  /// whose edit or unsend time is after `cursor.changedAt`, in change order; then, with the room
+  /// left, the messages above `cursor.rowid` in ROWID order. Rows that are not returned (tapbacks,
+  /// system rows, empty rows) still move the cursor, so a page can hold fewer messages than
+  /// `limit` while `more` is true. The page itself is sorted oldest first.
+  public func sync(chats: [String], cursor: SyncCursor?, limit: Int) throws -> SyncPage {
+    let start = cursor ?? SyncCursor(rowid: 0, changedAt: 0)
+    return try db.snapshot {
+      var next = start
+      var taken: [RawMessage]
+      var more: Bool
+      let changed = try fetch(
+        chats: chats, condition: "m.ROWID <= ? AND \(changeExpression) > ?",
+        values: [.int(start.rowid), .int(start.changedAt)],
+        order: "\(changeExpression), m.ROWID", limit: limit + 1)
+      if changed.count > limit {
+        // The cursor keeps one change time, so a page must not end inside a run of equal times:
+        // the rest of the run would be skipped. The run is dropped and comes on the next page,
+        // unless it fills the whole page, which takes more than `limit` edits in one nanosecond.
+        let boundary = changed[limit].change
+        let page = Array(changed.prefix(limit))
+        let whole = page.filter { $0.change < boundary }
+        taken = whole.isEmpty ? page : whole
+        next.changedAt = taken.last?.change ?? start.changedAt
+        more = true
+      } else {
+        next.changedAt = changed.last?.change ?? start.changedAt
+        let room = limit - changed.count
+        let fresh = try fetch(
+          chats: chats, condition: "m.ROWID > ?", values: [.int(start.rowid)], order: "m.ROWID",
+          limit: room + 1)
+        let added = Array(fresh.prefix(room))
+        next.rowid = added.last?.rowid ?? start.rowid
+        // Every change after `start.changedAt` at or below the old ROWID is on this page, and the
+        // new rows are returned as they are now, so the cursor moves past their changes too.
+        // Otherwise the next page would send every edited new row again.
+        next.changedAt = max(next.changedAt, added.map(\.change).max() ?? 0)
+        taken = changed + added
+        more = fresh.count > room
+      }
+      let messages = try taken.sorted { $0.rowid < $1.rowid }.compactMap(message)
+      return SyncPage(messages: messages, nextCursor: next, more: more)
+    }
+  }
+
+  private let changeExpression = "MAX(IFNULL(m.date_edited, 0), IFNULL(m.date_retracted, 0))"
+
+  /// A message row as read, before it is filtered and shaped.
+  struct RawMessage {
+    var rowid: Int64
+    var guid: String?
+    var text: String?
+    var attributedBody: Data?
+    var service: String?
+    var fromMe: Bool
+    var date: Int64
+    var edited: Int64
+    var retracted: Int64
+    var associatedType: Int64
+    var itemType: Int64
+    var system: Bool
+    var replyTo: String?
+    var summary: Data?
+    var handle: String?
+    var chat: String
+    var chatService: String?
+    var change: Int64 { max(edited, retracted) }
+  }
+
+  /// Messages linked to one of `chats` through `chat_message_join` (never the Recently Deleted
+  /// join), with the first requested chat each is linked to.
+  private func fetch(
+    chats: [String], condition: String, values: [SQLValue], order: String, limit: Int
+  ) throws -> [RawMessage] {
+    try db.rows(
+      """
+      WITH picked AS (
+        SELECT j.message_id AS mid, MIN(c.ROWID) AS cid FROM chat_message_join j
+        JOIN chat c ON c.ROWID = j.chat_id WHERE c.guid IN (\(placeholders(chats.count)))
+        GROUP BY j.message_id)
+      SELECT m.ROWID, m.guid, m.text, m.attributedBody, m.service, m.is_from_me, m.date,
+        m.date_edited, m.date_retracted, m.associated_message_type, m.item_type,
+        m.is_system_message, m.thread_originator_guid, m.message_summary_info, h.id, c.guid,
+        c.service_name
+      FROM picked p JOIN message m ON m.ROWID = p.mid JOIN chat c ON c.ROWID = p.cid
+      LEFT JOIN handle h ON h.ROWID = m.handle_id
+      WHERE \(condition) ORDER BY \(order) LIMIT ?
+      """, chats.map(SQLValue.text) + values + [.int(Int64(limit))]
+    ) { row in
+      RawMessage(
+        rowid: row.int(0), guid: row.text(1), text: row.text(2), attributedBody: row.blob(3),
+        service: row.text(4), fromMe: row.int(5) != 0, date: row.int(6), edited: row.int(7),
+        retracted: row.int(8), associatedType: row.int(9), itemType: row.int(10),
+        system: row.int(11) != 0, replyTo: row.text(12), summary: row.blob(13),
+        handle: row.text(14), chat: row.text(15) ?? "", chatService: row.text(16))
+    }
+  }
+
+  /// Shapes one row for the wire, or nil when it is not returned: a tapback, a system row, an
+  /// empty row, or one whose guid cannot be put on the wire.
+  func message(_ raw: RawMessage) throws -> Message? {
+    guard let guid = raw.guid, isWireGUID(guid), isWireGUID(raw.chat), raw.associatedType == 0,
+      raw.itemType == 0, !raw.system
+    else { return nil }
+    let body = Self.bodyText(raw)
+    let attachments = try attachments(of: raw.rowid)
+    let content: MessageContent
+    var shown = attachments
+    if raw.retracted > 0 || (body == nil && Self.hasRetractedParts(raw.summary)) {
+      content = .unsent
+      shown = []
+    } else if let body {
+      content = OneTimeCode.contains(body) ? .redacted : .text(clipped(body, to: WireLimits.textLength))
+    } else if !attachments.isEmpty {
+      content = .none
+    } else {
+      return nil
+    }
+    return Message(
+      rowid: raw.rowid, guid: guid, chat: raw.chat,
+      service: wireService(raw.service ?? raw.chatService),
+      sender: raw.fromMe ? nil : bounded(raw.handle, WireLimits.handleLength),
+      fromMe: raw.fromMe, sentAt: isoDate(raw.date),
+      editedAt: raw.edited > 0 ? isoDate(raw.edited) : nil, content: content,
+      attachments: shown, replyTo: raw.replyTo.flatMap { isWireGUID($0) ? $0 : nil })
+  }
+
+  /// The body: `text` when it is set, otherwise the string in `attributedBody`. Attachment
+  /// (U+FFFC) and app payload (U+FFFD) markers are removed, then surrounding white space. Nil
+  /// when nothing is left.
+  static func bodyText(_ raw: RawMessage) -> String? {
+    guard let source = raw.text ?? raw.attributedBody.flatMap(TypedStream.body) else {
+      return nil
+    }
+    let cleaned = String(
+      String.UnicodeScalarView(source.unicodeScalars.filter { $0 != "\u{FFFC}" && $0 != "\u{FFFD}" })
+    ).trimmingCharacters(in: .whitespacesAndNewlines)
+    return cleaned.isEmpty ? nil : cleaned
+  }
+
+  /// True when `message_summary_info` lists retracted parts (`rp`). It is a binary property list
+  /// read with `PropertyListSerialization`, which builds only property list types: no class
+  /// named in the data is instantiated.
+  static func hasRetractedParts(_ summary: Data?) -> Bool {
+    guard let summary, !summary.isEmpty,
+      let plist = try? PropertyListSerialization.propertyList(from: summary, format: nil),
+      let parts = (plist as? [String: Any])?["rp"]
+    else { return false }
+    if let list = parts as? [Any] { return !list.isEmpty }
+    if let map = parts as? [String: Any] { return !map.isEmpty }
+    return false
+  }
+
+  /// Attachment metadata for one message: sticker and hidden attachments are dropped, and no
+  /// path is read.
+  private func attachments(of message: Int64) throws -> [AttachmentInfo] {
+    let rows = try db.rows(
+      """
+      SELECT a.transfer_name, a.mime_type, a.total_bytes FROM message_attachment_join j
+      JOIN attachment a ON a.ROWID = j.attachment_id
+      WHERE j.message_id = ? AND IFNULL(a.is_sticker, 0) = 0 AND IFNULL(a.hide_attachment, 0) = 0
+      ORDER BY a.ROWID
+      """, [.int(message)]
+    ) { row in
+      AttachmentInfo(
+        name: row.text(0).flatMap {
+          $0.isEmpty ? nil : clipped($0, to: WireLimits.attachmentNameLength)
+        },
+        mime: bounded(row.text(1), WireLimits.mimeLength),
+        bytes: row.optionalInt(2).flatMap { $0 >= 0 ? $0 : nil })
+    }
+    return Array(rows.prefix(WireLimits.attachmentsPerMessage))
+  }
+}
+
+private func placeholders(_ count: Int) -> String {
+  Array(repeating: "?", count: count).joined(separator: ",")
+}
