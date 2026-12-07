@@ -1521,8 +1521,7 @@ function sudoRunner(config: LiveConfig): LiveRunner {
           code: safeCode(field(ready, "code")),
         })
       anchorLoaded = true
-      // throwaway: control broken
-      // loadCanaryAnchor(canaryAnchorRules(config.gateUser, port))
+      loadCanaryAnchor(canaryAnchorRules(config.gateUser, port))
       return {
         port,
         keychainService,
