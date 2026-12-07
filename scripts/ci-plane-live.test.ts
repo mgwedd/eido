@@ -970,6 +970,17 @@ describe("judgeGateStart", () => {
     ).toEqual(["gate log started after the unlock"])
   })
 
+  test("fails when the gate denied its control checkpoint after the unlock", () => {
+    const log = [
+      '{"event":"keychain_unlocked"}',
+      '{"event":"control_checkpoint_denied","reason":"store_unreadable"}',
+      '{"event":"started"}',
+    ].join("\n")
+    expect(
+      failedNames(judgeGateStart({ ...goodGateStart(), log }, 451))
+    ).toEqual(["gate log no control_checkpoint_denied after the unlock"])
+  })
+
   test("fails a started event that came before the unlock", () => {
     const log = ['{"event":"started"}', '{"event":"keychain_unlocked"}'].join(
       "\n"

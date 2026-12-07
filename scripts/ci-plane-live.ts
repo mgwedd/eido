@@ -1168,6 +1168,15 @@ export function judgeGateStart(f: GateStartFacts, gateUid: number): Check[] {
           "gate log started after the unlock",
           `events: ${events.join(", ") || "none"}`
         ),
+    // The checkpoint record lives in the gate keychain, so a gate that read and wrote it headless
+    // logs no denial between the unlock and `started`.
+    unlock !== undefined &&
+    !events.slice(unlock.i).includes("control_checkpoint_denied")
+      ? pass("gate log no control_checkpoint_denied after the unlock")
+      : fail(
+          "gate log no control_checkpoint_denied after the unlock",
+          `events: ${events.join(", ") || "none"}`
+        ),
   ]
   const has = (re: RegExp) => re.test(f.launchd ?? "")
   checks.push(
