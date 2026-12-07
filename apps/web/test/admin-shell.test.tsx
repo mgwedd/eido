@@ -77,7 +77,7 @@ describe("AdminUnreachable and AdminError", () => {
 })
 
 describe("AdminShell", () => {
-  it("links the four tabs and marks the current page", async () => {
+  it("links the five tabs and marks the current page", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({ expiresAt: null }))
@@ -91,6 +91,7 @@ describe("AdminShell", () => {
       ["Connectors", "/admin/connectors"],
       ["Model", "/admin/model"],
       ["Devices", "/admin/devices"],
+      ["Inference", "/admin/inference"],
     ])
     expect(
       links

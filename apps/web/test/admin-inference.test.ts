@@ -1,0 +1,705 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from "vitest"
+import type { GateInferenceRoutes } from "@eido/schemas"
+import type { Signer } from "@/lib/admin/connectors"
+import {
+  bucketProblems,
+  changeKey,
+  changedRows,
+  checkedRoutes,
+  fromRoutes,
+  keyFlag,
+  listProblem,
+  loadInference,
+  moveItem,
+  newBucket,
+  notSaved,
+  providerFor,
+  saveRoutes,
+  summarize,
+  toRoutes,
+  toggleKind,
+  type DraftBucket,
+} from "@/lib/admin/inference"
+import { FAKE_ASSERTION, FakeCredential, stubPasskey } from "./admin-webauthn"
+import { controlPrepared, fakeGate, json } from "./fixtures/admin-connectors"
+import {
+  capabilities,
+  emptyRoutes,
+  routes,
+  routesPrepared,
+} from "./fixtures/inference"
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+const [summaries, privateAsks, extraction] = fromRoutes(routes)
+if (
+  summaries === undefined ||
+  privateAsks === undefined ||
+  extraction === undefined
+)
+  throw new Error("the fixture list lost a bucket")
+
+const bucket = (patch: Partial<DraftBucket>): DraftBucket => ({
+  ...extraction,
+  key: "new-x",
+  name: "Fresh",
+  kinds: ["propose.intents"],
+  ...patch,
+})
+
+describe("the draft and the wire list", () => {
+  it("round-trips a list, sending headroomProxy and escalateTo only when set", () => {
+    expect(toRoutes(fromRoutes(routes))).toStrictEqual(routes)
+  })
+
+  it("sends a limit as a number and leaves an empty field out", () => {
+    const wire = toRoutes([
+      bucket({ maxInputTokens: " 1200 " }),
+      bucket({ key: "new-y", name: "Other", maxInputTokens: "" }),
+    ])
+    expect(wire.buckets.map((item) => item.maxInputTokens)).toStrictEqual([
+      1200,
+      undefined,
+    ])
+  })
+
+  it("does not send headroomProxy for a vendor with it off", () => {
+    const wire = toRoutes([
+      bucket({
+        provider: { vendor: "openai", model: "m-1", headroomProxy: false },
+      }),
+    ])
+    expect(wire.buckets[0]?.provider).toStrictEqual({
+      vendor: "openai",
+      model: "m-1",
+    })
+  })
+
+  it("keys each new bucket on its own", () => {
+    expect(newBucket().key).not.toBe(newBucket().key)
+  })
+})
+
+describe("bucketProblems", () => {
+  const others = [privateAsks]
+
+  it("accepts a valid bucket", () => {
+    expect(bucketProblems(bucket({}), others, capabilities)).toStrictEqual({})
+  })
+
+  it("refuses a name the gate would refuse", () => {
+    expect(bucketProblems(bucket({ name: "" }), others, capabilities).name).toBe(
+      "Use 1–64 characters: letters, digits, spaces, . _ -, starting with a letter or digit."
+    )
+    expect(
+      bucketProblems(bucket({ name: "-lead" }), others, capabilities).name
+    ).toBeDefined()
+    expect(
+      bucketProblems(bucket({ name: "a".repeat(65) }), others, capabilities).name
+    ).toBeDefined()
+    expect(
+      bucketProblems(bucket({ name: "a".repeat(64) }), others, capabilities).name
+    ).toBeUndefined()
+  })
+
+  it("refuses a name another bucket has", () => {
+    expect(
+      bucketProblems(bucket({ name: "Private asks" }), others, capabilities).name
+    ).toBe("Another bucket already has this name.")
+  })
+
+  it("needs a kind, and one no other bucket holds", () => {
+    expect(
+      bucketProblems(bucket({ kinds: [] }), others, capabilities).kinds
+    ).toBe("Pick at least one task kind.")
+    expect(
+      bucketProblems(bucket({ kinds: ["ask.plan"] }), others, capabilities).kinds
+    ).toBe("ask.plan already sits in another bucket.")
+    expect(
+      bucketProblems(
+        bucket({ kinds: ["ask.plan", "ask.answer"] }),
+        others,
+        capabilities
+      ).kinds
+    ).toBe("ask.plan, ask.answer already sit in another bucket.")
+  })
+
+  it("takes a limit of 1 to 1,000,000 whole tokens", () => {
+    const limit = (text: string) =>
+      bucketProblems(bucket({ maxInputTokens: text }), others, capabilities)
+        .maxInputTokens
+    expect(limit("")).toBeUndefined()
+    expect(limit("1")).toBeUndefined()
+    expect(limit("1000000")).toBeUndefined()
+    expect(limit("0")).toBe("Use a whole number from 1 to 1,000,000.")
+    expect(limit("1000001")).toBe("Use a whole number from 1 to 1,000,000.")
+    expect(limit("12.5")).toBeDefined()
+    expect(limit("-3")).toBeDefined()
+    expect(limit("ten")).toBeDefined()
+  })
+
+  it("checks a vendor model in the primary and in a step", () => {
+    const vendor = { vendor: "anthropic", model: "", headroomProxy: false } as const
+    expect(
+      bucketProblems(
+        bucket({ kinds: ["digest.summarize"], provider: vendor }),
+        others,
+        capabilities
+      ).provider
+    ).toBe(
+      "Model needs 1–64 characters: letters, digits, . _ : -, starting with a letter or digit."
+    )
+    expect(
+      bucketProblems(
+        bucket({ kinds: ["digest.summarize"], steps: [vendor] }),
+        others,
+        capabilities
+      ).steps
+    ).toBeDefined()
+  })
+
+  it("keeps a kind that may not leave this Mac off a vendor, in the primary or a step", () => {
+    const vendor = { vendor: "anthropic", model: "m-1", headroomProxy: false } as const
+    expect(
+      bucketProblems(
+        bucket({ kinds: ["propose.intents"], provider: vendor }),
+        others,
+        capabilities
+      ).provider
+    ).toBe(
+      "A vendor cannot serve propose.intents. Remove the kind or use a provider on this Mac."
+    )
+    expect(
+      bucketProblems(
+        bucket({ kinds: ["propose.intents"], steps: [vendor] }),
+        others,
+        capabilities
+      ).provider
+    ).toBeDefined()
+    expect(
+      bucketProblems(
+        bucket({ kinds: ["propose.intents"], provider: "apple-on-device" }),
+        others,
+        capabilities
+      ).provider
+    ).toBeUndefined()
+  })
+})
+
+describe("listProblem", () => {
+  it("is quiet for a good list", () => {
+    expect(listProblem(fromRoutes(routes), capabilities)).toBeUndefined()
+  })
+
+  it("names the first bucket that needs a fix", () => {
+    expect(
+      listProblem([summaries, { ...privateAsks, kinds: [] }], capabilities)
+    ).toBe("Private asks needs a fix.")
+  })
+
+  it("refuses a list over the gate's limit", () => {
+    const many = [1, 2, 3, 4, 5].map((n) =>
+      bucket({ key: `k${n}`, name: `B${n}`, kinds: [] })
+    )
+    expect(listProblem(many, capabilities)).toBe(
+      "A list holds at most 4 buckets."
+    )
+  })
+})
+
+describe("keyFlag", () => {
+  const keys = (set: string[]) => (vendor: string) => set.includes(vendor)
+  const vendor = (name: "anthropic" | "openai") =>
+    ({ vendor: name, model: "m-1", headroomProxy: false }) as const
+
+  it("is empty when every vendor named has a key", () => {
+    expect(keyFlag(summaries, keys(["anthropic"]))).toBeUndefined()
+    expect(keyFlag(privateAsks, keys([]))).toBeUndefined()
+  })
+
+  it("says where a request goes when the primary has no key", () => {
+    expect(keyFlag(bucket({ provider: vendor("openai") }), keys([]))).toBe(
+      "No OpenAI key. Falls back to the local model."
+    )
+    expect(keyFlag(summaries, keys([]))).toBe(
+      "No Anthropic key. Skips to step 1."
+    )
+  })
+
+  it("flags a step with no key by its place", () => {
+    expect(
+      keyFlag(
+        bucket({ provider: "local", steps: ["apple-on-device", vendor("openai")] }),
+        keys([])
+      )
+    ).toBe("No OpenAI key. Step 2 is skipped.")
+  })
+})
+
+describe("editing helpers", () => {
+  it("adds and removes a kind, keeping the picker's order", () => {
+    const added = toggleKind(bucket({ kinds: ["ask.answer"] }), "ask.plan")
+    expect(added.kinds).toStrictEqual(["ask.plan", "ask.answer"])
+    expect(toggleKind(added, "ask.plan").kinds).toStrictEqual(["ask.answer"])
+  })
+
+  it("moves one place and stays put at an edge", () => {
+    expect(moveItem(["a", "b", "c"], 1, -1)).toStrictEqual(["b", "a", "c"])
+    expect(moveItem(["a", "b", "c"], 1, 1)).toStrictEqual(["a", "c", "b"])
+    expect(moveItem(["a", "b", "c"], 0, -1)).toStrictEqual(["a", "b", "c"])
+    expect(moveItem(["a", "b", "c"], 2, 1)).toStrictEqual(["a", "b", "c"])
+    expect(moveItem(["a"], 5, 1)).toStrictEqual(["a"])
+  })
+
+  it("starts a vendor from the first the gate offers, and keeps the one in place", () => {
+    expect(providerFor("vendor", capabilities, "local")).toStrictEqual({
+      vendor: "anthropic",
+      model: "",
+      headroomProxy: false,
+    })
+    const current = { vendor: "gemini", model: "g-1", headroomProxy: true } as const
+    expect(providerFor("vendor", capabilities, current)).toBe(current)
+    expect(
+      providerFor("vendor", { ...capabilities, vendors: [] }, "local")
+    ).toBeUndefined()
+    expect(providerFor("apple-on-device", capabilities, current)).toBe(
+      "apple-on-device"
+    )
+  })
+})
+
+describe("summarize", () => {
+  const saved = fromRoutes(routes)
+
+  it("finds nothing to sign in an untouched list", () => {
+    expect(changedRows(summarize(saved, saved))).toStrictEqual([])
+  })
+
+  it("names an added bucket and a removed one", () => {
+    const fresh = bucket({ kinds: ["propose.intents"], provider: "apple-on-device" })
+    const rows = changedRows(summarize(saved.slice(0, 2), [saved[0]!, fresh]))
+    expect(rows).toStrictEqual([
+      {
+        key: "new-x",
+        name: "Fresh",
+        status: "added",
+        detail: "Apple on-device · propose.intents",
+      },
+      {
+        key: "saved-1",
+        name: "Private asks",
+        status: "removed",
+        detail: "",
+      },
+    ])
+  })
+
+  it("describes each kind of edit", () => {
+    const edited: DraftBucket = {
+      ...summaries,
+      name: "Digests",
+      kinds: ["digest.summarize", "extraction.fields"],
+      maxInputTokens: "",
+      provider: { vendor: "anthropic", model: "claude-example-2", headroomProxy: true },
+      steps: ["apple-on-device", "local"],
+    }
+    const [row] = changedRows(summarize([summaries], [edited]))
+    expect(row?.status).toBe("edited")
+    expect(row?.detail).toBe(
+      [
+        "Name Summaries → Digests",
+        "kinds extraction.fields added",
+        "kinds conversation.compact removed",
+        "Max input 8000 → no limit",
+        "Provider Anthropic claude-example-1 → Anthropic claude-example-2",
+        "step 2 Local model added",
+      ].join(" · ")
+    )
+  })
+
+  it("notices a changed step and a dropped step", () => {
+    const withSteps = { ...summaries, steps: ["apple-on-device", "local"] as const }
+    const [changed] = changedRows(
+      summarize([withSteps], [{ ...withSteps, steps: ["local"] }])
+    )
+    expect(changed?.detail).toBe(
+      "step 1 Apple on-device → Local model · step 2 Local model removed"
+    )
+  })
+
+  it("notices a move and reports the positions", () => {
+    const rows = changedRows(
+      summarize(saved, [saved[1]!, saved[0]!, saved[2]!])
+    )
+    expect(rows.map((row) => [row.name, row.detail])).toStrictEqual([
+      ["Private asks", "moved from position 2 to 1"],
+      ["Summaries", "moved from position 1 to 2"],
+    ])
+  })
+})
+
+describe("checkedRoutes", () => {
+  const list: GateInferenceRoutes = toRoutes(fromRoutes(routes))
+
+  it("accepts the list the gate prepared for what was sent", async () => {
+    expect(await checkedRoutes(list, routesPrepared(list))).toBe(true)
+  })
+
+  it("refuses a list that is not the one sent", async () => {
+    const other = routesPrepared({ buckets: list.buckets.slice(0, 2) })
+    expect(await checkedRoutes(list, other)).toBe(false)
+  })
+
+  it("refuses a hash that is not over the list it returned", async () => {
+    const prepared = routesPrepared(list)
+    expect(
+      await checkedRoutes(list, { ...prepared, payloadHash: "0".repeat(64) })
+    ).toBe(false)
+  })
+
+  it("refuses a challenge that is not over these values", async () => {
+    const prepared = routesPrepared(list)
+    expect(
+      await checkedRoutes(list, { ...prepared, challenge: "A".repeat(43) })
+    ).toBe(false)
+  })
+})
+
+describe("loadInference", () => {
+  it("reads the list and the capabilities together", async () => {
+    const gate = fakeGate({
+      "GET /inference/routes": () => json(200, routes),
+      "GET /inference/capabilities": () => json(200, capabilities),
+    })
+    vi.stubGlobal("fetch", gate.fetch)
+    expect(await loadInference()).toStrictEqual({
+      kind: "ok",
+      status: 200,
+      value: { routes, capabilities },
+    })
+  })
+
+  it("fails whole when either answer is unusable", async () => {
+    vi.stubGlobal(
+      "fetch",
+      fakeGate({
+        "GET /inference/routes": () => json(200, routes),
+        "GET /inference/capabilities": () => json(200, { vendors: 3 }),
+      }).fetch
+    )
+    expect((await loadInference()).kind).toBe("invalid")
+    vi.stubGlobal(
+      "fetch",
+      fakeGate({
+        "GET /inference/routes": () => json(500, {}),
+        "GET /inference/capabilities": () => json(200, capabilities),
+      }).fetch
+    )
+    expect((await loadInference()).kind).toBe("refused")
+  })
+})
+
+/** A signer that confirms at once and records what it was shown. */
+function confirming() {
+  const shown: Parameters<Signer>[0][] = []
+  const signed: Signer = (change, send) => {
+    shown.push(change)
+    return send()
+  }
+  return { signed, shown }
+}
+
+describe("saveRoutes", () => {
+  const draft = fromRoutes(routes)
+  const wire = toRoutes(draft)
+  const fields = [["Summaries", "Edited"]] as const
+
+  function stub(extra: Record<string, () => Response> = {}) {
+    const gate = fakeGate({
+      "POST /inference/routes/prepare": (call) =>
+        json(
+          200,
+          routesPrepared(
+            // The gate answers with the list it was sent.
+            (call.body ?? emptyRoutes) as GateInferenceRoutes
+          )
+        ),
+      "POST /inference/routes/complete": () => json(200, { saved: true }),
+      ...extra,
+    })
+    vi.stubGlobal("fetch", gate.fetch)
+    stubPasskey(() => Promise.resolve(new FakeCredential()))
+    return gate
+  }
+
+  it("sends the whole list for signing and the signature with it", async () => {
+    const gate = stub()
+    const { signed, shown } = confirming()
+    expect(await saveRoutes(signed, draft, fields)).toStrictEqual({
+      kind: "saved",
+    })
+    expect(gate.calls.map((call) => `${call.method} ${call.path}`)).toStrictEqual([
+      "POST /inference/routes/prepare",
+      "POST /inference/routes/complete",
+    ])
+    expect(gate.calls[0]?.body).toStrictEqual(wire)
+    expect(gate.calls[1]?.body).toStrictEqual({
+      routes: wire,
+      authorization: {
+        id: "routes-1",
+        nonce: "R".repeat(43),
+        assertion: FAKE_ASSERTION,
+      },
+    })
+    expect(shown).toStrictEqual([
+      {
+        action: "Replace the routing list with 3 buckets",
+        fields,
+        payloadHash: routesPrepared(wire).payloadHash,
+      },
+    ])
+  })
+
+  it("says one bucket in the singular", async () => {
+    stub()
+    const { signed, shown } = confirming()
+    await saveRoutes(signed, draft.slice(0, 1), fields)
+    expect(shown[0]?.action).toBe("Replace the routing list with 1 bucket")
+  })
+
+  it("signs nothing when the gate prepared another list", async () => {
+    const gate = stub({
+      "POST /inference/routes/prepare": () =>
+        json(200, routesPrepared({ buckets: wire.buckets.slice(0, 1) })),
+    })
+    const { signed, shown } = confirming()
+    expect(await saveRoutes(signed, draft, fields)).toStrictEqual({
+      kind: "refused",
+      reason:
+        "the gate prepared a different list than asked, so nothing was signed",
+    })
+    expect(shown).toStrictEqual([])
+    expect(gate.calls.map((call) => call.path)).toStrictEqual([
+      "/inference/routes/prepare",
+    ])
+  })
+
+  it("passes the gate's own reason through", async () => {
+    stub({
+      "POST /inference/routes/prepare": () =>
+        json(422, {
+          code: "invalid_request",
+          message: "Kind ask.plan cannot go to a vendor.",
+        }),
+    })
+    const { signed } = confirming()
+    expect(await saveRoutes(signed, draft, fields)).toStrictEqual({
+      kind: "refused",
+      reason: "Kind ask.plan cannot go to a vendor.",
+    })
+  })
+
+  it("names a refused signature in words, not a code", async () => {
+    stub({
+      "POST /inference/routes/complete": () =>
+        json(403, { code: "verification_failed", message: "Bad signature" }),
+    })
+    const { signed } = confirming()
+    expect(await saveRoutes(signed, draft, fields)).toStrictEqual({
+      kind: "refused",
+      reason: "the passkey signature was refused",
+    })
+  })
+
+  it("reports a cancelled passkey prompt and sends nothing more", async () => {
+    const gate = stub()
+    stubPasskey(() => Promise.resolve(null))
+    const { signed } = confirming()
+    expect(await saveRoutes(signed, draft, fields)).toStrictEqual({
+      kind: "cancelled",
+    })
+    expect(gate.calls.map((call) => call.path)).toStrictEqual([
+      "/inference/routes/prepare",
+    ])
+  })
+
+  it("ends the session on a 401 at prepare", async () => {
+    stub({ "POST /inference/routes/prepare": () => json(401, {}) })
+    const { signed } = confirming()
+    expect(await saveRoutes(signed, draft, fields)).toStrictEqual({
+      kind: "expired",
+    })
+  })
+
+  it("says the gate could not be reached", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("network")))
+    const { signed } = confirming()
+    expect(await saveRoutes(signed, draft, fields)).toStrictEqual({
+      kind: "refused",
+      reason: "the gate could not be reached",
+    })
+  })
+
+  it("says an unusable answer was not understood", async () => {
+    stub({ "POST /inference/routes/prepare": () => json(200, { id: 1 }) })
+    const { signed } = confirming()
+    expect(await saveRoutes(signed, draft, fields)).toStrictEqual({
+      kind: "refused",
+      reason: "the gate's answer was not understood",
+    })
+  })
+})
+
+describe("changeKey", () => {
+  const KEY = "sk-example-0000-aaaa"
+
+  function stub(
+    vendor: "anthropic" | "gemini",
+    action: "set" | "remove",
+    extra: Record<string, () => Response> = {}
+  ) {
+    const gate = fakeGate({
+      "POST /inference/keys/prepare": () =>
+        json(
+          200,
+          controlPrepared(`inference_key:${vendor}`, {
+            action: `inference.key.${action}`,
+            vendor,
+            ...(action === "set" && vendor === "gemini"
+              ? { notice: "use a billing-enabled (paid tier) key" }
+              : {}),
+          })
+        ),
+      "POST /inference/keys/set": () =>
+        json(200, { vendor, action: "set" }),
+      "POST /inference/keys/remove": () =>
+        json(200, { vendor, action: "remove" }),
+      ...extra,
+    })
+    vi.stubGlobal("fetch", gate.fetch)
+    stubPasskey(() => Promise.resolve(new FakeCredential()))
+    return gate
+  }
+
+  it("sends the key only with the signed approval, read at send time", async () => {
+    const gate = stub("anthropic", "set")
+    const { signed, shown } = confirming()
+    let typed = KEY
+    const result = await changeKey(signed, "anthropic", "set", () => typed)
+    expect(result).toStrictEqual({ kind: "saved" })
+    expect(shown[0]?.fields).toStrictEqual([
+      ["Vendor", "Anthropic"],
+      ["Host", "api.anthropic.com"],
+    ])
+    expect(gate.calls[0]?.body).toStrictEqual({
+      vendor: "anthropic",
+      action: "set",
+    })
+    expect(gate.calls[1]).toMatchObject({
+      path: "/inference/keys/set",
+      body: { vendor: "anthropic", key: KEY },
+    })
+    typed = ""
+  })
+
+  it("warns about a paid-tier key for Gemini, in what is signed", async () => {
+    stub("gemini", "set")
+    const { signed, shown } = confirming()
+    await changeKey(signed, "gemini", "set", () => KEY)
+    expect(shown[0]?.fields).toContainEqual([
+      "Notice",
+      "Use a billing-enabled (paid tier) key",
+    ])
+  })
+
+  it("removes a key without reading one", async () => {
+    const gate = stub("anthropic", "remove")
+    const { signed, shown } = confirming()
+    const read = vi.fn(() => "")
+    expect(await changeKey(signed, "anthropic", "remove", read)).toStrictEqual({
+      kind: "saved",
+    })
+    expect(read).not.toHaveBeenCalled()
+    expect(shown[0]?.action).toBe("Remove the Anthropic key")
+    expect(gate.calls[1]).toMatchObject({
+      path: "/inference/keys/remove",
+      body: { vendor: "anthropic" },
+    })
+    expect(JSON.stringify(gate.calls[1]?.body)).not.toContain("key\"")
+  })
+
+  it("refuses a key that is too short or has a space, before asking the gate", async () => {
+    const gate = stub("anthropic", "set")
+    const { signed } = confirming()
+    for (const typed of ["short", "has a space in it", ""])
+      expect(await changeKey(signed, "anthropic", "set", () => typed)).toStrictEqual({
+        kind: "refused",
+        reason: "a key is 8–512 printable characters with no spaces",
+      })
+    expect(gate.calls).toStrictEqual([])
+  })
+
+  it("signs nothing when the gate prepared another change", async () => {
+    stub("anthropic", "set", {
+      "POST /inference/keys/prepare": () =>
+        json(
+          200,
+          controlPrepared("inference_key:anthropic", {
+            action: "inference.key.remove",
+            vendor: "anthropic",
+          })
+        ),
+    })
+    const { signed, shown } = confirming()
+    expect(await changeKey(signed, "anthropic", "set", () => KEY)).toStrictEqual({
+      kind: "refused",
+      reason:
+        "the gate prepared a different key change than asked, so nothing was signed",
+    })
+    expect(shown).toStrictEqual([])
+  })
+
+  it("reports the gate's reason for a refusal, a cancelled prompt and an ended session", async () => {
+    stub("anthropic", "set", {
+      "POST /inference/keys/set": () => json(503, { code: "busy", message: "The gate is busy." }),
+    })
+    const { signed } = confirming()
+    expect(await changeKey(signed, "anthropic", "set", () => KEY)).toStrictEqual({
+      kind: "refused",
+      reason: "The gate is busy.",
+    })
+    stub("anthropic", "set")
+    stubPasskey(() => Promise.resolve(null))
+    expect(await changeKey(signed, "anthropic", "set", () => KEY)).toStrictEqual({
+      kind: "cancelled",
+    })
+    stub("anthropic", "set", {
+      "POST /inference/keys/prepare": () => json(401, {}),
+    })
+    expect(await changeKey(signed, "anthropic", "set", () => KEY)).toStrictEqual({
+      kind: "expired",
+    })
+  })
+
+  it("reports an unreachable gate at prepare", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("network")))
+    const { signed } = confirming()
+    expect(await changeKey(signed, "anthropic", "remove", () => "")).toStrictEqual(
+      { kind: "refused", reason: "the gate could not be reached" }
+    )
+  })
+})
+
+describe("notSaved", () => {
+  it("states the reason and that the list is unchanged, with one full stop", () => {
+    expect(notSaved("the gate could not be reached")).toBe(
+      "Not saved: the gate could not be reached. The list is unchanged."
+    )
+    expect(notSaved("Kind ask.plan cannot go to a vendor.")).toBe(
+      "Not saved: Kind ask.plan cannot go to a vendor. The list is unchanged."
+    )
+  })
+})

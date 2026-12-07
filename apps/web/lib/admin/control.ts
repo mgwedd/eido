@@ -69,7 +69,7 @@ export async function checkPrepared(
 
 /** Asks the device passkey to sign the prepared challenge; undefined when the prompt did not complete. */
 export async function signPrepared(
-  prepared: GateControlPrepared,
+  prepared: Pick<GateControlPrepared, "challenge">,
   signal?: AbortSignal
 ): Promise<GateWebAuthnAssertion | undefined> {
   let credential: Credential | null
@@ -130,13 +130,16 @@ export type SubmitOutcome<T> = GateOutcome<T> | { kind: "cancelled" }
 
 /**
  * Signs a checked prepared change with the passkey and sends it. `extra` is read only at send
- * time, so a secret is taken from its field at the last moment and never held in state.
+ * time, so a secret is taken from its field at the last moment and never held in state. The
+ * signed approval goes in `field`: `approval` for the connector routes, `authorization` for the
+ * inference routes.
  */
 export async function submitControl<T>(
-  prepared: GateControlPrepared,
+  prepared: Pick<GateControlPrepared, "id" | "nonce" | "challenge">,
   submitPath: string,
   validate: (value: unknown) => ValidationResult<T>,
-  extra: () => Record<string, unknown> = () => ({})
+  extra: () => Record<string, unknown> = () => ({}),
+  field: "approval" | "authorization" = "approval"
 ): Promise<SubmitOutcome<T>> {
   const assertion = await signPrepared(prepared)
   if (assertion === undefined) return { kind: "cancelled" }
@@ -144,7 +147,7 @@ export async function submitControl<T>(
     method: "POST",
     body: {
       ...extra(),
-      approval: { id: prepared.id, nonce: prepared.nonce, assertion },
+      [field]: { id: prepared.id, nonce: prepared.nonce, assertion },
     },
   })
 }

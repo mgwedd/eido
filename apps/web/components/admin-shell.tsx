@@ -18,6 +18,7 @@ export const ADMIN_TABS = [
   { href: "/admin/connectors", label: "Connectors" },
   { href: "/admin/model", label: "Model" },
   { href: "/admin/devices", label: "Devices" },
+  { href: "/admin/inference", label: "Inference" },
 ] as const
 
 /** The tab for `pathname`: Status only on /admin itself, the others on their path and below. */

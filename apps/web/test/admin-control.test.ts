@@ -174,6 +174,28 @@ describe("submitControl", () => {
     })
   })
 
+  it("sends the signed approval as `authorization` for the inference routes", async () => {
+    stubPasskey(async () => new FakeCredential())
+    const fetchMock = vi.fn(async () => json(200, { ok: true }))
+    vi.stubGlobal("fetch", fetchMock)
+    await submitControl(
+      prepared,
+      "/inference/keys/remove",
+      anyJson,
+      () => ({ vendor: "openai" }),
+      "authorization"
+    )
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(JSON.parse(typeof init.body === "string" ? init.body : "")).toEqual({
+      vendor: "openai",
+      authorization: {
+        id: "ctl-1",
+        nonce: "N".repeat(43),
+        assertion: FAKE_ASSERTION,
+      },
+    })
+  })
+
   it("is cancelled and sends nothing when the passkey prompt fails", async () => {
     stubPasskey(async () =>
       Promise.reject(new DOMException("no", "NotAllowedError"))
