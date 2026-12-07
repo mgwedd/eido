@@ -153,19 +153,26 @@ describe("runSetup", () => {
   it("asks for each unset setting, offering mailto: plus the owner address", async () => {
     const f = fake({
       gitEmail: "owner@example.invalid",
-      answers: ["", "send.example.invalid", "read.example.invalid"],
+      answers: [
+        "",
+        "send.example.invalid",
+        "read.example.invalid",
+        "drive.example.invalid",
+      ],
     })
     expect(await runSetup(f.deps, PATH, {})).toBe(0)
     expect(f.questions).toEqual([
       "EIDO_PUSH_VAPID_SUBJECT [mailto:owner@example.invalid]: ",
       "EIDO_GMAIL_CLIENT_ID: ",
       "EIDO_GMAIL_READ_CLIENT_ID: ",
+      "EIDO_DRIVE_CLIENT_ID: ",
     ])
     expect(f.written()).toEqual({
       EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
       EIDO_PUSH_VAPID_SUBJECT: "mailto:owner@example.invalid",
       EIDO_GMAIL_CLIENT_ID: "send.example.invalid",
       EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
+      EIDO_DRIVE_CLIENT_ID: "drive.example.invalid",
     })
   })
 
@@ -176,21 +183,25 @@ describe("runSetup", () => {
         EIDO_PUSH_VAPID_SUBJECT: "mailto:a@example.invalid",
         EIDO_GMAIL_CLIENT_ID: "send.example.invalid",
       },
-      answers: [""],
+      answers: ["", ""],
     })
     await runSetup(f.deps, PATH, {
       EIDO_GMAIL_CLIENT_ID: "send.example.invalid",
       EIDO_WEB_PORT: "3001",
     })
-    expect(f.questions).toEqual(["EIDO_GMAIL_READ_CLIENT_ID: "])
+    expect(f.questions).toEqual([
+      "EIDO_GMAIL_READ_CLIENT_ID: ",
+      "EIDO_DRIVE_CLIENT_ID: ",
+    ])
     expect(f.out).toContain("EIDO_GMAIL_READ_CLIENT_ID: left unset")
+    expect(f.out).toContain("EIDO_DRIVE_CLIENT_ID: left unset")
     expect(f.written()).toEqual({
       EIDO_GMAIL_CLIENT_ID: "send.example.invalid",
       EIDO_WEB_PORT: "3001",
     })
   })
 
-  it("skips Gmail client id prompts when EIDO_GOOGLE_CLIENT_ID is set in env or stack.env", async () => {
+  it("skips the Gmail and Drive client id prompts when EIDO_GOOGLE_CLIENT_ID is set in env, and says it covers them", async () => {
     const f = fake({
       env: {
         EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
@@ -201,10 +212,43 @@ describe("runSetup", () => {
     })
     await runSetup(f.deps, PATH, {})
     expect(f.questions).toEqual([])
+    expect(f.out).toContain(
+      "EIDO_DRIVE_CLIENT_ID: covered by EIDO_GOOGLE_CLIENT_ID"
+    )
+  })
+
+  it("skips the Drive prompt when EIDO_GOOGLE_CLIENT_ID is in stack.env, and writes no Drive client id", async () => {
+    const f = fake({
+      env: {
+        EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
+        EIDO_PUSH_VAPID_SUBJECT: "mailto:a@example.invalid",
+      },
+      answers: [],
+    })
+    await runSetup(f.deps, PATH, {
+      EIDO_GOOGLE_CLIENT_ID: "google.example.invalid",
+    })
+    expect(f.questions).toEqual([])
+    expect(f.written()).not.toHaveProperty("EIDO_DRIVE_CLIENT_ID")
+  })
+
+  it("asks for the Drive client id alone when the Gmail ones are set", async () => {
+    const f = fake({
+      env: {
+        EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
+        EIDO_PUSH_VAPID_SUBJECT: "mailto:a@example.invalid",
+        EIDO_GMAIL_CLIENT_ID: "send.example.invalid",
+        EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
+      },
+      answers: ["drive.example.invalid"],
+    })
+    await runSetup(f.deps, PATH, {})
+    expect(f.questions).toEqual(["EIDO_DRIVE_CLIENT_ID: "])
+    expect(f.written().EIDO_DRIVE_CLIENT_ID).toBe("drive.example.invalid")
   })
 
   it("refuses an invalid answer and leaves the key unset", async () => {
-    const f = fake({ answers: ["not-a-contact", "", ""] })
+    const f = fake({ answers: ["not-a-contact", "", "", ""] })
     await runSetup(f.deps, PATH, {})
     expect(f.err).toEqual([
       "EIDO_PUSH_VAPID_SUBJECT must be a mailto: address or an https: URL; left unset",
@@ -216,7 +260,12 @@ describe("runSetup", () => {
     const f = fake({
       keychain: "missing",
       gitEmail: "owner@example.invalid",
-      answers: ["", "a.example.invalid", "b.example.invalid"],
+      answers: [
+        "",
+        "a.example.invalid",
+        "b.example.invalid",
+        "c.example.invalid",
+      ],
     })
     await runSetup(f.deps, PATH, {})
     const keys: readonly string[] = SETTING_KEYS
@@ -228,6 +277,7 @@ describe("runSetup", () => {
       "EIDO_PUSH_VAPID_SUBJECT",
       "EIDO_GMAIL_CLIENT_ID",
       "EIDO_GMAIL_READ_CLIENT_ID",
+      "EIDO_DRIVE_CLIENT_ID",
     ])
     expect(lines.every((line) => keys.includes(line.split("=")[0] ?? ""))).toBe(
       true
@@ -246,7 +296,7 @@ describe("runSetup off macOS", () => {
       platform: "win32",
       home: WIN_HOME,
       env: { LOCALAPPDATA: WIN_LOCAL },
-      answers: ["", "", ""],
+      answers: ["", "", "", ""],
     })
     expect(await runSetup(f.deps, WIN_PATH, {})).toBe(0)
     expect(f.interactive).toEqual([])
@@ -272,7 +322,7 @@ describe("runSetup off macOS", () => {
         EIDO_DEV_VAULT: "1",
         EIDO_GATE_VAULT_FILE: "D:\\vault.json",
       },
-      answers: ["", "", ""],
+      answers: ["", "", "", ""],
     })
     await runSetup(f.deps, WIN_PATH, {})
     expect(f.written(WIN_PATH)).toEqual({})
@@ -281,7 +331,7 @@ describe("runSetup off macOS", () => {
 
   it("uses the XDG data dir on Linux", async () => {
     const path = "/home/u/.local/share/eido-dev/stack.env"
-    const f = fake({ platform: "linux", answers: ["", "", ""] })
+    const f = fake({ platform: "linux", answers: ["", "", "", ""] })
     await runSetup(f.deps, path, {})
     expect(f.written(path)).toEqual({
       EIDO_DEV_VAULT: "1",
