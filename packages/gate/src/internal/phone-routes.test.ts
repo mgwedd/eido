@@ -65,6 +65,7 @@ import { GoogleFlows } from "./google-connect"
 import { InMemoryVault } from "./vault/vault"
 import { loadPolicy, SHIPPED_DEFAULT_PATH } from "./policy"
 import { propose } from "./intents"
+import { recordProbe } from "./push-reliability"
 import { revokeCredential } from "./credentials"
 import { checkEnrolmentCode, issueEnrolmentCode } from "./enrolment"
 import {
@@ -82,7 +83,10 @@ import { listReviewedManifests, readReviewedManifest } from "./repin"
 import { DATA_DIR_ENV, placeReviewedManifest } from "../reviewed-manifest"
 import { createExecutor } from "./executor"
 import type { ExecutionResult } from "./executor"
-import { preparePushRegistration } from "./push-subscriptions"
+import {
+  preparePushRegistration,
+  registerPushSubscription,
+} from "./push-subscriptions"
 import type { PhoneState } from "./phone-routes"
 import {
   assertion,
@@ -296,6 +300,7 @@ describe("phoneHandler: push subscriptions", () => {
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
       notifyExecution: () => Promise.resolve(),
+      probe: () => Promise.resolve([]),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -332,6 +337,7 @@ describe("phoneHandler: push subscriptions", () => {
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
       notifyExecution: () => Promise.resolve(),
+      probe: () => Promise.resolve([]),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -379,6 +385,7 @@ describe("phoneHandler: push subscriptions", () => {
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
       notifyExecution: () => Promise.resolve(),
+      probe: () => Promise.resolve([]),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -430,6 +437,7 @@ describe("phoneHandler: push subscriptions", () => {
       notifyPending: () => undefined,
       notifyRecovery: () => Promise.resolve(),
       notifyExecution: () => Promise.resolve(),
+      probe: () => Promise.resolve([]),
     }
     const receiver = createECDH("prime256v1")
     receiver.generateKeys()
@@ -495,6 +503,138 @@ describe("phoneHandler: push subscriptions", () => {
     expect((await call("GET", "/push/subscriptions", { cookie })).body).toEqual(
       { subscriptions: [] }
     )
+  })
+})
+
+describe("phoneHandler: push reliability measurement (#40)", () => {
+  it("cannot probe when push is not configured, and reports an empty measurement as insufficient", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    expect((await call("POST", "/push/probe", { cookie })).status).toBe(503)
+    expect((await call("GET", "/push/reliability", { cookie })).body).toEqual({
+      accepted: 0,
+      onTime: 0,
+      late: 0,
+      missing: 0,
+      awaitingUpload: 0,
+      notAccepted: 0,
+      verdict: "insufficient",
+    })
+  })
+
+  it("requires a signed-in session on each route", async () => {
+    expect((await call("POST", "/push/probe")).status).toBe(401)
+    expect(
+      (
+        await call("POST", "/push/receipts", {
+          body: { deviceNow: 1, receipts: [] },
+        })
+      ).status
+    ).toBe(401)
+    expect((await call("GET", "/push/reliability")).status).toBe(401)
+  })
+
+  it("probes, takes the device's receipts on the gate's clock and reports the result", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    const sentAt = at.getTime()
+    const receiver = createECDH("prime256v1")
+    receiver.generateKeys()
+    const subscription = {
+      endpoint: "https://web.push.apple.com/one",
+      p256dh: receiver
+        .getPublicKey(undefined, "uncompressed")
+        .toString("base64url"),
+      auth: randomBytes(16).toString("base64url"),
+    }
+    const subscriptionId = registerPushSubscription(
+      s.db,
+      subscription,
+      controlAuthorization(s.db, preparePushRegistration(s.db, subscription))
+    )
+    const ids = ["probe-a", "probe-b"]
+    let sent = 0
+    state.push = {
+      publicKey: () => Promise.resolve("synthetic-public-key"),
+      notifyPending: () => undefined,
+      notifyRecovery: () => Promise.resolve(),
+      notifyExecution: () => Promise.resolve(),
+      probe: () => {
+        const id = ids[sent++]
+        if (id === undefined) return Promise.resolve([])
+        // The route's caller sees the push service's status and the probe id, nothing else.
+        recordProbe(s.db, {
+          id,
+          subscriptionId,
+          sentAt,
+          outcome: "sent",
+          status: 201,
+        })
+        return Promise.resolve([
+          { id, subscriptionId, outcome: "sent", status: 201 },
+        ])
+      },
+    }
+    const first = await call("POST", "/push/probe", { cookie })
+    expect([first.status, first.body]).toEqual([
+      200,
+      {
+        sends: [
+          {
+            probe: "probe-a",
+            subscriptionId,
+            outcome: "sent",
+            status: 201,
+          },
+        ],
+      },
+    ])
+    await call("POST", "/push/probe", { cookie })
+    // The device's clock is 5 000 ms behind the gate's at upload: its 12 000 ms receipt is the
+    // gate's 17 000 ms, which is 17 000 ms after the send and so on time.
+    at = new Date(sentAt + 120_000)
+    const uploaded = await call("POST", "/push/receipts", {
+      cookie,
+      body: {
+        deviceNow: sentAt + 115_000,
+        receipts: [
+          { probe: "probe-a", receivedAt: sentAt + 12_000 },
+          { probe: "unknown-probe", receivedAt: sentAt },
+        ],
+      },
+    })
+    expect([uploaded.status, uploaded.body]).toEqual([200, { stored: 2 }])
+    expect((await call("GET", "/push/reliability", { cookie })).body).toEqual({
+      accepted: 2,
+      onTime: 1,
+      late: 0,
+      missing: 1,
+      awaitingUpload: 0,
+      notAccepted: 0,
+      maxLatencyMs: 17_000,
+      verdict: "fail",
+    })
+  })
+
+  it.each([
+    [{ receipts: [] }],
+    [{ deviceNow: -1, receipts: [] }],
+    [{ deviceNow: 1, receipts: [{ probe: "", receivedAt: 1 }] }],
+    [{ deviceNow: 1, receipts: [{ probe: "p", receivedAt: 1.5 }] }],
+    [{ deviceNow: 1, receipts: [], extra: true }],
+  ])("refuses malformed receipts %j", async (body) => {
+    enrol(auth)
+    const cookie = await signIn()
+    state.push = {
+      publicKey: () => Promise.resolve("synthetic-public-key"),
+      notifyPending: () => undefined,
+      notifyRecovery: () => Promise.resolve(),
+      notifyExecution: () => Promise.resolve(),
+      probe: () => Promise.resolve([]),
+    }
+    expect(
+      (await call("POST", "/push/receipts", { cookie, body })).status
+    ).toBe(400)
   })
 })
 
@@ -1860,6 +2000,7 @@ describe("phoneHandler: approvals", () => {
           notifyPending: () => undefined,
           notifyRecovery: () => Promise.resolve(),
           notifyExecution,
+          probe: () => Promise.resolve([]),
         }
       })
 
@@ -4478,6 +4619,7 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
       notifyPending: () => undefined,
       notifyRecovery,
       notifyExecution: () => Promise.resolve(),
+      probe: () => Promise.resolve([]),
     }
   })
 

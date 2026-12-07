@@ -1,5 +1,7 @@
 import { request as httpRequest } from "node:http"
 import { afterEach, describe, expect, test } from "vitest"
+import { fixture } from "../brief/brief.test-support"
+import { insertBrief } from "../brief/store"
 import { openIndex } from "../index/schema"
 import { createProfileStore } from "../profile/index"
 import {
@@ -263,4 +265,39 @@ test("withListenHost does not list the listen address twice", () => {
   expect(
     withListenHost("127.0.0.1:8789", ["127.0.0.1:8789", "eido.example.invalid"])
   ).toEqual(["127.0.0.1:8789", "eido.example.invalid"])
+})
+
+describe("listenCoreApi morning brief (#40)", () => {
+  test("hands the gate's pending count to the latest brief", async () => {
+    const f = await fixture()
+    insertBrief(f.db, {
+      id: "brief-2026-11-02",
+      forDate: "2026-11-02",
+      generatedAt: "2026-11-02T06:02:00.000Z",
+      windowStart: "2026-11-01T06:00:00.000Z",
+      windowEnd: "2026-11-02T06:00:00.000Z",
+      lines: [],
+      coverage: {
+        messagesRead: 0,
+        messagesTotal: 0,
+        documentsRead: 0,
+        documentsTotal: 0,
+        windowStart: "2026-11-01T06:00:00.000Z",
+        windowEnd: "2026-11-02T06:00:00.000Z",
+        skipped: 0,
+      },
+      coverageLine: "",
+    })
+    const api = await listen({
+      profile: f.profile,
+      documents: { db: f.db },
+      pendingApprovals: () => Promise.resolve(4),
+    })
+    const response = await fetch(
+      `http://127.0.0.1:${String(api.port)}/brief/latest`
+    )
+    expect(response.status).toBe(200)
+    const body: unknown = await response.json()
+    expect(body).toMatchObject({ pendingApprovals: 4 })
+  })
 })

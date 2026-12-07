@@ -144,7 +144,7 @@ export const defaultKeychainPath = (home: string): string =>
     "eido.keychain-db"
   )
 
-/** The development file vault setup points the gate at on Windows and Linux (#455). */
+/** The development file vault setup points the gate at on Windows and Linux (ADR 0013). */
 export const defaultVaultFile = (
   platform: Platform,
   env: Env,
@@ -265,11 +265,11 @@ function checkDependencies(deps: DoctorDeps): Check {
       )
 }
 
-/** Windows has no mode bits; stack.env's ACL check belongs to #455, so it is reported, not faked. */
+/** Windows has no mode bits; stack.env's ADR 0013 builds no ACL check, so it is reported, not faked. */
 function checkSettingsAccess(): Check {
   return warn(
     "settings",
-    "stack.env permissions are not checked on Windows; the ACL check is part of #455",
+    "stack.env permissions are not checked on Windows; no ACL check is built (ADR 0013)",
     undefined,
     WINDOWS
   )
@@ -467,13 +467,13 @@ async function checkGateVolumeIfNeeded(
     : []
 }
 
-/** Off macOS the gate has only the development file vault; a production vault is #455. */
+/** Off macOS the gate has only the development file vault; there is no production vault (ADR 0013). */
 function checkVault(deps: DoctorDeps): Check {
   const file = set(deps.env, "EIDO_GATE_VAULT_FILE")
   if (deps.env["EIDO_DEV_VAULT"] === "1" && file !== undefined)
     return warn(
       "vault",
-      `development file vault at ${file}; a production vault on this platform is not built yet (#455)`,
+      `development file vault at ${file}; there is no production vault off macOS (ADR 0013)`,
       undefined,
       NOT_MAC
     )

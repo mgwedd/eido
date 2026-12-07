@@ -255,3 +255,56 @@ describe("without a data DB", () => {
     expect(response.status).toBe(404)
   })
 })
+
+describe("pending approvals on the latest brief (#40)", () => {
+  async function handlerWith(
+    pendingApprovals: () => Promise<number>
+  ): Promise<ApiHandler> {
+    const f = await fixture()
+    insertBrief(f.db, stored("2026-11-02"))
+    insertBrief(f.db, stored("2026-10-30"))
+    return createApiHandler({
+      profile: f.profile,
+      allowedHosts: ["core.test"],
+      documents: { db: f.db },
+      pendingApprovals,
+    })
+  }
+  const read = async (handler: ApiHandler, key: string) =>
+    handler(new Request(`http://core.test/brief/${key}`))
+
+  test("the latest brief carries the gate's count, and nothing else about the approvals", async () => {
+    const response = await read(
+      await handlerWith(() => Promise.resolve(3)),
+      "latest"
+    )
+    const body = (await response.json()) as CoreApiBrief
+    expect(validateCoreApiBrief(body).ok).toBe(true)
+    expect(body.pendingApprovals).toBe(3)
+  })
+
+  test("a count of zero is served as zero, not left out", async () => {
+    const body = (await (
+      await read(await handlerWith(() => Promise.resolve(0)), "latest")
+    ).json()) as CoreApiBrief
+    expect(body.pendingApprovals).toBe(0)
+  })
+
+  test("a brief for a named date is a record of that day and carries no live count", async () => {
+    const body = (await (
+      await read(await handlerWith(() => Promise.resolve(3)), "2026-10-30")
+    ).json()) as CoreApiBrief
+    expect("pendingApprovals" in body).toBe(false)
+  })
+
+  test("the brief is still served, without the count, when the gate cannot answer", async () => {
+    const response = await read(
+      await handlerWith(() => Promise.reject(new Error("gate down"))),
+      "latest"
+    )
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as CoreApiBrief
+    expect(validateCoreApiBrief(body).ok).toBe(true)
+    expect("pendingApprovals" in body).toBe(false)
+  })
+})

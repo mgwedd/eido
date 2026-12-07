@@ -714,7 +714,7 @@ function agentUid(deps: Deps, command: string): number | undefined {
   const uid = deps.platform === "darwin" ? deps.uid : undefined
   if (uid === undefined)
     deps.err(
-      `FAIL: stack ${command} needs launchd and is macOS only so far; Task Scheduler on Windows is #455`
+      `FAIL: stack ${command} needs launchd and is macOS only (ADR 0013)`
     )
   return uid
 }
@@ -993,7 +993,7 @@ async function bootstrap(
     if (code !== 0) return code
   } else
     deps.out(
-      "Start at login is macOS only so far (Task Scheduler on Windows is #455); after a restart run pnpm stack:prod --background."
+      "Start at login is macOS only (ADR 0013); after a restart run pnpm stack:prod --background."
     )
   return await firstCode(setUp, true)
 }

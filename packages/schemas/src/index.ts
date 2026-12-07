@@ -117,6 +117,7 @@ export {
   validateGatePushSubscription,
   validateGatePushSubscriptionList,
   validateGatePushSubscriptionRef,
+  validateGatePushReceipts,
   validateGatePushRegistration,
   validateGateThingsAreaItem,
   validateGateThingsAreaList,

@@ -309,7 +309,7 @@ describe("runSetup off macOS", () => {
       `${WIN_LOCAL}\\eido-dev`,
     ])
     expect(f.out).toContain(
-      `vault: development file vault at ${WIN_VAULT}; a production vault on this platform is #455`
+      `vault: development file vault at ${WIN_VAULT}; there is no production vault off macOS (ADR 0013)`
     )
   })
 

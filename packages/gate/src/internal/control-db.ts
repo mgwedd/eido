@@ -303,6 +303,20 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    ) STRICT;
    CREATE TRIGGER inference_remote_calls_no_update BEFORE UPDATE ON inference_remote_calls BEGIN SELECT RAISE(ABORT, 'inference_remote_calls is append-only'); END;
    CREATE TRIGGER inference_remote_calls_no_delete BEFORE DELETE ON inference_remote_calls BEGIN SELECT RAISE(ABORT, 'inference_remote_calls is append-only'); END;`,
+  // The Web Push reliability measurement (#40): one row per probe send, with the push service's
+  // HTTP status, and the time the device's service worker logged it, converted to the gate's
+  // clock when the device uploads its receipts. Ids and times only: no payload text. The
+  // push_state column is the gate time of the last receipt upload, which says how far a missing
+  // receipt can be trusted.
+  `CREATE TABLE push_probes (
+     id TEXT PRIMARY KEY,
+     subscription_id TEXT NOT NULL REFERENCES push_subscriptions(id),
+     sent_at INTEGER NOT NULL,
+     outcome TEXT NOT NULL,
+     status INTEGER,
+     received_at INTEGER
+   ) STRICT;
+   ALTER TABLE push_state ADD COLUMN receipts_uploaded_at INTEGER;`,
 ]
 
 function userVersion(db: DatabaseSync): number {

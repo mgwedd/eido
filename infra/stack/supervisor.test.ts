@@ -736,8 +736,7 @@ describe("start at login (#664)", () => {
       expect(reply.status).toBe(501)
       expect(errorOf(reply)).toEqual({
         error: "unsupported",
-        message:
-          "start at login needs launchd, on macOS only so far; Task Scheduler on Windows is #455",
+        message: "start at login needs launchd, on macOS only (ADR 0013)",
       })
     }
     expect(w.files.has(AGENT_PLIST)).toBe(false)
