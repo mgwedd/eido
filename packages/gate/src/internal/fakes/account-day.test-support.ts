@@ -10,7 +10,7 @@ import {
 import { request } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { DatabaseSync } from "node:sqlite"
 import { vi } from "vitest"
 import {
@@ -61,7 +61,8 @@ import type { FakeSimpleFin } from "./fake-simplefin.test-support"
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CORE = join(HERE, "..", "..", "..", "..", "core")
 const CORE_MAIN = join(CORE, "src", "main.ts")
-const CORE_HOOKS = join(CORE, "src", "ts-hooks.ts")
+// `--import` takes a module specifier: on Windows a bare `D:\...` path is read as a URL scheme.
+const CORE_HOOKS = pathToFileURL(join(CORE, "src", "ts-hooks.ts")).href
 const CORE_MANIFEST_SCRIPT = join(CORE, "scripts", "connector-manifest.ts")
 const NODE_FLAGS = ["--disable-warning=ExperimentalWarning", "--import"]
 
