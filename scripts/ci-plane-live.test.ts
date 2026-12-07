@@ -944,7 +944,7 @@ function goodGateStart(): GateStartFacts {
     launchd: GATE_PRINT,
     processes: GATE_PS,
     scanned: [{ name: "gate.err.log", text: "listening\n" }],
-    secret: "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+    secret: "synthetic test passphrase",
   }
 }
 
