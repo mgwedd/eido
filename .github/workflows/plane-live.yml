@@ -228,8 +228,8 @@ jobs:
             --public-host "$PUBLIC_HOST" --public-ip "$PUBLIC_IP" \
             --stack-dir "$STACK" > "$RUNNER_TEMP/isolation.log" 2>&1 && STATUS=0 || STATUS=$?
           cat "$RUNNER_TEMP/isolation.log"
-          # The helper turns the one probe a runner cannot run (the data user's keychain write
-          # hangs without a login session) into a printed SKIP and fails on any other FAIL.
+          # The helper fails on any FAIL line, and on a missing keychain-add or keychain-modify
+          # line: the data user's keychain write probes must run and pass here (#724).
           node --disable-warning=ExperimentalWarning "$GITHUB_WORKSPACE/scripts/ci-plane-live.ts" \
             isolation-verdict "$RUNNER_TEMP/isolation.log" "$STATUS" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "isolation: ok"
