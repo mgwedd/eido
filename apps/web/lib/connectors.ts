@@ -19,6 +19,7 @@ const DISPLAY_NAMES: Readonly<Record<string, string>> = {
   things: "Things",
   "apple-eventkit": "Apple Calendar & Reminders",
   files: "Local folders",
+  messages: "Messages",
 }
 
 /** Proton Mail and Proton Calendar both go through Proton Bridge, so they share its health. */

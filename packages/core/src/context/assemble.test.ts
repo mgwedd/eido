@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { beforeEach, describe, expect, test } from "vitest"
 import { estimateTokens } from "../inference/budget"
 import { ESTIMATE_BOUNDARY, plainContent } from "../inference/fence"
+import { syncMessages } from "../connectors/messages/sync"
 import { openIndex } from "../index/schema"
 import type { IndexedDocument } from "../index/ingest"
 import { assembleContext } from "./assemble"
@@ -446,5 +447,43 @@ describe("assembleContext edges and refusal", () => {
         budgetTokens: 100,
       })
     ).rejects.toThrow("context seed is not in the index")
+  })
+})
+
+describe("assembleContext for Messages", () => {
+  test("a message the owner sent is fenced as a message with its date and no sender", async () => {
+    const chat = "iMessage;-;drew@example.invalid"
+    await syncMessages({
+      db,
+      client: {
+        sync: () =>
+          Promise.resolve({
+            conversations: [chat],
+            messages: [
+              {
+                rowid: 1,
+                guid: "g-mine",
+                chat,
+                service: "iMessage",
+                fromMe: true,
+                sentAt: "2031-04-01T12:00:00Z",
+                content: { kind: "text", text: "Booked the cabin for June." },
+                attachments: [],
+              },
+            ],
+            nextCursor: { rowid: 1, changedAt: "0" },
+            more: false,
+          }),
+        present: (req) => Promise.resolve({ present: [...req.guids] }),
+      },
+      entities: { getDefaultEntityId: () => Promise.resolve(null) },
+    })
+    const seed = db
+      .prepare("SELECT sha256 FROM documents WHERE source_ref = 'g-mine'")
+      .get()?.["sha256"]
+    if (typeof seed !== "string") throw new Error("the message was not indexed")
+    expect(packText(await pack(seed))).toContain(
+      '[M1] messages\n<material id="pack" source="message" date="2031-04-01T12:00:00Z">\nBooked the cabin for June.\n</material id="pack">'
+    )
   })
 })

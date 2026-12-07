@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 18
+export const SCHEMA_VERSION = 19
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -339,6 +339,46 @@ WHEN NOT (
   AND NEW.sha256 IS OLD.sha256 AND NEW.page IS OLD.page AND NEW.text IS OLD.text
 )
 BEGIN SELECT RAISE(ABORT, 'document pages are immutable'); END;
+`,
+  // v19: Messages (ADR 0014, decision 6). Each indexed message version gets its conversation,
+  // sender and attachment metadata. When the owner unsends or deletes a message, or drops its
+  // conversation from the allowlist, core removes Eido's copy of its text: the one other step
+  // the text row allows, for a `messages` document only, clears every text column at once. The
+  // FTS trigger then drops its search row. The v18 empty-body fill is closed to `messages`, so a
+  // removed body can never be written back.
+  `
+CREATE TABLE message_facts (
+  sha256 TEXT PRIMARY KEY REFERENCES documents(sha256),
+  guid TEXT NOT NULL CHECK (length(guid) > 0),
+  chat TEXT NOT NULL CHECK (length(chat) > 0),
+  service TEXT NOT NULL CHECK (service IN ('iMessage', 'SMS', 'RCS', 'other')),
+  sender TEXT,
+  from_me INTEGER NOT NULL CHECK (from_me IN (0, 1)),
+  edited_at TEXT,
+  reply_to TEXT,
+  attachments_json TEXT NOT NULL
+);
+CREATE INDEX message_facts_chat ON message_facts(chat);
+CREATE TRIGGER message_facts_no_update BEFORE UPDATE ON message_facts
+BEGIN SELECT RAISE(ABORT, 'message facts are immutable'); END;
+DROP TRIGGER document_text_no_update;
+CREATE TRIGGER document_text_no_update BEFORE UPDATE ON document_text
+WHEN NOT (
+  (
+    OLD.body = '' AND NEW.body <> ''
+    AND NEW.sha256 IS OLD.sha256 AND NEW.title IS OLD.title
+    AND NEW.occurred_at IS OLD.occurred_at AND NEW.message_id IS OLD.message_id
+    AND NEW.in_reply_to IS OLD.in_reply_to AND NEW.references_json IS OLD.references_json
+    AND NEW.thread_id IS OLD.thread_id AND NEW.attachment_of IS OLD.attachment_of
+    AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.sha256 = OLD.sha256 AND d.source = 'messages')
+  ) OR (
+    NEW.sha256 IS OLD.sha256 AND NEW.body = '' AND NEW.title IS NULL
+    AND NEW.occurred_at IS NULL AND NEW.message_id IS NULL AND NEW.in_reply_to IS NULL
+    AND NEW.references_json IS NULL AND NEW.thread_id IS NULL AND NEW.attachment_of IS NULL
+    AND EXISTS (SELECT 1 FROM documents d WHERE d.sha256 = OLD.sha256 AND d.source = 'messages')
+  )
+)
+BEGIN SELECT RAISE(ABORT, 'document text is immutable'); END;
 `,
 ]
 

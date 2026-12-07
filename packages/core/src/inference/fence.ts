@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto"
 
 /** Where a block came from. Core writes it; it is never taken from the material itself. */
 export type MaterialSource =
-  "mail" | "attachment" | "document" | "assistant" | "summary"
+  "mail" | "message" | "attachment" | "document" | "assistant" | "summary"
 
 export interface MaterialMeta {
   source: MaterialSource

@@ -280,6 +280,11 @@ export function ingestBatch(
     heads?: DocumentHeadChange[]
     nextCursor: string
     uidvalidity?: string
+    /**
+     * Runs inside the batch's transaction after the documents, heads and cursor are written, so a
+     * connector's own rows commit or roll back with the page.
+     */
+    beforeCommit?: () => void
   }
 ): IngestResult {
   const stored = getCursor(db, args.connector, args.stream)
@@ -328,6 +333,7 @@ export function ingestBatch(
       args.uidvalidity ?? null,
       now
     )
+    args.beforeCommit?.()
     db.exec("COMMIT")
   } catch (error) {
     db.exec("ROLLBACK")

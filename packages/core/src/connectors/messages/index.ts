@@ -1,0 +1,24 @@
+export { messagesManifest } from "./manifest"
+export {
+  MESSAGES_CONNECTOR,
+  MESSAGES_MIME,
+  MESSAGES_PAGE_LIMIT,
+  MESSAGES_PRESENT_BATCH,
+  MESSAGES_STREAM,
+  messageDigest,
+  normalizeMessageText,
+  storedCursor,
+  sweepDeletedMessages,
+  syncMessages,
+} from "./sync"
+export type {
+  MessagesClient,
+  MessagesPresentResult,
+  MessagesSyncOptions,
+  MessagesSyncResult,
+} from "./sync"
+export {
+  MESSAGES_PRESENT_INTERVAL_MS,
+  createMessagesSyncRuntime,
+} from "./runtime"
+export type { MessagesSyncLog, MessagesSyncRuntime } from "./runtime"

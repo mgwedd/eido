@@ -7,6 +7,8 @@ export type {
   IngestResult,
   MailAddressRole,
 } from "./ingest"
+export { purgeSourceRef } from "./purge"
+export type { PurgeableSource, PurgeOptions } from "./purge"
 export { countMatches, search } from "./search"
 export type { SearchHit, SearchQuery } from "./search"
 export { getDocumentType, setDocumentType } from "./document-type"
