@@ -6,7 +6,7 @@ import { TriangleAlert } from "lucide-react"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { TodayEventsSkeleton } from "@/components/skeletons"
 import { cn } from "@eido/ui/lib/utils"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
@@ -92,9 +92,7 @@ export function TodayEventsCard({
             <p role="status" className="sr-only">
               Loading today&apos;s events…
             </p>
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
+            <TodayEventsSkeleton />
           </>
         ) : null}
         {state.status === "error" ? (

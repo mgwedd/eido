@@ -4,7 +4,7 @@ import Link from "next/link"
 
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { DoneAutomaticallySkeleton } from "@/components/skeletons"
 import { UndoControl } from "@/components/undo-control"
 import { formatAction, formatTime, type AuditEntry } from "@/lib/activity"
 import { selectDoneAutomatically } from "@/lib/today-done"
@@ -50,8 +50,7 @@ export function DoneAutomaticallyCard({
             <p role="status" className="sr-only">
               Loading automatic actions…
             </p>
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
+            <DoneAutomaticallySkeleton />
           </>
         ) : null}
         {state.status === "error" ? (

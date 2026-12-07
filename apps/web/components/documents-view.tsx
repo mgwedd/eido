@@ -4,7 +4,7 @@ import Link from "next/link"
 import * as React from "react"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { ListSkeleton } from "@/components/skeletons"
 import {
   Table,
   TableBody,
@@ -296,10 +296,7 @@ export function DocumentsView({
           <p role="status" className="sr-only">
             Loading documents…
           </p>
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-14 w-full" />
-          <Skeleton className="h-14 w-full" />
-          <Skeleton className="h-14 w-full" />
+          <ListSkeleton />
         </div>
       ) : error ? (
         <div

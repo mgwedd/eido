@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
@@ -105,13 +106,13 @@ function NotRunItem({
             Retry
           </Button>
         ) : null}
-        <a
+        <Link
           href={intentHref(row.id)}
           aria-label={`History of #${short}`}
           className="inline-flex min-h-11 items-center underline underline-offset-2 md:min-h-8"
         >
           History
-        </a>
+        </Link>
       </div>
     </li>
   )

@@ -8,7 +8,7 @@ import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { Label } from "@eido/ui/components/label"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { AdminStatusSkeleton } from "@/components/skeletons"
 import { Switch } from "@eido/ui/components/switch"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
 import { useAdmin } from "@/components/admin-step-up"
@@ -319,9 +319,7 @@ function StatusBody({
         <p role="status" className="sr-only">
           Loading the stack status…
         </p>
-        <Skeleton className="h-52 w-full" />
-        <Skeleton className="h-16 w-full" />
-        <Skeleton className="h-52 w-full" />
+        <AdminStatusSkeleton />
       </>
     )
   if (state.status === "unreachable")

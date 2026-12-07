@@ -4,7 +4,7 @@ import Link from "next/link"
 import * as React from "react"
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { ListSkeleton } from "@/components/skeletons"
 import {
   Table,
   TableBody,
@@ -483,10 +483,7 @@ export function LedgerView({
           <p role="status" className="sr-only">
             Loading ledger obligations…
           </p>
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-14 w-full" />
-          <Skeleton className="h-14 w-full" />
-          <Skeleton className="h-14 w-full" />
+          <ListSkeleton />
         </div>
       ) : error ? (
         <div
@@ -584,13 +581,13 @@ export function LedgerView({
                         </span>
                       </TableCell>
                       <TableCell className="px-4 py-3">
-                        <a
+                        <Link
                           href={sourceViewerUrl}
                           aria-label={`View source for ${row.action}`}
                           className="font-medium text-primary underline underline-offset-4 hover:opacity-80"
                         >
                           {row.source.title || "Source"}
-                        </a>
+                        </Link>
                       </TableCell>
                       <TableCell className="px-4 py-3">
                         <StatusChip
@@ -648,13 +645,13 @@ export function LedgerView({
                       <div className="flex items-center gap-1.5 text-muted-foreground">
                         <span>{row.entity.name}</span>
                         <span>·</span>
-                        <a
+                        <Link
                           href={sourceViewerUrl}
                           aria-label={`View source for ${row.action}`}
                           className="text-primary underline underline-offset-4"
                         >
                           Source
-                        </a>
+                        </Link>
                       </div>
                       <StatusChip
                         status={row.status}

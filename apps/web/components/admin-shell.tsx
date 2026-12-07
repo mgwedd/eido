@@ -21,9 +21,19 @@ export const ADMIN_TABS = [
   { href: "/admin/inference", label: "Inference" },
 ] as const
 
+/** The dev troubleshooting tab, shown only when the panel is enabled. */
+export const DEV_TAB = { href: "/admin/dev", label: "Dev" } as const
+
+/** The tabs to show: the dev tab last, only when the panel is enabled. */
+export function adminTabs(
+  devPanel: boolean
+): readonly { href: string; label: string }[] {
+  return devPanel ? [...ADMIN_TABS, DEV_TAB] : ADMIN_TABS
+}
+
 /** The tab for `pathname`: Status only on /admin itself, the others on their path and below. */
 export function activeTab(pathname: string): string | undefined {
-  return ADMIN_TABS.find((tab) =>
+  return [...ADMIN_TABS, DEV_TAB].find((tab) =>
     tab.href === "/admin"
       ? pathname === "/admin"
       : pathname === tab.href || pathname.startsWith(`${tab.href}/`)
@@ -90,7 +100,13 @@ export function AdminError({
   )
 }
 
-function AdminHeader({ notice }: { notice: string }) {
+function AdminHeader({
+  notice,
+  devPanel,
+}: {
+  notice: string
+  devPanel: boolean
+}) {
   const pathname = usePathname()
   const active = activeTab(pathname)
   return (
@@ -100,7 +116,7 @@ function AdminHeader({ notice }: { notice: string }) {
         <ElevatedChip />
       </div>
       <nav aria-label="Admin" className="flex gap-1 overflow-x-auto">
-        {ADMIN_TABS.map((tab) => (
+        {adminTabs(devPanel).map((tab) => (
           <Link
             key={tab.href}
             href={tab.href}
@@ -124,7 +140,13 @@ function AdminHeader({ notice }: { notice: string }) {
 }
 
 /** The frame every Admin page shares: header, tabs, the step-up chip and the one prompt. */
-export function AdminShell({ children }: { children: React.ReactNode }) {
+export function AdminShell({
+  children,
+  devPanel = false,
+}: {
+  children: React.ReactNode
+  devPanel?: boolean
+}) {
   const [notice, setNotice] = React.useState("")
   React.useEffect(() => {
     if (notice === "") return
@@ -134,7 +156,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   return (
     <AdminProvider onElevated={() => setNotice("Elevated for 5 minutes")}>
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
-        <AdminHeader notice={notice} />
+        <AdminHeader notice={notice} devPanel={devPanel} />
         {notice === "" ? null : (
           <p className="text-sm text-muted-foreground" aria-hidden>
             {notice}

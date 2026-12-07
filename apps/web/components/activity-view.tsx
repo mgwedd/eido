@@ -9,10 +9,11 @@ import {
   WifiOff,
 } from "lucide-react"
 import * as React from "react"
+import Link from "next/link"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { ActivityRowsSkeleton } from "@/components/skeletons"
 import { ActivityHistory } from "@/components/activity-history"
 import { ExecOutcomeSection } from "@/components/exec-outcome-section"
 import { UndoControl } from "@/components/undo-control"
@@ -249,13 +250,13 @@ function ActivityRow({
         </span>
         <span className="min-w-0 break-all text-muted-foreground md:order-4 md:text-foreground">
           {intentId ? (
-            <a
+            <Link
               href={intentHref(intentId)}
               className="inline-flex min-h-11 items-center underline underline-offset-2"
               aria-label={`History of ${entry.target}`}
             >
               {entry.target}
-            </a>
+            </Link>
           ) : (
             entry.target
           )}
@@ -363,9 +364,7 @@ function ActivityBody({
         <p role="status" className="sr-only">
           Loading activity…
         </p>
-        {Array.from({ length: 6 }, (_, i) => (
-          <Skeleton key={i} className="h-14 w-full" />
-        ))}
+        <ActivityRowsSkeleton />
       </>
     )
   if (state.status === "error" || state.status === "offline")

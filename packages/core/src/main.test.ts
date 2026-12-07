@@ -94,6 +94,19 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+/** Every connector the gate has pinned and reports healthy: an absent record means unpinned and is skipped. */
+const ALL_PINNED = [
+  "gmail",
+  "proton-mail",
+  "things",
+  "drive",
+  "apple-eventkit",
+].map((name) => ({
+  name,
+  health: "healthy" as const,
+  consecutiveFailures: 0,
+}))
+
 describe("the data plane's environment", () => {
   const parent = {
     EIDO_DATA_DIR: "/d",
@@ -1238,7 +1251,7 @@ describe("Gmail sync runtime", () => {
     const onAccount = vi.fn()
     const sync = createGmailSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       profile,
       client: createGmailClient(gmail.transport),
       parser,
@@ -1300,7 +1313,7 @@ describe("Gmail sync runtime", () => {
     expect(() =>
       createGmailSyncRuntime({
         db,
-        gate: { getConnectorHealth: () => Promise.resolve([]) },
+        gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
         profile,
         client: createGmailClient(createFakeGmail().transport),
         log: () => undefined,
@@ -1345,7 +1358,7 @@ describe("Proton sync runtime", () => {
     const scheduleReplies = vi.fn()
     const sync = createProtonSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       profile,
       source,
       username: ACCOUNT,
@@ -1386,7 +1399,7 @@ describe("Proton sync runtime", () => {
     const onIngested = vi.fn<(documents: readonly IndexedDocument[]) => void>()
     const sync = createProtonSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       profile,
       source,
       username: ACCOUNT,
@@ -1411,7 +1424,7 @@ describe("Proton sync runtime", () => {
     const { db, profile, source } = await setup()
     const sync = createProtonSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       profile,
       source,
       username: ACCOUNT,
@@ -1433,7 +1446,7 @@ describe("Proton sync runtime", () => {
     const scheduleReplies = vi.fn()
     const sync = createProtonSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       profile,
       source,
       username: ACCOUNT,
@@ -2407,7 +2420,7 @@ describe("createAppleCalendarSyncRuntime", () => {
     let committed = 0
     const sync = createAppleCalendarSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: {
         listCalendars: () => Promise.resolve(calendars),
         listEvents: () => Promise.resolve({ events: [appleEvent], skipped: 2 }),
@@ -2453,7 +2466,7 @@ describe("createAppleCalendarSyncRuntime", () => {
     const run = (selection: AppleCalendarSelection) =>
       createAppleCalendarSyncRuntime({
         db,
-        gate: { getConnectorHealth: () => Promise.resolve([]) },
+        gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
         client: {
           listCalendars: () => Promise.resolve({ calendars: listed }),
           listEvents: ({ calendarId }) =>
@@ -2507,7 +2520,7 @@ describe("createAppleCalendarSyncRuntime", () => {
     let committed = 0
     const sync = createAppleCalendarSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: {
         listCalendars: () => Promise.resolve(calendars),
         listEvents: () =>
@@ -2567,7 +2580,7 @@ describe("createAppleCalendarSyncRuntime", () => {
     let calls = 0
     const sync = createAppleCalendarSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: {
         listCalendars: () => {
           calls += 1
@@ -2604,7 +2617,7 @@ describe("runDataPlane Apple calendar sync", () => {
       const url = request.url ?? ""
       requests.push(url.split("?")[0] ?? url)
       const body = url.startsWith("/connector-health")
-        ? { connectors: [] }
+        ? { connectors: ALL_PINNED }
         : url.startsWith("/apple/calendars")
           ? {
               calendars: [
@@ -2752,7 +2765,7 @@ describe("createThingsSyncRuntime", () => {
     let committed = 0
     await createThingsSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: clientOf(() =>
         Promise.resolve([
           thingsTodo("t-1", { name: "Secret synthetic name" }),
@@ -2786,7 +2799,7 @@ describe("createThingsSyncRuntime", () => {
     let committed = 0
     const sync = createThingsSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: clientOf(() => Promise.resolve([thingsTodo("t-1")])),
       entities,
       onBatchCommitted: () => (committed += 1),
@@ -2836,7 +2849,7 @@ describe("createThingsSyncRuntime", () => {
     let reads = 0
     const sync = createThingsSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: clientOf(() => {
         reads += 1
         return Promise.reject(new Error("bridge said synthetic name"))
@@ -2855,7 +2868,7 @@ describe("createThingsSyncRuntime", () => {
     const logged: [string, Readonly<Record<string, string>> | undefined][] = []
     await createThingsSyncRuntime({
       db,
-      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: clientOf(() => Promise.resolve([thingsTodo("t-1")])),
       entities: {
         entityForAccount: () => Promise.resolve(null),
@@ -2936,7 +2949,7 @@ describe("runDataPlane Things sync", () => {
 
   it("stores the gate's to-dos when the plane starts and again on every timer tick", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
-    const state = { todos: [thingsTodo("t-1")], health: [] as Health[] }
+    const state = { todos: [thingsTodo("t-1")], health: ALL_PINNED as Health[] }
     await withGate(state, async (env) => {
       const plane = runDataPlane(dataPlaneConfig(env), env)
       try {
@@ -3013,7 +3026,7 @@ describe("createDriveSyncRuntime", () => {
     entityForAccount: () => Promise.resolve(null),
     getDefaultEntityId: () => Promise.resolve("entity-default"),
   }
-  const healthy = { getConnectorHealth: () => Promise.resolve([]) }
+  const healthy = { getConnectorHealth: () => Promise.resolve(ALL_PINNED) }
   async function setup(withDefaultEntity = true) {
     const fake = await fakeDrive()
     cleanup.push(fake.close)
@@ -3200,7 +3213,7 @@ describe("runDataPlane Drive sync", () => {
     const gate = createHttpServer((request, response) => {
       const url = request.url ?? ""
       const body = url.startsWith("/connector-health")
-        ? { connectors: options.health ?? [] }
+        ? { connectors: options.health ?? ALL_PINNED }
         : undefined
       response.writeHead(body === undefined ? 404 : 200, {
         "content-type": "application/json",
@@ -3405,7 +3418,9 @@ describe("runDataPlane reply tracking", () => {
       })
       response.end(
         JSON.stringify(
-          found ? { connectors: [] } : { code: "not_found", message: "no" }
+          found
+            ? { connectors: ALL_PINNED }
+            : { code: "not_found", message: "no" }
         )
       )
     })

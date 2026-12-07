@@ -1,13 +1,14 @@
 "use client"
 
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import * as React from "react"
 
 import { validateGatePendingIntentList } from "@eido/schemas"
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { NeedsYouSkeleton } from "@/components/skeletons"
 import {
   ConnectorsCard,
   type ConnectorsCardState,
@@ -129,10 +130,6 @@ function useMorningBrief(): {
   }, [])
 
   return { state, retry }
-}
-
-function openQueue(href: string) {
-  window.location.assign(href)
 }
 
 function signedOut() {
@@ -331,8 +328,7 @@ function NeedsYouCard({
             <p role="status" className="sr-only">
               Loading what needs you…
             </p>
-            <Skeleton className="h-12 w-full" />
-            <Skeleton className="h-12 w-full" />
+            <NeedsYouSkeleton />
           </>
         ) : null}
         {state.status === "error" ? (
@@ -412,6 +408,7 @@ const subscribeNever = () => () => undefined
 const readToday = () => formatToday(new Date())
 
 function TodayView() {
+  const router = useRouter()
   const { state: needsState, loadedAt, retry: retryNeeds } = useNeedsYou()
   const { state: eventsState, retry: retryEvents } = useTodayEvents()
   const { state: briefState, retry: retryBrief } = useMorningBrief()
@@ -463,7 +460,7 @@ function TodayView() {
             state={briefState}
             now={loadedAt}
             onRetry={retryBrief}
-            onOpenQueue={openQueue}
+            onOpenQueue={(href) => router.push(href)}
             onSignedOut={signedOut}
           />
           <DueSoonCard

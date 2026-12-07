@@ -2,9 +2,10 @@
 
 import { ArrowLeft, WifiOff } from "lucide-react"
 import * as React from "react"
+import Link from "next/link"
 
 import { Button } from "@eido/ui/components/button"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { HistoryRowsSkeleton } from "@/components/skeletons"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   formatTimestamp,
@@ -77,8 +78,7 @@ function HistoryBody({
         <p role="status" className="sr-only">
           Loading history…
         </p>
-        <Skeleton className="h-12 w-full" />
-        <Skeleton className="h-12 w-full" />
+        <HistoryRowsSkeleton />
       </>
     )
   if (state.status === "error" || state.status === "offline")
@@ -130,13 +130,13 @@ function ActivityHistory({ intentId }: { intentId: string }) {
   return (
     <>
       <header className="flex flex-col gap-1">
-        <a
+        <Link
           href="/activity"
           className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft aria-hidden className="size-4" />
           Back to Activity
-        </a>
+        </Link>
         <h1 className="text-xl font-semibold tracking-tight">Intent history</h1>
         <p className="font-mono text-xs break-all text-muted-foreground">
           {intentId}

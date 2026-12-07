@@ -31,7 +31,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@eido/ui/components/sheet"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { AdminConnectorsSkeleton } from "@/components/skeletons"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import { AdminSecretField } from "@/components/admin-secret-field"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
@@ -639,9 +639,7 @@ export function AdminConnectorsBody({
         <p role="status" className="text-sm text-muted-foreground">
           Loading connectors…
         </p>
-        <Skeleton className="h-28 w-full" />
-        <Skeleton className="h-28 w-full" />
-        <Skeleton className="h-28 w-full" />
+        <AdminConnectorsSkeleton />
       </div>
     )
   const find = (name: string) => state.connectors.find((c) => c.name === name)
