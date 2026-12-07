@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
@@ -7,7 +8,11 @@ import {
   pushSubscriptions,
   removePushSubscription,
 } from "./push-subscriptions"
+import { recordProbe } from "./push-reliability"
 import { atomically } from "./transaction"
+
+/** One probe's send: its id, the subscription it went to and how it ended. */
+export type ProbeSend = { id: string; subscriptionId: string } & Delivery
 
 export type PushClock = () => number
 export type PushOptions = {
@@ -31,6 +36,16 @@ export function recoveryPayload(): string {
   return JSON.stringify({ v: 1, recovery: "started" })
 }
 
+/**
+ * The measurement probe's only wire payload (#40): a fresh id the device's service worker logs,
+ * and the gate's send time. It names no intent and carries no count, so it holds nothing to hide.
+ */
+export function probePayload(id: string, sentAt: number): string {
+  if (id.length === 0 || id.length > 64 || !Number.isSafeInteger(sentAt))
+    throw new Error("invalid probe")
+  return JSON.stringify({ v: 1, probe: id, sentAt })
+}
+
 /** How an approved write ended when it did not run (#913); the same names as the execution reply. */
 export type ExecutionNotRun = "refused" | "failed" | "unknown"
 
@@ -40,6 +55,26 @@ export type ExecutionNotRun = "refused" | "failed" | "unknown"
  */
 export function executionPayload(outcome: ExecutionNotRun): string {
   return JSON.stringify({ v: 1, execution: outcome })
+}
+
+/** What one send came to. `status` is the push service's HTTP status, when it answered. */
+export type Delivery = {
+  outcome: "refused_egress" | "unavailable" | "gone" | "sent" | "failed"
+  status?: number
+}
+
+/**
+ * The audit action's tail for a send: the outcome, then the push service's status ("error" when
+ * it did not answer). The row hash covers it, so the status cannot be edited afterwards, and a
+ * reader of the log sees it without the payload (#40).
+ */
+export function deliveryAction(delivery: Delivery): string {
+  if (
+    delivery.outcome === "refused_egress" ||
+    delivery.outcome === "unavailable"
+  )
+    return delivery.outcome
+  return `${delivery.outcome}.${delivery.status ?? "error"}`
 }
 
 function auditRecoveryPush(db: DatabaseSync, action: string, id: string): void {
@@ -143,15 +178,14 @@ export function createPushNotifier(options: PushOptions) {
     key: string | undefined,
     current: number,
     record: (action: string) => void
-  ): Promise<void> {
-    if (!pushEgressAllowed(options.db, subscription)) {
-      record("refused_egress")
-      return
+  ): Promise<Delivery> {
+    const finish = (delivery: Delivery): Delivery => {
+      record(deliveryAction(delivery))
+      return delivery
     }
-    if (key === undefined) {
-      record("unavailable")
-      return
-    }
+    if (!pushEgressAllowed(options.db, subscription))
+      return finish({ outcome: "refused_egress" })
+    if (key === undefined) return finish({ outcome: "unavailable" })
     try {
       const wire = encryptPush(
         Buffer.from(payload),
@@ -177,12 +211,14 @@ export function createPushNotifier(options: PushOptions) {
       })
       if (response.status === 404 || response.status === 410) {
         removePushSubscription(options.db, subscription.id, "system")
-        record("gone")
-      } else {
-        record(response.ok ? "sent" : "failed")
+        return finish({ outcome: "gone", status: response.status })
       }
+      return finish({
+        outcome: response.ok ? "sent" : "failed",
+        status: response.status,
+      })
     } catch {
-      record("failed")
+      return finish({ outcome: "failed" })
     }
   }
 
@@ -223,6 +259,48 @@ export function createPushNotifier(options: PushOptions) {
           auditExecutionPush(options.db, action, subscription.id, outcome)
       )
     }
+  }
+
+  /**
+   * Sends every verified subscription one measurement probe (#40): a fresh id and the send time,
+   * nothing else. Each send is audited with the push service's status, and stored with its id so
+   * the device's receipt for it can be matched when it uploads. Not coalesced.
+   */
+  async function probe(): Promise<ProbeSend[]> {
+    if (closed) return []
+    const subscriptions = pushSubscriptions(options.db)
+    if (subscriptions.length === 0) return []
+    const key = await options.privateKey()
+    const current = now()
+    const sends: ProbeSend[] = []
+    for (const subscription of subscriptions) {
+      const id = randomUUID()
+      const delivery = await deliver(
+        subscription,
+        probePayload(id, current),
+        key,
+        current,
+        (action) =>
+          append(options.db, {
+            actor: "system",
+            action: `push.probe_${action}`,
+            target: subscription.id,
+            detailHash: payloadHash({
+              subscriptionId: subscription.id,
+              probe: id,
+            }),
+          })
+      )
+      recordProbe(options.db, {
+        id,
+        subscriptionId: subscription.id,
+        sentAt: current,
+        outcome: delivery.outcome,
+        status: delivery.status,
+      })
+      sends.push({ id, subscriptionId: subscription.id, ...delivery })
+    }
+    return sends
   }
 
   async function flushDue(): Promise<boolean> {
@@ -267,6 +345,7 @@ export function createPushNotifier(options: PushOptions) {
     notifyPending,
     notifyRecovery,
     notifyExecution,
+    probe,
     flushDue,
     close: () => {
       closed = true

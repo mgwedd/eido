@@ -7,6 +7,7 @@ import type { FileHelper } from "../files/file-helper"
 import type { WebSessionKeyPair } from "../sessions"
 import type { SupervisorClient } from "../supervisor-client"
 import type { WebAuthnConfig } from "../webauthn"
+import type { ProbeSend } from "../push-notify"
 import type { NotRunOutcome } from "./execution-outcome"
 
 export type PhoneState = {
@@ -22,6 +23,8 @@ export type PhoneState = {
     notifyRecovery: () => Promise<void>
     /** Alerts every verified subscription that an approved write did not run (#952). */
     notifyExecution: (outcome: NotRunOutcome) => Promise<void>
+    /** Sends every verified subscription one measurement probe (#40). */
+    probe: () => Promise<ProbeSend[]>
   }
   backupStampPath?: string
   /** The owner's re-reviewed manifest for a drifted connector (#97); undefined when none is placed. */

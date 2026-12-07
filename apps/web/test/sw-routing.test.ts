@@ -11,6 +11,13 @@ type Request = {
   mode?: string
   hasAuthorization?: boolean
 }
+type Receipt = { probe: string; receivedAt: number }
+type UploadBody = { deviceNow: number; receipts: Receipt[] }
+type ReceiptStore = {
+  put: (entry: Receipt) => Promise<unknown>
+  all: () => Promise<Receipt[]>
+  remove: (ids: string[]) => Promise<unknown>
+}
 type Response = { status: number; type: string; cacheControl?: string | null }
 
 const source = readFileSync(
@@ -18,13 +25,15 @@ const source = readFileSync(
   "utf8"
 )
 const exported: unknown = runInNewContext(
-  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, APPROVAL_QUEUE_URL, SIGN_IN_URL, ACTIVITY_URL })`,
+  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, recordProbeReceipt, uploadProbeReceipts, APPROVAL_QUEUE_URL, SIGN_IN_URL, ACTIVITY_URL })`,
   { URL }
 )
 const {
   classifyRequest,
   isCacheableResponse,
   notificationForPush,
+  recordProbeReceipt,
+  uploadProbeReceipts,
   APPROVAL_QUEUE_URL,
   SIGN_IN_URL,
   ACTIVITY_URL,
@@ -34,6 +43,16 @@ const {
   notificationForPush: (
     payload: string
   ) => { title: string; body: string | undefined; url: string } | null
+  recordProbeReceipt: (
+    store: ReceiptStore,
+    payload: string,
+    now: () => number
+  ) => Promise<boolean>
+  uploadProbeReceipts: (
+    store: ReceiptStore,
+    post: (body: UploadBody) => Promise<boolean>,
+    now: () => number
+  ) => Promise<number>
   APPROVAL_QUEUE_URL: string
   SIGN_IN_URL: string
   ACTIVITY_URL: string
@@ -434,5 +453,303 @@ describe("push notification routing", () => {
     await waited
     expect(opened).toEqual([`${ORIGIN}/queue`])
     expect(closed).toBe(2)
+  })
+})
+
+function memoryStore(): ReceiptStore & { rows: Map<string, Receipt> } {
+  const rows = new Map<string, Receipt>()
+  return {
+    rows,
+    put: (entry) => {
+      rows.set(entry.probe, entry)
+      return Promise.resolve()
+    },
+    all: () => Promise.resolve([...rows.values()]),
+    remove: (ids) => {
+      for (const id of ids) rows.delete(id)
+      return Promise.resolve()
+    },
+  }
+}
+
+const PROBE =
+  '{"v":1,"probe":"0b9f3f3e-4a52-4b5b-9d3a-6f1d7f3c2a10","sentAt":1760000000000}'
+
+describe("push probe notification (#40)", () => {
+  test("shows a fixed line with no id, body or count, opening the queue", () => {
+    expect(notificationForPush(PROBE)).toEqual({
+      title: "Eido push check",
+      body: undefined,
+      url: APPROVAL_QUEUE_URL,
+    })
+  })
+
+  test.each([
+    '{"v":1,"probe":"abc"}',
+    '{"v":1,"probe":"abc","sentAt":1,"pending":2}',
+    '{"v":1,"probe":"","sentAt":1}',
+    `{"v":1,"probe":"${"x".repeat(65)}","sentAt":1}`,
+    '{"v":1,"probe":"a b","sentAt":1}',
+    '{"v":1,"probe":"<img>","sentAt":1}',
+    '{"v":1,"probe":7,"sentAt":1}',
+    '{"v":1,"probe":"abc","sentAt":1.5}',
+    '{"v":1,"probe":"abc","sentAt":-1}',
+    '{"v":2,"probe":"abc","sentAt":1}',
+  ])("refuses a malformed probe %s", (payload) => {
+    expect(notificationForPush(payload)).toBeNull()
+  })
+})
+
+describe("push receipt log (#40)", () => {
+  test("logs a probe with the device clock and ignores every other push", async () => {
+    const store = memoryStore()
+    expect(await recordProbeReceipt(store, PROBE, () => 1_234)).toBe(true)
+    expect(
+      await recordProbeReceipt(store, '{"v":1,"pending":3}', () => 9)
+    ).toBe(false)
+    expect(await recordProbeReceipt(store, "not json", () => 9)).toBe(false)
+    expect(
+      await recordProbeReceipt(
+        store,
+        '{"v":1,"probe":"a b","sentAt":1}',
+        () => 9
+      )
+    ).toBe(false)
+    expect([...store.rows.values()]).toEqual([
+      { probe: "0b9f3f3e-4a52-4b5b-9d3a-6f1d7f3c2a10", receivedAt: 1_234 },
+    ])
+  })
+
+  test("uploads the log with the device clock at upload and clears it only once the gate took it", async () => {
+    const store = memoryStore()
+    await store.put({ probe: "p1", receivedAt: 100 })
+    await store.put({ probe: "p2", receivedAt: 200 })
+    const bodies: UploadBody[] = []
+    expect(
+      await uploadProbeReceipts(
+        store,
+        (body) => {
+          bodies.push(body)
+          return Promise.resolve(false)
+        },
+        () => 5_000
+      )
+    ).toBe(0)
+    expect(store.rows.size).toBe(2)
+    expect(
+      await uploadProbeReceipts(
+        store,
+        (body) => {
+          bodies.push(body)
+          return Promise.resolve(true)
+        },
+        () => 6_000
+      )
+    ).toBe(2)
+    expect(store.rows.size).toBe(0)
+    expect(bodies).toEqual([
+      {
+        deviceNow: 5_000,
+        receipts: [
+          { probe: "p1", receivedAt: 100 },
+          { probe: "p2", receivedAt: 200 },
+        ],
+      },
+      {
+        deviceNow: 6_000,
+        receipts: [
+          { probe: "p1", receivedAt: 100 },
+          { probe: "p2", receivedAt: 200 },
+        ],
+      },
+    ])
+  })
+
+  test("sends nothing when the log is empty, and at most 200 receipts at a time", async () => {
+    const store = memoryStore()
+    let posts = 0
+    const post = (body: UploadBody) => {
+      posts++
+      expect(body.receipts.length).toBeLessThanOrEqual(200)
+      return Promise.resolve(true)
+    }
+    expect(await uploadProbeReceipts(store, post, () => 1)).toBe(0)
+    expect(posts).toBe(0)
+    for (let i = 0; i < 250; i++)
+      await store.put({ probe: `p${i}`, receivedAt: i })
+    expect(await uploadProbeReceipts(store, post, () => 1)).toBe(200)
+    expect(store.rows.size).toBe(50)
+    expect(await uploadProbeReceipts(store, post, () => 1)).toBe(50)
+    expect(posts).toBe(2)
+  })
+})
+
+type FakeRequest = { result?: unknown; onsuccess?: () => void }
+type FakeTx = {
+  oncomplete?: () => void
+  onerror?: () => void
+  error?: unknown
+  objectStore: () => {
+    put: (entry: Receipt) => FakeRequest
+    getAll: () => FakeRequest
+    delete: (id: string) => void
+  }
+}
+
+/** Just enough IndexedDB for the worker's receipt log: one keyed store, async completion. */
+function fakeIndexedDb() {
+  const rows = new Map<string, Receipt>()
+  let stores = 0
+  const db = {
+    createObjectStore: () => {
+      stores++
+    },
+    close: () => undefined,
+    transaction: (): FakeTx => {
+      const tx: FakeTx = {
+        objectStore: () => ({
+          put: (entry) => {
+            rows.set(entry.probe, entry)
+            return { result: entry.probe }
+          },
+          getAll: () => ({ result: [...rows.values()] }),
+          delete: (id) => {
+            rows.delete(id)
+          },
+        }),
+      }
+      setTimeout(() => tx.oncomplete?.(), 0)
+      return tx
+    },
+  }
+  return {
+    rows,
+    created: () => stores,
+    indexedDB: {
+      open: () => {
+        const request: {
+          result: typeof db
+          onupgradeneeded?: () => void
+          onsuccess?: () => void
+        } = { result: db }
+        setTimeout(() => {
+          request.onupgradeneeded?.()
+          request.onsuccess?.()
+        }, 0)
+        return request
+      },
+    },
+  }
+}
+
+describe("service worker probe handling (#40)", () => {
+  function boot(accept: () => boolean) {
+    const workerSource = readFileSync(
+      path.join(__dirname, "..", "public", "sw.js"),
+      "utf8"
+    )
+    const listeners = new Map<string, (event: unknown) => void>()
+    const shown: { title: string; options: unknown }[] = []
+    const posts: { url: string; body: UploadBody; credentials: unknown }[] = []
+    const db = fakeIndexedDb()
+    const worker = {
+      location: { origin: ORIGIN },
+      registration: {
+        showNotification: (title: string, options: unknown) => {
+          shown.push({ title, options })
+          return Promise.resolve()
+        },
+      },
+      clients: { matchAll: () => Promise.resolve([]), claim: () => undefined },
+      addEventListener: (name: string, listener: (event: unknown) => void) => {
+        listeners.set(name, listener)
+      },
+    }
+    runInNewContext(`${source}\n${workerSource}`, {
+      self: worker,
+      URL,
+      Promise,
+      setTimeout,
+      indexedDB: db.indexedDB,
+      importScripts: () => undefined,
+      fetch: (
+        url: string,
+        init: { body: string; credentials: unknown }
+      ): Promise<{ ok: boolean }> => {
+        posts.push({
+          url,
+          body: JSON.parse(init.body) as UploadBody,
+          credentials: init.credentials,
+        })
+        return Promise.resolve({ ok: accept() })
+      },
+    })
+    async function push(payload: string): Promise<void> {
+      const listener = listeners.get("push")
+      if (listener === undefined) throw new Error("push listener is missing")
+      let waited: Promise<unknown> | undefined
+      listener({
+        data: { text: () => payload },
+        waitUntil: (promise: Promise<unknown>) => {
+          waited = promise
+        },
+      })
+      await waited
+    }
+    return { db, shown, posts, push }
+  }
+
+  test("shows the probe, logs its receipt and uploads it to the gate with the session cookie", async () => {
+    const w = boot(() => true)
+    const before = Date.now()
+    await w.push(PROBE)
+    expect(w.shown).toEqual([
+      {
+        title: "Eido push check",
+        options: { body: undefined, data: { url: "/queue" } },
+      },
+    ])
+    expect(w.posts).toHaveLength(1)
+    const [post] = w.posts
+    expect(post?.url).toBe("/api/gate/push/receipts")
+    expect(post?.credentials).toBe("same-origin")
+    expect(post?.body.receipts).toHaveLength(1)
+    expect(post?.body.receipts[0]?.probe).toBe(
+      "0b9f3f3e-4a52-4b5b-9d3a-6f1d7f3c2a10"
+    )
+    const received = post?.body.receipts[0]?.receivedAt ?? 0
+    expect(received).toBeGreaterThanOrEqual(before)
+    expect(post?.body.deviceNow).toBeGreaterThanOrEqual(received)
+    // The gate took it, so the log is empty again.
+    expect(w.db.rows.size).toBe(0)
+  })
+
+  test("keeps a receipt the gate refused and sends it with the next push's", async () => {
+    let accepting = false
+    const w = boot(() => accepting)
+    await w.push(PROBE)
+    expect(w.db.rows.size).toBe(1)
+    accepting = true
+    await w.push(
+      '{"v":1,"probe":"7c1d9b2e-0000-4000-8000-000000000001","sentAt":1760000060000}'
+    )
+    expect(
+      w.posts
+        .at(-1)
+        ?.body.receipts.map((r) => r.probe)
+        .sort()
+    ).toEqual([
+      "0b9f3f3e-4a52-4b5b-9d3a-6f1d7f3c2a10",
+      "7c1d9b2e-0000-4000-8000-000000000001",
+    ])
+    expect(w.db.rows.size).toBe(0)
+  })
+
+  test("logs nothing for a pending-count push and still shows it", async () => {
+    const w = boot(() => true)
+    await w.push('{"v":1,"pending":2}')
+    expect(w.shown).toHaveLength(1)
+    expect(w.posts).toEqual([])
+    expect(w.db.rows.size).toBe(0)
   })
 })

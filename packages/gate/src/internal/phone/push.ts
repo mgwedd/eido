@@ -1,4 +1,7 @@
-import { validateGatePushRegistration } from "@eido/schemas"
+import {
+  validateGatePushReceipts,
+  validateGatePushRegistration,
+} from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import {
@@ -7,6 +10,7 @@ import {
   preparePushRegistration,
   registerPushSubscription,
 } from "../push-subscriptions"
+import { pushReliability, recordReceipts } from "../push-reliability"
 import { jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
@@ -54,4 +58,44 @@ export async function registerPush(
     if (error instanceof PushHostRefused) return hostRefused()
     return apiError(403, "verification_failed", "push registration refused")
   }
+}
+
+/**
+ * Sends one measurement probe to every verified subscription (#40) and returns how each send
+ * ended: the push service's status per subscription, never a payload.
+ */
+export async function probePush(state: PhoneState): Promise<Reply> {
+  if (state.push === undefined)
+    return apiError(503, "unavailable", "push is not configured")
+  const sends = await state.push.probe()
+  return {
+    status: 200,
+    body: {
+      sends: sends.map(({ id, subscriptionId, outcome, status }) => ({
+        probe: id,
+        subscriptionId,
+        outcome,
+        ...(status === undefined ? {} : { status }),
+      })),
+    },
+  }
+}
+
+/** Takes the probe receipts a device's service worker logged (#40). */
+export async function pushReceipts(
+  state: PhoneState,
+  request: GateRequest,
+  now: () => number
+): Promise<Reply> {
+  const body = await jsonBody(request)
+  if (!body.ok) return body.reply
+  const checked = validateGatePushReceipts(body.value)
+  if (!checked.ok) return invalid("push receipts", checked.errors)
+  recordReceipts(state.db, checked.value, now())
+  return { status: 200, body: { stored: checked.value.receipts.length } }
+}
+
+/** The measurement's verdict so far against the thresholds of the decision on #40. */
+export function pushReliabilityReport(state: PhoneState): Reply {
+  return { status: 200, body: pushReliability(state.db) }
 }
