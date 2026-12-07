@@ -10,6 +10,7 @@ export default defineConfig({
         "tailscale/**/*.ts",
         "stack/**/*.ts",
         "backup/**/*.ts",
+        "audit-review/**/*.ts",
         "bridge/**/*.ts",
         "llama/**/*.ts",
         "host/**/*.ts",
@@ -23,6 +24,8 @@ export default defineConfig({
         "stack/bin.ts", // entry point: hands process.argv and real processes, signals and files to main()
         "stack/supervisor-main.ts", // entry point: hands the real effects and the socket to the supervisor
         "backup/test-support.ts", // helpers for the backup tests
+        "audit-review/test-support.ts", // the fixture builder for the audit review tests
+        "audit-review/bin.ts", // entry point: hands process.argv and the console to main()
         "stack/test-support.ts", // the fake machine for the stack CLI and supervisor tests
         "llama/test-support.ts", // the fake machine for the llama CLI and supervisor tests
         "backup/bin.ts", // entry point: hands process.argv, the restic binary and the clock to main()

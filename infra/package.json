@@ -6,6 +6,7 @@
   "scripts": {
     "serve-routes": "node --disable-warning=ExperimentalWarning tailscale/bin.ts",
     "backup": "node --disable-warning=ExperimentalWarning backup/bin.ts",
+    "audit-review": "node --disable-warning=ExperimentalWarning audit-review/bin.ts",
     "bridge": "node --disable-warning=ExperimentalWarning bridge/bin.ts",
     "llama": "node --disable-warning=ExperimentalWarning llama/bin.ts",
     "host": "node --disable-warning=ExperimentalWarning --import ./ts-hooks.ts host/bin.ts",
