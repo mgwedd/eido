@@ -157,4 +157,43 @@ describe("health-aware connector sync integration", () => {
     expect(result).toEqual({ status: "skipped" })
     expect(proton.calls).toEqual([])
   })
+
+  test("a revoked Gmail grant stops the run once; when the gate reports it open, later runs make no request", async () => {
+    // The gate answers 502 { reason: "grant_revoked" } for the read that found the grant dead,
+    // then disables the connector: open, auth_failed, no retry deadline (the gate's
+    // egress-google-fake.test.ts proves it reports exactly that shape).
+    seedInbox(gmail, 2)
+    gmail.failOnce(
+      () => true,
+      () => Response.json({ reason: "grant_revoked" }, { status: 502 })
+    )
+    const entities = createProfileStore(db, { audit: () => Promise.resolve() })
+    const gmailConfig = resolveGmailConfig({ batchSize: 1, fullSyncLimit: 10 })
+    const run = () =>
+      syncGmailWithHealth(
+        gate,
+        db,
+        createGmailClient(gmail.transport),
+        gmailConfig,
+        { accountRef: "assistant@example.com", entities },
+        {}
+      )
+    await expect(run()).rejects.toMatchObject({ code: "grant_revoked" })
+    expect(gmail.requests).toHaveLength(1)
+    expect(getCursor(db, "gmail", "INBOX")).toBeNull()
+
+    health = health.map((state) =>
+      state.name === "gmail"
+        ? {
+            ...state,
+            health: "open",
+            consecutiveFailures: 0,
+            lastError: "auth_failed",
+          }
+        : state
+    )
+    for (let attempt = 0; attempt < 3; attempt++)
+      expect(await run()).toEqual({ status: "skipped" })
+    expect(gmail.requests).toHaveLength(1)
+  })
 })
