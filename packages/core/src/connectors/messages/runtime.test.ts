@@ -30,7 +30,9 @@ function page(guid: string, text: string): GateMessagesSyncPage {
 
 const healthy = {
   getConnectorHealth: (): Promise<GateConnectorHealth["connectors"]> =>
-    Promise.resolve([]),
+    Promise.resolve([
+      { name: "messages", health: "healthy", consecutiveFailures: 0 },
+    ]),
 }
 
 let db: DatabaseSync
