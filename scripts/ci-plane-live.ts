@@ -644,7 +644,9 @@ export type Ran = { status: number | null; stdout: string; stderr: string }
 export function judgeDenied(name: string, denied: Ran, control: Ran): Check[] {
   const refused =
     denied.status !== 0 &&
-    /Permission denied|Operation not permitted/i.test(denied.stderr)
+    /Permission denied|Operation not permitted|EACCES|EPERM/i.test(
+      denied.stderr
+    )
   return [
     refused
       ? pass(name, `refused: ${denied.stderr.trim()}`)
@@ -887,12 +889,19 @@ function existsSocket(stackDir: string): boolean {
   }
 }
 
-const NC = "/usr/bin/nc"
+/**
+ * Connects to a Unix socket as the calling user and reports the error code; `nc -U` prints
+ * nothing on a refusal, so the plane's own node does the connect (`e.message` names EACCES).
+ */
+const CONNECT_SCRIPT =
+  "const s=require('node:net').connect(process.argv[1]);" +
+  "s.on('connect',()=>{s.destroy();process.exit(0)});" +
+  "s.on('error',(e)=>{console.error(e.message);process.exit(1)})"
 
 /** Verify step 6 of `infra/plane-split.md`: seven denied actions, each with its control. */
 function deniedChecks(): Check[] {
   const nc = (user: string, path: string) =>
-    asUser(user, NC, ["-U", "-w", "2", path])
+    asUser(user, `${ROOT}/bin/node`, ["-e", CONNECT_SCRIPT, path])
   const cat = (user: string, path: string) => asUser(user, "/bin/cat", [path])
   const touch = (user: string, path: string) =>
     asUser(user, "/usr/bin/touch", [path])

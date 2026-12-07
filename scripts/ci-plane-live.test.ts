@@ -366,6 +366,21 @@ describe("judgeDenied", () => {
     expect(judgeDenied("a", missing, ok)[0]?.status).toBe("FAIL")
   })
 
+  test("passes a socket connect refused with EACCES and fails ENOENT", () => {
+    const eacces = {
+      status: 1,
+      stdout: "",
+      stderr: "connect EACCES /x/gate-control.sock\n",
+    }
+    const enoent = {
+      status: 1,
+      stdout: "",
+      stderr: "connect ENOENT /x/gate-control.sock\n",
+    }
+    expect(judgeDenied("a", eacces, ok)[0]?.status).toBe("PASS")
+    expect(judgeDenied("a", enoent, ok)[0]?.status).toBe("FAIL")
+  })
+
   test("fails the control when the allowed user is refused too", () => {
     expect(judgeDenied("a", refused, refused)[1]?.status).toBe("FAIL")
   })
