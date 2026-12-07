@@ -125,8 +125,7 @@ const LLAMA_NOT_INSTALLED =
   "com.eido.llama-server is not installed; run pnpm --filter @eido/infra llama install"
 const LLAMA_OFF_MAC =
   "llama-server runs under launchd, on macOS only so far (#629)"
-const LOGIN_OFF_MAC =
-  "start at login needs launchd, on macOS only so far; Task Scheduler on Windows is #455"
+const LOGIN_OFF_MAC = "start at login needs launchd, on macOS only (ADR 0013)"
 
 const clip = (text: string): string =>
   text.length <= MAX_TEXT ? text : `${text.slice(0, MAX_TEXT - 1)}…`

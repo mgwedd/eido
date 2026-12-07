@@ -13,7 +13,7 @@ import { serveSupervisor, writeAtomic } from "./supervisor-server.ts"
 const uid = process.getuid?.()
 if (process.platform === "win32" || uid === undefined) {
   console.error(
-    "FAIL: the stack supervisor runs on macOS and Linux only so far (#455)"
+    "FAIL: the stack supervisor runs on macOS and Linux only (ADR 0013)"
   )
   process.exit(1)
 }

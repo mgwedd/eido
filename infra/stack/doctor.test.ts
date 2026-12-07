@@ -605,26 +605,26 @@ describe("runDoctor on Windows", () => {
     expect(m.calls.some((line) => line.startsWith("lsof"))).toBe(false)
   })
 
-  it("warns that stack.env permissions are not checked, citing #455", async () => {
+  it("warns that stack.env permissions are not checked, citing ADR 0013", async () => {
     expect(await only(windows(), "settings")).toEqual([
       {
         id: "settings",
         platforms: ["win32"],
         status: "warn",
         summary:
-          "stack.env permissions are not checked on Windows; the ACL check is part of #455",
+          "stack.env permissions are not checked on Windows; no ACL check is built (ADR 0013)",
       },
     ])
   })
 
-  it("accepts the dev file vault with a #455 warning, and fails with no vault", async () => {
+  it("accepts the dev file vault with an ADR 0013 warning, and fails with no vault", async () => {
     const m = windows()
     expect(await only(m, "vault")).toEqual([
       {
         id: "vault",
         platforms: ["win32", "linux"],
         status: "warn",
-        summary: `development file vault at ${WIN_VAULT}; a production vault on this platform is not built yet (#455)`,
+        summary: `development file vault at ${WIN_VAULT}; there is no production vault off macOS (ADR 0013)`,
       },
     ])
     m.deps.env = { ...m.deps.env, EIDO_DEV_VAULT: "" }

@@ -1,6 +1,6 @@
 // `pnpm stack:setup` (#625): the first run, safe to rerun. On macOS it creates the gate keychain
 // when it is missing; on Windows and Linux it points the gate at the development file vault, since
-// a production vault there is #455. Then it asks for the settings that are not set and writes
+// there is no production vault there (ADR 0013). Then it asks for the settings that are not set and writes
 // stack.env. It is deliberately small: a setup UI is expected to replace the prompts. `security`
 // runs with the terminal inherited, so the keychain password goes from the user to `security` and
 // never passes through this process, its arguments or its environment. In split plane mode
@@ -94,7 +94,7 @@ async function ensureKeychain(
   return true
 }
 
-/** Off macOS: the development file vault (#455), unless the environment or stack.env names one. */
+/** Off macOS: the development file vault (ADR 0013), unless the environment or stack.env names one. */
 function ensureDevVault(deps: SetupDeps, settings: StackSettings): void {
   const file =
     set(deps.env, "EIDO_GATE_VAULT_FILE") ??
@@ -106,7 +106,7 @@ function ensureDevVault(deps: SetupDeps, settings: StackSettings): void {
     settings.EIDO_GATE_VAULT_FILE = file
   }
   deps.out(
-    `vault: development file vault at ${file}; a production vault on this platform is #455`
+    `vault: development file vault at ${file}; there is no production vault off macOS (ADR 0013)`
   )
 }
 
