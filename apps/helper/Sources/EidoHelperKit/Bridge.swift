@@ -162,76 +162,243 @@ public protocol ProcessRunner: Sendable {
   ) -> ProcessOutcome
 }
 
+/// What became of one child, once it has been reaped.
+struct ChildExit: Equatable {
+  /// The exit code, or -1 for a child a signal ended (or one whose status was lost).
+  let status: Int32
+  /// True when `killAll` ended it, so the work it was doing may have finished first.
+  let killedAtShutdown: Bool
+}
+
+/// Every child a `SystemProcessRunner` has started and not yet reaped, so shutdown can end what
+/// is still running (#867). Each child leads a process group of its own, so ending it ends what
+/// it started too. A signal is sent only to a child this registry has not reaped: a reaped pid
+/// can be given to an unrelated process, and the check and the reap both run under one lock.
+public final class ChildProcesses: @unchecked Sendable {
+  public static let shared = ChildProcesses()
+
+  public init() {}
+
+  private let lock = NSLock()
+  private var live: Set<pid_t> = []
+  private var killedAtShutdown: Set<pid_t> = []
+  private var closed = false
+
+  /// The children started and not yet reaped.
+  public var runningCount: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return live.count
+  }
+
+  /// Runs `start` and registers the pid it returns. Once `killAll` has run nothing starts, so a
+  /// request that was still being served cannot begin a child the exit would leave behind.
+  func spawn(_ start: () -> pid_t?) -> pid_t? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !closed, let pid = start() else { return nil }
+    live.insert(pid)
+    return pid
+  }
+
+  /// Ends the child's whole group, if the child has not been reaped.
+  func terminate(_ pid: pid_t) {
+    lock.lock()
+    defer { lock.unlock() }
+    if live.contains(pid) { Self.signalGroup(pid) }
+  }
+
+  /// Nil while the child is running. Once it has exited, ends any descendant left in its group
+  /// (the leader is still unreaped here, so its group id is still its own), then reaps it.
+  func reapIfExited(_ pid: pid_t) -> ChildExit? {
+    lock.lock()
+    defer { lock.unlock() }
+    var info = siginfo_t()
+    let seen = waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT)
+    if seen < 0, errno == EINTR { return nil }
+    if seen == 0, info.si_pid == 0 { return nil }
+    if seen == 0 { Self.signalGroup(pid) }
+    let killed = detach(pid)
+    var raw: Int32 = 0
+    var result: pid_t
+    repeat { result = waitpid(pid, &raw, 0) } while result < 0 && errno == EINTR
+    return ChildExit(status: result == pid ? Self.decode(raw) : -1, killedAtShutdown: killed)
+  }
+
+  /// Waits for a child that was just sent SIGKILL and reaps it. The wait is outside the lock.
+  func reap(_ pid: pid_t) -> ChildExit {
+    lock.lock()
+    let killed = detach(pid)
+    lock.unlock()
+    var raw: Int32 = 0
+    var result: pid_t
+    repeat { result = waitpid(pid, &raw, 0) } while result < 0 && errno == EINTR
+    return ChildExit(status: result == pid ? Self.decode(raw) : -1, killedAtShutdown: killed)
+  }
+
+  /// SIGKILLs every child still running, and refuses new ones from then on. Returns how many it
+  /// ended. The runners that own them see the exit and answer their requests.
+  @discardableResult
+  public func killAll() -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    closed = true
+    for pid in live {
+      Self.signalGroup(pid)
+      killedAtShutdown.insert(pid)
+    }
+    return live.count
+  }
+
+  /// Removes `pid` from the registry; true when `killAll` had ended it. Call with the lock held.
+  private func detach(_ pid: pid_t) -> Bool {
+    live.remove(pid)
+    return killedAtShutdown.remove(pid) != nil
+  }
+
+  private static func signalGroup(_ pid: pid_t) {
+    // The leader too, in case the group was not yet set; a group that is not this child's own
+    // does not exist under this pid, so the bridge's own group is never signalled.
+    _ = killpg(pid, SIGKILL)
+    _ = Darwin.kill(pid, SIGKILL)
+  }
+
+  /// A wait status as the exit code, or -1 for a child that a signal ended.
+  private static func decode(_ raw: Int32) -> Int32 {
+    raw & 0x7f == 0 ? (raw >> 8) & 0xff : -1
+  }
+}
+
 public struct SystemProcessRunner: ProcessRunner {
-  public init() {
+  private let children: ChildProcesses
+
+  public init(children: ChildProcesses = .shared) {
     // A child that exits before reading all of stdin must not take the bridge down with it.
     signal(SIGPIPE, SIG_IGN)
+    self.children = children
   }
 
   public func run(
     executable: String, arguments: [String], environment: [String: String], stdin: Data,
     outputLimit: Int, timeout: TimeInterval
   ) -> ProcessOutcome {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: executable)
-    process.arguments = arguments
-    process.environment = environment
-    process.currentDirectoryURL = URL(fileURLWithPath: "/")
-    let input = Pipe()
-    let output = Pipe()
-    let errors = Pipe()
-    process.standardInput = input
-    process.standardOutput = output
-    process.standardError = errors
-    do { try process.run() } catch { return .failedToStart }
-    let end = (write: input.fileHandleForWriting, out: output.fileHandleForReading,
-      err: errors.fileHandleForReading)
-    defer { [end.write, end.out, end.err].forEach { try? $0.close() } }
+    guard let input = makePipe(), let output = makePipe(), let errors = makePipe() else {
+      return .failedToStart
+    }
+    let parentEnds = [input.write, output.read, errors.read]
+    let childEnds = [input.read, output.write, errors.write]
+    let spawned = children.spawn {
+      spawnChild(
+        executable, arguments, environment, stdin: input.read, stdout: output.write,
+        stderr: errors.write)
+    }
+    // The child has its own copies, or never started; the bridge keeps only its ends.
+    childEnds.forEach { close($0) }
+    guard let pid = spawned else {
+      parentEnds.forEach { close($0) }
+      return .failedToStart
+    }
     // Every pipe end is non-blocking and every loop stops at the deadline, so a grandchild that
     // keeps a pipe open cannot hold this thread past it.
     let deadline = Date().addingTimeInterval(timeout)
-    for fd in [end.write, end.out, end.err].map(\.fileDescriptor) {
-      _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
-    }
-    let stopChild = {
-      if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-    }
+    for fd in parentEnds { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) }
+    let children = self.children
     let collected = Collected()
     let group = DispatchGroup()
     DispatchQueue.global().async(group: group) {
-      feed(end.write.fileDescriptor, stdin, until: deadline)
-      try? end.write.close()
+      feed(input.write, stdin, until: deadline)
+      close(input.write)
     }
     DispatchQueue.global().async(group: group) {
-      collected.stdout = drain(end.out.fileDescriptor, keep: outputLimit, until: deadline) {
+      collected.stdout = drain(output.read, keep: outputLimit, until: deadline) {
         collected.overflow = true
-        stopChild()
+        children.terminate(pid)
       }
+      close(output.read)
     }
     DispatchQueue.global().async(group: group) {
       // Kept only to recognise the Automation refusal; never returned to the peer.
-      collected.stderr = drain(end.err.fileDescriptor, keep: 65_536, until: deadline) {}
+      collected.stderr = drain(errors.read, keep: 65_536, until: deadline) {}
+      close(errors.read)
     }
     group.wait()
     if collected.overflow {
-      process.waitUntilExit()
+      _ = children.reap(pid)
       return .overflow
     }
-    if Date() >= deadline {
-      stopChild()
-      process.waitUntilExit()
-      return .timedOut
-    }
     // Output is closed, so the child is exiting; wait for it only up to the deadline.
-    while process.isRunning, Date() < deadline { usleep(10_000) }
-    guard !process.isRunning else {
-      stopChild()
-      process.waitUntilExit()
+    var exit = Date() < deadline ? children.reapIfExited(pid) : nil
+    while exit == nil, Date() < deadline {
+      usleep(10_000)
+      exit = children.reapIfExited(pid)
+    }
+    guard let exit else {
+      children.terminate(pid)
+      _ = children.reap(pid)
       return .timedOut
     }
-    let status = process.terminationReason == .exit ? process.terminationStatus : -1
-    return .exited(status: status, stdout: collected.stdout, stderr: collected.stderr)
+    // Ended by the shutdown: the work may have run, as for any child ended at its deadline.
+    if exit.killedAtShutdown { return .timedOut }
+    return .exited(status: exit.status, stdout: collected.stdout, stderr: collected.stderr)
   }
+}
+
+/// A pipe whose ends are both above descriptor 2 and closed on exec.
+private func makePipe() -> (read: Int32, write: Int32)? {
+  var ends: [Int32] = [0, 0]
+  guard pipe(&ends) == 0 else { return nil }
+  for index in ends.indices where ends[index] < 3 {
+    let moved = fcntl(ends[index], F_DUPFD_CLOEXEC, 3)
+    close(ends[index])
+    guard moved >= 0 else {
+      close(ends[1 - index])
+      return nil
+    }
+    ends[index] = moved
+  }
+  ends.forEach { _ = fcntl($0, F_SETFD, FD_CLOEXEC) }
+  return (ends[0], ends[1])
+}
+
+/// Starts `executable` with no shell, as the leader of a new process group, with only
+/// descriptors 0 to 2 (the given pipe ends), `/` as its directory, default signal dispositions
+/// and an empty signal mask (the bridge ignores SIGPIPE, SIGTERM and SIGINT, and an ignored
+/// disposition would otherwise survive the exec). Nil when it could not start.
+private func spawnChild(
+  _ executable: String, _ arguments: [String], _ environment: [String: String], stdin: Int32,
+  stdout: Int32, stderr: Int32
+) -> pid_t? {
+  var actions: posix_spawn_file_actions_t? = nil
+  guard posix_spawn_file_actions_init(&actions) == 0 else { return nil }
+  defer { posix_spawn_file_actions_destroy(&actions) }
+  var attributes: posix_spawnattr_t? = nil
+  guard posix_spawnattr_init(&attributes) == 0 else { return nil }
+  defer { posix_spawnattr_destroy(&attributes) }
+  var everySignal = sigset_t()
+  sigfillset(&everySignal)
+  var noSignal = sigset_t()
+  sigemptyset(&noSignal)
+  let flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK
+    | POSIX_SPAWN_CLOEXEC_DEFAULT
+  guard posix_spawn_file_actions_adddup2(&actions, stdin, 0) == 0,
+    posix_spawn_file_actions_adddup2(&actions, stdout, 1) == 0,
+    posix_spawn_file_actions_adddup2(&actions, stderr, 2) == 0,
+    posix_spawn_file_actions_addchdir_np(&actions, "/") == 0,
+    posix_spawnattr_setflags(&attributes, Int16(flags)) == 0,
+    posix_spawnattr_setpgroup(&attributes, 0) == 0,
+    posix_spawnattr_setsigdefault(&attributes, &everySignal) == 0,
+    posix_spawnattr_setsigmask(&attributes, &noSignal) == 0
+  else { return nil }
+  var argv: [UnsafeMutablePointer<CChar>?] = ([executable] + arguments).map { strdup($0) } + [nil]
+  var envp: [UnsafeMutablePointer<CChar>?] =
+    environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+  defer {
+    argv.forEach { free($0) }
+    envp.forEach { free($0) }
+  }
+  var pid: pid_t = 0
+  guard posix_spawn(&pid, executable, &actions, &attributes, &argv, &envp) == 0 else { return nil }
+  return pid
 }
 
 /// Written by the reader blocks and read only after the dispatch group finishes.
@@ -634,6 +801,10 @@ public enum BridgeStartError: String, Error {
   case idempotencyJournalFailed = "idempotency_journal_failed"
   /// The bridge could not hash its own executable, so it has no build hash to report (#964).
   case buildHashUnavailable = "build_hash_unavailable"
+  /// The directory the socket is in is a symbolic link, not a directory, not owned by the
+  /// bridge's user, or writable by group or others; or a socket already at the path belongs to
+  /// another user (#867). Nothing is removed or bound.
+  case socketUnsafe = "socket_unsafe"
   case socketFailed = "socket_failed"
 }
 
@@ -654,17 +825,20 @@ public final class BridgeServer<Handler: FrameHandler>: @unchecked Sendable {
   let handler: Handler
   let maxConnections: Int
   let ioTimeout: TimeInterval
+  /// The user the bridge runs as: the owner a socket directory and a stale socket must have.
+  let owner: uid_t
   private let idle = NSCondition()
   private var active = 0
   private var source: DispatchSourceRead?
-  private var boundInode: ino_t?
+  private var boundSocket: SocketIdentity?
 
   public init(
     path: String, peerUID: uid_t, credentials: PeerCredentials, handler: Handler,
     maxConnections: Int = BridgeServerLimits.defaultMaxConnections,
-    ioTimeout: TimeInterval = BridgeServerLimits.ioTimeoutSeconds
+    ioTimeout: TimeInterval = BridgeServerLimits.ioTimeoutSeconds, owner: uid_t = geteuid()
   ) {
     self.ioTimeout = ioTimeout
+    self.owner = owner
     self.path = path
     self.peerUID = peerUID
     self.credentials = credentials
@@ -672,9 +846,12 @@ public final class BridgeServer<Handler: FrameHandler>: @unchecked Sendable {
     self.maxConnections = maxConnections
   }
 
-  /// Binds the socket with mode 0600 and starts accepting. A stale socket at the path is
-  /// replaced; a socket that still accepts connections (another bridge) or any other kind of
-  /// file there is refused.
+  /// Binds the socket with mode 0600 and starts accepting. The directory it is in must be a
+  /// real directory owned by the bridge's user and not writable by group or others, or the start
+  /// is refused as `socket_unsafe`: anyone who could write there could swap the socket for their
+  /// own. A stale socket at the path of the same owner is replaced; a socket of another owner,
+  /// a socket that still accepts connections (another bridge) or any other kind of file there
+  /// is refused.
   public func start() throws {
     var address = sockaddr_un()
     address.sun_family = sa_family_t(AF_UNIX)
@@ -685,11 +862,14 @@ public final class BridgeServer<Handler: FrameHandler>: @unchecked Sendable {
     withUnsafeMutableBytes(of: &address.sun_path) { raw in
       raw.copyBytes(from: bytes)
     }
+    var directory = stat()
+    guard lstat(URL(fileURLWithPath: path).deletingLastPathComponent().path, &directory) == 0
+    else { throw BridgeStartError.socketFailed }
     var info = stat()
-    if lstat(path, &info) == 0 {
-      guard info.st_mode & S_IFMT == S_IFSOCK, !accepts(&address), unlink(path) == 0 else {
-        throw BridgeStartError.socketFailed
-      }
+    let existing: stat? = lstat(path, &info) == 0 ? info : nil
+    try SocketSafety.check(directory: directory, existing: existing, owner: owner)
+    if existing != nil {
+      guard !accepts(&address), unlink(path) == 0 else { throw BridgeStartError.socketFailed }
     }
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { throw BridgeStartError.socketFailed }
@@ -706,7 +886,7 @@ public final class BridgeServer<Handler: FrameHandler>: @unchecked Sendable {
       if bound == 0 { unlink(path) }
       throw BridgeStartError.socketFailed
     }
-    boundInode = info.st_ino
+    boundSocket = SocketIdentity(device: info.st_dev, inode: info.st_ino)
     let source = DispatchSource.makeReadSource(
       fileDescriptor: fd, queue: DispatchQueue(label: "eido.bridge.accept"))
     source.setEventHandler { [weak self] in self?.acceptPending(fd) }
@@ -721,10 +901,12 @@ public final class BridgeServer<Handler: FrameHandler>: @unchecked Sendable {
     source?.cancel()
     source = nil
     var info = stat()
-    if let inode = boundInode, lstat(path, &info) == 0, info.st_ino == inode {
+    if let boundSocket, lstat(path, &info) == 0,
+      boundSocket == SocketIdentity(device: info.st_dev, inode: info.st_ino)
+    {
       unlink(path)
     }
-    boundInode = nil
+    boundSocket = nil
   }
 
   /// Waits until no accepted connection is still being served, or the timeout passes. True
@@ -767,23 +949,27 @@ public final class BridgeServer<Handler: FrameHandler>: @unchecked Sendable {
     guard let uid = credentials.uid(of: fd), uid == peerUID else { return }
     var on: Int32 = 1
     _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-    var timeout = interval(ioTimeout)
-    _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
     let deadline = Date().addingTimeInterval(ioTimeout)
     guard let header = receive(fd, BridgeFrame.headerBytes, until: deadline) else { return }
     let length = BridgeFrame.length(header)
     guard length <= BridgeFrame.requestLimit else {
-      send(fd, BridgeFrame.failure(.frameTooLarge))
+      send(fd, BridgeFrame.failure(.frameTooLarge), until: writeDeadline())
       return
     }
     guard length > 0 else {
-      send(fd, BridgeFrame.failure(.invalidRequest))
+      send(fd, BridgeFrame.failure(.invalidRequest), until: writeDeadline())
       return
     }
     guard let body = receive(fd, length, until: deadline) else { return }
     let response = wait(for: body)
-    send(fd, response.count <= BridgeFrame.responseLimit ? response : BridgeFrame.failure(.unavailable))
+    // The write has its own clock, started when the response is ready: the handler's time must
+    // not eat into it, and a peer that reads a little at a time still ends at the deadline.
+    send(
+      fd, response.count <= BridgeFrame.responseLimit ? response : BridgeFrame.failure(.unavailable),
+      until: writeDeadline())
   }
+
+  private func writeDeadline() -> Date { Date().addingTimeInterval(ioTimeout) }
 
   private func wait(for body: Data) -> Data {
     let done = DispatchSemaphore(value: 0)
@@ -819,6 +1005,29 @@ extension BridgeServer where Handler == BridgeHandler {
   public func removeFileHelperCopy() {
     handler.fileHelper.remove()
   }
+}
+
+/// What a socket may be bound beside, and over (#867). Pure over `stat` values, so the cases a
+/// test cannot set up on disk without another user (a stale socket of another owner) are tested.
+enum SocketSafety {
+  /// Throws `socketUnsafe` when `directory` is not a real directory owned by `owner` and closed
+  /// to group and others, or when `existing` is a socket of another owner; `socketFailed` when
+  /// `existing` is not a socket.
+  static func check(directory: stat, existing: stat?, owner: uid_t) throws {
+    guard directory.st_mode & S_IFMT == S_IFDIR, directory.st_uid == owner,
+      directory.st_mode & (S_IWGRP | S_IWOTH) == 0
+    else { throw BridgeStartError.socketUnsafe }
+    guard let existing else { return }
+    guard existing.st_mode & S_IFMT == S_IFSOCK else { throw BridgeStartError.socketFailed }
+    guard existing.st_uid == owner else { throw BridgeStartError.socketUnsafe }
+  }
+}
+
+/// The file a bound socket is: its device and inode. An inode number repeats across devices, so
+/// either alone can name another bridge's socket (#867).
+struct SocketIdentity: Equatable {
+  let device: dev_t
+  let inode: ino_t
 }
 
 /// A socket timeout for `seconds`, never zero (which would mean no timeout).
@@ -860,16 +1069,29 @@ private func receive(_ fd: Int32, _ count: Int, until deadline: Date) -> Data? {
   return data
 }
 
-private func send(_ fd: Int32, _ body: Data) {
+/// Writes one frame, or gives up at the deadline. The deadline covers the whole write, as it does
+/// for `receive`, so a peer that reads a few bytes at a time cannot hold the connection open. The
+/// socket is written without blocking and waited on with `poll`: a blocking `send` of a large
+/// frame restarts its send timeout each time the peer frees a little space, so it would run on
+/// past the deadline for as long as the peer kept reading.
+func send(_ fd: Int32, _ body: Data, until deadline: Date) {
   let frame = BridgeFrame.encode(body)
+  guard fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) == 0 else { return }
   var offset = 0
   while offset < frame.count {
+    guard deadline.timeIntervalSinceNow > 0 else { return }
     let sent = frame.withUnsafeBytes { raw in
       Darwin.send(fd, raw.baseAddress! + offset, frame.count - offset, 0)
     }
-    if sent < 0, errno == EINTR { continue }
-    guard sent > 0 else { return }
-    offset += sent
+    if sent > 0 {
+      offset += sent
+    } else if sent < 0, errno == EINTR {
+      continue
+    } else if sent < 0, errno == EAGAIN || errno == EWOULDBLOCK {
+      guard ready(fd, Int16(POLLOUT), until: deadline) else { return }
+    } else {
+      return
+    }
   }
 }
 
