@@ -192,7 +192,7 @@ With a read client configured, `connected` checks the connector with one pinned 
 
 ### Google request budget and back-off (#1142)
 
-Gmail and Drive stay on Google's REST API. ADR 0014 records why (the account is personal, Google's MCP requirement is silent on personal-account projects, and MCP lacks history, change tokens, attachment bytes and full raw messages) and when to revisit it.
+Gmail and Drive stay on Google's REST API. [ADR 0014](../docs/adr/0014-google-stays-on-rest.md) records why (the account is personal, Google's MCP requirement is silent on personal-account projects, and MCP lacks history, change tokens, attachment bytes and full raw messages) and when to revisit it.
 
 - Each Google connector has a daily request budget of 5,000, Google's Standard-tier figure. Set `EIDO_GOOGLE_DAILY_REQUESTS` in the gate's environment to change it; a `requestsPerDay` in a connector's signed manifest wins over it. The count is kept in the gate's control database, so a restart does not reset it, and it covers reads through the proxy and Gmail writes. Failed calls and retries count. The day is the gate host's local day, not Google's Pacific one.
 - When the budget is spent the proxy answers `daily_limit`, the gate sends nothing more to Google, and `/connectors` shows the connector degraded with "Daily limit". Today's count and the limit show on the same row.
