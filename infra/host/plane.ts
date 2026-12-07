@@ -625,6 +625,23 @@ const CHOWN = "/usr/sbin/chown"
 const CHMOD = "/bin/chmod"
 const FIND = "/usr/bin/find"
 const LAUNCHCTL = "/bin/launchctl"
+
+/**
+ * `launchctl bootout` returns while the job is still stopping, and a `bootstrap` in that window
+ * fails with "Input/output error". Wait until the job is gone (30 s covers launchd's 20 s kill
+ * timeout); a job that never leaves fails the apply instead of being bootstrapped over.
+ */
+function waitUnloaded(label: string): Step {
+  return {
+    argv: [
+      "/bin/sh",
+      "-c",
+      `i=0; while ${LAUNCHCTL} print "system/$1" >/dev/null 2>&1; do i=$((i+1)); [ "$i" -lt 300 ] || exit 1; /bin/sleep 0.1; done`,
+      "wait-unloaded",
+      label,
+    ],
+  }
+}
 const PFCTL = "/sbin/pfctl"
 
 const octal = (mode: number) => mode.toString(8).padStart(4, "0")
@@ -935,6 +952,7 @@ export function applySteps(input: PlaneInput): Step[] {
     ]),
     ...DAEMONS.flatMap((name) => [
       { argv: [LAUNCHCTL, "bootout", `system/${LABELS[name]}`], mayFail: true },
+      waitUnloaded(LABELS[name]),
       { argv: [LAUNCHCTL, "bootstrap", "system", layout.plists[name]] },
     ]),
     // Last: the daemons and the ACL are in place when the bridge starts, and a failed start of
