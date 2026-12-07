@@ -50,6 +50,8 @@ less ~/eido-plane.sh        # every command it will run, as root
 sudo sh ~/eido-plane.sh
 ```
 
+The script holds no password. `grep -i password ~/eido-plane.sh` prints the `dscl . -create ... Password '*'` lines, which mark each account as unable to log in, and the two `find-generic-password` lines of the gate launcher, which only read the unlock item from the System keychain into a pipe. No `-P`, `-p` or `passwd` carries a secret.
+
 If the uids or gids are taken, the plan stops and names the account that holds them. Pass a free `--first-id` (401 to 496).
 
 To make the session bridge in the same run, add the four `--bridge-*` flags to `plane plan` (see "Session bridge").
@@ -195,6 +197,22 @@ Each `stack:gate` command prints the line it runs, then runs it:
    sudo -u _eidoparse nc -U "/Library/Application Support/Eido/run/gate-data-plane.sock" # Permission denied
    sudo -u _eidoparse cat "/Library/Application Support/Eido/data/eido-data.db"        # Permission denied
    sudo -u _eidogate nc -U "<stack dir>/run/inference/on-device.sock"                  # Permission denied (with the bridge, helper running)
+   ```
+
+   Then the same files as their owners, which must work (a refusal above means nothing if these fail too):
+
+   ```sh
+   sudo -u _eidogate sh -c 'test -r "/Library/Application Support/Eido/gate/eido-control.db" && test -w "/Library/Application Support/Eido/gate/eido-control.db" && echo gate-rw-ok'
+   sudo -u _eidodata sh -c 'test -r "/Library/Application Support/Eido/data/eido-data.db" && test -w "/Library/Application Support/Eido/data/eido-data.db" && echo data-rw-ok'
+   ```
+
+   The data user's egress, each layer alone (the script in step 7 runs the full probe set; these are the quick check):
+
+   ```sh
+   sudo -u _eidodata /usr/bin/nc -z -G 3 1.1.1.1 443; echo $?        # non-zero: pf alone, with no sandbox
+   sudo -u _eidodata /usr/bin/nc -z -G 3 127.0.0.1 <llama port>; echo $?   # 0: the one loopback port pf lets through
+   sudo -u _eidodata /usr/bin/sandbox-exec -f "/Library/Application Support/Eido/policy/core.sb" /usr/bin/host example.com; echo $?   # non-zero: only core.sb denies DNS
+   sudo -u _eidodata /usr/bin/host example.com; echo $?              # 0: without the sandbox, DNS resolves through mDNSResponder
    ```
 
 7. The live isolation script (`docs/isolation-tests.md`). The stack supervisor must be running, so its socket exists: `--stack-dir` is required, and the script checks the supervisor socket and the run dir files with it. Run it from the app copy, which the gate, data-plane and parser users can all read:
@@ -344,7 +362,20 @@ What a runner cannot show, and only the owner's host can (these are skipped, not
 - The session bridge and file helper (#781): they need a GUI session.
 - The helper's inference socket serving the Apple model (#1069): the runner has no Apple Intelligence and no GUI session. The job starts a stand-in listener at the socket's path and proves the directory's ACL, not the helper or the model.
 
-The owner's sitting (#811) shrinks to those items.
+### Issue #70, criterion by criterion
+
+| Acceptance criterion                                                           | What proves it                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Isolation script (#56) passes                                                  | "Isolation" step on a runner, with the one keychain-write SKIP described below; a run on the owner's Mac is #811                                                                                                   |
+| Data user: no outbound connection, DNS or loopback beyond the three services   | "Verify the pf anchors", "Isolation" (the `--data-profile` run covers `dns`) and the egress probes in Verify step 6                                                                                                |
+| Data user cannot read the gate database, Keychain or write socket              | "Denied actions" (database, control socket, gate directory) and the isolation script's keychain probes                                                                                                             |
+| Gate user reads and writes its database; the data user cannot write it         | "Denied actions": the gate user's `cat` and `touch` in the gate directory are the controls of the data user's refusals                                                                                             |
+| Data user reads and writes its database; the gate cannot write it              | "Denied actions": the data user's `touch` in the data directory is the control of the gate user's refusal; `plane.test.ts` fixes the owners and modes the plan sets                                                |
+| Users, profiles and rules survive a reboot; services return as the right users | `plane.test.ts` asserts `RunAtLoad` true in all five plists, so launchd starts them at boot; "Verify the launchd labels" and "Verify the pf anchors" prove they load. The restart itself is not shown here (below) |
+| Creation script idempotent, no passwords                                       | "Idempotency: second apply changes nothing" (snapshot diff); `plane.test.ts` asserts the only password text in the script is `Password '*'`                                                                        |
+| Runbook covers create, verify, update, removal                                 | this file: Create, Verify, Update, Remove. `plane remove` has a unit test (`removeSteps`), and CI does not run it                                                                                                  |
+
+The owner's sitting (#811) shrinks to those items. A reboot, which a runner cannot do to itself and keep the job, and the isolation run on the real host are the two pieces only a sitting on the Mac proves.
 
 ## Open follow-ups
 
