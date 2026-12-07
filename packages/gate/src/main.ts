@@ -34,6 +34,10 @@ import {
 import { thingsRunner } from "./internal/things/runner"
 import { createSessionBridge } from "./internal/session-bridge/client"
 import { sessionBridgeConfig } from "./internal/session-bridge/config"
+import { messagesReaderConfig } from "./internal/messages/config"
+import type { MessagesReaderConfig } from "./internal/messages/config"
+import { createMessagesReader } from "./internal/messages/reader-client"
+import { MESSAGES_CONNECTOR, messagesProbe } from "./internal/messages/routes"
 import type { SessionBridgeConfig } from "./internal/session-bridge/config"
 import {
   THINGS_WRITERS,
@@ -248,6 +252,11 @@ export type GateConfig = {
    * the gate runs them itself.
    */
   sessionBridge?: SessionBridgeConfig
+  /**
+   * The Messages reader's socket and the owner uid that must own it (#1147, ADR 0014). Absent
+   * off macOS or with its env unset: the Messages routes answer 503 and Messages is not probed.
+   */
+  messagesReader?: MessagesReaderConfig
   backupStampPath?: string
   /** The stack supervisor's socket (#659); absent outside the stack, so the admin routes answer 503. */
   supervisorSocketPath?: string
@@ -416,6 +425,7 @@ export function gateConfig(
       ? {}
       : { supervisorSocketPath: supervisorSocket }),
     ...sessionBridge,
+    ...messagesReaderConfig(env),
   }
   const port = env["EIDO_GATE_PHONE_PORT"] ?? ""
   const bridge = bridgeConfig(env)
@@ -862,12 +872,22 @@ export async function runGate(
     )
     const apple = createAppleReads(appleRunner)
     const things = createThingsReads(thingsRunner(sessionBridge))
+    const messages =
+      config.messagesReader === undefined
+        ? undefined
+        : createMessagesReader(
+            config.messagesReader.socketPath,
+            config.messagesReader.ownerUid
+          )
     const probes: ConnectorProbes = {
       ...readProbes,
       ...(config.appleHelper === undefined
         ? {}
         : { [APPLE_CONNECTOR]: appleProbe(apple) }),
       [THINGS_CONNECTOR]: thingsProbe(things),
+      ...(messages === undefined
+        ? {}
+        : { [MESSAGES_CONNECTOR]: messagesProbe(messages) }),
       ...(gmailProbes.length === 0
         ? {}
         : { [GMAIL_CONNECTOR]: allProbes(gmailProbes) }),
@@ -921,6 +941,7 @@ export async function runGate(
     const state = () => ({
       inference,
       probes,
+      ...(messages === undefined ? {} : { messages }),
       ...(google === undefined ? {} : { google }),
       ...(secretVault === undefined ? {} : { vault: secretVault }),
       ...(bridge === undefined ? {} : { bridge }),

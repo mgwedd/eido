@@ -53,6 +53,8 @@ import { controlStatusRoute } from "./control-status-route"
 import { fileRootRoute } from "./file-root-routes"
 import { inferenceRoute } from "./inference/routes"
 import type { RemoteInference } from "./inference/proxy"
+import { messagesRoute } from "./messages/routes"
+import type { MessagesReader } from "./messages/reader-client"
 import type { Vault } from "./vault/vault"
 import type { WebAuthnConfig } from "./webauthn"
 
@@ -80,6 +82,8 @@ export type GateState = {
   vault?: Vault
   /** `POST /inference/remote` (#1056); absent, the route answers 503. */
   inference?: RemoteInference
+  /** The Messages reader client (#1147); absent, the Messages routes answer 503. */
+  messages?: MessagesReader
 }
 
 const MAX_ERRORS = 50
@@ -453,6 +457,8 @@ export function dataPlaneHandler(
     if (restore !== undefined) return restore
     const routesReply = await inferenceRoute(request, state, "data")
     if (routesReply !== undefined) return routesReply
+    const messagesReply = await messagesRoute(request, state)
+    if (messagesReply !== undefined) return messagesReply
     if (request.method === "POST" && request.path === "/intents") {
       return proposeRoute(request, state, execute)
     }

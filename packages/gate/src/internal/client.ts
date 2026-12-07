@@ -21,6 +21,8 @@ import {
   validateGateMailFolderList,
   validateGateMailFolderState,
   validateGateMailMessagePage,
+  validateGateMessagesPresent,
+  validateGateMessagesSyncPage,
   validateGatePasskeyList,
   validateGatePendingIntentList,
   validateGateProposeRefusal,
@@ -47,6 +49,10 @@ import type {
   GateIntentProposal,
   GateIntentStatus,
   GateMailFolderState,
+  GateMessagesPresent,
+  GateMessagesPresentRequest,
+  GateMessagesSyncPage,
+  GateMessagesSyncRequest,
   GatePasskeyList,
   GatePendingIntentList,
   GateProposeResult,
@@ -444,6 +450,57 @@ export function createThingsClient(options: IntentClientOptions): ThingsClient {
         validateGateThingsTagList,
         "GateThingsTagList"
       ).tags,
+  }
+}
+
+export interface MessagesClient {
+  /** One page of the allowlisted conversations' messages since the request's cursor. */
+  sync: (
+    request: GateMessagesSyncRequest,
+    opts?: { timeoutMs?: number }
+  ) => Promise<GateMessagesSyncPage>
+  /** The requested message guids that are still in an allowlisted conversation. */
+  present: (request: GateMessagesPresentRequest) => Promise<GateMessagesPresent>
+}
+
+/**
+ * A client for the Messages read routes on the gate's data-plane listener at `socketPath`
+ * (ADR 0014). The gate reads only conversations the owner signed into its allowlist.
+ */
+export function createMessagesClient(
+  options: IntentClientOptions
+): MessagesClient {
+  // Longer than the gate's 30 s wait on the reader, so the client never gives up on a read the
+  // gate is still waiting on (#914).
+  const timeoutMs = options.timeoutMs ?? 60_000
+  return {
+    sync: async (request, opts) =>
+      expect(
+        await call(
+          {
+            socketPath: options.socketPath,
+            timeoutMs: opts?.timeoutMs ?? timeoutMs,
+          },
+          "POST",
+          "/messages/sync",
+          request
+        ),
+        [200],
+        validateGateMessagesSyncPage,
+        "GateMessagesSyncPage"
+      ),
+    present: async (request) =>
+      expect(
+        await call(
+          { socketPath: options.socketPath, timeoutMs },
+          "POST",
+          "/messages/present",
+          request
+        ),
+        [200],
+        validateGateMessagesPresent,
+        "GateMessagesPresent"
+      ),
   }
 }
 
