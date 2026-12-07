@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MessagesMessage",
+  "description": "One message from an approved conversation (ADR 0014, decisions 3 and 4). content is text (normalised by core before indexing, never trusted), redacted when the reader dropped a one-time code, unsent when the sender retracted it, or none for an attachment-only message. sender is the other person's handle and is absent when fromMe is true. Attachments are metadata only: no path and no bytes. replyTo is the guid of the message this one replies to in a thread.",
+  "type": "object",
+  "properties": {
+    "rowid": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "guid": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[\\x21-\\x7e]+$"
+    },
+    "chat": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[\\x21-\\x7e]+$"
+    },
+    "service": {
+      "enum": ["iMessage", "SMS", "RCS", "other"]
+    },
+    "sender": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 320
+    },
+    "fromMe": {
+      "type": "boolean"
+    },
+    "sentAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "editedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "content": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100000
+            }
+          },
+          "required": ["kind", "text"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "redacted"
+            },
+            "reason": {
+              "const": "verification-code"
+            }
+          },
+          "required": ["kind", "reason"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "unsent"
+            }
+          },
+          "required": ["kind"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "none"
+            }
+          },
+          "required": ["kind"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "attachments": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "mime": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "replyTo": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[\\x21-\\x7e]+$"
+    }
+  },
+  "required": [
+    "rowid",
+    "guid",
+    "chat",
+    "service",
+    "fromMe",
+    "sentAt",
+    "content",
+    "attachments"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MessagesReaderStatus",
+  "description": "Result of the reader's status op: the SHA-256 of its own executable, computed at start, and whether chat.db opened read-only.",
+  "type": "object",
+  "properties": {
+    "buildSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "fullDiskAccess": {
+      "type": "boolean"
+    }
+  },
+  "required": ["buildSha256", "fullDiskAccess"],
+  "additionalProperties": false
+}

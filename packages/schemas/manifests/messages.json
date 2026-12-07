@@ -1,0 +1,54 @@
+{
+  "name": "messages",
+  "version": 1,
+  "description": "Messages (iMessage, SMS and RCS) read from chat.db by the gate-owned eido-messages-reader, which alone holds Full Disk Access; only conversations on the owner-signed allowlist are read (ADR 0014).",
+  "auth": {
+    "type": "macos-full-disk-access",
+    "scopes": ["Messages"]
+  },
+  "egress": {
+    "hosts": []
+  },
+  "operations": [
+    {
+      "name": "list_conversations",
+      "effect": "read",
+      "reversibility": "reversible",
+      "defaultTier": "auto",
+      "sensitivity": "sensitive",
+      "untrustedOutput": true,
+      "authScopes": ["Messages"]
+    },
+    {
+      "name": "sync_messages",
+      "effect": "read",
+      "reversibility": "reversible",
+      "defaultTier": "auto",
+      "sensitivity": "sensitive",
+      "untrustedOutput": true,
+      "authScopes": ["Messages"]
+    }
+  ],
+  "triggers": [
+    {
+      "kind": "poll",
+      "stream": "messages",
+      "intervalSeconds": 60
+    }
+  ],
+  "ledgerMapping": {
+    "source": "messages",
+    "refField": "source_ref"
+  },
+  "health": {
+    "backoff": {
+      "baseMs": 1000,
+      "maxMs": 300000,
+      "jitter": true
+    },
+    "breaker": {
+      "failureThreshold": 3,
+      "halfOpenProbeAfterMs": 60000
+    }
+  }
+}

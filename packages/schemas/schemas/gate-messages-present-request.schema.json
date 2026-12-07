@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMessagesPresentRequest",
+  "description": "Body of POST /messages/present on the gate's data-plane socket: message guids core indexed, to learn which are still in their conversation.",
+  "type": "object",
+  "properties": {
+    "guids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5000,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[\\x21-\\x7e]+$"
+      }
+    }
+  },
+  "required": ["guids"],
+  "additionalProperties": false
+}

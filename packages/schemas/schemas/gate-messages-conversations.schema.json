@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMessagesConversations",
+  "description": "Response of GET /messages/conversations on the phone listener (owner session): every conversation's metadata from the reader, each marked approved when it is on the signed allowlist. No message text.",
+  "type": "object",
+  "properties": {
+    "conversations": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "$ref": "messages-conversation.schema.json"
+          },
+          "approved": {
+            "type": "boolean"
+          }
+        },
+        "required": ["conversation", "approved"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["conversations"],
+  "additionalProperties": false
+}

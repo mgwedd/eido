@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MessagesReaderConversations",
+  "description": "Result of the reader's conversations op: every conversation's metadata, newest first, at most 2,000.",
+  "type": "object",
+  "properties": {
+    "conversations": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "$ref": "messages-conversation.schema.json"
+      }
+    }
+  },
+  "required": ["conversations"],
+  "additionalProperties": false
+}
