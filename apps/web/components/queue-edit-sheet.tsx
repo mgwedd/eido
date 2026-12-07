@@ -141,7 +141,7 @@ export function QueueEditForm({
         ) : null}
         {busy ? (
           <p role="status" className="text-sm">
-            Waiting for {copy.waitingFor}
+            Waiting for your passkey
           </p>
         ) : null}
       </div>
