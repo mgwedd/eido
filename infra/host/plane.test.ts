@@ -717,6 +717,24 @@ describe("applySteps", () => {
     ])
   })
 
+  it("waits for each job to leave launchd between its bootout and its bootstrap", () => {
+    const calls = all.filter(
+      (text) =>
+        text.includes("wait-unloaded") || text.startsWith("/bin/launchctl boot")
+    )
+    for (const name of ["pf", "egress", "gate", "parser", "core"]) {
+      const label = `com.eido.plane.${name}`
+      const out = calls.findIndex(
+        (text) => text === `/bin/launchctl bootout system/${label}`
+      )
+      expect(out).toBeGreaterThanOrEqual(0)
+      expect(calls[out + 1]).toContain(`wait-unloaded ${label}`)
+      expect(calls[out + 2]).toContain(
+        `/bin/launchctl bootstrap system /Library/LaunchDaemons/${label}.plist`
+      )
+    }
+  })
+
   it("writes the pf rules the anchor function builds for these ports", () => {
     const pf = steps.find(
       (step) => step.argv.join(" ") === `/usr/bin/tee ${layout.pfRules}`
