@@ -104,6 +104,19 @@ func sha256Hex(_ data: Data) -> String {
   SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 }
 
+/// The SHA-256 of the executable this process was started from, as lower-case hex (#964). The
+/// bridge and the Helper are one binary, so this is the digest the gate pins as
+/// `EIDO_EVENTKIT_HELPER_SHA256`. Nil when the path cannot be read.
+public func runningBinarySHA256() -> String? {
+  var size: UInt32 = 0
+  _ = _NSGetExecutablePath(nil, &size)
+  var buffer = [CChar](repeating: 0, count: Int(size))
+  guard _NSGetExecutablePath(&buffer, &size) == 0,
+    let bytes = try? Data(contentsOf: URL(fileURLWithPath: String(cString: buffer)))
+  else { return nil }
+  return sha256Hex(bytes)
+}
+
 // MARK: - Peer credentials
 
 /// Reads the identity of the process at the other end of a connected Unix socket.
@@ -413,20 +426,25 @@ public final class BridgeHandler: FrameHandler, @unchecked Sendable {
   let eventKit: EventKitOps
   let journal: IdempotencyJournal?
   let operationSeconds: TimeInterval
+  /// The SHA-256 of this process's own executable, answered to a status op (#964). Computed once
+  /// when the bridge starts, never from a peer's request.
+  let buildSHA256: String
   let log: @Sendable (String) -> Void
 
   /// `journal` holds the first outcome of each keyed write. Without one a write that carries a
   /// key is refused (`unavailable`), because the bridge cannot promise it runs once.
-  /// `operationSeconds` is `BridgeLimits.operationSeconds`; tests shorten it.
+  /// `operationSeconds` is `BridgeLimits.operationSeconds`; tests shorten it. `buildSHA256` is
+  /// `runningBinarySHA256()` in the running bridge.
   @MainActor public init(
     scripts: [String: Data], fileHelper: PinnedExecutable, roots: ApprovedRoots,
     runner: ProcessRunner, store: @escaping @MainActor () -> CalendarStore,
-    journal: IdempotencyJournal? = nil,
+    buildSHA256: String, journal: IdempotencyJournal? = nil,
     operationSeconds: TimeInterval = BridgeLimits.operationSeconds,
     log: @escaping @Sendable (String) -> Void = { BridgeLog.standardError($0) }
   ) {
     self.log = log
     self.journal = journal
+    self.buildSHA256 = buildSHA256
     self.operationSeconds = operationSeconds
     self.scripts = scripts
     self.fileHelper = fileHelper
@@ -443,6 +461,8 @@ public final class BridgeHandler: FrameHandler, @unchecked Sendable {
       return BridgeFrame.failure(error as? BridgeFailure ?? .invalidRequest)
     }
     switch request {
+    case .status:
+      return BridgeFrame.status(buildSHA256: buildSHA256)
     case .eventKit(let data, let key):
       if let early = claim(key) { return early }
       let eventKit = self.eventKit
@@ -578,6 +598,8 @@ public enum BridgeStartError: String, Error {
   case idempotencyJournalUnsafe = "idempotency_journal_unsafe"
   /// The idempotency journal's directory could not be made or opened.
   case idempotencyJournalFailed = "idempotency_journal_failed"
+  /// The bridge could not hash its own executable, so it has no build hash to report (#964).
+  case buildHashUnavailable = "build_hash_unavailable"
   case socketFailed = "socket_failed"
 }
 
@@ -817,13 +839,15 @@ private func send(_ fd: Int32, _ body: Data) {
   }
 }
 
-/// Resolves the peer user, loads and checks the pinned scripts, checks the file helper and
+/// Hashes the running executable for the `status` op (#964), resolves the peer user, loads and checks the pinned scripts, checks the file helper and
 /// makes its private copy, loads the approved file roots list, and starts listening. Any failure stops the start; the bridge never serves with a partial table.
 @MainActor public func startBridge(
   _ options: BridgeOptions, runner: ProcessRunner = SystemProcessRunner(),
   credentials: PeerCredentials = SocketPeerCredentials(),
+  buildSHA256: String? = runningBinarySHA256(),
   store: @escaping @MainActor () -> CalendarStore
 ) throws -> BridgeServer<BridgeHandler> {
+  guard let buildSHA256 else { throw BridgeStartError.buildHashUnavailable }
   guard let peerUID = userID(named: options.peerUser) else {
     throw BridgeStartError.peerUserUnknown
   }
@@ -839,7 +863,7 @@ private func send(_ fd: Int32, _ body: Data) {
     let roots = try ApprovedRoots.atStart(options.fileRoots)
     let handler = BridgeHandler(
       scripts: scripts, fileHelper: fileHelper, roots: roots, runner: runner, store: store,
-      journal: journal)
+      buildSHA256: buildSHA256, journal: journal)
     let server = BridgeServer(
       path: options.socket, peerUID: peerUID, credentials: credentials, handler: handler)
     try server.start()

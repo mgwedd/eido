@@ -41,7 +41,8 @@ final class IdempotencyTests: XCTestCase {
     installed = copy
     return BridgeHandler(
       scripts: try ThingsScripts.load(directory: repoScripts), fileHelper: copy, roots: roots,
-      runner: runner, store: { store }, journal: journal, operationSeconds: operationSeconds,
+      runner: runner, store: { store }, buildSHA256: testBuildSHA, journal: journal,
+      operationSeconds: operationSeconds,
       log: log)
   }
 

@@ -182,7 +182,7 @@ final class FileHelperCopyTests: XCTestCase {
     let root = try approvedRoot(directory, "root-" + name)
     let handler = BridgeHandler(
       scripts: [:], fileHelper: copy, roots: ApprovedRoots(roots: [root]), runner: runner,
-      store: { FakeStore() }, log: { log.append($0) })
+      store: { FakeStore() }, buildSHA256: testBuildSHA, log: { log.append($0) })
     return (handler, copy, runner, root)
   }
 

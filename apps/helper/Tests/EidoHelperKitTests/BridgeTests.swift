@@ -55,6 +55,9 @@ let repoScripts = URL(fileURLWithPath: #filePath)
   .deletingLastPathComponent().deletingLastPathComponent()
   .appendingPathComponent("packages/gate/src/internal/things/scripts").path
 
+/// A build hash for handlers made in tests; the real one is `runningBinarySHA256()`.
+let testBuildSHA = String(repeating: "ab", count: 32)
+
 /// `printf 'synthetic-file-helper\n' | shasum -a 256`
 let fileHelperBytes = Data("synthetic-file-helper\n".utf8)
 let fileHelperSHA = "1968f26856d48d62818c6e7a4b61546df9261ecae2c7c200a25ab661f0524ba2"
@@ -240,7 +243,8 @@ final class BridgeTests: XCTestCase {
     return BridgeHandler(
       scripts: try ThingsScripts.load(directory: repoScripts),
       fileHelper: copy,
-      roots: roots ?? ApprovedRoots(roots: [approved]), runner: runner, store: { store })
+      roots: roots ?? ApprovedRoots(roots: [approved]), runner: runner, store: { store },
+      buildSHA256: testBuildSHA)
   }
 
   @MainActor func fileOp(_ handler: BridgeHandler, _ request: [String: Any]) async throws
@@ -376,12 +380,80 @@ final class BridgeTests: XCTestCase {
       (#"{"op":"file","request":{"path":"a"}}"#, .invalidRequest),
       (#"["op"]"#, .invalidRequest),
       (#"{"op":7}"#, .invalidRequest),
+      (#"{"op":"status","sha256":"a"}"#, .invalidRequest),
     ]
     for (text, code) in refused {
       XCTAssertThrowsError(try BridgeRequest.parse(Data(text.utf8)), text) {
         XCTAssertEqual($0 as? BridgeFailure, code, text)
       }
     }
+  }
+
+  // MARK: Build hash (#964)
+
+  @MainActor func testAStatusOpAnswersTheBuildHashAndRunsNothing() async throws {
+    let store = FakeStore()
+    let (server, path) = try startServer(handler: try makeHandler(store: store))
+    defer { server.stop() }
+    let answer = try decode(try body(of: await exchange(path, try frame(["op": "status"]))))
+    XCTAssertEqual(answer["ok"] as? Bool, true)
+    XCTAssertEqual(Set(answer.keys), ["ok", "result"])
+    let result = try XCTUnwrap(answer["result"] as? [String: Any])
+    XCTAssertEqual(result as NSDictionary, ["buildSha256": testBuildSHA] as NSDictionary)
+    XCTAssertEqual(runner.calls.count, 0, "a status op started a child")
+    XCTAssertEqual(store.writes + store.calendarReads, 0, "a status op reached EventKit")
+  }
+
+  /// The hash a started bridge reports is the digest of the executable it runs, computed here
+  /// with `shasum`, not with the code under test.
+  @MainActor func testAStartedBridgeReportsItsOwnBinarysDigest() async throws {
+    let original = directory + "/file-helper"
+    try fileHelperBytes.write(to: URL(fileURLWithPath: original))
+    chmod(original, 0o755)
+    let server = try startBridge(
+      BridgeOptions(
+        socket: directory + "/bridge.sock", peerUser: NSUserName(), thingsScripts: repoScripts,
+        fileHelper: original, fileHelperSHA256: fileHelperSHA,
+        fileHelperCopyDir: try copyDirectory(directory), idempotencyDir: directory + "/journal"),
+      runner: runner, store: { FakeStore() })
+    defer {
+      server.stop()
+      server.removeFileHelperCopy()
+    }
+    let answer = try decode(
+      try body(of: await exchange(directory + "/bridge.sock", try frame(["op": "status"]))))
+    let reported = try XCTUnwrap(
+      (answer["result"] as? [String: Any])?["buildSha256"] as? String)
+
+    let executable = try XCTUnwrap(Bundle.main.executablePath)
+    let shasum = Process()
+    shasum.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
+    shasum.arguments = ["-a", "256", executable]
+    let output = Pipe()
+    shasum.standardOutput = output
+    try shasum.run()
+    let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    shasum.waitUntilExit()
+    XCTAssertEqual(shasum.terminationStatus, 0)
+    XCTAssertEqual(reported, String(text.prefix(64)))
+    XCTAssertEqual(reported, runningBinarySHA256())
+  }
+
+  @MainActor func testABridgeThatCannotHashItselfDoesNotStart() throws {
+    let original = directory + "/file-helper"
+    try fileHelperBytes.write(to: URL(fileURLWithPath: original))
+    XCTAssertThrowsError(
+      try startBridge(
+        BridgeOptions(
+          socket: directory + "/bridge.sock", peerUser: NSUserName(), thingsScripts: repoScripts,
+          fileHelper: original, fileHelperSHA256: fileHelperSHA,
+          fileHelperCopyDir: try copyDirectory(directory), idempotencyDir: directory + "/journal"),
+        runner: runner, buildSHA256: nil, store: { FakeStore() })
+    ) {
+      XCTAssertEqual($0 as? BridgeStartError, .buildHashUnavailable)
+    }
+    var info = stat()
+    XCTAssertEqual(lstat(directory + "/bridge.sock", &info), -1, "a refused start left a socket")
   }
 
   // MARK: EventKit through the bridge

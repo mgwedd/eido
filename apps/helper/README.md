@@ -245,20 +245,21 @@ Each flag is given once, in any order. All but `--file-roots`,
 anything else writes `invalid_request` to stdout and exits 1. At start the
 bridge, in this order:
 
-1. resolves `--peer-user` to a uid once (a later rename does not change it);
-2. reads every Things script in the table below from `--things-scripts`, checks
+1. hashes its own executable (see [`status`](#operations)); it does not start if it cannot;
+2. resolves `--peer-user` to a uid once (a later rename does not change it);
+3. reads every Things script in the table below from `--things-scripts`, checks
    each file's SHA-256 against the hash built into the bridge, and keeps the
    checked bytes in memory;
-3. opens the idempotency journal (see [Idempotency keys](#idempotency-keys));
-4. reads `--file-helper` once and checks its SHA-256 against
+4. opens the idempotency journal (see [Idempotency keys](#idempotency-keys));
+5. reads `--file-helper` once and checks its SHA-256 against
    `--file-helper-sha256`, then runs from a private copy of those bytes (see
    [The file helper's private copy](#the-file-helpers-private-copy));
-5. reads the owner's approved file roots from `--file-roots` (see
+6. reads the owner's approved file roots from `--file-roots` (see
    [Approved file roots](#approved-file-roots)). Without the flag no root is
    approved and every `file` op is refused; the bridge then writes the notice
    `file_roots_absent` to stderr, or `file_roots_empty` for a list with no
    roots, and goes on starting;
-6. binds the socket with mode `0600`. A stale socket at the path is replaced; a
+7. binds the socket with mode `0600`. A stale socket at the path is replaced; a
    socket that still accepts connections (another bridge) or any other kind of
    file there is refused.
 
@@ -266,7 +267,7 @@ Any failure stops the start before the socket exists: the bridge writes one code
 to stderr (`peer_user_unknown`, `things_scripts_mismatch`, `file_helper_mismatch`,
 `file_helper_copy_unsafe`, `file_helper_copy_failed`, `file_roots_unsafe`,
 `file_roots_invalid`, `idempotency_journal_unsafe`, `idempotency_journal_failed`,
-or `socket_failed`) and exits 1, leaving no socket and no
+`build_hash_unavailable`, or `socket_failed`) and exits 1, leaving no socket and no
 private copy behind. It never serves with a partial table. It does not
 watch its parent (launchd). SIGTERM or SIGINT stops accepting and removes the
 socket (unless another bridge has since replaced it), lets accepted requests
@@ -312,7 +313,7 @@ script, a path to run, a shell word, or an environment variable.
 
 ### Operations
 
-Every request is an object whose `op` selects one of three entries. Unknown keys
+Every request is an object whose `op` selects one of four entries. Unknown keys
 are refused with `invalid_request`, and an unknown `op` with `unknown_op`. An
 `eventkit` or `things` request may also carry `idempotencyKey` (see
 [Idempotency keys](#idempotency-keys)); a `file` request may not.
@@ -322,6 +323,29 @@ are refused with `invalid_request`, and an unknown `op` with `unknown_op`. An
 | `eventkit` | `request`: a request-mode object              | the request-mode service, in process         |
 | `things`   | `script`, `sha256`, `argv` (array of strings) | a pinned Things script through `osascript -` |
 | `file`     | `request`: a file-helper request              | the pinned file helper                       |
+| `status`   | none (`{"op":"status"}`)                      | nothing: it answers the bridge's build hash  |
+
+**`status`.** The response is `{"ok":true,"result":{"buildSha256":"<64 lowercase hex>"}}`:
+the SHA-256 of the bridge's own executable, read from the path the kernel reports
+for the running process and hashed once, when the bridge starts. A bridge that
+cannot read and hash itself does not start (`build_hash_unavailable`). The op
+reads no calendar, runs no script and changes nothing, so it needs no key and is
+safe to repeat. The gate sends it before every EventKit request and compares the
+answer with `EIDO_EVENTKIT_HELPER_SHA256`, the pin of the Helper binary on disk;
+the bridge is that same binary, so one pin covers both (#964). A bridge older than
+this op answers `unknown_op`, which the gate treats as a mismatch.
+
+What the pin proves, and what it does not: the process answering was started from
+bytes whose SHA-256 is the pin (the bridge hashes the file it was executed from,
+and the gate hashes the file at the configured path), so a bridge that is left
+running after the Helper on disk was rebuilt or replaced is refused, and so is a
+bridge started from an unpinned build. It does not prove the process has not been
+changed since it started, and it is a report the process makes about itself: a
+hostile process running as the owner that binds the socket path (the gate refuses a
+socket another uid owns, `EIDO_SESSION_BRIDGE_UID`) can report any hash. The hash
+check and the EventKit request also use two connections, so a bridge restarted
+between them is not noticed until the next request. The bridge's own `getpeereid`
+check and the socket's file-system trust remain what keeps another account out.
 
 **`eventkit`.** The response is exactly the request-mode response
 (`{"ok":true,"result":...}` or `{"ok":false,"code":"..."}`) for the same

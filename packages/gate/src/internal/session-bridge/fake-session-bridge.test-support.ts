@@ -32,11 +32,23 @@ export function frame(json: unknown): Buffer {
   return Buffer.concat([header, body])
 }
 
+/** The bridge's answer to a `status` op: its own build hash (#964). */
+export function statusAnswer(buildSha256: string): {
+  ok: true
+  result: { buildSha256: string }
+} {
+  return { ok: true, result: { buildSha256 } }
+}
+
 /**
  * An in-memory bridge that answers every call with `answer`, already parsed. It has no
  * socket, so tests of what the gate does with an answer run on every platform.
  */
-export function answeringBridge(answer: unknown): SessionBridge & {
+export function answeringBridge(
+  answer: unknown,
+  /** When given, a `status` op is answered with this build hash instead of `answer` (#964). */
+  statusBuildSha256?: string
+): SessionBridge & {
   requests: SessionBridgeRequest[]
   /** The options of every call, in order, so tests can read the deadline the caller set. */
   calls: SessionBridgeCall[]
@@ -49,7 +61,11 @@ export function answeringBridge(answer: unknown): SessionBridge & {
     call: (request, options) => {
       requests.push(request)
       calls.push(options)
-      return Promise.resolve(answer)
+      return Promise.resolve(
+        request.op === "status" && statusBuildSha256 !== undefined
+          ? statusAnswer(statusBuildSha256)
+          : answer
+      )
     },
   }
 }
