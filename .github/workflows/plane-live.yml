@@ -202,7 +202,8 @@ jobs:
       - name: "Denied actions (Verify step 6)"
         run: |
           sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
-            scripts/ci-plane-live.ts denied | tee -a "$GITHUB_STEP_SUMMARY"
+            scripts/ci-plane-live.ts denied \
+            --stack-dir "$HOME/Library/Application Support/eido-dev" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # The gate user's egress anchor passes only the table's addresses, so the isolation script's
       # public-host control needs the host's address in it, as the egress job would put it.

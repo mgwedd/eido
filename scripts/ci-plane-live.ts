@@ -1443,6 +1443,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       standIns(flags, ids, values["pid-file"] ?? "")
       return await new Promise<number>(() => undefined)
     case "denied":
+      if (flags.stackDir === "") throw new Error("denied needs --stack-dir")
       return report("denied-actions", deniedChecks(flags.stackDir))
     case "backup-owners":
       if (arg === undefined)
