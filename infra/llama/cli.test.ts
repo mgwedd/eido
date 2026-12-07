@@ -435,7 +435,7 @@ describe("llama list", () => {
       "* gemma-4-26b-a4b: gemma-4-26B-A4B-it Q4_0 (QAT), on disk, verified, default, active",
       "  qwen3.6-35b-a3b: Qwen3.6-35B-A3B UD-Q4_K_M, wrong size (5 bytes), unverified",
       "  gpt-oss-20b: gpt-oss-20b MXFP4, not on disk, unverified",
-      "  gemma-4-e4b: gemma-4-E4B-it Q4_0 (QAT), not on disk, unverified",
+      "  gemma-4-e4b: gemma-4-E4B-it Q4_0 (QAT), not on disk, verified",
     ])
   })
 
