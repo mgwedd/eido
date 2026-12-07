@@ -56,7 +56,9 @@ function setup(
   const log =
     vi.fn<(event: string, fields?: Readonly<Record<string, string>>) => void>()
   let clock = options.startMs ?? NOW_MS
-  let health = options.health ?? []
+  let health = options.health ?? [
+    { name: "simplefin", health: "healthy" as const, consecutiveFailures: 0 },
+  ]
   const runtime = createSimpleFinRuntime({
     db,
     gate: { getConnectorHealth: () => Promise.resolve(health) },
