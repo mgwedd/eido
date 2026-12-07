@@ -47,6 +47,42 @@ describe("the session bridge's stdout answer (#826)", () => {
   })
 })
 
+describe("the session bridge's status answer (#964)", () => {
+  it("accepts a lower-case SHA-256 build hash", () => {
+    expect(
+      validateGateSessionBridgeResponse({
+        ok: true,
+        result: { buildSha256: "ab".repeat(32) },
+      })
+    ).toEqual({
+      ok: true,
+      value: { ok: true, result: { buildSha256: "ab".repeat(32) } },
+    })
+  })
+
+  it.each([
+    ["a short hash", { buildSha256: "ab".repeat(31) }],
+    ["an upper-case hash", { buildSha256: "AB".repeat(32) }],
+    ["a hash with a prefix", { buildSha256: `sha256:${"ab".repeat(32)}` }],
+    [
+      "a hash beside stdout",
+      { buildSha256: "ab".repeat(32), stdoutBase64: "" },
+    ],
+    ["a hash that is not a string", { buildSha256: 7 }],
+  ])("refuses %s", (_name, result) => {
+    expect(validateGateSessionBridgeResponse({ ok: true, result }).ok).toBe(
+      false
+    )
+  })
+
+  it("accepts a status request and refuses one with fields", () => {
+    expect(validateGateSessionBridgeRequest({ op: "status" }).ok).toBe(true)
+    expect(
+      validateGateSessionBridgeRequest({ op: "status", sha256: SHA }).ok
+    ).toBe(false)
+  })
+})
+
 const SHA = "a".repeat(64)
 const EVENTKIT_WRITE = {
   operation: "complete_reminder",

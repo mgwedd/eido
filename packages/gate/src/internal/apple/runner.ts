@@ -105,6 +105,52 @@ const PROTOCOL_FAULT_CODES: ReadonlySet<string> = new Set([
   "frame_too_large",
 ])
 
+/** The longest status answer the gate reads: `{"ok":true,"result":{"buildSha256":"<64 hex>"}}` is 85 bytes. */
+const STATUS_MAX_BYTES = 1024
+
+/**
+ * Asks the bridge which build it is and refuses unless that is the pinned Helper (#964). The
+ * on-disk check above proves the file at the configured path; this proves the process that will
+ * run EventKit was started from the same bytes, because the bridge hashes its own executable
+ * when it starts. Nothing of the EventKit request has been sent by now, so a failure here is
+ * never an unknown outcome: it carries no `cause` that says so, and it is not retried. An old
+ * bridge answers `unknown_op`, which is refused like any other answer that is not the pin.
+ * The hash is read once per call, so a bridge restarted on another build is caught on the next
+ * request. It does not stop a same-uid process that serves the socket and lies about its hash;
+ * that is the socket's file-system trust check (#892).
+ */
+async function checkBridgeBuild(
+  bridge: SessionBridge,
+  pin: string,
+  timeoutMs: number
+): Promise<void> {
+  let answer: unknown
+  try {
+    answer = await bridge.call(
+      { op: "status" },
+      {
+        timeoutMs: Math.min(timeoutMs, bridgeTimeout(0)),
+        maxResponseBytes: STATUS_MAX_BYTES,
+      }
+    )
+  } catch (error) {
+    throw new AppleError(
+      error instanceof SessionUnavailableError
+        ? "session_unavailable"
+        : "unavailable",
+      error instanceof SessionUnavailableError ? { cause: error } : undefined
+    )
+  }
+  const checked = validateGateSessionBridgeResponse(answer)
+  if (
+    !checked.ok ||
+    !checked.value.ok ||
+    !("buildSha256" in checked.value.result) ||
+    checked.value.result.buildSha256 !== pin
+  )
+    throw new AppleError("unavailable")
+}
+
 /**
  * Sends the checked request to the bridge's in-process EventKit service (#826). Its answer is
  * the request-mode response, so it gets the Helper's own size limit and schema.
@@ -239,6 +285,11 @@ export function createAppleRunner(
     if (options.bridge !== undefined) {
       running += 1
       try {
+        await checkBridgeBuild(
+          options.bridge,
+          helper.sha256,
+          options.timeoutMs ?? APPLE_BRIDGE_TIMEOUT_MS
+        )
         return await viaBridge(
           options.bridge,
           checked.value,

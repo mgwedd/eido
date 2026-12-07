@@ -1,12 +1,6 @@
 import type * as ChildProcess from "node:child_process"
 import { createHash } from "node:crypto"
-import {
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -19,12 +13,13 @@ import {
   outcomeUnknown,
   sentNothing,
 } from "../session-bridge/client"
+import type { SessionBridge } from "../session-bridge/client"
 import {
   TEST_OWNER_UID,
   answeringBridge,
-  failingBridge,
   socketDir,
   startFakeSessionBridge,
+  statusAnswer,
 } from "../session-bridge/fake-session-bridge.test-support"
 import type { FakeAnswer } from "../session-bridge/fake-session-bridge.test-support"
 import {
@@ -65,25 +60,38 @@ const ANSWER = {
     ],
   },
 }
+const HELPER_SCRIPT = `#!/bin/sh\n/bin/cat >/dev/null\nprintf '%s' '${JSON.stringify(ANSWER)}'\n`
+// Every synthetic Helper has these bytes, so they all have this digest. It is the hash the
+// gate is pinned to and the one a bridge started from the same build reports (#964).
+const PINNED = createHash("sha256").update(HELPER_SCRIPT).digest("hex")
 function helper(): { path: string; sha256: string } {
   const dir = mkdtempSync(join(tmpdir(), "eido-apple-bridge-"))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   const path = join(dir, "helper")
-  writeFileSync(
-    path,
-    `#!/bin/sh\n/bin/cat >/dev/null\nprintf '%s' '${JSON.stringify(ANSWER)}'\n`,
-    { mode: 0o700 }
-  )
-  return {
-    path,
-    sha256: createHash("sha256").update(readFileSync(path)).digest("hex"),
-  }
+  writeFileSync(path, HELPER_SCRIPT, { mode: 0o700 })
+  return { path, sha256: PINNED }
 }
 
-async function fake(answer: (request: unknown) => FakeAnswer) {
+const isStatus = (request: unknown): boolean =>
+  typeof request === "object" &&
+  request !== null &&
+  "op" in request &&
+  request.op === "status"
+
+/** A fake bridge from the pinned build: `answer` for EventKit, the pin for `status`. */
+async function fake(
+  answer: (request: unknown) => FakeAnswer,
+  reportedBuild: string = PINNED
+) {
   const { dir, remove } = socketDir()
   cleanups.push(remove)
-  const bridge = await startFakeSessionBridge(answer, join(dir, "bridge.sock"))
+  const bridge = await startFakeSessionBridge(
+    (request) =>
+      isStatus(request)
+        ? { json: statusAnswer(reportedBuild) }
+        : answer(request),
+    join(dir, "bridge.sock")
+  )
   cleanups.push(bridge.close)
   return bridge
 }
@@ -110,6 +118,7 @@ unix("EventKit through the session bridge", () => {
     expect(viaBridge).toEqual(direct)
     expect(viaBridge).toEqual(ANSWER.result)
     expect(bridge.requests).toEqual([
+      { op: "status" },
       { op: "eventkit", request: { operation: "list_calendars", args: {} } },
     ])
     expect(spawned.calls).toBe(0)
@@ -193,9 +202,11 @@ unix("EventKit through the session bridge", () => {
       id: "event-1",
     })
     expect(bridge.requests).toEqual([
+      { op: "status" },
       { op: "eventkit", request: write, idempotencyKey: "intent-9" },
     ])
     expect(validateGateSessionBridgeRequest(bridge.requests[0]).ok).toBe(true)
+    expect(validateGateSessionBridgeRequest(bridge.requests[1]).ok).toBe(true)
   })
 
   test("a read never sends the key it was given", async () => {
@@ -205,7 +216,10 @@ unix("EventKit through the session bridge", () => {
       bridge: createSessionBridge(bridge.socketPath, TEST_OWNER_UID),
     })
     await run(request, { idempotencyKey: "intent-9" })
-    expect(bridge.requests).toEqual([{ op: "eventkit", request }])
+    expect(bridge.requests).toEqual([
+      { op: "status" },
+      { op: "eventkit", request },
+    ])
   })
 
   test("the Helper's own refusal code passes through", async () => {
@@ -286,16 +300,141 @@ unix("EventKit through the session bridge", () => {
     const held = Array.from({ length: APPLE_MAX_CONCURRENT }, () =>
       run(request).catch((e: unknown) => e)
     )
-    // Let every held call get past the pin check and open its connection.
+    // Let every held call get past the pin check and open its connections: one for the build
+    // check, answered, and one for the request, which hangs.
     await vi.waitFor(() =>
-      expect(bridge.connections()).toBe(APPLE_MAX_CONCURRENT)
+      expect(bridge.connections()).toBe(2 * APPLE_MAX_CONCURRENT)
     )
     await expect(run(request)).rejects.toMatchObject({ code: "unavailable" })
-    expect(bridge.connections()).toBe(APPLE_MAX_CONCURRENT)
+    expect(bridge.connections()).toBe(2 * APPLE_MAX_CONCURRENT)
     await Promise.all(held)
     // Every held call timed out and gave its slot back, so a new call connects again.
     await run(request).catch(() => undefined)
-    expect(bridge.connections()).toBe(APPLE_MAX_CONCURRENT + 1)
+    expect(bridge.connections()).toBe(2 * APPLE_MAX_CONCURRENT + 2)
+  })
+})
+
+// The bridge reports the SHA-256 of its own executable; the gate sends no EventKit request
+// unless it equals the pin (#964).
+unix("EventKit build check through the session bridge", () => {
+  const OTHER = "1".repeat(64)
+
+  test("a bridge from another build is refused before the request is sent, and not retried", async () => {
+    const bridge = await fake(() => ({ json: ANSWER }), OTHER)
+    const run = createAppleRunner(helper(), {
+      ...darwin,
+      bridge: createSessionBridge(bridge.socketPath, TEST_OWNER_UID),
+    })
+    const error = await run(request).catch((e: unknown) => e)
+    expect(error).toMatchObject({ name: "AppleError", code: "unavailable" })
+    // Nothing of the EventKit request was sent, so the outcome is not unknown, and the bridge was
+    // asked once.
+    expect(bridge.requests).toEqual([{ op: "status" }])
+    expect(bridge.connections()).toBe(1)
+    expect(outcomeUnknown(error)).toBe(false)
+    expect(sentNothing(error)).toBe(false)
+  })
+
+  test("every later call asks again, so a bridge restarted on another build is caught", async () => {
+    let reported = PINNED
+    const bridge = await startFakeSessionBridge(
+      (sent) =>
+        isStatus(sent) ? { json: statusAnswer(reported) } : { json: ANSWER },
+      join(
+        (() => {
+          const made = socketDir()
+          cleanups.push(made.remove)
+          return made.dir
+        })(),
+        "bridge.sock"
+      )
+    )
+    cleanups.push(bridge.close)
+    const run = createAppleRunner(helper(), {
+      ...darwin,
+      bridge: createSessionBridge(bridge.socketPath, TEST_OWNER_UID),
+    })
+    await expect(run(request)).resolves.toEqual(ANSWER.result)
+    reported = OTHER
+    await expect(run(request)).rejects.toMatchObject({ code: "unavailable" })
+    expect(bridge.requests).toEqual([
+      { op: "status" },
+      { op: "eventkit", request },
+      { op: "status" },
+    ])
+  })
+
+  test.each([
+    [
+      "a bridge that does not know the status op",
+      { json: { ok: false, code: "unknown_op" } },
+    ],
+    ["a bridge refusal", { json: { ok: false, code: "unavailable" } }],
+    [
+      "an answer that carries stdout, not a hash",
+      { json: { ok: true, result: { stdoutBase64: "" } } },
+    ],
+    ["an answer outside the schema", { json: { ok: true } }],
+    [
+      "a hash in upper case",
+      { json: statusAnswer(PINNED.toUpperCase().replace(/[0-9]/g, "A")) },
+    ],
+    ["a dropped connection", { raw: Buffer.from([0, 0]) }],
+  ] satisfies [string, FakeAnswer][])(
+    "%s is refused before the request is sent",
+    async (_name, answer) => {
+      const { dir, remove } = socketDir()
+      cleanups.push(remove)
+      const bridge = await startFakeSessionBridge(
+        () => answer,
+        join(dir, "bridge.sock")
+      )
+      cleanups.push(bridge.close, remove)
+      const run = createAppleRunner(helper(), {
+        ...darwin,
+        bridge: createSessionBridge(bridge.socketPath, TEST_OWNER_UID),
+      })
+      const error = await run(request).catch((e: unknown) => e)
+      expect(error).toMatchObject({ name: "AppleError", code: "unavailable" })
+      expect(bridge.requests).toEqual([{ op: "status" }])
+      expect(outcomeUnknown(error)).toBe(false)
+    }
+  )
+
+  test("a bridge that cannot be reached for the check is session_unavailable and the approval is released", async () => {
+    const calls: unknown[] = []
+    const bridge: SessionBridge = {
+      call: (sent) => {
+        calls.push(sent)
+        return Promise.reject(new SessionUnavailableError())
+      },
+    }
+    const error = await createAppleRunner(helper(), { ...darwin, bridge })(
+      request
+    ).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      name: "AppleError",
+      code: "session_unavailable",
+    })
+    expect(sentNothing(error)).toBe(true)
+    expect(calls).toEqual([{ op: "status" }])
+  })
+
+  test("a check that fails after it was sent is unavailable, and the EventKit request is never sent", async () => {
+    const calls: unknown[] = []
+    const bridge: SessionBridge = {
+      call: (sent) => {
+        calls.push(sent)
+        return Promise.reject(new SessionBridgeOutcomeUnknownError())
+      },
+    }
+    const error = await createAppleRunner(helper(), { ...darwin, bridge })(
+      request
+    ).catch((e: unknown) => e)
+    expect(error).toMatchObject({ name: "AppleError", code: "unavailable" })
+    // The status op changes nothing, so a failed check never makes the write's outcome unknown.
+    expect(outcomeUnknown(error)).toBe(false)
+    expect(calls).toEqual([{ op: "status" }])
   })
 })
 
@@ -303,9 +442,11 @@ unix("EventKit through the session bridge", () => {
 // Windows like the rest of this file.
 unix("EventKit bridge deadline and causes", () => {
   test("with no deadline given it waits past the bridge's worst case for a 30 s EventKit call", async () => {
-    const bridge = answeringBridge(ANSWER)
+    const bridge = answeringBridge(ANSWER, PINNED)
     await createAppleRunner(helper(), { ...darwin, bridge })(request)
     expect(bridge.calls).toEqual([
+      // The status call needs no EventKit time: the bridge's receive and reply limits and margin.
+      expect.objectContaining({ timeoutMs: 25_000 }),
       expect.objectContaining({ timeoutMs: 55_000 }),
     ])
   })
@@ -328,9 +469,15 @@ unix("EventKit bridge deadline and causes", () => {
   ])(
     "a bridge error saying %s keeps saying it",
     async (_name, cause, code, nothing, unknown) => {
+      const bridge: SessionBridge = {
+        call: (sent) =>
+          sent.op === "status"
+            ? Promise.resolve(statusAnswer(PINNED))
+            : Promise.reject(cause),
+      }
       const error = await createAppleRunner(helper(), {
         ...darwin,
-        bridge: failingBridge(cause),
+        bridge,
       })(request).catch((e: unknown) => e)
       expect(error).toMatchObject({ name: "AppleError", code })
       expect(sentNothing(error)).toBe(nothing)

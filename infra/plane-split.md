@@ -217,6 +217,8 @@ The sudo script uses your account for changes under your home. It creates the su
 
 The gate daemon starts with both variables, through the gate launcher, which keeps the job's environment.
 
+Before every EventKit request the gate asks the bridge for its build hash and sends the request only if it equals `EIDO_EVENTKIT_HELPER_SHA256`, the pin of the installed Helper (#964; what it proves is under `status` in [the Helper README](../apps/helper/README.md#operations)). A bridge still running a Helper that was replaced on disk is therefore refused (`unavailable`) until it restarts: `launchctl kickstart -k gui/$(id -u)/com.eido.plane.bridge`, which a second `plane plan` run does too.
+
 The bridge refuses to start while the socket path still accepts connections, so a second `plane plan` run restarts it (`bootout`, then `bootstrap`) rather than starting a second one.
 
 After the first run, grant EventKit access to the installed binary, in your own session: `"<Eido dir>/bridge/eido-helper" --authorize`. macOS ties the grant to that exact path and binary, so repeat it when the plan installs a changed Helper.

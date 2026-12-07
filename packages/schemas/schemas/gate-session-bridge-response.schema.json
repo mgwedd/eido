@@ -1,19 +1,31 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateSessionBridgeResponse",
-  "description": "The session bridge's answer to a things or file op (apps/helper/README.md, #826). ok true carries the child's stdout as base64; the gate decodes it and applies the same limits and parsing as when it runs the child itself. ok false carries a bridge code; root_not_approved means a file op named a folder (or an identify path) that is not on the host's approved file roots list, or whose directory is no longer the one listed; timeout means the bridge killed a things script at its time or output limit, or stopped waiting for an eventkit call at its 30 s limit, or refused a second request for a write key whose first attempt has no recorded outcome, so the write may have run (#926, #1033, #911), whereas unavailable covers failures that prove nothing ran. The gate caps the whole frame at 24 MiB before parsing, so stdoutBase64 has no length limit of its own. An eventkit op answers with a GateAppleResponse instead.",
+  "description": "The session bridge's answer to a things, file or status op (apps/helper/README.md, #826, #964). ok true carries the child's stdout as base64; the gate decodes it and applies the same limits and parsing as when it runs the child itself. ok false carries a bridge code; root_not_approved means a file op named a folder (or an identify path) that is not on the host's approved file roots list, or whose directory is no longer the one listed; timeout means the bridge killed a things script at its time or output limit, or stopped waiting for an eventkit call at its 30 s limit, or refused a second request for a write key whose first attempt has no recorded outcome, so the write may have run (#926, #1033, #911), whereas unavailable covers failures that prove nothing ran. The gate caps the whole frame at 24 MiB before parsing, so stdoutBase64 has no length limit of its own. A status op answers ok true with buildSha256, the SHA-256 (lower-case hex) of the bridge's own executable, computed once when the bridge started; the gate compares it with its EventKit pin before it sends an EventKit request. An eventkit op answers with a GateAppleResponse instead.",
   "oneOf": [
     {
       "type": "object",
       "properties": {
         "ok": { "const": true },
         "result": {
-          "type": "object",
-          "properties": {
-            "stdoutBase64": { "type": "string" }
-          },
-          "required": ["stdoutBase64"],
-          "additionalProperties": false
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "stdoutBase64": { "type": "string" }
+              },
+              "required": ["stdoutBase64"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "buildSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+              },
+              "required": ["buildSha256"],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": ["ok", "result"],

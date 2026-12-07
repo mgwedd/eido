@@ -172,9 +172,13 @@ describe("portable EventKit process and filesystem boundary", () => {
     vi.mocked(lstatSync).mockImplementation((path) =>
       String(path).endsWith("/helper") ? metadata(0o100755, 0) : safeEntry(path)
     )
-    const call = vi
-      .fn()
-      .mockResolvedValue({ ok: true, result: { calendars: [] } })
+    const call = vi.fn((sent: { op: string }) =>
+      Promise.resolve(
+        sent.op === "status"
+          ? { ok: true, result: { buildSha256: PIN } }
+          : { ok: true, result: { calendars: [] } }
+      )
+    )
     await expect(
       createAppleRunner(pinned(canonical), {
         ...options,

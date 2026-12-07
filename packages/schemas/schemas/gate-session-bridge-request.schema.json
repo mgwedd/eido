@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateSessionBridgeRequest",
-  "description": "One request the gate sends to the session bridge (apps/helper/README.md, #826). An eventkit or things write carries idempotencyKey (the intent id, or <id>:undo): the bridge claims the key before it runs the write and answers a second request with the same key from its journal, never running the write again (#911). A read does not send a key, and a file op never does.",
+  "description": "One request the gate sends to the session bridge (apps/helper/README.md, #826). An eventkit or things write carries idempotencyKey (the intent id, or <id>:undo): the bridge claims the key before it runs the write and answers a second request with the same key from its journal, never running the write again (#911). A read does not send a key, and a file op never does. A status op carries no fields and asks the bridge for its build hash (#964).",
   "oneOf": [
     {
       "type": "object",
@@ -37,6 +37,14 @@
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
       },
       "required": ["op", "request"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": { "const": "status" }
+      },
+      "required": ["op"],
       "additionalProperties": false
     }
   ]

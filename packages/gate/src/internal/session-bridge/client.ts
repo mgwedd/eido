@@ -184,6 +184,7 @@ export type SessionBridgeRequest =
       idempotencyKey?: string
     }
   | { op: "file"; request: unknown; sha256: string }
+  | { op: "status" }
 
 export type SessionBridgeCall = {
   /** The whole exchange, connect to close. */
@@ -420,6 +421,11 @@ export async function bridgeStdout(
   if (!checked.ok)
     throw new SessionBridgeOutcomeUnknownError("session bridge answer refused")
   if (!checked.value.ok) throw new SessionBridgeRefusal(checked.value.code)
+  // A build-hash answer to a things or file request is not what was asked for.
+  if (!("stdoutBase64" in checked.value.result))
+    throw new SessionBridgeOutcomeUnknownError(
+      "session bridge answer is not stdout"
+    )
   const text = checked.value.result.stdoutBase64
   const bytes = Buffer.from(text, "base64")
   // Buffer.from skips characters outside the alphabet; a round trip proves there were none.

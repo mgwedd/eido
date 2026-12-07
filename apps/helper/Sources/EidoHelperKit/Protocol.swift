@@ -433,6 +433,12 @@ public enum BridgeFrame {
   public static func success(stdout: Data) -> Data {
     Data("{\"ok\":true,\"result\":{\"stdoutBase64\":\"\(stdout.base64EncodedString())\"}}".utf8)
   }
+
+  /// The answer to a status op: the bridge's own build hash (#964). `buildSHA256` is lower-case
+  /// hex, so it needs no escaping.
+  public static func status(buildSHA256: String) -> Data {
+    Data("{\"ok\":true,\"result\":{\"buildSha256\":\"\(buildSHA256)\"}}".utf8)
+  }
 }
 
 /// A bridge request after parsing. Every case carries only values the op table allows.
@@ -447,6 +453,8 @@ public enum BridgeRequest: Equatable {
   /// the root (or `identify` path) it names, for the approved-roots check, and the file
   /// helper's SHA-256 the caller pinned, when it sent one.
   case file(op: String, target: FileTarget, stdin: Data, sha256: String? = nil)
+  /// Asks for the bridge's own build hash (#964). Carries nothing and runs nothing.
+  case status
 
   public static func parse(_ data: Data) throws -> BridgeRequest {
     guard let parsed = try? JSONSerialization.jsonObject(with: data),
@@ -493,6 +501,9 @@ public enum BridgeRequest: Equatable {
       else { throw BridgeFailure.invalidRequest }
       return .file(
         op: fileOp, target: try FileOps.target(fileOp, fields), stdin: stdin, sha256: sha256 ?? nil)
+    case "status":
+      guard keys == ["op"] else { throw BridgeFailure.invalidRequest }
+      return .status
     default:
       throw BridgeFailure.unknownOp
     }
