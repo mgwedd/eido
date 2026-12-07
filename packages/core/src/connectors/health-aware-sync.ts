@@ -35,19 +35,18 @@ export function createHealthAwareSync(
       const record = (await gate.getConnectorHealth()).find(
         (connector) => connector.name === name
       )
-      const state: ConnectorHealthState =
-        record === undefined
-          ? { health: "healthy", consecutiveFailures: 0 }
-          : {
-              health: record.health,
-              consecutiveFailures: record.consecutiveFailures,
-              ...(record.nextAttemptAt === undefined
-                ? {}
-                : { nextAttemptAt: Date.parse(record.nextAttemptAt) }),
-              ...(record.lastError === undefined
-                ? {}
-                : { lastError: record.lastError }),
-            }
+      // No record: the gate has not pinned this connector, so every read would be refused.
+      if (record === undefined) return { status: "skipped" }
+      const state: ConnectorHealthState = {
+        health: record.health,
+        consecutiveFailures: record.consecutiveFailures,
+        ...(record.nextAttemptAt === undefined
+          ? {}
+          : { nextAttemptAt: Date.parse(record.nextAttemptAt) }),
+        ...(record.lastError === undefined
+          ? {}
+          : { lastError: record.lastError }),
+      }
       if (!connectorProbeDue(state, now())) return { status: "skipped" }
       return { status: "synced", result: await sync() }
     } finally {

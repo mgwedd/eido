@@ -70,14 +70,21 @@ describe("health-aware sync callbacks", () => {
     expect(await proton).toEqual({ status: "synced", result: "recovered" })
   })
 
-  test("runs a connector absent from the health projection", async () => {
+  test("skips a connector absent from the health projection: the gate has not pinned it", async () => {
     const run = createHealthAwareSync({
-      getConnectorHealth: () => Promise.resolve([]),
+      getConnectorHealth: () =>
+        Promise.resolve([
+          { name: "proton", health: "healthy", consecutiveFailures: 0 },
+        ]),
     })
-    expect(await run("gmail", () => Promise.resolve(7))).toEqual({
-      status: "synced",
-      result: 7,
-    })
+    let calls = 0
+    expect(
+      await run("gmail", () => {
+        calls++
+        return Promise.resolve(7)
+      })
+    ).toEqual({ status: "skipped" })
+    expect(calls).toBe(0)
   })
 
   test("an auth-disabled open connector with no retry deadline stays skipped", async () => {
