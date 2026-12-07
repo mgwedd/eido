@@ -159,7 +159,8 @@ describeStates("Queue", [
     render: render({ payload: "hash-mismatch" }),
     settle: waitForRegion('[role="alert"]'),
     role: "alert",
-    message: "Payload changed. Reload the card.",
+    message:
+      "The payload hash does not match what the gate stored. Nothing was signed or sent.",
   },
   {
     state: "history failed",
@@ -193,8 +194,7 @@ describeStates("Queue", [
     interact: sign,
     role: "alert",
     selector: "article > [data-slot=alert]",
-    message:
-      "What you saw and what is stored differ. The intent was rejected and an alert was logged.",
+    message: "Signature refused. The gate logged this. Nothing was sent.",
   },
   {
     state: "approved",
