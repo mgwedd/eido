@@ -16,8 +16,10 @@ import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import {
+  CANARY_ANCHOR,
   PROBES,
   attemptKeychainWrite,
+  canaryAnchorRules,
   createCanaries,
   createRunDirCanary,
   judge,
@@ -716,6 +718,30 @@ describe("judge", () => {
     expect(
       judge(def, "data", { ran: true, reached: false, code: "EPERM" }, 0)
     ).toBe("PASS control-db (EPERM)")
+  })
+})
+
+describe("canaryAnchorRules", () => {
+  test("passes the gate user to the canary's port on 127.0.0.1 and nothing else", () => {
+    expect(canaryAnchorRules("_eidogate", 51_234)).toBe(
+      "pass out quick on lo0 inet proto tcp from any to 127.0.0.1 port 51234 user _eidogate flags S/SA keep state\n"
+    )
+  })
+
+  test("sorts before the egress anchor, which it must be evaluated ahead of", () => {
+    expect(CANARY_ANCHOR < "com.apple/eido.egress").toBe(true)
+  })
+
+  test.each([
+    ["a user name that would add a second rule", "_eidogate\nblock all", 5000],
+    ["a user name with a space", "_eido gate", 5000],
+    ["port 0", "_eidogate", 0],
+    ["a port above 65535", "_eidogate", 65_536],
+    ["a fractional port", "_eidogate", 5000.5],
+  ])("refuses %s", (_label, user, port) => {
+    expect(() => canaryAnchorRules(user, port)).toThrow(
+      "bad canary anchor input"
+    )
   })
 })
 
