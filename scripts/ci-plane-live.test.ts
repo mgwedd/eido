@@ -930,13 +930,19 @@ const UNLOCKED_LOG = [
   '{"at":"2026-12-07T07:09:09.120Z","event":"started"}',
 ].join("\n")
 
-const GATE_PRINT =
-  "\tstate = running\n\tdomain = system\n\tusername = _eidogate\n"
+// launchd runs the launcher as root; the gate itself is a child of uid 451.
+const GATE_PRINT = "\tstate = running\n\tdomain = system\n"
+const GATE_PS = [
+  "    0 /bin/zsh -f /Library/Application Support/Eido/app/gate-launcher.zsh",
+  "  451 /Library/Application Support/Eido/bin/node --disable-warning=ExperimentalWarning --import ./src/ts-hooks.ts ./src/main.ts",
+  "  452 /Library/Application Support/Eido/bin/node --disable-warning=ExperimentalWarning --import ./src/ts-hooks.ts ./src/main.ts",
+].join("\n")
 
 function goodGateStart(): GateStartFacts {
   return {
     log: UNLOCKED_LOG,
     launchd: GATE_PRINT,
+    processes: GATE_PS,
     scanned: [{ name: "gate.err.log", text: "listening\n" }],
     secret: "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
   }
@@ -944,7 +950,7 @@ function goodGateStart(): GateStartFacts {
 
 describe("judgeGateStart", () => {
   test("accepts an unlock after an earlier failure, then started, as _eidogate in the system domain", () => {
-    expect(failedNames(judgeGateStart(goodGateStart()))).toEqual([])
+    expect(failedNames(judgeGateStart(goodGateStart(), 451))).toEqual([])
   })
 
   test("fails when the last unlock event is a failure", () => {
@@ -952,51 +958,59 @@ describe("judgeGateStart", () => {
       UNLOCKED_LOG,
       '{"at":"2026-12-07T07:10:00.000Z","event":"keychain_unlock_failed","reason":"helper"}',
     ].join("\n")
-    expect(failedNames(judgeGateStart({ ...goodGateStart(), log }))).toContain(
-      "gate log keychain_unlocked, the last unlock event"
-    )
+    expect(
+      failedNames(judgeGateStart({ ...goodGateStart(), log }, 451))
+    ).toContain("gate log keychain_unlocked, the last unlock event")
   })
 
   test("fails when started never follows the unlock", () => {
     const log = UNLOCKED_LOG.split("\n").slice(0, 2).join("\n")
-    expect(failedNames(judgeGateStart({ ...goodGateStart(), log }))).toEqual([
-      "gate log started after the unlock",
-    ])
+    expect(
+      failedNames(judgeGateStart({ ...goodGateStart(), log }, 451))
+    ).toEqual(["gate log started after the unlock"])
   })
 
   test("fails a started event that came before the unlock", () => {
     const log = ['{"event":"started"}', '{"event":"keychain_unlocked"}'].join(
       "\n"
     )
-    expect(failedNames(judgeGateStart({ ...goodGateStart(), log }))).toEqual([
-      "gate log started after the unlock",
-    ])
+    expect(
+      failedNames(judgeGateStart({ ...goodGateStart(), log }, 451))
+    ).toEqual(["gate log started after the unlock"])
   })
 
   test("fails a gate that is not running as the gate user in the system domain", () => {
     expect(
       failedNames(
-        judgeGateStart({
-          ...goodGateStart(),
-          launchd: "\tstate = spawn scheduled\n\tdomain = user/501\n",
-        })
+        judgeGateStart(
+          {
+            ...goodGateStart(),
+            launchd: "\tstate = spawn scheduled\n\tdomain = user/501\n",
+            processes: GATE_PS.replace("  451 ", "  501 "),
+          },
+          451
+        )
       )
     ).toEqual([
       "gate launchd state running",
-      "gate runs as _eidogate in the system domain, no login session",
+      "gate launchd domain system, no login session",
+      "gate process runs as _eidogate",
     ])
   })
 
   test("names every file that holds the passphrase, and never prints it", () => {
     const secret = goodGateStart().secret
-    const checks = judgeGateStart({
-      ...goodGateStart(),
-      scanned: [
-        { name: "gate.err.log", text: `argv ${secret}\n` },
-        { name: "plist", text: "clean" },
-        { name: "ps", text: `node ${secret}` },
-      ],
-    })
+    const checks = judgeGateStart(
+      {
+        ...goodGateStart(),
+        scanned: [
+          { name: "gate.err.log", text: `argv ${secret}\n` },
+          { name: "plist", text: "clean" },
+          { name: "ps", text: `node ${secret}` },
+        ],
+      },
+      451
+    )
     const leak = checks.find((c) => c.name === "passphrase leak scan")
     expect(leak).toEqual({
       name: "passphrase leak scan",
@@ -1007,7 +1021,7 @@ describe("judgeGateStart", () => {
 
   test("fails the leak scan when no passphrase was given", () => {
     expect(
-      failedNames(judgeGateStart({ ...goodGateStart(), secret: "" }))
+      failedNames(judgeGateStart({ ...goodGateStart(), secret: "" }, 451))
     ).toEqual(["passphrase leak scan"])
   })
 })

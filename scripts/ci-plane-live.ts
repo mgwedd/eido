@@ -1119,6 +1119,8 @@ export type GateStartFacts = {
   log: string
   /** `launchctl print system/com.eido.plane.gate`, undefined when not loaded. */
   launchd: string | undefined
+  /** `ps -axww -o uid=,command=`: launchd runs the launcher as root, which drops to the gate user. */
+  processes: string
   /** Every file that could hold the passphrase, with its text. */
   scanned: readonly { name: string; text: string }[]
   /** The generated passphrase; never printed. */
@@ -1145,7 +1147,7 @@ function logEvents(log: string): string[] {
 }
 
 /** The real gate, started by launchd with the passphrase from `host keychain set` (#821, #824). */
-export function judgeGateStart(f: GateStartFacts): Check[] {
+export function judgeGateStart(f: GateStartFacts, gateUid: number): Check[] {
   const events = logEvents(f.log)
   const unlock = events
     .map((e, i) => ({ e, i }))
@@ -1175,11 +1177,18 @@ export function judgeGateStart(f: GateStartFacts): Check[] {
           "gate launchd state running",
           f.launchd === undefined ? "not loaded" : "not running"
         ),
-    has(/^\s*username = _eidogate\s*$/m) && has(/^\s*domain = system\s*$/m)
-      ? pass("gate runs as _eidogate in the system domain, no login session")
+    has(/^\s*domain = system\s*$/m)
+      ? pass("gate launchd domain system, no login session")
+      : fail("gate launchd domain system, no login session", "no domain line"),
+    f.processes
+      .split("\n")
+      .some((line) =>
+        new RegExp(`^\\s*${String(gateUid)}\\s+.*\\./src/main\\.ts`).test(line)
+      )
+      ? pass("gate process runs as _eidogate")
       : fail(
-          "gate runs as _eidogate in the system domain, no login session",
-          "no username or domain line"
+          "gate process runs as _eidogate",
+          `no process of uid ${String(gateUid)} running ./src/main.ts`
         )
   )
   if (f.secret === "")
@@ -1633,16 +1642,20 @@ function leakSurface(): { name: string; text: string }[] {
   return out
 }
 
-function gateStart(secret: string): Check[] {
+function gateStart(secret: string, ids: PlaneIds): Check[] {
   const printed = run("/bin/launchctl", ["print", "system/com.eido.plane.gate"])
   const info = gateSecurity(["show-keychain-info", GATE_KEYCHAIN])
   return [
-    ...judgeGateStart({
-      log: readText(GATE_LOG),
-      launchd: printed.status === 0 ? printed.stdout : undefined,
-      scanned: leakSurface(),
-      secret,
-    }),
+    ...judgeGateStart(
+      {
+        log: readText(GATE_LOG),
+        launchd: printed.status === 0 ? printed.stdout : undefined,
+        processes: run("/bin/ps", ["-axww", "-o", "uid=,command="]).stdout,
+        scanned: leakSurface(),
+        secret,
+      },
+      ids.gate
+    ),
     ...judgeKeychainConfigured(info.stdout + info.stderr),
   ]
 }
@@ -1803,7 +1816,7 @@ function verifyPart(part: string, flags: Flags, secret: string): Check[] {
     case "keychain-default":
       return gateKeychainDefault()
     case "gate-start":
-      return gateStart(secret)
+      return gateStart(secret, ids)
     case "removed":
       return removed(flags)
     default:
