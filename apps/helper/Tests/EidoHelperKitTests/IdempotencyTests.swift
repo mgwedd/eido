@@ -31,7 +31,7 @@ final class IdempotencyTests: XCTestCase {
   @MainActor func makeHandler(
     store: FakeStore, journal: IdempotencyJournal?,
     operationSeconds: TimeInterval = BridgeLimits.operationSeconds,
-    roots: ApprovedRoots = ApprovedRoots(roots: []),
+    roots: any RootAdmission = ApprovedRoots(roots: []),
     log: @escaping @Sendable (String) -> Void = { _ in }
   ) throws -> BridgeHandler {
     let helper = directory + "/file-helper"
@@ -325,6 +325,58 @@ final class IdempotencyTests: XCTestCase {
     XCTAssertEqual(logged.lines, ["file op not run: budget spent before the helper started"])
   }
 
+  /// A file op the approved root admits, so the answer depends only on what the double does.
+  func listRequest(_ root: ApprovedRoot) throws -> Data {
+    try JSONSerialization.data(withJSONObject: [
+      "op": "file",
+      "request": [
+        "op": "list",
+        "root": ["path": root.path, "dev": root.dev, "ino": root.ino, "trashDir": ".eido-trash"],
+        "path": ".",
+      ],
+    ] as [String: Any])
+  }
+
+  @MainActor func testAFileChildKilledAtItsDeadlineAnswersTimeoutNotUnavailable() async throws {
+    let root = try approvedRoot(try canonical(directory), "root")
+    let handler = try makeHandler(
+      store: FakeStore(), journal: try openJournal(), roots: ApprovedRoots(roots: [root]))
+    let request = try listRequest(root)
+    // Each outcome with its answer: only a child killed at its deadline may have changed files
+    // without the bridge knowing, so only that one is `timeout`.
+    let outcomes: [(ProcessOutcome, String)] = [
+      (.timedOut, "timeout"),
+      (.exited(status: 1, stdout: Data(), stderr: Data()), "unavailable"),
+      (.failedToStart, "unavailable"),
+    ]
+    for (outcome, code) in outcomes {
+      runner.outcome = outcome
+      let answer = await handler.handle(request)
+      XCTAssertEqual(try failureCode(answer), code, "\(outcome)")
+    }
+  }
+
+  @MainActor func testACheckBeforeTheChildThatNeverReturnsIsStoppedAtTheBudget() async throws {
+    let root = try approvedRoot(try canonical(directory), "root")
+    let blocking = BlockingRoots(admitting: root)
+    let logged = LogBox()
+    let handler = try makeHandler(
+      store: FakeStore(), journal: try openJournal(), operationSeconds: 0.3, roots: blocking,
+      log: { logged.add($0) })
+    let started = Date()
+    let answer = await handler.handle(try listRequest(root))
+    let elapsed = Date().timeIntervalSince(started)
+    XCTAssertEqual(try failureCode(answer), "unavailable")
+    XCTAssertGreaterThanOrEqual(elapsed, 0.25, "the budget is the limit, not an early refusal")
+    XCTAssertLessThan(elapsed, 3, "a stuck check does not hold the answer past the budget")
+    // The check finishes late and says yes: it must not start a child now.
+    blocking.release()
+    try await Task.sleep(nanoseconds: 300_000_000)
+    XCTAssertEqual(runner.calls, [], "a check that finished after the budget starts nothing")
+    XCTAssertEqual(
+      logged.lines, ["file op not run: a check before the helper started outlasted the budget"])
+  }
+
   // MARK: The journal
 
   func testAnEntryIsPrivateAndNamedByTheKeysHash() throws {
@@ -426,5 +478,18 @@ final class LogBox: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return collected
+  }
+}
+
+/// An approved-roots check that blocks until released, as a hung file system call would. It
+/// admits `root` once released.
+final class BlockingRoots: RootAdmission, @unchecked Sendable {
+  private let gate = DispatchSemaphore(value: 0)
+  private let root: ApprovedRoot
+  init(admitting root: ApprovedRoot) { self.root = root }
+  func release() { gate.signal() }
+  func admits(_ target: FileTarget) -> Bool {
+    _ = gate.wait(timeout: .now() + 10)
+    return ApprovedRoots(roots: [root]).admits(target)
   }
 }

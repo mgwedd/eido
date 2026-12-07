@@ -949,7 +949,7 @@ final class BridgeTests: XCTestCase {
     XCTAssertEqual(entries(copies), [], "a refused start left a copy")
     let server = try startBridge(options, runner: runner) { FakeStore() }
     XCTAssertEqual(lstat(options.socket, &info), 0)
-    XCTAssertEqual(server.handler.roots, ApprovedRoots.none, "no list must approve nothing")
+    XCTAssertEqual(server.handler.roots as? ApprovedRoots, ApprovedRoots.none, "no list must approve nothing")
     server.stop()
     server.removeFileHelperCopy()
     XCTAssertEqual(entries(copies), [])
@@ -963,7 +963,7 @@ final class BridgeTests: XCTestCase {
     var listed = options
     listed.fileRoots = list
     let withRoots = try startBridge(listed, runner: runner) { FakeStore() }
-    XCTAssertEqual(withRoots.handler.roots, ApprovedRoots(roots: [approved]))
+    XCTAssertEqual(withRoots.handler.roots as? ApprovedRoots, ApprovedRoots(roots: [approved]))
     withRoots.stop()
     withRoots.removeFileHelperCopy()
   }

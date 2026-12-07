@@ -243,6 +243,23 @@ unix("file helper through the session bridge", () => {
     db.close()
   })
 
+  test("a file op the bridge stopped at its deadline is outcome_unknown, not a helper failure (#1049)", async () => {
+    const db = openControlDb(":memory:")
+    await signedFileRoots(db, { roots: [{ id: "docs", root: DOCS }] })
+    const bridge = await fake(() => ({ json: { ok: false, code: "timeout" } }))
+    const outcome = await createFile(
+      db,
+      fileHelper(pin, createSessionBridge(bridge.socketPath, TEST_OWNER_UID)),
+      {
+        rootId: "docs",
+        path: "notes/lorem.txt",
+        content: new TextEncoder().encode("lorem-ipsum-file-body"),
+      }
+    )
+    expect(outcome).toEqual({ ok: false, code: "outcome_unknown" })
+    db.close()
+  })
+
   test("a refused connection is session_unavailable and nothing is spawned", async () => {
     const { dir: parent, remove } = socketDir()
     cleanups.push(remove)
@@ -518,6 +535,15 @@ describe("file helper bridge deadline and causes", () => {
     expect(bridge.calls).toEqual([
       expect.objectContaining({ timeoutMs: 55_000 }),
     ])
+  })
+
+  test("the bridge's timeout code is a helper failure whose outcome is unknown, unlike its other refusals", async () => {
+    const error = await fileHelper(
+      pin,
+      answeringBridge({ ok: false, code: "timeout" })
+    )(identify).catch((e: unknown) => e)
+    expect(error).toMatchObject({ message: "file helper failed" })
+    expect(outcomeUnknown(error)).toBe(true)
   })
 
   test("a timeout after the request was sent is a helper failure whose outcome is unknown", async () => {
