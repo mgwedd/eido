@@ -165,6 +165,36 @@ Paths come from one place: `infra/backup/config.ts` reads the data directories f
 
 A failed run logs `ERROR run: ...` to `~/Library/Logs/eido/backup.log` and exits 1. `backup check` exits 1 when the drive is absent, the repository has no snapshot, or the newest is over 36 hours old, so it is safe to wire into anything that watches exit codes. Showing a failure beyond the log and `check` (for example on the Today page) is an open question in #30; no UI is built for it here.
 
+## Audit review for the dogfood week (#1094)
+
+A read-only command for the review in #41: it answers whether the audit log, the executed writes and the Gmail mark-reads of the week hold up. It prints counts, categories, reason codes and times only. It never prints a subject, address, message id, payload or free-text reason.
+
+```bash
+pnpm --filter @eido/infra audit-review <control-db> <data-db> [--json]
+```
+
+Run it on **copies**: a restore into a scratch directory (`infra/backup-restore.md`) gives restored `eido-control.db` and `eido-data.db` files to point it at; remove the scratch directory afterwards, since it holds plaintext copies. Both files are opened read-only and the command never creates a missing file, so a live database is not changed either, but a copy keeps a review from competing with the running gate.
+
+| Check | What it reports                                                                                                                                                                                                 | Fails the run |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| 1     | The audit chain verifies from genesis (the same verifier the backup runs).                                                                                                                                      | yes           |
+| 2     | Every executed write maps to a signed approval (approval tier) or to an automatic action with an inverse, to an `execute` audit row, and to no rejected or forbidden intent. Rule failures are counted by code. | yes           |
+| 3     | Executed writes whose payload hash differs where it was recorded: the stored payload, the hash the owner signed, or the audit transitions.                                                                      | yes           |
+| 4     | Intents by tier and state, rejections by reason code, edited, executed, failed and undone counts.                                                                                                               | no            |
+| 5     | Approvals per UTC day and the largest burst inside 60 seconds.                                                                                                                                                  | no            |
+| 6     | Connectors whose breaker is open now, and connectors the gate disabled (by audit action).                                                                                                                       | no            |
+| 7     | Every Gmail mark-read has an Activity row (its `execute` audit row), an undone or available undo, and its messages are still in the index.                                                                      | yes           |
+
+Exit codes: `0` when checks 1, 2, 3 and 7 pass, `1` when one fails (the output names it), `2` for a usage error or a database that is missing or unreadable.
+
+What the databases do not store is printed as `UNAVAILABLE` with the reason, and does not change the exit code. They are not guessed at:
+
+- Breaker opens over the week: the gate keeps each connector's current health, not a record of its opens. Check 6 shows the breakers open now and the gate's `connector.disabled_*` audit rows.
+- Truncation flags and token-budget refusals: neither is written to either database.
+- Marked-read messages still among triage and replies-owed candidates: no store records a message's read state, so a message that dropped out of those lists cannot be told from one that never qualified. Check 7 covers the index (`documents`) only.
+
+Tests (`infra/audit-review/*.test.ts`) run against a synthetic fixture week and seed one fault per check, plus a test that planted personal strings never reach the output and one that the files are unchanged after a run.
+
 ## Host checks and llama-server (#29)
 
 `pnpm --filter @eido/infra host check` checks that FileVault is on and Tailscale is running; it only reads. `pnpm --filter @eido/infra llama <verify|launch|check-template|install|status|…>` runs `llama-server` on `127.0.0.1` from the pin in `infra/model.lock`, and refuses to start when the binary or model does not match it. The runbook, with the recorded results and how to update the pin, is `infra/llama-server.md`.
