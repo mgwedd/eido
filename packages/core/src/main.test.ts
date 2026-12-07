@@ -732,7 +732,9 @@ describe("runDataPlane", () => {
       .split("\n")
       .map((line): unknown => JSON.parse(line))
       // The Things sync reports an unreachable gate on its own; this test is about start and stop.
-      .filter((line) => !String(field(line, "event")).startsWith("things_"))
+      .filter(
+        (line) => !/^(things|messages)_/.test(String(field(line, "event")))
+      )
     expect(lines).toMatchObject([
       {
         event: "started",
@@ -2247,7 +2249,7 @@ describe("holdUntilStopped", () => {
       .trim()
       .split("\n")
       .map((line) => field(JSON.parse(line), "event"))
-      .filter((event) => !String(event).startsWith("things_"))
+      .filter((event) => !/^(things|messages)_/.test(String(event)))
     expect(events).toEqual(["started", "listening", "stopped"])
   })
   it("lets a write whose audit is in flight finish before it closes eido-data.db", async () => {

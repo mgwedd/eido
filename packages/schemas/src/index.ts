@@ -138,6 +138,7 @@ export {
   validateGateMessagesSyncPage,
   validateGateMessagesSyncRequest,
   validateMessagesReaderConversations,
+  validateMessagesReaderDoctor,
   validateMessagesReaderPresent,
   validateMessagesReaderRequest,
   validateMessagesReaderResponse,
