@@ -28,4 +28,4 @@
 
 - The PR body says `Closes #N`. Tick acceptance criteria as they are met. A finding that changes the scope goes in an issue comment.
 - Create issues with `gh issue create --repo mgwedd/eido --title ... --label ... --assignee ... --body-file ...`.
-- No AI attribution or model identifiers in issue or PR bodies.
+- Attribution rules: `.claude/rules/conventional-commits.md`.
