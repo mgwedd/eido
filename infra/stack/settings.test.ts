@@ -92,6 +92,29 @@ describe("settingProblem", () => {
     ).toBeUndefined()
   })
 
+  it.each([
+    "http://192.0.2.1:8787",
+    "https://127.0.0.1:8787",
+    "http://127.0.0.1:8787/v1",
+  ])(
+    "refuses the Headroom URL %s, which the gate would not start with",
+    (url) => {
+      expect(settingProblem("EIDO_HEADROOM_URL", url)).toMatch(/loopback only/)
+    }
+  )
+
+  it("accepts a loopback Headroom URL and an absolute socket, and refuses a relative one", () => {
+    expect(
+      settingProblem("EIDO_HEADROOM_URL", "http://127.0.0.1:9100")
+    ).toBeUndefined()
+    expect(
+      settingProblem("EIDO_HEADROOM_SOCKET", "/var/run/headroom.sock")
+    ).toBeUndefined()
+    expect(settingProblem("EIDO_HEADROOM_SOCKET", "headroom.sock")).toBe(
+      "EIDO_HEADROOM_SOCKET must be an absolute path"
+    )
+  })
+
   it("refuses a value it cannot write back on one line", () => {
     expect(settingProblem("EIDO_BRIDGE_USERNAME", "a\nb")).toBe(
       "EIDO_BRIDGE_USERNAME must be one line"

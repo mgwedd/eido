@@ -191,6 +191,13 @@ export { validateConnectorManifest } from "./manifest"
 export { REVIEWED_MANIFESTS } from "./reviewed-manifests"
 export { WEB_PUSH_HOSTS } from "./web-push"
 export { INFERENCE_VENDOR_HOSTS } from "./inference-vendors"
+export {
+  HEADROOM_DEFAULT_PORT,
+  HEADROOM_SOCKET_ENV,
+  HEADROOM_URL_ENV,
+  parseHeadroomSetting,
+} from "./headroom-setting"
+export type { HeadroomLoopbackHost, HeadroomSetting } from "./headroom-setting"
 export { gateAuditDisplayActor } from "./gate-audit-display"
 export { allDayDate, appleEventDatesError } from "./apple-dates"
 export {

@@ -15,7 +15,9 @@ import {
   egressJob,
   egressRules,
   egressTargets,
+  headroomLocal,
   isHostName,
+  type LocalEndpoint,
 } from "./egress.ts"
 
 /** A committed manifest with no remote hosts, its local endpoints replaced: valid in every other field. */
@@ -42,7 +44,7 @@ describe("isHostName", () => {
 
 describe("egressTargets", () => {
   it("lists the committed manifests' hosts with the gate's own, and the Bridge ports on loopback", () => {
-    expect(egressTargets(REVIEWED_MANIFESTS)).toEqual({
+    expect(egressTargets(REVIEWED_MANIFESTS, {})).toEqual({
       hosts: [
         "api.anthropic.com",
         "api.openai.com",
@@ -62,7 +64,7 @@ describe("egressTargets", () => {
   })
 
   it("allows the host of every remote inference vendor, and the hosts the proxy calls are the ones in the list", () => {
-    const { hosts } = egressTargets(REVIEWED_MANIFESTS)
+    const { hosts } = egressTargets(REVIEWED_MANIFESTS, {})
     for (const host of Object.values(INFERENCE_VENDOR_HOSTS)) {
       expect(isHostName(host)).toBe(true)
       expect(hosts).toContain(host)
@@ -75,19 +77,28 @@ describe("egressTargets", () => {
   })
 
   it("allows the gate to reach Headroom on its default loopback port", () => {
-    expect(egressTargets({}).local).toEqual([{ host: "127.0.0.1", port: 8787 }])
+    expect(egressTargets({}, {}).local).toEqual([
+      { host: "127.0.0.1", port: 8787 },
+    ])
   })
 
-  it("stops on a base loopback endpoint that is not loopback", () => {
+  it("stops on a Headroom setting the gate would refuse to start with", () => {
     expect(() =>
-      egressTargets({}, [], [{ host: "192.0.2.1", port: 8787 }])
-    ).toThrow(
-      "the base list: local endpoint 192.0.2.1:8787 is not 127.0.0.1 or ::1"
-    )
+      egressTargets({}, { EIDO_HEADROOM_URL: "http://192.0.2.1:8787" })
+    ).toThrow(/EIDO_HEADROOM_URL must be .* \(loopback only\)/)
+    expect(() =>
+      egressTargets(
+        {},
+        {
+          EIDO_HEADROOM_URL: "http://127.0.0.1:8787",
+          EIDO_HEADROOM_SOCKET: "/var/run/headroom.sock",
+        }
+      )
+    ).toThrow(/alternatives/)
   })
 
   it("allows every Web Push host the gate sends to, each a plain name pf can resolve", () => {
-    const { hosts } = egressTargets(REVIEWED_MANIFESTS)
+    const { hosts } = egressTargets(REVIEWED_MANIFESTS, {})
     for (const host of WEB_PUSH_HOSTS) {
       expect(isHostName(host)).toBe(true)
       expect(hosts).toContain(host)
@@ -102,11 +113,11 @@ describe("egressTargets", () => {
       "proton-again": REVIEWED_MANIFESTS["proton-mail"],
     }
     expect(
-      egressTargets(
-        manifests,
-        [{ host: "API.Example.com." }, { host: "gmail.googleapis.com" }],
-        []
-      )
+      // Headroom on the Bridge IMAP port: the endpoint is listed once.
+      egressTargets(manifests, { EIDO_HEADROOM_URL: "http://127.0.0.1:1143" }, [
+        { host: "API.Example.com." },
+        { host: "gmail.googleapis.com" },
+      ])
     ).toEqual({
       hosts: [
         "api.example.com",
@@ -128,13 +139,76 @@ describe("egressTargets", () => {
       broken: { name: "broken" },
     }
     expect(() =>
-      egressTargets(manifests, [{ host: "bad host" }, { host: "203.0.113.7" }])
+      egressTargets(manifests, {}, [
+        { host: "bad host" },
+        { host: "203.0.113.7" },
+      ])
     ).toThrow(
       'the base list: "bad host" is not a host name; ' +
         'the base list: "203.0.113.7" is not a host name; ' +
         "the broken manifest is not a valid connector manifest; " +
         "proton-mail: local endpoint localhost:1143 is not 127.0.0.1 or ::1"
     )
+  })
+})
+
+// The same table, with the same literals, is run against the gate's own config in
+// packages/gate/src/main.test.ts (`gateConfig(...).headroom`). The gate and the plan read the
+// setting with one function; these literals fail when either side's result moves off them.
+const HEADROOM_CASES: ReadonlyArray<{
+  name: string
+  settings: Record<string, string>
+  local: LocalEndpoint[]
+}> = [
+  { name: "unset", settings: {}, local: [{ host: "127.0.0.1", port: 8787 }] },
+  {
+    name: "a URL with another port",
+    settings: { EIDO_HEADROOM_URL: "http://127.0.0.1:9100" },
+    local: [{ host: "127.0.0.1", port: 9100 }],
+  },
+  {
+    name: "a URL with no port",
+    settings: { EIDO_HEADROOM_URL: "http://127.0.0.1" },
+    local: [{ host: "127.0.0.1", port: 8787 }],
+  },
+  {
+    name: "an IPv6 loopback URL",
+    settings: { EIDO_HEADROOM_URL: "http://[::1]:9100/" },
+    local: [{ host: "::1", port: 9100 }],
+  },
+  {
+    name: "a Unix socket",
+    settings: { EIDO_HEADROOM_SOCKET: "/var/run/headroom.sock" },
+    local: [],
+  },
+]
+
+describe("Headroom setting and the pf plan", () => {
+  it.each(HEADROOM_CASES)("$name", ({ settings, local }) => {
+    expect(headroomLocal(settings)).toEqual(local)
+    const plan = egressTargets({}, settings).local
+    expect(plan).toEqual(local)
+  })
+
+  it("opens the configured port in the rules and not the default one", () => {
+    const { local } = egressTargets(REVIEWED_MANIFESTS, {
+      EIDO_HEADROOM_URL: "http://127.0.0.1:9100",
+    })
+    const rules = egressRules({ uid: 451, local })
+    expect(rules).toContain(
+      "to 127.0.0.1 port { 1025, 1143, 9100 } user 451 flags S/SA keep state"
+    )
+    expect(rules).not.toContain("8787")
+  })
+
+  it("opens no loopback port for Headroom on a Unix socket", () => {
+    const { local } = egressTargets(REVIEWED_MANIFESTS, {
+      EIDO_HEADROOM_SOCKET: "/var/run/headroom.sock",
+    })
+    expect(local).toEqual([
+      { host: "127.0.0.1", port: 1025 },
+      { host: "127.0.0.1", port: 1143 },
+    ])
   })
 })
 
@@ -253,7 +327,7 @@ describe.skipIf(process.platform !== "darwin")(
         file,
         egressRules({
           uid: 451,
-          local: egressTargets(REVIEWED_MANIFESTS).local,
+          local: egressTargets(REVIEWED_MANIFESTS, {}).local,
         })
       )
       const out = execFileSync(

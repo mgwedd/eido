@@ -8,6 +8,8 @@ import { createPublicKey } from "node:crypto"
 import { posix, win32 } from "node:path"
 import { parseEnv } from "node:util"
 
+import { parseHeadroomSetting } from "@eido/schemas"
+
 import { OVERRIDES as LLAMA_OVERRIDES } from "../llama/config.ts"
 import { parsePort } from "../tailscale/serve-routes.ts"
 import {
@@ -71,6 +73,7 @@ const PATH_KEYS: ReadonlySet<string> = new Set([
   "EIDO_FILE_HELPER_PATH",
   "EIDO_BRIDGE_CERT_PATH",
   "EIDO_GATE_VAULT_FILE",
+  "EIDO_HEADROOM_SOCKET",
 ])
 
 /** Settings that are a flag: `0` or `1`. */
@@ -176,6 +179,13 @@ export function settingProblem(key: string, value: string): string | undefined {
     return `${key} must be an absolute path`
   if (FLAG_KEYS.has(key) && value !== "" && value !== "0" && value !== "1")
     return `${key} must be 0 or 1`
+  if (key === "EIDO_HEADROOM_URL" && value !== "") {
+    try {
+      parseHeadroomSetting({ [key]: value })
+    } catch (error) {
+      return (error as Error).message
+    }
+  }
   if (key === "EIDO_PROTON_USERNAME" && value !== "" && !value.includes("@"))
     return `${key} must be an address`
   if (JSON_OBJECT_KEYS.has(key) && value !== "" && !isJsonObject(value))

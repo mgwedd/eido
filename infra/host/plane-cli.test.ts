@@ -110,6 +110,43 @@ describe("host plane plan", () => {
     expect(script).toContain("<string>/usr/local/bin/node</string>")
   })
 
+  it("opens the pf loopback port for the Headroom address in stack.env and hands the gate the same setting (#1076)", async () => {
+    const h = harness(HOST, {
+      files: {
+        [SETTINGS]: {
+          text: "EIDO_HEADROOM_URL=http://127.0.0.1:9100\n",
+          mode: 0o100600,
+        },
+      },
+    })
+    expect(await plane(["plan"], h.deps)).toBe(0)
+    const script = h.out.join("\n")
+    expect(script).toContain(
+      "to 127.0.0.1 port { 1025, 1143, 9100 } user 451 flags S/SA keep state"
+    )
+    expect(script).not.toContain("8787")
+    expect(script).toContain(
+      "<key>EIDO_HEADROOM_URL</key>\n    <string>http://127.0.0.1:9100</string>"
+    )
+  })
+
+  it("opens no Headroom port for a Unix socket in stack.env", async () => {
+    const h = harness(HOST, {
+      files: {
+        [SETTINGS]: {
+          text: "EIDO_HEADROOM_SOCKET=/var/run/headroom.sock\n",
+          mode: 0o100600,
+        },
+      },
+    })
+    expect(await plane(["plan"], h.deps)).toBe(0)
+    const script = h.out.join("\n")
+    expect(script).toContain("port { 1025, 1143 } user 451")
+    expect(script).toContain(
+      "<key>EIDO_HEADROOM_SOCKET</key>\n    <string>/var/run/headroom.sock</string>"
+    )
+  })
+
   it("refuses a stack.env the stack itself would refuse", async () => {
     const h = harness(HOST, {
       files: { [SETTINGS]: { text: "", mode: 0o100644 } },

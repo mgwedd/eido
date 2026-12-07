@@ -355,7 +355,7 @@ The gate is the only process that holds credentials and talks to outside service
 | `api.openai.com`                    | Remote inference, OpenAI (same list)                                                                         |
 | `generativelanguage.googleapis.com` | Remote inference, Gemini (same list)                                                                         |
 | `127.0.0.1:1025`, `:1143`           | Proton Bridge SMTP and IMAP (Proton Mail manifest `egress.local`)                                            |
-| `127.0.0.1:8787`                    | Headroom's default address, for a bucket with `headroomProxy` (`BASE_LOCAL` in `infra/host/egress.ts`)       |
+| `127.0.0.1:8787`                    | Headroom (`headroomProxy`): the default, or the `EIDO_HEADROOM_URL` port (`headroomLocal` in `egress.ts`)    |
 
 The list is the output of `egressTargets` for the manifests on `main`; the infra tests pin it. A new connector manifest adds its hosts the next time you run the plan.
 
@@ -363,7 +363,7 @@ The list is the output of `egressTargets` for the manifests on `main`; the infra
 
 A bucket whose provider sets `headroomProxy` (ADR 0012, amendment for #1056) sends its vendor request to Headroom on loopback, which compresses it and forwards it to the vendor. This is the gate's only use of Headroom, and it adds a local process that sees the vendor key header and the prompt text.
 
-- Where: the gate dials `http://127.0.0.1:8787` by default. `EIDO_HEADROOM_URL` names another loopback address, and `EIDO_HEADROOM_SOCKET` an absolute Unix socket path; setting both, a non-loopback host, `https`, a path, a query or credentials stops the gate at startup. pf allows only the default port. Another port needs it added to `BASE_LOCAL` and a new plan. A Unix socket needs no rule.
+- Where: the gate dials `http://127.0.0.1:8787` by default. `EIDO_HEADROOM_URL` names another loopback address, and `EIDO_HEADROOM_SOCKET` an absolute Unix socket path; setting both, a non-loopback host, `https`, a path, a query or credentials stops the gate at startup. Both settings go in `stack.env`: `host plane` reads them from there (or the environment) for the pf rule and gives the gate daemon the same values, through the one reader `parseHeadroomSetting` in `@eido/schemas`, so the port pf opens is the port the gate dials. A different port takes effect with the next `host plane` run; a value the gate would refuse stops the plan. A Unix socket is not TCP and needs no pf rule, so the plan opens no loopback port for it.
 - Outbound: Headroom's own calls to the vendor go to the three vendor hosts above. When Headroom runs as the gate user they fall under the allowlist, so no other host is added for it. A Headroom that runs as another user is not limited by this anchor.
 - Start it yourself. The gate never starts, stops or restarts Headroom, and the stack supervisor does not manage it. When nothing answers, the gate sends the request directly with the same checks, and the audit row says `headroom: unavailable`.
 - Allowed flags: the gate sends one non-streaming request and reads one reply.

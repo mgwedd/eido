@@ -214,7 +214,7 @@ export async function plane(
       node: values.node ?? deps.execPath,
       tailnetHost,
       settings,
-      allowlist: egressTargets(deps.manifests),
+      allowlist: egressTargets(deps.manifests, settings),
       ...(bridge === undefined ? {} : { bridge }),
       ...(egress === undefined
         ? {}
