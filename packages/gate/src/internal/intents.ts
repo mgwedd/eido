@@ -125,7 +125,11 @@ const EDGES: Readonly<
     rejected: ["policy"],
   },
   pending: { approved: ["approver"], rejected: ["approver", "system"] },
-  approved: { executed: ["executor"], failed: ["executor"] },
+  // The owner's answer for a write with an unknown outcome (#981) takes the same two edges.
+  approved: {
+    executed: ["executor", "approver"],
+    failed: ["executor", "approver"],
+  },
   rejected: {},
   executed: {},
   failed: {},

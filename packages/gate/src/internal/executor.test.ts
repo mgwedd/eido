@@ -11,7 +11,7 @@ import { openControlDb } from "./control-db"
 import { createExecutor } from "./executor"
 import type { UpstreamRequest, UpstreamWriter, WriteRequest } from "./executor"
 import { intentHistory, intentStatus, propose } from "./intents"
-import { retry } from "./phone/approvals"
+import { resolve, retry } from "./phone/approvals"
 import type { GateRequest } from "./http"
 import {
   SessionBridgeOutcomeUnknownError,
@@ -822,6 +822,224 @@ describe("executor", () => {
       })
       expect(f.transport).toHaveBeenCalledTimes(1)
     })
+  })
+
+  describe("owner resolve of an unknown outcome (#981)", () => {
+    const resolveRequest = (body: unknown): GateRequest => ({
+      method: "POST",
+      path: "/executions/x/resolve",
+      query: new URLSearchParams(),
+      headers: {
+        host: "gate.example.invalid",
+        contentType: "application/json",
+      },
+      body: () => Promise.resolve({ ok: true, text: JSON.stringify(body) }),
+    })
+    const answer = (id: string, happened: boolean) =>
+      resolve(
+        { db: s.db, policy: s.policy, webAuthn: WEBAUTHN },
+        resolveRequest({ happened }),
+        id
+      )
+    /** A write the executor sent and never heard back from: approved, claimed, no result. */
+    async function unknownWrite() {
+      const f = fixture()
+      f.transport.mockRejectedValueOnce(new SessionBridgeOutcomeUnknownError())
+      expect(await f.executor.execute(f.id)).toEqual({
+        ok: false,
+        code: "outcome_unknown",
+      })
+      return f
+    }
+
+    it("marks the intent executed with one audit row when the owner says it happened, and never sends again", async () => {
+      const f = await unknownWrite()
+      const before = auditRows(s.db).length
+
+      expect(await answer(f.id, true)).toEqual({
+        status: 200,
+        body: { id: f.id, state: "executed" },
+      })
+
+      expect(intentStatus(s.db, f.id)?.state).toBe("executed")
+      const added = auditRows(s.db).slice(before)
+      expect(added).toHaveLength(1)
+      expect(added[0]).toMatchObject({
+        actor: "approver",
+        action: "intent.transition",
+        target: f.id,
+      })
+      expect(intentHistory(s.db, f.id).at(-1)).toMatchObject({
+        from: "approved",
+        to: "executed",
+        reason: "owner_resolved_happened",
+      })
+      // The retry is refused before anything is sent; the claim is kept.
+      expect((await f.executor.execute(f.id)).ok).toBe(false)
+      expect((await retryOf(f)).status).toBe(409)
+      expect(f.transport).toHaveBeenCalledTimes(1)
+      expect(attempts(f.id)).toEqual(["execute"])
+      expect(verifyChain(s.db).ok).toBe(true)
+    })
+
+    it("marks the intent failed when the owner says it did not happen, and never sends", async () => {
+      const f = await unknownWrite()
+      const before = auditRows(s.db).length
+
+      expect(await answer(f.id, false)).toEqual({
+        status: 200,
+        body: { id: f.id, state: "failed" },
+      })
+
+      expect(intentStatus(s.db, f.id)?.state).toBe("failed")
+      expect(auditRows(s.db).slice(before)).toMatchObject([
+        { actor: "approver", action: "intent.transition", target: f.id },
+      ])
+      expect(intentHistory(s.db, f.id).at(-1)).toMatchObject({
+        from: "approved",
+        to: "failed",
+        reason: "owner_resolved_not_happened",
+      })
+      expect((await retryOf(f)).status).toBe(409)
+      expect(f.transport).toHaveBeenCalledTimes(1)
+      expect(verifyChain(s.db).ok).toBe(true)
+    })
+
+    it("records no execution, so the resolved write has no Undo", async () => {
+      const f = await unknownWrite()
+      await answer(f.id, true)
+      expect(
+        s.db.prepare("SELECT 1 FROM executions WHERE intent_id=?").get(f.id)
+      ).toBeUndefined()
+      expect(await f.executor.undo(f.id)).toEqual({
+        ok: false,
+        code: "no_inverse",
+      })
+      expect(f.transport).toHaveBeenCalledTimes(1)
+    })
+
+    it("keeps the audit record to ids and hashes, with no payload text", async () => {
+      const f = await unknownWrite()
+      await answer(f.id, true)
+      const text = loggedText(s.db)
+      expect(text).not.toContain("msg-1")
+      expect(text).not.toContain("work")
+    })
+
+    it("refuses a second answer, whichever it is", async () => {
+      const f = await unknownWrite()
+      await answer(f.id, true)
+      const before = auditRows(s.db).length
+      for (const happened of [true, false]) {
+        const again = await answer(f.id, happened)
+        expect([again.status, again.body]).toMatchObject([
+          409,
+          { code: "outcome_not_unknown" },
+        ])
+      }
+      expect(auditRows(s.db)).toHaveLength(before)
+      expect(intentStatus(s.db, f.id)?.state).toBe("executed")
+    })
+
+    it("resolves once when two answers overlap", async () => {
+      const f = await unknownWrite()
+      const before = auditRows(s.db).length
+      const replies = await Promise.all([
+        answer(f.id, true),
+        answer(f.id, false),
+      ])
+      expect(replies.map((reply) => reply.status).sort()).toEqual([200, 409])
+      expect(auditRows(s.db)).toHaveLength(before + 1)
+      const winner = replies.find((reply) => reply.status === 200)
+      expect(winner?.body).toMatchObject({
+        state: intentStatus(s.db, f.id)?.state,
+      })
+    })
+
+    it("refuses an intent whose write was never claimed", async () => {
+      const f = fixture()
+      const reply = await answer(f.id, true)
+      expect([reply.status, reply.body]).toMatchObject([
+        409,
+        { code: "outcome_not_unknown" },
+      ])
+      expect(intentStatus(s.db, f.id)?.state).toBe("approved")
+    })
+
+    it("refuses a write the bridge refused before sending, which holds no claim", async () => {
+      const f = fixture()
+      f.transport.mockRejectedValueOnce(new SessionUnavailableError())
+      await f.executor.execute(f.id)
+      const reply = await answer(f.id, false)
+      expect(reply.status).toBe(409)
+      // The write is still waiting to run, and runs once the bridge is back.
+      expect((await f.executor.execute(f.id)).ok).toBe(true)
+    })
+
+    it("refuses a write that already ran and holds a result", async () => {
+      const f = fixture()
+      await f.executor.execute(f.id)
+      const reply = await answer(f.id, false)
+      expect(reply.status).toBe(409)
+      expect(intentStatus(s.db, f.id)?.state).toBe("executed")
+    })
+
+    it("refuses a write the executor already failed", async () => {
+      const f = fixture()
+      f.transport.mockRejectedValueOnce(new Error("synthetic upstream error"))
+      await f.executor.execute(f.id)
+      const reply = await answer(f.id, true)
+      expect(reply.status).toBe(409)
+      expect(intentStatus(s.db, f.id)?.state).toBe("failed")
+    })
+
+    it("answers 404 for an intent that does not exist", async () => {
+      fixture()
+      const reply = await answer("missing", true)
+      expect([reply.status, reply.body]).toMatchObject([
+        404,
+        { code: "not_found" },
+      ])
+    })
+
+    it("refuses while the write is still running", async () => {
+      const f = fixture()
+      let release: () => void = () => undefined
+      f.transport.mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            release = () => done({ upstreamRef: "ref", result: { labels: [] } })
+          })
+      )
+      const running = retryOf(f)
+      await new Promise((done) => setTimeout(done, 0))
+      const reply = await answer(f.id, false)
+      expect([reply.status, reply.body]).toMatchObject([
+        409,
+        { code: "outcome_not_unknown" },
+      ])
+      release()
+      expect((await running).status).toBe(200)
+      expect(intentStatus(s.db, f.id)?.state).toBe("executed")
+    })
+
+    function retryOf(f: ReturnType<typeof fixture>) {
+      return retry(
+        { db: s.db, policy: s.policy, webAuthn: WEBAUTHN },
+        {
+          method: "POST",
+          path: "/executions/x/retry",
+          query: new URLSearchParams(),
+          headers: {
+            host: "gate.example.invalid",
+            contentType: "application/json",
+          },
+          body: () => Promise.resolve({ ok: true, text: "{}" }),
+        },
+        f.id,
+        (id) => f.executor.execute(id)
+      )
+    }
   })
 
   it("keeps the Undo when the session bridge was not reached, then runs it once it is", async () => {
