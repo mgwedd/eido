@@ -122,6 +122,19 @@ describe("createAppleOnDeviceClient", () => {
     expect(fallbacks).toEqual([])
   })
 
+  it("sends a negative temperature as zero: the helper refuses below zero, and llama.cpp reads it as greedy", async () => {
+    const { client, local, fallbacks, helper } = await setup(
+      helperThat(() => reply('{"sensitive":false}'))
+    )
+    const result = await client.complete(
+      request({ kind: "propose.sensitivity", temperature: -1 })
+    )
+    expect(result.text).toBe('{"sensitive":false}')
+    expect(helper.responds()[0]?.["temperature"]).toBe(0)
+    expect(local.calls).toEqual([])
+    expect(fallbacks).toEqual([])
+  })
+
   it("sends the request's own kind, whichever task it is for", async () => {
     const { client, helper } = await setup(helperThat(() => reply("ok")))
     await client.complete(request({ kind: "digest.summarize" }))

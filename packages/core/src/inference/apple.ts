@@ -265,9 +265,12 @@ export function createAppleOnDeviceClient(
           prompt: input.prompt,
           instructions: input.instructions,
           ...(req.maxTokens === undefined ? {} : { maxTokens: req.maxTokens }),
+          // A negative temperature is core's request for greedy decoding (the sensitivity
+          // classifier and the extraction steps send -1). The helper accepts 0 to 2 and refuses
+          // anything else, which would send every such request to llama.cpp. Zero is greedy.
           ...(req.temperature === undefined
             ? {}
-            : { temperature: req.temperature }),
+            : { temperature: Math.max(0, req.temperature) }),
         },
         respondTimeoutMs,
         opts?.signal

@@ -819,7 +819,7 @@ host when #827 installs the LaunchAgent.
 ## On-device model
 
 Apple's on-device language model (`SystemLanguageModel`, macOS 26 and later, about
-3 billion parameters, a 4,096-token context) is a local inference provider for
+3 billion parameters, a 4,096-token context before macOS 27 and 8,192 tokens on macOS 27.2) is a local inference provider for
 core (#1064, ADR 0012, "Apple"). The helper runs one prompt on this Mac and returns
 the reply. Core's `apple-on-device` provider (`packages/core/src/inference/apple.ts`)
 is the client. Prompts hold mail and documents, so they never go to the gate and
@@ -855,7 +855,7 @@ that is empty or over 262,144 bytes is `failed`.
 
 Failure is `{"ok":false,"code":"..."}` with a code from `invalid_request`,
 `unknown_op`, `frame_too_large`, `unavailable` (the model is not available here),
-`context_exceeded` (instructions, prompt and reply do not fit 4,096 tokens),
+`context_exceeded` (instructions, prompt and reply do not fit the model's context),
 `timeout` (no reply within 60 seconds) and `failed`. A code never echoes a request
 value or reply text.
 
@@ -879,6 +879,8 @@ back to llama.cpp. The availability probe that precedes each prompt carries no
 text.
 
 The tests run a fake model on real sockets and read the source for network and
-Private Cloud Compute symbols. They do not run Apple's model: whether the live model
-answers on the owner's host, and how it behaves under a locked screen, is checked
-there (see the follow-up issues on the PR).
+Private Cloud Compute symbols. They do not run Apple's model. The live model was
+checked by hand on the owner's Mac (#1070, results in the issue): it answered every
+kind through this socket with the screen locked, and returned `context_exceeded` only
+past 8,192 tokens on macOS 27.2.1. Core still budgets 4,096 tokens, so it sends the
+helper less than the model could take and falls back earlier than it must.
