@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { ConnectorManifest } from "@eido/schemas"
 import { getPinnedManifest } from "./connectors"
 
 /** The gate host's local calendar day of `now`, as YYYY-MM-DD. */
@@ -18,12 +19,43 @@ export function nextLocalMidnight(now: number): number {
   ).getTime()
 }
 
-/** A connector's daily request limit from its pinned manifest, if it sets one. */
+/**
+ * The per-product daily request budget for a Google REST connector (Gmail, Drive): the Standard
+ * tier's cap of 5,000 requests per project and product (ADR 0014). The gate's
+ * `EIDO_GOOGLE_DAILY_REQUESTS` replaces it.
+ */
+export const GOOGLE_DAILY_REQUEST_LIMIT = 5000
+
+const configuredGoogleLimits = new WeakMap<DatabaseSync, number>()
+
+/** Sets the Google connectors' daily limit for this control database; called once at gate start. */
+export function configureGoogleDailyRequestLimit(
+  db: DatabaseSync,
+  limit: number
+): void {
+  configuredGoogleLimits.set(db, limit)
+}
+
+const isGoogleRest = (manifest: ConnectorManifest): boolean =>
+  manifest.egress.hosts.some(
+    ({ host }) => host === "googleapis.com" || host.endsWith(".googleapis.com")
+  )
+
+/**
+ * A connector's daily request limit. A limit in its pinned manifest wins; otherwise a connector that
+ * reaches a Google API gets the Google limit. Others have none.
+ */
 export function dailyRequestLimit(
   db: DatabaseSync,
   connector: string
 ): number | undefined {
-  return getPinnedManifest(db, connector)?.health?.rateLimit?.requestsPerDay
+  const manifest = getPinnedManifest(db, connector)
+  if (manifest === undefined) return undefined
+  const pinned = manifest.health?.rateLimit?.requestsPerDay
+  if (pinned !== undefined) return pinned
+  return isGoogleRest(manifest)
+    ? (configuredGoogleLimits.get(db) ?? GOOGLE_DAILY_REQUEST_LIMIT)
+    : undefined
 }
 
 /**
@@ -50,7 +82,7 @@ export function takeDailyRequest(
   return Number(result.changes) === 1
 }
 
-/** Requests the proxy sent today for a connector, from the stored day and count. */
+/** Requests the gate sent today for a connector, from the stored day and count. */
 export function requestsToday(
   row: { quota_day: unknown; quota_requests: unknown },
   now: number

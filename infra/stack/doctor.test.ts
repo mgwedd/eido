@@ -491,7 +491,7 @@ describe("runDoctor", () => {
     const m = machine()
     m.deps.env = { ...m.deps.env, EIDO_LLAMA_MODEL: "nope" }
     expect((await only(m, "llama-pin"))[0]?.summary).toBe(
-      'unknown model profile "nope"; the profiles are gemma-4-26b-a4b, qwen3.6-35b-a3b, gpt-oss-20b'
+      'unknown model profile "nope"; the profiles are gemma-4-26b-a4b, qwen3.6-35b-a3b, gpt-oss-20b, gemma-4-e4b'
     )
   })
 

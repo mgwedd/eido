@@ -11,7 +11,15 @@ import {
 } from "./gmail-writers"
 import type { ConnectorProbe } from "./connector-connect"
 import { recordConnectorAccountEmail } from "./connector-health"
+import { takeDailyRequest } from "./connector-quota"
 import { getPinnedManifest } from "./connectors"
+import {
+  MAX_INLINE_WAIT_MS,
+  MAX_WRITE_RETRIES,
+  isRateLimited,
+  parseRetryAfter,
+  retryDelayMs,
+} from "./google-rest"
 import type { UpstreamResult, WriteRequest, WriteTransport } from "./executor"
 import { authorizedCall } from "./vault/authorized-call"
 import { connectorRevocationDeps, refreshGoogleToken } from "./oauth-refresh"
@@ -33,7 +41,14 @@ type Options = {
   vault: Vault
   fetch?: typeof fetch
   clientId?: string
+  /** Clock, random source and wait for the daily budget and rate-limit retries; tests set them. */
+  now?: () => number
+  random?: () => number
+  sleep?: (ms: number) => Promise<void>
 }
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms))
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -99,6 +114,14 @@ function profileReadUrl(db: DatabaseSync, connector: string): string {
   return `https://${GMAIL_HOST}${PROFILE_PATH_PATTERN}`
 }
 
+/**
+ * One Gmail call with the compose client. Every call to Google, a retry or a failed one included,
+ * takes one request from the connector's daily budget; an empty budget stops the call, with no
+ * retry. A rate limit (429, or a 403 with a rate-limit reason) is retried up to MAX_WRITE_RETRIES
+ * times after the longer of `Retry-After` and an exponential wait, and a wait over MAX_INLINE_WAIT_MS
+ * fails the call instead of holding the executor. A 5xx is not retried: a send that reached Gmail
+ * before it failed would go out twice.
+ */
 async function call(
   options: Options,
   url: string,
@@ -106,43 +129,58 @@ async function call(
   init: { method: string; body?: string }
 ): Promise<Response> {
   const send = options.fetch ?? fetch
-  const response = await authorizedCall({
-    connector,
-    client: "write",
-    ...connectorRevocationDeps(options.db, options.vault, "gate"),
-    refresh: (refreshToken) =>
-      refreshGoogleToken(
-        {
-          vault: options.vault,
-          connector,
-          client: "write",
-          clientId: options.clientId,
-          ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-        },
-        refreshToken
-      ),
-    call: async (token) => {
-      const upstream = await send(url, {
-        method: init.method,
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(init.body === undefined
-            ? {}
-            : { "content-type": "application/json" }),
-        },
-        ...(init.body === undefined ? {} : { body: init.body }),
-        redirect: "manual",
-      })
-      if (upstream.status === 401)
-        void upstream.body?.cancel().catch(() => undefined)
-      return upstream
-    },
-  })
-  if (!response.ok) {
+  const now = options.now ?? Date.now
+  for (let retry = 0; ; retry += 1) {
+    const response = await authorizedCall({
+      connector,
+      client: "write",
+      ...connectorRevocationDeps(options.db, options.vault, "gate"),
+      refresh: (refreshToken) =>
+        refreshGoogleToken(
+          {
+            vault: options.vault,
+            connector,
+            client: "write",
+            clientId: options.clientId,
+            ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+          },
+          refreshToken
+        ),
+      call: async (token) => {
+        if (!takeDailyRequest(options.db, connector, now()))
+          throw new Error(`${connector} daily request budget spent`)
+        const upstream = await send(url, {
+          method: init.method,
+          headers: {
+            authorization: `Bearer ${token}`,
+            ...(init.body === undefined
+              ? {}
+              : { "content-type": "application/json" }),
+          },
+          ...(init.body === undefined ? {} : { body: init.body }),
+          redirect: "manual",
+        })
+        if (upstream.status === 401)
+          void upstream.body?.cancel().catch(() => undefined)
+        return upstream
+      },
+    })
+    if (response.ok) return response
+    const body = response.status === 403 ? await response.text() : ""
     void response.body?.cancel().catch(() => undefined)
+    if (isRateLimited(response.status, body) && retry < MAX_WRITE_RETRIES) {
+      const wait = retryDelayMs(
+        retry + 1,
+        parseRetryAfter(response.headers.get("retry-after"), now()),
+        options.random ?? Math.random
+      )
+      if (wait <= MAX_INLINE_WAIT_MS) {
+        await (options.sleep ?? sleep)(wait)
+        continue
+      }
+    }
     throw new Error(`gmail ${init.method} failed with ${response.status}`)
   }
-  return response
 }
 
 /** Each message's labels before the write, read through the pinned messages.get route. */
