@@ -5,6 +5,19 @@
 
 import { clearUserCaches } from "@/lib/clear-user-caches"
 
+/**
+ * The click handler for a Sign out link whose href is /auth/logout. In passkey mode it ends the
+ * gate session through performSignOut; with Auth0 the link is followed so the SDK logs out.
+ */
+export function interceptSignOut(event: { preventDefault(): void }): void {
+  const isAuth0 =
+    typeof process !== "undefined" &&
+    process.env["NEXT_PUBLIC_AUTH0_ENABLED"] === "true"
+  if (isAuth0) return
+  event.preventDefault()
+  void performSignOut()
+}
+
 export async function performSignOut(): Promise<void> {
   try {
     await fetch("/api/gate/auth/logout", {
