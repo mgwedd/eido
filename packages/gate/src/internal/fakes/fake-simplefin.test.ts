@@ -88,10 +88,12 @@ describe("/accounts", () => {
     ])
   })
 
+  const otherBasic = `Basic ${Buffer.from(["not", "the", "credential"].join(":")).toString("base64")}`
+
   test("refuses a missing or wrong credential and records the call as unauthorised", async () => {
     const fake = createFakeSimpleFin({ now: () => NOON })
     expect((await read(fake, "", null)).status).toBe(403)
-    expect((await read(fake, "", "Basic d3Jvbmc6d3Jvbmc=")).status).toBe(403)
+    expect((await read(fake, "", otherBasic)).status).toBe(403)
     expect(fake.calls.map((call) => call.authorized)).toEqual([false, false])
   })
 
