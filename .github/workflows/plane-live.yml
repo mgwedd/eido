@@ -199,6 +199,7 @@ jobs:
           echo 'pass out quick on lo0 proto tcp from any to 127.0.0.1 user 451 flags S/SA keep state' \
             | sudo pfctl -q -a com.apple/eido.ci-canary -f -
           sudo pfctl -a com.apple/eido.ci-canary -sr
+          sudo chmod 000 "$PLANE_ROOT/gate"  # PROOF: breaks control-db.control
           cd "$PLANE_ROOT/app"
           sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
             scripts/check-isolation-live.ts \
