@@ -202,6 +202,28 @@ describe("gateConfig", () => {
       sha256: "a".repeat(64),
     })
   })
+  it("takes the Google daily request budget from EIDO_GOOGLE_DAILY_REQUESTS and rejects anything but a positive integer", () => {
+    const base = {
+      EIDO_GATE_DATA_DIR: "/d",
+      EIDO_GATE_SOCKET: "/d/gate.sock",
+      EIDO_GATE_CONTROL_SOCKET: "/d/control.sock",
+      EIDO_WEBAUTHN_RP_ID: WEBAUTHN.rpId,
+      EIDO_WEBAUTHN_ORIGIN: WEBAUTHN.origin,
+    }
+    expect(gateConfig(base).googleDailyRequests).toBeUndefined()
+    expect(
+      gateConfig({ ...base, EIDO_GOOGLE_DAILY_REQUESTS: "" })
+        .googleDailyRequests
+    ).toBeUndefined()
+    expect(
+      gateConfig({ ...base, EIDO_GOOGLE_DAILY_REQUESTS: "1200" })
+        .googleDailyRequests
+    ).toBe(1200)
+    for (const bad of ["0", "-5", "1.5", "lots"])
+      expect(() =>
+        gateConfig({ ...base, EIDO_GOOGLE_DAILY_REQUESTS: bad })
+      ).toThrow("EIDO_GOOGLE_DAILY_REQUESTS must be a positive integer")
+  })
   it("selects the gate vault for profile audit and validates rotation epochs", () => {
     const base = {
       EIDO_GATE_DATA_DIR: "/d",
@@ -1444,8 +1466,16 @@ describe("runGate with a read connector", () => {
     const checked = await createConnectClient({
       socketPath: c.controlSocketPath,
     }).connected("drive")
+    // Three calls reached Google: the refused read, its retry with the refreshed token, and the
+    // probe. Each took one request from Drive's daily budget (ADR 0014).
     expect(checked.connectors).toEqual([
-      { name: "drive", health: "healthy", consecutiveFailures: 0 },
+      {
+        name: "drive",
+        health: "healthy",
+        consecutiveFailures: 0,
+        requestsToday: 3,
+        requestLimit: 5000,
+      },
     ])
     expect(seen.at(-1)).toBe(
       "https://www.googleapis.com/drive/v3/changes/startPageToken"
@@ -1486,8 +1516,15 @@ describe("runGate with a read connector", () => {
       ])
     )
     const client = createConnectClient({ socketPath: c.controlSocketPath })
+    // One probe for each client, the compose client's through the gate's own write transport.
     expect((await client.connected("gmail")).connectors).toEqual([
-      { name: "gmail", health: "healthy", consecutiveFailures: 0 },
+      {
+        name: "gmail",
+        health: "healthy",
+        consecutiveFailures: 0,
+        requestsToday: 2,
+        requestLimit: 5000,
+      },
     ])
     // The compose client still works; a read client the token endpoint stops honouring fails the check.
     fakeGoogle(["synthetic-write-token"])

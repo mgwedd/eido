@@ -190,6 +190,14 @@ With a read client configured, `connected` checks the connector with one pinned 
 - Drive reads `changes/startPageToken`.
 - Gmail reads the profile. With both the compose and the read client configured, Gmail is healthy only when both work.
 
+### Google request budget and back-off (#1142)
+
+Gmail and Drive stay on Google's REST API. [ADR 0014](../docs/adr/0014-google-stays-on-rest.md) records why (the account is personal, Google's MCP requirement is silent on personal-account projects, and MCP lacks history, change tokens, attachment bytes and full raw messages) and when to revisit it.
+
+- Each Google connector has a daily request budget of 5,000, Google's Standard-tier figure. Set `EIDO_GOOGLE_DAILY_REQUESTS` in the gate's environment to change it; a `requestsPerDay` in a connector's signed manifest wins over it. The count is kept in the gate's control database, so a restart does not reset it, and it covers reads through the proxy and Gmail writes. Failed calls and retries count. The day is the gate host's local day, not Google's Pacific one.
+- When the budget is spent the proxy answers `daily_limit`, the gate sends nothing more to Google, and `/connectors` shows the connector degraded with "Daily limit". Today's count and the limit show on the same row.
+- A 429, a 5xx, or a 403 that names a rate limit backs the connector off exponentially, using the manifest's settings. A `Retry-After` header is the minimum wait, capped at one hour. A Gmail send that is rate limited is retried up to three times, only when the wait is 30 seconds or less; a 5xx on a send is not retried.
+
 ## Proton Mail and Proton Calendar
 
 Both Proton connectors use the one Bridge password, read with `info` in `bridge --cli` (see "Proton Bridge LaunchAgent" in `infra/README.md`). The command asks for it without showing it as you type, and stores it in the gate vault.
@@ -230,7 +238,7 @@ SimpleFIN allows 24 requests a day and 90 days per request. The manifest's daily
 
 ### What the fakes prove (#1096)
 
-`packages/gate/src/internal/fakes/fake-simplefin.test-support.ts` is a fake SimpleFIN Bridge: the claim host, the access URL, Basic auth, 24 requests per UTC day and 90 days per request. `fake-simplefin.test.ts` and `connect/simplefin-claim.test.ts` prove the claim is made once, from `bridge.simplefin.org` only. `egress-simplefin-fake.test.ts` proves the gate's own budget refuses request 25, an upstream 402, 429 or over-range 400 passes through without disabling the connector, and a revoked access URL disables it with one audit row. `packages/gate/src/account-day.test.ts` syncs a bank account in core through the proxy.
+`packages/gate/src/internal/fakes/fake-simplefin.test-support.ts` is a fake SimpleFIN Bridge: the claim host, the access URL, Basic auth, 24 requests per UTC day and 90 days per request. `fake-simplefin.test.ts` and `connect/simplefin-claim.test.ts` prove the claim is made once, from `bridge.simplefin.org` only. `egress-simplefin-fake.test.ts` proves the gate's own budget refuses request 25, an upstream 402, 429 or over-range 400 passes through without disabling the connector (a 429 also backs the connector off as `rate_limited`), and a revoked access URL disables it with one audit row. `packages/gate/src/account-day.test.ts` syncs a bank account in core through the proxy.
 
 Only a live account shows the status code and text Bridge answers with for its own over-limit and over-range cases. The gate treats an upstream 401 or 403 as a revoked credential, so if Bridge answers 403 for the limit, the connector would be disabled; the "daily limit" box below records which it is.
 
@@ -337,6 +345,7 @@ For example, `EIDO_EXTRACTION_BACKFILL_CONFIG={"enabled":true,"perTick":10,"maxA
 - When the check fails, the line gives the reason:
   - `auth_failed`: the credential was refused; run connect again.
   - `handshake_failed`, `timeout` or `unavailable`: the upstream could not be reached; the gate retries with backoff.
+  - `rate_limited`: Google answered 429, or a 403 naming a rate limit; the gate waits at least the `Retry-After` it sent (see "Google request budget and back-off").
 
 ## Not verified by the tests
 

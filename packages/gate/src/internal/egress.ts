@@ -17,6 +17,7 @@ import {
 } from "./vault/revocation"
 import type { Vault } from "./vault/vault"
 import { takeDailyRequest } from "./connector-quota"
+import { isRateLimited, parseRetryAfter } from "./google-rest"
 import {
   beginConnectorRead,
   recordConnectorAccountEmail,
@@ -654,14 +655,19 @@ export async function startEgressProxy(
         )
           fail(502, "credential_echo")
         if (controller.signal.aborted) fail(502, "upstream_timeout")
-        if (upstream.status >= 500) {
+        // A rate limit (429, or Google's 403 with a rate-limit reason) is a failure that waits at
+        // least the upstream's Retry-After, not a success that lets the next read hit it again.
+        const rateLimited = isRateLimited(upstream.status, responseBody)
+        if (upstream.status >= 500 || rateLimited) {
+          const at = (options.now ?? Date.now)()
           recordConnectorReadFailure(
             db,
             connector,
-            "unavailable",
+            rateLimited ? "rate_limited" : "unavailable",
             attempt,
-            (options.now ?? Date.now)(),
-            options.random ?? Math.random
+            at,
+            options.random ?? Math.random,
+            parseRetryAfter(upstream.headers.get("retry-after"), at)
           )
           probeOutcomeRecorded = true
         } else {

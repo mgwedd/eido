@@ -49,10 +49,11 @@ The curated profiles:
 | Profile                     | Model                                                                                                    | Template settings                                             | Verified |
 | --------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------- |
 | `gemma-4-26b-a4b` (default) | Gemma 4 26B-A4B instruct, Google's QAT Q4_0 GGUF (`google/gemma-4-26B-A4B-it-qat-q4_0-gguf`, Apache 2.0) | `--reasoning off`                                             | yes      |
-| `qwen3.6-35b-a3b`           | Qwen3.6 35B-A3B, Unsloth's UD-Q4_K_M GGUF (`unsloth/Qwen3.6-35B-A3B-GGUF`)                               | `{"enable_thinking": false}`                                  | no       |
-| `gpt-oss-20b`               | gpt-oss 20B, MXFP4 (`ggml-org/gpt-oss-20b-GGUF`)                                                         | `{"reasoning_effort": "low"}`; reasoning cannot be turned off | no       |
+| `qwen3.6-35b-a3b`           | Qwen3.6 35B-A3B, Unsloth's UD-Q4_K_M GGUF (`unsloth/Qwen3.6-35B-A3B-GGUF`)                               | `{"enable_thinking": false}`                                  | yes      |
+| `gpt-oss-20b`               | gpt-oss 20B, MXFP4 (`ggml-org/gpt-oss-20b-GGUF`)                                                         | `{"reasoning_effort": "low"}`; reasoning cannot be turned off | yes      |
+| `gemma-4-e4b`               | Gemma 4 E4B instruct, Google's QAT Q4_0 GGUF (`google/gemma-4-E4B-it-qat-q4_0-gguf`, Apache 2.0)         | `--reasoning off`                                             | yes      |
 
-Gemma 4 26B-A4B is a mixture-of-experts model: 128 experts, 8 active per token, about 4B active parameters. gpt-oss 20B is the small-memory floor (about 12 GB). Its harmony template always reasons on the analysis channel; `reasoning_effort` only lowers how much. The markers and thinking settings were read from the chat template embedded in each GGUF (`tokenizer.chat_template`). Any other model can be added for your own use with `llama add` (below).
+Gemma 4 26B-A4B is a mixture-of-experts model: 128 experts, 8 active per token, about 4B active parameters. gpt-oss 20B is the smallest mid-size choice (about 12 GB). Gemma 4 E4B (7.5B parameters including the per-layer embeddings, about 4B active; a 5.2 GB file) is the profile for a 32 GB Mac that is also doing other work: `llama use gemma-4-e4b` after `llama fetch --model gemma-4-e4b`. It keeps the default's tool-call syntax. Its template is a newer revision than the 26B-A4B one: with thinking off it adds no empty thought channel to the generation prompt, so its reference prompt ends at `<|turn>model`, and `--reasoning off` pins thinking off whatever the server's default becomes. gpt-oss's harmony template always reasons on the analysis channel; `reasoning_effort` only lowers how much. The markers and thinking settings were read from the chat template embedded in each GGUF (`tokenizer.chat_template`). Any other model can be added for your own use with `llama add` (below).
 
 The MVP starts on the default. Llama 3.1 8B Q4_0, the earlier stand-in from #69, has no tool-call support in its template (#473). The candidates are benchmarked during the dogfood week (#532), and #28 makes the final choice.
 
@@ -63,7 +64,7 @@ The MVP starts on the default. Llama 3.1 8B Q4_0, the earlier stand-in from #69,
 - model.lock says `verified: true`: it passed `llama check-template` on a real host with the pinned build; or
 - this machine has a recorded pass: `llama check-template --model <id>` passed here with this file and build, and wrote `<id> <sha256> <build>` to `<stack dir>/verified-profiles`. A pass for another file hash or another build does not count, so a new pin needs a new pass.
 
-`qwen3.6-35b-a3b` and `gpt-oss-20b` are `verified: true`: each passed `llama check-template` on the host with b11149 (see "Recorded results"), against a reference prompt written by hand from its template. Run the model eval (#28) before relying on one.
+`qwen3.6-35b-a3b`, `gpt-oss-20b` and `gemma-4-e4b` are `verified: true`: each passed `llama check-template` on the host with b11149 (see "Recorded results"), against a reference prompt written by hand from its template. Run the model eval (#28) before relying on one.
 
 ### Default locations
 
@@ -220,6 +221,13 @@ Same Mac, build b11149, committed `serverArgs` with `--reasoning off`, plus one 
 - **Not measured:** Qwen3.6 and gpt-oss with `--swa-full` (#731). `serverArgs` is shared by every profile, so the flag applies to all three. Its effect on models without sliding-window layers was not checked here.
 
 Decision: `--swa-full` is added to `serverArgs` (`infra/llama/server.ts`, with `infra/llama/server.test.ts` covering the list). Core does not need a longer stable prefix on this profile once the server runs with it: the 380-token `ANSWER_SYSTEM` is reused. A server started before this change keeps the old behaviour until it restarts.
+
+### Recorded results (2026-12-07, Gemma 4 E4B QAT Q4_0, same Mac)
+
+`llama fetch` died mid-download (an unsettled top-level await after about 38 minutes on a slow link), so the file was resumed with `curl -C -` into the `.partial` and then checked by hand: 5154941280 bytes and SHA-256 `676c3507...fbaee`, both equal to the lock. Port 18093, outside launchd.
+
+- `llama check-template --model gemma-4-e4b` printed `ok: chat template`, `ok: rendered prompt`, `ok: JSON-schema request`, `ok: no hidden tokens` and `ok: template check passed on b11149 with gemma-4-E4B_q4_0-it.gguf`, and recorded the pass in `<stack dir>/verified-profiles`. The reference prompt was written by hand from the GGUF's embedded template and matched on the first run.
+- `llama launch` with `EIDO_LLAMA_MODEL=gemma-4-e4b` (`-c 8192`, q8_0 KV cache, `--swa-full`, `--reasoning off`) answered `/health` and one chat completion (49 tokens at 30.4 tokens per second, prompt at 217 tokens per second). `ps -o rss` of llama-server after that request: 5242 MiB (about 5.1 GiB).
 
 ### Recorded results (2026-11-12, hidden-token check, same Mac, port 8080)
 

@@ -44,6 +44,7 @@ import {
   createThingsTransport,
 } from "./internal/things/things-writers"
 import { verifyChain } from "./internal/audit"
+import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
 import { openControlDb } from "./internal/control-db"
 import { createExecutor } from "./internal/executor"
 import {
@@ -232,6 +233,11 @@ export type GateConfig = {
   calendarOwnerAddress?: string
   /** Gmail compose client: refresh/access tokens and the OAuth client secret live in this vault. */
   gmail?: { vault: VaultConfig; clientId: string }
+  /**
+   * Gmail's and Drive's daily request budget (EIDO_GOOGLE_DAILY_REQUESTS). Absent, the Standard
+   * tier's 5,000 a day applies (ADR 0014).
+   */
+  googleDailyRequests?: number
   /** Absent when no read connector's client id is set: the gate then runs no egress proxy. */
   egress?: EgressProxyConfig
   profileAudit?: { vault: VaultConfig; epoch: string }
@@ -528,6 +534,12 @@ export function gateConfig(
         }
       : {}),
     ...(google === undefined ? {} : { google }),
+    ...(env["EIDO_GOOGLE_DAILY_REQUESTS"] === undefined ||
+    env["EIDO_GOOGLE_DAILY_REQUESTS"] === ""
+      ? {}
+      : {
+          googleDailyRequests: positive("EIDO_GOOGLE_DAILY_REQUESTS", 0),
+        }),
     ...(port === "" ? {} : { phone: phoneConfig(env, port) }),
     ...(bridge === undefined ? {} : { bridge: bridgeVault(env, bridge) }),
     ...(calendarOwnerAddress === "" ? {} : { calendarOwnerAddress }),
@@ -676,6 +688,8 @@ export async function runGate(
     log("keychain_unlocked")
   }
   const db: DatabaseSync = openControlDb(join(config.dataDir, CONTROL_DB_FILE))
+  if (config.googleDailyRequests !== undefined)
+    configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
   // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
   // A broken chain does not stop the gate: the owner needs it up to see and repair it.
   const chain = verifyChain(db)
