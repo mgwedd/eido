@@ -546,6 +546,33 @@ final class BridgeTests: XCTestCase {
     XCTAssertEqual(runner.calls, [])
   }
 
+  @MainActor func testThingsArgumentsOverTheTotalByteCapAreInvalidNotUnavailable() async throws {
+    let handler = try makeHandler()
+    // Seven arguments of 65,536 two-byte scalars: each is within its own cap, together 896 KiB,
+    // which the spawn would refuse with E2BIG as `unavailable` after the request was accepted.
+    let heavy = Array(repeating: String(repeating: "\u{e9}", count: 65_536), count: 7)
+    let refused = try decode(
+      await handler.handle(
+        try JSONSerialization.data(withJSONObject: [
+          "op": "things", "script": "add-project",
+          "sha256": "7249f51cb0579ffbd0b0e3318a9922ee3c428c3870ed91e90d7ecdcbbb3aa5ed",
+          "argv": heavy,
+        ])))
+    XCTAssertEqual(refused["code"] as? String, "invalid_request")
+    XCTAssertEqual(runner.calls, [])
+    // The same count of arguments at 448 KiB in all is under the cap and runs.
+    let light = Array(repeating: String(repeating: "a", count: 65_536), count: 7)
+    let accepted = try decode(
+      await handler.handle(
+        try JSONSerialization.data(withJSONObject: [
+          "op": "things", "script": "add-project",
+          "sha256": "7249f51cb0579ffbd0b0e3318a9922ee3c428c3870ed91e90d7ecdcbbb3aa5ed",
+          "argv": light,
+        ])))
+    XCTAssertEqual(accepted["ok"] as? Bool, true)
+    XCTAssertEqual(runner.calls.count, 1)
+  }
+
   @MainActor func testThingsFailuresMapToCodesWithoutEchoingStderr() async throws {
     let handler = try makeHandler()
     let request = try JSONSerialization.data(withJSONObject: listTags())

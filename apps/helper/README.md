@@ -259,7 +259,12 @@ bridge, in this order:
    approved and every `file` op is refused; the bridge then writes the notice
    `file_roots_absent` to stderr, or `file_roots_empty` for a list with no
    roots, and goes on starting;
-7. binds the socket with mode `0600`. A stale socket at the path is replaced; a
+7. checks the socket's directory and binds the socket with mode `0600`. The
+   directory (the last component of the path, not followed if it is a link) must
+   be a real directory owned by the bridge's user with no group or other write
+   bit, or the start is refused as `socket_unsafe`: anyone who could write there
+   could swap the socket for their own. A stale socket at the path is replaced
+   only when the bridge's user owns it (another owner is `socket_unsafe`); a
    socket that still accepts connections (another bridge) or any other kind of
    file there is refused.
 
@@ -267,12 +272,27 @@ Any failure stops the start before the socket exists: the bridge writes one code
 to stderr (`peer_user_unknown`, `things_scripts_mismatch`, `file_helper_mismatch`,
 `file_helper_copy_unsafe`, `file_helper_copy_failed`, `file_roots_unsafe`,
 `file_roots_invalid`, `idempotency_journal_unsafe`, `idempotency_journal_failed`,
-`build_hash_unavailable`, or `socket_failed`) and exits 1, leaving no socket and no
+`build_hash_unavailable`, `socket_unsafe`, or `socket_failed`) and exits 1, leaving no socket and no
 private copy behind. It never serves with a partial table. It does not
 watch its parent (launchd). SIGTERM or SIGINT stops accepting and removes the
-socket (unless another bridge has since replaced it), lets accepted requests
-finish for up to 15 seconds (inside launchd's 20-second exit timeout), deletes
-its private copy of the file helper, and exits 0. Request mode is unchanged and still exits when the gate exits.
+socket (unless another bridge has since replaced it, by device and inode), lets
+accepted requests finish for up to 15 seconds, then ends every child still
+running and gives the requests that waited on them 3 more seconds to answer.
+That is 18 seconds at most, inside launchd's 20-second exit timeout, so no
+osascript or file helper child outlives the bridge and a write cannot finish
+after the gate has seen the dropped connection. A request whose child was ended
+answers `timeout` (it may have run), the same code as a child killed at its own
+deadline; no new child starts once they have been ended. The bridge then deletes
+its private copy of the file helper and exits 0. The signals are handled on a
+queue of their own, so an EventKit call holding the main actor does not delay
+them. Request mode is unchanged and still exits when the gate exits.
+
+Each child (osascript for Things, the file helper) is started with `posix_spawn`
+as the leader of its own process group, with default signal dispositions, an
+empty signal mask, only descriptors 0 to 2 and `/` as its directory. Ending a
+child ends its group, so a script's own children go with it, and a descendant left
+in the group after the child exits is ended too. A child is signalled only while
+the bridge has not reaped it, so a recycled pid is never hit.
 
 The socket's `0600` mode admits only the owner at the file system; the ACL that
 `host plane` sets on the socket's directory (#827) grants the gate user access. The bridge creates a new socket file on
@@ -308,7 +328,8 @@ unsigned length followed by that many bytes of UTF-8 JSON. Requests are at most
 the body being read; a zero length gets `invalid_request`. The whole request
 (header and body) must arrive within 10 seconds of the peer check, or the
 connection is closed with no response; the response write has its own 10-second
-limit. The bridge closes the connection after its response. Peer input is parsed, never interpolated: no request field becomes a
+limit for the whole frame, not for each write: a peer that reads a little at a
+time is dropped when the 10 seconds end. The bridge closes the connection after its response. Peer input is parsed, never interpolated: no request field becomes a
 script, a path to run, a shell word, or an environment variable.
 
 ### Operations
@@ -366,8 +387,8 @@ call's real result.
 
 **`things`.** `script` must name an entry in the table and `sha256` must equal its
 built-in hash, or the request is `unknown_script`. `argv` must have exactly the
-listed number of strings, each at most 65536 Unicode scalars with no NUL, or the
-request is `invalid_request`. The bridge pipes the script bytes it checked at
+listed number of strings, each at most 65536 Unicode scalars with no NUL and 512 KiB of UTF-8 in all
+(macOS allows 1 MiB of arguments), or the request is `invalid_request`. The bridge pipes the script bytes it checked at
 start to `/usr/bin/osascript -` on stdin, with `argv` after the `-` (so an
 argument that looks like an `osascript` flag is only an argument to the script's
 `on run argv`), environment `PATH=/usr/bin:/bin`, a 10-second limit, and a 5 MiB

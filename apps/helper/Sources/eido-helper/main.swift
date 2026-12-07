@@ -66,23 +66,19 @@ import Foundation
       inference?.stop()
       refuseStart(error)
     }
-    for number in [SIGTERM, SIGINT] {
-      signal(number, SIG_IGN)
-      let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-      source.setEventHandler {
-        // Stop accepting, then let accepted requests finish (bounded below launchd's
-        // 20-second exit timeout) before exiting.
-        server.stop()
-        inference?.stop()
-        DispatchQueue.global().async {
-          _ = server.waitForConnections(timeout: drainSeconds)
-          _ = inference?.waitForConnections(timeout: drainSeconds)
-          server.removeFileHelperCopy()
-          exit(0)
-        }
+    let inferenceServer = inference
+    signalSources = BridgeShutdown.watch {
+      // Stop accepting, then let accepted requests finish, end the children still running
+      // and exit, all inside launchd's 20-second exit timeout.
+      server.stop()
+      inferenceServer?.stop()
+      DispatchQueue.global().async {
+        BridgeShutdown.finish(
+          waits: [server.waitForConnections(timeout:)]
+            + (inferenceServer.map { [$0.waitForConnections(timeout:)] } ?? []))
+        server.removeFileHelperCopy()
+        exit(0)
       }
-      source.resume()
-      signalSources.append(source)
     }
     // The process ends only from a signal handler above.
     while true {
@@ -96,6 +92,4 @@ import Foundation
     FileHandle.standardError.write(Data("\(code)\n".utf8))
     exit(1)
   }
-
-  static let drainSeconds: TimeInterval = 15
 }

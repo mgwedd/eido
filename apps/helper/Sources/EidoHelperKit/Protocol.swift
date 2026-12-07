@@ -456,6 +456,12 @@ public enum BridgeRequest: Equatable {
   /// Asks for the bridge's own build hash (#964). Carries nothing and runs nothing.
   case status
 
+  /// The most UTF-8 bytes all arguments of one Things script may carry together. Nine arguments
+  /// of 65,536 scalars can reach about 2.3 MiB, past the 1 MiB `ARG_MAX` of macOS, so the spawn
+  /// would fail with `E2BIG` after the request was accepted. The cap refuses it up front as
+  /// `invalid_request`, before anything runs.
+  public static let thingsArgvByteLimit = 512 * 1024
+
   public static func parse(_ data: Data) throws -> BridgeRequest {
     guard let parsed = try? JSONSerialization.jsonObject(with: data),
       let object = parsed as? [String: Any], let op = object["op"] as? String
@@ -480,7 +486,8 @@ public enum BridgeRequest: Equatable {
       let key = try idempotencyKey(object)
       let argv = list.compactMap { $0 as? String }
       guard argv.count == list.count,
-        argv.allSatisfy({ $0.unicodeScalars.count <= 65_536 && !$0.contains("\0") })
+        argv.allSatisfy({ $0.unicodeScalars.count <= 65_536 && !$0.contains("\0") }),
+        argv.reduce(0, { $0 + $1.utf8.count }) <= thingsArgvByteLimit
       else { throw BridgeFailure.invalidRequest }
       return .things(
         script: script, sha256: sha256, argv: argv,
