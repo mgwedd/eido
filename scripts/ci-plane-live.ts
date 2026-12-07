@@ -59,11 +59,6 @@ const pass = (name: string, detail = ""): Check => ({
   status: "PASS",
   detail,
 })
-const skip = (name: string, detail: string): Check => ({
-  name,
-  status: "SKIP",
-  detail,
-})
 const fail = (name: string, detail: string): Check => ({
   name,
   status: "FAIL",
@@ -809,55 +804,39 @@ export function judgeDenied(name: string, denied: Ran, control: Ran): Check[] {
 // The isolation script's verdict
 
 /**
- * The two probes whose blocked attempt, a Keychain write by the data user, hangs on a runner:
- * `security` waits for a login session the runner does not have, and the script's probe times out
- * (`the probe did not run (error)`). Only that exact timeout is a SKIP, and only when the probe's
- * control (the gate user writing the same keychain) passed; a write that went through, or any
- * other error, stays a FAIL.
+ * The probes that attempt a Keychain write as the data user (#724, the checkpoint's isolation).
+ * CI requires a PASS line for each: a runner has no login session, and an earlier run of the
+ * write hung there (`security` waited on an authorization prompt nobody could answer). The script
+ * now kills a hung write and reports it as a FAIL (`the probe did not run (error)`), so a hang is
+ * a red job, never a skipped probe.
  */
 const KEYCHAIN_WRITE_PROBES = ["keychain-add", "keychain-modify"] as const
 
 /**
  * Reads the isolation script's PASS/FAIL lines and its exit status, and returns the checks CI
- * reports: every line as it is, except a keychain write probe that timed out on a runner, which
- * is a SKIP with the reason. A non-zero exit with no FAIL line, or no PASS line at all, fails: the
- * script did not run.
+ * reports: every line as it is, plus a FAIL for each keychain write probe with no line at all. A
+ * non-zero exit with no FAIL line, or no PASS line at all, fails: the script did not run.
  */
 export function judgeIsolationLog(log: string, exitStatus: number): Check[] {
   const lines = log
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => /^(PASS|FAIL|SKIP) /.test(line))
-  const passed = new Set(
-    lines
-      .filter((line) => line.startsWith("PASS "))
-      .map((line) => line.slice(5).split(/[ :(]/)[0] ?? "")
+  const named = new Set(
+    lines.map((line) => line.slice(5).split(/[ :(]/)[0] ?? "")
   )
-  const checks: Check[] = []
-  for (const line of lines) {
-    const status = line.slice(0, 4) as Status
+  const checks: Check[] = lines.map((line) => {
     const rest = line.slice(5)
     const name = rest.split(/[ :(]/)[0] ?? ""
-    const timedOut = KEYCHAIN_WRITE_PROBES.find(
-      (probe) =>
-        name === probe &&
-        status === "FAIL" &&
-        rest === `${probe}: the probe did not run (error)`
-    )
-    if (timedOut !== undefined && passed.has(`${timedOut}.control`))
-      checks.push(
-        skip(
-          timedOut,
-          "the data user's keychain write hangs without a login session on a runner; the gate user's control passed. Only the owner's host shows this probe"
-        )
-      )
-    else
-      checks.push({
-        name,
-        status,
-        detail: rest.slice(name.length).replace(/^:?\s*/, ""),
-      })
-  }
+    return {
+      name,
+      status: line.slice(0, 4) as Status,
+      detail: rest.slice(name.length).replace(/^:?\s*/, ""),
+    }
+  })
+  for (const probe of KEYCHAIN_WRITE_PROBES)
+    if (!named.has(probe))
+      checks.push(fail(probe, "the isolation log has no line for this probe"))
   if (lines.length === 0 || !lines.some((l) => l.startsWith("PASS ")))
     checks.push(fail("isolation", "the script printed no PASS line"))
   else if (exitStatus !== 0 && !lines.some((l) => l.startsWith("FAIL ")))

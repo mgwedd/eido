@@ -37,6 +37,7 @@ import {
   runLive,
   runProbe,
   safeCode,
+  securityCode,
   stackPaths,
 } from "./check-isolation-live.ts"
 import { PARSER_PROBE_NAMES, isParserProbeName } from "./isolation-parser.ts"
@@ -1284,6 +1285,31 @@ describe("attemptKeychainWrite", () => {
     ).toEqual({ ran: true, reached: false, code: "SECURITY_EXIT_1" })
   })
 
+  test("did not run, not blocked, when security hangs and is killed", () => {
+    expect(
+      attemptKeychainWrite(
+        "modify",
+        KEYCHAIN,
+        MODIFY,
+        () => {
+          throw Object.assign(new Error("security failed"), {
+            code: "SECURITY_TIMEOUT",
+          })
+        },
+        fixed
+      )
+    ).toEqual({ ran: false, code: "SECURITY_TIMEOUT" })
+  })
+
+  test("a hung write is a FAIL line, never a PASS", () => {
+    const hung = { ran: false, code: "SECURITY_TIMEOUT" } as const
+    const def = PROBES.find((probe) => probe.name === "keychain-add")
+    if (def === undefined) throw new Error("keychain-add is not a probe")
+    expect(judge(def, "data", hung, 0)).toBe(
+      "FAIL keychain-add: the probe did not run (SECURITY_TIMEOUT)"
+    )
+  })
+
   test.each([
     ["add", "login"],
     ["add", "eido-isolation-canary-0011223344556677"],
@@ -1541,6 +1567,31 @@ describe("the probes, against a listener and files this test owns", () => {
       })
     }
   )
+
+  test("a read killed after a hang did not run, it was not refused", () => {
+    expect(
+      readMatches(() => {
+        throw Object.assign(new Error("security failed"), {
+          code: "SECURITY_TIMEOUT",
+        })
+      }, "0".repeat(64))
+    ).toEqual({ ran: false, code: "SECURITY_TIMEOUT" })
+  })
+
+  test("securityCode names a killed run by its timeout and any other by its exit status", () => {
+    const timedOut = Object.assign(new Error("spawnSync security ETIMEDOUT"), {
+      code: "ETIMEDOUT",
+    })
+    expect(securityCode({ error: timedOut, status: null })).toBe(
+      "SECURITY_TIMEOUT"
+    )
+    expect(securityCode({ error: undefined, status: 195 })).toBe(
+      "SECURITY_EXIT_195"
+    )
+    expect(securityCode({ error: undefined, status: null })).toBe(
+      "SECURITY_EXIT_null"
+    )
+  })
 
   // The probe child for real, as this user: the data-user path and the --as-gate refusal.
   const SCRIPT = join(import.meta.dirname, "check-isolation-live.ts")

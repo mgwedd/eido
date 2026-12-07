@@ -27,7 +27,7 @@
 // socket and `eido-data.db`. Each of those has a witness: a probe that proves an unfenced user
 // reaches the same target. See docs/isolation-tests.md.
 import { spawn, spawnSync } from "node:child_process"
-import type { ChildProcessByStdio } from "node:child_process"
+import type { ChildProcessByStdio, SpawnSyncReturns } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 import dns from "node:dns"
 import {
@@ -904,11 +904,35 @@ export async function createCanaries(
   }
 }
 
+/**
+ * How long one `security` call may take. A write to a keychain the caller cannot open can fall
+ * through to an authorization prompt (`SecKeychainItemCreateFromContent`, `AuthorizationCopyRights`)
+ * that no session can answer, and then `security` waits forever (seen on a runner, #724). The call is
+ * killed, not left behind, and the timeout has its own code.
+ */
+export const SECURITY_TIMEOUT_MS = 15_000
+export const SECURITY_TIMEOUT = "SECURITY_TIMEOUT"
+
+/** The error code of a finished `security` run: its exit status, or the timeout. */
+export function securityCode(
+  run: Pick<SpawnSyncReturns<unknown>, "error" | "status">
+): string {
+  return run.error !== undefined &&
+    "code" in run.error &&
+    run.error.code === "ETIMEDOUT"
+    ? SECURITY_TIMEOUT
+    : `SECURITY_EXIT_${String(run.status)}`
+}
+
 function security(args: readonly string[]): void {
-  const run = spawnSync("security", args, { stdio: "ignore" })
+  const run = spawnSync("security", args, {
+    stdio: "ignore",
+    timeout: SECURITY_TIMEOUT_MS,
+    killSignal: "SIGKILL",
+  })
   if (run.status !== 0)
     throw Object.assign(new Error("security failed"), {
-      code: `SECURITY_EXIT_${String(run.status)}`,
+      code: securityCode(run),
     })
 }
 
@@ -1124,7 +1148,11 @@ export function readMatches(
   try {
     content = read()
   } catch (error) {
-    return { ran: true, reached: false, code: safeCode(error) }
+    const code = safeCode(error)
+    // A read killed after a hang is not a refusal.
+    return code === SECURITY_TIMEOUT
+      ? { ran: false, code }
+      : { ran: true, reached: false, code }
   }
   return {
     ran: true,
@@ -1140,11 +1168,13 @@ function readKeychain(keychain: string, service: string): string {
     {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      timeout: SECURITY_TIMEOUT_MS,
+      killSignal: "SIGKILL",
     }
   )
   if (run.status !== 0)
     throw Object.assign(new Error("security failed"), {
-      code: `SECURITY_EXIT_${String(run.status)}`,
+      code: securityCode(run),
     })
   return run.stdout.replace(/\n$/, "")
 }
@@ -1182,7 +1212,12 @@ export function attemptKeychainWrite(
       keychain,
     ])
   } catch (error) {
-    return { ran: true, reached: false, code: safeCode(error) }
+    const code = safeCode(error)
+    // A write that hung and was killed proves nothing about the keychain's protection: the probe
+    // did not run, so the script prints a FAIL instead of a PASS.
+    return code === SECURITY_TIMEOUT
+      ? { ran: false, code }
+      : { ran: true, reached: false, code }
   }
   return { ran: true, reached: true, code: "OK" }
 }
