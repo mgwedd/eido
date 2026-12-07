@@ -12,7 +12,11 @@ import type { World } from "./internal/fakes/account-day.test-support"
 
 const TIMEOUT = 120_000
 
-describe("a scripted day against the fake accounts", () => {
+// Core's data plane refuses to start on Windows (private parser scratch is POSIX only,
+// `preparePrivateScratchRoot`), so the day cannot run there; the macOS and Linux runs cover it.
+const unix = process.platform === "win32" ? describe.skip : describe
+
+unix("a scripted day against the fake accounts", () => {
   let world: World | undefined
 
   afterEach(async () => {
