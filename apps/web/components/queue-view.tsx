@@ -22,6 +22,7 @@ import {
   SheetTitle,
 } from "@eido/ui/components/sheet"
 import { Skeleton } from "@eido/ui/components/skeleton"
+import { QueueCardSkeleton } from "@/components/skeletons"
 import { ExecOutcomeBanner } from "@/components/exec-outcome-banner"
 import { QueueContextUsed } from "@/components/queue-context-used"
 import { QueueEditSheet } from "@/components/queue-edit-sheet"
@@ -1129,7 +1130,7 @@ function QueueView({ initialId }: { initialId?: string }) {
           <p role="status" className="sr-only">
             Loading the queue…
           </p>
-          <Skeleton className="h-64 w-full" />
+          <QueueCardSkeleton />
         </>
       ) : null}
       {state.status === "unreachable" ? (

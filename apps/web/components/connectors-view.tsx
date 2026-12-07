@@ -7,7 +7,7 @@ import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { ConnectorCardsSkeleton } from "@/components/skeletons"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { pinConnector, repinConnector } from "@/lib/connector-repin"
@@ -385,9 +385,7 @@ function ConnectorsBody({
         <p role="status" className="sr-only">
           Loading connectors…
         </p>
-        <Skeleton className="h-40 w-full" />
-        <Skeleton className="h-40 w-full" />
-        <Skeleton className="h-40 w-full" />
+        <ConnectorCardsSkeleton />
       </>
     )
   if (state.status === "error" || state.status === "offline")

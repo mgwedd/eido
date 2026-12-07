@@ -11,7 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { ListSkeleton } from "@/components/skeletons"
 import {
   Table,
   TableBody,
@@ -306,10 +306,7 @@ export function TransactionsBody({
         <p role="status" className="sr-only">
           Loading transactions…
         </p>
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-14 w-full" />
-        <Skeleton className="h-14 w-full" />
-        <Skeleton className="h-14 w-full" />
+        <ListSkeleton />
       </div>
     )
   }

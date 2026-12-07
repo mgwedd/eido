@@ -8,6 +8,8 @@ import { MorningBriefCard } from "../components/morning-brief-card"
 import { TodayView } from "../components/needs-you"
 import type { DueSoonEntry } from "../lib/today-due-soon"
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
+
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true

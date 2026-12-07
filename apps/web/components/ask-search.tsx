@@ -13,7 +13,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@eido/ui/components/input-group"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { ConversationSkeleton } from "@/components/skeletons"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
 import { useReachability } from "@/components/reachability"
@@ -268,10 +268,7 @@ function Viewer({
             aria-busy="true"
             className="flex flex-col gap-3"
           >
-            <Skeleton className="h-6 w-40" />
-            <Skeleton className="ml-auto h-10 w-2/3" />
-            <Skeleton className="h-16 w-full" />
-            <Skeleton className="h-16 w-full" />
+            <ConversationSkeleton />
           </CardContent>
         </Card>
       )}

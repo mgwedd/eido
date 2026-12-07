@@ -1,10 +1,11 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { DueSoonSkeleton } from "@/components/skeletons"
 import { cn } from "@eido/ui/lib/utils"
 import {
   documentSpanUrl,
@@ -176,9 +177,7 @@ export function DueSoonCard({
             <p role="status" className="sr-only">
               Loading due soon obligations…
             </p>
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
+            <DueSoonSkeleton />
           </>
         ) : null}
 
@@ -262,13 +261,13 @@ export function DueSoonCard({
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <a
+                          <Link
                             href={sourceUrl}
                             aria-label={`View source for ${row.action}`}
                             className="font-medium text-primary underline underline-offset-4 hover:opacity-80"
                           >
                             Source
-                          </a>
+                          </Link>
                         </td>
                         <td className="px-4 py-3">
                           <StatusChip
@@ -306,12 +305,12 @@ export function DueSoonCard({
                         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                           <span>{row.entity.name}</span>
                           <span>·</span>
-                          <a
+                          <Link
                             href={sourceUrl}
                             className="text-primary underline underline-offset-4"
                           >
                             Source
-                          </a>
+                          </Link>
                         </div>
                       </div>
                       <div className="shrink-0 text-right">

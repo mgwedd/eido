@@ -13,7 +13,7 @@ import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { AdminModelsSkeleton } from "@/components/skeletons"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
 import { useAdmin } from "@/components/admin-step-up"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
@@ -187,8 +187,7 @@ function ModelsBody({
         <p role="status" className="sr-only">
           Loading models…
         </p>
-        <Skeleton className="h-28 w-full" />
-        <Skeleton className="h-28 w-full" />
+        <AdminModelsSkeleton />
       </>
     )
   if (state.status === "unreachable")
