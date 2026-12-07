@@ -93,8 +93,15 @@ export function rawMessage(fields: {
   to?: string
   cc?: string
   replyTo?: string
+  /**
+   * Header lines a receiving host added before it handed the message to Bridge, topmost first
+   * (for example an `Authentication-Results: ...` line). They come before every other header,
+   * the way a host prepends them. A line may be folded with CRLF and a leading space.
+   */
+  received?: readonly string[]
 }): Buffer {
   const lines = [
+    ...(fields.received ?? []),
     `From: ${fields.from ?? "Sender <sender@example.invalid>"}`,
     `To: ${fields.to ?? "Owner <owner@example.invalid>"}`,
     ...(fields.cc === undefined ? [] : [`Cc: ${fields.cc}`]),

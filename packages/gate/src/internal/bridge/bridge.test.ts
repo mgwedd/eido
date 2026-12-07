@@ -402,6 +402,32 @@ describe("reads against the fake Bridge", () => {
     ).toHaveLength(3)
   })
 
+  it("delivers the headers a receiving host added, topmost first and unchanged", async () => {
+    const authenticated = rawMessage({
+      messageId: "<auth@example.com>",
+      subject: "Signed",
+      body: "lorem",
+      received: [
+        'Authentication-Results: mailin042.protonmail.ch;\r\n dkim=pass (2048-bit key) header.d=example.com header.b="AbCd";\r\n dmarc=pass (p=none dis=none) header.from=example.com',
+        "Authentication-Results: relay.example.com; spf=pass",
+      ],
+    })
+    const { bridge } = await start({
+      mailboxes: { INBOX: box(1700000001, [{ uid: 1, raw: authenticated }]) },
+    })
+
+    const page = await bridge.fetchRaw("INBOX", 1, 10)
+
+    const text = page?.messages[0]?.raw.toString("utf8") ?? ""
+    expect(text.split("\r\n").slice(0, 5)).toEqual([
+      "Authentication-Results: mailin042.protonmail.ch;",
+      ' dkim=pass (2048-bit key) header.d=example.com header.b="AbCd";',
+      " dmarc=pass (p=none dis=none) header.from=example.com",
+      "Authentication-Results: relay.example.com; spf=pass",
+      "From: Sender <sender@example.invalid>",
+    ])
+  })
+
   it("returns undefined for an unknown folder without opening it", async () => {
     const { bridge, fake } = await start({ mailboxes: mailboxes() })
     expect(await bridge.fetchRaw("Nowhere", 1, 10)).toBeUndefined()
