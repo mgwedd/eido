@@ -168,7 +168,7 @@ In split mode `stack:setup`, `stack:bootstrap` and `stack:gate` refuse, because 
    sudo -u _eidoparse cat "/Library/Application Support/Eido/data/eido-data.db"        # Permission denied
    ```
 
-7. The live isolation script (`docs/isolation-tests.md`). Run it from the app copy, which the gate, data-plane and parser users can all read:
+7. The live isolation script (`docs/isolation-tests.md`). The stack supervisor must be running, so its socket exists: `--stack-dir` is required, and the script checks the supervisor socket and the run dir files with it. Run it from the app copy, which the gate, data-plane and parser users can all read:
 
    ```sh
    cd "/Library/Application Support/Eido/app"
@@ -183,7 +183,8 @@ In split mode `stack:setup`, `stack:bootstrap` and `stack:gate` refuse, because 
      --parser-socket "/Library/Application Support/Eido/parser-run/parser.sock" \
      --data-db "/Library/Application Support/Eido/data/eido-data.db" \
      --data-profile "/Library/Application Support/Eido/policy/core.sb" \
-     --public-host <a public hostname> --public-ip <a public IPv4 address>
+     --public-host <a public hostname> --public-ip <a public IPv4 address> \
+     --stack-dir "$HOME/Library/Application Support/eido-dev"
    ```
 
    With `--data-profile` the script runs every data-plane probe as `_eidodata` under `sandbox-exec -f core.sb`, as the data plane runs, except the one that delivers a parse job. DNS goes through mDNSResponder, which per-user pf cannot see, so only `core.sb` denies it: without the flag the `dns` probe reports reached.

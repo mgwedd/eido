@@ -39,6 +39,14 @@ export const PROMPTED: readonly SettingKey[] = [
   "EIDO_PUSH_VAPID_SUBJECT",
   "EIDO_GMAIL_CLIENT_ID",
   "EIDO_GMAIL_READ_CLIENT_ID",
+  "EIDO_DRIVE_CLIENT_ID",
+]
+
+/** The prompted keys a shared `EIDO_GOOGLE_CLIENT_ID` covers: the gate reads it for each. */
+const GOOGLE_COVERED: readonly SettingKey[] = [
+  "EIDO_GMAIL_CLIENT_ID",
+  "EIDO_GMAIL_READ_CLIENT_ID",
+  "EIDO_DRIVE_CLIENT_ID",
 ]
 
 const set = (env: Env, key: string): string | undefined => {
@@ -126,11 +134,13 @@ export async function runSetup(
   for (const key of PROMPTED) {
     if (set(deps.env, key) !== undefined) continue
     if (
-      (key === "EIDO_GMAIL_CLIENT_ID" || key === "EIDO_GMAIL_READ_CLIENT_ID") &&
+      GOOGLE_COVERED.includes(key) &&
       (set(deps.env, "EIDO_GOOGLE_CLIENT_ID") !== undefined ||
         set(settings, "EIDO_GOOGLE_CLIENT_ID") !== undefined)
-    )
+    ) {
+      deps.out(`${key}: covered by EIDO_GOOGLE_CLIENT_ID`)
       continue
+    }
     const fallback = await defaultFor(deps, key)
     const answer =
       (

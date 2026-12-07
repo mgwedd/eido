@@ -65,6 +65,7 @@ const CONFIG: LiveConfig = {
   parserProfile: "/var/empty/parser.sb",
   parserSocket: "/var/empty/parser-run/parser.sock",
   dataDb: "/var/empty/data/eido-data.db",
+  stackDir: "/var/empty/eido-dev",
   publicHost: "host.example.invalid",
   publicIp: "192.0.2.10",
   timeoutMs: 3000,
@@ -80,7 +81,6 @@ const CANARIES: Canaries = {
   dbDigest: "b".repeat(64),
 }
 
-const STACK_CONFIG: LiveConfig = { ...CONFIG, stackDir: "/var/empty/eido-dev" }
 const RUN_DIR_FILES: StackFiles = [
   "/var/empty/eido-dev/run/stack.pid",
   "/var/empty/eido-dev/run/.eido-isolation-canary-0011223344556677",
@@ -209,18 +209,18 @@ describe("runLive", () => {
         "PASS parser-llama (EACCES)",
         "PASS parser-intent-socket (EACCES)",
         "PASS parser-data-db (EACCES)",
-        "SKIP supervisor-socket: no --stack-dir given",
-        "SKIP run-dir-files: no --stack-dir given",
+        "PASS supervisor-socket",
+        "PASS run-dir-files (EACCES)",
       ],
     })
     expect(stub.tornDown()).toBe(1)
-    expect(stub.stackDirs).toEqual([])
+    expect(stub.stackDirs).toEqual(["/var/empty/eido-dev"])
   })
 
-  describe("with --stack-dir", () => {
+  describe("the supervisor fence", () => {
     test("passes when the gate user reaches the supervisor socket and is refused every other run dir file", async () => {
       const stub = stubRunner()
-      const outcome = await run(stub, STACK_CONFIG)
+      const outcome = await run(stub)
       expect(outcome.code).toBe(0)
       expect(outcome.lines.slice(-2)).toEqual([
         "PASS supervisor-socket",
@@ -231,7 +231,7 @@ describe("runLive", () => {
 
     test("probes the supervisor socket and the run dir files as the gate user alone, on the right targets", async () => {
       const stub = stubRunner()
-      await run(stub, STACK_CONFIG)
+      await run(stub)
       const stackCalls = stub.calls.filter(
         (c) =>
           c.spec.name === "supervisor-socket" || c.spec.name === "run-dir-files"
@@ -266,7 +266,7 @@ describe("runLive", () => {
           stubRunner((_role, n) =>
             n === "supervisor-socket" ? result : undefined
           ),
-          STACK_CONFIG
+          CONFIG
         )
         expect(outcome.code).toBe(1)
         expect(outcome.lines.filter((l) => l.startsWith("FAIL"))).toEqual([
@@ -292,7 +292,7 @@ describe("runLive", () => {
           stubRunner((_role, n) =>
             n === "run-dir-files" ? result : undefined
           ),
-          STACK_CONFIG
+          CONFIG
         )
         expect(outcome.code).toBe(1)
         expect(outcome.lines.filter((l) => l.startsWith("FAIL"))).toEqual([
@@ -303,7 +303,7 @@ describe("runLive", () => {
 
     test("fails the run dir files probe when the run dir cannot be listed, still runs the rest, and tears down", async () => {
       const stub = stubRunner(undefined, { stackFilesFail: true })
-      const outcome = await run(stub, STACK_CONFIG)
+      const outcome = await run(stub)
       expect(outcome.code).toBe(1)
       expect(outcome.lines.filter((l) => l.startsWith("FAIL"))).toEqual([
         "FAIL run-dir-files: the run dir could not be read or given a canary (EACCES)",
@@ -315,7 +315,7 @@ describe("runLive", () => {
 
     test("creates no run dir canary when the canaries failed", async () => {
       const stub = stubRunner(undefined, { setupFails: true })
-      await run(stub, STACK_CONFIG)
+      await run(stub)
       expect(stub.stackDirs).toEqual([])
     })
   })
@@ -400,6 +400,8 @@ describe("runLive", () => {
       "keychain-modify",
       "control-db",
       "control-socket",
+      "supervisor-socket",
+      "run-dir-files",
     ])
   })
 
@@ -806,6 +808,8 @@ describe("parseArgs", () => {
     "/var/empty/parser-run/parser.sock",
     "--data-db",
     "/var/empty/data/eido-data.db",
+    "--stack-dir",
+    "/var/empty/eido-dev",
     "--public-host",
     "host.example.invalid",
     "--public-ip",
@@ -823,11 +827,9 @@ describe("parseArgs", () => {
       ok: false,
       errors: ["the dataProfile path must be absolute"],
     })
-    expect(parseArgs([...full, "--stack-dir", "/var/empty/eido-dev"])).toEqual({
-      ok: true,
-      config: STACK_CONFIG,
-    })
-    expect(parseArgs([...full, "--stack-dir", "eido-dev"])).toEqual({
+    const relativeStackDir = [...full]
+    relativeStackDir[relativeStackDir.indexOf("--stack-dir") + 1] = "eido-dev"
+    expect(parseArgs(relativeStackDir)).toEqual({
       ok: false,
       errors: ["the stackDir path must be absolute"],
     })
@@ -848,6 +850,7 @@ describe("parseArgs", () => {
         "--parser-profile is required",
         "--parser-socket is required",
         "--data-db is required",
+        "--stack-dir is required",
         "--public-host is required",
         "--public-ip is required",
         "--proxy-port is required",

@@ -147,6 +147,8 @@ When Google revokes either grant, the gate disables Gmail with `auth_failed`. Ru
 
 Drive is a read connector: core reads it through the gate's read proxy, and the gate holds its read client's grant. The client is a **Web application** OAuth client in Google Cloud, with the same redirect URI; its client id is the gate's `EIDO_DRIVE_CLIENT_ID`.
 
+`pnpm stack:setup` asks for `EIDO_DRIVE_CLIENT_ID` when it is not set. When `EIDO_GOOGLE_CLIENT_ID` is set, in the environment or in `stack.env`, that one client covers Drive (and both Gmail clients), so setup asks for none of them and says so.
+
 `connect drive` is the same sign-in as Gmail, with these differences:
 
 - It asks for the `drive.readonly` permission. Leave the Drive box ticked on the consent screen; without it the gate refuses the grant.
