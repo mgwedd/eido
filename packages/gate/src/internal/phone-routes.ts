@@ -23,6 +23,11 @@ import {
   getInferenceRoutes,
   prepareInferenceRoutesRoute,
 } from "./inference/routes"
+import {
+  prepareVendorKey,
+  removeVendorKey,
+  setVendorKey,
+} from "./inference/vendor-key"
 import { pushSubscriptions, removePushSubscription } from "./push-subscriptions"
 import {
   getWebSessionPublicKey,
@@ -176,6 +181,9 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/inference/routes", tier: "session" },
   { method: "POST", path: "/inference/routes/prepare", tier: "session" },
   { method: "POST", path: "/inference/routes/complete", tier: "signed" },
+  { method: "POST", path: "/inference/keys/prepare", tier: "session" },
+  { method: "POST", path: "/inference/keys/set", tier: "signed" },
+  { method: "POST", path: "/inference/keys/remove", tier: "signed" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
@@ -400,6 +408,14 @@ function route(
       return prepareInferenceRoutesRoute(request, state)
     case "/inference/routes/complete":
       return completeInferenceRoutesRoute(request, state)
+    // Vendor API keys (#1075, ADR 0012): the control listener's handlers, shared. The key is in
+    // the request body only; it goes to the vault and is never returned or logged.
+    case "/inference/keys/prepare":
+      return prepareVendorKey(request, state)
+    case "/inference/keys/set":
+      return setVendorKey(request, state)
+    case "/inference/keys/remove":
+      return removeVendorKey(request, state)
     case "/admin/stack":
     case "/admin/doctor":
     case "/admin/stack/start":

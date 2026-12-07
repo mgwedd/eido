@@ -146,7 +146,7 @@ async function remoteRoute(
 /**
  * The `/inference/` prefix. The data-plane socket serves the approved list (core reads it
  * before each remote decision) and the remote call. The control listener serves the signed
- * changes, the bucket list and the vendor keys: the phone listener serves the bucket handlers
+ * changes, the bucket list and the vendor keys: the phone listener serves the bucket and key handlers
  * behind a session (phone-routes.ts).
  */
 export async function inferenceRoute(

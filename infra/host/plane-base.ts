@@ -137,6 +137,19 @@ export function asOwner(owner: string, step: Step): Step {
   }
 }
 
+/** One ACL entry (`chmod +a <ace> <path>`). */
+export type Ace = { path: string; ace: string }
+
+const sameAce = (a: Ace, b: Ace) => a.path === b.path && a.ace === b.ace
+
+/** `aces` without the entries `already` holds: the same entry added twice would be listed twice. */
+export function withoutAces(
+  aces: readonly Ace[],
+  already: readonly Ace[]
+): Ace[] {
+  return aces.filter((ace) => !already.some((held) => sameAce(held, ace)))
+}
+
 const EOF = "EIDO_EOF"
 
 /** The steps as a /bin/sh script: what `plan` prints and what `apply` runs, one line each. */

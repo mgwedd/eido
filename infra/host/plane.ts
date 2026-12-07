@@ -3,7 +3,8 @@
 // start each process under its own user, and the ACL that lets the gate user reach the owner's
 // supervisor socket. The gate user's outbound allowlist (#471) is egress.ts, and the parser
 // broker's user, sandbox and pf rules (#818) are parser-plane.ts, and the session bridge's login
-// agent, socket directory and ACL (#827) are session-bridge.ts, all wired in here.
+// agent, socket directory and ACL (#827) are session-bridge.ts, and the helper's inference socket
+// for core (#1069) is inference-socket.ts, all wired in here.
 // Pure functions: what to create and which commands create it. `plane-cli.ts` reads the host's
 // state and prints the commands as a script the owner runs with sudo; nothing here touches the
 // system.
@@ -31,6 +32,11 @@ import {
   launcherSteps,
 } from "./gate-launcher.ts"
 import {
+  inferenceAces,
+  inferenceSocketDirSteps,
+  ON_DEVICE_SOCKET_ENV,
+} from "./inference-socket.ts"
+import {
   asOwner,
   DAEMON_DIR,
   daemonPlist,
@@ -40,6 +46,8 @@ import {
   renderStep,
   sbplString,
   shellQuote,
+  withoutAces,
+  type Ace,
   type DaemonSpec,
   type Step,
 } from "./plane-base.ts"
@@ -65,8 +73,6 @@ import {
   bridgeSocketDirSteps,
   bridgeStopSteps,
   checkBridge,
-  withoutAces,
-  type Ace,
   type BridgeInput,
   type BridgePaths,
 } from "./session-bridge.ts"
@@ -153,7 +159,7 @@ export type PlaneLayout = {
   supervisorSocket: string
   /** The parser broker's home, scratch, socket and logs (#818). */
   parser: ParserPaths
-  /** The session bridge's helper copies, socket directory, login agent and logs (#827). */
+  /** The session bridge's helper copies, socket directories, login agent and logs (#827, #1069). */
   bridge: BridgePaths
   plists: {
     pf: string
@@ -342,9 +348,15 @@ export type PlanePorts = {
  * The data plane's sandbox: core and every child it starts. No network but the gate's data-plane
  * socket, the parser broker's socket (#818), the egress proxy and llama-server on loopback, and
  * core's own loopback listener (which `tailscale serve` reaches). DNS goes through mDNSResponder's socket, so it is denied too. The
- * gate's directories are denied outright, on top of their modes.
+ * gate's directories are denied outright, on top of their modes. With the session bridge, the
+ * helper's inference socket (#1069) is the one more Unix socket path it may open: a path
+ * literal, not a directory, and no network address.
  */
-export function coreProfile(layout: PlaneLayout, ports: PlanePorts): string {
+export function coreProfile(
+  layout: PlaneLayout,
+  ports: PlanePorts,
+  inferenceSocket?: string
+): string {
   const outbound = [ports.llama, ports.egress]
     .filter((port) => port !== undefined)
     .map(
@@ -358,6 +370,11 @@ export function coreProfile(layout: PlaneLayout, ports: PlanePorts): string {
     "(deny network*)",
     `(allow network-outbound (remote unix-socket (path-literal ${sbplString(layout.gateSocket)})))`,
     `(allow network-outbound (remote unix-socket (path-literal ${sbplString(layout.parser.socket)})))`,
+    ...(inferenceSocket === undefined
+      ? []
+      : [
+          `(allow network-outbound (remote unix-socket (path-literal ${sbplString(inferenceSocket)})))`,
+        ]),
     ...outbound,
     `(allow network-bind network-inbound (local ip ${sbplString(`localhost:${String(ports.core)}`)}))`,
     `(deny file-read* file-write* (subpath ${sbplString(layout.gateDir)}) (subpath ${sbplString(layout.gateHome)}))`,
@@ -373,7 +390,9 @@ export { parserProfile }
  * parses before the user exists. The TCP block matches only a connection's first packet (SYN
  * without ACK): core's replies on connections others open to it (tailscale serve) carry ACK and
  * pass, since macOS's default ruleset keeps no state for them. The parser user's rules follow:
- * it may send or receive nothing (#818).
+ * it may send or receive nothing (#818). pf sees TCP and UDP only, so the helper's inference
+ * socket (#1069), a Unix socket, needs no rule here: the data user's blocks stand as they are, and
+ * the socket is guarded by the sandbox profile, the directory's ACL and the helper's peer check.
  */
 export function pfAnchor(layout: PlaneLayout, ports: PlanePorts): string {
   const uid = String(layout.ids.dataUid)
@@ -567,6 +586,10 @@ export function planeServices(input: PlaneInput): PlaneServices {
         ...core.env,
         ...llama,
         EIDO_PARSER_SOCKET: layout.parser.socket,
+        // Only with the bridge: the helper that serves it runs in the bridge's agent (#1069).
+        ...(input.bridge === undefined
+          ? {}
+          : { [ON_DEVICE_SOCKET_ENV]: layout.bridge.inference.socket }),
         HOME: layout.dataHome,
         PATH: SERVICE_PATH,
       },
@@ -625,6 +648,23 @@ const CHOWN = "/usr/sbin/chown"
 const CHMOD = "/bin/chmod"
 const FIND = "/usr/bin/find"
 const LAUNCHCTL = "/bin/launchctl"
+
+/**
+ * `launchctl bootout` returns while the job is still stopping, and a `bootstrap` in that window
+ * fails with "Input/output error". Wait until the job is gone (30 s covers launchd's 20 s kill
+ * timeout); a job that never leaves fails the apply instead of being bootstrapped over.
+ */
+function waitUnloaded(label: string): Step {
+  return {
+    argv: [
+      "/bin/sh",
+      "-c",
+      `i=0; while ${LAUNCHCTL} print "system/$1" >/dev/null 2>&1; do i=$((i+1)); [ "$i" -lt 300 ] || exit 1; /bin/sleep 0.1; done`,
+      "wait-unloaded",
+      label,
+    ],
+  }
+}
 const PFCTL = "/sbin/pfctl"
 
 const octal = (mode: number) => mode.toString(8).padStart(4, "0")
@@ -774,6 +814,18 @@ export function bridgeSocketAces(layout: PlaneLayout): Ace[] {
 }
 
 /**
+ * The ACL entries for the helper's inference socket directory (#1069): the same shape as the
+ * bridge's, for the core user instead of the gate user. Entries name `_eidodata` only, so they
+ * never repeat one the supervisor's or the bridge's already hold.
+ */
+export function inferenceSocketAces(layout: PlaneLayout): Ace[] {
+  return inferenceAces(layout.bridge.inference, NAMES.data, [
+    ...supervisorAncestors(layout),
+    layout.ownerRunDir,
+  ])
+}
+
+/**
  * The entry an earlier generator put on the run dir itself, which every file created there
  * inherited. Apply and remove drop it (`chmod -a` fails when it is absent, so they tolerate that).
  */
@@ -880,7 +932,14 @@ export function applySteps(input: PlaneInput): Step[] {
     ...(input.bridge === undefined
       ? []
       : bridgeInstallSteps(layout.bridge, input.bridge)),
-    ...file(layout.coreProfile, coreProfile(layout, services.ports)),
+    ...file(
+      layout.coreProfile,
+      coreProfile(
+        layout,
+        services.ports,
+        input.bridge === undefined ? undefined : layout.bridge.inference.socket
+      )
+    ),
     ...file(layout.parserProfile, parserProfile(layout.parser)),
     ...file(layout.pfRules, pfAnchor(layout, services.ports)),
     {
@@ -929,12 +988,20 @@ export function applySteps(input: PlaneInput): Step[] {
           layout.owner,
           bridgeSocketAces(layout)
         )),
+    ...(input.bridge === undefined
+      ? []
+      : inferenceSocketDirSteps(
+          layout.bridge.inference,
+          layout.owner,
+          inferenceSocketAces(layout)
+        )),
     ...DAEMONS.flatMap((name) => [
       ...file(layout.plists[name], daemonPlist(services[name])),
       { argv: ["/usr/bin/plutil", "-lint", layout.plists[name]] },
     ]),
     ...DAEMONS.flatMap((name) => [
       { argv: [LAUNCHCTL, "bootout", `system/${LABELS[name]}`], mayFail: true },
+      waitUnloaded(LABELS[name]),
       { argv: [LAUNCHCTL, "bootstrap", "system", layout.plists[name]] },
     ]),
     // Last: the daemons and the ACL are in place when the bridge starts, and a failed start of
@@ -945,7 +1012,8 @@ export function applySteps(input: PlaneInput): Step[] {
           layout.bridge,
           input.bridge,
           layout.owner,
-          NAMES.gate
+          NAMES.gate,
+          NAMES.data
         )),
   ]
 }
@@ -979,6 +1047,7 @@ export function removeSteps(layout: PlaneLayout, accounts: Accounts): Step[] {
       ...supervisorAces(layout),
       legacyRunDirAce(layout),
       ...bridgeSocketAces(layout),
+      ...inferenceSocketAces(layout),
     ].map(({ path, ace }) =>
       asOwner(layout.owner, {
         argv: [CHMOD, "-a", ace, path],
