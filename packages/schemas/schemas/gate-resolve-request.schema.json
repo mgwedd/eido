@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateResolveRequest",
+  "description": "Body of POST /executions/{id}/resolve: the owner says what happened to an approved write whose outcome is unknown (the gate sent it and never learned the result). happened true means the write took effect upstream; false means it did not. The gate never runs the write again either way.",
+  "type": "object",
+  "properties": {
+    "happened": { "type": "boolean" }
+  },
+  "required": ["happened"],
+  "additionalProperties": false
+}

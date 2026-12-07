@@ -31,6 +31,8 @@ import {
   validateGateProposeRefusal,
   validateGateProposeResult,
   validateGateRejectReason,
+  validateGateResolveRequest,
+  validateGateResolveResult,
   validateGateRetryResult,
   validateGateNotRunList,
   validateGateControlDenyReason,
@@ -516,6 +518,31 @@ describe("decision result and error", () => {
     ])
   })
 
+  test("a resolve request needs a boolean happened and nothing else", () => {
+    expect(validateGateResolveRequest({ happened: false }).ok).toBe(true)
+    expect(errorsOf(validateGateResolveRequest({}))).toEqual([
+      "$.happened: required",
+    ])
+    expect(errorsOf(validateGateResolveRequest({ happened: "yes" }))).toEqual([
+      "$.happened: expected boolean, got string",
+    ])
+    expect(
+      errorsOf(validateGateResolveRequest({ happened: true, force: true }))
+    ).toEqual(["$.force: unknown key"])
+  })
+
+  test("a resolve result is executed or failed, never another state", () => {
+    expect(validateGateResolveResult({ id: "i-1", state: "failed" }).ok).toBe(
+      true
+    )
+    expect(errorsOf(validateGateResolveResult({ id: "i-1" }))).toEqual([
+      "$.state: required",
+    ])
+    expect(
+      errorsOf(validateGateResolveResult({ id: "i-1", state: "approved" }))
+    ).toEqual(['$.state: must be one of "executed", "failed"'])
+  })
+
   test("a not-run list item needs its outcome, code and time, and the connector is optional", () => {
     const item = {
       id: "i-1",
@@ -573,7 +600,7 @@ describe("decision result and error", () => {
     expect(
       errorsOf(validateGateApiError({ code: "teapot", message: "x" }))
     ).toEqual([
-      '$.code: must be one of "not_found", "already_decided", "verification_failed", "invalid_request", "unauthenticated", "misdirected_request", "unsupported_media_type", "tier_changed", "forbidden", "unavailable", "busy", "handshake_failed", "auth_failed", "things_unavailable", "automation_denied", "session_unavailable", "step_up_required", "supervisor_unavailable", "supervisor_failed", "stack_not_running", "unsupported_platform", "pin_mismatch", "certificate_mismatch", "claim_failed", "client_secret_required", "push_host_refused"',
+      '$.code: must be one of "not_found", "already_decided", "verification_failed", "invalid_request", "unauthenticated", "misdirected_request", "unsupported_media_type", "tier_changed", "forbidden", "unavailable", "busy", "handshake_failed", "auth_failed", "things_unavailable", "automation_denied", "session_unavailable", "step_up_required", "supervisor_unavailable", "supervisor_failed", "stack_not_running", "unsupported_platform", "pin_mismatch", "certificate_mismatch", "claim_failed", "client_secret_required", "push_host_refused", "outcome_not_unknown"',
     ])
     expect(
       errorsOf(validateGateApiError({ code: "not_found", message: "" }))

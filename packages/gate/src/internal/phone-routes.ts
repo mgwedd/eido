@@ -49,6 +49,7 @@ import {
   history,
   undo,
   retry,
+  resolve,
   prepared,
   decision,
   edit,
@@ -156,6 +157,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/approvals/:id/edit", tier: "session" },
   { method: "POST", path: "/executions/:id/undo", tier: "session" },
   { method: "POST", path: "/executions/:id/retry", tier: "session" },
+  { method: "POST", path: "/executions/:id/resolve", tier: "session" },
   { method: "GET", path: "/executions/not-run", tier: "session" },
   { method: "POST", path: "/executions/:id/discard-draft", tier: "session" },
   { method: "GET", path: "/push/key", tier: "session" },
@@ -317,6 +319,8 @@ function route(
       return undo(state, request, matched.id, executeUndo)
     case "/executions/:id/retry":
       return retry(state, request, matched.id, execute)
+    case "/executions/:id/resolve":
+      return resolve(state, request, matched.id)
     case "/executions/:id/discard-draft":
       return discardDraft(state, request, matched.id)
     case "/executions/not-run":
