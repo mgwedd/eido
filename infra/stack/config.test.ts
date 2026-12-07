@@ -374,6 +374,19 @@ describe("buildStackConfig on Windows", () => {
 
 describe("settings passed through", () => {
   it.each([
+    ["EIDO_HEADROOM_URL", "http://127.0.0.1:9100"],
+    ["EIDO_HEADROOM_SOCKET", "/var/run/headroom.sock"],
+  ])(
+    "passes the Headroom setting %s only to the gate, which dials what the pf plan opens (#1076)",
+    (key, value) => {
+      const config = buildStackConfig(input({ env: { [key]: value } }))
+      expect(byName(config, "gate").env[key]).toBe(value)
+      expect(byName(config, "core").env).not.toHaveProperty(key)
+      expect(byName(config, "web").env).not.toHaveProperty(key)
+    }
+  )
+
+  it.each([
     ["EIDO_EVENTKIT_HELPER", "/home/u/bin/eido-helper"],
     ["EIDO_EVENTKIT_HELPER_SHA256", "ab".repeat(32)],
   ])("passes the EventKit setting %s only to the gate", (key, value) => {

@@ -269,6 +269,45 @@ describe("gateConfig", () => {
       gateConfig({ ...base, EIDO_HEADROOM_URL: "http://192.0.2.7:8787" })
     ).toThrow("loopback")
   })
+  // The same settings, with the same literals, are planned in infra/host/egress.test.ts (the pf
+  // rule on the gate user's loopback port): the port the gate dials is the port pf opens (#1076).
+  it.each([
+    ["unset", {}, { kind: "tcp", host: "127.0.0.1", port: 8787 }],
+    [
+      "a URL with another port",
+      { EIDO_HEADROOM_URL: "http://127.0.0.1:9100" },
+      { kind: "tcp", host: "127.0.0.1", port: 9100 },
+    ],
+    [
+      "a URL with no port",
+      { EIDO_HEADROOM_URL: "http://127.0.0.1" },
+      { kind: "tcp", host: "127.0.0.1", port: 8787 },
+    ],
+    [
+      "an IPv6 loopback URL",
+      { EIDO_HEADROOM_URL: "http://[::1]:9100/" },
+      { kind: "tcp", host: "::1", port: 9100 },
+    ],
+    [
+      "a Unix socket",
+      { EIDO_HEADROOM_SOCKET: "/var/run/headroom.sock" },
+      { kind: "unix", socketPath: "/var/run/headroom.sock" },
+    ],
+  ])(
+    "dials Headroom as the pf plan expects: %s",
+    (_name, setting, expected) => {
+      expect(
+        gateConfig({
+          EIDO_GATE_DATA_DIR: "/d",
+          EIDO_GATE_SOCKET: "/d/gate.sock",
+          EIDO_GATE_CONTROL_SOCKET: "/d/control.sock",
+          EIDO_WEBAUTHN_RP_ID: WEBAUTHN.rpId,
+          EIDO_WEBAUTHN_ORIGIN: WEBAUTHN.origin,
+          ...setting,
+        }).headroom
+      ).toEqual(expected)
+    }
+  )
   it("reads the calendar owner address from EIDO_PROTON_CALENDAR_OWNER_ADDRESS, then EIDO_OWNER_ADDRESS (#946)", () => {
     const base = {
       EIDO_GATE_DATA_DIR: "/d",

@@ -1,8 +1,8 @@
 import { request as httpRequest } from "node:http"
 import type { OutgoingHttpHeaders, RequestOptions } from "node:http"
-import { isAbsolute } from "node:path"
-import { LOOPBACK_HOSTS, hostHeader } from "../http"
-import type { LoopbackHost } from "../http"
+import { parseHeadroomSetting } from "@eido/schemas"
+import type { HeadroomSetting } from "@eido/schemas"
+import { hostHeader } from "../http"
 
 // The optional local Headroom proxy (`headroom proxy`, ADR 0012 decisions 6 and 7). A bucket
 // with `headroomProxy: true` has its vendor request sent to Headroom on loopback instead of to
@@ -10,64 +10,14 @@ import type { LoopbackHost } from "../http"
 // and the prompt text pass through a local process outside the gate. The gate talks plain HTTP
 // to it, over loopback TCP or a Unix socket, and nothing else: no MCP, no dependency.
 
-export const HEADROOM_URL_ENV = "EIDO_HEADROOM_URL"
-export const HEADROOM_SOCKET_ENV = "EIDO_HEADROOM_SOCKET"
-const DEFAULT_PORT = 8787
-
-export type HeadroomAddress =
-  | { kind: "tcp"; host: LoopbackHost; port: number }
-  | { kind: "unix"; socketPath: string }
-
-const BAD_URL = (value: string) =>
-  new Error(
-    `${HEADROOM_URL_ENV} must be http://127.0.0.1 or http://[::1] with an optional port (loopback only), not ${JSON.stringify(value)}`
-  )
-
-function tcpAddress(value: string): HeadroomAddress {
-  let url: URL
-  try {
-    url = new URL(value)
-  } catch {
-    throw BAD_URL(value)
-  }
-  const host = url.hostname === "[::1]" ? "::1" : url.hostname
-  const loopback = LOOPBACK_HOSTS.find((candidate) => candidate === host)
-  if (
-    url.protocol !== "http:" ||
-    loopback === undefined ||
-    url.username !== "" ||
-    url.password !== "" ||
-    (url.pathname !== "/" && url.pathname !== "") ||
-    url.search !== "" ||
-    url.hash !== ""
-  )
-    throw BAD_URL(value)
-  const port = url.port === "" ? DEFAULT_PORT : Number(url.port)
-  return { kind: "tcp", host: loopback, port }
-}
-
 /**
- * Where the gate reaches Headroom: `EIDO_HEADROOM_SOCKET` (an absolute Unix socket path), or
- * `EIDO_HEADROOM_URL` (loopback only), or `http://127.0.0.1:8787`, `headroom proxy`'s default.
- * Any other address throws, so the gate refuses to start rather than send a vendor key off the
- * host.
+ * Where the gate reaches Headroom. The setting is read by `parseHeadroomSetting` in
+ * `@eido/schemas`, the same function `infra/host/egress.ts` reads it with for the pf plan, so the
+ * address the gate dials and the loopback port pf opens come from one place (#1076).
  */
-export function headroomAddress(
-  env: Readonly<Record<string, string | undefined>>
-): HeadroomAddress {
-  const url = env[HEADROOM_URL_ENV] ?? ""
-  const socketPath = env[HEADROOM_SOCKET_ENV] ?? ""
-  if (url !== "" && socketPath !== "")
-    throw new Error(
-      `${HEADROOM_URL_ENV} and ${HEADROOM_SOCKET_ENV} are alternatives: set one`
-    )
-  if (socketPath !== "") {
-    if (!isAbsolute(socketPath))
-      throw new Error(`${HEADROOM_SOCKET_ENV} must be an absolute path`)
-    return { kind: "unix", socketPath }
-  }
-  return tcpAddress(url === "" ? `http://127.0.0.1:${DEFAULT_PORT}` : url)
-}
+export type HeadroomAddress = HeadroomSetting
+
+export const headroomAddress = parseHeadroomSetting
 
 /** Nothing answered: refused, no such socket, or reset before a reply. The gate then goes direct. */
 export class HeadroomUnreachable extends Error {

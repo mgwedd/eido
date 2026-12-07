@@ -99,6 +99,10 @@ export const PASS_THROUGH = {
     // The development file vault: the only gate vault on Windows and Linux for now (#455).
     "EIDO_DEV_VAULT",
     "EIDO_GATE_VAULT_FILE",
+    // Where the gate reaches the optional Headroom proxy. `host plane` reads the same two
+    // settings for the pf rule on the gate user's loopback port, so they decide both (#1076).
+    "EIDO_HEADROOM_URL",
+    "EIDO_HEADROOM_SOCKET",
   ],
   core: [
     "EIDO_LLAMA_HOST",

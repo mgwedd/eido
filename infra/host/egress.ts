@@ -8,6 +8,7 @@
 import {
   INFERENCE_VENDOR_HOSTS,
   WEB_PUSH_HOSTS,
+  parseHeadroomSetting,
   validateConnectorManifest,
   type ConnectorManifest,
 } from "@eido/schemas"
@@ -50,13 +51,20 @@ export const BASE_HOSTS: ReadonlyArray<{ host: string; reason: string }> = [
 ]
 
 /**
- * Loopback endpoints the gate dials that no manifest names. Headroom's default address, which the
- * gate's inference proxy tries when a bucket sets `headroomProxy` (ADR 0012, decision 7). A Unix
- * socket needs no rule, and another port needs a new plan with that port here.
+ * The loopback endpoint the gate dials for Headroom when a bucket sets `headroomProxy` (ADR 0012,
+ * decision 7), from the same `EIDO_HEADROOM_URL` / `EIDO_HEADROOM_SOCKET` settings and the same
+ * reader (`parseHeadroomSetting`, `@eido/schemas`) the gate starts with (#1076), so the pf rule
+ * and the gate cannot name different ports. A Unix socket is not TCP and needs no rule, so it
+ * yields none. A setting the gate would refuse stops the plan.
  */
-export const BASE_LOCAL: ReadonlyArray<LocalEndpoint> = [
-  { host: "127.0.0.1", port: 8787 },
-]
+export function headroomLocal(
+  settings: Readonly<Record<string, string | undefined>>
+): LocalEndpoint[] {
+  const address = parseHeadroomSetting(settings)
+  return address.kind === "tcp"
+    ? [{ host: address.host, port: address.port }]
+    : []
+}
 
 /** The only loopback addresses the gate dials (the Proton Bridge hosts, gate bridge/config.ts). */
 const LOOPBACK = new Set(["127.0.0.1", "::1"])
@@ -86,12 +94,13 @@ export type EgressTargets = {
 /**
  * The remote hosts and loopback endpoints the gate may reach. `manifests` is connector name to
  * unchecked JSON (`REVIEWED_MANIFESTS`); each is validated, and anything wrong stops the plan
- * rather than leaving a host out silently.
+ * rather than leaving a host out silently. `settings` is the stack's settings (`stack.env` over the
+ * environment), which carry the gate's Headroom address.
  */
 export function egressTargets(
   manifests: Readonly<Record<string, unknown>>,
-  base: ReadonlyArray<{ host: string }> = BASE_HOSTS,
-  baseLocal: ReadonlyArray<LocalEndpoint> = BASE_LOCAL
+  settings: Readonly<Record<string, string | undefined>>,
+  base: ReadonlyArray<{ host: string }> = BASE_HOSTS
 ): EgressTargets {
   const hosts = new Set<string>()
   const local = new Map<string, LocalEndpoint>()
@@ -102,12 +111,11 @@ export function egressTargets(
     else problems.push(`${from}: ${JSON.stringify(host)} is not a host name`)
   }
   for (const { host } of base) addHost(host, "the base list")
-  for (const { host, port } of baseLocal) {
-    if (LOOPBACK.has(host)) local.set(`${host} ${String(port)}`, { host, port })
-    else
-      problems.push(
-        `the base list: local endpoint ${host}:${String(port)} is not 127.0.0.1 or ::1`
-      )
+  try {
+    for (const { host, port } of headroomLocal(settings))
+      local.set(`${host} ${String(port)}`, { host, port })
+  } catch (error) {
+    problems.push(error instanceof Error ? error.message : String(error))
   }
   const checked: ConnectorManifest[] = []
   for (const [name, value] of Object.entries(manifests)) {
