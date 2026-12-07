@@ -136,6 +136,7 @@ describe("the committed infra/model.lock", () => {
       "gemma-4-26b-a4b",
       "qwen3.6-35b-a3b",
       "gpt-oss-20b",
+      "gemma-4-e4b",
     ])
     expect(selectProfile(lock, "qwen3.6-35b-a3b")).toEqual({
       id: "qwen3.6-35b-a3b",
@@ -175,6 +176,32 @@ describe("the committed infra/model.lock", () => {
       verified: true,
       origin: "lock",
     })
+  })
+
+  it("curates Gemma 4 E4B QAT Q4_0 as the small profile for a 32 GB Mac, with thinking off", () => {
+    const profile = selectProfile(lock, "gemma-4-e4b")
+    expect(profile).toEqual({
+      id: "gemma-4-e4b",
+      model: "gemma-4-E4B-it",
+      quantization: "Q4_0 (QAT)",
+      location: {
+        kind: "download",
+        file: "gemma-4-E4B_q4_0-it.gguf",
+        source:
+          "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf",
+      },
+      size: 5154941280,
+      sha256:
+        "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+      chatTemplateMarker: "<|turn>model",
+      chatTemplateKwargs: undefined,
+      flags: ["--reasoning", "off"],
+      verified: true,
+      origin: "lock",
+    })
+    // The smaller file is the point of the profile: a smaller one than every other curated profile.
+    const others = lock.profiles.filter((p) => p.id !== "gemma-4-e4b")
+    for (const other of others) expect(profile.size).toBeLessThan(other.size)
   })
 })
 
