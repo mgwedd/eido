@@ -77,8 +77,19 @@ Only the audit log and the connector manifests survive; nothing signed before th
 
 The ADR's separation claim, that a process which can write the database and WAL cannot read or
 update the Keychain item, depends on running the gate and the data plane as separate OS principals
-(#70). This change does not establish that separation and the isolation check has not been run on
-the Mac host. Until it is, treat the checkpoint as defence against database tampering and rollback,
-not against a process running as the gate user.
+(#70). The `plane-live` job (`.github/workflows/plane-live.yml`) shows it on a macOS runner with
+the real plane: as `_eidodata`, `security add-generic-password` and `-U` on the gate keychain are
+refused (`PASS keychain-add`, `PASS keychain-modify`, each next to its gate-user control, for
+example run 47762941389), and so are reading the gate keychain item, the control socket and the
+control database (`docs/isolation-tests.md`). The probes use canary items, not the checkpoint's own
+item, in a keychain the job builds; they show the data user cannot write that keychain file or
+read it. The job then starts the real gate: `host keychain set` makes the gate keychain with a
+generated passphrase, the gate unlocks it with no login session (`keychain_unlocked`), starts, and
+logs no `control_checkpoint_denied` after the unlock (the "Verify the gate started headless" step).
+What a runner does not show: the owner's login-session Keychain, a probe against the checkpoint
+item itself as another user, a reboot, and `keychain rotate`. Those stay with the owner's host
+(`docs/isolation-tests.md` "Recording a run"), and until then treat the checkpoint as defence
+against database tampering and rollback, plus the separation CI shows, not as proof under a real
+login session.
 
 Push subscriptions are not part of the checkpointed state.

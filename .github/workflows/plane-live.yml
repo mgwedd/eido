@@ -99,6 +99,7 @@ jobs:
       - name: Plan the plane
         run: |
           EIDO_TAILNET_HOST=eido-ci.example.invalid EIDO_LLAMA_PORT="$LLAMA_PORT" \
+            EIDO_GMAIL_READ_CLIENT_ID=ci-gmail-read.invalid \
             node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts \
             infra/host/bin.ts plane plan --owner "$(id -un)" \
             --node "$PLANE_ROOT/bin/node" --checkout "$GITHUB_WORKSPACE" \
@@ -144,11 +145,19 @@ jobs:
           sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
             scripts/ci-plane-live.ts verify pf \
             --egress-port "$EGRESS_PORT" --llama-port "$LLAMA_PORT" | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify syntax | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: "Verify the launchd labels"
         run: |
           sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
             scripts/ci-plane-live.ts verify launchd | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The parser daemon is checked on this clean start, before the stand-ins below take its socket.
+      - name: "Verify the parser daemon (#818)"
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify parser | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Apply the plan a second time
         run: sudo sh "$RUNNER_TEMP/plane.sh"
@@ -199,11 +208,29 @@ jobs:
             scripts/ci-plane-live.ts verify acl \
             --stack-dir "$HOME/Library/Application Support/eido-dev" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: "Verify the parser sandbox and the no-network preload (#818)"
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify parser-sandbox \
+            --egress-port "$EGRESS_PORT" --llama-port "$LLAMA_PORT" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: "Denied actions (Verify step 6)"
         run: |
           sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
             scripts/ci-plane-live.ts denied \
             --stack-dir "$HOME/Library/Application Support/eido-dev" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The egress job resolves eido-egress.hosts into the table as root. Run it once more with the
+      # plane up, then show the anchor, the table and the job's exit, and one request per side of
+      # the allowlist as _eidogate (#471).
+      - name: "Egress allowlist as the gate user (#471)"
+        run: |
+          sudo launchctl kickstart -k system/com.eido.plane.egress
+          sleep 10
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify egress-live \
+            --egress-port "$EGRESS_PORT" --llama-port "$LLAMA_PORT" \
+            --public-host "$PUBLIC_HOST" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # The gate user's egress anchor passes only the table's addresses, so the isolation script's
       # public-host control needs the host's address in it, as the egress job would put it.
@@ -228,8 +255,8 @@ jobs:
             --public-host "$PUBLIC_HOST" --public-ip "$PUBLIC_IP" \
             --stack-dir "$STACK" > "$RUNNER_TEMP/isolation.log" 2>&1 && STATUS=0 || STATUS=$?
           cat "$RUNNER_TEMP/isolation.log"
-          # The helper turns the one probe a runner cannot run (the data user's keychain write
-          # hangs without a login session) into a printed SKIP and fails on any other FAIL.
+          # The helper fails on any FAIL line, and on a missing keychain-add or keychain-modify
+          # line: the data user's keychain write probes must run and pass here (#724).
           node --disable-warning=ExperimentalWarning "$GITHUB_WORKSPACE/scripts/ci-plane-live.ts" \
             isolation-verdict "$RUNNER_TEMP/isolation.log" "$STATUS" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "isolation: ok"
@@ -258,6 +285,68 @@ jobs:
           sudo "$PLANE_NODE" --disable-warning=ExperimentalWarning scripts/ci-plane-live.ts \
             backup-owners "$RESTORE" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "backup-restore: ok"
+
+      # The real gate, started the way the owner starts it: `host keychain set` builds the gate
+      # keychain from a passphrase typed twice, then kickstarts the gate daemon, which unlocks the
+      # keychain headless (#821, #822, #824). The passphrase is generated here, masked in the log,
+      # and handed to the check on stdin so the leak scan can look for it.
+      - name: "Stop the stand-ins and the stale parser socket"
+        run: |
+          sudo kill "$(sudo cat /var/run/eido-ci-stand-ins.pid)" || true
+          sleep 2
+          sudo rm -f "$PLANE_ROOT/parser-run/parser.sock"
+
+      - name: "Gate keychain default lock settings (#822)"
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify keychain-default | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: "Start the real gate with a generated passphrase (#821, #822, #824)"
+        run: |
+          # The seeded keychain and databases belong to the stand-in phase; the real gate makes its own.
+          sudo sh -c 'rm -f "$1"/home/gate/Library/Keychains/eido/eido.keychain-db "$1"/gate/eido-control.db* "$1"/gate/gate.log' sh "$PLANE_ROOT"
+          sudo launchctl bootstrap system /Library/LaunchDaemons/com.eido.plane.gate.plist
+          node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts infra/host/bin.ts keychain set \
+            > "$RUNNER_TEMP/keychain-set.zsh"
+          PASS="$(openssl rand -hex 16)"
+          echo "::add-mask::$PASS"
+          printf %s "$PASS" > "$RUNNER_TEMP/ci-passphrase"
+          export PASS
+          expect -c '
+            set timeout 120
+            log_user 0
+            spawn sudo zsh -f $env(RUNNER_TEMP)/keychain-set.zsh
+            expect "New gate keychain passphrase: "
+            send "$env(PASS)\r"
+            expect "Type it again: "
+            send "$env(PASS)\r"
+            log_user 1
+            expect eof
+            catch wait result
+            exit [lindex $result 3]
+          '
+          for _ in $(seq 1 60); do
+            if sudo grep -q '"event":"started"' "$PLANE_ROOT/gate/gate.log" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          sudo cat "$PLANE_ROOT/gate/gate.log" || true
+
+      - name: "Verify the gate started headless, and the keychain settings after (#821, #822, #824)"
+        run: |
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify gate-start --passphrase-stdin \
+            < "$RUNNER_TEMP/ci-passphrase" | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$RUNNER_TEMP/ci-passphrase"
+
+      # `host plane remove` last: it deletes the plane's users, groups, anchors and daemons.
+      - name: "Remove the plane and show nothing is left (#818)"
+        run: |
+          node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts infra/host/bin.ts plane remove \
+            --owner "$(id -un)" > "$RUNNER_TEMP/remove.sh"
+          sudo sh "$RUNNER_TEMP/remove.sh"
+          sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
+            scripts/ci-plane-live.ts verify removed \
+            --stack-dir "$HOME/Library/Application Support/eido-dev" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Runner network after
         if: always()

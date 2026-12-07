@@ -406,7 +406,25 @@ The list is derived from the manifests, so confirm it once against what the gate
 
 ### Recorded results
 
-None are recorded yet. Every check under "Check" needs root on the owner's Mac, so no agent has run them. The owner's output for them (rules loaded, allowlisted host reachable, unlisted host refused, a day of real traffic, and the same after a reboot) is recorded in #811. When it is in, the date and the output go here, in the same shape as "Recorded results" above. #471 stays open until then.
+2026-12-07, GitHub macOS runner, the `plane-live` job (`.github/workflows/plane-live.yml`, step "Egress allowlist as the gate user (#471)", run 47773713441, helper `scripts/ci-plane-live.ts verify egress-live`). The job applies the plane, boots the egress job again with `launchctl kickstart -k system/com.eido.plane.egress`, then prints:
+
+```
+PASS pf egress gate may open tcp 443 to the table
+PASS pf egress gate tcp is otherwise blocked
+PASS pf egress gate udp is blocked
+PASS egress gate may open loopback 1025
+PASS egress gate may open loopback 1143
+PASS egress table lists addresses
+PASS egress job last exit code 0
+PASS egress.err.log has no 'was not added' line
+PASS egress allowlisted host reachable as the gate user: 404
+PASS egress unlisted host refused for the gate user: curl exit 7
+PASS egress.control unlisted host reachable as an unrestricted user: 200
+```
+
+The allowlisted request is `curl` as `_eidogate` to `https://oauth2.googleapis.com/token` (any HTTP code but `000` passes; Google answered 404 to a bare GET). The unlisted one is `https://example.com` as `_eidogate`: curl exit 7, code `000`. The control is the same unlisted request as an unrestricted user, which gets an answer, so the refusal is the anchor and not the runner's network.
+
+Not recorded here, because a runner cannot show it: the same after a reboot, a day of real traffic against the manifest-derived list (the "Against real traffic" steps above), and the real network path (Tailscale, the LAN). Those stay with the owner's host.
 
 ### Limits
 
