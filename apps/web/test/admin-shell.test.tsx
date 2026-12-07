@@ -101,6 +101,21 @@ describe("AdminShell", () => {
     expect(container.textContent).not.toContain("Elevated ·")
   })
 
+  it("adds the Dev tab last only when the dev panel is enabled", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ expiresAt: null }))
+    )
+    pathname = "/admin/dev"
+    await act(async () => {
+      root.render(<AdminShell devPanel>page</AdminShell>)
+    })
+    const links = [...container.querySelectorAll("nav a")]
+    expect(links.at(-1)?.getAttribute("href")).toBe("/admin/dev")
+    expect(links.at(-1)?.getAttribute("aria-current")).toBe("page")
+    expect(links).toHaveLength(6)
+  })
+
   it("counts the step-up down in the header while it lasts", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "Date"] })
     vi.setSystemTime(new Date("2026-11-07T10:00:00.000Z"))
