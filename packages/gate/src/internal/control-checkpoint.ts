@@ -119,11 +119,7 @@ export type RosterEntry = {
   revoked: boolean
 }
 
-type ValueKind =
-  | "policy"
-  | "sensitivity"
-  | "file-roots"
-  | "inference-routes"
+type ValueKind = "policy" | "sensitivity" | "file-roots" | "inference-routes"
 const VALUE_TABLES: readonly (readonly [ValueKind, string])[] = [
   ["policy", "approved_policy"],
   ["sensitivity", "approved_sensitivity"],
