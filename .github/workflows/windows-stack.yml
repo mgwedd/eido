@@ -1,0 +1,126 @@
+name: windows-stack
+
+# Runs the real stack lifecycle on a windows-latest runner, a throwaway VM (#813): `stack:setup`,
+# `stack:prod --background`, `stack:status`, `stack:stop`, then `netstat -ano -p TCP` for a listener
+# on 3000, 8788 or 8789, and `stack:status` once more. Not a required check; `ci.yml`'s `check` is
+# unchanged. What a runner cannot show is listed in infra/README.md ("Windows and Linux").
+#
+# The runner has no Tailscale, so the stack starts with `--no-serve` (backends only, no serve routes),
+# and no model, so inference stays off, which a start allows (the Admin page downloads a model). The
+# pinned llama-server build is the real one, fetched and verified against infra/model.lock. The gate
+# runs on the development file vault `stack:setup` writes, the documented setting off macOS. No
+# boundary is relaxed: the stack, the gate and core are the repo's own code and settings.
+
+on:
+  pull_request:
+    paths:
+      - "infra/stack/**"
+      - "infra/llama/**"
+      - "infra/model.lock"
+      - ".github/workflows/windows-stack.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/stack/**"
+      - "infra/llama/**"
+      - "infra/model.lock"
+      - ".github/workflows/windows-stack.yml"
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-stack-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  DO_NOT_TRACK: "1"
+  # Answers to the prompts of `stack:setup` (it reads stdin with readline, which a CI step has no
+  # terminal for). Both are reserved example values; nothing reads them at start.
+  EIDO_PUSH_VAPID_SUBJECT: mailto:ci@example.invalid
+  EIDO_GOOGLE_CLIENT_ID: ci-client.example.invalid
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  stack:
+    name: stack (windows)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Enable corepack
+        run: corepack enable
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Ports are free before the start
+        run: |
+          if netstat -ano -p TCP | grep -E ':(3000|8788|8789)[[:space:]]+[^[:space:]]+[[:space:]]+LISTENING'; then
+            echo "a port the stack uses is already held on the runner"; exit 1
+          fi
+          echo "ports 3000, 8788 and 8789: no listener"
+
+      - name: Install the pinned llama-server build (no model)
+        run: pnpm --filter @eido/infra llama fetch --build-only
+
+      - name: Setup (writes the development vault settings)
+        run: pnpm stack:setup
+
+      # Informational: with no model and no running llama-server the doctor reports failures
+      # that a start allows (the Admin page downloads a model). Start runs the blocking subset.
+      - name: Doctor (no serve)
+        run: pnpm stack:doctor --no-serve || echo "doctor exited $? (see the checks above)"
+
+      - name: Start the prod stack in the background
+        run: pnpm stack:prod --no-serve --background
+
+      - name: Status lists web, core and gate up, and the ports listen
+        run: |
+          pnpm stack:status --no-serve | tee "$RUNNER_TEMP/status-up.txt"
+          for name in gate core web; do
+            grep -E "^$name: running \(pid [0-9]+, prod\); 127\.0\.0\.1:[0-9]+ listener pid [0-9]+; health answers 200" \
+              "$RUNNER_TEMP/status-up.txt" || { echo "$name is not up"; exit 1; }
+          done
+          NETSTAT="$(netstat -ano -p TCP)"
+          for port in 3000 8788 8789; do
+            echo "$NETSTAT" | grep -E ":$port[[:space:]]+[^[:space:]]+[[:space:]]+LISTENING" \
+              || { echo "nothing listens on $port while the stack runs"; exit 1; }
+          done
+
+      - name: Stop the stack
+        run: pnpm stack:stop
+
+      - name: No listener on 3000, 8788 or 8789, and status reports down
+        run: |
+          if netstat -ano -p TCP | grep -E ':(3000|8788|8789)[[:space:]]+[^[:space:]]+[[:space:]]+LISTENING'; then
+            echo "a listener is left after stack:stop"; exit 1
+          fi
+          echo "ports 3000, 8788 and 8789: no listener"
+          STATUS=0
+          pnpm stack:status --no-serve | tee "$RUNNER_TEMP/status-down.txt" || STATUS=$?
+          [ "$STATUS" -eq 1 ] || { echo "stack:status exited $STATUS, expected 1 (down)"; exit 1; }
+          for name in gate core web; do
+            grep -E "^$name: not started by stack; 127\.0\.0\.1:[0-9]+ nothing listening; health no answer" \
+              "$RUNNER_TEMP/status-down.txt" || { echo "$name is not reported down"; exit 1; }
+          done
+
+      - name: Logs and cleanup
+        if: always()
+        run: |
+          pnpm stack:stop || true
+          for log in "$LOCALAPPDATA"/eido-dev/logs/*.log; do
+            echo "::group::$log"; tail -n 60 "$log" || true; echo "::endgroup::"
+          done
