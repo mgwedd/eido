@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateInferenceRoutesCompletion",
+  "description": "Body of POST /inference/routes/complete (#1055): the bucket list exactly as GateInferenceRoutesPrepared returned it and the control approval signed by the passkey. The gate stores it only when the signature verifies over this list.",
+  "type": "object",
+  "properties": {
+    "routes": { "$ref": "gate-inference-routes.schema.json" },
+    "authorization": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "nonce": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "assertion": { "$ref": "gate-webauthn-assertion.schema.json" }
+      },
+      "required": ["id", "nonce", "assertion"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["routes", "authorization"],
+  "additionalProperties": false
+}

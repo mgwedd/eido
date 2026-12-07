@@ -1,0 +1,146 @@
+import type { DatabaseSync } from "node:sqlite"
+import { validateGateInferenceRoutesCompletion } from "@eido/schemas"
+import type {
+  GateInferenceRoutes,
+  GateInferenceRoutesPrepared,
+} from "@eido/schemas"
+import { apiError } from "../http"
+import type { GateRequest, Reply } from "../http"
+import type { WebAuthnConfig } from "../webauthn"
+import {
+  approvedInferenceRoutes,
+  InferenceRoutesInvalid,
+  prepareInferenceRoutes,
+  setInferenceRoutes,
+} from "./assignments"
+
+type InferenceRouteState = {
+  db: DatabaseSync
+  webAuthn?: WebAuthnConfig
+}
+
+async function readJson(
+  request: GateRequest
+): Promise<{ ok: true; value: unknown } | { ok: false; reply: Reply }> {
+  const body = await request.body()
+  if (!body.ok)
+    return {
+      ok: false,
+      reply: apiError(413, "invalid_request", "the body is over 1 MiB"),
+    }
+  try {
+    const parsed: unknown = JSON.parse(body.text)
+    return { ok: true, value: parsed }
+  } catch {
+    return {
+      ok: false,
+      reply: apiError(400, "invalid_request", "the body is not valid JSON"),
+    }
+  }
+}
+
+/**
+ * `GET /inference/routes`: the approved bucket list, empty when none is stored. A stored list
+ * that does not verify, or a control state that does not match, is refused as 503: the list is
+ * never served from a database edited outside a signed ceremony. Carries no keys.
+ */
+export function getInferenceRoutes(db: DatabaseSync): Reply {
+  try {
+    const routes: GateInferenceRoutes = approvedInferenceRoutes(db)
+    return { status: 200, body: routes }
+  } catch {
+    return apiError(
+      503,
+      "unavailable",
+      "the inference routes cannot be verified"
+    )
+  }
+}
+
+/** Prepare: parses the whole replacement list and returns the ceremony the passkey signs. */
+export async function prepareInferenceRoutesRoute(
+  request: GateRequest,
+  state: InferenceRouteState
+): Promise<Reply> {
+  const parsed = await readJson(request)
+  if (!parsed.ok) return parsed.reply
+  try {
+    const prepared = prepareInferenceRoutes(state.db, parsed.value)
+    const body: GateInferenceRoutesPrepared = {
+      id: prepared.id,
+      purpose: "policy.set",
+      target: "inference-routes",
+      payloadHash: prepared.payloadHash,
+      nonce: prepared.nonce,
+      challenge: prepared.challenge,
+      routes: prepared.routes,
+    }
+    return { status: 200, body }
+  } catch (error) {
+    if (error instanceof InferenceRoutesInvalid)
+      return apiError(400, "invalid_request", error.message)
+    return apiError(
+      503,
+      "unavailable",
+      "the inference routes could not be prepared"
+    )
+  }
+}
+
+/**
+ * Complete: stores the list only inside a verified, single-use `policy.set` passkey assertion
+ * over exactly this list. A refusal stores nothing and leaves the stored list as it was.
+ */
+export async function completeInferenceRoutesRoute(
+  request: GateRequest,
+  state: InferenceRouteState
+): Promise<Reply> {
+  const parsed = await readJson(request)
+  if (!parsed.ok) return parsed.reply
+  const completion = validateGateInferenceRoutesCompletion(parsed.value)
+  if (!completion.ok)
+    return apiError(
+      400,
+      "invalid_request",
+      "the request must contain routes and authorization"
+    )
+  if (state.webAuthn === undefined)
+    return apiError(503, "unavailable", "WebAuthn is unavailable")
+  try {
+    setInferenceRoutes(state.db, completion.value.routes, {
+      config: state.webAuthn,
+      request: completion.value.authorization,
+    })
+    return { status: 200, body: { saved: true } }
+  } catch (error) {
+    if (error instanceof InferenceRoutesInvalid)
+      return apiError(400, "invalid_request", error.message)
+    return apiError(
+      409,
+      "already_decided",
+      "the inference routes approval was refused"
+    )
+  }
+}
+
+/**
+ * The `/inference/` prefix. The data-plane socket serves the approved list (core reads it
+ * before each remote decision). The control listener serves the signed change: the phone
+ * listener serves the same two handlers behind a session (phone-routes.ts).
+ */
+export async function inferenceRoute(
+  request: GateRequest,
+  state: InferenceRouteState,
+  listener: "data" | "control"
+): Promise<Reply | undefined> {
+  if (listener === "data")
+    return request.method === "GET" && request.path === "/inference/routes"
+      ? getInferenceRoutes(state.db)
+      : undefined
+  if (request.method !== "POST") return undefined
+  if (request.path === "/inference/routes/prepare")
+    return prepareInferenceRoutesRoute(request, state)
+  if (request.path === "/inference/routes/complete")
+    return completeInferenceRoutesRoute(request, state)
+  return undefined
+}

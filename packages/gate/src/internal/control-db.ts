@@ -273,6 +273,15 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      cancelled_at TEXT,
      completed_at TEXT
    ) STRICT;`,
+  // The owner-signed inference bucket list (#1055, ADR 0012). Served to core only after its
+  // policy.set approval on target inference-routes, its audit row and the chain verify, and
+  // only if it is the latest.
+  `CREATE TABLE approved_inference_routes (
+     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+     payload_json TEXT NOT NULL,
+     payload_hash TEXT NOT NULL,
+     approval_id TEXT NOT NULL REFERENCES control_approvals(id)
+   ) STRICT;`,
 ]
 
 function userVersion(db: DatabaseSync): number {

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateInferenceRemoteReply",
+  "description": "Response of POST /inference/remote on the data-plane socket (ADR 0012, decision 6): the vendor's reply text, which bucket and provider answered it, and the token counts the vendor reported. The text is model output: the caller parses it with its own schema and never trusts it.",
+  "type": "object",
+  "properties": {
+    "text": { "type": "string", "minLength": 0, "maxLength": 131072 },
+    "bucket": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "vendor": { "$ref": "inference-vendor.schema.json" },
+    "model": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "inputTokens": { "type": "integer", "minimum": 0, "maximum": 100000000 },
+    "outputTokens": { "type": "integer", "minimum": 0, "maximum": 100000000 }
+  },
+  "required": [
+    "text",
+    "bucket",
+    "vendor",
+    "model",
+    "inputTokens",
+    "outputTokens"
+  ],
+  "additionalProperties": false
+}

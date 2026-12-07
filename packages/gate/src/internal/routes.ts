@@ -51,6 +51,7 @@ import type { FileReads } from "./files/file-reads"
 import { fileReadRoute } from "./files/file-reads"
 import { controlStatusRoute } from "./control-status-route"
 import { fileRootRoute } from "./file-root-routes"
+import { inferenceRoute } from "./inference/routes"
 import type { WebAuthnConfig } from "./webauthn"
 
 // The gate's routes. The data-plane listener serves the intent API (propose, and three
@@ -444,6 +445,8 @@ export function dataPlaneHandler(
     if (fileReply !== undefined) return fileReply
     const restore = restoreTrashRoute(request, state)
     if (restore !== undefined) return restore
+    const routesReply = await inferenceRoute(request, state, "data")
+    if (routesReply !== undefined) return routesReply
     if (request.method === "POST" && request.path === "/intents") {
       return proposeRoute(request, state, execute)
     }
@@ -524,6 +527,8 @@ export function controlHandler(gate: () => GateState, now: Clock): Handler {
     const state = gate()
     const fileReply = await fileRootRoute(request, state)
     if (fileReply !== undefined) return fileReply
+    const routesReply = await inferenceRoute(request, state, "control")
+    if (routesReply !== undefined) return routesReply
     if (request.method === "GET" && request.path === "/passkeys") {
       const body: GatePasskeyList = { passkeys: listPasskeys(state.db) }
       return { status: 200, body }
