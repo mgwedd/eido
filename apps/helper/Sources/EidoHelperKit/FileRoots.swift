@@ -80,10 +80,20 @@ public struct ApprovedRoots: Equatable, Sendable, RootAdmission {
   /// directories checked are the ones the list is read through, whatever links led there. The
   /// list is then opened from its parent's descriptor: it must be a regular
   /// file (not a symbolic link) with one link, owned by `owner`, with no group or other write
-  /// bit and no ACL entry that grants a write. Any of those failing is `fileRootsUnsafe`. A
+  /// bit and no ACL entry that grants a write. The volume of the list and of each directory
+  /// must honour ownership: on one mounted with `MNT_IGNORE_OWNERSHIP` every file reports the
+  /// current user as its owner, so the owner check proves nothing (`volumeHonoursOwnership`).
+  /// Any of those failing is `fileRootsUnsafe`. A
   /// missing, unreadable, oversized, or malformed list is `fileRootsInvalid`. Every check reads
-  /// the descriptor that is then used, so the checked file is the parsed file.
+  /// the descriptor that is then used, so the checked file is the parsed file. `volumeFlags`
+  /// reads a descriptor's mount flags (`fstatfs`); tests stand in a double.
   public static func load(path: String, owner: uid_t = getuid()) throws -> ApprovedRoots {
+    try load(path: path, owner: owner, volumeFlags: mountFlags)
+  }
+
+  static func load(
+    path: String, owner: uid_t = getuid(), volumeFlags: (Int32) -> UInt32?
+  ) throws -> ApprovedRoots {
     guard path.hasPrefix("/"), let slash = path.lastIndex(of: "/") else {
       throw BridgeStartError.fileRootsInvalid
     }
@@ -97,7 +107,8 @@ public struct ApprovedRoots: Equatable, Sendable, RootAdmission {
     var parent = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
     guard parent >= 0 else { throw BridgeStartError.fileRootsInvalid }
     defer { close(parent) }
-    guard directoryIsSafe(parent, owner: owner) else { throw BridgeStartError.fileRootsUnsafe }
+    guard directoryIsSafe(parent, owner: owner), volumeHonoursOwnership(parent, volumeFlags)
+    else { throw BridgeStartError.fileRootsUnsafe }
     for name in names {
       let next = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
       guard next >= 0 else {
@@ -107,7 +118,8 @@ public struct ApprovedRoots: Equatable, Sendable, RootAdmission {
       }
       close(parent)
       parent = next
-      guard directoryIsSafe(parent, owner: owner) else { throw BridgeStartError.fileRootsUnsafe }
+      guard directoryIsSafe(parent, owner: owner), volumeHonoursOwnership(parent, volumeFlags)
+      else { throw BridgeStartError.fileRootsUnsafe }
     }
     let fd = openat(parent, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
     guard fd >= 0 else {
@@ -117,7 +129,7 @@ public struct ApprovedRoots: Equatable, Sendable, RootAdmission {
     var info = stat()
     guard fstat(fd, &info) == 0 else { throw BridgeStartError.fileRootsInvalid }
     guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_uid == owner,
-      info.st_mode & 0o022 == 0, aclGrantsNoWrite(fd)
+      info.st_mode & 0o022 == 0, aclGrantsNoWrite(fd), volumeHonoursOwnership(fd, volumeFlags)
     else { throw BridgeStartError.fileRootsUnsafe }
     guard info.st_size <= fileLimit else { throw BridgeStartError.fileRootsInvalid }
     var data = Data()
@@ -131,6 +143,25 @@ public struct ApprovedRoots: Equatable, Sendable, RootAdmission {
       guard data.count <= fileLimit else { throw BridgeStartError.fileRootsInvalid }
     }
     return try parse(data)
+  }
+
+  /// The mount flags of the volume a descriptor is on, or nil when `fstatfs` fails.
+  static func mountFlags(_ fd: Int32) -> UInt32? {
+    var volume = statfs()
+    return fstatfs(fd, &volume) == 0 ? volume.f_flags : nil
+  }
+
+  /// True when the descriptor's volume reports owners truthfully. On a volume mounted with
+  /// `MNT_IGNORE_OWNERSHIP` (an external disk with "Ignore ownership on volume") every file
+  /// shows the current user as its owner, so the owner and mode checks would pass for a list
+  /// another local user can rewrite. Flags that cannot be read count as unsafe.
+  static func volumeHonoursOwnership(_ fd: Int32, _ volumeFlags: (Int32) -> UInt32?) -> Bool {
+    guard let flags = volumeFlags(fd) else { return false }
+    return flagsHonourOwnership(flags)
+  }
+
+  static func flagsHonourOwnership(_ flags: UInt32) -> Bool {
+    flags & UInt32(MNT_IGNORE_OWNERSHIP) == 0
   }
 
   /// A directory above the list: owned by `owner` or root, not writable by group or others
