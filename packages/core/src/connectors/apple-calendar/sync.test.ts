@@ -1504,3 +1504,117 @@ describe("Apple event attendee and recurrence flags", () => {
     })
   })
 })
+
+// The fake-store proxy for the live check in apps/helper/README.md (#766): the same events and
+// the same sequence of syncs, with a fake gate read client where the live check has a signed
+// Helper and a real calendar. It proves core's side of every count the live check records; it
+// cannot show that EventKit returns these events (see "What the live check adds" there).
+describe("the live check sequence (#766), against a fake read client", () => {
+  const CAL = "cal-synthetic-a"
+  const selectOnlyA = { kind: "ids", ids: [CAL] } as const
+
+  const plain = event({ id: "plain" })
+  const allDay = event({
+    id: "all-day",
+    title: "",
+    allDay: true,
+    start: "2026-12-03T00:00:00Z",
+    end: "2026-12-04T00:00:00Z",
+    location: null,
+    notes: null,
+  })
+  // One recurring event with two occurrences inside the window: two items, one series.
+  const series = ["2026-12-07T09:00:00Z", "2026-12-14T09:00:00Z"].map((start) =>
+    event({
+      id: `recurrence:series-1:${start}`,
+      start,
+      end: start.replace("T09:00", "T09:30"),
+      recurring: true,
+    })
+  )
+  // Started 15 days before `NOW`, so before the window opens, and ends inside it (#774).
+  const long = event({
+    id: "long",
+    start: "2026-11-16T12:00:00Z",
+    end: "2026-12-02T12:00:00Z",
+  })
+
+  test("one sync indexes every item, a repeat adds nothing, and a deletion retires exactly one", async () => {
+    const db = setupDb()
+    const events: Record<string, AppleEvent[]> = {
+      [CAL]: [plain, allDay, ...series],
+    }
+    const client = fakeClient(events)
+    const sync = () =>
+      syncAppleCalendars(options(db, client, { selection: selectOnlyA }))
+
+    const first = await sync()
+    expect(first.calendars).toEqual([
+      {
+        calendarId: CAL,
+        status: "synced",
+        fetched: 4,
+        ingested: 4,
+        retired: 0,
+        skipped: 0,
+        dropped: 0,
+      },
+    ])
+    expect(liveRefs(db)).toHaveLength(4)
+
+    const second = await sync()
+    expect(second.calendars[0]).toMatchObject({
+      fetched: 4,
+      ingested: 0,
+      retired: 0,
+    })
+
+    events[CAL] = [allDay, ...series]
+    const afterDelete = await sync()
+    expect(afterDelete.calendars[0]).toMatchObject({
+      fetched: 3,
+      ingested: 0,
+      retired: 1,
+    })
+    expect(liveRefs(db)).not.toContain(appleEventSourceRef(CAL, "plain"))
+    expect(liveRefs(db)).toHaveLength(3)
+    db.close()
+  })
+
+  test("reads only the enabled calendar, over the window from 14 days back to 180 days ahead", async () => {
+    const db = setupDb()
+    const client = fakeClient({
+      [CAL]: [plain],
+      "cal-synthetic-b": [
+        event({ id: "other", calendarId: "cal-synthetic-b" }),
+      ],
+    })
+
+    await syncAppleCalendars(options(db, client, { selection: selectOnlyA }))
+
+    expect(client.reads).toEqual([{ calendarId: CAL, ...WINDOW }])
+    expect(liveRefs(db)).toEqual([appleEventSourceRef(CAL, "plain")])
+    db.close()
+  })
+
+  test("an event that started 15 days ago is indexed once the read returns it, and deleting it retires 1", async () => {
+    const db = setupDb()
+    const events: Record<string, AppleEvent[]> = { [CAL]: [plain, long] }
+    const client = fakeClient(events)
+    const sync = () =>
+      syncAppleCalendars(options(db, client, { selection: selectOnlyA }))
+
+    const first = await sync()
+    expect(first.calendars[0]).toMatchObject({ fetched: 2, ingested: 2 })
+    expect(liveRefs(db)).toContain(appleEventSourceRef(CAL, "long"))
+
+    events[CAL] = [plain]
+    const afterDelete = await sync()
+    expect(afterDelete.calendars[0]).toMatchObject({
+      ingested: 0,
+      retired: 1,
+    })
+    expect(liveRefs(db)).toEqual([appleEventSourceRef(CAL, "plain")])
+    db.close()
+  })
+})
