@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import {
   validateGateApiError,
   validateGateInferenceRoutes,
+  validateGateInferenceRoutesCompletion,
   validateGateInferenceRoutesPrepared,
   validateGateInferenceRoutesSaved,
 } from "@eido/schemas"
@@ -98,7 +99,15 @@ async function prepareAndSign(state: State, routes: unknown) {
     payloadHash: prepared.value.payloadHash,
     nonce: prepared.value.nonce,
   })
-  return { prepared: prepared.value, authorization: authorization.request }
+  const completion = validateGateInferenceRoutesCompletion({
+    routes: prepared.value.routes,
+    authorization: authorization.request,
+  })
+  if (!completion.ok) throw new Error("the signed request is malformed")
+  return {
+    prepared: prepared.value,
+    authorization: completion.value.authorization,
+  }
 }
 
 function newState(): State {
