@@ -8,12 +8,13 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import { spawn } from "node:child_process"
 import { connect, createServer } from "node:net"
 import type { Server, Socket } from "node:net"
-import { tmpdir } from "node:os"
+import { tmpdir, uptime } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
@@ -27,6 +28,7 @@ import { DEFAULT_LIMITS } from "./types"
 // Every parse here runs in a real child process behind a real Unix socket in a temp dir.
 // The end-to-end tests use the real worker; the rest use a fake child (hostile/fake-child).
 
+const HERE = dirname(fileURLToPath(import.meta.url))
 const HOSTILE = join(dirname(fileURLToPath(import.meta.url)), "hostile")
 const FAKE_CHILD = join(HOSTILE, "fake-child.test-support.ts")
 const WRONG_SHA_CHILD = join(HOSTILE, "wrong-sha.test-support.ts")
@@ -469,6 +471,86 @@ describe("the broker's socket", () => {
     ).toBe(true)
     await broker.close()
     expect(existsSync(socketPath)).toBe(false)
+  })
+
+  it("replaces what a killed broker left, its socket file and its lock, and takes the lock back on close (#1126)", async () => {
+    const dir = join(root, `b${String(count++)}`)
+    mkdirSync(dir)
+    const socketPath = join(dir, "s")
+    const scratchDir = join(dir, "scratch")
+    const first = spawn(
+      process.execPath,
+      [
+        "--import",
+        join(HERE, "..", "ts-hooks.ts"),
+        join(HERE, "broker-main.ts"),
+      ],
+      {
+        env: {
+          EIDO_PARSER_SOCKET: socketPath,
+          EIDO_PARSER_SCRATCH_DIR: scratchDir,
+        },
+        stdio: ["ignore", "ignore", "pipe"],
+      }
+    )
+    await new Promise<void>((resolve) =>
+      first.stderr.once("data", () => resolve())
+    )
+    const pid = first.pid
+    const exited = new Promise((resolve) => first.once("exit", resolve))
+    first.kill("SIGKILL")
+    await exited
+    expect(readFileSync(`${socketPath}.lock`, "utf8")).toBe(String(pid))
+    const broker = await startBroker({
+      socketPath,
+      scratchDir,
+      workerEntry: FAKE_CHILD,
+    })
+    expect(readFileSync(`${socketPath}.lock`, "utf8")).toBe(String(process.pid))
+    expect(
+      (
+        await createBrokerClient({ socketPath }).parseBytes(
+          Buffer.from("lorem:0"),
+          "text/plain"
+        )
+      ).ok
+    ).toBe(true)
+    await broker.close()
+    expect(existsSync(`${socketPath}.lock`)).toBe(false)
+  })
+
+  it("reclaims a lock whose process is gone, one that is garbled, and one from before the boot", async () => {
+    const dir = join(root, `b${String(count++)}`)
+    mkdirSync(dir)
+    const socketPath = join(dir, "s")
+    const lock = `${socketPath}.lock`
+    const config = { socketPath, scratchDir: join(dir, "scratch") }
+    const gone = spawn(process.execPath, ["-e", ""])
+    const goneExited = new Promise((resolve) => gone.once("exit", resolve))
+    await goneExited
+    writeFileSync(lock, String(gone.pid))
+    await (await startBroker(config)).close()
+    writeFileSync(lock, "not a pid")
+    await (await startBroker(config)).close()
+    // The pid is this running process's, but the file is older than the machine's boot.
+    writeFileSync(lock, String(process.pid))
+    const longAgo = new Date(Date.now() - (uptime() + 3600) * 1000)
+    utimesSync(lock, longAgo, longAgo)
+    await (await startBroker(config)).close()
+    expect(existsSync(lock)).toBe(false)
+  })
+
+  it("leaves the lock of a running broker alone when a second one is refused", async () => {
+    const live = await start({ workerEntry: FAKE_CHILD })
+    await expect(
+      startBroker({
+        socketPath: live.socketPath,
+        scratchDir: join(dirname(live.socketPath), "scratch3"),
+      })
+    ).rejects.toThrow("already listening")
+    expect(readFileSync(`${live.socketPath}.lock`, "utf8")).toBe(
+      String(process.pid)
+    )
   })
 
   it("refuses to listen where something else is", async () => {
