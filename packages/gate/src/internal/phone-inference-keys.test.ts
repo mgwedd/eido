@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   validateGateControlPrepared,
+  validateGateInferenceCapabilities,
   validateGateInferenceKeySaved,
   validateGateLoginOptions,
 } from "@eido/schemas"
 import type { GateControlPrepared, InferenceVendor } from "@eido/schemas"
 import type { GateRequest, Handler, Reply } from "./http"
+import { KeychainLockedError } from "./vault/vault"
 import { vendorKeyEntry } from "./inference/vendor-key"
 import { phoneHandler } from "./phone-routes"
 import type { PhoneState } from "./phone-routes"
@@ -70,13 +72,18 @@ afterEach(() => {
 
 function call(
   path: string,
-  options: { cookie?: string; body?: unknown; raw?: string } = {}
+  options: {
+    cookie?: string
+    body?: unknown
+    raw?: string
+    method?: string
+  } = {}
 ): Promise<Reply> {
   const text =
     options.raw ??
     (options.body === undefined ? "" : JSON.stringify(options.body))
   const request: GateRequest = {
-    method: "POST",
+    method: options.method ?? "POST",
     path,
     query: new URLSearchParams(),
     headers: {
@@ -352,5 +359,74 @@ describe("POST /inference/keys/remove on the phone listener", () => {
     })
     expect(code(reply)).toBe("verification_failed")
     expect(await stored("openai")).toBe(KEY)
+  })
+})
+
+describe("GET /inference/capabilities on the phone listener", () => {
+  const read = (cookie?: string) =>
+    call("/inference/capabilities", { method: "GET", cookie })
+
+  it("is refused without a session", async () => {
+    const reply = await read()
+    expect([reply.status, code(reply)]).toEqual([401, "unauthenticated"])
+  })
+
+  it("lists the eligible kinds, the vendors and the limits, with no key set", async () => {
+    const reply = await read(await signIn())
+    expect(reply.status).toBe(200)
+    expect(validateGateInferenceCapabilities(reply.body)).toEqual({
+      ok: true,
+      value: {
+        remoteEligibleKinds: ["ask.plan"],
+        vendors: ["anthropic", "openai", "gemini"],
+        keys: [
+          { vendor: "anthropic", set: false },
+          { vendor: "openai", set: false },
+          { vendor: "gemini", set: false },
+        ],
+        maxBuckets: 16,
+        maxEscalationSteps: 2,
+      },
+    })
+  })
+
+  it("says which vendors have a key and never returns or logs one", async () => {
+    await vault.set(vendorKeyEntry("openai"), KEY)
+    await vault.set(vendorKeyEntry("gemini"), OTHER_KEY)
+    const cookie = await signIn()
+    const reply = await read(cookie)
+    const checked = validateGateInferenceCapabilities(reply.body)
+    expect(checked.ok && checked.value.keys).toEqual([
+      { vendor: "anthropic", set: false },
+      { vendor: "openai", set: true },
+      { vendor: "gemini", set: true },
+    ])
+    expect(leaks(reply, KEY)).toBe(false)
+    expect(leaks(reply, OTHER_KEY)).toBe(false)
+  })
+
+  it("reports every key as not set when the gate has no vault", async () => {
+    state = { ...state, vault: undefined }
+    const reply = await read(await signIn())
+    const checked = validateGateInferenceCapabilities(reply.body)
+    expect(checked.ok && checked.value.keys.map((k) => k.set)).toEqual([
+      false,
+      false,
+      false,
+    ])
+  })
+
+  it("answers 503 rather than 'no key' when the keychain is locked", async () => {
+    const cookie = await signIn()
+    state = {
+      ...state,
+      vault: {
+        get: () => Promise.reject(new KeychainLockedError()),
+        set: () => Promise.resolve(),
+        delete: () => Promise.resolve(),
+      },
+    }
+    const reply = await read(cookie)
+    expect([reply.status, code(reply)]).toEqual([503, "unavailable"])
   })
 })

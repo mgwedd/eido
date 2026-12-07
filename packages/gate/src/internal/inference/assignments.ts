@@ -24,6 +24,12 @@ const ACTION = "inference.routes.changed"
 export const REMOTE_ELIGIBLE_KINDS: readonly InferenceTaskKind[] =
   Object.freeze(["ask.plan"])
 
+/** The most buckets in a list (the schema's `maxItems`; a test holds the two together). */
+export const MAX_BUCKETS = 16
+
+/** The most escalation steps in one bucket (the schema's `maxItems`; a test holds them together). */
+export const MAX_ESCALATION_STEPS = 2
+
 /** A bucket list the gate refuses to prepare or store. The message is safe to show the owner. */
 export class InferenceRoutesInvalid extends Error {
   constructor(message: string) {
@@ -42,8 +48,9 @@ export class InferenceRoutesUnverified extends Error {
 
 /**
  * Parses a bucket list: the schema, then the rules the schema cannot say. Bucket names are
- * unique, a bucket names each kind once, and a vendor provider takes only remote-eligible kinds
- * (the first refused kind is named). The local providers take any kind.
+ * unique, a bucket names each kind once, and a vendor provider takes only remote-eligible kinds,
+ * whether it is the bucket's provider or one of its `escalateTo` steps (the first refused kind
+ * is named). The local providers take any kind.
  */
 export function checkedInferenceRoutes(value: unknown): GateInferenceRoutes {
   const parsed = validateGateInferenceRoutes(value)
@@ -62,12 +69,16 @@ export function checkedInferenceRoutes(value: unknown): GateInferenceRoutes {
       throw new InferenceRoutesInvalid(
         `invalid inference routes: bucket "${bucket.name}" names a kind twice`
       )
-    if (typeof bucket.provider === "string") continue
-    const refused = bucket.kinds.find((k) => !REMOTE_ELIGIBLE_KINDS.includes(k))
-    if (refused !== undefined)
-      throw new InferenceRoutesInvalid(
-        `invalid inference routes: bucket "${bucket.name}" assigns ${bucket.provider.vendor} to ${refused}, which may not leave the Mac`
+    for (const provider of [bucket.provider, ...(bucket.escalateTo ?? [])]) {
+      if (typeof provider === "string") continue
+      const refused = bucket.kinds.find(
+        (k) => !REMOTE_ELIGIBLE_KINDS.includes(k)
       )
+      if (refused !== undefined)
+        throw new InferenceRoutesInvalid(
+          `invalid inference routes: bucket "${bucket.name}" assigns ${provider.vendor} to ${refused}, which may not leave the Mac`
+        )
+    }
   }
   return parsed.value
 }

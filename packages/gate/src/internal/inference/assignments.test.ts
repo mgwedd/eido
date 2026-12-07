@@ -28,6 +28,8 @@ import type { TestAuthenticator } from "../test-fixtures"
 import {
   INFERENCE_ROUTES_TARGET,
   InferenceRoutesInvalid,
+  MAX_BUCKETS,
+  MAX_ESCALATION_STEPS,
   InferenceRoutesUnverified,
   REMOTE_ELIGIBLE_KINDS,
   approvedInferenceRoutes,
@@ -195,6 +197,113 @@ describe("checkedInferenceRoutes", () => {
         ],
       })
     ).toThrow('bucket "dup" names a kind twice')
+  })
+})
+
+describe("escalation steps", () => {
+  const VENDOR = { vendor: "openai", model: "example-model" } as const
+
+  it("accepts local and Apple steps for any kind and a vendor step for ask.plan", () => {
+    const value = {
+      buckets: [
+        {
+          name: "answers",
+          kinds: ["ask.answer"],
+          provider: "apple-on-device",
+          escalateTo: ["local"],
+        },
+        {
+          name: "planner",
+          kinds: ["ask.plan"],
+          provider: "local",
+          escalateTo: [VENDOR, "apple-on-device"],
+        },
+      ],
+    }
+    expect(checkedInferenceRoutes(value)).toEqual(value)
+  })
+
+  it("refuses a vendor escalation step for a kind that may not leave the Mac, naming vendor and kind", () => {
+    const value = {
+      buckets: [
+        {
+          name: "mail",
+          kinds: ["digest.summarize"],
+          provider: "local",
+          escalateTo: [VENDOR],
+        },
+      ],
+    }
+    expect(() => checkedInferenceRoutes(value)).toThrow(InferenceRoutesInvalid)
+    expect(() => checkedInferenceRoutes(value)).toThrow(
+      'bucket "mail" assigns openai to digest.summarize'
+    )
+  })
+
+  it("refuses the second escalation step when only it is a vendor", () => {
+    expect(() =>
+      checkedInferenceRoutes({
+        buckets: [
+          {
+            name: "mail",
+            kinds: ["propose.intents"],
+            provider: "local",
+            escalateTo: ["apple-on-device", VENDOR],
+          },
+        ],
+      })
+    ).toThrow("propose.intents")
+  })
+
+  it("refuses to prepare a signed list whose escalation step is an ineligible vendor", () => {
+    const db = openControlDb(":memory:")
+    expect(() =>
+      prepareInferenceRoutes(db, {
+        buckets: [
+          {
+            name: "files",
+            kinds: ["extraction.fields"],
+            provider: "local",
+            escalateTo: [VENDOR],
+          },
+        ],
+      })
+    ).toThrow("extraction.fields")
+    expect(approvedInferenceRoutes(db)).toEqual({ buckets: [] })
+    db.close()
+  })
+
+  it("refuses three steps and an unknown provider, and agrees with the exported limits", () => {
+    const bucket = (escalateTo: unknown[]) => ({
+      buckets: [
+        { name: "b", kinds: ["ask.plan"], provider: "local", escalateTo },
+      ],
+    })
+    // The exported limits are the schema's: one past each is refused, the limit itself is not.
+    expect(() =>
+      checkedInferenceRoutes(
+        bucket(Array.from({ length: MAX_ESCALATION_STEPS + 1 }, () => "local"))
+      )
+    ).toThrow(InferenceRoutesInvalid)
+    expect(() =>
+      checkedInferenceRoutes(
+        bucket(Array.from({ length: MAX_ESCALATION_STEPS }, () => "local"))
+      )
+    ).not.toThrow()
+    expect(() => checkedInferenceRoutes(bucket(["remote"]))).toThrow(
+      InferenceRoutesInvalid
+    )
+    const many = Array.from({ length: MAX_BUCKETS + 1 }, (_, i) => ({
+      name: `b${i}`,
+      kinds: ["ask.answer"],
+      provider: "local",
+    }))
+    expect(() => checkedInferenceRoutes({ buckets: many })).toThrow(
+      InferenceRoutesInvalid
+    )
+    expect(() =>
+      checkedInferenceRoutes({ buckets: many.slice(0, MAX_BUCKETS) })
+    ).not.toThrow()
   })
 })
 

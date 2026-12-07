@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { APPLE_CONTEXT_TOKENS, createAppleOnDeviceClient } from "./apple"
+import { createAppleOnDeviceClient } from "./apple"
 import type { AppleFallbackReason } from "./apple"
 import { InferenceError } from "./errors"
 import { fence, toMaterial } from "./fence"
@@ -201,11 +201,11 @@ describe("createAppleOnDeviceClient", () => {
       const { client, local, fallbacks, helper } = await setup(
         helperThat(() => reply("never"))
       )
-      // 12,000 characters at 3 per token is 4,000 prompt tokens: with the reply and the margin
-      // it needs far more than 4,096.
+      // 30,000 characters at 3 per token is 10,000 prompt tokens: with the reply and the margin
+      // it needs far more than the 8,192-token default context.
       const result = await client.complete(
         request({
-          messages: [{ role: "user", content: "a".repeat(12_000) }],
+          messages: [{ role: "user", content: "a".repeat(30_000) }],
           maxTokens: 500,
         })
       )
@@ -489,8 +489,19 @@ describe("createAppleOnDeviceClient", () => {
     expect(JSON.stringify(fallbacks)).not.toContain(secret)
   })
 
-  it("defaults to the on-device model's 4,096-token context", () => {
-    expect(APPLE_CONTEXT_TOKENS).toBe(4096)
+  it("budgets the 8,192-token context of macOS 27.2: a prompt past the old 4,096 reaches the helper", async () => {
+    // 15,000 characters at 3 per token is 5,000 prompt tokens; with the default reply of 1,024
+    // and the margin that is 6,627, over 4,096 and under 8,192.
+    const { client, local, fallbacks, helper } = await setup(
+      helperThat(() => reply("ok"))
+    )
+    const result = await client.complete(
+      request({ messages: [{ role: "user", content: "a".repeat(15_000) }] })
+    )
+    expect(result.text).toBe("ok")
+    expect(helper.responds()).toHaveLength(1)
+    expect(local.calls).toEqual([])
+    expect(fallbacks).toEqual([])
   })
 })
 

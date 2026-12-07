@@ -20,6 +20,7 @@ import {
 import { approvedFileRoots } from "./files/file-roots"
 import {
   completeInferenceRoutesRoute,
+  getInferenceCapabilities,
   getInferenceRoutes,
   prepareInferenceRoutesRoute,
 } from "./inference/routes"
@@ -187,6 +188,7 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/file-roots", tier: "session" },
   { method: "POST", path: "/file-roots/prepare", tier: "session" },
   { method: "POST", path: "/file-roots/complete", tier: "signed" },
+  { method: "GET", path: "/inference/capabilities", tier: "session" },
   { method: "GET", path: "/inference/routes", tier: "session" },
   { method: "POST", path: "/inference/routes/prepare", tier: "session" },
   { method: "POST", path: "/inference/routes/complete", tier: "signed" },
@@ -417,6 +419,8 @@ function route(
       return completeFileRootsRoute(request, state)
     // The inference bucket list (#1055, ADR 0012): the same signed policy.set ceremony, with
     // the whole list as the payload; the data plane serves core the approved list.
+    case "/inference/capabilities":
+      return getInferenceCapabilities(state)
     case "/inference/routes":
       return getInferenceRoutes(state.db)
     case "/inference/routes/prepare":

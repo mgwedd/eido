@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "InferenceBucket",
-  "description": "One owner-defined inference bucket (ADR 0012, decision 3): the task kinds it takes, an optional input size filter and the provider that answers them. The provider is \"local\" (llama.cpp), \"apple-on-device\" (Apple's on-device model, called from the helper) or a vendor and model. A vendor provider may set headroomProxy (absent means false) to send its calls through a local Headroom proxy; the string providers never take it. Both string providers are local and take any kind. A vendor provider is accepted by the gate only for kinds on its REMOTE_ELIGIBLE_KINDS list.",
+  "description": "One owner-defined inference bucket (ADR 0012, decision 3 and the escalation amendment): the task kinds it takes, an optional input size filter, the provider that answers them and up to two providers that answer when it does not. The gate accepts a vendor provider, first or escalation step, only for kinds on its REMOTE_ELIGIBLE_KINDS list. The local model is always the last, implicit step.",
   "type": "object",
   "properties": {
     "name": {
@@ -14,7 +14,9 @@
       "type": "array",
       "minItems": 1,
       "maxItems": 8,
-      "items": { "$ref": "inference-task-kind.schema.json" }
+      "items": {
+        "$ref": "inference-task-kind.schema.json"
+      }
     },
     "maxInputTokens": {
       "type": "integer",
@@ -22,25 +24,14 @@
       "maximum": 1000000
     },
     "provider": {
-      "oneOf": [
-        { "type": "string", "const": "local" },
-        { "type": "string", "const": "apple-on-device" },
-        {
-          "type": "object",
-          "properties": {
-            "vendor": { "$ref": "inference-vendor.schema.json" },
-            "model": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 64,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
-            },
-            "headroomProxy": { "type": "boolean" }
-          },
-          "required": ["vendor", "model"],
-          "additionalProperties": false
-        }
-      ]
+      "$ref": "inference-provider.schema.json"
+    },
+    "escalateTo": {
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "$ref": "inference-provider.schema.json"
+      }
     }
   },
   "required": ["name", "kinds", "provider"],
