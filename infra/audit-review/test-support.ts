@@ -140,6 +140,8 @@ export function createFixture(dir: string): Fixture {
   const dataPath = join(dir, "eido-data.db")
   const control = new DatabaseSync(controlPath)
   const data = new DatabaseSync(dataPath)
+  // Fixtures are throwaway files: skipping fsync keeps each build fast on slow CI disks.
+  for (const db of [control, data]) db.exec("PRAGMA synchronous = OFF")
   control.exec(CONTROL_SCHEMA)
   data.exec(DATA_SCHEMA)
 
