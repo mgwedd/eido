@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::json::{self, Value};
 use crate::{base64, names, Code, BEFORE_MUTATION};
@@ -893,7 +894,13 @@ fn concurrent_ancestor_swaps_never_escape_the_root() {
     let mut created = Vec::new();
     let mut moved = Vec::new();
     let mut trashed = Vec::new();
-    for i in 0..400 {
+    // At least 400 rounds, and more until a create has won the race: on a
+    // fast runner the swapper can hold `docs` away for a whole short run, and
+    // a test that needs a winner must not depend on the scheduler to get one.
+    // The deadline only bounds a swapper that never lets a create through.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut i = 0;
+    while i < 400 || (created.is_empty() && Instant::now() < deadline) {
         let name = format!("docs/f{i}");
         if f.create(&name, b"data").is_ok() {
             created.push(i);
@@ -903,6 +910,7 @@ fn concurrent_ancestor_swaps_never_escape_the_root() {
                 _ => {}
             }
         }
+        i += 1;
     }
     stop.store(true, Ordering::SeqCst);
     swapper.join().unwrap();
