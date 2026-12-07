@@ -190,16 +190,15 @@ jobs:
         run: |
           STACK="$HOME/Library/Application Support/eido-dev"
           PUBLIC_IP="$(node --disable-warning=ExperimentalWarning scripts/ci-plane-live.ts resolve --public-host "$PUBLIC_HOST")"
-          : "PROOF: positive control removed (egress table not given the public address)"
+          sudo pfctl -q -a com.apple/eido.egress -t eido_egress -T add "$PUBLIC_IP"
           # The egress anchor blocks the gate user's loopback connects outside the connectors'
           # ports, so the script's loopback canary control (the gate user connects to a random
           # port) cannot pass with it alone. This anchor sorts before `eido.egress` and opens
           # loopback to the gate user for the run; the anchors under test are unchanged. The
           # owner's host has the same conflict (see infra/plane-split.md, "What CI proves").
           echo 'pass out quick on lo0 proto tcp from any to 127.0.0.1 user 451 flags S/SA keep state' \
-            | sudo pfctl -q -a com.apple/eido.ci-canary -f /dev/null  # PROOF: loopback positive control removed
+            | sudo pfctl -q -a com.apple/eido.ci-canary -f -
           sudo pfctl -a com.apple/eido.ci-canary -sr
-          sudo chmod 000 "$PLANE_ROOT/gate"  # PROOF: breaks control-db.control
           cd "$PLANE_ROOT/app"
           sudo "$PLANE_ROOT/bin/node" --disable-warning=ExperimentalWarning \
             scripts/check-isolation-live.ts \
