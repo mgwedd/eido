@@ -319,11 +319,14 @@ To go back to the single-user stack, remove the `EIDO_STACK_PLANE=split` line fr
 | Isolation (`scripts/check-isolation-live.ts`)   | every probe of that script, run as root, with its positive controls                                                                                         | 7           |
 | Backup and restore keep owners and modes (#782) | the root backup daemon's script applies, `backup run` and `backup restore` work, and restored files keep their owners and modes                             | Back up     |
 
+The egress anchor (#471) blocks the gate user's loopback connects outside the connector ports, so the isolation script's `loopback-canary.control` (the gate user connecting to a random loopback port) cannot pass with the plane's anchors alone, on a runner or on the owner's host. The job loads one extra anchor, `com.apple/eido.ci-canary`, which sorts before `eido.egress` and opens loopback to the gate user for the run, and flushes it at the end. Removing it fails the job on `loopback-canary.control` (the failure proof in the PR for #1093). The conflict itself is not resolved here.
+
 Two steps bracket the job, "Runner network before" and "Runner network after": a DNS lookup and a TCP connection to a public host. Every pf rule the plane loads is scoped to a service user's uid, so the runner's own network stays up, and the last step proves it.
 
 What a runner cannot show, and only the owner's host can (these are skipped, not claimed):
 
 - The real daemons. The gate, parser and core daemons need the gate keychain passphrase, which a runner does not have, so the job boots them out after the launchd check and starts stand-in listeners on their sockets and ports. The gate's behaviour behind those sockets is covered by the gate's own tests.
+- The data user's keychain-write probes (`keychain-add`, `keychain-modify`). Without a login session `security add-generic-password` as `_eidodata` hangs until the script's timeout, so the script reports `FAIL ... the probe did not run`. The job turns exactly those two lines into `SKIP` (with a printed reason) when their own gate-user control passed, through `isolation-verdict`; any other `FAIL` still fails the job. Only the owner's host shows these two.
 - The login-session Keychain across users, and the keychain unlock at start (#822): the runner has no GUI login. The job builds the gate keychain for the isolation script's canary probes, as `_eidogate`, without a session.
 - pf on the host's real network path (Tailscale, the LAN, the egress allowlist reaching the real connector hosts): the job adds one public address to the egress table for the isolation script's controls.
 - Gatekeeper and the sandbox under a real login session, `plane remove` (it would delete the runner's users, which later steps need), and survival of a reboot (Verify step 8).
