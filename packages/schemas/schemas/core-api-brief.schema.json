@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiBrief",
-  "description": "Response of GET /brief/latest and GET /brief/:date: one stored morning brief. `date` is the brief's local calendar date; `generatedAt` is the instant it was built. Every item line carries its ledger row and the source quote it was read from; the `more` line points at the whole ledger; a `deferred` line links the ledger row of an item triage sent to the brief.",
+  "description": "Response of GET /brief/latest and GET /brief/:date: one stored morning brief. `date` is the brief's local calendar date; `generatedAt` is the instant it was built. Every item line carries its ledger row and the source quote it was read from; the `more` line points at the whole ledger; a `deferred` line links the ledger row of an item triage sent to the brief. `pendingApprovals` (GET /brief/latest only) is how many approvals are waiting in the gate when the brief is read, as a count and nothing else, so a push that never arrived cannot hide a decision (#40); it is absent when the gate cannot answer.",
   "type": "object",
   "properties": {
     "id": { "type": "string", "minLength": 1 },
@@ -133,7 +133,8 @@
       ],
       "additionalProperties": false
     },
-    "coverageLine": { "type": "string" }
+    "coverageLine": { "type": "string" },
+    "pendingApprovals": { "type": "integer", "minimum": 0 }
   },
   "required": [
     "id",

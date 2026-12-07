@@ -79,7 +79,13 @@ import {
   connectorSettings,
   firstPinPrepare,
 } from "./phone/connector-pinning"
-import { preparePush, registerPush } from "./phone/push"
+import {
+  preparePush,
+  probePush,
+  pushReceipts,
+  pushReliabilityReport,
+  registerPush,
+} from "./phone/push"
 import {
   bridgePinRoute,
   googlePrepareRoute,
@@ -175,6 +181,9 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/push/prepare", tier: "session" },
   { method: "POST", path: "/push/subscriptions", tier: "signed" },
   { method: "POST", path: "/push/:id/remove", tier: "session" },
+  { method: "POST", path: "/push/probe", tier: "session" },
+  { method: "POST", path: "/push/receipts", tier: "session" },
+  { method: "GET", path: "/push/reliability", tier: "session" },
   { method: "GET", path: "/file-roots", tier: "session" },
   { method: "POST", path: "/file-roots/prepare", tier: "session" },
   { method: "POST", path: "/file-roots/complete", tier: "signed" },
@@ -360,6 +369,12 @@ function route(
         : registerPush(state, request)
     case "/push/prepare":
       return preparePush(state, request)
+    case "/push/probe":
+      return probePush(state)
+    case "/push/receipts":
+      return pushReceipts(state, request, () => now().getTime())
+    case "/push/reliability":
+      return pushReliabilityReport(state)
     case "/admin/enrolment-codes/prepare":
       return { status: 200, body: prepareEnrolmentCodeIssue(state.db) }
     case "/admin/enrolment-codes":

@@ -14,6 +14,7 @@ import type { FileFoldersDeps } from "./file-folders-route"
 import { createApiHandler } from "./handler"
 import type { ApiHandler } from "./handler"
 import type { ConfirmCardResolver } from "./confirm-card-route"
+import type { PendingApprovals } from "./brief-route"
 import type { Proposer } from "./proposal-route"
 import type { ReplyDrafter } from "./reply-draft-route"
 import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
@@ -93,6 +94,8 @@ export type CoreApiOptions = {
   confirmCard?: ConfirmCardResolver
   propose?: IntentClient["propose"]
   intentStatus?: IntentClient["status"]
+  /** How many approvals wait in the gate, for the latest morning brief (#40). */
+  pendingApprovals?: PendingApprovals
   obligations?: ObligationStateStore
   /** The data DB behind `/documents`. */
   documents?: DocumentsDeps
@@ -139,6 +142,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       confirmCard: options.confirmCard,
       propose: options.propose,
       intentStatus: options.intentStatus,
+      pendingApprovals: options.pendingApprovals,
       obligations: options.obligations,
       documents: options.documents,
       conversations: options.conversations,

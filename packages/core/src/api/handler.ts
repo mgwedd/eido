@@ -53,6 +53,7 @@ import {
   conversationGetRoute,
 } from "./conversation-get-route"
 import { BRIEF_PATH, briefRoute } from "./brief-route"
+import type { PendingApprovals } from "./brief-route"
 import { crossSiteRefused } from "./request-origin"
 import type { RoleGuard } from "./caller-role"
 import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
@@ -140,6 +141,8 @@ export interface ApiDeps {
   propose?: IntentClient["propose"]
   /** The gate's intent status, read for `hasDraftIntent` on `/obligations`; absent, no row has a draft. */
   intentStatus?: IntentClient["status"]
+  /** How many approvals wait in the gate, for the latest morning brief (#40). Absent: the brief carries no count. */
+  pendingApprovals?: PendingApprovals
   /** Local obligation state changes (#104). When absent, `/obligations/...` is not served. */
   obligations?: ObligationStateStore
   /** The data DB the Documents list and viewer, Today due-soon and morning brief read. When absent, none of them is served. */
@@ -709,7 +712,11 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     const briefMatch = BRIEF_PATH.exec(path)
     if (briefMatch !== null && deps.documents !== undefined) {
       if (method !== "GET") return notAllowed("GET")
-      const result = briefRoute(deps.documents.db, briefMatch)
+      const result = await briefRoute(
+        deps.documents.db,
+        briefMatch,
+        deps.pendingApprovals
+      )
       if (result.ok) return json(result.body)
       return failure(result.code, result.message)
     }

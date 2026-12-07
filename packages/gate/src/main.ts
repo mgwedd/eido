@@ -952,6 +952,7 @@ export async function runGate(
               notifyRecovery: async () => notifier?.notifyRecovery(),
               notifyExecution: async (outcome: ExecutionNotRun) =>
                 notifier?.notifyExecution(outcome),
+              probe: async () => (await notifier?.probe()) ?? [],
             },
           }),
     })

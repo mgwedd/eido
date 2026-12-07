@@ -1771,6 +1771,7 @@ export async function serveDataPlane(
     confirmCard: plane.confirmCard,
     propose: plane.gate.propose,
     intentStatus: plane.gate.status,
+    pendingApprovals: async () => (await plane.gate.listPending()).length,
     documents: { db: plane.db, accessAudit: plane.accessAudit },
     ...(plane.conversation === undefined
       ? {}

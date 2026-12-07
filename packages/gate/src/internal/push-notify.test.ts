@@ -16,10 +16,13 @@ import {
 import { propose } from "./intents"
 import {
   createPushNotifier,
+  deliveryAction,
   executionPayload,
+  probePayload,
   pushPayload,
   recoveryPayload,
 } from "./push-notify"
+import { pushReliability, recordReceipts } from "./push-reliability"
 import { generateVapidPrivateKey } from "./push-crypto"
 import {
   PushHostRefused,
@@ -106,6 +109,67 @@ function requestUrl(value: string | URL | Request): string {
     : value instanceof URL
       ? value.href
       : value.url
+}
+
+function hkdf(salt: Buffer, ikm: Buffer, info: Buffer, size: number): Buffer {
+  const prk = createHmac("sha256", salt).update(ikm).digest()
+  return createHmac("sha256", prk)
+    .update(info)
+    .update(Buffer.from([1]))
+    .digest()
+    .subarray(0, size)
+}
+
+/** Decrypts an RFC 8291 aes128gcm body with the receiver's own keys, as the phone would. */
+function open(
+  body: Uint8Array,
+  receiver: ReturnType<typeof createECDH>,
+  auth: string
+): string {
+  const wire = Buffer.from(body)
+  const salt = wire.subarray(0, 16)
+  const keyLength = wire.readUInt8(20)
+  const senderPublic = wire.subarray(21, 21 + keyLength)
+  const ikm = hkdf(
+    Buffer.from(auth, "base64url"),
+    receiver.computeSecret(senderPublic),
+    Buffer.concat([
+      Buffer.from("WebPush: info\0"),
+      receiver.getPublicKey(undefined, "uncompressed"),
+      senderPublic,
+    ]),
+    32
+  )
+  const cek = hkdf(salt, ikm, Buffer.from("Content-Encoding: aes128gcm\0"), 16)
+  const nonce = hkdf(salt, ikm, Buffer.from("Content-Encoding: nonce\0"), 12)
+  const record = wire.subarray(21 + keyLength)
+  const decipher = createDecipheriv("aes-128-gcm", cek, nonce)
+  decipher.setAuthTag(record.subarray(-16))
+  const padded = Buffer.concat([
+    decipher.update(record.subarray(0, -16)),
+    decipher.final(),
+  ])
+  // The last byte of the single record is the 0x02 padding delimiter.
+  return padded.subarray(0, -1).toString("utf8")
+}
+
+function subscribeWithKeys(s: ReturnType<typeof setup>, name: string) {
+  const receiver = createECDH("prime256v1")
+  receiver.generateKeys()
+  const auth = randomBytes(16).toString("base64url")
+  const subscription = {
+    endpoint: `https://web.push.apple.com/send/${name}`,
+    p256dh: receiver
+      .getPublicKey(undefined, "uncompressed")
+      .toString("base64url"),
+    auth,
+  }
+  const id = registerPushSubscription(
+    s.db,
+    subscription,
+    controlAuthorization(s.db, preparePushRegistration(s.db, subscription))
+  )
+  return { id, endpoint: subscription.endpoint, receiver, auth }
 }
 
 describe("count-only Web Push", () => {
@@ -398,7 +462,7 @@ describe("count-only Web Push", () => {
       expect(pushSubscriptions(s.db).map((item) => item.id)).toEqual([id])
       expect(
         auditRows(s.db).some(
-          (row) => row.action === "push.failed" && row.target === id
+          (row) => row.action === "push.failed.503" && row.target === id
         )
       ).toBe(true)
     } finally {
@@ -524,7 +588,7 @@ describe("count-only Web Push", () => {
         expect(sent).toEqual([subscription.endpoint])
         expect(
           auditRows(s.db).some(
-            (row) => row.action === "push.gone" && row.target === id
+            (row) => row.action === `push.gone.${status}` && row.target === id
           )
         ).toBe(true)
       } finally {
@@ -628,7 +692,7 @@ describe("count-only Web Push", () => {
       expect(sent).toEqual([subscription.endpoint])
       expect(
         auditRows(s.db)
-          .filter((row) => row.action === "push.sent")
+          .filter((row) => row.action === "push.sent.201")
           .map((row) => row.target)
       ).toEqual([id])
       second.notifyPending()
@@ -637,7 +701,7 @@ describe("count-only Web Push", () => {
       expect(sent).toEqual([subscription.endpoint, subscription.endpoint])
       expect(
         auditRows(s.db)
-          .filter((row) => row.action === "push.sent")
+          .filter((row) => row.action === "push.sent.201")
           .map((row) => row.target)
       ).toEqual([id, id])
     } finally {
@@ -689,7 +753,7 @@ describe("count-only Web Push", () => {
         auditRows(s.db)
           .filter((row) => row.target === id)
           .map((row) => row.action)
-      ).toEqual(["push.unavailable", "push.failed"])
+      ).toEqual(["push.unavailable", "push.failed.error"])
       expect(JSON.stringify(auditRows(s.db))).not.toContain(
         subscription.endpoint
       )
@@ -738,7 +802,7 @@ describe("recovery alert push (issue 682)", () => {
       await notifier.notifyRecovery()
       expect(sent.sort()).toEqual(targets.map((t) => t.endpoint).sort())
       const audited = auditRows(s.db)
-        .filter((row) => row.action === "push.recovery_sent")
+        .filter((row) => row.action === "push.recovery_sent.201")
         .map((row) => row.target)
         .sort()
       expect(audited).toEqual(targets.map((t) => t.id).sort())
@@ -781,9 +845,9 @@ describe("recovery alert push (issue 682)", () => {
         .sort()
       expect(outcomes).toEqual(
         [
-          ["push.recovery_gone", gone.id],
-          ["push.recovery_failed", failing.id],
-          ["push.recovery_sent", fine.id],
+          ["push.recovery_gone.410", gone.id],
+          ["push.recovery_failed.503", failing.id],
+          ["push.recovery_sent.201", fine.id],
         ].sort()
       )
     } finally {
@@ -849,72 +913,6 @@ describe("recovery alert push (issue 682)", () => {
 })
 
 describe("execution alert push (#952)", () => {
-  function hkdf(salt: Buffer, ikm: Buffer, info: Buffer, size: number): Buffer {
-    const prk = createHmac("sha256", salt).update(ikm).digest()
-    return createHmac("sha256", prk)
-      .update(info)
-      .update(Buffer.from([1]))
-      .digest()
-      .subarray(0, size)
-  }
-
-  /** Decrypts an RFC 8291 aes128gcm body with the receiver's own keys, as the phone would. */
-  function open(
-    body: Uint8Array,
-    receiver: ReturnType<typeof createECDH>,
-    auth: string
-  ): string {
-    const wire = Buffer.from(body)
-    const salt = wire.subarray(0, 16)
-    const keyLength = wire.readUInt8(20)
-    const senderPublic = wire.subarray(21, 21 + keyLength)
-    const ikm = hkdf(
-      Buffer.from(auth, "base64url"),
-      receiver.computeSecret(senderPublic),
-      Buffer.concat([
-        Buffer.from("WebPush: info\0"),
-        receiver.getPublicKey(undefined, "uncompressed"),
-        senderPublic,
-      ]),
-      32
-    )
-    const cek = hkdf(
-      salt,
-      ikm,
-      Buffer.from("Content-Encoding: aes128gcm\0"),
-      16
-    )
-    const nonce = hkdf(salt, ikm, Buffer.from("Content-Encoding: nonce\0"), 12)
-    const record = wire.subarray(21 + keyLength)
-    const decipher = createDecipheriv("aes-128-gcm", cek, nonce)
-    decipher.setAuthTag(record.subarray(-16))
-    const padded = Buffer.concat([
-      decipher.update(record.subarray(0, -16)),
-      decipher.final(),
-    ])
-    // The last byte of the single record is the 0x02 padding delimiter.
-    return padded.subarray(0, -1).toString("utf8")
-  }
-
-  function subscribeWithKeys(s: ReturnType<typeof setup>, name: string) {
-    const receiver = createECDH("prime256v1")
-    receiver.generateKeys()
-    const auth = randomBytes(16).toString("base64url")
-    const subscription = {
-      endpoint: `https://web.push.apple.com/send/${name}`,
-      p256dh: receiver
-        .getPublicKey(undefined, "uncompressed")
-        .toString("base64url"),
-      auth,
-    }
-    const id = registerPushSubscription(
-      s.db,
-      subscription,
-      controlAuthorization(s.db, preparePushRegistration(s.db, subscription))
-    )
-    return { id, endpoint: subscription.endpoint, receiver, auth }
-  }
-
   it.each(["refused", "failed", "unknown"] as const)(
     "carries only the %s outcome, no intent and no version drift",
     (outcome) => {
@@ -948,7 +946,7 @@ describe("execution alert push (#952)", () => {
       }
       expect(
         auditRows(s.db)
-          .filter((row) => row.action === "push.execution_sent")
+          .filter((row) => row.action === "push.execution_sent.201")
           .map((row) => row.target)
           .sort()
       ).toEqual(targets.map((t) => t.id).sort())
@@ -992,15 +990,15 @@ describe("execution alert push (#952)", () => {
           .sort()
       ).toEqual(
         [
-          ["push.execution_gone", gone.id],
-          ["push.execution_failed", failing.id],
-          ["push.execution_sent", fine.id],
+          ["push.execution_gone.410", gone.id],
+          ["push.execution_failed.503", failing.id],
+          ["push.execution_sent.201", fine.id],
         ].sort()
       )
       expect(
         pushRows.filter(
           (row) =>
-            row.action === "push.sent" ||
+            row.action.startsWith("push.sent") ||
             row.action.startsWith("push.recovery_")
         )
       ).toEqual([])
@@ -1064,6 +1062,233 @@ describe("execution alert push (#952)", () => {
       await notifier.notifyExecution("refused")
       expect(keyReads).toBe(0)
     } finally {
+      s.cleanup()
+    }
+  })
+})
+
+describe("push probe (#40)", () => {
+  const sentAt = 5_000
+
+  function fixture(names: string[]) {
+    const s = setup()
+    const targets = names.map((name) => subscribeWithKeys(s, name))
+    return { s, targets }
+  }
+
+  function notifierFor(
+    s: ReturnType<typeof setup>,
+    respond: (endpoint: string) => number | "network"
+  ) {
+    const bodies = new Map<string, Uint8Array>()
+    const headers = new Map<string, Headers>()
+    const notifier = createPushNotifier({
+      db: s.db,
+      now: () => sentAt,
+      subject: "mailto:ops@example.invalid",
+      privateKey: () => Promise.resolve(privateKey()),
+      fetch: (url, init) => {
+        const endpoint = requestUrl(url)
+        const result = respond(endpoint)
+        if (result === "network")
+          return Promise.reject(new Error("synthetic network failure"))
+        bodies.set(endpoint, init?.body as Uint8Array)
+        headers.set(endpoint, new Headers(init?.headers))
+        return Promise.resolve(new Response(null, { status: result }))
+      },
+    })
+    return { notifier, bodies, headers }
+  }
+
+  it("carries only a probe id and the send time", () => {
+    expect(probePayload("probe-1", 42)).toBe(
+      '{"v":1,"probe":"probe-1","sentAt":42}'
+    )
+    expect(() => probePayload("", 42)).toThrow("invalid probe")
+    expect(() => probePayload("x".repeat(65), 42)).toThrow("invalid probe")
+  })
+
+  it.each([
+    [{ outcome: "sent", status: 201 }, "sent.201"],
+    [{ outcome: "gone", status: 410 }, "gone.410"],
+    [{ outcome: "failed", status: 429 }, "failed.429"],
+    [{ outcome: "failed", status: 503 }, "failed.503"],
+    [{ outcome: "failed" }, "failed.error"],
+    [{ outcome: "unavailable" }, "unavailable"],
+    [{ outcome: "refused_egress" }, "refused_egress"],
+  ] as const)(
+    "names a send %j in the audit action as %s",
+    (delivery, action) => {
+      expect(deliveryAction(delivery)).toBe(action)
+    }
+  )
+
+  it("sends each subscription its own encrypted probe and stores the push service's status", async () => {
+    const { s, targets } = fixture(["ok", "gone", "limited", "down", "net"])
+    const [ok, gone, limited, down, net] = targets
+    if (
+      ok === undefined ||
+      gone === undefined ||
+      limited === undefined ||
+      down === undefined ||
+      net === undefined
+    )
+      throw new Error("no subscriptions")
+    const statuses = new Map<string, number | "network">([
+      [ok.endpoint, 201],
+      [gone.endpoint, 404],
+      [limited.endpoint, 429],
+      [down.endpoint, 503],
+      [net.endpoint, "network"],
+    ])
+    const { notifier, bodies, headers } = notifierFor(
+      s,
+      (endpoint) => statuses.get(endpoint) ?? 500
+    )
+    try {
+      const sends = await notifier.probe()
+      const byTarget = new Map(sends.map((send) => [send.subscriptionId, send]))
+      expect(byTarget.get(ok.id)).toMatchObject({
+        outcome: "sent",
+        status: 201,
+      })
+      expect(byTarget.get(gone.id)).toMatchObject({
+        outcome: "gone",
+        status: 404,
+      })
+      expect(byTarget.get(limited.id)).toMatchObject({
+        outcome: "failed",
+        status: 429,
+      })
+      expect(byTarget.get(down.id)).toMatchObject({
+        outcome: "failed",
+        status: 503,
+      })
+      expect(byTarget.get(net.id)?.outcome).toBe("failed")
+      expect(byTarget.get(net.id)?.status).toBeUndefined()
+      // Every probe has its own id, and the device decrypts exactly that id and the send time.
+      expect(new Set(sends.map((send) => send.id)).size).toBe(5)
+      const body = bodies.get(ok.endpoint)
+      if (body === undefined) throw new Error("nothing was sent")
+      expect(open(body, ok.receiver, ok.auth)).toBe(
+        probePayload(byTarget.get(ok.id)?.id ?? "", sentAt)
+      )
+      expect(headers.get(ok.endpoint)?.get("ttl")).toBe("60")
+      // The status survives in the hash-chained audit action, per subscription.
+      expect(
+        auditRows(s.db)
+          .filter((row) => row.action.startsWith("push.probe_"))
+          .map((row) => [row.action, row.target])
+          .sort()
+      ).toEqual(
+        [
+          ["push.probe_sent.201", ok.id],
+          ["push.probe_gone.404", gone.id],
+          ["push.probe_failed.429", limited.id],
+          ["push.probe_failed.503", down.id],
+          ["push.probe_failed.error", net.id],
+        ].sort()
+      )
+      // A 404 removes the subscription, as for any other push.
+      expect(pushSubscriptions(s.db).map((item) => item.id)).not.toContain(
+        gone.id
+      )
+      // Only the 2xx send counts as accepted; the rest are not accepted.
+      expect(pushReliability(s.db)).toMatchObject({
+        accepted: 1,
+        notAccepted: 4,
+      })
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
+  it("sends nothing when nobody is subscribed", async () => {
+    const s = setup()
+    const { notifier, bodies } = notifierFor(s, () => 201)
+    try {
+      expect(await notifier.probe()).toEqual([])
+      expect(bodies.size).toBe(0)
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
+  it("records an unavailable probe when the vault has no key", async () => {
+    const s = setup()
+    subscribeWithKeys(s, "nokey")
+    const notifier = createPushNotifier({
+      db: s.db,
+      now: () => sentAt,
+      subject: "mailto:ops@example.invalid",
+      privateKey: () => Promise.resolve(undefined),
+      fetch: () => Promise.reject(new Error("should not fetch without a key")),
+    })
+    try {
+      const sends = await notifier.probe()
+      expect(sends.map((send) => send.outcome)).toEqual(["unavailable"])
+      expect(
+        auditRows(s.db).filter((row) => row.action.startsWith("push.probe_"))
+      ).toMatchObject([{ action: "push.probe_unavailable" }])
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
+  it("end to end: a late and a missing receipt are told apart from an on-time one", async () => {
+    const { s, targets } = fixture(["a"])
+    const target = targets[0]
+    if (target === undefined) throw new Error("no subscription")
+    let time = sentAt
+    const notifier = createPushNotifier({
+      db: s.db,
+      now: () => time,
+      subject: "mailto:ops@example.invalid",
+      privateKey: () => Promise.resolve(privateKey()),
+      fetch: () => Promise.resolve(new Response(null, { status: 201 })),
+    })
+    try {
+      const ids: string[] = []
+      for (let i = 0; i < 20; i++) {
+        time = sentAt + i * 1_000
+        ids.push(...(await notifier.probe()).map((send) => send.id))
+      }
+      expect(ids).toHaveLength(20)
+      // Nothing uploaded yet: nothing can be called missing.
+      expect(pushReliability(s.db)).toMatchObject({
+        accepted: 20,
+        awaitingUpload: 20,
+        missing: 0,
+        verdict: "insufficient",
+      })
+      // The device's clock runs 1 000 000 ms ahead; every probe arrived 2 s after its send.
+      const deviceNow = sentAt + 600_000 + 1_000_000
+      recordReceipts(
+        s.db,
+        {
+          deviceNow,
+          receipts: ids.map((probe, i) => ({
+            probe,
+            receivedAt: sentAt + i * 1_000 + 2_000 + 1_000_000,
+          })),
+        },
+        sentAt + 600_000
+      )
+      expect(pushReliability(s.db)).toEqual({
+        accepted: 20,
+        onTime: 20,
+        late: 0,
+        missing: 0,
+        awaitingUpload: 0,
+        notAccepted: 0,
+        maxLatencyMs: 2_000,
+        verdict: "pass",
+      })
+    } finally {
+      notifier.close()
       s.cleanup()
     }
   })

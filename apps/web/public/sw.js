@@ -1,8 +1,86 @@
-/* global ACTIVITY_URL, APPROVAL_QUEUE_URL, SIGN_IN_URL, classifyRequest, isCacheableResponse, notificationForPush */
+/* global ACTIVITY_URL, APPROVAL_QUEUE_URL, RECEIPTS_URL, SIGN_IN_URL, classifyRequest, isCacheableResponse, notificationForPush, recordProbeReceipt, uploadProbeReceipts */
 /* Eido service worker. Routing and push rules live in sw-routing.js. */
 importScripts("/sw-routing.js")
 
 var CACHE = "eido-shell-v1"
+
+// The push receipt log (#40): one entry per probe push, kept until the gate has taken it.
+var RECEIPT_DB = "eido-push-receipts"
+var RECEIPT_STORE = "receipts"
+
+function receiptDb() {
+  return new Promise(function (resolve, reject) {
+    var open = indexedDB.open(RECEIPT_DB, 1)
+    open.onupgradeneeded = function () {
+      open.result.createObjectStore(RECEIPT_STORE, { keyPath: "probe" })
+    }
+    open.onsuccess = function () {
+      resolve(open.result)
+    }
+    open.onerror = function () {
+      reject(open.error)
+    }
+  })
+}
+
+function receiptTx(mode, work) {
+  return receiptDb().then(function (db) {
+    return new Promise(function (resolve, reject) {
+      var tx = db.transaction(RECEIPT_STORE, mode)
+      var result = work(tx.objectStore(RECEIPT_STORE))
+      tx.oncomplete = function () {
+        db.close()
+        resolve(result.result)
+      }
+      tx.onerror = function () {
+        db.close()
+        reject(tx.error)
+      }
+    })
+  })
+}
+
+var receiptLog = {
+  put: function (entry) {
+    return receiptTx("readwrite", function (store) {
+      return store.put(entry)
+    })
+  },
+  all: function () {
+    return receiptTx("readonly", function (store) {
+      return store.getAll()
+    })
+  },
+  remove: function (ids) {
+    return receiptTx("readwrite", function (store) {
+      ids.forEach(function (id) {
+        store.delete(id)
+      })
+      return { result: undefined }
+    })
+  },
+}
+
+function postReceipts(body) {
+  return fetch(RECEIPTS_URL, {
+    method: "POST",
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).then(function (response) {
+    return response.ok
+  })
+}
+
+/** Sends what the log holds. A failure leaves it for the next try: a push, a page load or a start. */
+function uploadReceipts() {
+  return uploadProbeReceipts(receiptLog, postReceipts, Date.now).catch(
+    function () {
+      return 0
+    }
+  )
+}
 
 self.addEventListener("install", function () {
   self.skipWaiting()
@@ -26,6 +104,7 @@ self.addEventListener("activate", function (event) {
       .then(function () {
         return self.clients.claim()
       })
+      .then(uploadReceipts)
   )
 })
 
@@ -80,19 +159,30 @@ self.addEventListener("fetch", function (event) {
   })
 
   if (kind === "static") event.respondWith(cacheFirst(event))
-  else if (kind === "navigation") event.respondWith(networkFirst(event, "/"))
-  else if (kind === "api-read") event.respondWith(networkFirst(event, null))
+  else if (kind === "navigation") {
+    event.respondWith(networkFirst(event, "/"))
+    event.waitUntil(uploadReceipts())
+  } else if (kind === "api-read") event.respondWith(networkFirst(event, null))
 })
 
 self.addEventListener("push", function (event) {
   if (!event.data) return
-  var notification = notificationForPush(event.data.text())
+  var payload = event.data.text()
+  var notification = notificationForPush(payload)
   if (!notification) return
+  // The receipt is logged before the notification is shown, and uploaded after it.
   event.waitUntil(
-    self.registration.showNotification(notification.title, {
-      body: notification.body,
-      data: { url: notification.url },
-    })
+    recordProbeReceipt(receiptLog, payload, Date.now)
+      .catch(function () {
+        return false
+      })
+      .then(function () {
+        return self.registration.showNotification(notification.title, {
+          body: notification.body,
+          data: { url: notification.url },
+        })
+      })
+      .then(uploadReceipts)
   )
 })
 

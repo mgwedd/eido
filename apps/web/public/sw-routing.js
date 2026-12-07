@@ -1,4 +1,4 @@
-/* eslint-disable no-unused-vars -- both functions are used by sw.js and the tests */
+/* eslint-disable no-unused-vars -- these functions are used by sw.js and the tests */
 /*
  * Request routing rules for the service worker. A classic script: sw.js loads it
  * with importScripts, and the unit test evaluates this file as text, so keep it
@@ -48,6 +48,13 @@ var SIGN_IN_URL = "/unlock"
 var RECOVERY_TITLE = "Eido recovery started"
 var ACTIVITY_URL = "/activity"
 var EXECUTION_TITLE = "Eido"
+// The measurement probe (#40) is a push like any other: iOS may revoke a subscription whose
+// pushes show nothing, so it shows this fixed line and logs a receipt.
+var PROBE_TITLE = "Eido push check"
+var PROBE_ID = /^[A-Za-z0-9-]{1,64}$/
+var RECEIPTS_URL = "/api/gate/push/receipts"
+// The most receipts one upload carries; the gate's schema allows the same.
+var MAX_RECEIPTS_PER_UPLOAD = 200
 // Copy for an approved write that did not run (#952), one line per outcome.
 var EXECUTION_BODIES = {
   refused: "Not sent: the gate refused it. Tap to review.",
@@ -101,6 +108,10 @@ function notificationForPush(payload) {
     return null
   }
 
+  if (probeFromMessage(message)) {
+    return { title: PROBE_TITLE, body: undefined, url: APPROVAL_QUEUE_URL }
+  }
+
   if (!message || typeof message !== "object" || Array.isArray(message)) {
     return null
   }
@@ -145,4 +156,75 @@ function notificationForPush(payload) {
         : " approvals are waiting for your review."),
     url: APPROVAL_QUEUE_URL,
   }
+}
+
+/**
+ * The id of a measurement probe, from its parsed push message {v:1,probe:<id>,sentAt:<ms>}, or
+ * null for any other shape. The id is the gate's fresh UUID; nothing else in the message is used.
+ */
+function probeFromMessage(message) {
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    return null
+  }
+  var keys = Object.keys(message)
+  if (
+    keys.length !== 3 ||
+    message.v !== 1 ||
+    typeof message.probe !== "string" ||
+    !PROBE_ID.test(message.probe) ||
+    !Number.isSafeInteger(message.sentAt) ||
+    message.sentAt < 0
+  ) {
+    return null
+  }
+  return message.probe
+}
+
+/**
+ * Logs the arrival of a probe push in `store` ({ put(entry), all(), remove(ids) }, each
+ * returning a promise) with the device's clock `now()`. Resolves to whether it was a probe.
+ */
+function recordProbeReceipt(store, payload, now) {
+  var message
+  try {
+    message = JSON.parse(payload)
+  } catch (_error) {
+    return Promise.resolve(false)
+  }
+  var probe = probeFromMessage(message)
+  if (probe === null) return Promise.resolve(false)
+  return store.put({ probe: probe, receivedAt: now() }).then(function () {
+    return true
+  })
+}
+
+/**
+ * Uploads the logged receipts, up to one batch, with the device's clock at upload so the gate
+ * can move each time onto its own. `post(body)` resolves to whether the gate accepted it.
+ * Receipts leave the log only once the gate accepted them, so a failed upload is retried
+ * by the next one. Resolves to how many receipts were uploaded.
+ */
+function uploadProbeReceipts(store, post, now) {
+  return store.all().then(function (entries) {
+    if (entries.length === 0) return 0
+    var batch = entries.slice(0, MAX_RECEIPTS_PER_UPLOAD)
+    var body = {
+      deviceNow: now(),
+      receipts: batch.map(function (entry) {
+        return { probe: entry.probe, receivedAt: entry.receivedAt }
+      }),
+    }
+    return post(body).then(function (accepted) {
+      if (!accepted) return 0
+      return store
+        .remove(
+          batch.map(function (entry) {
+            return entry.probe
+          })
+        )
+        .then(function () {
+          return batch.length
+        })
+    })
+  })
 }
