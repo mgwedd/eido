@@ -44,6 +44,7 @@ import { describeListeners, listenersOn, type Exec } from "./ports.ts"
 import { tailscaleBin } from "./process-control.ts"
 import type { FileStat } from "./settings.ts"
 import { parsePidRecord } from "./supervise.ts"
+import { mountOptions, parseDf, volumeProblem } from "./volume.ts"
 
 export type CheckId =
   | "node"
@@ -53,6 +54,7 @@ export type CheckId =
   | "stack-config"
   | "web-env"
   | "keychain"
+  | "gate-volume"
   | "vault"
   | "push"
   | "llama-pin"
@@ -73,6 +75,7 @@ export type FixAction =
   | "run-setup"
   | "use-keychain-file"
   | "chmod-keychain"
+  | "move-gate-data"
   | "unlock-keychain"
   | "install-llama-build"
   | "download-model"
@@ -405,6 +408,63 @@ async function checkKeychain(deps: DoctorDeps): Promise<Check> {
       fix("unlock-keychain", `security unlock-keychain ${quote(path)}`)
     )
   return check(ok, `${path} is unlocked, mode 0600`)
+}
+
+/**
+ * The gate keeps its private copy of the file helper in its data directory (#903), and the copy's
+ * owner and mode checks mean nothing on a volume that ignores ownership, is not local or is
+ * mounted noexec. Node cannot read mount flags, so the gate cannot check this itself (ADR 0006,
+ * #932); this does, from `df -P` and `mount`, on the nearest directory that exists. It runs only
+ * when the gate has a file helper. The split plane's data directory is fixed under
+ * `/Library/Application Support/Eido` on the boot volume, so it is not checked there.
+ */
+async function checkGateVolume(
+  deps: DoctorDeps,
+  dataDir: string
+): Promise<Check> {
+  const path = pathsFor(deps.platform)
+  const check = (status: Make, summary: string, f?: Fix) =>
+    status("gate-volume", summary, f, MAC)
+  const move = fix(
+    "move-gate-data",
+    "set EIDO_GATE_DATA_DIR in stack.env to a directory on a local volume that honours ownership, such as the boot volume"
+  )
+  let existing = dataDir
+  while (!deps.files.exists(existing) && path.dirname(existing) !== existing)
+    existing = path.dirname(existing)
+  const df = parseDf((await deps.exec("df", ["-P", existing])).stdout)
+  const mounts = await deps.exec("mount", [])
+  const options =
+    df === undefined || mounts.code !== 0
+      ? undefined
+      : mountOptions(mounts.stdout, df.device, df.mountPoint)
+  if (df === undefined || options === undefined)
+    return check(
+      fail,
+      `could not read the mount options of the volume holding ${dataDir}`,
+      move
+    )
+  const problem = volumeProblem(options)
+  return problem === undefined
+    ? check(
+        ok,
+        `${dataDir} is on ${df.mountPoint}, local and honouring ownership`
+      )
+    : check(fail, `${dataDir} is on ${df.mountPoint}, which ${problem}`, move)
+}
+
+async function checkGateVolumeIfNeeded(
+  deps: DoctorDeps,
+  config: StackConfig | undefined
+): Promise<Check[]> {
+  const dataDir = config?.processes.find((spec) => spec.name === "gate")?.env[
+    "EIDO_GATE_DATA_DIR"
+  ]
+  return deps.platform === "darwin" &&
+    set(deps.env, "EIDO_FILE_HELPER_PATH") !== undefined &&
+    dataDir !== undefined
+    ? [await checkGateVolume(deps, dataDir)]
+    : []
 }
 
 /** Off macOS the gate has only the development file vault; a production vault is #455. */
@@ -766,6 +826,7 @@ export async function runDoctor(
             ? await checkKeychain(deps)
             : checkVault(deps),
         ]),
+    ...(await checkGateVolumeIfNeeded(deps, config)),
     checkPush(deps),
     ...(await checkLlama(deps, options.quick)),
     checkGmail(deps)
