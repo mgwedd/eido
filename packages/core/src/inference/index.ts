@@ -51,6 +51,18 @@ export type {
   ModelServerConfig,
   ToolDef,
 } from "./types"
+export {
+  RemoteRequestRefusedError,
+  createRemoteClient,
+  toRemoteRequest,
+} from "./remote"
+export type { InferenceGate, RemoteRefusalReason } from "./remote"
+export {
+  DEFAULT_REMOTE_TIMEOUT_MS,
+  createRoutedClient,
+  matchBucket,
+} from "./router"
+export type { RouteLog, RoutedClientDeps } from "./router"
 export { createInferenceQueue, splitIntoBatches } from "./queue"
 export type {
   BatchedResult,

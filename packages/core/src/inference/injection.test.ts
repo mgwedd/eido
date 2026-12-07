@@ -127,6 +127,7 @@ async function send(
     maxReplyTokens: 16,
   })
   await client.complete({
+    kind: "ask.answer",
     system: MATERIAL_RULES,
     ...(tools === undefined ? {} : { tools }),
     messages: [{ role: "user", content: contentOf(bodies) }],
@@ -343,6 +344,7 @@ describe("the marker guard alone, with normalization bypassed (#542)", () => {
     )
     return client
       .complete({
+        kind: "ask.answer",
         system: MATERIAL_RULES,
         ...(tools === undefined ? {} : { tools }),
         messages: [

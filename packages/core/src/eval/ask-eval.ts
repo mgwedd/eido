@@ -187,6 +187,7 @@ export function buildAskRequest(
   ].join("\n")
   const question = `\n\nQuestion: ${testCase.question}`
   return {
+    kind: "ask.answer",
     system: ANSWER_SYSTEM,
     messages: [
       {
