@@ -31,7 +31,7 @@ describe("openControlDb", () => {
     { timeout: DISK_TIMEOUT_MS },
     () => {
       const db = openControlDb(tempPath())
-      expect(version(db)).toBe(20)
+      expect(version(db)).toBe(21)
       const connectorColumns = db
         .prepare("PRAGMA table_info(connectors)")
         .all()
@@ -72,7 +72,7 @@ describe("openControlDb", () => {
       )
       first.close()
       const second = openControlDb(path) // re-running migration 1 would throw "table already exists"
-      expect(version(second)).toBe(20)
+      expect(version(second)).toBe(21)
       expect(
         second.prepare("SELECT COUNT(*) AS n FROM audit_log").get()?.["n"]
       ).toBe(1)
@@ -82,7 +82,7 @@ describe("openControlDb", () => {
 
   it("works with :memory:", () => {
     const db = openControlDb(":memory:")
-    expect(version(db)).toBe(20)
+    expect(version(db)).toBe(21)
     db.close()
   })
 
@@ -122,7 +122,7 @@ describe("openControlDb", () => {
       legacy.close()
 
       const upgraded = openControlDb(path)
-      expect(version(upgraded)).toBe(20)
+      expect(version(upgraded)).toBe(21)
       expect(
         upgraded
           .prepare(
