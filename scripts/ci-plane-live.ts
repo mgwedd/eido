@@ -33,6 +33,10 @@ import { connect, createServer, type Server } from "node:net"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import {
+  INFERENCE_SOCKET_DIR_NAME,
+  INFERENCE_SOCKET_NAME,
+} from "../infra/host/inference-socket.ts"
+import {
   SUPERVISOR_DIR_NAME,
   SUPERVISOR_SOCKET_NAME,
 } from "../infra/stack/config.ts"
@@ -332,6 +336,33 @@ export function socketModes(): ExpectedMode[] {
   ]
 }
 
+/**
+ * The helper's inference socket directory and socket under the owner's stack run dir (#1069):
+ * both the owner's, the directory 0700, the socket the helper's fresh 0600. The socket is listed
+ * only once it exists.
+ */
+export function inferenceModes(
+  stackDir: string,
+  owner: string,
+  group: string,
+  withSocket: boolean
+): ExpectedMode[] {
+  return [
+    dirMode(inferenceDirPath(stackDir), owner, group, "700"),
+    ...(withSocket
+      ? [
+          {
+            path: inferenceSocketPath(stackDir),
+            owner,
+            group,
+            mode: "600",
+            type: "Socket",
+          } satisfies ExpectedMode,
+        ]
+      : []),
+  ]
+}
+
 /** What a restored backup holds, under the restore directory (#782). */
 export function restoredModes(
   restoreDir: string,
@@ -402,9 +433,18 @@ export type AclFacts = {
   supervisorDir: { path: string; aces: Ace[] }
   /** Absent when the supervisor socket does not exist yet. */
   socket?: { path: string; aces: Ace[] }
+  /**
+   * The helper's inference socket directory (#1069), present when the plan includes the session
+   * bridge. Its socket is absent until the stand-in (or the real helper) has created it.
+   */
+  inference?: {
+    dir: { path: string; aces: Ace[] }
+    socket?: { path: string; aces: Ace[] }
+  }
 }
 
 const GATE = "_eidogate"
+const DATA = "_eidodata"
 
 export function judgeAcl(facts: AclFacts): Check[] {
   const checks: Check[] = []
@@ -459,8 +499,12 @@ export function judgeAcl(facts: AclFacts): Check[] {
           "no non-inheriting search ACE for _eidogate"
         )
   )
+  // With the inference directory, the data user holds a traversal-only entry on each ancestor,
+  // the gate's own shape (#1069); anywhere else, and anything more, is a failure here.
+  const dataSearchOnly = (a: Ace) =>
+    a.who === DATA && isSearchOnly(a) && facts.inference !== undefined
   const every = [
-    ...[...facts.ancestors.values()].flat(),
+    ...[...facts.ancestors.values()].flat().filter((a) => !dataSearchOnly(a)),
     ...sup.aces,
     ...(facts.socket?.aces ?? []),
   ]
@@ -491,6 +535,99 @@ export function judgeAcl(facts: AclFacts): Check[] {
           )
     )
   }
+  if (facts.inference !== undefined)
+    checks.push(...judgeInferenceAcl(facts.ancestors, facts.inference))
+  return checks
+}
+
+/** An allow entry for search alone: any inheritance flag would be a second right in the list. */
+const isSearchOnly = (a: Ace): boolean =>
+  a.verdict === "allow" && a.rights.length === 1 && a.rights[0] === "search"
+
+/**
+ * The inference socket directory's ACL (#1069), the mirror of the supervisor's for the data user:
+ * a traversal entry on each ancestor, one inheriting entry on the directory, and no entry for the
+ * gate user, the parser or the ipc group on the directory or the socket. The inherited entry is
+ * what lets the data user reach the socket the helper makes afresh at every start.
+ */
+function judgeInferenceAcl(
+  ancestors: ReadonlyMap<string, Ace[]>,
+  inference: NonNullable<AclFacts["inference"]>
+): Check[] {
+  const checks: Check[] = []
+  for (const [path, aces] of ancestors) {
+    const mine = aces.filter((a) => a.who === DATA)
+    checks.push(
+      mine.some(isSearchOnly)
+        ? pass(
+            `acl ${path} data search`,
+            "_eidodata may search, and only search"
+          )
+        : fail(
+            `acl ${path} data search`,
+            `want an ACE "_eidodata allow search" with no inheritance, got ${JSON.stringify(mine)}`
+          )
+    )
+  }
+  const { dir, socket } = inference
+  const inherit = dir.aces.filter(
+    (a) =>
+      a.who === DATA &&
+      a.verdict === "allow" &&
+      a.rights.includes("file_inherit") &&
+      a.rights.includes("only_inherit")
+  )
+  checks.push(
+    inherit.length === 1
+      ? pass(
+          `acl ${dir.path}`,
+          "exactly one inheriting ACE for _eidodata (not duplicated by a second apply)"
+        )
+      : fail(
+          `acl ${dir.path}`,
+          `want exactly one file_inherit,only_inherit ACE for _eidodata, got ${String(inherit.length)}`
+        )
+  )
+  checks.push(
+    dir.aces.some(
+      (a) =>
+        a.who === DATA &&
+        a.verdict === "allow" &&
+        a.rights.includes("search") &&
+        !a.rights.includes("file_inherit")
+    )
+      ? pass(`acl ${dir.path} search`, "_eidodata may search the directory")
+      : fail(
+          `acl ${dir.path} search`,
+          "no non-inheriting search ACE for _eidodata"
+        )
+  )
+  const strangers = [...dir.aces, ...(socket?.aces ?? [])].filter(
+    (a) => a.who !== DATA
+  )
+  checks.push(
+    strangers.length === 0
+      ? pass(
+          `acl ${dir.path} names only _eidodata`,
+          "no ACE for the gate user, parser or ipc group"
+        )
+      : fail(
+          `acl ${dir.path} names only _eidodata`,
+          `ACEs for ${strangers.map((a) => a.who).join(" ")}`
+        )
+  )
+  if (socket !== undefined)
+    checks.push(
+      socket.aces.some((a) => a.who === DATA && a.verdict === "allow")
+        ? pass(
+            `acl ${socket.path}`,
+            "the socket inherited an allow ACE for _eidodata"
+          )
+        : fail(
+            `acl ${socket.path}`,
+            "the socket has no allow ACE for _eidodata: the inheriting ACE did not reach it"
+          )
+    )
   return checks
 }
 
@@ -801,10 +938,49 @@ function aclFacts(stackDir: string, withSocket: boolean): AclFacts {
   for (const p of chain) ancestors.set(p, lsAces(p))
   const supervisorDir = `${stackDir}/run/${SUPERVISOR_DIR_NAME}`
   const socket = `${supervisorDir}/${SUPERVISOR_SOCKET_NAME}`
+  const inferenceDir = inferenceDirPath(stackDir)
+  const inferenceSocket = inferenceSocketPath(stackDir)
   return {
     ancestors,
     supervisorDir: { path: supervisorDir, aces: lsAces(supervisorDir) },
     ...(withSocket ? { socket: { path: socket, aces: lsAces(socket) } } : {}),
+    ...(existsDir(inferenceDir)
+      ? {
+          inference: {
+            dir: { path: inferenceDir, aces: lsAces(inferenceDir) },
+            ...(existsSocketAt(inferenceSocket)
+              ? {
+                  socket: {
+                    path: inferenceSocket,
+                    aces: lsAces(inferenceSocket),
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
+  }
+}
+
+/** The helper's inference socket directory and socket under the owner's stack run dir (#1069). */
+const inferenceDirPath = (stackDir: string): string =>
+  `${stackDir}/run/${INFERENCE_SOCKET_DIR_NAME}`
+const inferenceSocketPath = (stackDir: string): string =>
+  `${inferenceDirPath(stackDir)}/${INFERENCE_SOCKET_NAME}`
+
+function existsDir(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function existsSocketAt(path: string): boolean {
+  try {
+    return statSync(path).isSocket()
+  } catch {
+    return false
   }
 }
 
@@ -860,6 +1036,7 @@ function snapshotLines(stackDir: string): string[] {
     stackDir,
     `${stackDir}/run`,
     `${stackDir}/run/${SUPERVISOR_DIR_NAME}`,
+    inferenceDirPath(stackDir),
   ])
     lines.push(...aclSnapshotLines(p, run("/bin/ls", ["-lde", p]).stdout))
   const loaded = launchdFacts()
@@ -926,7 +1103,20 @@ function verifyPart(part: string, flags: Flags): Check[] {
       return judgeModes(want, statPaths(want.map((w) => w.path)))
     }
     case "sockets": {
-      const want = socketModes()
+      const run = statPaths([`${flags.stackDir}/run`]).get(
+        `${flags.stackDir}/run`
+      )
+      const want = [
+        ...socketModes(),
+        ...(run === undefined || !existsDir(inferenceDirPath(flags.stackDir))
+          ? []
+          : inferenceModes(
+              flags.stackDir,
+              run.owner,
+              run.group,
+              existsSocketAt(inferenceSocketPath(flags.stackDir))
+            )),
+      ]
       return judgeModes(want, statPaths(want.map((w) => w.path)))
     }
     case "acl":
@@ -950,13 +1140,9 @@ function verifyPart(part: string, flags: Flags): Check[] {
 }
 
 function existsSocket(stackDir: string): boolean {
-  try {
-    return statSync(
-      `${stackDir}/run/${SUPERVISOR_DIR_NAME}/${SUPERVISOR_SOCKET_NAME}`
-    ).isSocket()
-  } catch {
-    return false
-  }
+  return existsSocketAt(
+    `${stackDir}/run/${SUPERVISOR_DIR_NAME}/${SUPERVISOR_SOCKET_NAME}`
+  )
 }
 
 /**
@@ -968,8 +1154,8 @@ const CONNECT_SCRIPT =
   "s.on('connect',()=>{s.destroy();process.exit(0)});" +
   "s.on('error',(e)=>{console.error(e.message);process.exit(1)})"
 
-/** Verify step 6 of `infra/plane-split.md`: seven denied actions, each with its control. */
-function deniedChecks(): Check[] {
+/** Verify step 6 of `infra/plane-split.md`: eight denied actions, each with its control. */
+function deniedChecks(stackDir: string): Check[] {
   const nc = (user: string, path: string) =>
     asUser(user, `${ROOT}/bin/node`, ["-e", CONNECT_SCRIPT, path])
   const cat = (user: string, path: string) => asUser(user, "/bin/cat", [path])
@@ -1012,6 +1198,13 @@ function deniedChecks(): Check[] {
       "parser cannot read the data database",
       cat("_eidoparse", dataDb),
       cat("_eidodata", dataDb),
+    ],
+    // The helper's inference socket (#1069): the data user's control passes only when the
+    // directory's inherited ACE reached the socket, so a wrong ACL fails this row.
+    [
+      "gate user cannot connect to the inference socket",
+      nc("_eidogate", inferenceSocketPath(stackDir)),
+      nc("_eidodata", inferenceSocketPath(stackDir)),
     ],
   ]
   for (const user of ["_eidogate", "_eidodata"])
@@ -1142,6 +1335,16 @@ function standIns(flags: Flags, ids: PlaneIds, pidFile: string): void {
     supervisor.gid,
     0o600,
   ])
+  // The helper's inference socket: a fresh 0600 socket made by the owner's helper in the
+  // directory whose inherited ACE admits the data user (#1069). It is created here as root and
+  // handed to the owner, so the ACE it carries is the one the directory handed down.
+  const inferenceDir = statSync(inferenceDirPath(flags.stackDir))
+  sockets.push([
+    inferenceSocketPath(flags.stackDir),
+    inferenceDir.uid,
+    inferenceDir.gid,
+    0o600,
+  ])
   const servers: { s: Server; path: string }[] = []
   for (const [path, uid, gid, mode] of sockets) {
     try {
@@ -1240,7 +1443,8 @@ export async function main(argv: readonly string[]): Promise<number> {
       standIns(flags, ids, values["pid-file"] ?? "")
       return await new Promise<number>(() => undefined)
     case "denied":
-      return report("denied-actions", deniedChecks())
+      if (flags.stackDir === "") throw new Error("denied needs --stack-dir")
+      return report("denied-actions", deniedChecks(flags.stackDir))
     case "backup-owners":
       if (arg === undefined)
         throw new Error("backup-owners needs the restore directory")
