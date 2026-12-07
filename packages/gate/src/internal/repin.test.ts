@@ -87,6 +87,8 @@ describe("listReviewedManifests", () => {
 
 describe("committed manifests with owner-specific core configuration", () => {
   const NAMES = ["proton-mail", "proton-calendar", "simplefin"]
+  // These cases open a control db on disk and sign. Locally that takes milliseconds, but a loaded
+  // Windows runner stalled one past Vitest's 5 s default (#1045), so each carries 30 s.
 
   it("are offered for a first pin on a fresh install, with the scopes the owner reviews", () => {
     const db = openControlDb(join(dir, "control.db"))
@@ -102,7 +104,7 @@ describe("committed manifests with owner-specific core configuration", () => {
     } finally {
       db.close()
     }
-  })
+  }, 30_000)
 
   it.each(NAMES)(
     "%s prepares a signed pin the owner must still approve",
@@ -122,6 +124,7 @@ describe("committed manifests with owner-specific core configuration", () => {
       } finally {
         db.close()
       }
-    }
+    },
+    30_000
   )
 })
