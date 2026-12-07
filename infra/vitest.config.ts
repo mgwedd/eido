@@ -4,6 +4,8 @@ import { defineConfig } from "vitest/config"
 // Exclusions are explicit and short, one reason each. Logic is never excluded.
 export default defineConfig({
   test: {
+    // The audit-review tests build SQLite fixtures on disk; Windows CI runners pass 5 s only when idle.
+    testTimeout: 30_000,
     coverage: {
       provider: "v8",
       include: [
