@@ -67,6 +67,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # pnpm prints "Unsupported engine ... current: v22" on this runner (its own runtime, also in the
+      # install step); the scripts, and so the stack's services (process.execPath), must run on Node 24.
+      - name: Scripts and services run on Node 24
+        run: |
+          for v in "$(node --version)" "$(pnpm exec node --version)"; do
+            echo "node $v"
+            case "$v" in v24.*) ;; *) echo "expected Node 24"; exit 1 ;; esac
+          done
+
       - name: Ports are free before the start
         run: |
           if netstat -ano -p TCP | grep -E ':(3000|8788|8789)[[:space:]]+[^[:space:]]+[[:space:]]+LISTENING'; then
