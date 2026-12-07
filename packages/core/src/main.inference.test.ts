@@ -1,0 +1,364 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { createServer } from "node:http"
+import type { Server } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { InferenceBucket } from "@eido/schemas"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { ingestBatch } from "./index/ingest"
+import { startFakeHelper } from "./inference/fake-on-device-helper.test-support"
+import type { FakeHelper } from "./inference/fake-on-device-helper.test-support"
+import { startStubModelServer } from "./inference/stub-server"
+import type { StubModelServer } from "./inference/stub-server"
+import {
+  DATA_PLANE_ENV,
+  dataPlaneConfig,
+  dataPlaneEnv,
+  onDeviceSocketPath,
+  runDataPlane,
+  serveDataPlane,
+} from "./main"
+import type { DataPlane } from "./main"
+
+// The data plane's inference queue is built over the routed client (#1065, #1068): the signed
+// bucket list the gate serves decides which provider answers each request.
+
+let dir: string
+let gate: FakeGate | undefined
+let model: StubModelServer | undefined
+let helper: FakeHelper | undefined
+let plane: DataPlane | undefined
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "eido-core-inference-"))
+})
+
+afterEach(async () => {
+  await plane?.close()
+  plane = undefined
+  await gate?.close()
+  gate = undefined
+  await model?.close()
+  model = undefined
+  await helper?.close()
+  helper = undefined
+  rmSync(dir, { recursive: true, force: true })
+})
+
+type FakeGate = {
+  socketPath: string
+  /** Request lines (`POST /inference/remote`) the gate received, in order. */
+  seen: string[]
+  /** JSON bodies of the `POST /inference/remote` requests. */
+  remoteBodies: unknown[]
+  close: () => Promise<void>
+}
+
+const REMOTE_PLAN = JSON.stringify({ terms: ["invoice"], wants: "find" })
+
+/** A gate on a Unix socket that serves the bucket list and a remote reply, and 404s the rest. */
+async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
+  const seen: string[] = []
+  const remoteBodies: unknown[] = []
+  const server: Server = createServer((request, response) => {
+    let body = ""
+    request.setEncoding("utf8")
+    request.on("data", (chunk: string) => (body += chunk))
+    request.on("end", () => {
+      const line = `${request.method ?? ""} ${request.url ?? ""}`
+      seen.push(line)
+      response.setHeader("content-type", "application/json")
+      if (line === "GET /inference/routes") {
+        response.end(JSON.stringify({ buckets }))
+      } else if (line === "POST /inference/remote") {
+        remoteBodies.push(JSON.parse(body) as unknown)
+        response.end(
+          JSON.stringify({
+            text: REMOTE_PLAN,
+            bucket: "plans",
+            vendor: "anthropic",
+            model: "model-a",
+            inputTokens: 40,
+            outputTokens: 12,
+          })
+        )
+      } else {
+        response.writeHead(404)
+        response.end(JSON.stringify({ code: "not_found", message: "n/a" }))
+      }
+    })
+  })
+  const socketPath = join(dir, "gate.sock")
+  await new Promise<void>((resolve) => server.listen(socketPath, resolve))
+  return {
+    socketPath,
+    seen,
+    remoteBodies,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      }),
+  }
+}
+
+/** The plan step's reply, then the answer step's, as the local model would send them. */
+async function startLocalModel(
+  replies: string[]
+): Promise<{ model: StubModelServer; port: string }> {
+  const started = await startStubModelServer({
+    contextTokens: 8192,
+    replies: replies.map((text) => ({ deltas: [text] })),
+  })
+  return { model: started, port: new URL(started.url).port }
+}
+
+/** A plane with one indexed message the question finds, served on an ephemeral port. */
+async function askPlane(env: Record<string, string>) {
+  const config = dataPlaneConfig({
+    EIDO_DATA_DIR: join(dir, "data"),
+    EIDO_CORE_PORT: "0",
+    ...env,
+  })
+  plane = runDataPlane(config, env)
+  plane.db
+    .prepare(
+      "INSERT INTO entities (id, kind, name, tag, created_at) VALUES (?, 'personal', ?, 'ME', ?)"
+    )
+    .run("entity-test", "Test Personal", "2030-01-01T00:00:00.000Z")
+  plane.db
+    .prepare("INSERT INTO default_entity (id, entity_id) VALUES (1, ?)")
+    .run("entity-test")
+  ingestBatch(plane.db, {
+    connector: "gmail",
+    stream: "INBOX",
+    documents: [
+      {
+        sha256: "a".repeat(64),
+        source: "gmail",
+        sourceRef: "gm-1",
+        mime: "message/rfc822",
+        entityId: "entity-test",
+        title: "Invoice",
+        body: "The invoice was paid on 2030-01-04.",
+        occurredAt: "2030-01-04T00:00:00.000Z",
+      },
+    ],
+    nextCursor: "{}",
+  })
+  const api = await serveDataPlane(plane, config.api)
+  const response = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ question: "When was the invoice paid?" }),
+  })
+  const answer: unknown = await response.json()
+  await api.close()
+  return { status: response.status, answer }
+}
+
+const PLAN_BUCKET: InferenceBucket = {
+  name: "plans",
+  kinds: ["ask.plan"],
+  provider: { vendor: "anthropic", model: "model-a" },
+}
+
+const APPLE_BUCKET: InferenceBucket = {
+  name: "plans-on-device",
+  kinds: ["ask.plan"],
+  provider: "apple-on-device",
+}
+
+const ANSWERED = {
+  status: "answered",
+  answer: "The invoice was paid [M1].",
+  citations: [{ tag: "M1", sourceRef: "gm-1" }],
+}
+
+describe("the data plane's inference queue", () => {
+  it("runs Ask on the local model alone when the gate holds no buckets", async () => {
+    gate = await startFakeGate([])
+    const local = await startLocalModel([
+      REMOTE_PLAN,
+      "The invoice was paid [M1].",
+    ])
+    model = local.model
+
+    const { status, answer } = await askPlane({
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: local.port,
+    })
+
+    expect(status).toBe(200)
+    expect(answer).toMatchObject(ANSWERED)
+    expect(local.model.completions()).toHaveLength(2)
+    expect(gate.seen).toContain("GET /inference/routes")
+    expect(gate.seen).not.toContain("POST /inference/remote")
+  })
+
+  it("runs Ask on the local model when the gate cannot be reached", async () => {
+    const local = await startLocalModel([
+      REMOTE_PLAN,
+      "The invoice was paid [M1].",
+    ])
+    model = local.model
+
+    const { status, answer } = await askPlane({
+      EIDO_GATE_SOCKET: join(dir, "missing.sock"),
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: local.port,
+    })
+
+    expect(status).toBe(200)
+    expect(answer).toMatchObject(ANSWERED)
+    expect(local.model.completions()).toHaveLength(2)
+  })
+
+  it("sends the plan step through the gate under a signed ask.plan bucket and keeps the answer step local", async () => {
+    gate = await startFakeGate([PLAN_BUCKET])
+    const local = await startLocalModel(["The invoice was paid [M1]."])
+    model = local.model
+
+    const { status, answer } = await askPlane({
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: local.port,
+    })
+
+    expect(status).toBe(200)
+    expect(answer).toMatchObject(ANSWERED)
+    expect(gate.remoteBodies).toHaveLength(1)
+    expect(gate.remoteBodies[0]).toMatchObject({ kind: "ask.plan" })
+    // The one local completion is the answer step, whose material never leaves the Mac.
+    expect(local.model.completions()).toHaveLength(1)
+  })
+
+  it("runs the plan step locally when the gate refuses the remote call", async () => {
+    gate = await startFakeGate([PLAN_BUCKET])
+    // The gate fails every remote call: the fake answers 404 for it.
+    const refusing = createServer((_request, response) => {
+      response.writeHead(404, { "content-type": "application/json" })
+      response.end(JSON.stringify({ code: "not_found", message: "n/a" }))
+    })
+    await gate.close()
+    const socketPath = join(dir, "gate.sock")
+    await new Promise<void>((resolve) => refusing.listen(socketPath, resolve))
+    const local = await startLocalModel([
+      REMOTE_PLAN,
+      "The invoice was paid [M1].",
+    ])
+    model = local.model
+    try {
+      const { status, answer } = await askPlane({
+        EIDO_GATE_SOCKET: socketPath,
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: local.port,
+      })
+      expect(status).toBe(200)
+      expect(answer).toMatchObject(ANSWERED)
+      expect(local.model.completions()).toHaveLength(2)
+    } finally {
+      await plane?.close()
+      plane = undefined
+      refusing.closeAllConnections()
+      await new Promise<void>((resolve) => refusing.close(() => resolve()))
+    }
+  })
+})
+
+describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {
+  it("runs a bucket naming apple-on-device on the local model when no socket is set", async () => {
+    gate = await startFakeGate([APPLE_BUCKET])
+    const local = await startLocalModel([
+      REMOTE_PLAN,
+      "The invoice was paid [M1].",
+    ])
+    model = local.model
+
+    const { status, answer } = await askPlane({
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: local.port,
+    })
+
+    expect(status).toBe(200)
+    expect(answer).toMatchObject(ANSWERED)
+    expect(local.model.completions()).toHaveLength(2)
+    expect(gate.seen).not.toContain("POST /inference/remote")
+  })
+
+  it("sends the bucket's task kind to the helper on the socket", async () => {
+    gate = await startFakeGate([APPLE_BUCKET])
+    helper = await startFakeHelper((request) =>
+      request["op"] === "availability"
+        ? { json: { ok: true, result: { available: true } } }
+        : { json: { ok: true, result: { text: REMOTE_PLAN } } }
+    )
+    const local = await startLocalModel(["The invoice was paid [M1]."])
+    model = local.model
+
+    const { status, answer } = await askPlane({
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: local.port,
+      EIDO_ON_DEVICE_SOCKET: helper.socketPath,
+    })
+
+    expect(status).toBe(200)
+    expect(answer).toMatchObject(ANSWERED)
+    expect(helper.responds()).toHaveLength(1)
+    expect(helper.responds()[0]).toMatchObject({ kind: "ask.plan" })
+    expect(local.model.completions()).toHaveLength(1)
+    expect(gate.seen).not.toContain("POST /inference/remote")
+  })
+
+  it("falls back to the local model when the helper's socket cannot be reached", async () => {
+    gate = await startFakeGate([APPLE_BUCKET])
+    const local = await startLocalModel([
+      REMOTE_PLAN,
+      "The invoice was paid [M1].",
+    ])
+    model = local.model
+
+    const { status, answer } = await askPlane({
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: local.port,
+      EIDO_ON_DEVICE_SOCKET: join(dir, "no-helper.sock"),
+    })
+
+    expect(status).toBe(200)
+    expect(answer).toMatchObject(ANSWERED)
+    expect(local.model.completions()).toHaveLength(2)
+  })
+
+  it.each([
+    ["unset", undefined],
+    ["an absolute path", "/run/eido/helper.sock"],
+  ])("accepts %s", (_name, value) => {
+    expect(onDeviceSocketPath({ EIDO_ON_DEVICE_SOCKET: value })).toBe(value)
+  })
+
+  it.each([
+    ["a relative path", "helper.sock"],
+    ["a dotted relative path", "./helper.sock"],
+    ["an empty value", ""],
+  ])("refuses to start with %s", (_name, value) => {
+    const env = {
+      EIDO_DATA_DIR: "/d",
+      EIDO_GATE_SOCKET: "/d/gate.sock",
+      EIDO_ON_DEVICE_SOCKET: value,
+    }
+    expect(() => dataPlaneConfig(env)).toThrow(
+      "EIDO_ON_DEVICE_SOCKET must be an absolute path"
+    )
+  })
+
+  it("is on the data plane's allowlist, so the re-run process keeps it", () => {
+    expect(DATA_PLANE_ENV).toContain("EIDO_ON_DEVICE_SOCKET")
+    expect(
+      dataPlaneEnv({ EIDO_ON_DEVICE_SOCKET: "/run/eido/helper.sock" })
+    ).toEqual({ EIDO_ON_DEVICE_SOCKET: "/run/eido/helper.sock" })
+  })
+})
