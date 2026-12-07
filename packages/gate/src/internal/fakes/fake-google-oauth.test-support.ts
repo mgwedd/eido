@@ -58,6 +58,8 @@ export type FakeGoogleOptions = {
   clients: readonly FakeGoogleClient[]
   /** The API host the fake serves behind the same bearer-token check. */
   apiHost?: string
+  /** Answers an API read whose bearer token is good; the default returns `apiBody` as text. */
+  api?: (url: URL, init: RequestInit | undefined) => Response
 }
 
 type RefreshRecord = { clientId: string; issuedAt: number; revoked: boolean }
@@ -156,7 +158,7 @@ export function createFakeGoogleOAuth(options: FakeGoogleOptions): FakeGoogle {
     })
   }
 
-  const api = (init: RequestInit | undefined): Response => {
+  const api = (url: URL, init: RequestInit | undefined): Response => {
     const authorization = new Headers(init?.headers).get("authorization") ?? ""
     const live = accessTokens.get(authorization.replace(/^Bearer /, ""))
     if (live === undefined || live.expiresAt <= options.now()) {
@@ -164,6 +166,7 @@ export function createFakeGoogleOAuth(options: FakeGoogleOptions): FakeGoogle {
       return new Response(null, { status: 401 })
     }
     record("api", "200")
+    if (options.api !== undefined) return options.api(url, init)
     return new Response(apiBody, { headers: { "content-type": "text/plain" } })
   }
 
@@ -172,7 +175,7 @@ export function createFakeGoogleOAuth(options: FakeGoogleOptions): FakeGoogle {
       const url = new URL(urlOf(input))
       if (url.origin === tokenUrl.origin && url.pathname === tokenUrl.pathname)
         return Promise.resolve(token(init))
-      if (url.hostname === apiHost) return Promise.resolve(api(init))
+      if (url.hostname === apiHost) return Promise.resolve(api(url, init))
       return Promise.reject(new Error(`fake google: no route for ${url.host}`))
     },
     issueRefreshToken: (clientId) => {

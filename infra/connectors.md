@@ -131,6 +131,12 @@ For the control run, repeat the checks on a second Web client whose consent scre
 
 Record statuses, reasons and dates only. Paste no token, client secret, authorization code or address.
 
+#### What the fakes prove (#1096)
+
+`packages/gate/src/internal/fakes/fake-google-oauth.test-support.ts` is a fake Google token endpoint with a controllable clock. `fake-google-oauth.test.ts` and `egress-google-fake.test.ts` run the gate's read proxy against it on days 0, 1, 8, 14 and 30. They prove that the code behaves as Google's documentation says: a Testing-status client gets `invalid_grant` after day 7 and a production client does not, and `invalid_grant` leaves Gmail revoked and disabled with one audit row, not retrying in a loop. `packages/core/src/connectors/health-integration.test.ts` shows core stops reading it. `packages/gate/src/account-day.test.ts` refreshes the access token against the fake inside the scripted day.
+
+Only a live account shows what Google really does: whether a production-status app with unverified restricted scopes has no seven-day expiry, and whether a token issued during Testing keeps expiring after you publish. The refresh checks above stay required for those two.
+
 ## The Gmail read client
 
 Gmail has two Google clients. The compose client (`connect gmail`, `gmail.modify`) makes the gate's writes. The read client makes core's reads through the gate's read proxy. By default, both share the single `EIDO_GOOGLE_CLIENT_ID` client and reuse the stored secret. To separate read and write clients into distinct Google Cloud OAuth clients, set `EIDO_GMAIL_READ_CLIENT_ID` (and optionally `EIDO_GMAIL_CLIENT_ID`) with the same redirect URI.
@@ -192,6 +198,12 @@ Core registers `proton-mail` only when `EIDO_PROTON_USERNAME` (the Bridge accoun
 
 Changing the Bridge certificate pin from the Admin page deletes the stored password first; enter it again after the stack restarts. Each connector is checked separately. After a new Bridge password, run the command for both `proton-mail` and `proton-calendar`, so that each is checked and, if it was disabled, re-enabled.
 
+### What the fakes prove (#1096)
+
+`packages/gate/src/internal/bridge/fake-bridge.ts` is a fake Bridge over local IMAP and SMTP. `bridge.test.ts` proves the connector's health, sync, certificate pin, drafts (an APPEND to Drafts) and trash (`UID MOVE` to Trash, by Message-ID), and that a message carrying an `Authentication-Results` header reaches core with it. `packages/core/src/connectors/mail/auth-results.test.ts` proves how core reads that header, including two Proton accounts.
+
+Only a live Bridge shows the real authserv-id and where Bridge places the header, so `TRUSTED_AUTHSERV_IDS` stays unconfirmed until the live check in #812 (#468).
+
 ## SimpleFIN
 
 SimpleFIN is a read-only bank connector (#51). Core reads accounts and transactions through the gate's egress proxy; nothing writes to the bank.
@@ -215,6 +227,12 @@ Core environment:
 Assign each SimpleFIN account an entity in Settings, under SimpleFIN accounts. Until an account has one, none of its transactions are stored, and connector health says how many accounts need one. Assigning an entity to an account that has already synced reads its older transactions once (one request, back as far as `EIDO_SIMPLEFIN_MAX_RANGE_DAYS`), when the daily budget allows.
 
 SimpleFIN allows 24 requests a day and 90 days per request. The manifest's daily limit defaults to that; set `EIDO_SIMPLEFIN_REQUESTS_PER_DAY` when building the manifest (`connector-manifest simplefin`) to pin a lower one (the committed copy the Admin page pins declares 24, so place this one first). When the limit is spent the proxy answers `daily_limit` and core waits for the next day.
+
+### What the fakes prove (#1096)
+
+`packages/gate/src/internal/fakes/fake-simplefin.test-support.ts` is a fake SimpleFIN Bridge: the claim host, the access URL, Basic auth, 24 requests per UTC day and 90 days per request. `fake-simplefin.test.ts` and `connect/simplefin-claim.test.ts` prove the claim is made once, from `bridge.simplefin.org` only. `egress-simplefin-fake.test.ts` proves the gate's own budget refuses request 25, an upstream 402, 429 or over-range 400 passes through without disabling the connector, and a revoked access URL disables it with one audit row. `packages/gate/src/account-day.test.ts` syncs a bank account in core through the proxy.
+
+Only a live account shows the status code and text Bridge answers with for its own over-limit and over-range cases. The gate treats an upstream 401 or 403 as a revoked credential, so if Bridge answers 403 for the limit, the connector would be disabled; the "daily limit" box below records which it is.
 
 ### What to record (#547, #812)
 
@@ -321,9 +339,9 @@ For example, `EIDO_EXTRACTION_BACKFILL_CONFIG={"enabled":true,"perTick":10,"maxA
 
 ## Not verified by the tests
 
-The tests run the whole flow with a fake token endpoint, an in-memory vault and a gate on a test socket, with no network.
+The tests run the whole flow with a fake token endpoint, an in-memory vault and a gate on a test socket, with no network. `packages/gate/src/account-day.test.ts` goes further: it starts the gate and core against fake Proton Bridge, Gmail with Google's token endpoint, and SimpleFIN, and plays one day: sync both mail accounts, draft and approve a trash, sync a bank account and refresh a token an hour later. It fails when a fake account sees a write no approved intent explains, or when the token refresh stops. It runs in `pnpm verify`.
 
-These steps are the owner's, on the Mac:
+These steps are the owner's, on the Mac, because only a live account answers them (the fakes above show the code does what the documentation says, not that the service does):
 
 - a real Google consent, for the Gmail compose client, the Gmail read client and Drive;
 - a real Bridge password;
