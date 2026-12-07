@@ -793,3 +793,96 @@ describe("formatCheck", () => {
     ).toEqual(["OK   node: v24"])
   })
 })
+
+describe("the gate's data volume (#932)", () => {
+  const STACK = "/home/u/Library/Application Support/eido-dev"
+  const GATE = `${STACK}/gate`
+  const DF = (device: string, mountPoint: string) =>
+    `Filesystem   512-blocks       Used Available Capacity  Mounted on\n${device} 1942700360 1702897256 184219608    91%    ${mountPoint}\n`
+  const MOUNT = (device: string, mountPoint: string, options: string) =>
+    `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n${device} on ${mountPoint} (${options})\n`
+
+  /** The ready Mac with a file helper set, `df` and `mount` answering for the gate's data dir. */
+  function withHelper(device: string, mountPoint: string, options: string) {
+    const m = machine()
+    m.deps.env = {
+      ...m.deps.env,
+      EIDO_FILE_HELPER_PATH: "/opt/eido/file-helper",
+    }
+    m.files.set(STACK, "")
+    m.commands.set(`df -P ${STACK}`, ok(DF(device, mountPoint)))
+    m.commands.set("mount", ok(MOUNT(device, mountPoint, options)))
+    return m
+  }
+
+  it("passes on a local volume that honours ownership, checking the nearest existing directory", async () => {
+    const m = withHelper(
+      "/dev/disk3s5",
+      "/System/Volumes/Data",
+      "apfs, local, journaled, nobrowse"
+    )
+    const [check] = await only(m, "gate-volume")
+    expect(check).toMatchObject({
+      status: "ok",
+      summary: `${GATE} is on /System/Volumes/Data, local and honouring ownership`,
+    })
+    // The gate directory does not exist yet: `df` was asked about the stack directory.
+    expect(m.calls).toContain(`df -P ${STACK}`)
+  })
+
+  it("fails on a volume that ignores ownership, with a mount point that holds spaces and ' on '", async () => {
+    const m = withHelper(
+      "/dev/disk4s1",
+      "/Volumes/Work on Disk",
+      "hfs, local, nodev, nosuid, noowners, quarantine, mounted by u"
+    )
+    m.files.set(GATE, "")
+    m.commands.set(
+      `df -P ${GATE}`,
+      ok(DF("/dev/disk4s1", "/Volumes/Work on Disk"))
+    )
+    const [check] = await only(m, "gate-volume")
+    expect(check).toMatchObject({
+      status: "fail",
+      summary: `${GATE} is on /Volumes/Work on Disk, which ignores ownership (noowners)`,
+      fix: { action: "move-gate-data" },
+    })
+  })
+
+  it("fails on a volume that is not local or is mounted noexec", async () => {
+    const network = await only(
+      withHelper(
+        "//u@nas/share",
+        "/Volumes/share",
+        "smbfs, nodev, nosuid, mounted by u"
+      ),
+      "gate-volume"
+    )
+    expect(network[0]?.summary).toContain("is not a local volume")
+    const noexec = await only(
+      withHelper(
+        "/dev/disk5s1",
+        "/Volumes/Tools",
+        "apfs, local, noexec, journaled"
+      ),
+      "gate-volume"
+    )
+    expect(noexec[0]?.summary).toContain("is mounted noexec")
+  })
+
+  it("fails when the volume's mount line cannot be found", async () => {
+    const m = withHelper("/dev/disk3s5", "/System/Volumes/Data", "apfs, local")
+    m.commands.set("mount", ok("/dev/disk9s9 on /elsewhere (apfs, local)\n"))
+    const [check] = await only(m, "gate-volume")
+    expect(check).toMatchObject({
+      status: "fail",
+      summary: `could not read the mount options of the volume holding ${GATE}`,
+    })
+  })
+
+  it("is not asked without a file helper, and not on the split plane", async () => {
+    const plain = machine()
+    expect(await only(plain, "gate-volume")).toEqual([])
+    expect(plain.calls.some((line) => line.startsWith("df"))).toBe(false)
+  })
+})
