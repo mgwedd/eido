@@ -156,16 +156,20 @@ describe("stackDirs", () => {
 })
 
 describe("collectDiagnostics", () => {
-  it("probes the configured ports and reads the three logs", async () => {
+  it("probes the configured ports and reads the four logs", async () => {
     const urls: string[] = []
     const files: string[] = []
     const tails: Record<string, Tail> = {
       "/g/gate.log": {
         state: "ok",
-        text: '{"at":"2026-12-01T10:00:00.000Z","event":"started"}\n',
+        text: '{"ts":"2026-12-01T10:00:00.000Z","level":"info","component":"gate","event":"started"}\n',
       },
       "/l/core.log": { state: "missing" },
       "/l/web.log": { state: "unreadable" },
+      "/l/supervisor.log": {
+        state: "ok",
+        text: 'llama | starting\n{"ts":"2026-12-01T10:00:01.000Z","level":"info","component":"supervisor","event":"started","password":"hunter2"}\n',
+      },
     }
     const result = await collectDiagnostics({
       env: {
@@ -197,15 +201,22 @@ describe("collectDiagnostics", () => {
       "http://127.0.0.1:9001/passkey/status",
       "http://127.0.0.1:9002/connectors/health",
     ])
-    expect(files.sort()).toEqual(["/g/gate.log", "/l/core.log", "/l/web.log"])
+    expect(files.sort()).toEqual([
+      "/g/gate.log",
+      "/l/core.log",
+      "/l/supervisor.log",
+      "/l/web.log",
+    ])
     expect(result.generatedAt).toBe("2026-12-01T10:00:05.000Z")
     expect(result.logs.map((l) => [l.service, l.state, l.rows.length])).toEqual(
       [
         ["gate", "ok", 1],
         ["core", "missing", 0],
         ["web", "unreadable", 0],
+        ["supervisor", "ok", 2],
       ]
     )
+    expect(result.logs[3]?.rows[0]?.fields).toEqual({ password: "[redacted]" })
     expect(result.probes.map((p) => [p.service, p.state, p.status])).toEqual([
       ["gate", "up", 204],
       ["core", "up", 204],

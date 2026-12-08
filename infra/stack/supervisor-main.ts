@@ -3,10 +3,14 @@
 // which starts the prod stack unless a stack process already runs, and exits 1 when that fails,
 // so launchd tries again after its throttle.
 import { unlinkSync } from "node:fs"
+import { join } from "node:path"
 
 import { llamaEffects } from "../llama/effects.ts"
 import { main as stackMain } from "./cli.ts"
+import { logDirOf } from "./config.ts"
 import { stackEffects } from "./effects.ts"
+import { diskLogFile } from "./log-file.ts"
+import { settingNames, supervisorLog } from "./log-lines.ts"
 import { createSupervisor, supervisorSocketPath } from "./supervisor.ts"
 import { serveSupervisor, writeAtomic } from "./supervisor-server.ts"
 
@@ -19,11 +23,24 @@ if (process.platform === "win32" || uid === undefined) {
 }
 
 const stack = stackEffects()
+// JSONL records in supervisor.log (#1162); the readable form goes to stdout, which launchd keeps.
+const records = supervisorLog({
+  file: diskLogFile(
+    join(logDirOf(stack.platform, stack.env, stack.home), "supervisor.log")
+  ),
+  now: () => new Date(),
+  echo: (line) => console.log(line),
+})
+records.event("started", {
+  pid: process.pid,
+  startStack: process.argv.includes("--start-stack"),
+  settings: settingNames(stack.env),
+})
 if (process.argv.includes("--start-stack")) {
   const code = await stackMain(["boot"], stack)
   if (code !== 0) process.exit(1)
 }
-const log = (line: string) => console.log(line)
+const log = records.line
 const supervisor = createSupervisor({
   stack: { ...stack, out: log, err: log },
   llama: { ...llamaEffects(), out: log, err: log },
@@ -34,9 +51,10 @@ const supervisor = createSupervisor({
 })
 const path = supervisorSocketPath(stack)
 const server = await serveSupervisor(supervisor, path, uid)
-log(`supervisor listening on ${path}`)
+records.event("listening")
 
 const stop = () => {
+  records.event("stopped")
   server.close()
   try {
     unlinkSync(path)

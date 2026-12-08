@@ -219,6 +219,8 @@ export type PhoneListenerConfig = {
 
 export type GateConfig = {
   dataDir: string
+  /** The names of the EIDO_ settings the environment set, for the startup log; never their values. */
+  settingNames?: readonly string[]
   socketPath: string
   controlSocketPath: string
   webAuthn: WebAuthnConfig
@@ -520,6 +522,9 @@ export function gateConfig(
   }
   return {
     ...config,
+    settingNames: Object.keys(env)
+      .filter((name) => name.startsWith("EIDO_") && (env[name] ?? "") !== "")
+      .sort(),
     ...(fileHelperPath === ""
       ? {}
       : { fileHelper: { path: fileHelperPath, sha256: fileHelperSha256 } }),
@@ -1086,6 +1091,7 @@ export async function runGate(
       egressPort: egressProxy?.port ?? "off",
       mail: mail === undefined ? "off" : "bridge",
       overlayErrors: overlayErrors.length,
+      settings: (config.settingNames ?? []).join(","),
     })
   } catch (error) {
     notifier?.close()

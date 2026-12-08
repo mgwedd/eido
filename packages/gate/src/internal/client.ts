@@ -4,7 +4,9 @@ import type {
   GateFileHelperResponse,
 } from "@eido/schemas"
 import { request as httpRequest } from "node:http"
+import { currentTrace } from "./trace"
 import {
+  TRACE_HEADER,
   validateGateApiError,
   validateGateAppleCalendarList,
   validateGateAppleEventList,
@@ -138,6 +140,7 @@ export function call(
   body?: unknown
 ): Promise<Answer> {
   const text = body === undefined ? undefined : JSON.stringify(body)
+  const trace = currentTrace()
   return new Promise((resolve, reject) => {
     const unavailable = () =>
       reject(new GateUnavailableError("the gate is not reachable"))
@@ -147,13 +150,15 @@ export function call(
         path,
         method,
         signal: AbortSignal.timeout(options.timeoutMs),
-        headers:
-          text === undefined
+        headers: {
+          ...(trace === null ? {} : { [TRACE_HEADER]: trace }),
+          ...(text === undefined
             ? {}
             : {
                 "content-type": "application/json",
                 "content-length": Buffer.byteLength(text),
-              },
+              }),
+        },
       },
       (response) => {
         const chunks: Buffer[] = []

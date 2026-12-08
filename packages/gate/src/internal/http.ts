@@ -2,7 +2,14 @@ import { chmodSync, lstatSync, unlinkSync } from "node:fs"
 import { createServer } from "node:http"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
-import type { GateApiError } from "@eido/schemas"
+import {
+  errorFields,
+  TRACE_HEADER,
+  traceFrom,
+  type GateApiError,
+  type Logger,
+} from "@eido/schemas"
+import { withTrace } from "./trace"
 
 // HTTP over a local socket (a Unix domain socket, or a named pipe on Windows), and over one
 // loopback TCP port for the phone listener (#85), which `tailscale serve` forwards to. This
@@ -35,11 +42,8 @@ export type Reply = {
 
 export type Handler = (request: GateRequest) => Promise<Reply> | Reply
 
-/** One line per event in the process's own log file: ids, routes and statuses, never bodies. */
-export type Log = (
-  event: string,
-  fields?: Readonly<Record<string, string | number>>
-) => void
+/** One record per event in the process's own log file: ids, routes and statuses, never bodies. */
+export type Log = Logger
 
 export function apiError(
   status: number,
@@ -82,28 +86,40 @@ export function readBody(
   })
 }
 
-function send(response: ServerResponse, reply: Reply): void {
+function send(response: ServerResponse, reply: Reply, trace: string): void {
   const text = JSON.stringify(reply.body)
   response.writeHead(reply.status, {
     ...reply.headers,
+    [TRACE_HEADER]: trace,
     "content-type": "application/json",
     "content-length": Buffer.byteLength(text),
   })
   response.end(text)
 }
 
-/** Wraps a handler: parses the URL, answers every request, and never lets one crash the gate. */
+function firstHeader(value: string | string[] | undefined): string | null {
+  return (Array.isArray(value) ? value[0] : value) ?? null
+}
+
+/**
+ * Wraps a handler: parses the URL, answers every request, and never lets one crash the gate.
+ * Each request runs under the trace id its caller sent in `TRACE_HEADER` (a new one when it sent
+ * none), logs its start and end with route, status and duration, and answers with the trace id.
+ */
 export function createGateServer(
   name: string,
   handler: Handler,
-  log: Log
+  log: Log,
+  clock: () => number = () => performance.now()
 ): Server {
   return createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://gate.invalid")
     const method = request.method ?? "GET"
+    const route = url.pathname
+    const trace = traceFrom(firstHeader(request.headers[TRACE_HEADER]))
     const gateRequest: GateRequest = {
       method,
-      path: url.pathname,
+      path: route,
       query: url.searchParams,
       headers: {
         ...(request.headers.host === undefined
@@ -118,27 +134,34 @@ export function createGateServer(
       },
       body: () => readBody(request),
     }
+    const started = clock()
     const answer = async (): Promise<Reply> => {
+      log("request.start", { listener: name, method, route }, "debug")
       try {
         return await handler(gateRequest)
       } catch (error) {
         log("request.failed", {
           listener: name,
           method,
-          path: url.pathname,
-          error: error instanceof Error ? error.name : "unknown",
+          route,
+          status: 500,
+          reason: "handler_threw",
+          ...errorFields(error),
         })
         return apiError(500, "unavailable", "the gate could not answer")
       }
     }
-    void answer().then((reply) => {
-      log("request", {
-        listener: name,
-        method,
-        path: url.pathname,
-        status: reply.status,
-      })
-      if (!response.destroyed) send(response, reply)
+    void withTrace(trace, answer).then((reply) => {
+      withTrace(trace, () =>
+        log("request.end", {
+          listener: name,
+          method,
+          route,
+          status: reply.status,
+          ms: Math.round(clock() - started),
+        })
+      )
+      if (!response.destroyed) send(response, reply, trace)
     })
   })
 }

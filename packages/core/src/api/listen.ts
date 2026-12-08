@@ -1,7 +1,7 @@
 import type { AddressInfo } from "node:net"
 import type { KnownAccount } from "../connectors/accounts"
 import type { IntentClient } from "@eido/gate"
-import type { GateConnectorHealth } from "@eido/schemas"
+import type { GateConnectorHealth, Logger } from "@eido/schemas"
 import type { AskResult } from "../ask/types"
 import type { ObligationStateStore } from "../ledger/obligation-state"
 import type { ProfileStore } from "../profile/store"
@@ -112,6 +112,8 @@ export type CoreApiOptions = {
   basePath: string
   /** Host headers answered besides the listen address itself, such as the one serve forwards. */
   allowedHosts: readonly string[]
+  /** Where each request's start, end and failure is logged under its trace id. */
+  log?: Logger
 }
 
 export type CoreApi = {
@@ -153,7 +155,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
         : { roleGuard: createRoleGuard(options.rolePublicKey) }),
     })
   let handler = handlerFor([])
-  const server = createApiServer((request) => handler(request))
+  const server = createApiServer((request) => handler(request), options.log)
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject)
     server.listen(options.port, options.host, () => {
