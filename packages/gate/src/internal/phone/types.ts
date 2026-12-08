@@ -9,6 +9,7 @@ import type { SupervisorClient } from "../supervisor-client"
 import type { WebAuthnConfig } from "../webauthn"
 import type { ProbeSend } from "../push-notify"
 import type { NotRunOutcome } from "./execution-outcome"
+import type { MessagesReader } from "../messages/reader-client"
 
 export type PhoneState = {
   db: DatabaseSync
@@ -45,4 +46,6 @@ export type PhoneState = {
   fetch?: typeof fetch
   /** Google sign-in through the gate (#662); undefined without a vault and a redirect URI. */
   google?: GoogleConnect
+  /** The Messages reader client (#1147); undefined off macOS or without the reader's env. */
+  messages?: MessagesReader
 }

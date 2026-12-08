@@ -11,6 +11,8 @@ import { packText, readContextPack } from "../context/pack-store"
 import type { ContextPack } from "../context/pack-store"
 import type { ContextRefusal } from "../context/assemble"
 import { openIndex } from "../index/schema"
+import { syncMessages } from "../connectors/messages/sync"
+import { search } from "../index/search"
 import { buildAskPack } from "./pack"
 
 let db: DatabaseSync
@@ -236,5 +238,54 @@ describe("buildAskPack", () => {
     await expect(
       buildAskPack(db, { hits: [], budgetTokens: 100 })
     ).rejects.toThrow("an ask pack needs at least one hit")
+  })
+
+  test("a focused message excerpt is fenced as a message, with its sender", async () => {
+    const chat = "iMessage;-;casey@example.invalid"
+    const text = [
+      "Filler words here. ".repeat(90),
+      "The gate code is moonbeam.",
+      "More filler words. ".repeat(90),
+    ].join("\n\n")
+    await syncMessages({
+      db,
+      client: {
+        sync: () =>
+          Promise.resolve({
+            conversations: [chat],
+            messages: [
+              {
+                rowid: 1,
+                guid: "g-long",
+                chat,
+                service: "iMessage",
+                sender: "casey@example.invalid",
+                fromMe: false,
+                sentAt: "2031-03-01T08:00:00Z",
+                content: { kind: "text", text },
+                attachments: [],
+              },
+            ],
+            nextCursor: { rowid: 1, changedAt: "0" },
+            more: false,
+          }),
+        present: (req) => Promise.resolve({ present: [...req.guids] }),
+      },
+      entities: { getDefaultEntityId: () => Promise.resolve(null) },
+    })
+    const [hit] = search(db, { text: "moonbeam" })
+    if (hit === undefined) throw new Error("the message was not indexed")
+    const pack = expectPack(
+      await buildAskPack(db, {
+        hits: [hit.sha256],
+        budgetTokens: 500,
+        focus: focusOn("moonbeam"),
+      })
+    )
+    expect(packText(pack)).toContain(
+      '<material id="pack" source="message" part="excerpt" from="casey@example.invalid">\n | 2031-03-01T08:00:00Z\n'
+    )
+    expect(packText(pack)).toContain("The gate code is moonbeam.")
+    expect(packText(pack)).not.toContain("Filler words here.")
   })
 })

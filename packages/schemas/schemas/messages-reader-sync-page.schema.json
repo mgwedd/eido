@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MessagesReaderSyncPage",
+  "description": "Result of the reader's sync op: up to limit messages of the requested chats, oldest first, that are new since cursor.rowid or edited or unsent since cursor.changedAt; nextCursor to resume from; more when another page is waiting.",
+  "type": "object",
+  "properties": {
+    "messages": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "$ref": "messages-message.schema.json"
+      }
+    },
+    "nextCursor": {
+      "$ref": "messages-sync-cursor.schema.json"
+    },
+    "more": {
+      "type": "boolean"
+    }
+  },
+  "required": ["messages", "nextCursor", "more"],
+  "additionalProperties": false
+}

@@ -18,6 +18,7 @@
             "basic-url",
             "macos-automation",
             "macos-eventkit",
+            "macos-full-disk-access",
             "none"
           ]
         },

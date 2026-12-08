@@ -317,6 +317,15 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      received_at INTEGER
    ) STRICT;
    ALTER TABLE push_state ADD COLUMN receipts_uploaded_at INTEGER;`,
+  // The owner-signed Messages allowlist (#1147, ADR 0014 decision 5). Read only after its
+  // policy.set approval on target messages-conversations, its audit row and the chain verify,
+  // and only if it is the latest.
+  `CREATE TABLE approved_messages_conversations (
+     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+     payload_json TEXT NOT NULL,
+     payload_hash TEXT NOT NULL,
+     approval_id TEXT NOT NULL REFERENCES control_approvals(id)
+   ) STRICT;`,
 ]
 
 function userVersion(db: DatabaseSync): number {

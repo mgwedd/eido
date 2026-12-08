@@ -21,6 +21,7 @@ export {
   createFileClient,
   createProtonMailClient,
   createThingsClient,
+  createMessagesClient,
   createAppleClient,
 } from "./internal/client"
 export type {
@@ -31,6 +32,7 @@ export type {
   IntentProposal,
   ProtonMailClient,
   ThingsClient,
+  MessagesClient,
   AppleClient,
 } from "./internal/client"
 export {

@@ -29,6 +29,11 @@ import {
   removeVendorKey,
   setVendorKey,
 } from "./inference/vendor-key"
+import {
+  completeMessagesConversationsRoute,
+  getMessagesConversations,
+  prepareMessagesConversationsRoute,
+} from "./messages/routes"
 import { pushSubscriptions, removePushSubscription } from "./push-subscriptions"
 import {
   getWebSessionPublicKey,
@@ -195,6 +200,9 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/inference/keys/prepare", tier: "session" },
   { method: "POST", path: "/inference/keys/set", tier: "signed" },
   { method: "POST", path: "/inference/keys/remove", tier: "signed" },
+  { method: "GET", path: "/messages/conversations", tier: "session" },
+  { method: "POST", path: "/messages/conversations/prepare", tier: "session" },
+  { method: "POST", path: "/messages/conversations/complete", tier: "signed" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
@@ -435,6 +443,14 @@ function route(
       return setVendorKey(request, state)
     case "/inference/keys/remove":
       return removeVendorKey(request, state)
+    // The Messages allowlist (#1147, ADR 0014 decision 5): the conversation list from the reader,
+    // and the same signed policy.set ceremony with the whole list as the payload.
+    case "/messages/conversations":
+      return getMessagesConversations(state)
+    case "/messages/conversations/prepare":
+      return prepareMessagesConversationsRoute(request, state)
+    case "/messages/conversations/complete":
+      return completeMessagesConversationsRoute(request, state)
     case "/admin/stack":
     case "/admin/doctor":
     case "/admin/stack/start":

@@ -66,6 +66,15 @@ A bucket may set `escalateTo`, an array of 0 to 2 providers, each shaped like `p
 - **Apple context.** One budget, 8,192 tokens (`APPLE_CONTEXT_TOKENS`), the context of `SystemLanguageModel` on macOS 27.2 where Eido runs (checked on the owner's Mac, #1070). macOS 26 has 4,096: a prompt between the two passes core's estimate, the helper answers `context_exceeded` and the request falls back, so the larger budget costs one helper call there and never a wrong answer. Code, this ADR and `apps/helper/README.md` state the same number.
 - **Not changed.** No boundary rule, dependency allowlist, remote-eligible kind, egress host or invariant changes.
 
+## Amendment: message content (ADR 0014, #1147)
+
+Message content (iMessage, SMS and RCS text read from chat.db) joins mail, calendar, file and finance content as a class that never leaves the Mac. This amends decisions 1 and 5.
+
+- **Invariant (1).** `AGENTS.md` now reads "mail, calendar, file, finance and message content and any fenced material never leave the Mac (ADR 0012, ADR 0014; ...)".
+- **Deny (5).** Message text enters a prompt only as fenced material (`MaterialSource` `"message"`), so the core check refuses it before serialising, under any bucket. A core test sends message material under a bucket that names a vendor and asserts the remote transport is never called.
+- **Context table.** `ask.answer` and `propose.intents` may now hold message text; both stay local only.
+- **Not changed.** The remote-eligible list stays `["ask.plan"]`.
+
 ## Apple
 
 - Private Cloud Compute is not a remote vendor (#306): it needs a managed entitlement and an App Store or ad-hoc provisioned app, takes strings only, can run on Google Cloud with no way to pin, leaves through macOS system daemons the gate cannot proxy, audit or allowlist, and has no API to confirm "Improve Siri & Apple Intelligence" is off.

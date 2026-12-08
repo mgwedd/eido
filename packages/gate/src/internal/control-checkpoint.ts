@@ -119,12 +119,18 @@ export type RosterEntry = {
   revoked: boolean
 }
 
-type ValueKind = "policy" | "sensitivity" | "file-roots" | "inference-routes"
+type ValueKind =
+  | "policy"
+  | "sensitivity"
+  | "file-roots"
+  | "inference-routes"
+  | "messages-conversations"
 const VALUE_TABLES: readonly (readonly [ValueKind, string])[] = [
   ["policy", "approved_policy"],
   ["sensitivity", "approved_sensitivity"],
   ["file-roots", "approved_file_roots"],
   ["inference-routes", "approved_inference_routes"],
+  ["messages-conversations", "approved_messages_conversations"],
 ]
 
 // Audit actions that move control state. The newest one's sequence and row hash are bound into
@@ -135,6 +141,7 @@ const CONTROL_ACTIONS = [
   "policy.sensitivity.changed",
   "files.roots.changed",
   "inference.routes.changed",
+  "messages.conversations.changed",
   "credential.registered",
   "credential.revoked",
   "connector.disabled_unanchored",

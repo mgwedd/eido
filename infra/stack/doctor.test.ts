@@ -10,6 +10,7 @@ import {
   type Check,
   type DoctorDeps,
 } from "./doctor.ts"
+import type { ReaderReply } from "./messages-reader-client.ts"
 import type { RunResult } from "./ports.ts"
 import type { FileStat } from "./settings.ts"
 
@@ -73,6 +74,8 @@ function machine() {
   const calls: string[] = []
   let hashed = 0
   const netstat = { stdout: "" }
+  const readerAsked: string[] = []
+  const reader: { reply: ReaderReply } = { reply: { kind: "absent" } }
   const deps: DoctorDeps = {
     platform: "darwin",
     env: {
@@ -121,8 +124,14 @@ function machine() {
       return Promise.resolve(MODEL_SHA)
     },
     now: () => 0,
+    readerDoctor: (socketPath) => {
+      readerAsked.push(socketPath)
+      return Promise.resolve(reader.reply)
+    },
   }
   return {
+    readerAsked,
+    reader,
     deps,
     files,
     stats,
@@ -884,5 +893,174 @@ describe("the gate's data volume (#932)", () => {
     const plain = machine()
     expect(await only(plain, "gate-volume")).toEqual([])
     expect(plain.calls.some((line) => line.startsWith("df"))).toBe(false)
+  })
+})
+
+describe("the messages reader (#1147)", () => {
+  const SOCKET = `${RUN}/messages-reader/reader.sock`
+  const PLIST = "/home/u/Library/LaunchAgents/com.eido.messages.reader.plist"
+  const counts = { chats: 12, messages: 3456, handles: 7, attachments: 89 }
+  const answer = (result: unknown): ReaderReply => ({
+    kind: "reply",
+    body: { ok: true, result },
+  })
+  const refusal = (code: string): ReaderReply => ({
+    kind: "reply",
+    body: { ok: false, code },
+  })
+
+  async function readerCheck(
+    reply: ReaderReply,
+    over: {
+      installed?: boolean
+      plane?: string
+      platform?: "darwin" | "linux"
+    } = {}
+  ) {
+    const m = machine()
+    m.deps.env = {
+      ...m.deps.env,
+      EIDO_STACK_PLANE: over.plane ?? "split",
+    }
+    m.deps.platform = over.platform ?? "darwin"
+    if (over.installed === true) m.files.set(PLIST, "")
+    m.reader.reply = reply
+    const checks = (await runDoctor(m.deps, full)).filter((c) =>
+      c.summary.startsWith("messages reader:")
+    )
+    return { m, checks, check: checks[0] }
+  }
+
+  it("asks the reader's socket under the owner's stack run dir", async () => {
+    const { m } = await readerCheck(answer({ fullDiskAccess: true, counts }))
+    expect(m.readerAsked).toEqual([SOCKET])
+  })
+
+  it("reports the four row counts when the reader can read chat.db, and nothing else", async () => {
+    const { checks } = await readerCheck(
+      answer({ fullDiskAccess: true, counts })
+    )
+    expect(checks).toEqual([
+      {
+        id: "ports",
+        status: "ok",
+        summary:
+          "messages reader: ok; 12 chats, 3456 messages, 7 handles, 89 attachments",
+        platforms: ["darwin"],
+      },
+    ])
+  })
+
+  it("only warns when it was never installed, since reading Messages is opt in", async () => {
+    const { check } = await readerCheck({ kind: "absent" })
+    expect(check).toMatchObject({ status: "warn" })
+    expect(check?.summary).toContain("not installed (optional)")
+    expect(check?.summary).toContain("--messages-reader")
+  })
+
+  it("fails an installed agent whose socket is missing, without stopping the stack", async () => {
+    const { check } = await readerCheck({ kind: "absent" }, { installed: true })
+    expect(check).toMatchObject({ status: "fail", startsWithoutIt: true })
+    expect(check?.summary).toContain("not running")
+  })
+
+  it("fails when the socket has nothing listening", async () => {
+    const { check } = await readerCheck({
+      kind: "down",
+      detail: "ECONNREFUSED",
+    })
+    expect(check).toMatchObject({ status: "fail", startsWithoutIt: true })
+    expect(check?.summary).toContain("not running")
+  })
+
+  it("fails when the socket refuses this account, pointing at the plan", async () => {
+    const { check } = await readerCheck({ kind: "denied" })
+    expect(check?.status).toBe("fail")
+    expect(check?.summary).toContain("refused this account")
+  })
+
+  it("fails on bytes that are not a reader reply", async () => {
+    const { check } = await readerCheck({ kind: "malformed" })
+    expect(check?.status).toBe("fail")
+    expect(check?.summary).toContain("not a reader reply")
+  })
+
+  it("tells the owner to grant Full Disk Access to the installed binary when the reader says so", async () => {
+    const { check } = await readerCheck(refusal("no_full_disk_access"))
+    expect(check).toMatchObject({ status: "fail", startsWithoutIt: true })
+    expect(check?.summary).toContain("no Full Disk Access")
+    expect(check?.summary).toContain(
+      "Privacy & Security > Full Disk Access, add and enable eido-messages-reader (/Library/Application Support/Eido/messages-reader/eido-messages-reader)"
+    )
+  })
+
+  it("gives the same advice when the doctor answer itself says no access", async () => {
+    const { check } = await readerCheck(
+      answer({ fullDiskAccess: false, counts: null })
+    )
+    expect(check?.status).toBe("fail")
+    expect(check?.summary).toContain("no Full Disk Access")
+  })
+
+  it("names a schema mismatch when chat.db has a layout the reader does not know", async () => {
+    const { check } = await readerCheck(refusal("schema_mismatch"))
+    expect(check?.status).toBe("fail")
+    expect(check?.summary).toContain("schema mismatch: chat.db")
+  })
+
+  it("names the code of any other refusal", async () => {
+    const { check } = await readerCheck(refusal("not_permitted"))
+    expect(check?.summary).toContain(
+      "refused the doctor request (not_permitted)"
+    )
+  })
+
+  it("fails an envelope that does not match the contract", async () => {
+    const { check } = await readerCheck({
+      kind: "reply",
+      body: { ok: "yes" },
+    })
+    expect(check?.status).toBe("fail")
+    expect(check?.summary).toContain("does not match the reader contract")
+  })
+
+  it("fails a doctor result that does not match the contract", async () => {
+    const { check } = await readerCheck(answer({ fullDiskAccess: true }))
+    expect(check?.status).toBe("fail")
+    expect(check?.summary).toContain("schema mismatch: its doctor answer")
+  })
+
+  it("fails access without counts, since the reader then read nothing", async () => {
+    const { check } = await readerCheck(
+      answer({ fullDiskAccess: true, counts: null })
+    )
+    expect(check?.status).toBe("fail")
+    expect(check?.summary).toContain("no row counts")
+  })
+
+  it("prints nothing from the answer beyond the counts", async () => {
+    const { check } = await readerCheck(
+      answer({
+        fullDiskAccess: true,
+        counts,
+        handle: "someone@example.invalid",
+        text: "synthetic message body",
+      })
+    )
+    expect(check?.summary).not.toContain("example.invalid")
+    expect(check?.summary).not.toContain("synthetic")
+  })
+
+  it("is not asked off the split plane or off macOS", async () => {
+    const plain = await readerCheck(answer({ fullDiskAccess: true, counts }), {
+      plane: "single",
+    })
+    expect(plain.checks).toEqual([])
+    expect(plain.m.readerAsked).toEqual([])
+    const linux = await readerCheck(answer({ fullDiskAccess: true, counts }), {
+      platform: "linux",
+    })
+    expect(linux.checks).toEqual([])
+    expect(linux.m.readerAsked).toEqual([])
   })
 })

@@ -142,6 +142,8 @@ export type Deps = {
   nodeVersion: string
   /** SHA-256 of a file, lowercase hex. */
   sha256: (path: string) => Promise<string>
+  /** Asks the Messages reader's socket for its `doctor` answer (#1147). */
+  readerDoctor: DoctorDeps["readerDoctor"]
   interactive: SetupDeps["interactive"]
   ask: SetupDeps["ask"]
   out: (line: string) => void
@@ -348,6 +350,7 @@ export function doctorDeps(deps: Deps): DoctorDeps {
     files: deps.files,
     sha256: deps.sha256,
     now: deps.clock.now,
+    readerDoctor: deps.readerDoctor,
   }
 }
 

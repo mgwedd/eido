@@ -3608,12 +3608,13 @@ describe("phoneHandler: first pin of a never-pinned connector (#627)", () => {
       state.reviewedManifest = (name) => readReviewedManifest(dataDir, name)
       enrol(auth)
       const cookie = await signIn()
-      // Drive, Proton and SimpleFIN have committed manifests and are not pinned yet; the placed
+      // Drive, Messages, Proton and SimpleFIN have committed manifests and are not pinned yet; the placed
       // gmail file wins over gmail's committed one, as the pinned hash below shows.
       expect((await settings(cookie)).unpinned?.map((u) => u.name)).toEqual([
         "apple-eventkit",
         "drive",
         "gmail",
+        "messages",
         "proton-calendar",
         "proton-mail",
         "simplefin",

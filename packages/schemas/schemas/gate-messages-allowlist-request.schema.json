@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMessagesAllowlistRequest",
+  "description": "Body of POST /messages/conversations/prepare on the phone listener: the whole allowlist the owner wants. Each guid must be a conversation the reader reports now.",
+  "type": "object",
+  "properties": {
+    "allowlist": {
+      "$ref": "gate-messages-allowlist.schema.json"
+    }
+  },
+  "required": ["allowlist"],
+  "additionalProperties": false
+}

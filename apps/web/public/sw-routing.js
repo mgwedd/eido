@@ -22,6 +22,8 @@ var SENSITIVE_SEGMENTS = [
   "file-roots",
   // The bucket list reaches the phone the same way (#1055).
   "inference",
+  // Messages conversation metadata reaches the phone the same way (#1147).
+  "messages",
   "backup",
   "permissions",
   "push",

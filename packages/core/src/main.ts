@@ -11,9 +11,11 @@ import {
   createProtonMailClient,
   createAppleClient,
   createThingsClient,
+  createMessagesClient,
 } from "@eido/gate"
 import type { IntentClient, ThingsClient } from "@eido/gate"
 import { createFilesFacade } from "./connectors/files/reads"
+import { createMessagesSyncRuntime } from "./connectors/messages"
 import type { FilesFacade } from "./connectors/files/reads"
 import { createSimpleFinClient } from "./connectors/simplefin/client"
 import {
@@ -220,6 +222,7 @@ export const PROTON_SYNC_INTERVAL_MS = 5 * 60_000
 export const APPLE_CALENDAR_SYNC_INTERVAL_MS = 5 * 60_000
 /** The Things manifest's poll trigger (`intervalSeconds: 60`). */
 export const THINGS_SYNC_INTERVAL_MS = 60_000
+export const MESSAGES_SYNC_INTERVAL_MS = 60_000
 /** The Drive manifest's poll trigger (`intervalSeconds: 60`). */
 export const DRIVE_SYNC_INTERVAL_MS = 60_000
 /** Drive is one Google account behind the gate's read client; its assignments name it by this ref. */
@@ -1463,6 +1466,20 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     }),
     THINGS_SYNC_INTERVAL_MS
   )
+  const messagesTimer =
+    process.platform === "darwin"
+      ? startSyncTimer(
+          createMessagesSyncRuntime({
+            db,
+            gate,
+            client: createMessagesClient({ socketPath: config.gateSocket }),
+            entities: profile,
+            onBatchCommitted,
+            log,
+          }),
+          MESSAGES_SYNC_INTERVAL_MS
+        )
+      : undefined
   const simplefin =
     config.simplefin === undefined
       ? undefined
@@ -1573,6 +1590,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       stopProtonSync()
       appleCalendarTimer?.stop()
       thingsTimer.stop()
+      messagesTimer?.stop()
       driveTimer?.stop()
       simplefinTimer?.stop()
       backfillTimer?.stop()
@@ -1584,6 +1602,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       await protonTimer?.inFlight()
       await appleCalendarTimer?.inFlight()
       await thingsTimer.inFlight()
+      await messagesTimer?.inFlight()
       await driveTimer?.inFlight()
       await simplefinTimer?.inFlight()
       await backfillTimer?.inFlight()

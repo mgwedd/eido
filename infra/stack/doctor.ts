@@ -7,6 +7,18 @@
 import { parseEnv } from "node:util"
 
 import {
+  validateMessagesReaderDoctor,
+  validateMessagesReaderResponse,
+} from "@eido/schemas"
+
+import {
+  MESSAGES_READER_DIR_NAME,
+  MESSAGES_READER_LABEL,
+  MESSAGES_READER_PRODUCT,
+  MESSAGES_READER_SOCKET_NAME,
+} from "../host/messages-reader.ts"
+import { PLANE_ROOT } from "../host/plane-base.ts"
+import {
   buildConfig,
   lockPathFrom,
   USER_PROFILES_FILE,
@@ -40,6 +52,7 @@ import {
   planeHealth,
   PLANE_DAEMONS,
 } from "./plane-status.ts"
+import type { ReaderReply } from "./messages-reader-client.ts"
 import { describeListeners, listenersOn, type Exec } from "./ports.ts"
 import { tailscaleBin } from "./process-control.ts"
 import type { FileStat } from "./settings.ts"
@@ -120,6 +133,8 @@ export type DoctorDeps = {
   files: DoctorFiles
   sha256: (path: string) => Promise<string>
   now: () => number
+  /** Asks the Messages reader's socket for its `doctor` answer, as the owner (#1147). */
+  readerDoctor: (socketPath: string) => Promise<ReaderReply>
 }
 
 export type DoctorOptions = {
@@ -775,6 +790,90 @@ async function checkPlane(
   return checks
 }
 
+/** Where the plane puts the reader's socket: the owner's stack run dir (ADR 0014, decision 5). */
+export const messagesReaderSocket = (env: Env, home: string): string =>
+  `${stackDirOf("darwin", env, home)}/run/${MESSAGES_READER_DIR_NAME}/${MESSAGES_READER_SOCKET_NAME}`
+
+const MESSAGES_READER_INSTALLED_PATH = `${PLANE_ROOT}/${MESSAGES_READER_DIR_NAME}/${MESSAGES_READER_PRODUCT}`
+
+/**
+ * The Messages reader (#1147, ADR 0014): the owner's login agent that reads chat.db. The check asks
+ * its socket for the `doctor` op, as the owner, and reports only what that answers: whether it can
+ * open chat.db and four row counts, never an identifier or text. The id is `ports`, with no fix,
+ * for the reason `checkPlane` gives: the report schema has no reader id or action yet. Not
+ * installed is a warn, since reading Messages is opt in; the other failures do not stop the stack
+ * (`startsWithoutIt`): the gate answers Messages calls `unavailable` until the owner fixes them.
+ */
+async function checkMessagesReader(deps: DoctorDeps): Promise<Check> {
+  const label = "messages reader"
+  const down = (summary: string): Check => ({
+    ...fail("ports", `${label}: ${summary}`, undefined, MAC),
+    startsWithoutIt: true,
+  })
+  const reply = await deps.readerDoctor(
+    messagesReaderSocket(deps.env, deps.home)
+  )
+  const installed = deps.files.exists(
+    `${deps.home}/Library/LaunchAgents/${MESSAGES_READER_LABEL}.plist`
+  )
+  if (reply.kind === "absent" && !installed)
+    return warn(
+      "ports",
+      `${label}: not installed (optional); add --messages-reader <path to eido-messages-reader> to the plane plan to read Messages`,
+      undefined,
+      MAC
+    )
+  if (reply.kind === "absent" || reply.kind === "down")
+    return down(
+      `not running; log in as the owner and check ~/Library/Logs/eido-dev/messages-reader.err.log, or run the plane plan again`
+    )
+  if (reply.kind === "denied")
+    return down(
+      "the socket refused this account; run the plane plan again to restore its directory's mode and ACL"
+    )
+  if (reply.kind === "malformed")
+    return down("answered with something that is not a reader reply")
+  const noAccess = down(
+    `no Full Disk Access; in System Settings > Privacy & Security > Full Disk Access, add and enable eido-messages-reader (${MESSAGES_READER_INSTALLED_PATH}), then run \`launchctl kickstart -k gui/$(id -u)/${MESSAGES_READER_LABEL}\``
+  )
+  const envelope = validateMessagesReaderResponse(reply.body)
+  if (!envelope.ok)
+    return down(
+      "its answer does not match the reader contract; the reader and this checkout are different versions"
+    )
+  if (!envelope.value.ok) {
+    switch (envelope.value.code) {
+      case "no_full_disk_access":
+        return noAccess
+      case "schema_mismatch":
+        return down(
+          "schema mismatch: chat.db has a layout this reader does not know; update Eido after a macOS update"
+        )
+      default:
+        return down(
+          `the reader refused the doctor request (${envelope.value.code})`
+        )
+    }
+  }
+  const doctor = validateMessagesReaderDoctor(envelope.value.result)
+  if (!doctor.ok)
+    return down(
+      "schema mismatch: its doctor answer does not match the reader contract; the reader and this checkout are different versions"
+    )
+  const { fullDiskAccess, counts } = doctor.value
+  if (!fullDiskAccess) return noAccess
+  if (counts === null)
+    return down(
+      "schema mismatch: it reports access to chat.db but no row counts"
+    )
+  return ok(
+    "ports",
+    `${label}: ok; ${String(counts.chats)} chats, ${String(counts.messages)} messages, ${String(counts.handles)} handles, ${String(counts.attachments)} attachments`,
+    undefined,
+    MAC
+  )
+}
+
 const parsePidRecordText = (text: string | undefined) =>
   text === undefined ? undefined : parsePidRecord(text)
 
@@ -832,8 +931,11 @@ export async function runDoctor(
     checkGmail(deps)
   )
   if (config !== undefined) {
-    if (config.plane === "split")
+    if (config.plane === "split") {
       checks.push(...(await checkPlane(deps, config)))
+      if (deps.platform === "darwin")
+        checks.push(await checkMessagesReader(deps))
+    }
     checks.push(...(await checkPorts(deps, config)))
   }
   return checks

@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { createAppleClient, createFileClient } from "./client"
+import {
+  createAppleClient,
+  createFileClient,
+  createMessagesClient,
+} from "./client"
+import { READER_TIMEOUT_MS } from "./messages/reader-client"
 import { APPLE_BRIDGE_TIMEOUT_MS } from "./apple/runner"
 import { BRIDGE_TIMEOUT_MS as FILE_BRIDGE_TIMEOUT_MS } from "./files/file-helper"
 import { socketAddress } from "./test-fixtures"
@@ -32,6 +37,15 @@ describe("gate client default timeouts", () => {
     const armed = await armedTimeout(() => client.listCalendars())
     expect(armed).toBe(60_000)
     expect(armed).toBeGreaterThan(APPLE_BRIDGE_TIMEOUT_MS)
+  })
+
+  test("the Messages client waits longer than the gate's reader wait", async () => {
+    const client = createMessagesClient({ socketPath })
+    const armed = await armedTimeout(() =>
+      client.sync({ cursor: null, limit: 10 })
+    )
+    expect(armed).toBe(60_000)
+    expect(armed).toBeGreaterThan(READER_TIMEOUT_MS)
   })
 
   test("the file client waits longer than the gate's file helper wait", async () => {

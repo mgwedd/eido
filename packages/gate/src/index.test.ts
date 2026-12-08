@@ -18,6 +18,7 @@ it("exports only the intent API, audit, mail/file/inference clients, and web ses
     "createFileClient",
     "createInferenceClient",
     "createIntentClient",
+    "createMessagesClient",
     "createProtonMailClient",
     "createThingsClient",
     "generateWebSessionKeyPair",

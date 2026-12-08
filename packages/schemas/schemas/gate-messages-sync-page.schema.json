@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMessagesSyncPage",
+  "description": "Response of POST /messages/sync: the reader's page for the approved conversations, and the approved conversation guids at the time of the read, so core can remove what it indexed from a conversation that left the list. An empty allowlist answers with no messages, the same cursor and more false, without asking the reader.",
+  "type": "object",
+  "properties": {
+    "conversations": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[\\x21-\\x7e]+$"
+      }
+    },
+    "messages": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "$ref": "messages-message.schema.json"
+      }
+    },
+    "nextCursor": {
+      "$ref": "messages-sync-cursor.schema.json"
+    },
+    "more": {
+      "type": "boolean"
+    }
+  },
+  "required": ["conversations", "messages", "nextCursor", "more"],
+  "additionalProperties": false
+}

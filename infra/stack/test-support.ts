@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs"
 import type { ServeConfig } from "../tailscale/serve-routes.ts"
 import type { Deps, LaunchOptions } from "./cli.ts"
 import type { ProcessSpec } from "./config.ts"
+import type { ReaderReply } from "./messages-reader-client.ts"
 import type { RunResult } from "./ports.ts"
 import type { FileStat } from "./settings.ts"
 
@@ -76,6 +77,8 @@ export function world(
     plane?: Partial<Record<"gate" | "core" | "parser", PlaneState>>
     /** The HTTP status a running plane daemon's health URL answers; 200 when absent. */
     planeHealth?: Partial<Record<"gate" | "core", number>>
+    /** What the Messages reader's socket answers to `doctor`; no socket when absent. */
+    reader?: ReaderReply
   } = {}
 ) {
   const procs: Proc[] = []
@@ -109,6 +112,7 @@ export function world(
     options: unknown
   }[] = []
   const dirs: string[] = []
+  const readerAsked: string[] = []
   const out: string[] = []
   const err: string[] = []
   const tailscaleCalls: string[] = []
@@ -336,6 +340,10 @@ export function world(
       Promise.resolve(
         "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d"
       ),
+    readerDoctor: (socketPath) => {
+      readerAsked.push(socketPath)
+      return Promise.resolve(options.reader ?? { kind: "absent" })
+    },
     interactive: (command, args, runOptions) => {
       interactive.push({ command, args, options: runOptions })
       return Promise.resolve(0)
@@ -354,6 +362,7 @@ export function world(
     stats,
     interactive,
     dirs,
+    readerAsked,
     out,
     err,
     serve,

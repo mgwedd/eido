@@ -12,6 +12,7 @@ import { simplefinManifestConfig } from "./simplefin/config"
 import { simplefinManifest } from "./simplefin/manifest"
 import { thingsManifest } from "./things/manifest"
 import { appleManifest } from "./apple/manifest"
+import { messagesManifest } from "./messages/manifest"
 
 // The manifest each connector declares today, for the owner's re-pin flow (#497). The gate
 // cannot import this package, so `pnpm --filter @eido/core connector-manifest <connector>` prints
@@ -33,6 +34,7 @@ const BUILDERS: Readonly<
   files: () => filesManifest(),
   things: () => thingsManifest(),
   "apple-eventkit": () => appleManifest(),
+  messages: () => messagesManifest(),
   drive: () => driveManifest(),
   gmail: () => gmailManifest(GMAIL_DEFAULTS),
   simplefin: (env) => {

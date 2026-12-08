@@ -65,13 +65,19 @@ export const BRIDGE_MAX_CONCURRENT = 8
  */
 export const SOCKET_PATH_MAX_BYTES = 103
 
-/** Throws when `socketPath` is not an absolute path that fits in a Unix socket address. */
-export function assertSocketPath(socketPath: string): void {
+/**
+ * Throws when `socketPath` is not an absolute path that fits in a Unix socket address. `envName`
+ * names the setting in the message (the Messages reader's socket shares the check, #1147).
+ */
+export function assertSocketPath(
+  socketPath: string,
+  envName: string = SESSION_BRIDGE_SOCKET_ENV
+): void {
   if (!isAbsolute(socketPath))
-    throw new Error(`${SESSION_BRIDGE_SOCKET_ENV} must be an absolute path`)
+    throw new Error(`${envName} must be an absolute path`)
   if (Buffer.byteLength(socketPath, "utf8") > SOCKET_PATH_MAX_BYTES)
     throw new Error(
-      `${SESSION_BRIDGE_SOCKET_ENV} must be at most ${SOCKET_PATH_MAX_BYTES} bytes, the longest Unix socket path`
+      `${envName} must be at most ${SOCKET_PATH_MAX_BYTES} bytes, the longest Unix socket path`
     )
 }
 
@@ -282,7 +288,11 @@ export function deadlineError(
     : new SessionUnavailableError("session bridge did not accept")
 }
 
-function exchange(
+/**
+ * One framed request and its one framed reply over a fresh connection to `socketPath`. The caller
+ * checks the socket's owner first; the Messages reader client shares it (#1147).
+ */
+export function exchange(
   socketPath: string,
   frame: Buffer,
   { timeoutMs, maxResponseBytes }: SessionBridgeCall
