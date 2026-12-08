@@ -1,4 +1,5 @@
 import {
+  redactText,
   validateGateConnectorHealth,
   validateGateControlStatus,
   validateGateCredentialStatus,
@@ -15,7 +16,6 @@ import {
   type Diagnostics,
 } from "@/lib/dev-panel/diagnostics"
 import { egressReasonIn, type EgressReason } from "@/lib/dev-panel/egress"
-import { redactText } from "@/lib/dev-panel/redact"
 
 /** How often the panel reads everything again while it is not paused. */
 export const REFRESH_SECONDS = 10

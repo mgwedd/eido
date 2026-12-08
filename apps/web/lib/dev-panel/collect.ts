@@ -197,6 +197,7 @@ export async function collectDiagnostics(
     source("gate", join(dirs.gateData, "gate.log"), deps.readTail),
     source("core", join(dirs.logs, "core.log"), deps.readTail),
     source("web", join(dirs.logs, "web.log"), deps.readTail),
+    source("supervisor", join(dirs.logs, "supervisor.log"), deps.readTail),
   ])
   return {
     generatedAt: deps.now().toISOString(),

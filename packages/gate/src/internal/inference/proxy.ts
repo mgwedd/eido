@@ -454,12 +454,19 @@ export function createRemoteInference(
         ...call,
       }
       writeRecord(options.db, record)
-      options.log("inference.remote", {
-        kind: record.kind,
-        outcome: record.outcome,
-        headroom: record.headroom,
-        durationMs: record.durationMs,
-      })
+      const [status = "ok", reason = null] = record.outcome.split(":")
+      options.log(
+        "inference.remote",
+        {
+          target: record.vendor ?? "none",
+          kind: record.kind,
+          status,
+          reason,
+          headroom: record.headroom,
+          ms: record.durationMs,
+        },
+        status === "ok" ? "info" : "warn"
+      )
     }
     type Named = { bucket: string; vendor?: string; model?: string }
     const refuse = (reason: RefusalReason, named?: Named): Reply => {

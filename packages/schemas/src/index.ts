@@ -228,3 +228,43 @@ export {
 export type { ParsedMoney, ParsedDate } from "./extraction/parse"
 export { validateExtractedFields } from "./extraction/validate"
 export type { JsonSchema, ValidationResult } from "./validate"
+export {
+  DENIED_FIELDS,
+  MAX_TEXT,
+  REDACTED,
+  isDeniedField,
+  redactFields,
+  redactText,
+  redactValue,
+} from "./log/redact"
+export type { LogFields, LogValue } from "./log/redact"
+export {
+  LOG_COMPONENTS,
+  LOG_LEVELS,
+  LOG_PRUNE_INTERVAL_MS,
+  LOG_RETENTION_MS,
+  TRACE_HEADER,
+  createLogger,
+  errorFields,
+  eventLevel,
+  formatRecord,
+  isTraceId,
+  makeRecord,
+  newTraceId,
+  outputRecord,
+  parseRecord,
+  prettyRecord,
+  pruneLines,
+  pruneLogFile,
+  textLevel,
+  traceFrom,
+} from "./log/record"
+export type {
+  LogComponent,
+  LogFile,
+  LogLevel,
+  LogRecord,
+  Logger,
+  LoggerOptions,
+  RecordOptions,
+} from "./log/record"

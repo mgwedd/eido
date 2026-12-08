@@ -1,3 +1,5 @@
+import { LOG_COMPONENTS, isTraceId, type LogValue } from "@eido/schemas"
+
 import { EGRESS_HINTS, type EgressReason } from "@/lib/dev-panel/egress"
 import {
   LEVELS,
@@ -66,15 +68,34 @@ function isReason(value: unknown): value is EgressReason | null {
   )
 }
 
+function parseFields(value: unknown): Record<string, LogValue> | null {
+  if (!isRecord(value)) return null
+  const fields: Record<string, LogValue> = {}
+  for (const [name, field] of Object.entries(value)) {
+    if (
+      field !== null &&
+      typeof field !== "string" &&
+      typeof field !== "boolean" &&
+      !isNumber(field)
+    )
+      return null
+    fields[name] = field
+  }
+  return fields
+}
+
 function parseRow(value: unknown): LogRow | null {
   if (!isRecord(value)) return null
-  const { service, at, level, event, text, reason } = value
+  const { service, at, level, component, event, trace, text, reason } = value
   if (!oneOf<Service>(SERVICES, service) || !oneOf<Level>(LEVELS, level))
     return null
-  if (!isStringOrNull(at) || !isStringOrNull(event) || !isString(text))
-    return null
+  if (!oneOf(LOG_COMPONENTS, component)) return null
+  if (!isStringOrNull(at) || !isString(event) || !isString(text)) return null
+  if (trace !== null && !isTraceId(trace)) return null
   if (!isReason(reason)) return null
-  return { service, at, level, event, text, reason }
+  const fields = parseFields(value["fields"])
+  if (fields === null) return null
+  return { service, at, level, component, event, trace, fields, text, reason }
 }
 
 function parseSource(value: unknown): LogSource | null {

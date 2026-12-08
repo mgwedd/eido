@@ -19,7 +19,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { GateUnavailableError } from "@eido/gate"
 import type { ThingsClient } from "@eido/gate"
-import type { GateThingsTodoItem } from "@eido/schemas"
+import type { GateThingsTodoItem, LogFields } from "@eido/schemas"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest"
 import type { CoreApi } from "./api/index"
@@ -2263,7 +2263,13 @@ describe("holdUntilStopped", () => {
       .split("\n")
       .map((line) => field(JSON.parse(line), "event"))
       .filter((event) => !/^(things|messages)_/.test(String(event)))
-    expect(events).toEqual(["started", "listening", "stopped"])
+    expect(events).toEqual([
+      "started",
+      "listening",
+      "request.start",
+      "request.end",
+      "stopped",
+    ])
   })
   it("lets a write whose audit is in flight finish before it closes eido-data.db", async () => {
     // A gate that holds POST /audit until the test answers it.
@@ -2416,7 +2422,7 @@ describe("createAppleCalendarSyncRuntime", () => {
 
   it("logs ids and counts only, and signals a committed batch", async () => {
     const db = dbWithEntity()
-    const logged: [string, Readonly<Record<string, string>> | undefined][] = []
+    const logged: [string, LogFields | undefined][] = []
     let committed = 0
     const sync = createAppleCalendarSyncRuntime({
       db,
@@ -2456,7 +2462,7 @@ describe("createAppleCalendarSyncRuntime", () => {
 
   it("logs the retirement of a calendar that is no longer enabled or no longer listed, with counts only", async () => {
     const db = dbWithEntity()
-    const logged: [string, Readonly<Record<string, string>> | undefined][] = []
+    const logged: [string, LogFields | undefined][] = []
     const other = {
       id: "cal-synthetic-b",
       title: "Other title",
@@ -2516,7 +2522,7 @@ describe("createAppleCalendarSyncRuntime", () => {
 
   it("logs a fixed reason for a failed calendar, never the error text, and commits nothing", async () => {
     const db = dbWithEntity()
-    const logged: [string, Readonly<Record<string, string>> | undefined][] = []
+    const logged: [string, LogFields | undefined][] = []
     let committed = 0
     const sync = createAppleCalendarSyncRuntime({
       db,
@@ -2761,7 +2767,7 @@ describe("createThingsSyncRuntime", () => {
 
   it("stores the to-dos, logs counts only and signals a committed batch", async () => {
     const db = dbWithEntity()
-    const logged: [string, Readonly<Record<string, string>> | undefined][] = []
+    const logged: [string, LogFields | undefined][] = []
     let committed = 0
     await createThingsSyncRuntime({
       db,
@@ -2845,7 +2851,7 @@ describe("createThingsSyncRuntime", () => {
 
   it("logs a fixed reason for a failed read, never the error text, and runs one sync at a time", async () => {
     const db = dbWithEntity()
-    const logged: [string, Readonly<Record<string, string>> | undefined][] = []
+    const logged: [string, LogFields | undefined][] = []
     let reads = 0
     const sync = createThingsSyncRuntime({
       db,
@@ -2865,7 +2871,7 @@ describe("createThingsSyncRuntime", () => {
 
   it("names the missing entity when nothing can own the to-dos", async () => {
     const db = openDataDb(":memory:")
-    const logged: [string, Readonly<Record<string, string>> | undefined][] = []
+    const logged: [string, LogFields | undefined][] = []
     await createThingsSyncRuntime({
       db,
       gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
@@ -3043,14 +3049,13 @@ describe("createDriveSyncRuntime", () => {
       mimeType: "text/plain",
       text: "Lorem ipsum body",
     })
-    const logged: [string, Readonly<Record<string, string>> | undefined][] = []
+    const logged: [string, LogFields | undefined][] = []
     return {
       fake,
       db,
       logged,
       client: createDriveClient(fake.transport),
-      log: (event: string, fields?: Readonly<Record<string, string>>) =>
-        logged.push([event, fields]),
+      log: (event: string, fields?: LogFields) => logged.push([event, fields]),
     }
   }
   const stored = (db: DatabaseSync): unknown[] =>

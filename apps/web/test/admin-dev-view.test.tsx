@@ -4,7 +4,14 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AdminDevView, DevBody } from "../components/admin-dev-view"
-import { gateLog, populated, server, webLog } from "./fixtures/dev-panel"
+import {
+  coreLog,
+  gateLog,
+  populated,
+  server,
+  TRACE,
+  webLog,
+} from "./fixtures/dev-panel"
 import { waitUntil, WAITING_TEST_TIMEOUT_MS } from "./wait-until"
 
 ;(
@@ -25,7 +32,7 @@ const json = (value: unknown, status = 200) =>
 function answer(url: string): Response {
   switch (url) {
     case "/dev/diagnostics":
-      return json(server({ gate: gateLog, core: [], web: webLog }))
+      return json(server({ gate: gateLog, core: coreLog, web: webLog }))
     case "/healthz":
       return new Response("ok")
     case "/api/gate/passkey/status":
@@ -126,7 +133,7 @@ describe("AdminDevView", () => {
       )
       expect(text).toContain("EIDO_GATE_DATA_DIR set")
       expect(text).toContain("EIDO_TAILNET_HOST unset")
-      expect(text).toContain("core.log missing")
+      expect(text).toContain("core.log ok")
       expect(text).toContain("passkeyenrolled, no session")
       expect(text).toContain("gate controlnot enforced")
       const error = container.querySelector('[data-level="error"]')
@@ -139,8 +146,10 @@ describe("AdminDevView", () => {
     "filters the log by service and level",
     async () => {
       await mount()
-      expect(logTexts()).toEqual(["warn", "info", "error"])
+      expect(logTexts()).toEqual(["warn", "info", "info", "error"])
       await click(button("web"))
+      expect(logTexts()).toEqual(["warn", "info", "info"])
+      await click(button("core"))
       expect(logTexts()).toEqual(["warn", "info"])
       await click(button("info"))
       expect(logTexts()).toEqual(["warn"])
@@ -205,6 +214,64 @@ describe("AdminDevView", () => {
   )
 })
 
+const notice = () =>
+  container.querySelector('[data-region="notice"]')?.textContent
+
+describe("Copy logs and Copy trace", () => {
+  it(
+    "copies the last 30 s of every log as redacted JSONL, or the window chosen",
+    async () => {
+      await mount()
+      // The core record is 30 s old, the gate warning 29.5 s and the listening record 32 s.
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date("2026-12-01T10:00:32.500Z"))
+      await click(button("Copy logs"))
+      expect(writeText).toHaveBeenLastCalledWith(
+        '{"ts":"2026-12-01T10:00:02.500Z","level":"info","component":"core","event":"request.start","trace":"a1b2c3d4e5f60718","route":"/sync/simplefin"}\n' +
+          '{"ts":"2026-12-01T10:00:03.000Z","level":"warn","component":"gate","event":"egress.refused","trace":"a1b2c3d4e5f60718","route":"/egress/simplefin","status":403,"reason":"connector_unknown"}\n'
+      )
+      expect(notice()).toBe("Copied 2 records.")
+      await click(button("2 min"))
+      await click(button("Copy logs"))
+      expect(String(writeText.mock.calls.at(-1)?.[0]).split("\n")[0]).toBe(
+        '{"ts":"2026-12-01T10:00:01.000Z","level":"info","component":"gate","event":"listening","listener":"phone"}'
+      )
+      expect(notice()).toBe("Copied 3 records.")
+      writeText.mockImplementationOnce(() =>
+        Promise.reject(new Error("denied"))
+      )
+      await click(button("Copy logs"))
+      expect(notice()).toBe("Could not copy the logs.")
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  it(
+    "copies every record of a row's trace, from every log",
+    async () => {
+      await mount()
+      const copy = container.querySelector<HTMLButtonElement>(
+        '[aria-label="Log lines"] li[data-level="warn"] button'
+      )
+      expect(copy?.textContent?.trim()).toBe("Copy trace")
+      expect(container.textContent).toContain(`trace ${TRACE.slice(0, 8)}`)
+      if (copy === null) throw new Error("no Copy trace button")
+      await click(copy)
+      expect(writeText).toHaveBeenLastCalledWith(
+        '{"ts":"2026-12-01T10:00:02.500Z","level":"info","component":"core","event":"request.start","trace":"a1b2c3d4e5f60718","route":"/sync/simplefin"}\n' +
+          '{"ts":"2026-12-01T10:00:03.000Z","level":"warn","component":"gate","event":"egress.refused","trace":"a1b2c3d4e5f60718","route":"/egress/simplefin","status":403,"reason":"connector_unknown"}\n'
+      )
+      expect(notice()).toBe("Copied 2 records of the trace.")
+      writeText.mockImplementationOnce(() =>
+        Promise.reject(new Error("denied"))
+      )
+      await click(copy)
+      expect(notice()).toBe("Could not copy the trace.")
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+})
+
 describe("DevBody", () => {
   const render = (data: typeof populated) => {
     act(() => {
@@ -212,8 +279,8 @@ describe("DevBody", () => {
         <DevBody
           state={{ status: "ready", data }}
           filters={{
-            services: ["gate", "core", "web"],
-            levels: ["error", "warn", "info"],
+            services: ["gate", "core", "web", "supervisor"],
+            levels: ["error", "warn", "info", "debug"],
           }}
           paused={false}
           notice=""

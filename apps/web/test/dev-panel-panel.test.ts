@@ -286,9 +286,9 @@ describe("buildReport", () => {
     expect(report).toContain("settings set: EIDO_GATE_DATA_DIR")
     expect(report).toContain("settings unset: EIDO_TAILNET_HOST")
     expect(report).toContain(
-      "2026-12-01T10:00:03.000Z gate warn egress_refused core GET /egress/simplefin 403 reason=connector_unknown [connector_unknown:"
+      "2026-12-01T10:00:03.000Z gate warn egress.refused route=/egress/simplefin status=403 reason=connector_unknown [connector_unknown:"
     )
-    expect(report).toContain("- web error Error: listen EADDRINUSE")
+    expect(report).toContain("- web error output Error: listen EADDRINUSE")
   })
 
   it("names an unreachable path and missing server diagnostics", () => {
@@ -324,7 +324,10 @@ describe("buildReport", () => {
       service: "web",
       at: null,
       level: "info",
-      event: null,
+      component: "web",
+      event: "output",
+      trace: null,
+      fields: { msg: `row ${i}` },
       text: `row ${i}`,
       reason: null,
     }))
