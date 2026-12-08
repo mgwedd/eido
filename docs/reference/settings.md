@@ -1,0 +1,1006 @@
+# Settings reference
+
+Every `EIDO_*` setting the code reads, and the settings screen in the app, with default, allowed values, how to change it, and risk.
+
+`pnpm check:docs-settings` fails when a name read by code has no entry here, or when an entry names something no code reads. Each setting has a heading of the form ``### `EIDO_NAME` ``; keep that form.
+
+For behavior, see [behavior.md](behavior.md). For symptoms and fixes, see [troubleshooting.md](troubleshooting.md).
+
+## How to read an entry
+
+Each entry gives: what it does, the default, the allowed values, how to change it, and the risk. "Restart" means the process that reads the setting must restart for the change to apply. For gate, web, edge and egress settings, run `pnpm stack:stop` and start the stack again (`pnpm stack:prod --background`). The Restart button on the Admin status page restarts only core and llama, which is enough for settings only core or llama read. Settings the stack passes to the gate (for example `EIDO_BRIDGE_*`, `EIDO_PUSH_*`, the client ids) need the full stop and start.
+
+How a setting is changed depends on where the process that reads it gets its environment:
+
+- **`stack.env`**: a file of `KEY=value` lines in the stack directory (mode 0600). It is written by `pnpm stack:setup`, by `llama use <id>` and by the supervisor settings endpoint; you can also edit it by hand. Only allowlisted keys are accepted, and an environment variable of the same name wins over the file. Secrets never go in it: client secrets, the Bridge password and tokens stay in the gate vault, and the Auth0 values stay in `apps/web/.env.local`. A change applies when the process that reads it restarts.
+- **Supervisor settings endpoint**: `GET /settings` and `POST /settings` on the supervisor's local socket. A write must carry the current `expectedSha256` (otherwise `409 stale_settings`), each key is validated, and an empty value removes the key. No page in the web app writes settings in general. The only gate caller is the Bridge pin flow, which writes `EIDO_BRIDGE_CERT_SHA256` after a signed approval.
+- **Refused by the API**: these keys can be written only by the local setup command, never through the settings endpoint: `EIDO_EVENTKIT_HELPER`, `EIDO_EVENTKIT_HELPER_SHA256`, `EIDO_DEV_VAULT`, `EIDO_GATE_VAULT_FILE`, `EIDO_BRIDGE_ALLOW_SELF_SIGNED`, `EIDO_STACK_PLANE` and `EIDO_CORE_ROLE_PUBLIC_KEY`. Moving the gate between login and plane daemons is a host change, and the core role key decides who may write to core.
+- **Shell environment only**: names that are not in the `stack.env` allowlist are read from the environment of the process that runs the code. The login agent passes only `PATH` and `EIDO_STACK_DIR`, so these work only for a stack or tool started from a shell that exports them.
+- **Set by the stack**: the stack computes the value and passes it to the child process; you do not set it.
+
+A port is a whole number from 1 to 65535. A `stack.env` value must be one line, cannot contain both quote characters, and an empty value removes the key.
+
+## Stack and ports
+
+### `EIDO_STACK_DIR`
+
+Where the stack keeps its files: `stack.env`, the gate data directory (`gate`), the core data directory (`core`) and the run directory (`run`).
+
+- Default: `~/Library/Application Support/eido-dev` on macOS, `%LOCALAPPDATA%\eido-dev` on Windows, `$XDG_DATA_HOME/eido-dev` or `~/.local/share/eido-dev` on Linux.
+- Values: an absolute directory.
+- Change: environment only. It says where `stack.env` lives, so it cannot be set inside that file. The login agent passes it through.
+- Risk: pointing it at a new directory starts a new, empty stack (no vault, no passkeys, no audit log). Restart.
+
+### `EIDO_STACK_LOG_DIR`
+
+Where each stack process writes its log, one file per process (`<dir>/<name>.log`).
+
+- Default: `~/Library/Logs/eido-dev` on macOS; `logs` under the stack directory on Windows; `$XDG_STATE_HOME/eido-dev/logs` or `~/.local/state/eido-dev/logs` on Linux.
+- Values: an absolute directory.
+- Change: `stack.env` (restart).
+- Risk: logs are redacted by the dev panel but are plain files; keep the directory private.
+
+### `EIDO_STACK_PLANE`
+
+Whether the stack runs as one login-session set of processes or split into plane daemons (ADR 0003).
+
+- Default: `single`.
+- Values: `single` or `split`. `split` is macOS only and uses LaunchDaemons.
+- Change: the local setup command only; the settings API refuses it (a host change).
+- Risk: high. It moves the gate between login and plane daemons. Restart.
+
+### `EIDO_TAILNET_HOST`
+
+The MagicDNS name of the Mac on the tailnet. The web proxy uses it for `allowedDevOrigins`, and the default WebAuthn relying party and origin are built from it.
+
+- Default: read from `tailscale status --json`.
+- Values: a host name.
+- Change: `stack.env` (restart).
+- Risk: a wrong value breaks passkeys and phone access. Use `example.invalid` style names in examples only.
+
+### `EIDO_EDGE_PORT`
+
+The HTTPS port `tailscale serve` exposes on the tailnet.
+
+- Default: 8443.
+- Values: a port.
+- Change: `stack.env` (restart).
+- Risk: low; it must be free on the Mac.
+
+### `EIDO_WEB_PORT`
+
+The local port of the web app.
+
+- Default: 3000.
+- Values: a port; it must differ from `EIDO_CORE_PORT` and `EIDO_GATE_PHONE_PORT`.
+- Change: `stack.env` (restart).
+- Risk: low. A clash is refused at start with "EIDO_WEB_PORT, EIDO_CORE_PORT and EIDO_GATE_PHONE_PORT must differ".
+
+### `EIDO_CORE_PORT`
+
+The local port core listens on. Core always binds 127.0.0.1. The web app reads it too, to reach core.
+
+- Default: 8789.
+- Values: a port.
+- Change: `stack.env` (restart).
+- Risk: low; same clash rule as `EIDO_WEB_PORT`.
+
+### `EIDO_CORE_HOST`
+
+The address core binds.
+
+- Default: 127.0.0.1; the stack forces it.
+- Values: a loopback address.
+- Change: set by the stack.
+- Risk: none for the owner; it exists so that core is never reachable except through the web proxy.
+
+### `EIDO_CORE_BASE_PATH`
+
+A URL path prefix core serves under.
+
+- Default: empty. `tailscale serve` strips the mount prefix (#178), so core sees no prefix.
+- Values: a path prefix or empty.
+- Change: `stack.env` (restart).
+- Risk: a value that does not match the serve mount makes every core route answer 404.
+
+### `EIDO_CORE_ALLOWED_HOSTS`
+
+The `Host` header values core accepts.
+
+- Default: the local ports plus the tailnet host and edge port, built by the stack.
+- Values: a comma list of `host:port`.
+- Change: `stack.env` (restart).
+- Risk: too narrow rejects the phone; too wide weakens the DNS-rebinding guard.
+
+### `EIDO_GATE_PHONE_PORT`
+
+The local port of the gate's phone listener (sign-in, passkeys, approvals). The listener starts only when it is set; the web app also reads it to fetch the session key.
+
+- Default: 8791 (the web app falls back to 8791 when unset).
+- Values: a port.
+- Change: `stack.env` (restart).
+- Risk: low; same clash rule as `EIDO_WEB_PORT`.
+
+### `EIDO_GATE_PHONE_HOST`
+
+The address the gate's phone listener binds, and the host the web app calls.
+
+- Default: 127.0.0.1; the stack forces it.
+- Values: a loopback address.
+- Change: set by the stack. A shell value is read by the web app and the gate.
+- Risk: none for the owner.
+
+### `EIDO_GATE_PHONE_BASE_PATH`
+
+The URL path prefix of the gate's phone listener.
+
+- Default: empty (see `EIDO_CORE_BASE_PATH`).
+- Values: a path prefix or empty.
+- Change: `stack.env` (restart).
+- Risk: a value that does not match the serve mount breaks sign-in.
+
+### `EIDO_GATE_PHONE_ALLOWED_HOSTS`
+
+The `Host` header values the phone listener accepts.
+
+- Default: built by the stack as for `EIDO_CORE_ALLOWED_HOSTS`.
+- Values: a comma list of `host:port`.
+- Change: `stack.env` (restart).
+- Risk: as for `EIDO_CORE_ALLOWED_HOSTS`.
+
+### `EIDO_GATE_SUPERVISOR_SOCKET`
+
+The Unix socket of the supervisor, which the gate's admin routes use (status, restart, settings, llama control).
+
+- Default: `<run dir>/supervisor/supervisor.sock`, set by the stack.
+- Values: an absolute path. When unset, the gate's admin routes answer 503.
+- Change: set by the stack.
+- Risk: none; do not set it by hand.
+
+## Gate, vault and data
+
+### `EIDO_GATE_DATA_DIR`
+
+The gate's data directory: the control database, the audit log and the files that hold signed state.
+
+- Default: `<stack dir>/gate`. Required by the gate.
+- Values: an absolute directory.
+- Change: `stack.env` (restart).
+- Risk: high. Moving it hides the audit log and approvals from the gate; nothing is migrated.
+
+### `EIDO_GATE_SOCKET`
+
+The gate's data-plane socket. Core and the web app call the gate here.
+
+- Default: `<run dir>/gate-data-plane.sock` (a named pipe `\\.\pipe\eido-dev-<name>` on Windows). Required by the gate and core.
+- Values: an absolute path.
+- Change: `stack.env` (restart).
+- Risk: medium. Core and the gate must agree; the stack passes the same value to both.
+
+### `EIDO_GATE_CONTROL_SOCKET`
+
+The gate's control socket for signed control changes (`docs/gate-signed-control-changes.md`).
+
+- Default: `<run dir>/gate-control.sock`. Required by the gate.
+- Values: an absolute path.
+- Change: `stack.env` (restart).
+- Risk: medium; the socket carries signed control requests only.
+
+### `EIDO_DATA_DIR`
+
+Core's data directory: the index and queue databases.
+
+- Default: `<stack dir>/core`. Required by core.
+- Values: an absolute directory.
+- Change: `stack.env` (restart).
+- Risk: high. Moving it makes core start from an empty index and re-sync everything.
+
+### `EIDO_GATE_KEYCHAIN_PATH`
+
+The macOS keychain file that holds the gate vault.
+
+- Default: set by `pnpm stack:setup` when the Keychain vault is used.
+- Values: an absolute path. Exactly one of this and `EIDO_GATE_VAULT_FILE` is set.
+- Change: `stack.env` (restart).
+- Risk: high. It is where every token lives; see `infra/keychain-vault.md`.
+
+### `EIDO_GATE_KEYCHAIN_UNLOCK`
+
+How the gate gets the keychain password at start.
+
+- Default: unset.
+- Values: only `stdin`. The host gate launcher exports it and writes the password to the gate's standard input.
+- Change: shell environment, set by the host launcher.
+- Risk: any other value is refused at start.
+
+### `EIDO_GATE_VAULT_FILE`
+
+The file-backed development vault, used instead of the Keychain.
+
+- Default: unset.
+- Values: an absolute path; it needs `EIDO_DEV_VAULT=1`.
+- Change: the local setup command only (the settings API refuses it).
+- Risk: high. A file vault is weaker than the Keychain and is for development.
+
+### `EIDO_DEV_VAULT`
+
+Allows the file-backed development vault.
+
+- Default: unset.
+- Values: `1` or `0`.
+- Change: the local setup command only (the settings API refuses it).
+- Risk: high; see `EIDO_GATE_VAULT_FILE`.
+
+### `EIDO_PROFILE_AUDIT_EPOCH`
+
+The epoch of the profile audit key. The gate keeps one random key per epoch in the vault (connector `eido-profile-audit:<epoch>`) and tags profile audit subjects with it; see `infra/keychain-vault.md`.
+
+- Default: `1`. It needs a vault.
+- Values: 1 to 64 characters from letters, digits, `_` and `-`.
+- Change: `stack.env` (restart).
+- Risk: rotate by stopping the gate and setting a new unique epoch. The new epoch gets a fresh key; older keys, metadata and append-only audit rows stay intact. Never reuse an epoch name to replace a lost key; identical subjects correlate within an epoch, and rotation changes their tags.
+
+### `EIDO_APPROVAL_NUDGE_THRESHOLD`
+
+How many approval cards must wait before the gate sends a nudge push.
+
+- Default: 5.
+- Values: a positive integer.
+- Change: shell environment only (not in `stack.env`); restart.
+- Risk: low.
+
+### `EIDO_APPROVAL_NUDGE_WINDOW_MS`
+
+How long, in milliseconds, cards must have been waiting before the nudge is sent.
+
+- Default: 120000.
+- Values: a positive integer.
+- Change: shell environment only; restart.
+- Risk: low.
+
+### `EIDO_PUSH_VAPID_SUBJECT`
+
+Turns on web push and names the sender in the VAPID header.
+
+- Default: unset, which means push is off. It needs a vault.
+- Values: `mailto:name@example.invalid` or an `https://` URL.
+- Change: `stack.env` (restart).
+- Risk: low. Pushes carry only a count of waiting cards. See `docs/push-reliability.md`.
+
+### `EIDO_PUSH_WINDOW_MS`
+
+The window in which pushes are coalesced into one.
+
+- Default: 60000.
+- Values: a positive integer, in milliseconds.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_BACKUP_STAMP_FILE`
+
+The file the gate reads for the time of the last successful backup, shown under Settings, Data.
+
+- Default: `backup-last-success` in `EIDO_BACKUP_LOG_DIR`, or in `~/Library/Logs/eido` when that is unset.
+- Values: an absolute path. The status is `never_run`, `fresh`, or `stale` when older than 36 hours.
+- Change: shell environment only; restart.
+- Risk: none; it is read only.
+
+### `EIDO_CORE_ROLE_PUBLIC_KEY`
+
+The key core trusts to verify that a write came from the web app (ADR 0010).
+
+- Default: unset, so core does not enforce roles.
+- Values: base64 of an Ed25519 SPKI public key; set it together with `EIDO_WEB_ROLE_PRIVATE_KEY`.
+- Change: the local setup command only (the settings API refuses it).
+- Risk: high. Trusting or clearing it changes who may write to core.
+
+## Connectors: Google, Proton, SimpleFIN, Apple
+
+### `EIDO_GOOGLE_CLIENT_ID`
+
+The shared Google OAuth client id, used by any Google connector that has no client id of its own.
+
+- Default: unset.
+- Values: a client id from your Google Cloud project. It is not a secret; the client secret stays in the vault.
+- Change: `stack.env` (restart); then connect with `pnpm stack:gate connect`. See `infra/connectors.md`.
+- Risk: medium. A read client also needs `EIDO_GATE_EGRESS_PORT` (and the reverse).
+
+### `EIDO_GMAIL_CLIENT_ID`
+
+The OAuth client id for Gmail compose (drafts and sends).
+
+- Default: unset; falls back to `EIDO_GOOGLE_CLIENT_ID`.
+- Values: a client id.
+- Change: `stack.env` (restart).
+- Risk: medium. Sends need a signed approval.
+
+### `EIDO_GMAIL_READ_CLIENT_ID`
+
+The OAuth client id for Gmail read.
+
+- Default: unset; falls back to `EIDO_GOOGLE_CLIENT_ID`.
+- Values: a client id.
+- Change: `stack.env` (restart).
+- Risk: medium. Setting it makes the stack start the egress proxy.
+
+### `EIDO_DRIVE_CLIENT_ID`
+
+The OAuth client id for Drive read.
+
+- Default: unset; falls back to `EIDO_GOOGLE_CLIENT_ID`.
+- Values: a client id.
+- Change: `stack.env` (restart).
+- Risk: medium. Setting it makes the stack start the egress proxy.
+
+### `EIDO_GOOGLE_REDIRECT_URI`
+
+The OAuth redirect URI the gate sends to Google.
+
+- Default: `<origin>/api/gate/connect/google/callback`, where the origin is `EIDO_WEBAUTHN_ORIGIN`.
+- Values: an `https` URL on the web origin. It needs a vault.
+- Change: `stack.env` (restart).
+- Risk: a value Google does not list in the console makes connecting fail.
+
+### `EIDO_GOOGLE_DAILY_REQUESTS`
+
+The daily request budget per Google connector (ADR 0014 Google).
+
+- Default: 5000 when unset. A connector manifest's `requestsPerDay` wins over it.
+- Values: a positive integer.
+- Change: shell environment only; restart.
+- Risk: medium. The count lives in the gate's control database, survives restarts, and counts failures and retries. A 429, 5xx or rate-limit 403 backs the connector off, honouring `Retry-After` up to one hour; `invalid_grant` disables the connector with `auth_failed`.
+
+### `EIDO_GATE_EGRESS_PORT`
+
+The local port of the gate's read proxy, through which core reads Google and SimpleFIN without holding a token.
+
+- Default: 8792. The egress proxy runs only when a Google, Gmail read or Drive client id is set, or `EIDO_GATE_SIMPLEFIN=1`.
+- Values: a port; it must differ from the web, core and phone ports.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_GMAIL_PROXY_URL`
+
+Where core reaches the Gmail read proxy.
+
+- Default: `http://127.0.0.1:<egress port>`, set by the stack when the plan has a Gmail read client.
+- Values: a loopback `http` URL.
+- Change: set by the stack.
+- Risk: none; do not set it by hand.
+
+### `EIDO_DRIVE_PROXY_URL`
+
+Where core reaches the Drive read proxy.
+
+- Default: `http://127.0.0.1:<egress port>`, set by the stack when there is a Drive client.
+- Values: a loopback `http` URL.
+- Change: set by the stack.
+- Risk: none.
+
+### `EIDO_SIMPLEFIN_PROXY_URL`
+
+Where core reaches the SimpleFIN read proxy. SimpleFIN sync and its settings act only once this is set.
+
+- Default: `http://127.0.0.1:<egress port>`, set by the stack when `EIDO_GATE_SIMPLEFIN=1`.
+- Values: a loopback `http` URL.
+- Change: set by the stack.
+- Risk: none.
+
+### `EIDO_GATE_SIMPLEFIN`
+
+Turns on the SimpleFIN read path through the gate.
+
+- Default: unset (off).
+- Values: `1` or `0`. The stack drops `0` because the gate refuses it.
+- Change: `stack.env` (restart).
+- Risk: medium. SimpleFIN is read only; there is no money movement.
+
+### `EIDO_SIMPLEFIN_MAX_RANGE_DAYS`
+
+The longest range of transactions one SimpleFIN request asks for.
+
+- Default: 90.
+- Values: an integer from 1 to 3650.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_SIMPLEFIN_SYNC_TIME`
+
+The local time of day the daily SimpleFIN sync runs.
+
+- Default: unset, so the sync runs at every sync interval.
+- Values: 24-hour `HH:MM`, local time.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_SIMPLEFIN_REQUESTS_PER_DAY`
+
+The daily request budget the SimpleFIN manifest declares. SimpleFIN allows 24 requests a day.
+
+- Default: 24.
+- Values: an integer from 1 to 100000.
+- Change: shell environment of the manifest build (`connector-manifest simplefin`), then pin the new manifest on the Admin connectors page (see `infra/connectors.md`).
+- Risk: low. Too high risks the provider's own limit.
+
+### `EIDO_BRIDGE_HOST`
+
+The address of Proton Mail Bridge. Setting it turns on the Proton mail routes.
+
+- Default: unset, which means no mail routes.
+- Values: `127.0.0.1` or `::1`. When set, `EIDO_BRIDGE_USERNAME`, `EIDO_BRIDGE_CERT_PATH`, `EIDO_BRIDGE_CERT_SHA256`, `EIDO_BRIDGE_IMAP_PORT` and `EIDO_BRIDGE_SMTP_PORT` are required.
+- Change: `stack.env` (restart).
+- Risk: medium. Bridge must be local; the gate refuses any other host.
+
+### `EIDO_BRIDGE_USERNAME`
+
+The Bridge account username.
+
+- Default: none; required when `EIDO_BRIDGE_HOST` is set.
+- Values: the Bridge username. The password is not a setting; it is held in the gate vault.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_BRIDGE_IMAP_PORT`
+
+Bridge's IMAP port.
+
+- Default: none; required when `EIDO_BRIDGE_HOST` is set.
+- Values: a port.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_BRIDGE_SMTP_PORT`
+
+Bridge's SMTP port.
+
+- Default: none; required when `EIDO_BRIDGE_HOST` is set.
+- Values: a port.
+- Change: `stack.env` (restart).
+- Risk: low. Sends need a signed approval.
+
+### `EIDO_BRIDGE_TLS`
+
+How the gate secures its connection to Bridge.
+
+- Default: `starttls`.
+- Values: `starttls` or `tls`.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_BRIDGE_CERT_PATH`
+
+The Bridge certificate file the gate trusts.
+
+- Default: none; required when `EIDO_BRIDGE_HOST` is set.
+- Values: an absolute path to a certificate that matches the pin and contains no private key.
+- Change: `stack.env` (restart).
+- Risk: medium. The gate refuses a certificate that does not match `EIDO_BRIDGE_CERT_SHA256`.
+
+### `EIDO_BRIDGE_CERT_SHA256`
+
+The pin of the Bridge certificate.
+
+- Default: none; required when `EIDO_BRIDGE_HOST` is set.
+- Values: 64 lowercase hex characters.
+- Change: the Admin Bridge pin flow, which writes it after a signed approval (`connector.pin.set`) and deletes the stored Bridge password; or `stack.env`. The gate reads the new pin at the next restart.
+- Risk: high. It decides which certificate the gate trusts for mail.
+
+### `EIDO_BRIDGE_ALLOW_SELF_SIGNED`
+
+Not supported. The gate throws "EIDO_BRIDGE_ALLOW_SELF_SIGNED is unsupported; pin Bridge's certificate" if this is set at all, even to `0`.
+
+- Default: unset. Leave it unset.
+- Values: none. The stack's allowlist and validator still accept `0` or `1`, and the settings API refuses it, but the gate refuses to start with it present.
+- Change: do not set it. Pin the certificate with `EIDO_BRIDGE_CERT_SHA256` instead.
+- Risk: setting it stops the gate from starting.
+
+### `EIDO_BRIDGE_SEARCH_FOLDERS`
+
+The mailboxes the gate searches on Bridge.
+
+- Default: `INBOX`.
+- Values: a comma list of folder names.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_PROTON_USERNAME`
+
+The Proton address core uses to register the Proton connector.
+
+- Default: unset. Without it core registers no Proton connector, and the manifest build reports "EIDO_PROTON_USERNAME is not set".
+- Values: an address (it must contain `@`).
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_PROTON_CALENDAR_OWNER_ADDRESS`
+
+The owner's address for Proton Calendar. The gate uses it to offer the calendar writer, and the manifest build reads it.
+
+- Default: falls back to `EIDO_OWNER_ADDRESS`. With neither set the gate offers no calendar writer and refuses calendar writes.
+- Values: an address.
+- Change: `stack.env` (restart). The manifest build (`packages/core/scripts/connector-manifest.ts`) reads it from the shell that runs it.
+- Risk: calendar writes need a signed approval.
+
+### `EIDO_OWNER_ADDRESS`
+
+The owner's own address, the fallback for `EIDO_PROTON_CALENDAR_OWNER_ADDRESS`.
+
+- Default: unset.
+- Values: an address.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_PROTON_CALENDAR_ASSISTANT_ADDRESS`
+
+The assistant's address for Proton Calendar invitations, read by the manifest build.
+
+- Default: falls back to `EIDO_ASSISTANT_ADDRESS`.
+- Values: an address.
+- Change: shell environment of the manifest build only (not in `stack.env`).
+- Risk: low.
+
+### `EIDO_ASSISTANT_ADDRESS`
+
+The assistant's own address, the fallback for `EIDO_PROTON_CALENDAR_ASSISTANT_ADDRESS`.
+
+- Default: unset.
+- Values: an address.
+- Change: shell environment only.
+- Risk: low.
+
+### `EIDO_APPLE_CALENDARS`
+
+Which Apple calendars core reads.
+
+- Default: unset or empty, which means Apple calendar sync is off and no Apple writes are offered.
+- Values: `*` for all, or a comma list of calendar ids.
+- Change: `stack.env` (restart). Dropping an id removes that calendar's indexed events at once. The calendar is read at most every five minutes.
+- Risk: low for reads; writes need a signed approval.
+
+### `EIDO_EVENTKIT_HELPER`
+
+The path of the Eido Helper (Swift, EventKit) the gate uses for Apple Calendar.
+
+- Default: unset.
+- Values: an absolute path; set it together with `EIDO_EVENTKIT_HELPER_SHA256`.
+- Change: the local setup command only (the settings API refuses it).
+- Risk: high. The gate runs this binary; the pin below is what makes that safe.
+
+### `EIDO_EVENTKIT_HELPER_SHA256`
+
+The pin of the EventKit helper binary.
+
+- Default: unset.
+- Values: 64 lowercase hex characters.
+- Change: the local setup command only.
+- Risk: high; the gate refuses a binary that does not match.
+
+## Messages
+
+### `EIDO_MESSAGES_READER_SOCKET`
+
+The socket of the Messages reader, a process in the owner's login session that holds Full Disk Access and reads the Messages database (ADR 0014 Messages).
+
+- Default: unset, which means the gate serves no Messages read. Any platform other than macOS also leaves it unconfigured.
+- Values: an absolute path, `<owner run dir>/messages-reader/reader.sock`. It must be owned by `EIDO_MESSAGES_READER_UID`, with no group or world write bit, in directories only that user or root can change. A socket that does not exist yet is allowed when its ancestors pass.
+- Change: shell environment only (set by the plane setup); set it together with `EIDO_MESSAGES_READER_UID`.
+- Risk: high. It is the path through which message content reaches the gate.
+
+### `EIDO_MESSAGES_READER_UID`
+
+The numeric user id that must own the Messages reader socket.
+
+- Default: unset.
+- Values: a number.
+- Change: shell environment only; set it together with the socket.
+- Risk: as for the socket.
+
+### `EIDO_SESSION_BRIDGE_SOCKET`
+
+The socket of the session bridge, which lets plane daemons reach tools that run only in the owner's login session (#781, #892).
+
+- Default: unset, which means no session bridge. macOS only.
+- Values: an absolute path under the same ownership rules as the Messages reader socket.
+- Change: shell environment only; set it together with `EIDO_SESSION_BRIDGE_UID`.
+- Risk: high; see the Messages reader.
+
+### `EIDO_SESSION_BRIDGE_UID`
+
+The numeric user id that must own the session bridge socket.
+
+- Default: unset.
+- Values: a number.
+- Change: shell environment only.
+- Risk: as for the socket.
+
+## Files
+
+### `EIDO_FILES_SYNC`
+
+Turns on local file sync.
+
+- Default: unset (off).
+- Values: `1` or `0`. The stack passes it to the gate and core.
+- Change: `stack.env` (restart). Allowed folders are managed under Settings, Data.
+- Risk: medium. Only folders the owner has allowed are read; see `docs/local-files.md`.
+
+### `EIDO_FILE_HELPER_PATH`
+
+The path of the native file helper the gate uses for file reads (ADR 0006).
+
+- Default: unset.
+- Values: an absolute path; set it together with `EIDO_FILE_HELPER_SHA256`. `scripts/install-file-helper.ts` prints both lines.
+- Change: `stack.env` (restart).
+- Risk: high. The gate runs this binary; the pin makes that safe.
+
+### `EIDO_FILE_HELPER_SHA256`
+
+The pin of the file helper binary.
+
+- Default: unset.
+- Values: 64 lowercase hex characters.
+- Change: `stack.env` (restart).
+- Risk: the gate refuses a binary that does not match.
+
+## Inference and models
+
+### `EIDO_LLAMA_HOST`
+
+The address of the local llama.cpp server.
+
+- Default: unset; set it together with `EIDO_LLAMA_PORT`. The injection eval defaults to 127.0.0.1.
+- Values: `127.0.0.1`, `::1` or `localhost`. In a plane split it must be 127.0.0.1.
+- Change: `stack.env` (restart).
+- Risk: inference is local by default; the host is loopback only so content never leaves the Mac (ADR 0012).
+
+### `EIDO_LLAMA_PORT`
+
+The port of the local llama.cpp server.
+
+- Default: 8080.
+- Values: a port.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_LLAMA_CHAT_TEMPLATE_KWARGS`
+
+Extra keyword arguments passed to the model's chat template.
+
+- Default: unset.
+- Values: a JSON object.
+- Change: `stack.env` (restart).
+- Risk: low. A wrong value changes how the model sees prompts; see the chat template check in `infra/llama-server.md`.
+
+### `EIDO_LLAMA_MODEL`
+
+The id of the model profile the llama server runs.
+
+- Default: set by `llama use <id>`.
+- Values: a profile id from `infra/llama-server.md`.
+- Change: `llama use <id>` (Admin, Model, Use), which writes it to `stack.env`; restart the llama server.
+- Risk: medium. A model that fails the chat template check gives poor or unsafe extractions.
+
+### `EIDO_MODEL_DIR`
+
+The directory that holds the model files.
+
+- Default: `<stack dir>/models`.
+- Values: an absolute directory.
+- Change: `stack.env`; the injection eval also reads it.
+- Risk: low.
+
+### `EIDO_MODEL_LOCK`
+
+The lock file that records the pinned build and model hashes.
+
+- Default: `infra/model.lock` in the checkout.
+- Values: an absolute path.
+- Change: `stack.env`.
+- Risk: medium. It is what makes the model install verifiable.
+
+### `EIDO_LLAMA_SERVER_BIN`
+
+The llama-server binary.
+
+- Default: `<stack dir>/llama.cpp/<build>/llama-server` (`llama-server.exe` on Windows).
+- Values: an absolute path.
+- Change: `stack.env`; the injection eval also reads it.
+- Risk: medium. The gate allowlist and pf rules expect the pinned build.
+
+### `EIDO_HEADROOM_URL`
+
+Where the gate reaches the Headroom proxy that sits in front of remote vendors (ADR 0012).
+
+- Default: `http://127.0.0.1:8787`.
+- Values: a loopback `http` URL with no path or credentials. Set it or `EIDO_HEADROOM_SOCKET`, not both ("are alternatives: set one").
+- Change: `stack.env` (restart). `host plane` reads the same values for the pf rule (#1076).
+- Risk: used only by buckets with `headroomProxy: true`. The gate never starts it. With nothing answering, the gate sends directly and the audit row says `headroom: unavailable`.
+
+### `EIDO_HEADROOM_SOCKET`
+
+A Unix socket for Headroom, as an alternative to the URL.
+
+- Default: unset.
+- Values: an absolute path.
+- Change: `stack.env` (restart).
+- Risk: as for `EIDO_HEADROOM_URL`.
+
+### `EIDO_ON_DEVICE_SOCKET`
+
+The socket of the Helper's on-device inference.
+
+- Default: unset, which means a bucket naming `apple-on-device` runs on the local model. It falls back to llama.cpp on any unsupported request.
+- Values: an absolute path (core refuses a relative one at start). The split plane with the session bridge sets it.
+- Change: shell environment only.
+- Risk: low; on-device means the Mac.
+
+## Core behavior
+
+### `EIDO_REPLIES_CONFIG`
+
+Tunes reply tracking (`docs/reply-tracking.md`).
+
+- Default: unset; `me` is then derived from connected Gmail and Proton accounts.
+- Values: a JSON object. `me` (required when set): a non-empty array of addresses. `repliesOwed.afterDays` and `waitingOn.afterDays`: integers 0 to 3650, default 2 and 5. `excludeSenders`: an array of case-insensitive regex strings, default `[]`. `ownerEntityId`: optional.
+- Change: `stack.env` (restart).
+- Risk: low; a bad `excludeSenders` regex hides replies from the list.
+
+### `EIDO_TRIAGE_CONFIG`
+
+Tunes triage.
+
+- Default: unset.
+- Values: a JSON object with only `perDay` (a nonnegative integer, default 5) and `ledgerOnlyBelow` (0 to 1, default 0.3). The scan lookback (3 days), due-soon window (7 days) and confirm threshold (0.8) are not settable; an unknown key is refused.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_EXTRACTION_BACKFILL_CONFIG`
+
+Controls the extraction backfill (`infra/connectors.md`).
+
+- Default: off.
+- Values: a JSON object with optional `enabled` (boolean, default false), `perTick` (1 to 100, default 5) and `maxAgeDays` (1 to 3650, default 30). Unknown keys are refused. A tick runs every five minutes, one document at a time; a failing document is skipped for 2^failures ticks, up to 96.
+- Change: `stack.env` (restart).
+- Risk: medium; backfill uses the local model and takes time.
+
+### `EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES`
+
+How long an idle Ask conversation keeps its digest.
+
+- Default: 60.
+- Values: a positive integer.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_DIGEST_SECTION_TOKENS`
+
+The token budget of each section of the context digest.
+
+- Default: 2000.
+- Values: a positive integer.
+- Change: `stack.env` (restart).
+- Risk: low; larger values slow every answer.
+
+### `EIDO_PARSER_SOCKET`
+
+The socket of the document parser broker. With it set, every parse goes to the broker.
+
+- Default: unset.
+- Values: an absolute path. Required by the broker. The split plane sets it.
+- Change: shell environment only.
+- Risk: medium; the broker isolates untrusted documents.
+
+### `EIDO_PARSER_SCRATCH_DIR`
+
+The broker's scratch directory.
+
+- Default: `<tmpdir>/eido-parser`.
+- Values: an absolute directory.
+- Change: shell environment only.
+- Risk: low.
+
+### `EIDO_PARSER_OCR_BINARY`
+
+The OCR binary the broker may run.
+
+- Default: unset.
+- Values: an absolute path.
+- Change: shell environment only.
+- Risk: medium; the broker runs it on untrusted documents.
+
+### `EIDO_PARSER_MAX_CONCURRENT`
+
+How many parses the broker runs at once.
+
+- Default: 2.
+- Values: a positive integer.
+- Change: shell environment only.
+- Risk: low.
+
+## Web and sign-in
+
+### `EIDO_OWNER_EMAIL`
+
+The owner's sign-in address.
+
+- Default: none.
+- Values: exactly one address, trimmed and lowercased. It cannot also be in `EIDO_ASSISTANT_EMAILS`.
+- Change: `apps/web/.env.local`; restart the web app.
+- Risk: high. The app refuses to start on a missing or invalid value, but only when `AUTH0_DOMAIN` is set or this variable is present (otherwise it runs passkey-only, issue 679). Error messages never contain the addresses. See `docs/auth0-setup.md`.
+
+### `EIDO_ASSISTANT_EMAILS`
+
+The addresses that may sign in as an assistant.
+
+- Default: none.
+- Values: a comma list of addresses.
+- Change: `apps/web/.env.local`; restart the web app.
+- Risk: high; an assistant gets the assistant role.
+
+### `EIDO_WEB_ROLE_PRIVATE_KEY`
+
+The key the web app signs core role assertions with (ADR 0010).
+
+- Default: unset, so core does not enforce roles.
+- Values: base64 of an Ed25519 PKCS#8 DER private key. Set it together with core's `EIDO_CORE_ROLE_PUBLIC_KEY`. A set but invalid key makes startup throw. The assertion lasts 10 minutes and travels in the `eido_core_role` cookie.
+- Change: `apps/web/.env.local`; restart.
+- Risk: high. It is read by the web process only.
+
+### `EIDO_WEB_SESSION_PUBLIC_KEY`
+
+The key the web app verifies gate session tokens with.
+
+- Default: unset; the web app fetches it from `http://<EIDO_GATE_PHONE_HOST>:<EIDO_GATE_PHONE_PORT>/auth/jwt-key`.
+- Values: raw base64url Ed25519 public key.
+- Change: environment of the web process; optional.
+- Risk: medium; a wrong key rejects every session.
+
+### `EIDO_WEBAUTHN_RP_ID`
+
+The WebAuthn relying party id for passkeys.
+
+- Default: the tailnet host. Required by the gate.
+- Values: a host name.
+- Change: `stack.env` (restart).
+- Risk: high. Changing it makes every enrolled passkey unusable until you enrol again (`pnpm stack:gate enrol-code`; the code is single-use and expires after ten minutes).
+
+### `EIDO_WEBAUTHN_ORIGIN`
+
+The origin the browser sees when it signs in with a passkey.
+
+- Default: `https://<tailnet host>:<edge port>`. Required by the gate.
+- Values: an `https` origin.
+- Change: `stack.env` (restart).
+- Risk: high; same effect as `EIDO_WEBAUTHN_RP_ID`.
+
+## Backup
+
+### `EIDO_BACKUP_REPO`
+
+The restic repository on the backup drive (`infra/backup-restore.md`).
+
+- Default: none; required.
+- Values: an absolute local path.
+- Change: shell environment of the backup command (not in `stack.env`).
+- Risk: high. The passphrase is in the Keychain (service `eido-backup`, account `restic`), never in config. Retention is 7 daily, 4 weekly and 6 monthly snapshots; `check` fails when the newest is older than 36 hours.
+
+### `EIDO_BACKUP_PLANE`
+
+Which plane layout the backup covers.
+
+- Default: empty, meaning `single`.
+- Values: `single` or `split`.
+- Change: shell environment of the backup command.
+- Risk: low.
+
+### `EIDO_BACKUP_LOG_DIR`
+
+Where the backup writes its log and the `backup-last-success` stamp.
+
+- Default: `~/Library/Logs/eido`.
+- Values: an absolute directory.
+- Change: shell environment of the backup command.
+- Risk: low.
+
+### `EIDO_RESTIC_BIN`
+
+The restic binary.
+
+- Default: `restic`.
+- Values: a command or path.
+- Change: shell environment of the backup command.
+- Risk: low.
+
+## Evaluation tools
+
+These are read by the eval commands (`docs/eval.md`, `docs/injection-eval.md`). A command-line flag beats the variable, which beats the default.
+
+### `EIDO_EVAL_CASES`
+
+The directory of eval cases.
+
+- Default: `eval-local`.
+- Values: a directory.
+- Change: shell environment.
+- Risk: none; keep real data out of the cases.
+
+### `EIDO_EVAL_ASK_CASES`
+
+The Ask eval cases file.
+
+- Default: `fixtures/eval/ask/cases.json` (synthetic).
+- Values: a file path.
+- Change: shell environment.
+- Risk: none.
+
+### `EIDO_EVAL_OUT`
+
+Where results are written.
+
+- Default: `.eval-results`.
+- Values: a directory.
+- Change: shell environment.
+- Risk: none.
+
+### `EIDO_EVAL_SEED`
+
+The seed for the eval's random choices.
+
+- Default: 329.
+- Values: a non-negative integer.
+- Change: shell environment.
+- Risk: none.
+
+### `EIDO_EVAL_VERDICTS`
+
+The file of recorded verdicts.
+
+- Default: `<cases>/verdicts.json`.
+- Values: a file path.
+- Change: shell environment.
+- Risk: none.
+
+### `EIDO_EVAL_CANDIDATES`
+
+The candidates file that lists the llama-server profiles to compare (see `docs/eval.md`).
+
+- Default: unset; the eval uses the one server at `EIDO_LLAMA_HOST` and `EIDO_LLAMA_PORT`.
+- Values: a file path.
+- Change: shell environment.
+- Risk: none; do not start local model runs without need.
+
+## Settings screen in the app
+
+These are the settings on the Settings page (`/settings`). Anything not listed here has no page in the app.
+
+### Appearance
+
+A Theme choice: three buttons that set the theme on this device only. Pressing D anywhere switches between dark and light. No restart, no approval; it is stored in the browser.
+
+### Notifications
+
+A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes carry only a count of waiting cards.
+
+### Devices and passkeys
+
+A read-only list of enrolled passkeys, shown by short fingerprint. Passkeys are enrolled and removed from the Mac (`pnpm stack:gate passkeys`, and `pnpm stack:gate enrol-code` for a new one).
+
+### Assistant behaviour
+
+A read-only table of every kind of action and its tier: automatic, needs your approval, or forbidden. Only the Mac changes tiers, through a signed control change (`docs/gate-signed-control-changes.md`).
+
+### Data
+
+Shows the last backup time (No backup yet, a time, or a time marked Stale after 36 hours; see `EIDO_BACKUP_STAMP_FILE`) and the allowed folder list for file sync. Folders are edited and reviewed on `settings/folders/edit` and `settings/folders/review`, and recovery is on `settings/recovery`.
+
+### SimpleFIN accounts
+
+Lists SimpleFIN accounts and runs a sync. Transactions of an account with no entity are not stored.
+
+### Security
+
+Shows the audit chain status. The gate checks the chain; a broken link means the log was changed.
+
+### About
+
+Shows the package version and the build id from git.

@@ -21,6 +21,7 @@
     "check:invariants": "node scripts/check-invariant-tests.ts",
     "check:no-js": "node scripts/check-no-js.ts",
     "check:no-js-fixture": "node scripts/check-no-js.ts --self-test",
+    "check:docs-settings": "node scripts/check-docs-settings.ts",
     "check:no-telemetry": "node scripts/check-no-telemetry.ts",
     "check:no-telemetry-fixture": "node scripts/check-no-telemetry.ts --self-test",
     "verify": "node scripts/verify.ts",
