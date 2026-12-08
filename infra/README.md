@@ -39,7 +39,7 @@ Everything after the first passkey is in the app, under Admin: the model downloa
 One command starts the gate, core and web, with the serve routes, so `https://<host>.ts.net:8443/` works:
 
 ```bash
-pnpm stack:dev      # gate and core under node --watch, web under next dev; output prefixed by name
+pnpm stack:dev      # gate and core under node --watch, web under next dev; readable log lines in the terminal
 pnpm stack:prod     # turbo run build, then gate, core and next start; no watchers
 pnpm stack:stop     # stops what either mode started, then confirms no listener is left on the ports
 pnpm stack:status   # each process, who listens on its port, its health check, and the serve routes
@@ -48,6 +48,8 @@ pnpm stack:gate connect|enrol-code|passkeys [args]   # a gate CLI with the gate 
 ```
 
 Start runs doctor's blocking checks first and starts nothing on a failure. It then checks that ports 3000, 8789 and 8791 are free, and names the pid holding any that is not. It then applies the serve routes on :8443 (routes on other ports are left alone), and starts gate, core and web in that order, each once the one before answers. In the foreground, Ctrl-C stops all three; `--background` returns once they answer, and `pnpm stack:stop` stops them. Stop leaves the serve routes in place.
+
+Each service's log (`gate.log`, `core.log`, `web.log` in the stack's log directory, and the supervisor's `supervisor.log`) holds JSON lines only (#1162): `ts`, `level`, `component`, `event`, `trace` when there is one, then flat fields through the deny-list redactor in `@eido/schemas`. Output a service does not write as a record (Next, `node --watch`) becomes an `output` record with the line in `msg`. `stack:dev` prints the same records as readable lines; in the background `infra/stack/log-pipe.ts` runs each service and writes its records. Records older than seven days are trimmed when a writer opens its file and daily after.
 
 `--no-serve` skips the serve routes: backends only, so the UI does not work from the tailnet origin.
 

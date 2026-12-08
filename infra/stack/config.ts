@@ -355,6 +355,9 @@ export function defaultDirs(
 export const stackDirOf = (platform: Platform, env: Env, home: string) =>
   read(env, "EIDO_STACK_DIR", defaultDirs(platform, env, home).stackDir)
 
+export const logDirOf = (platform: Platform, env: Env, home: string) =>
+  read(env, "EIDO_STACK_LOG_DIR", defaultDirs(platform, env, home).logDir)
+
 export const pidFilePath = (config: StackConfig, name: ProcessName): string =>
   pathsFor(config.platform).join(config.runDir, `${name}.pid`)
 

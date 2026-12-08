@@ -3,19 +3,16 @@
 // spawns too (node --watch's runner, core's scrubbed re-run, Next's server). No logic.
 import { execFile, spawn } from "node:child_process"
 import {
-  appendFileSync,
   chmodSync,
-  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { setTimeout as sleep } from "node:timers/promises"
 
@@ -26,7 +23,8 @@ import { platformOf } from "./config.ts"
 import { queryReaderDoctor } from "./messages-reader-client.ts"
 import type { RunResult } from "./ports.ts"
 import { processControl } from "./process-control.ts"
-import { lineWriter } from "./supervise.ts"
+import { diskLogFile } from "./log-file.ts"
+import { stackLog } from "./log-lines.ts"
 
 const repoRoot = join(import.meta.dirname, "..", "..")
 
@@ -47,54 +45,58 @@ const exec = (command: string, args: readonly string[]) =>
     })
   })
 
+const tsHooks = join(repoRoot, "infra", "ts-hooks.ts")
+const logPipe = join(repoRoot, "infra", "stack", "log-pipe.ts")
+
+// Every service's log file holds JSONL records only (#1162): in the background the log pipe
+// (log-pipe.ts) runs the service and writes them; in the foreground this process does, and dev
+// also prints each record as a readable line.
 const launch: Deps["launch"] = (spec, options) => {
-  mkdirSync(dirname(options.logFile), { recursive: true })
-  appendFileSync(
-    options.logFile,
-    `=== ${spec.name} start ${new Date().toISOString()}\n`
-  )
   const env = { ...process.env, ...spec.env }
   // Off Windows every service leads its own process group (stop signals the group). On Windows
   // there are no groups, and a child outlives its parent only when detached (Node's documented
   // meaning there), so a background start detaches; a foreground one dies with the supervisor.
   const detached = process.platform !== "win32" || options.background
   if (options.background) {
-    const fd = openSync(options.logFile, "a")
-    const child = spawn(spec.command, spec.args, {
-      cwd: spec.cwd,
-      env,
-      detached,
-      windowsHide: true,
-      stdio: ["ignore", fd, fd],
-    })
-    closeSync(fd)
+    const child = spawn(
+      process.execPath,
+      [
+        "--disable-warning=ExperimentalWarning",
+        "--import",
+        tsHooks,
+        logPipe,
+        spec.name,
+        options.logFile,
+        spec.command,
+        ...spec.args,
+      ],
+      { cwd: spec.cwd, env, detached, windowsHide: true, stdio: "ignore" }
+    )
     child.unref()
     return {
       pid: child.pid ?? 0,
       exited: new Promise((resolve) => child.once("exit", resolve)),
     }
   }
+  const log = stackLog({
+    component: spec.name,
+    file: diskLogFile(options.logFile),
+    now: () => new Date(),
+    ...(options.prefixOutput ? { terminal: (line) => console.log(line) } : {}),
+  })
+  log.note("process.start", { service: spec.name })
   const child = spawn(spec.command, spec.args, {
     cwd: spec.cwd,
     env,
     detached,
     stdio: ["ignore", "pipe", "pipe"],
   })
-  const toLog = (line: string) => appendFileSync(options.logFile, `${line}\n`)
-  const toTerminal = lineWriter(`${spec.name.padEnd(4)} | `, (line) =>
-    console.log(line)
-  )
-  for (const stream of [child.stdout, child.stderr]) {
-    const log = lineWriter("", toLog)
+  for (const name of ["stdout", "stderr"] as const) {
+    const stream = child[name]
+    const writer = log[name]
     stream.setEncoding("utf8")
-    stream.on("data", (chunk: string) => {
-      log.push(chunk)
-      if (options.prefixOutput) toTerminal.push(chunk)
-    })
-    stream.on("end", () => {
-      log.flush()
-      if (options.prefixOutput) toTerminal.flush()
-    })
+    stream.on("data", (chunk: string) => writer.push(chunk))
+    stream.on("end", () => writer.flush())
   }
   return {
     pid: child.pid ?? 0,
