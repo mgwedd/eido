@@ -129,10 +129,7 @@ export type CeremonyFailure =
 export type CredentialKind = "passkey" | "device"
 
 export type CeremonyType =
-  | "webauthn.get"
-  | "webauthn.create"
-  | "eido.device.get"
-  | "eido.device.create"
+  "webauthn.get" | "webauthn.create" | "eido.device.get" | "eido.device.create"
 
 /** The clientData type an assertion from a credential row must carry; the column holds the kind. */
 export function assertionType(kind: unknown): CeremonyType {

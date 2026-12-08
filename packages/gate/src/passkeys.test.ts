@@ -93,7 +93,9 @@ describe("passkeys", () => {
       await passkeys(["revoke", prefix.toUpperCase()], env(), output)
     ).toBe(0)
     expect(out[0]).toBe(`Revoked ${prefix}. That phone is signed out.`)
-    expect(out[1]).toMatch(new RegExp(`^${prefix}  passkey  enrolled .*  revoked `))
+    expect(out[1]).toMatch(
+      new RegExp(`^${prefix}  passkey  enrolled .*  revoked `)
+    )
     expect(out[2]).toMatch(/ {2}active$/)
     expect(revokedAt("Y3JlZC1vbmU")).toEqual(expect.any(String))
     expect(revokedAt("Y3JlZC10d28")).toBeNull()

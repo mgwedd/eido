@@ -42,7 +42,7 @@ The owner's idea: a voice match plus a passphrase counts as authentication. It d
   - a spoken passphrase is heard by anyone nearby and picked up by other microphones;
   - both can be replayed from a recording to the phone's microphone;
   - the result is the app's own say-so: there is no key behind it that the gate could check, so a compromised or modified app could claim a match it never made.
-  A biometric device-key signature is bound to hardware the attacker does not hold and to a fresh, single-use challenge, so a recording or an overheard phrase gains nothing.
+    A biometric device-key signature is bound to hardware the attacker does not hold and to a fresh, single-use challenge, so a recording or an overheard phrase gains nothing.
 
 ## Decision 3: session shape, revocation and push
 
@@ -67,13 +67,13 @@ The owner's idea: a voice match plus a passphrase counts as authentication. It d
 
 ## Threat model
 
-| Threat                                              | Outcome                                                                                                                                       |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Phone stolen, locked                                | The key needs Face ID or Touch ID; the session cookie alone reaches `session`-tier reads for at most 12 hours. Revoke on the Mac.             |
-| Phone stolen with the passcode                      | A new face or finger invalidates the key (`.biometryCurrentSet`); the passcode does not unlock it. Revoke on the Mac.                          |
-| Recorded or cloned voice, overheard passphrase      | Reaches only what the app gates locally over an open session; never a gate session, step-up or signature.                                  |
-| Replayed signature                                  | Refused: every challenge and nonce is single-use.                                                                                             |
-| Signature from another key                          | Refused: the signature must verify with the enrolled public key of the claimed credential.                                                   |
-| Enrolment by someone else                           | Needs a single-use code from the Mac or a signed ceremony.                                                                                    |
-| Modified app holding a software key                 | Possible only with an enrolment code; the gate cannot tell (no App Attest). Accepted, as with attestation `none` for passkeys.               |
-| Database edit changing a credential's kind          | Detected by the control checkpoint, which records device entries' kind.                                                                     |
+| Threat                                         | Outcome                                                                                                                           |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Phone stolen, locked                           | The key needs Face ID or Touch ID; the session cookie alone reaches `session`-tier reads for at most 12 hours. Revoke on the Mac. |
+| Phone stolen with the passcode                 | A new face or finger invalidates the key (`.biometryCurrentSet`); the passcode does not unlock it. Revoke on the Mac.             |
+| Recorded or cloned voice, overheard passphrase | Reaches only what the app gates locally over an open session; never a gate session, step-up or signature.                         |
+| Replayed signature                             | Refused: every challenge and nonce is single-use.                                                                                 |
+| Signature from another key                     | Refused: the signature must verify with the enrolled public key of the claimed credential.                                        |
+| Enrolment by someone else                      | Needs a single-use code from the Mac or a signed ceremony.                                                                        |
+| Modified app holding a software key            | Possible only with an enrolment code; the gate cannot tell (no App Attest). Accepted, as with attestation `none` for passkeys.    |
+| Database edit changing a credential's kind     | Detected by the control checkpoint, which records device entries' kind.                                                           |

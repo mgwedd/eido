@@ -173,8 +173,7 @@ export function withControlApproval<T>(
         assertionType(credential["kind"]),
         client,
         auth
-      ) !==
-        undefined
+      ) !== undefined
     )
       return refused()
     const storedCount = Number(credential["sign_count"])
