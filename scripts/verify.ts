@@ -46,6 +46,7 @@ const TASKS = [
   { task: "//#check:invariants" },
   { task: "//#check:no-js", always: true },
   { task: "//#check:no-js-fixture", always: true },
+  { task: "//#check:docs-settings", always: true },
   { task: "//#check:no-telemetry", always: true },
   { task: "//#check:no-telemetry-fixture", always: true },
   { task: "//#check:secrets", always: true },

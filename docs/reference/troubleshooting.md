@@ -1,0 +1,84 @@
+# Troubleshooting
+
+Symptom, cause and fix for the problems an owner meets when running the stack on the Mac.
+
+Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with a fix per failure). In the app, Admin shows the same: the Status tab for processes and doctor checks, Connectors for connector health, and the Dev tab (only under `next dev`) for redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
+
+## The stack is not running
+
+- Symptom: the app answers "Core and llama are not running.", Admin start, stop or restart answers `stack_not_running` ("the gate is not running; start the stack with pnpm stack:prod --background"), or `pnpm stack:status` lists no process.
+- Cause: the gate is not up. The supervisor controls only core and llama and refuses to act while the gate is down. A reboot also stops the stack on Windows and Linux (there is no login agent there, ADR 0013), and on a Mac when the login agent is not installed.
+- Fix: run `pnpm stack:prod --background`. To start the stack at login on a Mac, run `pnpm stack:install` (`pnpm stack:status` prints "login agent: not installed (pnpm stack:install starts the stack at login)", or "installed but not loaded; pnpm stack:install loads it"). If a process exits at start, the failure line ends with its log path; read that log (see [Log locations](#log-locations)).
+
+## A setting change had no effect
+
+- Symptom: you edited `stack.env` and nothing changed.
+- Cause: a change applies only when the process that reads it restarts, and an environment variable of the same name wins over the file. The Restart button on the Admin status page restarts only core and llama.
+- Fix: `pnpm stack:stop`, then `pnpm stack:prod --background`. Check that the name is allowlisted: `pnpm stack:setup` and the settings endpoint refuse an unknown key, and a name that is not a `stack.env` key (for example `EIDO_APPROVAL_NUDGE_THRESHOLD`) must be exported in the shell that starts the stack. See [How to read an entry](settings.md#how-to-read-an-entry).
+
+## A connector is unpinned and skipped
+
+- Symptom: Connectors shows "N not pinned", or "<name> signed in. It is not pinned yet, so it stays unused until it is."; sync for that connector never runs; the dev panel hint reads "The connector is not pinned in the gate. Pin it on /connectors." (`connector_unknown`).
+- Cause: the gate has no pinned manifest for the connector, so every read would be refused. Core skips sync for a connector the gate has not pinned. A manifest change disables the pin (`connector_disabled`).
+- Fix: open Admin, Connectors, review the manifest and pin it. Pinning needs a fresh passkey assertion (`docs/gate-signed-control-changes.md`). Then connect the account if it has no credential (`credential_missing`; see `infra/connectors.md`).
+
+## Egress refused
+
+- Symptom: a Google or SimpleFIN connector shows an error carrying a code such as `connector_open` or `daily_limit` in its last error or in core's log.
+- Cause: the gate's read proxy refused the request. The codes and what they mean:
+  - `connector_unknown`: not pinned; pin it on `/connectors`.
+  - `connector_disabled`: the gate turned it off, usually after a manifest change; pin it again.
+  - `connector_open`: the gate stopped reads after repeated failures; it retries on its own after the backoff. `connector_backoff` is the wait after one failure.
+  - `credential_missing`, `credential_invalid`, `grant_revoked`, `token_refresh_failed`: the credential is absent, unusable, revoked by the provider, or could not be refreshed; reconnect the connector in Admin, Connectors (check the network first for `token_refresh_failed`).
+  - `control_state_unverified`: the control checkpoint does not verify, so nothing is routed; see `infra/control-checkpoint.md`.
+  - `global_host_denied`, `connector_host_denied`, `connector_route_denied`, `operation_route_denied`: the host, method or path is outside the allowlist or the pinned manifest; re-pin after a manifest change.
+  - `write_operation_denied`: the request matches a write; the egress proxy serves reads only.
+  - `daily_limit`: the connector's daily request budget is spent and resets tomorrow (`EIDO_GOOGLE_DAILY_REQUESTS`, ADR 0014 Google).
+  - `upstream_timeout`, `upstream_failure`: the provider did not answer or failed; wait and retry.
+- Fix: the fix is the one named per code. The Admin Dev tab (under `next dev`) shows the hint for each code. The audit row keeps only a hash of the reason, so the code is found in the connector's last error and core's log.
+
+## The llama LaunchAgent is not installed
+
+- Symptom: starting llama from Admin answers "com.eido.llama-server is not installed; run pnpm --filter @eido/infra llama install", or "llama-server runs under launchd, on macOS only so far (#629)" on another platform.
+- Cause: the `com.eido.llama-server` LaunchAgent was never installed, or you are not on a Mac. Until a model is downloaded and the agent installed, inference is off and the stack starts without it.
+- Fix: run `pnpm --filter @eido/infra llama install`, then `pnpm --filter @eido/infra llama status`. Download and switch models from Admin, Model (or `llama fetch` and `llama use <id>`); the steps are in `infra/llama-server.md`. A model that has not passed the chat template check is refused.
+
+## Messages: the reader is missing or has no Full Disk Access
+
+- Symptom: `pnpm stack:doctor` reports the Messages reader as "not installed (optional)", "not running; log in as the owner and check ~/Library/Logs/eido-dev/messages-reader.err.log", "the socket refused this account", or "no Full Disk Access". The Messages connector reads nothing.
+- Cause: Messages are read by a separate process, `eido-messages-reader`, in the owner's login session; macOS lets it open the Messages database only with Full Disk Access (ADR 0014 Messages). The gate serves no Messages read unless `EIDO_MESSAGES_READER_SOCKET` and `EIDO_MESSAGES_READER_UID` are both set, and the socket must be owned by that user with no group or world write bit.
+- Fix by message:
+  - "not installed (optional)": add `--messages-reader <path to eido-messages-reader>` to the plane plan and apply it (`infra/plane-split.md`).
+  - "not running": log in as the owner, read `~/Library/Logs/eido-dev/messages-reader.err.log`, or run the plane plan again.
+  - "the socket refused this account": run the plane plan again to restore the directory's mode and ACL.
+  - "no Full Disk Access": in System Settings, Privacy & Security, Full Disk Access, add and enable `eido-messages-reader`, then run `launchctl kickstart -k gui/$(id -u)/<the reader's launchd label>` (the doctor prints the exact label and path).
+  - "its answer does not match the reader contract": the reader and this checkout are different versions; reinstall the reader from this checkout.
+
+## The backup shows "No backup yet" or "Stale"
+
+- Symptom: Settings, Data shows "No backup yet", or a time marked Stale.
+- Cause: the gate reads the `backup-last-success` stamp in `EIDO_BACKUP_LOG_DIR` (or `EIDO_BACKUP_STAMP_FILE`). It is missing before the first successful backup, and older than 36 hours means stale.
+- Fix: run the backup (`infra/backup-restore.md`); `EIDO_BACKUP_REPO` must name the restic repository on the backup drive. The stamp is written only on success.
+
+## Port clash at start
+
+- Symptom: the stack refuses to start with "EIDO_WEB_PORT, EIDO_CORE_PORT and EIDO_GATE_PHONE_PORT must differ", or the egress port clashes with one of them.
+- Cause: two of the web (3000), core (8789), phone (8791) and egress (8792) ports are set to the same value, or another program holds one.
+- Fix: set distinct values in `stack.env` and restart.
+
+## Gate refuses to start with EIDO_BRIDGE_ALLOW_SELF_SIGNED
+
+- Symptom: the gate exits at start with "EIDO_BRIDGE_ALLOW_SELF_SIGNED is unsupported; pin Bridge's certificate".
+- Cause: the setting is set, even to `0`. The gate no longer supports it.
+- Fix: remove the line from `stack.env` and the environment, set `EIDO_BRIDGE_CERT_PATH` and `EIDO_BRIDGE_CERT_SHA256`, and restart.
+
+## Log locations
+
+- Stack processes (gate, core, web, edge and egress where present): one file per process, `<log dir>/<name>.log`. The log dir is `EIDO_STACK_LOG_DIR`, by default `~/Library/Logs/eido-dev` on macOS, `logs` under the stack directory on Windows, and `$XDG_STATE_HOME/eido-dev/logs` (or `~/.local/state/eido-dev/logs`) on Linux. `pnpm stack:prod --background` prints each process's log path at start.
+- Login agent: `stack.out.log` and `stack.err.log` in the same directory.
+- Messages reader: `~/Library/Logs/eido-dev/messages-reader.err.log`.
+- Plane daemons (split plane): `/Library/Logs/Eido`; `pnpm stack:status` names the log when a daemon is loaded but not running.
+- Supervisor lines (`supervisor | ...`, `llama | ...`) go to the supervisor's output.
+- Backup: `EIDO_BACKUP_LOG_DIR`, by default `~/Library/Logs/eido`.
+- In the app under `next dev`, the Dev tab (`/dev/diagnostics`) shows redacted gate, core and web logs (at most 200 rows per file, refreshed every 10 seconds), connector health, probes of the gate and core, and which settings the web process sees.
+- Logs never hold tokens or message bodies by design; if you find one, treat it as a bug.

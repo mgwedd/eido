@@ -1,0 +1,81 @@
+# Behavior
+
+What Eido does on its own and what it asks you for, from the owner's side: reads, writes, approvals, models, sync, the Ask panel and the dev panel.
+
+Settings named here are explained in [settings.md](settings.md). When something does not behave as described, see [troubleshooting.md](troubleshooting.md). Decisions behind the rules are in `docs/adr/`.
+
+## The rules that never change
+
+- Only the gate (`packages/gate`) holds credentials and executes external writes (`docs/adr/0001-gate-package.md`). Core, web and the models never see a token.
+- Every external write needs a signed approval from you.
+- There are no tools for money movement or permanent deletes.
+- The audit log is append-only.
+- Inference is local by default. Mail, calendar, file, finance and message content never leave the Mac.
+
+## Connector reads
+
+- A connector is a source of data: Gmail, Google Calendar and Drive, Proton Mail through Bridge, SimpleFIN, Apple Calendar, Things, Messages and local files. Setup and per-connector details are in `infra/connectors.md`.
+- A connector reads only after the gate has pinned its manifest (the hosts, routes and daily limit it may use). A connector the gate has not pinned is skipped; see [A connector is unpinned and skipped](troubleshooting.md#a-connector-is-unpinned-and-skipped).
+- Network reads for Google and SimpleFIN go through the gate's egress proxy, which attaches the credential, checks the host and route against the pinned manifest and the global allowlist, applies the daily limit, and refuses anything that is not a read. A refusal carries a code; the codes are listed in [Egress refused](troubleshooting.md#egress-refused).
+- Local sources (Apple Calendar through the helper, Things, Messages, files) are read through gate-owned helper processes and sockets, not by core directly. The Messages reader needs Full Disk Access (`docs/adr/0014-messages.md`); files are covered in `docs/local-files.md` and `docs/adr/0006-native-file-helper.md`.
+- Stored material is checked for integrity and kept at rest as `docs/adr/0007-data-at-rest-boundary.md` and `docs/adr/0008-stored-material-integrity.md` describe.
+
+## Connector writes
+
+- A write starts as a proposal: an intent that core or the model drafts. Nothing leaves the Mac from a proposal.
+- You approve an intent on your phone or in the app. The approval is signed with your passkey and bound to the exact intent by its hash.
+- The gate then loads the stored, schema-validated intent, checks its hash and the approval reference, resolves the pinned connector operation and executes it through a gate-owned transport (`docs/gate-executor.md`). There is no browser or HTTP write proxy, and the web and core processes cannot write on their own.
+- An intent with no valid approval, a changed body, or an operation outside the pinned manifest is refused and the refusal is audited.
+
+## Approvals and passkeys
+
+- Approving a write and changing control state both need a WebAuthn assertion from an enrolled, non-revoked passkey. The web app never holds the signing key; the browser asks the device.
+- Control changes are signed too: pinning a connector manifest (`manifest.pin`) and changing a permission override (`policy.set`) each need a fresh assertion (`docs/gate-signed-control-changes.md`). Control state is anchored to a checkpoint; if it does not verify, the gate routes nothing (`docs/adr/0005-control-state-anchor.md`, `infra/control-checkpoint.md`).
+- Enrolling a new device uses a single-use enrolment code, valid for ten minutes. Revoking a device in Settings, Devices and passkeys stops its approvals from then on.
+- The approval queue lists pending approvals. When enough wait at once, the gate sends a nudge push (`EIDO_APPROVAL_NUDGE_THRESHOLD` and `EIDO_APPROVAL_NUDGE_WINDOW_MS`).
+- Sign-in to the web app is separate from approval and is set up as `docs/adr/0011-web-sign-in-secrets.md` and `docs/auth0-setup.md` describe.
+
+## Local and remote models
+
+- Every request runs on the local model (llama-server under a LaunchAgent on the Mac) unless all of these hold: the task kind is on the remote-eligible list in code, you signed an assignment for it, and the request goes through the gate (`docs/adr/0012-remote-inference-buckets.md`, `docs/adr/0014-google-stays-on-rest.md` for the Google boundary).
+- With no signed assignment, every request runs locally. This is the shipped state.
+- Mail, calendar, file, finance and message content, and any fenced material, never go to a remote model, whatever the assignment says.
+- Models and the llama LaunchAgent are managed from Admin, Model or with `pnpm --filter @eido/infra llama` (`infra/llama-server.md`). A model must pass the chat template check before it is used.
+- Text read from outside (mail bodies, web pages, messages) is treated as untrusted when it reaches a model. How well that holds is measured in `docs/injection-eval.md` and `docs/eval.md`.
+
+## Sync
+
+Core pulls from each pinned connector on a timer. Intervals in the code (`packages/core/src/main.ts`):
+
+| Job                                | Interval   |
+| ---------------------------------- | ---------- |
+| Gmail, Proton Mail, Apple Calendar | 5 minutes  |
+| Things, Messages, Drive            | 60 seconds |
+| Conversation digest sweep          | 60 seconds |
+| Triage tick                        | 15 minutes |
+| Extraction backfill tick           | 5 minutes  |
+
+- SimpleFIN syncs on the same 5-minute timer, or once a day at `EIDO_SIMPLEFIN_SYNC_TIME` when that is set, within SimpleFIN's 24 requests a day.
+- Reply drafts and proposals are each limited to 30 per hour, and at most 5 proposal intents are kept per request.
+- A failed read backs off; the gate opens the connector after repeated failures and closes it again by itself (`connector_open`).
+- A connector the gate has not pinned is skipped, not queued.
+- Reply tracking is described in `docs/reply-tracking.md`; mobile push in `docs/push-reliability.md`.
+
+## Ask panel
+
+- The Ask panel answers from your local index with the local model. It cites the items it used.
+- It can draft a proposal, which becomes an intent waiting for your approval like any other. It cannot execute a write and cannot change settings.
+- The MCP toolkit in the panel is covered by its own issue and is not described here until it ships.
+
+## Dev panel
+
+- The dev panel exists only under `next dev` (`NODE_ENV` is `development`). A production build has no `/dev/diagnostics` route and no Dev tab.
+- It shows redacted gate, core and web logs (at most 200 rows per file, refreshed every 10 seconds), connector health with the egress hint for each code, probes of the gate and core, and the `EIDO_*` setting names the web process sees as set or unset. It never shows a value.
+- It is read-only: it cannot restart a process or change a setting.
+
+## Settings and restarts
+
+- Settings live in `stack.env`, in the process environment, or, for a few, in the app. The environment wins over the file.
+- A change applies when the process that reads it restarts. The Restart control on Admin covers core and llama only; gate, web, edge and egress settings need `pnpm stack:stop` and `pnpm stack:prod --background`. The entry for each name says which applies.
+- Keys that grant trust (vault file, self-signed certificate allowance, plane, core role key, helper paths) are refused through the settings API and can be written only by the local setup command (`pnpm stack:setup`).
+- The stack and its planes are described in `infra/README.md`, `infra/plane-split.md` and `docs/adr/0003-plane-split.md`; the Mac-only host decision is `docs/adr/0013-host-is-mac-only.md`.
