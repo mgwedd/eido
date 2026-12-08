@@ -55,7 +55,9 @@ const cleanups: (() => void)[] = []
 afterEach(() => {
   current?.cleanup()
   current = undefined
-  for (const cleanup of cleanups.splice(0)) cleanup()
+  // Last in, first out: a database closes before its directory is removed (Windows refuses
+  // to remove an open file).
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup()
 })
 
 function db(): DatabaseSync {
