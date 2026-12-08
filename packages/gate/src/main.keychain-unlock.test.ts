@@ -69,7 +69,7 @@ describe("gateConfig with EIDO_GATE_KEYCHAIN_UNLOCK (#821)", () => {
   })
 })
 
-const AT: unknown = expect.any(String)
+const TS: unknown = expect.any(String)
 function logLines(): unknown[] {
   return readFileSync(join(dir, "gate", GATE_LOG_FILE), "utf8")
     .trim()
@@ -125,7 +125,7 @@ describe("runGate keychain unlock (#821)", () => {
     expect(opened.slice(0, 2)).toEqual(["unlock", "checkpoint"])
     expect(opened.slice(2)).toContain("vault")
     expect(logLines()[0]).toEqual({
-      at: AT,
+      ts: TS, level: "info", component: "gate",
       event: "keychain_unlocked",
     })
   })
@@ -170,7 +170,7 @@ describe("runGate keychain unlock (#821)", () => {
         expect(bridge).toHaveBeenCalledTimes(reason === "locked" ? 1 : 0)
         expect(opened).toEqual(["unlock"])
         expect(logLines()).toEqual([
-          { at: AT, event: "keychain_unlock_failed", reason },
+          { ts: TS, level: "error", component: "gate", event: "keychain_unlock_failed", reason },
         ])
       }
     )
@@ -183,7 +183,7 @@ describe("runGate keychain unlock (#821)", () => {
     expect(opened).toEqual(["unlock"])
     expect(logLines()).toEqual([
       {
-        at: AT,
+        ts: TS, level: "error", component: "gate",
         event: "keychain_unlock_failed",
         reason: "helper",
       },

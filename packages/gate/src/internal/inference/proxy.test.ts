@@ -99,6 +99,8 @@ type RigOptions = {
   timeoutMs?: number
 }
 
+const ANY_MS: unknown = expect.any(Number)
+
 const REQUEST = {
   kind: "ask.plan",
   system: SYSTEM,
@@ -140,7 +142,8 @@ function rig(options: RigOptions = {}): Rig {
     vault,
     sensitivity: () => SENSITIVITY,
     headroom: options.headroom ?? { kind: "tcp", host: "127.0.0.1", port: 1 },
-    log: (event, fields) => logged.push(JSON.stringify([event, fields])),
+    log: (event, fields, level) =>
+      logged.push(JSON.stringify([event, fields, level])),
     fetch: fetchVendor,
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.timeoutMs === undefined
@@ -429,6 +432,20 @@ describe("refusals send nothing to the vendor", () => {
       vendor: "anthropic",
       model: "example-model",
     })
+    expect(rigged.logged.map((line): unknown => JSON.parse(line))).toEqual([
+      [
+        "inference.remote",
+        {
+          target: "anthropic",
+          kind: "ask.plan",
+          status: "refused",
+          reason: "no_key",
+          headroom: "off",
+          ms: ANY_MS,
+        },
+        "warn",
+      ],
+    ])
   })
 
   it("a key stored for another vendor", async () => {
@@ -712,6 +729,18 @@ describe("the audit row", () => {
     expect(reply.status).toBe(200)
     for (const secret of [PROMPT, SYSTEM, KEY, REPLY_TEXT])
       expect(rest).not.toContain(secret)
+    expect(JSON.parse(rigged.logged[0] ?? "null")).toEqual([
+      "inference.remote",
+      {
+        target: "anthropic",
+        kind: "ask.plan",
+        status: "ok",
+        reason: null,
+        headroom: "off",
+        ms: ANY_MS,
+      },
+      "info",
+    ])
   })
 })
 

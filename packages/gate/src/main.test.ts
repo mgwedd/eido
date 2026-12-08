@@ -270,6 +270,13 @@ describe("gateConfig", () => {
       controlSocketPath: "/d/control.sock",
       webAuthn: WEBAUTHN,
       headroom: { kind: "tcp", host: "127.0.0.1", port: 8787 },
+      settingNames: [
+        "EIDO_GATE_CONTROL_SOCKET",
+        "EIDO_GATE_DATA_DIR",
+        "EIDO_GATE_SOCKET",
+        "EIDO_WEBAUTHN_ORIGIN",
+        "EIDO_WEBAUTHN_RP_ID",
+      ],
     })
   })
   it("reads where Headroom answers from EIDO_HEADROOM_URL or EIDO_HEADROOM_SOCKET, loopback only (#1056)", () => {
@@ -658,7 +665,7 @@ describe("runGate", () => {
           ? parsed.event
           : undefined
       })
-    expect(events).toEqual(["started", "request", "stopped"])
+    expect(events).toEqual(["started", "request.start", "request.end", "stopped"])
   }, 60_000)
 
   it("stops the gate again when a socket cannot be opened", async () => {
