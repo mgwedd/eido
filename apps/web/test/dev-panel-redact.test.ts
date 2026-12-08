@@ -247,7 +247,7 @@ describe("parseDiagnostics", () => {
     generatedAt: "2026-12-01T10:00:00.000Z",
     mode: "development",
     dirs: { stack: "/s", logs: "/l", gateData: "/g" },
-    settings: [{ name: "EIDO_DEV_PANEL", set: true }],
+    settings: [{ name: "EIDO_GATE_DATA_DIR", set: true }],
     probes: [
       {
         service: "gate",
@@ -319,7 +319,7 @@ describe("parseDiagnostics", () => {
     expect(parseDiagnostics({ ...valid, logs: "none" })).toBeNull()
     expect(parseDiagnostics({ ...valid, logs: [null] })).toBeNull()
     expect(
-      parseDiagnostics({ ...valid, settings: ["EIDO_DEV_PANEL"] })
+      parseDiagnostics({ ...valid, settings: ["EIDO_GATE_DATA_DIR"] })
     ).toBeNull()
     expect(parseDiagnostics({ ...valid, probes: [7] })).toBeNull()
     expect(

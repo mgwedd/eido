@@ -64,7 +64,7 @@ export function server(rows: {
     mode: "development",
     dirs: { stack: "/stack", logs: "/logs", gateData: "/stack/gate" },
     settings: [
-      { name: "EIDO_DEV_PANEL", set: true },
+      { name: "EIDO_GATE_DATA_DIR", set: true },
       { name: "EIDO_TAILNET_HOST", set: false },
     ],
     probes: [

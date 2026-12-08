@@ -124,7 +124,7 @@ describe("AdminDevView", () => {
       expect(text).toContain(
         "The connector is not pinned in the gate. Pin it on /connectors."
       )
-      expect(text).toContain("EIDO_DEV_PANEL set")
+      expect(text).toContain("EIDO_GATE_DATA_DIR set")
       expect(text).toContain("EIDO_TAILNET_HOST unset")
       expect(text).toContain("core.log missing")
       expect(text).toContain("passkeyenrolled, no session")

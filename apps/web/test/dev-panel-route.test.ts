@@ -54,7 +54,6 @@ beforeEach(async () => {
   setWebSessionPublicKey(x)
   dir = await mkdtemp(join(tmpdir(), "dev-panel-route-"))
   vi.stubEnv("NODE_ENV", "development")
-  vi.stubEnv("EIDO_DEV_PANEL", "1")
   vi.stubEnv("AUTH0_DOMAIN", "")
   vi.stubEnv("EIDO_STACK_DIR", dir)
   vi.stubEnv("EIDO_STACK_LOG_DIR", join(dir, "logs"))
@@ -108,14 +107,7 @@ describe("GET /dev/diagnostics", () => {
       expect(body).not.toContain(secret)
   })
 
-  it("is 404 when the panel is not enabled", async () => {
-    vi.stubEnv("EIDO_DEV_PANEL", "")
-    const response = await GET(request(mint(privateKey, exp())))
-    expect(response.status).toBe(404)
-    expect(await response.text()).toBe("")
-  })
-
-  it("is 404 in a production build even with the flag set", async () => {
+  it("is 404 in a production build", async () => {
     vi.stubEnv("NODE_ENV", "production")
     expect((await GET(request(mint(privateKey, exp())))).status).toBe(404)
   })
