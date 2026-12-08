@@ -10,6 +10,14 @@ import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
 import { AdminDevSkeleton } from "@/components/skeletons"
+import {
+  COPY_WINDOWS,
+  copiedNotice,
+  copyLogs,
+  copyTrace,
+  DEFAULT_WINDOW,
+  type CopyWindow,
+} from "@/lib/dev-panel/copy"
 import { EGRESS_HINTS, type EgressReason } from "@/lib/dev-panel/egress"
 import {
   LEVELS,
@@ -44,11 +52,15 @@ export const ALL_FILTERS: Filters = {
   levels: [...LEVELS],
 }
 
+/** Every log row the server read, all files merged, newest first. */
+export function allRows(data: PanelData): LogRow[] {
+  if (data.server === null) return []
+  return mergeLogs(data.server.logs.map((source) => source.rows))
+}
+
 /** The merged log rows the filters let through, newest first. */
 export function visibleRows(data: PanelData, filters: Filters): LogRow[] {
-  if (data.server === null) return []
-  const rows = mergeLogs(data.server.logs.map((source) => source.rows))
-  return rows.filter(
+  return allRows(data).filter(
     (row) =>
       filters.services.includes(row.service) &&
       filters.levels.includes(row.level)
@@ -187,17 +199,53 @@ function ConnectorsCard({ data }: { data: PanelData }) {
   )
 }
 
+function TraceCopy({
+  data,
+  trace,
+  onCopy,
+}: {
+  data: PanelData
+  trace: string
+  onCopy: OnCopy
+}) {
+  return (
+    <>
+      <code className="font-mono" title={trace}>
+        trace {trace.slice(0, 8)}
+      </code>
+      <Button
+        size="xs"
+        variant="ghost"
+        onClick={() => {
+          const copied = copyTrace(allRows(data), trace)
+          onCopy(
+            copied.text,
+            copiedNotice("trace", copied.count),
+            "Could not copy the trace."
+          )
+        }}
+      >
+        <Copy aria-hidden />
+        Copy trace
+      </Button>
+    </>
+  )
+}
+
 function LogCard({
   data,
   rows,
   filters,
   onFilters,
+  onCopy,
 }: {
   data: PanelData
   rows: LogRow[]
   filters: Filters
   onFilters: (filters: Filters) => void
+  onCopy: OnCopy
 }) {
+  const [span, setSpan] = React.useState<CopyWindow>(DEFAULT_WINDOW)
   const server = data.server
   const total =
     server?.logs.reduce((sum, source) => sum + source.rows.length, 0) ?? 0
@@ -210,7 +258,7 @@ function LogCard({
   else if (total === 0)
     message = {
       role: "status",
-      text: "No lines in the gate, core or web logs.",
+      text: "No lines in the gate, core, web or supervisor logs.",
     }
   else if (rows.length === 0)
     message = { role: "status", text: "No lines match the filters." }
@@ -259,6 +307,40 @@ function LogCard({
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <ToggleGroup
+              aria-label="Copy window"
+              variant="outline"
+              size="sm"
+              value={[span.value]}
+              onValueChange={(next) => {
+                const picked = COPY_WINDOWS.find((w) => next.includes(w.value))
+                if (picked !== undefined) setSpan(picked)
+              }}
+            >
+              {COPY_WINDOWS.map((option) => (
+                <ToggleGroupItem key={option.value} value={option.value}>
+                  {option.label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={server === null}
+              onClick={() => {
+                const copied = copyLogs(allRows(data), new Date(), span)
+                onCopy(
+                  copied.text,
+                  copiedNotice("logs", copied.count),
+                  "Could not copy the logs."
+                )
+              }}
+            >
+              <Copy aria-hidden />
+              Copy logs
+            </Button>
+          </div>
         </div>
         {server === null ? null : (
           <ul aria-label="Log files" className="flex flex-wrap gap-2">
@@ -310,6 +392,9 @@ function LogCard({
                     <code className="font-mono">{row.event}</code>
                   ) : null}
                   {row.at ? <time dateTime={row.at}>{row.at}</time> : null}
+                  {row.trace === null ? null : (
+                    <TraceCopy data={data} trace={row.trace} onCopy={onCopy} />
+                  )}
                 </span>
                 <span className="font-mono text-xs break-all">{row.text}</span>
                 {row.reason ? <Reason reason={row.reason} /> : null}
@@ -366,6 +451,9 @@ function ConfigCard({ data }: { data: PanelData }) {
   )
 }
 
+/** Puts `text` on the clipboard and shows `done`, or `failed` when the browser refuses. */
+export type OnCopy = (text: string, done: string, failed: string) => void
+
 export type DevBodyProps = {
   state: PanelState
   filters: Filters
@@ -374,7 +462,7 @@ export type DevBodyProps = {
   onFilters: (filters: Filters) => void
   onTogglePause: () => void
   onRefresh: () => void
-  onCopy: (report: string) => void
+  onCopy: OnCopy
 }
 
 /** The panel for a given state; the container below owns the reads and the timer. */
@@ -411,7 +499,12 @@ export function DevBody({
           variant="outline"
           disabled={data === null}
           onClick={() => {
-            if (data !== null) onCopy(buildReport(data, rows))
+            if (data !== null)
+              onCopy(
+                buildReport(data, rows),
+                "Report copied.",
+                "Could not copy the report."
+              )
           }}
         >
           <Copy aria-hidden />
@@ -452,6 +545,7 @@ export function DevBody({
             rows={rows}
             filters={filters}
             onFilters={onFilters}
+            onCopy={onCopy}
           />
           <ConfigCard data={data} />
         </>
@@ -492,12 +586,12 @@ export function AdminDevView() {
     return () => clearInterval(timer)
   }, [paused])
 
-  const copy = async (report: string) => {
+  const copy = async (text: string, done: string, failed: string) => {
     try {
-      await navigator.clipboard.writeText(report)
-      setNotice("Report copied.")
+      await navigator.clipboard.writeText(text)
+      setNotice(done)
     } catch {
-      setNotice("Could not copy the report.")
+      setNotice(failed)
     }
   }
 
@@ -510,7 +604,7 @@ export function AdminDevView() {
       onFilters={setFilters}
       onTogglePause={() => setPaused((p) => !p)}
       onRefresh={() => setTick((n) => n + 1)}
-      onCopy={(report) => void copy(report)}
+      onCopy={(text, done, failed) => void copy(text, done, failed)}
     />
   )
 }

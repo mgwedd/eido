@@ -59,7 +59,7 @@ describeStates("dev panel", [
     render: body(ready(emptyLogs)),
     role: "status",
     selector: `[role="status"]${LOG}`,
-    message: "No lines in the gate, core or web logs.",
+    message: "No lines in the gate, core, web or supervisor logs.",
   },
   {
     state: "error",

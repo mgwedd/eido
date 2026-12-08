@@ -24,21 +24,48 @@ export const gateDown: GateRead = {
   control: { kind: "unreachable" },
 }
 
+/** A trace id shared by the gate and core rows of one request. */
+export const TRACE = "a1b2c3d4e5f60718"
+
 export const gateLog: LogRow[] = [
   {
     service: "gate",
     at: "2026-12-01T10:00:03.000Z",
     level: "warn",
-    event: "egress_refused",
-    text: "core GET /egress/simplefin 403 reason=connector_unknown",
+    component: "gate",
+    event: "egress.refused",
+    trace: TRACE,
+    fields: {
+      route: "/egress/simplefin",
+      status: 403,
+      reason: "connector_unknown",
+    },
+    text: "route=/egress/simplefin status=403 reason=connector_unknown",
     reason: "connector_unknown",
   },
   {
     service: "gate",
     at: "2026-12-01T10:00:01.000Z",
     level: "info",
+    component: "gate",
     event: "listening",
-    text: "phone",
+    trace: null,
+    fields: { listener: "phone" },
+    text: "listener=phone",
+    reason: null,
+  },
+]
+
+export const coreLog: LogRow[] = [
+  {
+    service: "core",
+    at: "2026-12-01T10:00:02.500Z",
+    level: "info",
+    component: "core",
+    event: "request.start",
+    trace: TRACE,
+    fields: { route: "/sync/simplefin" },
+    text: "route=/sync/simplefin",
     reason: null,
   },
 ]
@@ -48,7 +75,10 @@ export const webLog: LogRow[] = [
     service: "web",
     at: null,
     level: "error",
-    event: null,
+    component: "web",
+    event: "output",
+    trace: null,
+    fields: { msg: "Error: listen EADDRINUSE" },
     text: "Error: listen EADDRINUSE",
     reason: null,
   },
@@ -58,6 +88,7 @@ export function server(rows: {
   gate: LogRow[]
   core: LogRow[]
   web: LogRow[]
+  supervisor?: LogRow[]
 }): Diagnostics {
   return {
     generatedAt: "2026-12-01T10:00:05.000Z",
@@ -93,10 +124,16 @@ export function server(rows: {
       {
         service: "core",
         file: "/logs/core.log",
-        state: "missing",
+        state: rows.core.length === 0 ? "missing" : "ok",
         rows: rows.core,
       },
       { service: "web", file: "/logs/web.log", state: "ok", rows: rows.web },
+      {
+        service: "supervisor",
+        file: "/logs/supervisor.log",
+        state: "ok",
+        rows: rows.supervisor ?? [],
+      },
     ],
   }
 }
