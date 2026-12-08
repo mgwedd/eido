@@ -37,6 +37,11 @@
           "current": {
             "type": "boolean",
             "description": "True for the passkey that opened the session making this request."
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["passkey", "device"],
+            "description": "A browser passkey or the native app's Secure Enclave device key (ADR 0016)."
           }
         },
         "required": ["fingerprint", "createdAt", "revokedAt", "current"],

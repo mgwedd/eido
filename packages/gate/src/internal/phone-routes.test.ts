@@ -96,6 +96,8 @@ import {
   controlAuthorization,
   loggedText,
   registration,
+  deviceRegistration,
+  testDeviceKey,
   FILE_OPS,
   MAIL_OPS,
   THINGS_OPS,
@@ -880,6 +882,7 @@ describe("phoneHandler: authenticated settings reads", () => {
       createdAt: START.toISOString(),
       revokedAt: null,
       current: true,
+      kind: "passkey",
     })
 
     const permissions = await call("GET", "/permissions", { cookie })
@@ -3035,6 +3038,68 @@ describe("phoneHandler: passkey enrolment with a code (#202)", () => {
       revoked: false,
       sessionExpiresAt: "2026-10-19T20:00:00.000Z",
     })
+  })
+
+  it("enrols a device key at /device/enroll, signs the app in, and refuses a malformed body", async () => {
+    const enrolmentCode = issue()
+    const key = testDeviceKey()
+    const malformed = await call("POST", "/device/enroll", {
+      body: { code: enrolmentCode, registration: { credentialId: 1 } },
+    })
+    expect([malformed.status, code(malformed)]).toEqual([
+      400,
+      "invalid_request",
+    ])
+    const passkeyEnvelope = await call("POST", "/device/enroll", {
+      body: {
+        code: enrolmentCode,
+        registration: deviceRegistration(
+          key,
+          await challengeFor(enrolmentCode),
+          {
+            type: "webauthn.create",
+          }
+        ),
+      },
+    })
+    expect([passkeyEnvelope.status, code(passkeyEnvelope)]).toEqual([
+      403,
+      "verification_failed",
+    ])
+    expect(passkeyEnvelope.headers?.["set-cookie"]).toBeUndefined()
+    const reply = await call("POST", "/device/enroll", {
+      body: {
+        code: enrolmentCode,
+        registration: deviceRegistration(
+          key,
+          await challengeFor(enrolmentCode)
+        ),
+      },
+    })
+    expect(reply.status).toBe(200)
+    expect(validateGateEnrolled(reply.body).ok).toBe(true)
+    expect(credentialIds()).toEqual([key.credentialId])
+    expect(codeUsed(enrolmentCode)).toBe(true)
+    const rawCookies = reply.headers?.["set-cookie"]
+    const cookies: readonly string[] =
+      typeof rawCookies === "string" ? [rawCookies] : (rawCookies ?? [])
+    const cookie = (cookies[0] ?? "").split(";")[0] ?? ""
+    expect(cookie).toMatch(/^eido_gate_session=[A-Za-z0-9_-]{43}$/)
+    expect(cookies[1]).toMatch(/^eido_web_session=/)
+    expect((await call("GET", "/passkeys", { cookie })).body).toMatchObject({
+      passkeys: [{ kind: "device", current: true }],
+    })
+  })
+
+  it("answers 429 busy to repeated device enrolments in a minute", async () => {
+    const body = { code: "short-code-xxxxxxxx", registration: {} }
+    for (let i = 0; i < 30; i++) {
+      expect((await call("POST", "/device/enroll", { body })).status).not.toBe(
+        429
+      )
+    }
+    const refused = await call("POST", "/device/enroll", { body })
+    expect([refused.status, code(refused)]).toEqual([429, "busy"])
   })
 
   it("reports no enrolment before the code is used", async () => {

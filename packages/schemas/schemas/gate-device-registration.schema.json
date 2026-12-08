@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateDeviceRegistration",
+  "description": "The native app's Secure Enclave device key enrolment (ADR 0016), each binary field as unpadded base64url. authenticatorData and clientDataJSON are built as a WebAuthn authenticator would, with clientData type eido.device.create over the challenge from the enrol options, and signed with the new key as proof of possession.",
+  "type": "object",
+  "properties": {
+    "credentialId": {
+      "type": "string",
+      "minLength": 43,
+      "maxLength": 43,
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "description": "base64url(SHA-256(publicKey DER)); the gate checks it."
+    },
+    "clientDataJSON": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "authenticatorData": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "SHA-256(rpId), flags with user presence and user verification set, and a 4-byte counter."
+    },
+    "publicKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "description": "The P-256 public key as SubjectPublicKeyInfo DER."
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "description": "DER ECDSA P-256 SHA-256 signature over authenticatorData || SHA-256(clientDataJSON)."
+    }
+  },
+  "required": [
+    "credentialId",
+    "clientDataJSON",
+    "authenticatorData",
+    "publicKey",
+    "signature"
+  ],
+  "additionalProperties": false
+}

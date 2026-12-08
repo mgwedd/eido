@@ -1,4 +1,5 @@
 import {
+  validateGateDeviceEnrolRequest,
   validateGateEnrolOptionsRequest,
   validateGateEnrolRequest,
   validateGateRecoveryCancelRequest,
@@ -16,8 +17,10 @@ import type {
 } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
+import type { EnrolResult } from "../credentials"
 import {
   beginPhoneRegistration,
+  enrolDeviceWithCode,
   enrolWithCode,
   recoverWithKey,
 } from "../credentials"
@@ -77,6 +80,36 @@ export async function enrolRoute(
     now,
     keys
   )
+  return enrolledReply(result)
+}
+
+/**
+ * Enrols the native app's Secure Enclave device key (ADR 0016) with an enrolment code, over a
+ * challenge from the same enrol options route a passkey uses.
+ */
+export async function deviceEnrolRoute(
+  state: PhoneState,
+  request: GateRequest,
+  now: Clock
+): Promise<Reply> {
+  const body = await jsonBody(request)
+  if (!body.ok) return body.reply
+  const checked = validateGateDeviceEnrolRequest(body.value)
+  if (!checked.ok) return invalid("a device enrolment request", checked.errors)
+  const keys = state.webSessionKeyPair ?? getOrCreateWebSessionKeys(state.db)
+  return enrolledReply(
+    enrolDeviceWithCode(
+      state.db,
+      state.webAuthn,
+      checked.value.code,
+      checked.value.registration,
+      now,
+      keys
+    )
+  )
+}
+
+function enrolledReply(result: EnrolResult): Reply {
   if (!result.ok) return apiError(403, "verification_failed", ENROL_REFUSED)
   const enrolled: GateEnrolled = {
     expiresAt: result.expiresAt.toISOString(),

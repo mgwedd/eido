@@ -371,12 +371,14 @@ describe("listPasskeys and revokeByFingerprint", () => {
         createdAt: "2026-10-01T00:00:00.000Z",
         revokedAt: null,
         current: false,
+        kind: "passkey",
       },
       {
         fingerprint: fingerprint("Y3JlZC1uZXc"),
         createdAt: "2026-10-02T00:00:00.000Z",
         revokedAt: null,
         current: false,
+        kind: "passkey",
       },
     ])
   })

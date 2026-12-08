@@ -31,7 +31,7 @@ describe("openControlDb", () => {
     { timeout: DISK_TIMEOUT_MS },
     () => {
       const db = openControlDb(tempPath())
-      expect(version(db)).toBe(24)
+      expect(version(db)).toBe(25)
       const connectorColumns = db
         .prepare("PRAGMA table_info(connectors)")
         .all()
@@ -72,7 +72,7 @@ describe("openControlDb", () => {
       )
       first.close()
       const second = openControlDb(path) // re-running migration 1 would throw "table already exists"
-      expect(version(second)).toBe(24)
+      expect(version(second)).toBe(25)
       expect(
         second.prepare("SELECT COUNT(*) AS n FROM audit_log").get()?.["n"]
       ).toBe(1)
@@ -82,7 +82,7 @@ describe("openControlDb", () => {
 
   it("works with :memory:", () => {
     const db = openControlDb(":memory:")
-    expect(version(db)).toBe(24)
+    expect(version(db)).toBe(25)
     db.close()
   })
 
@@ -107,6 +107,7 @@ describe("openControlDb", () => {
       CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
       CREATE TABLE connectors (name TEXT PRIMARY KEY, manifest_json TEXT NOT NULL, manifest_hash TEXT NOT NULL, pinned_at TEXT NOT NULL, enabled INTEGER NOT NULL, health TEXT NOT NULL, consecutive_failures INTEGER NOT NULL, drift_json TEXT) STRICT;
       CREATE TABLE intents (id TEXT PRIMARY KEY) STRICT;
+      CREATE TABLE credentials (credential_id TEXT PRIMARY KEY, public_key TEXT NOT NULL, sign_count INTEGER NOT NULL CHECK (sign_count >= 0), created_at TEXT NOT NULL, revoked_at TEXT) STRICT;
       PRAGMA user_version = 5;`)
       const mail = manifest("mail", MAIL_OPS)
       legacy
@@ -122,7 +123,7 @@ describe("openControlDb", () => {
       legacy.close()
 
       const upgraded = openControlDb(path)
-      expect(version(upgraded)).toBe(24)
+      expect(version(upgraded)).toBe(25)
       expect(
         upgraded
           .prepare(

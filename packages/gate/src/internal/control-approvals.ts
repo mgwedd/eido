@@ -13,6 +13,7 @@ import {
   controlTransaction,
 } from "./control-checkpoint"
 import {
+  assertionType,
   checkCeremony,
   fromBase64url,
   parseAuthenticatorData,
@@ -161,14 +162,18 @@ export function withControlApproval<T>(
       return refused()
     const credential = db
       .prepare(
-        "SELECT public_key, sign_count, revoked_at FROM credentials WHERE credential_id = ?"
+        "SELECT public_key, sign_count, revoked_at, kind FROM credentials WHERE credential_id = ?"
       )
       .get(assertion.credentialId)
     if (
       credential === undefined ||
       credential["revoked_at"] !== null ||
-      checkCeremony(authorization.config, "webauthn.get", client, auth) !==
-        undefined
+      checkCeremony(
+        authorization.config,
+        assertionType(credential["kind"]),
+        client,
+        auth
+      ) !== undefined
     )
       return refused()
     const storedCount = Number(credential["sign_count"])

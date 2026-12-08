@@ -17,6 +17,7 @@ import {
 } from "./control-ceremony"
 import { atomically } from "./transaction"
 import {
+  assertionType,
   fromBase64url,
   parseAuthenticatorData,
   parseClientData,
@@ -117,6 +118,11 @@ export type RosterEntry = {
   credentialId: string
   publicKey: string
   revoked: boolean
+  /**
+   * Present only on a device key (ADR 0016); a passkey entry has no kind, so records written
+   * before device keys existed keep their hashes.
+   */
+  kind?: "device"
 }
 
 type ValueKind =
@@ -248,13 +254,14 @@ export function computeSnapshot(db: DatabaseSync): Snapshot {
   }
   const roster = db
     .prepare(
-      "SELECT credential_id, public_key, revoked_at FROM credentials ORDER BY credential_id"
+      "SELECT credential_id, public_key, revoked_at, kind FROM credentials ORDER BY credential_id"
     )
     .all()
-    .map((row) => ({
+    .map((row): RosterEntry => ({
       credentialId: String(row["credential_id"]),
       publicKey: String(row["public_key"]),
       revoked: row["revoked_at"] !== null,
+      ...(row["kind"] === "device" ? { kind: "device" } : {}),
     }))
   const approvals = [...approvalIds]
     .sort()
@@ -306,13 +313,15 @@ function parseRoster(value: unknown): RosterEntry[] | undefined {
       !isRecord(entry) ||
       typeof entry["credentialId"] !== "string" ||
       typeof entry["publicKey"] !== "string" ||
-      typeof entry["revoked"] !== "boolean"
+      typeof entry["revoked"] !== "boolean" ||
+      (entry["kind"] !== undefined && entry["kind"] !== "device")
     )
       return undefined
     out.push({
       credentialId: entry["credentialId"],
       publicKey: entry["publicKey"],
       revoked: entry["revoked"],
+      ...(entry["kind"] === "device" ? { kind: "device" } : {}),
     })
   }
   return out
@@ -426,6 +435,7 @@ function reverify(record: ControlRecord): boolean {
       parsedAuth === undefined ||
       parsedClient === undefined ||
       parsedAuth.signCount !== p.signCount ||
+      parsedClient.type !== assertionType(key.kind) ||
       parsedClient.challenge !==
         controlChallenge(
           p.purpose,

@@ -3,7 +3,7 @@ import { CONTROL_SOCKET_ENV } from "./enrol-code"
 import { createPasskeyAdminClient } from "./internal/client"
 
 // `pnpm --filter @eido/gate passkeys [revoke <fingerprint>]`: run on the Mac, as the gate user,
-// to list the enrolled passkeys or revoke one (#419). It talks to the running gate over its
+// to list the enrolled passkeys and device keys (ADR 0016) or revoke one (#419). It talks to the running gate over its
 // control socket. Revoking signs that phone out; enrol a new phone with `enrol-code`.
 
 type Output = { out: (line: string) => void; err: (line: string) => void }
@@ -18,7 +18,8 @@ type Passkey = GatePasskeyList["passkeys"][number]
 function describe(passkey: Passkey): string {
   const state =
     passkey.revokedAt === null ? "active" : `revoked ${passkey.revokedAt}`
-  return `${passkey.fingerprint.slice(0, SHORT)}  enrolled ${passkey.createdAt}  ${state}`
+  const kind = passkey.kind === "device" ? "device key" : "passkey"
+  return `${passkey.fingerprint.slice(0, SHORT)}  ${kind}  enrolled ${passkey.createdAt}  ${state}`
 }
 
 function print(list: GatePasskeyList, output: Output): void {
