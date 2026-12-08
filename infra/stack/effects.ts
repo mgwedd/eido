@@ -14,6 +14,7 @@ import {
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline/promises"
+import { pathToFileURL } from "node:url"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import { sha256File } from "../llama/verify.ts"
@@ -45,7 +46,8 @@ const exec = (command: string, args: readonly string[]) =>
     })
   })
 
-const tsHooks = join(repoRoot, "infra", "ts-hooks.ts")
+// `--import` takes a URL: a bare Windows path (`C:\…`) reads as an unknown `c:` scheme.
+const tsHooks = pathToFileURL(join(repoRoot, "infra", "ts-hooks.ts")).href
 const logPipe = join(repoRoot, "infra", "stack", "log-pipe.ts")
 
 // Every service's log file holds JSONL records only (#1162): in the background the log pipe
