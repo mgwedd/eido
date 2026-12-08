@@ -46,7 +46,9 @@ export interface ToolDefinition<T = unknown> {
   inputSchema: Record<string, unknown>
   /** Checks the arguments field by field. The model's JSON is never cast. */
   parse: (args: unknown) => ParsedArgs<T>
-  run: (args: T) => Promise<ToolResult>
+  // Method syntax on purpose: a registry holds tools of different argument types, and method
+  // parameters are compared bivariantly, which a property of function type is not.
+  run(args: T): Promise<ToolResult>
 }
 
 /**
