@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { appendFileSync } from "node:fs"
 import { dirname, isAbsolute, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import {
@@ -30,7 +29,7 @@ import {
 import { ask } from "./ask/ask"
 import type { AskDeps } from "./ask/types"
 import { coverageLabel } from "./ask/answer"
-import type { AskFigure } from "@eido/schemas"
+import type { AskFigure, Logger } from "@eido/schemas"
 import type { KeyObject } from "node:crypto"
 import { rolePublicKey } from "./api/caller-role"
 import { basePath, listenCoreApi, loopbackHost } from "./api/listen"
@@ -81,6 +80,7 @@ import { scheduleIngestedDigests } from "./digest/ingest"
 import type { IndexedDocument } from "./index/ingest"
 import { DEFAULT_SECTION_TOKENS } from "./digest/types"
 import { secureDataDir, secureDataFiles } from "./data-perms"
+import { coreLog } from "./log"
 import { createBrokerClient } from "./parsers/broker-client"
 import { createParser } from "./parsers/index"
 import type { Parser } from "./parsers/index"
@@ -603,7 +603,7 @@ export type DataPlane = {
   obligations: ObligationStateStore
   /** Sensitive reads and local AI uses (#322); each is audited by the gate. */
   accessAudit: AccessAuditor
-  log: (event: string, fields?: Readonly<Record<string, string>>) => void
+  log: Logger
   /** Waits for the profile store's queued calls to settle, then closes eido-data.db. */
   close: () => Promise<void>
   stopGmailSync: () => void
@@ -1106,13 +1106,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     "conversation-index.db"
   )
   secureDataFiles([config.dbPath, conversationIndexPath, config.logPath])
-  const log: DataPlane["log"] = (event, fields = {}) => {
-    appendFileSync(
-      config.logPath,
-      `${JSON.stringify({ at: new Date().toISOString(), event, ...fields })}\n`,
-      { mode: 0o600 }
-    )
-  }
+  const log = coreLog(config.logPath)
   const model = createModelQueueProvider(
     config.api.modelBaseUrl,
     config.api.chatTemplateKwargs,
@@ -1764,6 +1758,7 @@ export async function serveDataPlane(
   }
   const stopDigestTimer = startConversationDigestTimer(sweep)
   const api = await listenCoreApi({
+    log: plane.log,
     profile: plane.profile,
     obligations: plane.obligations,
     connectorHealth: plane.connectorHealth,

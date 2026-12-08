@@ -40,6 +40,8 @@ export {
   createInferenceClient,
 } from "./internal/inference/client"
 export type { InferenceClient } from "./internal/inference/client"
+// The trace id the data plane carries per request; the clients above send it as `x-eido-trace`.
+export { currentTrace, withTrace } from "./internal/trace"
 
 export type IntentKind = Intent["kind"]
 export type ProposeResult = GateProposeResult
