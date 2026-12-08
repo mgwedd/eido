@@ -71,6 +71,7 @@ export {
   validateInferenceTaskKind,
   validateInferenceVendor,
   validateGateEditRequest,
+  validateGateDeviceEnrolRequest,
   validateGateEnrolOptions,
   validateGateEnrolOptionsRequest,
   validateGateEnrolRequest,

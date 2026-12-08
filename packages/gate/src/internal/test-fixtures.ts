@@ -8,6 +8,7 @@ import { validateIntent } from "@eido/schemas"
 import type {
   ConnectorManifest,
   ConnectorOperation,
+  GateDeviceRegistration,
   GateFileHelperResponse,
   GateFileRoots,
   Intent,
@@ -447,6 +448,48 @@ export function assertion(
     clientDataJSON: clientDataJSON.toString("base64url"),
     signature: signature.toString("base64url"),
   }
+}
+
+/**
+ * A fake Secure Enclave device key (ADR 0016): a P-256 key pair whose credential id is
+ * base64url(SHA-256(SPKI DER)), the binding the native app uses.
+ */
+export function testDeviceKey(): TestAuthenticator {
+  const auth = testAuthenticator()
+  return {
+    ...auth,
+    credentialId: digest(Buffer.from(auth.publicKey, "base64url")).toString(
+      "base64url"
+    ),
+  }
+}
+
+/** The device key's enrolment envelope over `challenge`, signed by the key itself. */
+export function deviceRegistration(
+  key: TestAuthenticator,
+  challenge: string,
+  options: CeremonyOptions = {}
+): GateDeviceRegistration {
+  const signed = assertion(key, challenge, {
+    type: "eido.device.create",
+    ...options,
+  })
+  return {
+    credentialId: key.credentialId,
+    clientDataJSON: signed.clientDataJSON,
+    authenticatorData: signed.authenticatorData,
+    publicKey: key.publicKey,
+    signature: signed.signature,
+  }
+}
+
+/** A device-key assertion over `challenge`: clientData type `eido.device.get`. */
+export function deviceAssertion(
+  key: TestAuthenticator,
+  challenge: string,
+  options: CeremonyOptions = {}
+): ApprovalAssertion {
+  return assertion(key, challenge, { type: "eido.device.get", ...options })
 }
 
 /** A real synthetic WebAuthn signature for a prepared control change. */

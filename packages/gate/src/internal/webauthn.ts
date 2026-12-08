@@ -121,10 +121,28 @@ export type CeremonyFailure =
   | "user_not_present"
   | "user_not_verified"
 
+/**
+ * A credential is a browser passkey or the native app's Secure Enclave device key (ADR 0016). A
+ * device key signs the same envelope as a passkey, under its own clientData types, so a signature
+ * is accepted only from the kind of credential that made it.
+ */
+export type CredentialKind = "passkey" | "device"
+
+export type CeremonyType =
+  | "webauthn.get"
+  | "webauthn.create"
+  | "eido.device.get"
+  | "eido.device.create"
+
+/** The clientData type an assertion from a credential row must carry; the column holds the kind. */
+export function assertionType(kind: unknown): CeremonyType {
+  return kind === "device" ? "eido.device.get" : "webauthn.get"
+}
+
 /** The relying-party checks every ceremony shares: type, origin, rpIdHash and the UP and UV flags. */
 export function checkCeremony(
   config: WebAuthnConfig,
-  type: "webauthn.get" | "webauthn.create",
+  type: CeremonyType,
   clientData: ClientData,
   authData: AuthenticatorData
 ): CeremonyFailure | undefined {

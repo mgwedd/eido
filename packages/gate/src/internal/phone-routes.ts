@@ -54,6 +54,7 @@ import {
 import {
   recoverCancelRoute,
   recoverCancelPrepareRoute,
+  deviceEnrolRoute,
   enrolRoute,
   enrolOptions,
   recoverStartRoute,
@@ -148,6 +149,7 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/auth/step-up", tier: "session" },
   { method: "POST", path: "/passkey/enroll/options", tier: "public" },
   { method: "POST", path: "/passkey/enroll", tier: "public" },
+  { method: "POST", path: "/device/enroll", tier: "public" },
   { method: "POST", path: "/passkey/recover/start", tier: "public" },
   { method: "POST", path: "/passkey/recover/options", tier: "public" },
   { method: "POST", path: "/passkey/recover/complete", tier: "public" },
@@ -306,6 +308,8 @@ function route(
       return enrolOptions(state, request, now)
     case "/passkey/enroll":
       return enrolRoute(state, request, now)
+    case "/device/enroll":
+      return deviceEnrolRoute(state, request, now)
     case "/passkey/recover/start":
       return recoverStartRoute(state, request, now)
     case "/passkey/recover/options":
@@ -503,6 +507,7 @@ const RATE_LIMITED_PUBLIC: ReadonlySet<RoutePath> = new Set<RoutePath>([
   "/auth/login",
   "/passkey/enroll/options",
   "/passkey/enroll",
+  "/device/enroll",
   "/passkey/recover/start",
   "/passkey/recover/options",
   "/passkey/recover/complete",

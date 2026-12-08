@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { GatePasskeyList, GateWebAuthnRegistration } from "@eido/schemas"
+import type {
+  GateDeviceRegistration,
+  GatePasskeyList,
+  GateWebAuthnRegistration,
+} from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { consumeEnrolmentCode } from "./enrolment"
@@ -25,8 +29,13 @@ import {
   parseAuthenticatorData,
   parseClientData,
   sha256,
+  verifyAssertionSignature,
 } from "./webauthn"
-import type { CeremonyFailure, WebAuthnConfig } from "./webauthn"
+import type {
+  CeremonyFailure,
+  CredentialKind,
+  WebAuthnConfig,
+} from "./webauthn"
 
 // Passkey enrolment and revocation. Revocation is an admin action: the gate accepts it only from
 // its Mac-side admin surface (the control socket #78 serves), never from the phone-facing API, so
@@ -46,6 +55,12 @@ export type { Surface } from "./surface"
  */
 export type Registration = GateWebAuthnRegistration
 
+/**
+ * The native app's Secure Enclave key enrolment (ADR 0016): a WebAuthn-shaped envelope with
+ * clientData type `eido.device.create`, signed by the new key.
+ */
+export type DeviceRegistration = GateDeviceRegistration
+
 export type RegistrationRefusal =
   | CeremonyFailure
   | "admin_only"
@@ -55,6 +70,7 @@ export type RegistrationRefusal =
   | "credential_mismatch"
   | "unsupported_algorithm"
   | "credential_exists"
+  | "bad_signature"
 
 export type BeginRegistrationResult =
   { ok: true; challenge: string } | { ok: false; code: "admin_only" }
@@ -153,6 +169,13 @@ type Accepted = {
   challenge: string
 }
 
+function challengeUnused(db: DatabaseSync, challenge: string): boolean {
+  const row = db
+    .prepare("SELECT used_at FROM registration_challenges WHERE challenge = ?")
+    .get(challenge)
+  return row !== undefined && row["used_at"] === null
+}
+
 function checkRegistration(
   db: DatabaseSync,
   config: WebAuthnConfig,
@@ -176,10 +199,7 @@ function checkRegistration(
   ) {
     return { ok: false, code: "malformed" }
   }
-  const challenge = db
-    .prepare("SELECT used_at FROM registration_challenges WHERE challenge = ?")
-    .get(clientData.challenge)
-  if (challenge === undefined || challenge["used_at"] !== null) {
+  if (!challengeUnused(db, clientData.challenge)) {
     return { ok: false, code: "unknown_challenge" }
   }
   const ceremony = checkCeremony(
@@ -250,7 +270,7 @@ export function registerCredential(
  */
 function claimChallenge(
   db: DatabaseSync,
-  registration: Registration,
+  registration: { credentialId: string },
   accepted: Accepted,
   at: Date
 ): RegistrationRefusal | undefined {
@@ -269,17 +289,19 @@ function claimChallenge(
 function storeCredential(
   db: DatabaseSync,
   surface: Surface,
-  registration: Registration,
+  registration: { credentialId: string },
   accepted: Accepted,
-  at: Date
+  at: Date,
+  kind: CredentialKind = "passkey"
 ): { ok: true; credentialId: string } {
   db.prepare(
-    "INSERT INTO credentials (credential_id, public_key, sign_count, created_at, revoked_at) VALUES (?, ?, ?, ?, NULL)"
+    "INSERT INTO credentials (credential_id, public_key, sign_count, created_at, revoked_at, kind) VALUES (?, ?, ?, ?, NULL, ?)"
   ).run(
     registration.credentialId,
     accepted.publicKey.toString("base64url"),
     accepted.signCount,
-    at.toISOString()
+    at.toISOString(),
+    kind
   )
   audit(
     db,
@@ -318,26 +340,152 @@ export function enrolWithCode(
   }
   const checked = checkRegistration(db, config, registration)
   if (!checked.ok) return refuse(checked.code)
-  const { accepted } = checked
+  return enrol(
+    db,
+    code,
+    registration.credentialId,
+    checked.accepted,
+    "passkey",
+    refuse,
+    now,
+    keys
+  )
+}
+
+/**
+ * In one transaction: consumes the challenge and the code, stores the credential, starts a session
+ * and, for the first credential, issues the recovery key.
+ */
+function enrol(
+  db: DatabaseSync,
+  code: string,
+  credentialId: string,
+  accepted: Accepted,
+  kind: CredentialKind,
+  refuse: (refusal: RegistrationRefusal) => EnrolResult,
+  now: Clock,
+  keys: WebSessionKeyPair | undefined
+): EnrolResult {
   const at = now()
   return controlTransaction(db, "roster", (): EnrolResult => {
-    const claimed = claimChallenge(db, registration, accepted, at)
+    const claimed = claimChallenge(db, { credentialId }, accepted, at)
     if (claimed !== undefined) return refuse(claimed)
     const consumed = consumeEnrolmentCode(db, "phone", code, () => at)
     if (!consumed.ok) return consumed
-    // The first passkey is the moment the owner gets a recovery key; later ones get none.
+    // The first credential is the moment the owner gets a recovery key; later ones get none.
     const first =
       db.prepare("SELECT 1 FROM credentials LIMIT 1").get() === undefined
-    storeCredential(db, "phone", registration, accepted, at)
-    const session = startSession(db, registration.credentialId, at, keys)
+    storeCredential(db, "phone", { credentialId }, accepted, at, kind)
+    const session = startSession(db, credentialId, at, keys)
     const recoveryKey = first ? issueRecoveryKey(db, now) : undefined
     return {
       ok: true,
-      credentialId: registration.credentialId,
+      credentialId,
       ...session,
       ...(recoveryKey === undefined ? {} : { recoveryKey }),
     }
   })
+}
+
+function checkDeviceRegistration(
+  db: DatabaseSync,
+  config: WebAuthnConfig,
+  registration: DeviceRegistration
+): { ok: true; accepted: Accepted } | { ok: false; code: RegistrationRefusal } {
+  const clientDataBytes = fromBase64url(registration.clientDataJSON)
+  const authDataBytes = fromBase64url(registration.authenticatorData)
+  const publicKey = fromBase64url(registration.publicKey)
+  const signature = fromBase64url(registration.signature)
+  const clientData =
+    clientDataBytes === undefined ? undefined : parseClientData(clientDataBytes)
+  const authData =
+    authDataBytes === undefined
+      ? undefined
+      : parseAuthenticatorData(authDataBytes)
+  if (
+    clientDataBytes === undefined ||
+    authDataBytes === undefined ||
+    publicKey === undefined ||
+    signature === undefined ||
+    clientData === undefined ||
+    authData === undefined
+  ) {
+    return { ok: false, code: "malformed" }
+  }
+  if (!challengeUnused(db, clientData.challenge)) {
+    return { ok: false, code: "unknown_challenge" }
+  }
+  const ceremony = checkCeremony(
+    config,
+    "eido.device.create",
+    clientData,
+    authData
+  )
+  if (ceremony !== undefined) return { ok: false, code: ceremony }
+  if (!isP256PublicKey(publicKey)) {
+    return { ok: false, code: "unsupported_algorithm" }
+  }
+  // The id is the key's own fingerprint, so it cannot name another key.
+  if (sha256(publicKey).toString("base64url") !== registration.credentialId) {
+    return { ok: false, code: "credential_mismatch" }
+  }
+  // Proof of possession: the envelope is signed by the key being enrolled.
+  if (
+    !verifyAssertionSignature(
+      publicKey,
+      authDataBytes,
+      clientDataBytes,
+      signature
+    )
+  ) {
+    return { ok: false, code: "bad_signature" }
+  }
+  return {
+    ok: true,
+    accepted: {
+      publicKey,
+      signCount: authData.signCount,
+      challenge: clientData.challenge,
+    },
+  }
+}
+
+/**
+ * Enrols the native app's Secure Enclave device key (ADR 0016) with a Mac-issued enrolment code,
+ * and signs the app in: the same code, challenge, transaction and recovery-key rules as
+ * `enrolWithCode`, for a credential of kind `device`. Its later assertions must carry clientData
+ * type `eido.device.get`.
+ */
+export function enrolDeviceWithCode(
+  db: DatabaseSync,
+  config: WebAuthnConfig,
+  code: string,
+  registration: DeviceRegistration,
+  now: Clock,
+  keys?: WebSessionKeyPair
+): EnrolResult {
+  const refuse = (refusal: RegistrationRefusal): EnrolResult => {
+    audit(
+      db,
+      "phone",
+      "credential.register_refused",
+      registration.credentialId,
+      refusal
+    )
+    return { ok: false, code: refusal }
+  }
+  const checked = checkDeviceRegistration(db, config, registration)
+  if (!checked.ok) return refuse(checked.code)
+  return enrol(
+    db,
+    code,
+    registration.credentialId,
+    checked.accepted,
+    "device",
+    refuse,
+    now,
+    keys
+  )
 }
 
 /**
@@ -398,7 +546,7 @@ export function listPasskeys(
 ): GatePasskeyList["passkeys"] {
   return db
     .prepare(
-      "SELECT credential_id, created_at, revoked_at FROM credentials ORDER BY created_at, credential_id"
+      "SELECT credential_id, created_at, revoked_at, kind FROM credentials ORDER BY created_at, credential_id"
     )
     .all()
     .map((row) => {
@@ -409,6 +557,7 @@ export function listPasskeys(
         revokedAt:
           typeof row["revoked_at"] === "string" ? row["revoked_at"] : null,
         current: credentialId === currentCredentialId,
+        kind: row["kind"] === "device" ? "device" : "passkey",
       }
     })
 }

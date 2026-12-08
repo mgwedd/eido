@@ -25,12 +25,16 @@ const output = {
 const fingerprint = (id: string) =>
   createHash("sha256").update(id, "utf8").digest("hex")
 
-function enrol(id: string, createdAt: string): string {
+function enrol(
+  id: string,
+  createdAt: string,
+  kind: "passkey" | "device" = "passkey"
+): string {
   s.db
     .prepare(
-      "INSERT INTO credentials (credential_id, public_key, sign_count, created_at) VALUES (?, 'AA', 0, ?)"
+      "INSERT INTO credentials (credential_id, public_key, sign_count, created_at, kind) VALUES (?, 'AA', 0, ?, ?)"
     )
-    .run(id, createdAt)
+    .run(id, createdAt, kind)
   return fingerprint(id)
 }
 
@@ -71,11 +75,13 @@ describe("passkeys", () => {
     expect(out).toEqual(["No passkeys are enrolled."])
   })
 
-  it("lists each passkey by its short fingerprint and state", async () => {
+  it("lists each credential by its short fingerprint, kind and state", async () => {
     const fp = enrol("Y3JlZC1vbmU", "2026-10-01T00:00:00.000Z")
+    const device = enrol("ZGV2aWNlLW9uZQ", "2026-10-02T00:00:00.000Z", "device")
     expect(await passkeys([], env(), output)).toBe(0)
     expect(out).toEqual([
-      `${fp.slice(0, 8)}  enrolled 2026-10-01T00:00:00.000Z  active`,
+      `${fp.slice(0, 8)}  passkey  enrolled 2026-10-01T00:00:00.000Z  active`,
+      `${device.slice(0, 8)}  device key  enrolled 2026-10-02T00:00:00.000Z  active`,
     ])
   })
 
@@ -87,7 +93,7 @@ describe("passkeys", () => {
       await passkeys(["revoke", prefix.toUpperCase()], env(), output)
     ).toBe(0)
     expect(out[0]).toBe(`Revoked ${prefix}. That phone is signed out.`)
-    expect(out[1]).toMatch(new RegExp(`^${prefix}  enrolled .*  revoked `))
+    expect(out[1]).toMatch(new RegExp(`^${prefix}  passkey  enrolled .*  revoked `))
     expect(out[2]).toMatch(/ {2}active$/)
     expect(revokedAt("Y3JlZC1vbmU")).toEqual(expect.any(String))
     expect(revokedAt("Y3JlZC10d28")).toBeNull()

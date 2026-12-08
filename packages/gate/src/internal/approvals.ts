@@ -8,6 +8,7 @@ import { issueCurrentNonce } from "./nonces"
 import { atomically } from "./transaction"
 import {
   approvalChallenge,
+  assertionType,
   checkCeremony,
   fromBase64url,
   parseAuthenticatorData,
@@ -214,12 +215,17 @@ export function checkApproval(
   requireControlState(db)
   const credential = db
     .prepare(
-      "SELECT public_key, sign_count, revoked_at FROM credentials WHERE credential_id = ?"
+      "SELECT public_key, sign_count, revoked_at, kind FROM credentials WHERE credential_id = ?"
     )
     .get(decoded.credentialId)
   if (credential === undefined) return refuse("unknown_credential")
   if (credential["revoked_at"] !== null) return refuse("revoked_credential")
-  const ceremony = checkCeremony(config, "webauthn.get", clientData, authData)
+  const ceremony = checkCeremony(
+    config,
+    assertionType(credential["kind"]),
+    clientData,
+    authData
+  )
   if (ceremony !== undefined) return refuse(ceremony)
   const publicKey = Buffer.from(String(credential["public_key"]), "base64url")
   if (

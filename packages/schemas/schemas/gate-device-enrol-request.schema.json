@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateDeviceEnrolRequest",
+  "description": "Body of POST /device/enroll on the phone listener (ADR 0016): the enrolment code and the device key registration over the challenge from POST /passkey/enroll/options. The response is a GateEnrolled and sets the session cookie.",
+  "type": "object",
+  "properties": {
+    "code": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 64
+    },
+    "registration": {
+      "$ref": "gate-device-registration.schema.json"
+    }
+  },
+  "required": ["code", "registration"],
+  "additionalProperties": false
+}

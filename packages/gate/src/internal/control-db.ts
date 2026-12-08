@@ -326,6 +326,10 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      payload_hash TEXT NOT NULL,
      approval_id TEXT NOT NULL REFERENCES control_approvals(id)
    ) STRICT;`,
+  // A credential is a browser passkey or the native app's Secure Enclave device key (#1170,
+  // ADR 0016). The kind picks the clientData type its assertions must carry; existing rows are
+  // passkeys.
+  `ALTER TABLE credentials ADD COLUMN kind TEXT NOT NULL DEFAULT 'passkey' CHECK (kind IN ('passkey', 'device'));`,
 ]
 
 function userVersion(db: DatabaseSync): number {
