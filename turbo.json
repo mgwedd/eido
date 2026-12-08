@@ -129,6 +129,20 @@
     "//#check:no-js-fixture": {
       "inputs": ["scripts/check-no-js.ts"]
     },
+    "//#check:docs-settings": {
+      "inputs": [
+        "apps/**/*.{ts,tsx,mts,swift,applescript}",
+        "packages/**/*.{ts,tsx,mts}",
+        "infra/**/*.{ts,mts,applescript}",
+        "scripts/**/*.ts",
+        "docs/reference/settings.md",
+        "!**/node_modules/**",
+        "!**/.turbo/**",
+        "!**/coverage/**",
+        "!**/.next/**",
+        "!**/dist/**"
+      ]
+    },
     "//#check:no-telemetry": {
       "inputs": [
         "apps/**/*.{ts,tsx,js,jsx,mjs,cjs,swift,json}",
