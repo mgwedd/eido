@@ -3055,8 +3055,7 @@ describe("createDriveSyncRuntime", () => {
       db,
       logged,
       client: createDriveClient(fake.transport),
-      log: (event: string, fields?: LogFields) =>
-        logged.push([event, fields]),
+      log: (event: string, fields?: LogFields) => logged.push([event, fields]),
     }
   }
   const stored = (db: DatabaseSync): unknown[] =>

@@ -125,7 +125,9 @@ describe("runGate keychain unlock (#821)", () => {
     expect(opened.slice(0, 2)).toEqual(["unlock", "checkpoint"])
     expect(opened.slice(2)).toContain("vault")
     expect(logLines()[0]).toEqual({
-      ts: TS, level: "info", component: "gate",
+      ts: TS,
+      level: "info",
+      component: "gate",
       event: "keychain_unlocked",
     })
   })
@@ -170,7 +172,13 @@ describe("runGate keychain unlock (#821)", () => {
         expect(bridge).toHaveBeenCalledTimes(reason === "locked" ? 1 : 0)
         expect(opened).toEqual(["unlock"])
         expect(logLines()).toEqual([
-          { ts: TS, level: "error", component: "gate", event: "keychain_unlock_failed", reason },
+          {
+            ts: TS,
+            level: "error",
+            component: "gate",
+            event: "keychain_unlock_failed",
+            reason,
+          },
         ])
       }
     )
@@ -183,7 +191,9 @@ describe("runGate keychain unlock (#821)", () => {
     expect(opened).toEqual(["unlock"])
     expect(logLines()).toEqual([
       {
-        ts: TS, level: "error", component: "gate",
+        ts: TS,
+        level: "error",
+        component: "gate",
         event: "keychain_unlock_failed",
         reason: "helper",
       },

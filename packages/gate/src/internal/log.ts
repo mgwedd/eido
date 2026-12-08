@@ -25,7 +25,10 @@ export function ownerOnlyLogFile(path: string): LogFile {
  * fields. Records older than seven days are trimmed when it opens and daily after. Callers pass
  * ids, routes, statuses and counts only: never token values or payload bodies.
  */
-export function fileLog(path: string, now: () => Date = () => new Date()): Logger {
+export function fileLog(
+  path: string,
+  now: () => Date = () => new Date()
+): Logger {
   return createLogger({
     component: "gate",
     file: ownerOnlyLogFile(path),

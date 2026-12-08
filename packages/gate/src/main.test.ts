@@ -665,7 +665,12 @@ describe("runGate", () => {
           ? parsed.event
           : undefined
       })
-    expect(events).toEqual(["started", "request.start", "request.end", "stopped"])
+    expect(events).toEqual([
+      "started",
+      "request.start",
+      "request.end",
+      "stopped",
+    ])
   }, 60_000)
 
   it("stops the gate again when a socket cannot be opened", async () => {
