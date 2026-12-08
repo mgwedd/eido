@@ -283,7 +283,7 @@ describe("buildReport", () => {
     )
     expect(report).toContain("loopback core: down (1 ms)")
     expect(report).toContain("core log: missing")
-    expect(report).toContain("settings set: EIDO_DEV_PANEL")
+    expect(report).toContain("settings set: EIDO_GATE_DATA_DIR")
     expect(report).toContain("settings unset: EIDO_TAILNET_HOST")
     expect(report).toContain(
       "2026-12-01T10:00:03.000Z gate warn egress_refused core GET /egress/simplefin 403 reason=connector_unknown [connector_unknown:"

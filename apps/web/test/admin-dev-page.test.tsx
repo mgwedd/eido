@@ -16,21 +16,14 @@ afterEach(() => {
 })
 
 describe("admin dev page", () => {
-  it("is not found unless the flag is set on a development server", () => {
-    vi.stubEnv("NODE_ENV", "development")
-    vi.stubEnv("EIDO_DEV_PANEL", "")
-    expect(() => Page()).toThrow("NEXT_NOT_FOUND")
+  it("is not found outside a development server", () => {
     vi.stubEnv("NODE_ENV", "production")
-    vi.stubEnv("EIDO_DEV_PANEL", "1")
     expect(() => Page()).toThrow("NEXT_NOT_FOUND")
-    vi.stubEnv("NODE_ENV", "development")
-    vi.stubEnv("EIDO_DEV_PANEL", "true")
     expect(devPanelEnabled()).toBe(false)
   })
 
-  it("renders the panel when enabled", () => {
+  it("renders the panel on a development server with no flag", () => {
     vi.stubEnv("NODE_ENV", "development")
-    vi.stubEnv("EIDO_DEV_PANEL", "1")
     expect(Page().type).toBe(AdminDevView)
   })
 })
