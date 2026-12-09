@@ -131,12 +131,14 @@ type ValueKind =
   | "file-roots"
   | "inference-routes"
   | "messages-conversations"
+  | "settings-tools"
 const VALUE_TABLES: readonly (readonly [ValueKind, string])[] = [
   ["policy", "approved_policy"],
   ["sensitivity", "approved_sensitivity"],
   ["file-roots", "approved_file_roots"],
   ["inference-routes", "approved_inference_routes"],
   ["messages-conversations", "approved_messages_conversations"],
+  ["settings-tools", "approved_settings_tools"],
 ]
 
 // Audit actions that move control state. The newest one's sequence and row hash are bound into
@@ -148,6 +150,7 @@ const CONTROL_ACTIONS = [
   "files.roots.changed",
   "inference.routes.changed",
   "messages.conversations.changed",
+  "settings.tools.changed",
   "credential.registered",
   "credential.revoked",
   "connector.disabled_unanchored",

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateSettingsView",
+  "description": "Response of GET /settings on the data-plane listener (ADR 0015): the settings the toolkit may read, content-free. Connectors carry name, state, health and the tool names a drift added or removed, never an account, an error text or a token; permissions are the tier table; devices carry kind, enrolment time and whether revoked, never a credential id or fingerprint; push is a count; tools is the signed tool-limit table.",
+  "type": "object",
+  "properties": {
+    "connectors": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "title": "GateSettingsConnector",
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "enabled": { "type": "boolean" },
+          "health": {
+            "type": "string",
+            "enum": ["healthy", "degraded", "open"]
+          },
+          "drift": {
+            "type": "object",
+            "properties": {
+              "added": {
+                "type": "array",
+                "maxItems": 200,
+                "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+              },
+              "removed": {
+                "type": "array",
+                "maxItems": 200,
+                "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+              }
+            },
+            "required": ["added", "removed"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "enabled", "health"],
+        "additionalProperties": false
+      }
+    },
+    "permissions": { "$ref": "gate-permission-list.schema.json" },
+    "devices": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "title": "GateSettingsDevice",
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["passkey", "device"] },
+          "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "revoked": { "type": "boolean" }
+        },
+        "required": ["kind", "createdAt", "revoked"],
+        "additionalProperties": false
+      }
+    },
+    "pushSubscriptions": { "type": "integer", "minimum": 0, "maximum": 1000 },
+    "tools": { "$ref": "gate-settings-tools.schema.json" }
+  },
+  "required": [
+    "connectors",
+    "permissions",
+    "devices",
+    "pushSubscriptions",
+    "tools"
+  ],
+  "additionalProperties": false
+}

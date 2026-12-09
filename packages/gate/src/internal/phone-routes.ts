@@ -36,6 +36,11 @@ import {
 } from "./messages/routes"
 import { pushSubscriptions, removePushSubscription } from "./push-subscriptions"
 import {
+  completeSettingsToolsRoute,
+  getSettingsTools,
+  prepareSettingsToolsRoute,
+} from "./settings-routes"
+import {
   getWebSessionPublicKey,
   sessionExpiry,
   sessionToken,
@@ -205,6 +210,9 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/messages/conversations", tier: "session" },
   { method: "POST", path: "/messages/conversations/prepare", tier: "session" },
   { method: "POST", path: "/messages/conversations/complete", tier: "signed" },
+  { method: "GET", path: "/permissions/tools", tier: "session" },
+  { method: "POST", path: "/permissions/tools/prepare", tier: "session" },
+  { method: "POST", path: "/permissions/tools/complete", tier: "signed" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
@@ -439,6 +447,14 @@ function route(
       return prepareInferenceRoutesRoute(request, state)
     case "/inference/routes/complete":
       return completeInferenceRoutesRoute(request, state)
+    // The settings toolkit's limits (#1163, ADR 0015): the same signed policy.set ceremony, with
+    // the whole table as the payload; the data plane serves core the approved table.
+    case "/permissions/tools":
+      return getSettingsTools(state.db)
+    case "/permissions/tools/prepare":
+      return prepareSettingsToolsRoute(request, state)
+    case "/permissions/tools/complete":
+      return completeSettingsToolsRoute(request, state)
     // Vendor API keys (#1075, ADR 0012): the control listener's handlers, shared. The key is in
     // the request body only; it goes to the vault and is never returned or logged.
     case "/inference/keys/prepare":

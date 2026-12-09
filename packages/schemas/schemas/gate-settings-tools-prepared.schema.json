@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateSettingsToolsPrepared",
+  "description": "Response of POST /settings/tools/prepare on the phone listener: a signed policy.set control ceremony on target settings-tools over exactly this table. The device hashes the table itself and rebuilds the challenge before signing.",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "purpose": { "const": "policy.set" },
+    "target": { "const": "settings-tools" },
+    "payloadHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "nonce": {
+      "type": "string",
+      "minLength": 43,
+      "maxLength": 43,
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "challenge": {
+      "type": "string",
+      "minLength": 43,
+      "maxLength": 43,
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "table": { "$ref": "gate-settings-tools.schema.json" }
+  },
+  "required": [
+    "id",
+    "purpose",
+    "target",
+    "payloadHash",
+    "nonce",
+    "challenge",
+    "table"
+  ],
+  "additionalProperties": false
+}

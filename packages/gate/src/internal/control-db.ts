@@ -330,6 +330,15 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
   // ADR 0016). The kind picks the clientData type its assertions must carry; existing rows are
   // passkeys.
   `ALTER TABLE credentials ADD COLUMN kind TEXT NOT NULL DEFAULT 'passkey' CHECK (kind IN ('passkey', 'device'));`,
+  // The owner-signed settings toolkit limits (#1163, ADR 0015). Read only after its policy.set
+  // approval on target settings-tools, its audit row and the chain verify, and only if it is the
+  // latest.
+  `CREATE TABLE approved_settings_tools (
+     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+     payload_json TEXT NOT NULL,
+     payload_hash TEXT NOT NULL,
+     approval_id TEXT NOT NULL REFERENCES control_approvals(id)
+   ) STRICT;`,
 ]
 
 function userVersion(db: DatabaseSync): number {

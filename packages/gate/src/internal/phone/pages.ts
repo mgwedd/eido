@@ -1,5 +1,4 @@
 import {
-  INTENT_KINDS,
   gateAuditDisplayActor,
   validateGateAuditPageRequest,
   validateIntent,
@@ -12,7 +11,7 @@ import type {
 } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { kindTier } from "../policy"
+import { permissionTiers } from "../policy"
 import { listPasskeys } from "../credentials"
 import { readBackupStatus } from "../backup-status"
 import { describeIntent } from "../audit-description"
@@ -166,23 +165,6 @@ export function passkeyList(
 }
 
 export function permissionList(state: PhoneState): Reply {
-  const tiers: GatePermissionList["tiers"] = INTENT_KINDS.map((kind) => {
-    const decision = kindTier(state.db, state.policy, kind)
-    const override = state.policy.overlay?.tiers[kind]
-    const configured = {
-      kind,
-      default: state.policy.shipped.tiers[kind] ?? null,
-      ...(override === undefined ? {} : { override }),
-    }
-    return decision.tier === "forbidden"
-      ? { ...configured, tier: decision.tier, reason: decision.reason }
-      : { ...configured, tier: decision.tier }
-  })
-  const body: GatePermissionList = {
-    tiers,
-    forbiddenKinds: tiers
-      .filter((entry) => entry.tier === "forbidden")
-      .map((entry) => entry.kind),
-  }
+  const body: GatePermissionList = permissionTiers(state.db, state.policy)
   return { status: 200, body }
 }
