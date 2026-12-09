@@ -1,9 +1,18 @@
+import type { SettingsClient } from "@eido/gate"
 import { createDocsTool } from "./docs-tool"
+import {
+  createConnectorPinPrepareTool,
+  createSettingsReadTool,
+  createToolLimitPrepareTool,
+  gateToolAudit,
+  signedToolConfig,
+} from "./gate-tools"
 import {
   createRegistry,
   type Registry,
   type ToolConfigTable,
   type ToolDefinition,
+  type ToolKind,
 } from "./registry"
 import { createMcpServer, type McpServer } from "./server"
 import type { TurnPosture } from "./posture"
@@ -17,9 +26,23 @@ export type { McpClient, McpTransport } from "./client"
 export { createDocsTool, NOT_DOCUMENTED } from "./docs-tool"
 export { holdsFencedMaterial, isOffered } from "./posture"
 export type { TurnPosture } from "./posture"
+export {
+  createConnectorPinPrepareTool,
+  createSettingsReadTool,
+  createToolLimitPrepareTool,
+  gateToolAudit,
+  SETTINGS_AREAS,
+  signedToolConfig,
+} from "./gate-tools"
+export type {
+  SettingsArea,
+  SettingsReader,
+  ToolLimitChange,
+} from "./gate-tools"
 export { createRegistry, DEFAULTS_BY_KIND, FORBIDDEN_TOOLS } from "./registry"
 export type {
   Approval,
+  Ceremony,
   Proposal,
   Registry,
   ToolConfig,
@@ -38,7 +61,7 @@ export interface SettingsToolkitDeps {
   /** Gate-backed and other tools, added to the two built-in read tools. */
   extraTools?: readonly ToolDefinition[]
   /** The owner's current limits; a tool missing from the table has its shipped default. */
-  config: () => ToolConfigTable
+  config: () => ToolConfigTable | Promise<ToolConfigTable>
   posture: () => TurnPosture
   audit: ToolAuditSink
 }
@@ -53,7 +76,9 @@ export function createSettingsToolkit(
   deps: SettingsToolkitDeps
 ): SettingsToolkit {
   // `tools` reports the server's view of the registry it belongs to, so it reads the server lazily.
-  const view: { status: () => ToolStatus[] } = { status: () => [] }
+  const view: { status: () => Promise<ToolStatus[]> } = {
+    status: () => Promise.resolve([]),
+  }
   const registry = createRegistry([
     createDocsTool({ root: deps.docsRoot }),
     createToolsTool(() => view.status()),
@@ -67,4 +92,36 @@ export function createSettingsToolkit(
   })
   view.status = server.status
   return { registry, server }
+}
+
+export interface GateSettingsToolkitDeps {
+  docsRoot: string
+  /** The gate's data-plane settings routes: the only state these tools read. */
+  gate: SettingsClient
+  posture: () => TurnPosture
+}
+
+/**
+ * The settings toolkit wired to the gate: limits come from the owner's signed table (the shipped
+ * defaults when none is signed, every tool but the reads off when it cannot be read), every call
+ * is audited through the gate and fails closed when the row is not written, and the gate tools
+ * read the content-free settings view.
+ */
+export function createGateSettingsToolkit(
+  deps: GateSettingsToolkitDeps
+): SettingsToolkit {
+  const kinds = new Map<string, ToolKind>()
+  const toolkit = createSettingsToolkit({
+    docsRoot: deps.docsRoot,
+    extraTools: [
+      createSettingsReadTool(deps.gate),
+      createToolLimitPrepareTool({ gate: deps.gate, kinds: () => kinds }),
+      createConnectorPinPrepareTool(deps.gate),
+    ],
+    config: signedToolConfig(deps.gate),
+    posture: deps.posture,
+    audit: gateToolAudit(deps.gate),
+  })
+  for (const tool of toolkit.registry.tools) kinds.set(tool.name, tool.kind)
+  return toolkit
 }
