@@ -48,7 +48,9 @@ export function checkedSettingsTools(value: unknown): GateSettingsTools {
     )
   const names = parsed.value.tools.map((tool) => tool.name)
   if (new Set(names).size !== names.length)
-    throw new SettingsToolsInvalid("invalid tool limits: a tool is listed twice")
+    throw new SettingsToolsInvalid(
+      "invalid tool limits: a tool is listed twice"
+    )
   const forbidden: readonly string[] = FORBIDDEN_SETTINGS_TOOLS
   if (names.some((name) => forbidden.includes(name)))
     throw new SettingsToolsInvalid(

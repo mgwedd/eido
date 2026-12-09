@@ -17,7 +17,9 @@ import {
 import { auditRows, controlAuthorization } from "./test-fixtures"
 
 const FIRST: GateSettingsTools = {
-  tools: [{ name: "inference_route_prepare", enabled: false, approval: "signed" }],
+  tools: [
+    { name: "inference_route_prepare", enabled: false, approval: "signed" },
+  ],
 }
 const SECOND: GateSettingsTools = {
   tools: [
@@ -58,7 +60,12 @@ describe("checkedSettingsTools", () => {
     ).toThrow("a tool is listed twice")
   })
 
-  it.each(["passkey_revoke", "permission_override_set", "money_move", "permanent_delete"])(
+  it.each([
+    "passkey_revoke",
+    "permission_override_set",
+    "money_move",
+    "permanent_delete",
+  ])(
     "refuses the forbidden tool %s, so no signed table can turn it on",
     (name) => {
       expect(() =>
@@ -176,7 +183,9 @@ describe("signed tool limits", () => {
   it("is unverified when an older signed table is restored over a newer one", () => {
     const db = openControlDb(":memory:")
     signedSet(db, FIRST)
-    const old = db.prepare("SELECT approval_id FROM approved_settings_tools").get()
+    const old = db
+      .prepare("SELECT approval_id FROM approved_settings_tools")
+      .get()
     signedSet(db, SECOND)
     db.prepare(
       "UPDATE approved_settings_tools SET payload_json = ?, payload_hash = ?, approval_id = ?"

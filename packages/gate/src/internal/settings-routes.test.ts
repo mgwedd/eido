@@ -6,7 +6,12 @@ import type { GateSettingsTools } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { canonicalize, payloadHash } from "./canonical"
 import { recordConnectorAccountEmail } from "./connector-health"
-import { controlAuthorization, WEBAUTHN, auditRows, setup } from "./test-fixtures"
+import {
+  controlAuthorization,
+  WEBAUTHN,
+  auditRows,
+  setup,
+} from "./test-fixtures"
 import type { Setup } from "./test-fixtures"
 import type { GateRequest } from "./http"
 import {
@@ -47,7 +52,10 @@ describe("GET /settings", () => {
     env.db
       .prepare("UPDATE connectors SET last_error = ? WHERE name = ?")
       .run("lorem-ipsum-error-text", "calendar")
-    const auth = controlAuthorization(env.db, prepareSettingsTools(env.db, TABLE))
+    const auth = controlAuthorization(
+      env.db,
+      prepareSettingsTools(env.db, TABLE)
+    )
     setSettingsTools(env.db, TABLE, auth)
 
     const reply = await settingsDataRoute(request("GET", "/settings"), env)
@@ -76,7 +84,10 @@ describe("GET /settings", () => {
   })
 
   it("is 503 when the stored tool limits do not verify", async () => {
-    const auth = controlAuthorization(env.db, prepareSettingsTools(env.db, TABLE))
+    const auth = controlAuthorization(
+      env.db,
+      prepareSettingsTools(env.db, TABLE)
+    )
     setSettingsTools(env.db, TABLE, auth)
     const loose = { tools: [] }
     env.db
@@ -99,7 +110,10 @@ describe("GET /settings", () => {
 
 describe("GET /settings/tools", () => {
   it("serves the empty table before any is signed", async () => {
-    const reply = await settingsDataRoute(request("GET", "/settings/tools"), env)
+    const reply = await settingsDataRoute(
+      request("GET", "/settings/tools"),
+      env
+    )
     expect(reply).toEqual({ status: 200, body: { tools: [] } })
   })
 })
