@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto"
 import { UNKNOWN_TOOL, type ToolAuditSink, type ToolOutcome } from "./audit"
 import { isOffered, type TurnPosture } from "./posture"
+import { effectiveConfig } from "./registry"
 import type {
   Registry,
-  ToolConfig,
   ToolConfigTable,
   ToolDefinition,
   ToolResult,
@@ -58,8 +58,11 @@ export interface McpCallResult {
 
 export interface McpServerDeps {
   registry: Registry
-  /** The owner's current limits. A tool missing from the table has its shipped default. */
-  config: () => ToolConfigTable
+  /**
+   * The owner's current limits, read once per message. A tool missing from the table has its
+   * shipped default. When it throws or rejects, every tool but the reads is off for that message.
+   */
+  config: () => ToolConfigTable | Promise<ToolConfigTable>
   /** The turn's injection posture, read on every call. */
   posture: () => TurnPosture
   audit: ToolAuditSink
@@ -69,7 +72,7 @@ export interface McpServerDeps {
 export interface McpServer {
   handle: (message: unknown) => Promise<JsonRpcResponse | undefined>
   /** Every tool with its limits and whether this turn offers it. */
-  status: () => ToolStatus[]
+  status: () => Promise<ToolStatus[]>
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -115,17 +118,25 @@ function errorResult(text: string): McpCallResult {
 export function createMcpServer(deps: McpServerDeps): McpServer {
   const newRequestId = deps.newRequestId ?? randomUUID
 
-  const configOf = (tool: ToolDefinition): ToolConfig =>
-    deps.config()[tool.name] ??
-    deps.registry.defaults()[tool.name] ?? {
-      enabled: false,
-      approval: "signed",
+  // The limits for one message. An unreadable table (the gate is down, or its stored limits do not
+  // verify) fails closed: reads keep their defaults, every other tool is off.
+  const loadConfig = async (): Promise<ToolConfigTable> => {
+    try {
+      return await deps.config()
+    } catch {
+      return Object.fromEntries(
+        deps.registry.tools
+          .filter((tool) => tool.kind !== "read")
+          .map((tool) => [tool.name, { enabled: false, approval: "signed" }])
+      )
     }
+  }
 
-  const status = (): ToolStatus[] => {
+  const status = async (): Promise<ToolStatus[]> => {
+    const table = await loadConfig()
     const posture = deps.posture()
     return deps.registry.tools.map((tool) => {
-      const config = configOf(tool)
+      const config = effectiveConfig(tool, table)
       return {
         name: tool.name,
         kind: tool.kind,
@@ -136,10 +147,10 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     })
   }
 
-  const offeredTools = (): ToolDefinition[] => {
+  const offeredTools = (table: ToolConfigTable): ToolDefinition[] => {
     const posture = deps.posture()
     return deps.registry.tools.filter((tool) =>
-      isOffered(tool, configOf(tool), posture)
+      isOffered(tool, effectiveConfig(tool, table), posture)
     )
   }
 
@@ -172,7 +183,8 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       await record(UNKNOWN_TOOL, "invalid", requestId)
       return failure(id, INVALID_PARAMS, "unknown tool")
     }
-    if (!offeredTools().some((offered) => offered.name === tool.name)) {
+    const table = await loadConfig()
+    if (!offeredTools(table).some((offered) => offered.name === tool.name)) {
       await record(tool.name, "refused", requestId)
       return failure(id, INVALID_PARAMS, "tool is not available")
     }
@@ -220,7 +232,9 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       case "ping":
         return success(id, {})
       case "tools/list":
-        return success(id, { tools: offeredTools().map(describe) })
+        return success(id, {
+          tools: offeredTools(await loadConfig()).map(describe),
+        })
       case "tools/call":
         return call(id, message.params)
       default:

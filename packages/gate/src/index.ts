@@ -23,6 +23,7 @@ export {
   createThingsClient,
   createMessagesClient,
   createAppleClient,
+  createSettingsClient,
 } from "./internal/client"
 export type {
   AuditClient,
@@ -34,6 +35,7 @@ export type {
   ThingsClient,
   MessagesClient,
   AppleClient,
+  SettingsClient,
 } from "./internal/client"
 export {
   RemoteInferenceError,

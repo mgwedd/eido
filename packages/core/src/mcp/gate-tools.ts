@@ -1,0 +1,286 @@
+import type { SettingsClient } from "@eido/gate"
+import type { GateSettingsTools } from "@eido/schemas"
+import type { ToolAuditSink } from "./audit"
+import {
+  APPROVAL_RANK,
+  DEFAULTS_BY_KIND,
+  FORBIDDEN_TOOLS,
+  effectiveConfig,
+  type Approval,
+  type ParsedArgs,
+  type ToolConfig,
+  type ToolConfigTable,
+  type ToolDefinition,
+  type ToolKind,
+} from "./registry"
+
+// The settings tools that read through the gate (#1163, ADR 0015). Each reads the gate's
+// content-free data-plane routes and nothing else: no tool here writes. A prepare tool returns a
+// proposal that names the signed ceremony the phone runs; core never calls a prepare route itself,
+// because a fresh preparation would supersede a card the owner has open.
+
+/** What core reads from the gate: the settings view and the signed tool limits. */
+export type SettingsReader = Pick<SettingsClient, "view" | "tools">
+
+/** The owner's signed tool limits as a table; an empty list means the shipped defaults. */
+export function signedToolConfig(
+  client: Pick<SettingsClient, "tools">
+): () => Promise<ToolConfigTable> {
+  return async () => {
+    const { tools } = await client.tools()
+    return Object.fromEntries(
+      tools.map((limit) => [
+        limit.name,
+        { enabled: limit.enabled, approval: limit.approval },
+      ])
+    )
+  }
+}
+
+/** The audit sink that appends each row through the gate. A rejection fails the call closed. */
+export function gateToolAudit(
+  client: Pick<SettingsClient, "recordToolCall">
+): ToolAuditSink {
+  return async (row) => {
+    await client.recordToolCall({
+      tool: row.tool,
+      outcome: row.outcome,
+      requestId: row.requestId,
+    })
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function onlyKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[]
+): boolean {
+  return Object.keys(value).every((key) => keys.includes(key))
+}
+
+export const SETTINGS_AREAS = [
+  "connectors",
+  "permissions",
+  "devices",
+  "push",
+  "tools",
+] as const
+export type SettingsArea = (typeof SETTINGS_AREAS)[number]
+
+function isArea(value: unknown): value is SettingsArea {
+  return SETTINGS_AREAS.some((area) => area === value)
+}
+
+/** `settings_read`: one area of the gate's content-free settings view. */
+export function createSettingsReadTool(
+  gate: Pick<SettingsReader, "view">
+): ToolDefinition<{ area: SettingsArea }> {
+  return {
+    name: "settings_read",
+    kind: "read",
+    description:
+      "Read one area of the owner's settings as the gate reports it: connectors (state, health, manifest drift), permissions (the tier of each action kind), devices (enrolled passkeys and device keys), push (how many phones receive alerts) or tools (the signed tool limits). Carries no accounts, credentials or message content. Use the docs tool to explain a setting.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["area"],
+      properties: { area: { type: "string", enum: [...SETTINGS_AREAS] } },
+    },
+    parse: (args) =>
+      isRecord(args) && onlyKeys(args, ["area"]) && isArea(args.area)
+        ? { ok: true, value: { area: args.area } }
+        : {
+            ok: false,
+            reason: `area must be one of ${SETTINGS_AREAS.join(", ")}`,
+          },
+    run: async ({ area }) => {
+      const view = await gate.view()
+      const value =
+        area === "push"
+          ? { pushSubscriptions: view.pushSubscriptions }
+          : { [area]: view[area] }
+      return { type: "text", text: JSON.stringify(value), data: value }
+    },
+  }
+}
+
+export interface ToolLimitChange {
+  tool: string
+  kind: ToolKind
+  enabled: boolean
+  approval: Approval
+}
+
+const APPROVALS: readonly Approval[] = ["none", "step-up", "signed"]
+
+function isApproval(value: unknown): value is Approval {
+  return APPROVALS.some((approval) => approval === value)
+}
+
+function describeConfig(config: ToolConfig): string {
+  return `${config.enabled ? "enabled" : "disabled"}, approval ${config.approval}`
+}
+
+/**
+ * `tool_limit_prepare`: proposes a new signed tool-limit table. The change lands only when the
+ * owner signs the `policy.set` ceremony on the phone. A forbidden or unknown tool, or an approval
+ * weaker than the tool's kind ships with, is refused before anything is read.
+ */
+export function createToolLimitPrepareTool(deps: {
+  gate: Pick<SettingsReader, "tools">
+  /** The kind of each registered tool, read when a call is parsed. */
+  kinds: () => ReadonlyMap<string, ToolKind>
+}): ToolDefinition<ToolLimitChange> {
+  const parse = (args: unknown): ParsedArgs<ToolLimitChange> => {
+    if (
+      !isRecord(args) ||
+      !onlyKeys(args, ["tool", "enabled", "approval"]) ||
+      typeof args.tool !== "string" ||
+      typeof args.enabled !== "boolean" ||
+      !isApproval(args.approval)
+    )
+      return {
+        ok: false,
+        reason:
+          "needs tool (a tool name), enabled (true or false) and approval (none, step-up or signed)",
+      }
+    const tool = args.tool
+    if (FORBIDDEN_TOOLS.some((forbidden) => forbidden === tool))
+      return { ok: false, reason: "that capability is never offered" }
+    const kind = deps.kinds().get(tool)
+    if (kind === undefined)
+      return { ok: false, reason: "no tool has that name" }
+    const floor = DEFAULTS_BY_KIND[kind].approval
+    if (APPROVAL_RANK[args.approval] < APPROVAL_RANK[floor])
+      return {
+        ok: false,
+        reason: `a ${kind} tool needs at least approval ${floor}`,
+      }
+    return {
+      ok: true,
+      value: { tool, kind, enabled: args.enabled, approval: args.approval },
+    }
+  }
+  return {
+    name: "tool_limit_prepare",
+    kind: "signed-prepare",
+    description:
+      "Propose turning a settings tool on or off, or changing how its changes are approved. Nothing changes until the owner signs the change with a passkey on the phone. Use the tools tool first to see the current limits.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["tool", "enabled", "approval"],
+      properties: {
+        tool: { type: "string" },
+        enabled: { type: "boolean" },
+        approval: { type: "string", enum: [...APPROVALS] },
+      },
+    },
+    parse,
+    run: async (change) => {
+      const signed = await deps.gate.tools()
+      const table = Object.fromEntries(
+        signed.tools.map((limit) => [limit.name, limit])
+      )
+      const current = effectiveConfig(
+        { name: change.tool, kind: change.kind },
+        table
+      )
+      const next: ToolConfig = {
+        enabled: change.enabled,
+        approval: change.approval,
+      }
+      if (
+        current.enabled === next.enabled &&
+        current.approval === next.approval
+      )
+        return {
+          type: "text",
+          text: `${change.tool} is already ${describeConfig(current)}`,
+        }
+      const payload: GateSettingsTools = {
+        tools: [
+          ...signed.tools.filter((limit) => limit.name !== change.tool),
+          { name: change.tool, ...next },
+        ],
+      }
+      return {
+        type: "proposal",
+        summary: `Set ${change.tool} to ${describeConfig(next)}. Sign on the phone to apply.`,
+        proposal: {
+          what: `tool ${change.tool}`,
+          from: describeConfig(current),
+          to: describeConfig(next),
+          ceremony: {
+            purpose: "policy.set",
+            target: "settings-tools",
+            route: "/permissions/tools/prepare",
+            payload,
+          },
+        },
+      }
+    },
+  }
+}
+
+/**
+ * `connector_pin_prepare`: proposes re-pinning a connector that manifest drift turned off. The
+ * owner reviews the added and removed tools and signs the `manifest.pin` ceremony on the phone.
+ */
+export function createConnectorPinPrepareTool(
+  gate: Pick<SettingsReader, "view">
+): ToolDefinition<{ connector: string }> {
+  return {
+    name: "connector_pin_prepare",
+    kind: "signed-prepare",
+    description:
+      "Propose re-pinning a connector that was turned off because its tool manifest changed. The owner reviews the added and removed tools and signs on the phone; nothing changes before that. Use settings_read with area connectors to find one.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["connector"],
+      properties: {
+        connector: { type: "string", minLength: 1, maxLength: 64 },
+      },
+    },
+    parse: (args) =>
+      isRecord(args) &&
+      onlyKeys(args, ["connector"]) &&
+      typeof args.connector === "string" &&
+      args.connector.length > 0 &&
+      args.connector.length <= 64
+        ? { ok: true, value: { connector: args.connector } }
+        : { ok: false, reason: "connector must be a connector name" },
+    run: async ({ connector }) => {
+      const view = await gate.view()
+      const found = view.connectors.find((entry) => entry.name === connector)
+      if (found === undefined)
+        return { type: "text", text: `no connector is named ${connector}` }
+      if (found.drift === undefined)
+        return {
+          type: "text",
+          text: `${connector} has no manifest drift to re-pin`,
+        }
+      const added = found.drift.added.length
+      const removed = found.drift.removed.length
+      return {
+        type: "proposal",
+        summary: `Re-pin ${connector}'s tool manifest (${added} added, ${removed} removed). Review and sign on the phone to turn it back on.`,
+        proposal: {
+          what: `connector ${connector} manifest`,
+          from: "pinned manifest, connector off",
+          to: `current manifest (${added} added, ${removed} removed), connector on`,
+          ceremony: {
+            purpose: "manifest.pin",
+            target: connector,
+            route: `/connector-settings/${encodeURIComponent(connector)}/repin`,
+            payload: {},
+          },
+        },
+      }
+    },
+  }
+}

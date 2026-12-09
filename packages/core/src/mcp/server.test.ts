@@ -398,7 +398,7 @@ describe("the tools tool", () => {
   })
 
   it("takes no arguments", () => {
-    const tool = createToolsTool(() => [])
+    const tool = createToolsTool(() => Promise.resolve([]))
     expect(tool.parse({})).toEqual({ ok: true, value: {} })
     expect(tool.parse({ a: 1 })).toEqual({
       ok: false,

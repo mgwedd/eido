@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateSettingsTools",
+  "description": "The owner-signed limits of the settings toolkit (ADR 0015): per tool, whether it is enabled and how a change it proposes is approved. Stored only through a signed policy.set control approval on target settings-tools; an unsigned, replayed, tampered or superseded table is never loaded. A tool not listed keeps its shipped default; an empty list means every tool has its default. The gate refuses a table that names a tool twice or names a tool that is never offered.",
+  "type": "object",
+  "properties": {
+    "tools": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "title": "GateSettingsToolLimit",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "enabled": { "type": "boolean" },
+          "approval": {
+            "type": "string",
+            "enum": ["none", "step-up", "signed"]
+          }
+        },
+        "required": ["name", "enabled", "approval"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["tools"],
+  "additionalProperties": false
+}

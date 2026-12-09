@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateToolCallAuditRequest",
+  "description": "Body of POST /audit/tool-call on the data-plane listener (ADR 0015): one call to a settings toolkit tool, appended to the gate's audit log as a settings.tool_call.<outcome> row. It carries the tool name, the outcome and the request id only: never the arguments, a value, a secret or model text. A name the registry does not have is sent as unknown.",
+  "type": "object",
+  "properties": {
+    "tool": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": ["ok", "proposed", "refused", "invalid", "error"]
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    }
+  },
+  "required": ["tool", "outcome", "requestId"],
+  "additionalProperties": false
+}

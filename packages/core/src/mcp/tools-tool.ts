@@ -13,7 +13,7 @@ export interface ToolStatus {
 // The `tools` read tool: what the toolkit can do and how it is limited, so Ask can answer "what can
 // you change for me" and explain why something is off. Reads the table; changes nothing.
 export function createToolsTool(
-  status: () => readonly ToolStatus[]
+  status: () => Promise<readonly ToolStatus[]>
 ): ToolDefinition<Record<string, never>> {
   return {
     name: "tools",
@@ -32,17 +32,17 @@ export function createToolsTool(
       Object.keys(args).length === 0
         ? { ok: true, value: {} }
         : { ok: false, reason: "this tool takes no arguments" },
-    run: () => {
-      const tools = status()
+    run: async () => {
+      const tools = await status()
       const lines = tools.map(
         (t) =>
           `${t.name}: ${t.kind}, ${t.enabled ? "enabled" : "disabled"}, approval ${t.approval}${t.enabled && !t.offered ? ", not offered in this turn" : ""}`
       )
-      return Promise.resolve({
+      return {
         type: "text",
         text: `${lines.join("\n")}\nnever offered: ${FORBIDDEN_TOOLS.join(", ")}`,
         data: { tools, neverOffered: [...FORBIDDEN_TOOLS] },
-      })
+      }
     },
   }
 }

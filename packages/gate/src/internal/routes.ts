@@ -44,6 +44,7 @@ import {
   propose,
 } from "./intents"
 import type { Policy } from "./policy"
+import { settingsDataRoute } from "./settings-routes"
 import type { Clock } from "./sessions"
 import type { ProfileAudit } from "./profile-audit"
 import type { FileHelper } from "./files/file-helper"
@@ -439,8 +440,9 @@ function readRoute(request: GateRequest, gate: GateState): Reply | undefined {
 }
 
 /**
- * The data-plane listener: the intent API, POST /audit, connector health and, when Bridge is
- * configured, the Proton mail read routes (#195); nothing else.
+ * The data-plane listener: the intent API, POST /audit, connector health, the settings toolkit's
+ * content-free reads and tool-call audit (ADR 0015) and, when Bridge is configured, the Proton
+ * mail read routes (#195); nothing else.
  */
 export function dataPlaneHandler(
   gate: () => GateState,
@@ -459,6 +461,8 @@ export function dataPlaneHandler(
     if (routesReply !== undefined) return routesReply
     const messagesReply = await messagesRoute(request, state)
     if (messagesReply !== undefined) return messagesReply
+    const settingsReply = await settingsDataRoute(request, state)
+    if (settingsReply !== undefined) return settingsReply
     if (request.method === "POST" && request.path === "/intents") {
       return proposeRoute(request, state, execute)
     }

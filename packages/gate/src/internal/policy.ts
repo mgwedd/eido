@@ -13,6 +13,7 @@ import type {
   ConnectorOperation,
   ConnectorTier,
   GateOwnerConfiguration,
+  GatePermissionList,
   Intent,
 } from "@eido/schemas"
 import { append } from "./audit"
@@ -885,3 +886,31 @@ export {
   setSensitivityOverrides,
 }
 export type { SensitivityConfig, SensitivityOverlay }
+
+/**
+ * The kind-level tier table: shipped default, signed override and effective tier per intent kind.
+ * Content-free, so the data plane serves it to the settings toolkit too (ADR 0015).
+ */
+export function permissionTiers(
+  db: DatabaseSync,
+  policy: Policy
+): GatePermissionList {
+  const tiers: GatePermissionList["tiers"] = INTENT_KINDS.map((kind) => {
+    const decision = kindTier(db, policy, kind)
+    const override = policy.overlay?.tiers[kind]
+    const configured = {
+      kind,
+      default: policy.shipped.tiers[kind] ?? null,
+      ...(override === undefined ? {} : { override }),
+    }
+    return decision.tier === "forbidden"
+      ? { ...configured, tier: decision.tier, reason: decision.reason }
+      : { ...configured, tier: decision.tier }
+  })
+  return {
+    tiers,
+    forbiddenKinds: tiers
+      .filter((entry) => entry.tier === "forbidden")
+      .map((entry) => entry.kind),
+  }
+}

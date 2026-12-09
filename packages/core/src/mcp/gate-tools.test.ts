@@ -1,0 +1,340 @@
+import type { SettingsClient } from "@eido/gate"
+import type { GateSettingsTools, GateSettingsView } from "@eido/schemas"
+import { mkdtemp, rm } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { createMcpClient, McpError } from "./client"
+import { createGateSettingsToolkit } from "./index"
+
+let root: string
+
+beforeAll(async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), "eido-gate-tools-"))
+})
+
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true })
+})
+
+const VIEW: GateSettingsView = {
+  connectors: [
+    { name: "mail", enabled: true, health: "healthy" },
+    {
+      name: "notes",
+      enabled: false,
+      health: "degraded",
+      drift: { added: ["notes_share"], removed: [] },
+    },
+  ],
+  permissions: {
+    tiers: [{ kind: "email.send", default: "approval", tier: "approval" }],
+    forbiddenKinds: ["money.move"],
+  },
+  devices: [
+    { kind: "passkey", createdAt: "2026-01-02T03:04:05.000Z", revoked: false },
+  ],
+  pushSubscriptions: 2,
+  tools: { tools: [] },
+}
+
+interface FakeGate {
+  client: SettingsClient
+  calls: string[]
+  audit: unknown[]
+}
+
+/** An in-memory gate data plane: records every call, and holds the signed limits it is given. */
+function fakeGate(
+  options: {
+    tools?: GateSettingsTools
+    toolsFail?: boolean
+    auditFails?: boolean
+  } = {}
+): FakeGate {
+  const calls: string[] = []
+  const audit: unknown[] = []
+  let seq = 0
+  return {
+    calls,
+    audit,
+    client: {
+      view: () => {
+        calls.push("view")
+        return Promise.resolve(VIEW)
+      },
+      tools: () => {
+        calls.push("tools")
+        return options.toolsFail === true
+          ? Promise.reject(new Error("gate down"))
+          : Promise.resolve(options.tools ?? { tools: [] })
+      },
+      recordToolCall: (entry) => {
+        calls.push("recordToolCall")
+        if (options.auditFails === true)
+          return Promise.reject(new Error("audit down"))
+        audit.push(entry)
+        return Promise.resolve({ seq: ++seq })
+      },
+    },
+  }
+}
+
+function connect(gate: FakeGate, fenced = false) {
+  const { server } = createGateSettingsToolkit({
+    docsRoot: root,
+    gate: gate.client,
+    posture: () => ({ fenced }),
+  })
+  return createMcpClient((message) => server.handle(message))
+}
+
+describe("gate settings toolkit", () => {
+  it("prepares a signed tool-limit ceremony and only reads the gate", async () => {
+    const gate = fakeGate({
+      tools: { tools: [{ name: "docs", enabled: false, approval: "none" }] },
+    })
+    const client = connect(gate)
+    const result = await client.callTool("tool_limit_prepare", {
+      tool: "connector_pin_prepare",
+      enabled: false,
+      approval: "signed",
+    })
+    expect(result.isError).toBeUndefined()
+    expect(result.content[0]?.text).toBe(
+      "Set connector_pin_prepare to disabled, approval signed. Sign on the phone to apply."
+    )
+    expect(result.structuredContent).toEqual({
+      proposal: {
+        what: "tool connector_pin_prepare",
+        from: "enabled, approval signed",
+        to: "disabled, approval signed",
+        ceremony: {
+          purpose: "policy.set",
+          target: "settings-tools",
+          route: "/permissions/tools/prepare",
+          payload: {
+            tools: [
+              { name: "docs", enabled: false, approval: "none" },
+              {
+                name: "connector_pin_prepare",
+                enabled: false,
+                approval: "signed",
+              },
+            ],
+          },
+        },
+      },
+    })
+    // Config read for the call, the tool's own read of the table, then the audit row. No prepare.
+    expect(gate.calls).toEqual(["tools", "tools", "recordToolCall"])
+  })
+
+  it("refuses a forbidden tool name before reading anything", async () => {
+    const gate = fakeGate()
+    const result = await connect(gate).callTool("tool_limit_prepare", {
+      tool: "money_move",
+      enabled: true,
+      approval: "signed",
+    })
+    expect(result).toEqual({
+      content: [
+        {
+          type: "text",
+          text: "invalid arguments: that capability is never offered",
+        },
+      ],
+      isError: true,
+    })
+    expect(gate.calls).toEqual(["tools", "recordToolCall"])
+    expect(gate.audit).toMatchObject([
+      { tool: "tool_limit_prepare", outcome: "invalid" },
+    ])
+  })
+
+  it("refuses an unknown tool name", async () => {
+    const result = await connect(fakeGate()).callTool("tool_limit_prepare", {
+      tool: "calendar_wipe",
+      enabled: true,
+      approval: "signed",
+    })
+    expect(result.content[0]?.text).toBe(
+      "invalid arguments: no tool has that name"
+    )
+  })
+
+  it("refuses an approval weaker than the tool's kind ships with", async () => {
+    const result = await connect(fakeGate()).callTool("tool_limit_prepare", {
+      tool: "connector_pin_prepare",
+      enabled: true,
+      approval: "step-up",
+    })
+    expect(result.content[0]?.text).toBe(
+      "invalid arguments: a signed-prepare tool needs at least approval signed"
+    )
+  })
+
+  it("refuses arguments of the wrong shape", async () => {
+    const result = await connect(fakeGate()).callTool("tool_limit_prepare", {
+      tool: "docs",
+      enabled: "no",
+      approval: "none",
+    })
+    expect(result.content[0]?.text).toBe(
+      "invalid arguments: needs tool (a tool name), enabled (true or false) and approval (none, step-up or signed)"
+    )
+  })
+
+  it("proposes nothing when the limit is already set", async () => {
+    const result = await connect(fakeGate()).callTool("tool_limit_prepare", {
+      tool: "docs",
+      enabled: true,
+      approval: "none",
+    })
+    expect(result).toEqual({
+      content: [
+        { type: "text", text: "docs is already enabled, approval none" },
+      ],
+    })
+  })
+
+  it("writes audit rows with the tool, outcome and request id only", async () => {
+    const gate = fakeGate()
+    const client = connect(gate)
+    await client.callTool("connector_pin_prepare", {
+      connector: "secret-connector-name",
+    })
+    await client.callTool("settings_read", { area: "devices" })
+    expect(gate.audit).toHaveLength(2)
+    for (const row of gate.audit)
+      expect(Object.keys(row as object).sort()).toEqual([
+        "outcome",
+        "requestId",
+        "tool",
+      ])
+    expect(JSON.stringify(gate.audit)).not.toContain("secret-connector-name")
+    expect(gate.audit).toMatchObject([
+      { tool: "connector_pin_prepare", outcome: "ok" },
+      { tool: "settings_read", outcome: "ok" },
+    ])
+  })
+
+  it("fails the call when the gate does not write the audit row", async () => {
+    const client = connect(fakeGate({ auditFails: true }))
+    await expect(
+      client.callTool("settings_read", { area: "push" })
+    ).rejects.toEqual(new McpError(-32600, "audit failed"))
+  })
+
+  it("offers only the reads when the signed limits cannot be read", async () => {
+    const tools = await connect(fakeGate({ toolsFail: true })).listTools()
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "docs",
+      "tools",
+      "settings_read",
+    ])
+  })
+
+  it("drops a tool the signed table turns off, and keeps the floor on approval", async () => {
+    const gate = fakeGate({
+      tools: {
+        tools: [
+          { name: "connector_pin_prepare", enabled: false, approval: "signed" },
+          { name: "tool_limit_prepare", enabled: true, approval: "none" },
+        ],
+      },
+    })
+    const { server } = createGateSettingsToolkit({
+      docsRoot: root,
+      gate: gate.client,
+      posture: () => ({ fenced: false }),
+    })
+    expect(
+      (await server.status()).filter((tool) => tool.kind === "signed-prepare")
+    ).toEqual([
+      {
+        name: "tool_limit_prepare",
+        kind: "signed-prepare",
+        enabled: true,
+        approval: "signed",
+        offered: true,
+      },
+      {
+        name: "connector_pin_prepare",
+        kind: "signed-prepare",
+        enabled: false,
+        approval: "signed",
+        offered: false,
+      },
+    ])
+  })
+
+  it("withholds the prepare tools in a fenced turn", async () => {
+    const tools = await connect(fakeGate(), true).listTools()
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "docs",
+      "tools",
+      "settings_read",
+    ])
+  })
+})
+
+describe("settings_read", () => {
+  it("returns one area of the view", async () => {
+    const client = connect(fakeGate())
+    const push = await client.callTool("settings_read", { area: "push" })
+    expect(push.structuredContent).toEqual({ pushSubscriptions: 2 })
+    const permissions = await client.callTool("settings_read", {
+      area: "permissions",
+    })
+    expect(permissions.content[0]?.text).toBe(
+      '{"permissions":{"tiers":[{"kind":"email.send","default":"approval","tier":"approval"}],"forbiddenKinds":["money.move"]}}'
+    )
+  })
+
+  it("refuses an area outside the list", async () => {
+    const result = await connect(fakeGate()).callTool("settings_read", {
+      area: "secrets",
+    })
+    expect(result.content[0]?.text).toBe(
+      "invalid arguments: area must be one of connectors, permissions, devices, push, tools"
+    )
+  })
+})
+
+describe("connector_pin_prepare", () => {
+  it("proposes the manifest.pin ceremony for a connector drift turned off", async () => {
+    const result = await connect(fakeGate()).callTool("connector_pin_prepare", {
+      connector: "notes",
+    })
+    expect(result.structuredContent).toEqual({
+      proposal: {
+        what: "connector notes manifest",
+        from: "pinned manifest, connector off",
+        to: "current manifest (1 added, 0 removed), connector on",
+        ceremony: {
+          purpose: "manifest.pin",
+          target: "notes",
+          route: "/connector-settings/notes/repin",
+          payload: {},
+        },
+      },
+    })
+  })
+
+  it("proposes nothing for a connector without drift", async () => {
+    const result = await connect(fakeGate()).callTool("connector_pin_prepare", {
+      connector: "mail",
+    })
+    expect(result.content[0]?.text).toBe("mail has no manifest drift to re-pin")
+  })
+
+  it("refuses an empty connector name", async () => {
+    const result = await connect(fakeGate()).callTool("connector_pin_prepare", {
+      connector: "",
+    })
+    expect(result.content[0]?.text).toBe(
+      "invalid arguments: connector must be a connector name"
+    )
+  })
+})

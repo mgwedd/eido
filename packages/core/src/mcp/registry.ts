@@ -1,3 +1,5 @@
+import { FORBIDDEN_SETTINGS_TOOLS, type GateSettingsTools } from "@eido/schemas"
+
 // The tool registry for the settings toolkit (#1163, ADR 0015). One list of typed tools, each with
 // an `enabled` flag and an `approval` level. The registry only describes tools and their limits;
 // no tool changes state on its own. A write tool returns a proposal the owner approves through the
@@ -21,11 +23,31 @@ export interface ToolConfig {
   approval: Approval
 }
 
+/**
+ * The signed ceremony a proposal needs: the phone posts `payload` to `route` on its listener, and
+ * the owner signs the returned challenge with a passkey. Core never posts it.
+ */
+export type Ceremony =
+  | {
+      purpose: "policy.set"
+      target: "settings-tools"
+      route: "/permissions/tools/prepare"
+      payload: GateSettingsTools
+    }
+  | {
+      purpose: "manifest.pin"
+      target: string
+      route: string
+      payload: Record<string, never>
+    }
+
 /** A proposed change shown to the owner: what changes, from what, to what. Never a secret. */
 export interface Proposal {
   what: string
   from: string
   to: string
+  /** Present when the change needs a signed ceremony. */
+  ceremony?: Ceremony
 }
 
 /** The outcome of a tool: text for the model, or a proposal for the owner. */
@@ -56,12 +78,7 @@ export interface ToolDefinition<T = unknown> {
  * revocation and permission-override writes stay off the phone listener; invariants: no money
  * movement, no permanent deletes). `createRegistry` refuses a tool with one of these names.
  */
-export const FORBIDDEN_TOOLS = [
-  "passkey_revoke",
-  "permission_override_set",
-  "money_move",
-  "permanent_delete",
-] as const
+export const FORBIDDEN_TOOLS = FORBIDDEN_SETTINGS_TOOLS
 
 export const TOOL_NAME = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/
 
@@ -79,6 +96,33 @@ export interface Registry {
   get: (name: string) => ToolDefinition | undefined
   /** The shipped limits for every tool. */
   defaults: () => ToolConfigTable
+}
+
+export const APPROVAL_RANK: Readonly<Record<Approval, number>> = {
+  none: 0,
+  "step-up": 1,
+  signed: 2,
+}
+
+/**
+ * A tool's limits under the owner's table. A tool missing from the table has its shipped default.
+ * The table can turn a tool off or ask for a stronger approval, never a weaker one than its kind
+ * ships with: a change that needs a signed ceremony always needs it.
+ */
+export function effectiveConfig(
+  tool: Pick<ToolDefinition, "kind" | "name">,
+  table: ToolConfigTable
+): ToolConfig {
+  const floor = DEFAULTS_BY_KIND[tool.kind]
+  const set = Object.hasOwn(table, tool.name) ? table[tool.name] : undefined
+  if (set === undefined) return { ...floor }
+  return {
+    enabled: set.enabled,
+    approval:
+      APPROVAL_RANK[set.approval] >= APPROVAL_RANK[floor.approval]
+        ? set.approval
+        : floor.approval,
+  }
 }
 
 function isForbidden(name: string): boolean {

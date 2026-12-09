@@ -29,6 +29,8 @@ import {
   validateGatePendingIntentList,
   validateGateProposeRefusal,
   validateGateProposeResult,
+  validateGateSettingsTools,
+  validateGateSettingsView,
   validateGateThingsAreaList,
   validateGateThingsProjectItem,
   validateGateThingsProjectList,
@@ -58,6 +60,9 @@ import type {
   GatePasskeyList,
   GatePendingIntentList,
   GateProposeResult,
+  GateSettingsTools,
+  GateSettingsView,
+  GateToolCallAuditRequest,
   GateThingsAreaItem,
   GateThingsProjectItem,
   GateThingsTodoItem,
@@ -505,6 +510,54 @@ export function createMessagesClient(
         [200],
         validateGateMessagesPresent,
         "GateMessagesPresent"
+      ),
+  }
+}
+
+/**
+ * Core's view of the settings the MCP settings toolkit may read (ADR 0015, #1163): content-free,
+ * with no account, credential, error text or secret. `tools` is the owner-signed tool-limit table
+ * (empty when none is signed). `recordToolCall` appends one hash-only audit row per tool call and
+ * rejects when the gate does not write it, so the caller can fail the call closed. Every call
+ * rejects with GateRequestError on a refusal (503 when the stored limits do not verify) and with
+ * GateUnavailableError when the gate cannot be reached.
+ */
+export type SettingsClient = {
+  view: () => Promise<GateSettingsView>
+  tools: () => Promise<GateSettingsTools>
+  recordToolCall: (
+    entry: GateToolCallAuditRequest
+  ) => Promise<GateAuditRecordResult>
+}
+
+export function createSettingsClient(
+  options: IntentClientOptions
+): SettingsClient {
+  const resolved = {
+    socketPath: options.socketPath,
+    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  }
+  return {
+    view: async () =>
+      expect(
+        await call(resolved, "GET", "/settings"),
+        [200],
+        validateGateSettingsView,
+        "GateSettingsView"
+      ),
+    tools: async () =>
+      expect(
+        await call(resolved, "GET", "/settings/tools"),
+        [200],
+        validateGateSettingsTools,
+        "GateSettingsTools"
+      ),
+    recordToolCall: async (entry) =>
+      expect(
+        await call(resolved, "POST", "/audit/tool-call", entry),
+        [201],
+        validateGateAuditRecordResult,
+        "GateAuditRecordResult"
       ),
   }
 }
