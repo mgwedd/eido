@@ -1,6 +1,6 @@
 # 0015: The settings toolkit proposes, the owner approves
 
-Status: accepted (#1163). Part of the toolkit is built; the rest is listed under Not built.
+Status: accepted (#1163). The core toolkit and its gate routes are built; the Ask wiring and the rest are listed under Not built.
 Related: ADR 0003, 0009, 0012
 
 ## Context
@@ -16,16 +16,19 @@ The Ask panel should answer "what does this setting do" and help the owner chang
 - **Docs are trusted.** The `docs` tool reads the repo's own markdown (`docs/*.md`, `docs/adr`, `docs/reference`) from disk on each call and cites file and heading. That text is owner-authored and ships with the checkout, so the tool stays available in a fenced turn. A miss answers "not documented".
 - **Every call leaves an audit row.** The row holds the tool name, the outcome (`ok`, `proposed`, `refused`, `invalid`, `error`) and the request id. It holds no arguments, values, secrets or model text; a call to a name the registry does not have is recorded as `unknown`. The audit sink is written before the reply leaves, and if it fails the call fails closed.
 - **Secrets never pass through the model.** No tool takes or returns a secret. A secret is entered in the owner's own page, as today.
+- **Gate state is read through content-free routes.** The data-plane listener serves `GET /settings` (connectors with name, state, health and drift tool names; the permission tiers; devices with kind, enrolment time and whether revoked; the push subscription count; the tool limits) and `GET /settings/tools`. Neither carries an account, a credential id, a token, an error text or message content. Core's tools read only these; no state from the browser reaches them. `settings_read` returns one area of the view.
+- **Limits are signed.** The owner's tool limits are a `policy.set` ceremony on target `settings-tools` (`/permissions/tools/prepare` and `/permissions/tools/complete` on the phone listener). The gate refuses a table that names a forbidden tool or a tool twice, and never loads one that is unsigned, replayed, tampered with or superseded; `GET /settings/tools` answers 503 then. Core loads the table on every message: a tool missing from it has its shipped default, a table can turn a tool off or raise its approval but never lower it below its kind's default, and when the table cannot be read every tool but the reads is off.
+- **Prepare tools return the ceremony, not a preparation.** `tool_limit_prepare` and `connector_pin_prepare` return a proposal naming the ceremony (purpose, target, phone route, payload). Core never posts to a prepare route: a new preparation supersedes the cards the owner has open. `tool_limit_prepare` refuses a forbidden or unknown tool and an approval weaker than the tool's kind ships with; `connector_pin_prepare` proposes only for a connector that manifest drift turned off.
+- **The gate writes the audit row.** `POST /audit/tool-call` on the data-plane listener takes the tool, outcome and request id, refuses any other field, and appends `settings.tool_call.<outcome>` with the tool as target and a hash of the three as detail.
 - **Hand-rolled MCP subset.** The server speaks the JSON-RPC 2.0 messages a tool client needs (`initialize`, `ping`, `tools/list`, `tools/call`). It adds no dependency, so the gate allowlist and the boundary rules are unchanged.
 
 ## Not built
 
 These need a gate change or a design choice the owner has not made, so they are left out and nothing stubs them:
 
-- Tools that read or prepare against gate state (connector pins, permission tiers, devices, push, stack settings). Core has no read route for most of that state; it lives on the phone listener, the control socket or the supervisor.
-- Storing a tool's `enabled` and `approval` signed, so the model cannot loosen a limit (a `policy.set` target in the gate, modelled on inference routes).
-- An audit action for tool calls: the gate's `/audit` route accepts a fixed enum of hash-only actions, and none fits.
-- Routing Ask into a settings mode on the local model, and the proposal cards in the thread.
+- Routing Ask into a settings mode on the local model, and the proposal cards in the thread. `createGateSettingsToolkit` exists in core but nothing calls it yet, so the Ask panel offers none of these tools.
+- Tools for stack settings. They live behind the supervisor relay, not the data-plane listener.
+- A first pin for a connector that has never been pinned. It needs the reviewed manifests the phone lists, which the settings view does not carry.
 
 ## Consequences
 

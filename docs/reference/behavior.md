@@ -65,7 +65,16 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 - The Ask panel answers from your local index with the local model. It cites the items it used.
 - It can draft a proposal, which becomes an intent waiting for your approval like any other. It cannot execute a write and cannot change settings.
-- The MCP toolkit in the panel is covered by its own issue and is not described here until it ships.
+- The settings toolkit below is not offered in the panel yet.
+
+## Settings toolkit
+
+- Core has a settings toolkit (ADR 0015): `docs`, `tools` and `settings_read` read, and `tool_limit_prepare` and `connector_pin_prepare` propose. No tool changes a setting. A proposal names the signed ceremony; the change happens only when you sign it with your passkey.
+- `settings_read` reads what the gate reports for connectors, permission tiers, devices, push and tool limits. It carries no account, credential, token or message content.
+- Each tool's limits (on or off, and the approval a change needs) are a table you sign. With none signed, every tool has its default. A signed table can turn a tool off or ask for a stronger approval, never a weaker one. When the gate cannot read or verify the table, only the read tools are offered.
+- Passkey revocation, permission-override writes, money movement and permanent deletes are never tools.
+- A turn that holds fenced mail, message, file or calendar text is offered the read tools only.
+- Every call writes an audit row with the tool, the outcome and a request id, never its arguments. If the gate does not write the row, the call fails.
 
 ## Dev panel
 
