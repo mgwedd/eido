@@ -20,6 +20,7 @@ import {
   validateIntent,
   validateIntentResult,
   validateCoreApiAskResponse,
+  validateGateSettingsToolsSaved,
   validateCoreApiObligationList,
   validateCoreApiTransactionList,
   validateCoreApiConfirmCardRequest,
@@ -95,6 +96,77 @@ describe("Core API Ask response metadata", () => {
         ],
       }).ok
     ).toBe(false)
+  })
+
+  const toolProposal = {
+    what: "tool settings_read",
+    from: "enabled, approval none",
+    to: "disabled, approval none",
+    ceremony: {
+      purpose: "policy.set",
+      target: "settings-tools",
+      route: "/permissions/tools/prepare",
+      payload: {
+        tools: [{ name: "settings_read", enabled: false, approval: "none" }],
+      },
+    },
+  }
+
+  test("accepts settings proposals for both ceremonies", () => {
+    expect(
+      validateCoreApiAskResponse({
+        ...response,
+        proposals: [
+          toolProposal,
+          {
+            what: "connector gmail manifest",
+            from: "pinned manifest, connector off",
+            to: "current manifest (1 added, 0 removed), connector on",
+            ceremony: {
+              purpose: "manifest.pin",
+              target: "gmail",
+              route: "/connector-settings/gmail/repin",
+              payload: {},
+            },
+          },
+        ],
+      }).ok
+    ).toBe(true)
+  })
+
+  test("rejects a proposal whose ceremony mixes purpose and route", () => {
+    expect(
+      validateCoreApiAskResponse({
+        ...response,
+        proposals: [
+          {
+            ...toolProposal,
+            ceremony: { ...toolProposal.ceremony, route: "/intents/prepare" },
+          },
+        ],
+      }).ok
+    ).toBe(false)
+    expect(
+      validateCoreApiAskResponse({
+        ...response,
+        proposals: [
+          {
+            ...toolProposal,
+            ceremony: {
+              purpose: "manifest.pin",
+              target: "gmail",
+              route: "/permissions/tools/prepare",
+              payload: {},
+            },
+          },
+        ],
+      }).ok
+    ).toBe(false)
+  })
+
+  test("reads the tool-limit save only as saved true", () => {
+    expect(validateGateSettingsToolsSaved({ saved: true }).ok).toBe(true)
+    expect(validateGateSettingsToolsSaved({ saved: false }).ok).toBe(false)
   })
 })
 

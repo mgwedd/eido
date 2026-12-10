@@ -7,6 +7,7 @@ import type {
 import type { InferenceQueue } from "../inference/queue"
 import type { DigestService } from "../digest/service"
 import type { Turn } from "../conversation/types"
+import type { AskSettingsDeps } from "./settings"
 
 /** What the model's first step asks code to run. Code runs it; the model never counts. */
 export interface SearchPlan {
@@ -57,4 +58,9 @@ export interface AskDeps {
   maxNotesStaleMs?: number
   /** Approved root IDs (from gate configuration) to determine whether notes source is missing. */
   approvedNoteRoots?: readonly string[]
+  /**
+   * The settings toolkit for this turn and who is asking. When set, a question about settings
+   * (`isSettingsQuestion`) runs in settings mode instead of searching the index.
+   */
+  settings?: AskSettingsDeps
 }

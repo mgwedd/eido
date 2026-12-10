@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateSettingsToolsSaved",
+  "description": "Response of POST /permissions/tools/complete on the phone listener (#1163): the signed tool-limit table replaced the stored table.",
+  "type": "object",
+  "properties": {
+    "saved": { "const": true }
+  },
+  "required": ["saved"],
+  "additionalProperties": false
+}

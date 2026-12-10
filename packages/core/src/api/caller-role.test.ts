@@ -6,6 +6,7 @@ import { openIndex } from "../index/schema"
 import { createProfileStore } from "../profile/index"
 import {
   ROLE_COOKIE,
+  createCallerRole,
   createRoleGuard,
   permissionsFor,
   readCookie,
@@ -214,6 +215,30 @@ describe("createRoleGuard", () => {
 
   it("refuses an unlisted state-changing route even for a role with every listed permission", () => {
     expect(call("POST", "/brand-new-route", OWNER)?.status).toBe(403)
+  })
+})
+
+describe("createCallerRole", () => {
+  const roleOf = createCallerRole(web.publicKey, () => NOW)
+  const request = (jwt?: string) =>
+    new Request("http://127.0.0.1:8789/ask", {
+      method: "POST",
+      headers: jwt === undefined ? {} : { cookie: `${ROLE_COOKIE}=${jwt}` },
+    })
+
+  it("reads the role from a valid assertion", () => {
+    expect(roleOf(request(OWNER))).toBe("owner")
+    expect(roleOf(request(ASSISTANT))).toBe("assistant")
+  })
+
+  it("reads a missing, forged or lapsed assertion as the assistant", () => {
+    expect(roleOf(request())).toBe("assistant")
+    expect(
+      roleOf(request(token({ role: "owner" }, stranger.privateKey)))
+    ).toBe("assistant")
+    expect(
+      roleOf(request(token({ role: "owner", exp: nowSeconds - 1 })))
+    ).toBe("assistant")
   })
 })
 

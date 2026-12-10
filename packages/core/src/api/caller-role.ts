@@ -213,3 +213,25 @@ export function createRoleGuard(
     return null
   }
 }
+
+/** Who is calling, for routes whose answer depends on the role (the Ask panel's settings tools). */
+export type CallerRole = (request: Request) => RoleAssertion["role"]
+
+/**
+ * The caller's role from its assertion. The guard has already refused a state-changing request
+ * without a valid one, so a missing or lapsed assertion here reads as the assistant, the role
+ * with less: it fails closed.
+ */
+export function createCallerRole(
+  publicKey: KeyObject,
+  now: () => Date = () => new Date()
+): CallerRole {
+  return (request) => {
+    const token = readCookie(request.headers.get("cookie"), ROLE_COOKIE)
+    const assertion =
+      token === null
+        ? null
+        : verifyRoleAssertion(token, publicKey, now().getTime() / 1000)
+    return assertion?.role ?? "assistant"
+  }
+}

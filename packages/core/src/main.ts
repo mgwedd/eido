@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { dirname, isAbsolute, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import type { DatabaseSync } from "node:sqlite"
 import {
   createAuditClient,
@@ -11,8 +12,9 @@ import {
   createAppleClient,
   createThingsClient,
   createMessagesClient,
+  createSettingsClient,
 } from "@eido/gate"
-import type { IntentClient, ThingsClient } from "@eido/gate"
+import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
 import { createFilesFacade } from "./connectors/files/reads"
 import { createMessagesSyncRuntime } from "./connectors/messages"
 import type { FilesFacade } from "./connectors/files/reads"
@@ -28,6 +30,8 @@ import {
 } from "./connectors/simplefin/runtime"
 import { ask } from "./ask/ask"
 import type { AskDeps } from "./ask/types"
+import type { AskRole, AskSettingsDeps } from "./ask/settings"
+import { createGateSettingsToolkit } from "./mcp"
 import { coverageLabel } from "./ask/answer"
 import type { AskFigure, Logger } from "@eido/schemas"
 import type { KeyObject } from "node:crypto"
@@ -596,6 +600,8 @@ export type DataPlane = {
   conversation?: ConversationStore
   conversationIndex: DatabaseSync
   gate: IntentClient
+  /** The gate's settings view, tool limits and tool-call audit, for the Ask panel's settings mode (ADR 0015). */
+  settings: SettingsClient
   /** The owner profile and entities; each entity or assignment change is audited by the gate. */
   profile: ProfileStore
   files: FilesFacade
@@ -1552,6 +1558,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     ...(conversation === undefined ? {} : { conversation }),
     conversationIndex,
     gate,
+    settings: createSettingsClient({ socketPath: config.gateSocket }),
     profile,
     files,
     obligations,
@@ -1627,13 +1634,23 @@ export async function serveDataPlane(
   const ask =
     modelBaseUrl === undefined
       ? undefined
-      : async (question: string) => {
+      : async (question: string, caller: { role: AskRole }) => {
+          const settings: AskSettingsDeps = {
+            role: caller.role,
+            toolkit: (posture) =>
+              createGateSettingsToolkit({
+                docsRoot: DOCS_ROOT,
+                gate: plane.settings,
+                posture,
+              }),
+          }
           if (conversation === undefined) {
             if (question.trim() === "/compact") {
               return compactAskResult("Nothing to compact yet")
             }
             return askPipeline(question, plane.db, await getQueue(), {
               digest: await getDigestService(),
+              settings,
             })
           }
           const queue = await getQueue()
@@ -1676,6 +1693,7 @@ export async function serveDataPlane(
             conversation: compacted.turns,
             allocateSourceTag: (sourceRef) =>
               conversation.allocateSourceTag(conversationId, sourceRef),
+            settings,
           })
           await conversation.appendTurn(conversationId, {
             id: randomUUID(),
@@ -1806,6 +1824,9 @@ export async function serveDataPlane(
   return api
 }
 
+/** The checkout's `docs/` directory, which the settings toolkit's `docs` tool reads (ADR 0015). */
+const DOCS_ROOT = fileURLToPath(new URL("../../../docs/", import.meta.url))
+
 function askPipeline(
   question: string,
   db: DatabaseSync,
@@ -1813,7 +1834,11 @@ function askPipeline(
   conversation: Partial<
     Pick<
       AskDeps,
-      "budgetTokens" | "conversation" | "allocateSourceTag" | "digest"
+      | "budgetTokens"
+      | "conversation"
+      | "allocateSourceTag"
+      | "digest"
+      | "settings"
     >
   > = {}
 ) {
