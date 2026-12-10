@@ -161,7 +161,6 @@ describe("settingProblem", () => {
 
   it.each([
     ["EIDO_DEV_VAULT", "true"],
-    ["EIDO_BRIDGE_ALLOW_SELF_SIGNED", "yes"],
     ["EIDO_FILES_SYNC", "2"],
     ["EIDO_GATE_SIMPLEFIN", "yes"],
   ])("refuses the non-flag %s=%s", (key, value) => {
@@ -173,11 +172,7 @@ describe("settingProblem", () => {
     expect(settingProblem("EIDO_FILES_SYNC", "0")).toBeUndefined()
   })
 
-  it.each([
-    "EIDO_DEV_VAULT",
-    "EIDO_GATE_VAULT_FILE",
-    "EIDO_BRIDGE_ALLOW_SELF_SIGNED",
-  ])(
+  it.each(["EIDO_DEV_VAULT", "EIDO_GATE_VAULT_FILE"])(
     "refuses %s through the settings endpoint but not in the setup writer",
     (key) => {
       const value = key === "EIDO_GATE_VAULT_FILE" ? "/home/u/vault.json" : "1"

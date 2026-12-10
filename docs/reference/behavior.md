@@ -59,6 +59,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - Reply drafts and proposals are each limited to 30 per hour, and at most 5 proposal intents are kept per request.
 - A failed read backs off; the gate opens the connector after repeated failures and closes it again by itself (`connector_open`).
 - A connector the gate has not pinned is skipped, not queued.
+- Core logs `connector_health_changed` to its log when a connector's health differs from the last projection it read from the gate: one record with `connector`, `from`, `to` (`healthy`, `degraded`, `open`, `unavailable` or `unknown`) and `reason` (the gate's last error code through the log redactor, or `recovered`; warn level, info on recovery). A poll that changes nothing logs nothing. A connector first seen healthy logs nothing; one first seen unhealthy logs `from: unknown`.
 - Reply tracking is described in `docs/reply-tracking.md`; mobile push in `docs/push-reliability.md`.
 
 ## Ask panel

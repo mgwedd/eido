@@ -152,10 +152,6 @@
           "type": "string",
           "maxLength": 4096
         },
-        "EIDO_BRIDGE_ALLOW_SELF_SIGNED": {
-          "type": "string",
-          "maxLength": 4096
-        },
         "EIDO_BRIDGE_SEARCH_FOLDERS": {
           "type": "string",
           "maxLength": 4096
