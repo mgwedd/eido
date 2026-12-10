@@ -105,6 +105,7 @@ export {
   validateGateGoogleConnectRequest,
   validateGateGoogleConnectStarted,
   validateGateGoogleConnectTarget,
+  validateGateApnsRegistration,
   validateGatePushKey,
   validateGateRecoveryCancelPrepared,
   validateGateRecoveryCancelRequest,
@@ -216,6 +217,8 @@ export {
 export { validateConnectorManifest } from "./manifest"
 export { REVIEWED_MANIFESTS } from "./reviewed-manifests"
 export { WEB_PUSH_HOSTS } from "./web-push"
+export { APNS_HOSTS } from "./apns"
+export type { ApnsEnvironment } from "./apns"
 export { INFERENCE_VENDOR_HOSTS } from "./inference-vendors"
 export { FORBIDDEN_SETTINGS_TOOLS } from "./settings-tools"
 export {

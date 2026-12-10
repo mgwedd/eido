@@ -1,7 +1,9 @@
 import {
+  validateGateApnsRegistration,
   validateGatePushReceipts,
   validateGatePushRegistration,
 } from "@eido/schemas"
+import { isLiveDevice, registerApnsToken } from "../apns-tokens"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import {
@@ -11,6 +13,8 @@ import {
   registerPushSubscription,
 } from "../push-subscriptions"
 import { pushReliability, recordReceipts } from "../push-reliability"
+import { sessionCredential, sessionToken } from "../sessions"
+import type { Clock } from "../sessions"
 import { jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
@@ -98,4 +102,41 @@ export async function pushReceipts(
 /** The measurement's verdict so far against the thresholds of the decision on #40. */
 export function pushReliabilityReport(state: PhoneState): Reply {
   return { status: 200, body: pushReliability(state.db) }
+}
+
+/**
+ * Stores the APNs token of the native app (#1176) against the enrolled device whose session made
+ * the request. A passkey session is refused: only a device credential has a token to register.
+ * The answer is the token's id, never the token.
+ */
+export async function registerApns(
+  state: PhoneState,
+  request: GateRequest,
+  now: Clock
+): Promise<Reply> {
+  if (!state.apns)
+    return apiError(503, "unavailable", "native push is not configured")
+  const credentialId = sessionCredential(
+    state.db,
+    sessionToken(request.headers.cookie),
+    now
+  )
+  if (credentialId === undefined)
+    return apiError(401, "unauthenticated", "no session")
+  if (!isLiveDevice(state.db, credentialId))
+    return apiError(
+      403,
+      "forbidden",
+      "only an enrolled device registers a token"
+    )
+  const body = await jsonBody(request)
+  if (!body.ok) return body.reply
+  const checked = validateGateApnsRegistration(body.value)
+  if (!checked.ok) return invalid("an APNs registration", checked.errors)
+  const id = registerApnsToken(
+    state.db,
+    credentialId,
+    checked.value.token.toLowerCase()
+  )
+  return { status: 201, body: { id } }
 }

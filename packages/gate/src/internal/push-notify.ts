@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import { apnsTokens, removeApnsToken } from "./apns-tokens"
+import type { ApnsToken } from "./apns-tokens"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
+import { apnsPayload } from "./push-apns"
+import type { ApnsCategory, ApnsSender } from "./push-apns"
 import { encryptPush, vapidAuthorization } from "./push-crypto"
 import {
   pushEgressAllowed,
@@ -22,7 +26,16 @@ export type PushOptions = {
   fetch: typeof fetch
   now?: PushClock
   windowMs?: number
+  /**
+   * The native app's APNs sender (#1176). When set, every event that goes to a Web Push
+   * subscription also goes to each registered device token, under the same window, expiry and
+   * no-retry rules. APNs sends no probes: a probe's receipt comes from a service worker.
+   */
+  apns?: ApnsSender
 }
+
+/** Seconds a push may wait at the push service before it is dropped: the same 60 as Web Push's `ttl`. */
+const TTL_SECONDS = 60
 
 /** The only wire payload. Callers cannot pass an intent or its contents. */
 export function pushPayload(pending: number): string {
@@ -223,20 +236,79 @@ export function createPushNotifier(options: PushOptions) {
   }
 
   /**
+   * Sends one event to one APNs device token. A 410, or a 400 `BadDeviceToken`, removes the
+   * token (audited, `system`); any other answer or none is `failed`, retried only by the next
+   * event, as for Web Push. The payload is the id-and-category one and never anything else.
+   */
+  async function deliverApns(
+    target: ApnsToken,
+    category: ApnsCategory,
+    current: number,
+    event: string
+  ): Promise<Delivery> {
+    const apns = options.apns
+    if (apns === undefined) return { outcome: "unavailable" }
+    const sent = await apns.send(
+      target.token,
+      apnsPayload(category, randomUUID()),
+      Math.floor(current / 1000) + TTL_SECONDS
+    )
+    let delivery: Delivery
+    let reason: string | undefined
+    if (sent.kind === "unavailable") delivery = { outcome: "unavailable" }
+    else if (sent.kind === "failed") delivery = { outcome: "failed" }
+    else {
+      const { status } = sent.response
+      reason = sent.response.reason
+      if (status === 410 || (status === 400 && reason === "BadDeviceToken")) {
+        removeApnsToken(
+          options.db,
+          target.id,
+          status === 410 ? "apns_gone" : "bad_device_token"
+        )
+        delivery = { outcome: "gone", status }
+      } else delivery = { outcome: status === 200 ? "sent" : "failed", status }
+    }
+    append(options.db, {
+      actor: "system",
+      action: `push.apns_${event}_${deliveryAction(delivery)}`,
+      target: target.id,
+      detailHash: payloadHash({
+        tokenId: target.id,
+        category,
+        ...(reason === undefined ? {} : { reason }),
+      }),
+    })
+    return delivery
+  }
+
+  async function notifyApns(
+    category: ApnsCategory,
+    current: number,
+    event: string
+  ): Promise<void> {
+    if (options.apns === undefined) return
+    for (const target of apnsTokens(options.db))
+      await deliverApns(target, category, current, event)
+  }
+
+  /**
    * Alerts every verified subscription at once that a passkey recovery started (issue 682). Not
    * coalesced: the owner must see it inside the delay. The payload says only that, never why.
    */
   async function notifyRecovery(): Promise<void> {
     if (closed) return
     const subscriptions = pushSubscriptions(options.db)
-    if (subscriptions.length === 0) return
-    const key = await options.privateKey()
     const current = now()
-    for (const subscription of subscriptions) {
-      await deliver(subscription, recoveryPayload(), key, current, (action) =>
-        auditRecoveryPush(options.db, action, subscription.id)
-      )
+    if (subscriptions.length > 0) {
+      const key = await options.privateKey()
+      for (const subscription of subscriptions) {
+        await deliver(subscription, recoveryPayload(), key, current, (action) =>
+          auditRecoveryPush(options.db, action, subscription.id)
+        )
+      }
     }
+    await notifyApns("recovery_started", current, "recovery")
   }
 
   /**
@@ -246,19 +318,21 @@ export function createPushNotifier(options: PushOptions) {
   async function notifyExecution(outcome: ExecutionNotRun): Promise<void> {
     if (closed) return
     const subscriptions = pushSubscriptions(options.db)
-    if (subscriptions.length === 0) return
-    const key = await options.privateKey()
     const current = now()
-    for (const subscription of subscriptions) {
-      await deliver(
-        subscription,
-        executionPayload(outcome),
-        key,
-        current,
-        (action) =>
-          auditExecutionPush(options.db, action, subscription.id, outcome)
-      )
+    if (subscriptions.length > 0) {
+      const key = await options.privateKey()
+      for (const subscription of subscriptions) {
+        await deliver(
+          subscription,
+          executionPayload(outcome),
+          key,
+          current,
+          (action) =>
+            auditExecutionPush(options.db, action, subscription.id, outcome)
+        )
+      }
     }
+    await notifyApns("execution_not_run", current, "execution")
   }
 
   /**
@@ -322,17 +396,19 @@ export function createPushNotifier(options: PushOptions) {
       const count = pendingCount(options.db)
       if (count === 0) return true
       const subscriptions = pushSubscriptions(options.db)
-      if (subscriptions.length === 0) return true
-      const key = await options.privateKey()
-      for (const subscription of subscriptions) {
-        await deliver(
-          subscription,
-          pushPayload(count),
-          key,
-          current,
-          (action) => auditPush(options.db, action, subscription.id, count)
-        )
+      if (subscriptions.length > 0) {
+        const key = await options.privateKey()
+        for (const subscription of subscriptions) {
+          await deliver(
+            subscription,
+            pushPayload(count),
+            key,
+            current,
+            (action) => auditPush(options.db, action, subscription.id, count)
+          )
+        }
       }
+      await notifyApns("approval_waiting", current, "pending")
       return true
     } finally {
       sending = false
@@ -350,6 +426,7 @@ export function createPushNotifier(options: PushOptions) {
     close: () => {
       closed = true
       if (timer !== undefined) clearTimeout(timer)
+      options.apns?.close()
     },
   }
 }

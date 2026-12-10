@@ -112,6 +112,22 @@
           "type": "string",
           "maxLength": 4096
         },
+        "EIDO_APNS_TEAM_ID": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_APNS_KEY_ID": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_APNS_TOPIC": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_APNS_ENVIRONMENT": {
+          "type": "string",
+          "maxLength": 4096
+        },
         "EIDO_GMAIL_CLIENT_ID": {
           "type": "string",
           "maxLength": 4096
@@ -149,10 +165,6 @@
           "maxLength": 4096
         },
         "EIDO_BRIDGE_CERT_SHA256": {
-          "type": "string",
-          "maxLength": 4096
-        },
-        "EIDO_BRIDGE_ALLOW_SELF_SIGNED": {
           "type": "string",
           "maxLength": 4096
         },

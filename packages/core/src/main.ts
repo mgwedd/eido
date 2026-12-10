@@ -94,6 +94,7 @@ import {
 import type { GmailClient } from "./connectors/gmail/client"
 import type { GmailConfig } from "./connectors/gmail/config"
 import { healthAwareSyncRunner } from "./connectors/health-aware-sync"
+import { withHealthChangeLog } from "./connectors/health-log"
 import type { ConnectorHealthReader } from "./connectors/health-aware-sync"
 import { MAX_ACCOUNTS, createAccountRegistry } from "./connectors/accounts"
 import { parseAppleCalendarSelection } from "./connectors/apple-calendar/config"
@@ -1126,7 +1127,15 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     conversationTables === undefined
       ? undefined
       : createConversationStore({ db, index: conversationIndex })
-  const gate = createIntentClient({ socketPath: config.gateSocket })
+  const intentClient = createIntentClient({ socketPath: config.gateSocket })
+  // Every read of the gate's connector health, by a sync or the API, reports a change to the log.
+  const gate = {
+    ...intentClient,
+    getConnectorHealth: withHealthChangeLog(
+      intentClient.getConnectorHealth,
+      log
+    ),
+  }
   const audit = createAuditClient({ socketPath: config.gateSocket })
   const profile = createProfileStore(db, { audit: audit.record })
   const files = createFilesFacade({

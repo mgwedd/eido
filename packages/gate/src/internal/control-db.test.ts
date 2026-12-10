@@ -31,7 +31,7 @@ describe("openControlDb", () => {
     { timeout: DISK_TIMEOUT_MS },
     () => {
       const db = openControlDb(tempPath())
-      expect(version(db)).toBe(26)
+      expect(version(db)).toBe(27)
       const connectorColumns = db
         .prepare("PRAGMA table_info(connectors)")
         .all()
@@ -72,7 +72,7 @@ describe("openControlDb", () => {
       )
       first.close()
       const second = openControlDb(path) // re-running migration 1 would throw "table already exists"
-      expect(version(second)).toBe(26)
+      expect(version(second)).toBe(27)
       expect(
         second.prepare("SELECT COUNT(*) AS n FROM audit_log").get()?.["n"]
       ).toBe(1)
@@ -82,7 +82,26 @@ describe("openControlDb", () => {
 
   it("works with :memory:", () => {
     const db = openControlDb(":memory:")
-    expect(version(db)).toBe(26)
+    expect(version(db)).toBe(27)
+    db.close()
+  })
+
+  it("keeps one live APNs token per device and ties each token to an enrolled credential", () => {
+    const db = openControlDb(":memory:")
+    db.exec(
+      "INSERT INTO credentials (credential_id, public_key, sign_count, created_at, kind) VALUES ('dev-1', 'k', 0, 't', 'device')"
+    )
+    const insert = db.prepare(
+      "INSERT INTO apns_tokens (id, credential_id, token, created_at, revoked_at) VALUES (?, ?, ?, 't', ?)"
+    )
+    insert.run("a", "dev-1", "aa", "gone")
+    insert.run("b", "dev-1", "bb", null)
+    expect(() => insert.run("c", "dev-1", "cc", null)).toThrow(
+      /UNIQUE constraint failed/
+    )
+    expect(() => insert.run("d", "no-such-device", "dd", null)).toThrow(
+      /FOREIGN KEY constraint failed/
+    )
     db.close()
   })
 
@@ -123,7 +142,7 @@ describe("openControlDb", () => {
       legacy.close()
 
       const upgraded = openControlDb(path)
-      expect(version(upgraded)).toBe(26)
+      expect(version(upgraded)).toBe(27)
       expect(
         upgraded
           .prepare(

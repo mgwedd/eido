@@ -66,10 +66,10 @@ Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with 
 - Cause: two of the web (3000), core (8789), phone (8791) and egress (8792) ports are set to the same value, or another program holds one.
 - Fix: set distinct values in `stack.env` and restart.
 
-## Gate refuses to start with EIDO_BRIDGE_ALLOW_SELF_SIGNED
+## Stack or gate refuses to start with EIDO_BRIDGE_ALLOW_SELF_SIGNED
 
-- Symptom: the gate exits at start with "EIDO_BRIDGE_ALLOW_SELF_SIGNED is unsupported; pin Bridge's certificate".
-- Cause: the setting is set, even to `0`. The gate no longer supports it.
+- Symptom: the stack refuses to start with "EIDO_BRIDGE_ALLOW_SELF_SIGNED is not a stack setting", or a gate started on its own exits with "EIDO_BRIDGE_ALLOW_SELF_SIGNED is unsupported; pin Bridge's certificate".
+- Cause: the retired setting is in `stack.env` or the gate's environment, even set to `0`.
 - Fix: remove the line from `stack.env` and the environment, set `EIDO_BRIDGE_CERT_PATH` and `EIDO_BRIDGE_CERT_SHA256`, and restart.
 
 ## Log locations
