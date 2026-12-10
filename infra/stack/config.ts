@@ -96,7 +96,6 @@ export const PASS_THROUGH = {
     "EIDO_BRIDGE_TLS",
     "EIDO_BRIDGE_CERT_PATH",
     "EIDO_BRIDGE_CERT_SHA256",
-    "EIDO_BRIDGE_ALLOW_SELF_SIGNED",
     "EIDO_BRIDGE_SEARCH_FOLDERS",
     // Proton Calendar invitations go to this address; the gate offers no calendar writer
     // without one. The second name is the fallback (#946).
