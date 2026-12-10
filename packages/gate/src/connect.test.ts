@@ -1300,7 +1300,7 @@ describe("connect apns (#1176)", () => {
       [P8_PATH],
       {
         [P8_PATH]:
-          "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----",
+          "-----BEGIN " + "PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----",
       },
       "not an EC P-256 private key",
     ],

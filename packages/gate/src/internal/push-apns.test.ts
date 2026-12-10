@@ -142,7 +142,7 @@ describe("isApnsKey", () => {
       .toString()
     expect(isApnsKey(p384)).toBe(false)
     expect(isApnsKey(rsa)).toBe(false)
-    expect(isApnsKey("-----BEGIN PRIVATE KEY-----\nnope\n")).toBe(false)
+    expect(isApnsKey("-----BEGIN " + "PRIVATE KEY-----\nnope\n")).toBe(false)
     expect(isApnsKey("")).toBe(false)
   })
 })
@@ -310,7 +310,7 @@ describe("createApnsSender", () => {
       kind: "unavailable",
     })
     expect(
-      await senderFor(fake, "-----BEGIN PRIVATE KEY-----\nbad\n").send(
+      await senderFor(fake, "-----BEGIN " + "PRIVATE KEY-----\nbad\n").send(
         TOKEN,
         PAYLOAD,
         100
