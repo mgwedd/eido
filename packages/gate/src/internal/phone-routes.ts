@@ -95,6 +95,7 @@ import {
   preparePush,
   probePush,
   pushReceipts,
+  registerApns,
   pushReliabilityReport,
   registerPush,
 } from "./phone/push"
@@ -192,6 +193,7 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/push/key", tier: "session" },
   { method: "GET", path: "/push/subscriptions", tier: "session" },
   { method: "POST", path: "/push/prepare", tier: "session" },
+  { method: "POST", path: "/push/apns", tier: "session" },
   { method: "POST", path: "/push/subscriptions", tier: "signed" },
   { method: "POST", path: "/push/:id/remove", tier: "session" },
   { method: "POST", path: "/push/probe", tier: "session" },
@@ -391,6 +393,8 @@ function route(
         : registerPush(state, request)
     case "/push/prepare":
       return preparePush(state, request)
+    case "/push/apns":
+      return registerApns(state, request, now)
     case "/push/probe":
       return probePush(state)
     case "/push/receipts":

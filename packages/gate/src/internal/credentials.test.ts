@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
+import { apnsTokens, registerApnsToken } from "./apns-tokens"
 import { verifyChain } from "./audit"
 import {
   beginPhoneRegistration,
@@ -335,6 +336,24 @@ describe("revokeCredential", () => {
       expect.objectContaining({ revoked_at: null }),
     ])
     expect(credentialActions(control).at(-1)).toBe("credential.revoke_refused")
+  })
+
+  it("removes the APNs tokens of a revoked device, audited, and leaves another device's", () => {
+    const control = db()
+    const insert = control.prepare(
+      "INSERT INTO credentials (credential_id, public_key, sign_count, created_at, revoked_at, kind) VALUES (?, 'k', 0, 't', NULL, 'device')"
+    )
+    insert.run("dev-1")
+    insert.run("dev-2")
+    registerApnsToken(control, "dev-1", "a1".repeat(32))
+    registerApnsToken(control, "dev-2", "b2".repeat(32))
+    expect(revokeCredential(control, "admin", "dev-1")).toEqual({ ok: true })
+    expect(apnsTokens(control).map((t) => t.credentialId)).toEqual(["dev-2"])
+    expect(
+      auditRows(control)
+        .filter((row) => row.action === "push.apns_removed")
+        .map((row) => row.actor)
+    ).toEqual(["system"])
   })
 
   it("refuses to revoke twice", () => {

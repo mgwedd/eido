@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { createHash, generateKeyPairSync } from "node:crypto"
 import {
   chmodSync,
   existsSync,
@@ -589,6 +589,77 @@ describe("Web Push configuration", () => {
     await again.close()
   })
 
+  it.each([
+    ["no key in the vault", undefined, "apns_key_missing"],
+    ["a vault entry that is no P-256 key", "not a key", "apns_key_invalid"],
+  ])(
+    "starts with APNs configured and %s, and logs which, never the entry",
+    async (_name, stored, event) => {
+      const vaultPath = join(dir, "apns-vault.json")
+      const vault = new FileVault({ path: vaultPath, devFlag: true })
+      if (stored !== undefined)
+        await vault.set(
+          { connector: "eido-apns", kind: "api_key", client: "write" },
+          stored
+        )
+      const c: GateConfig = {
+        ...config(),
+        push: {
+          vault: { kind: "file", path: vaultPath, devFlag: true },
+          subject: "mailto:ops@example.invalid",
+          windowMs: 60_000,
+          nudgeThreshold: 5,
+          nudgeWindowMs: 120_000,
+          apns: {
+            teamId: "ABCDE12345",
+            keyId: "KEY1234567",
+            topic: "invalid.example.eido",
+            environment: "development",
+          },
+        },
+      }
+      const gate = await runGate(c)
+      await gate.close()
+      const logged = readFileSync(join(c.dataDir, GATE_LOG_FILE), "utf8")
+      expect(logged).toContain(event)
+      if (stored !== undefined) expect(logged).not.toContain(stored)
+    },
+    60_000
+  )
+
+  it("logs no APNs key event for a usable key", async () => {
+    const vaultPath = join(dir, "apns-good-vault.json")
+    const vault = new FileVault({ path: vaultPath, devFlag: true })
+    const pem = generateKeyPairSync("ec", { namedCurve: "P-256" })
+      .privateKey.export({ type: "pkcs8", format: "pem" })
+      .toString()
+    await vault.set(
+      { connector: "eido-apns", kind: "api_key", client: "write" },
+      pem
+    )
+    const c: GateConfig = {
+      ...config(),
+      push: {
+        vault: { kind: "file", path: vaultPath, devFlag: true },
+        subject: "mailto:ops@example.invalid",
+        windowMs: 60_000,
+        nudgeThreshold: 5,
+        nudgeWindowMs: 120_000,
+        apns: {
+          teamId: "ABCDE12345",
+          keyId: "KEY1234567",
+          topic: "invalid.example.eido",
+          environment: "production",
+        },
+      },
+    }
+    const gate = await runGate(c)
+    await gate.close()
+    expect(readFileSync(join(c.dataDir, GATE_LOG_FILE), "utf8")).not.toContain(
+      "apns_key_"
+    )
+  }, 60_000)
+
   it("refuses an invalid VAPID subject before the phone listener starts", async () => {
     const c: GateConfig = {
       ...config(),
@@ -605,6 +676,79 @@ describe("Web Push configuration", () => {
       },
     }
     await expect(runGate(c)).rejects.toThrow("Invalid VAPID subject")
+  })
+})
+
+describe("APNs configuration (#1176)", () => {
+  const BASE = {
+    EIDO_GATE_DATA_DIR: "/d",
+    EIDO_GATE_SOCKET: "/d/gate.sock",
+    EIDO_GATE_CONTROL_SOCKET: "/d/control.sock",
+    EIDO_WEBAUTHN_RP_ID: WEBAUTHN.rpId,
+    EIDO_WEBAUTHN_ORIGIN: WEBAUTHN.origin,
+    EIDO_GATE_VAULT_FILE: "/tmp/vault",
+    EIDO_DEV_VAULT: "1",
+    EIDO_PUSH_VAPID_SUBJECT: "mailto:ops@example.invalid",
+  }
+  const APNS = {
+    EIDO_APNS_TEAM_ID: "ABCDE12345",
+    EIDO_APNS_KEY_ID: "KEY1234567",
+    EIDO_APNS_TOPIC: "invalid.example.eido",
+  }
+
+  it("is off without the settings, and production by default when they are set", () => {
+    expect(gateConfig(BASE).push?.apns).toBeUndefined()
+    expect(gateConfig({ ...BASE, ...APNS }).push?.apns).toEqual({
+      teamId: "ABCDE12345",
+      keyId: "KEY1234567",
+      topic: "invalid.example.eido",
+      environment: "production",
+    })
+    expect(
+      gateConfig({ ...BASE, ...APNS, EIDO_APNS_ENVIRONMENT: "development" })
+        .push?.apns?.environment
+    ).toBe("development")
+  })
+
+  it.each([
+    [
+      "a team id without the key id and topic",
+      { EIDO_APNS_TEAM_ID: "ABCDE12345" },
+      "must be set together",
+    ],
+    [
+      "a topic without the ids",
+      { EIDO_APNS_TOPIC: "invalid.example.eido" },
+      "must be set together",
+    ],
+    [
+      "a team id of the wrong shape",
+      { ...APNS, EIDO_APNS_TEAM_ID: "abcde12345" },
+      "EIDO_APNS_TEAM_ID must be",
+    ],
+    [
+      "a key id of the wrong length",
+      { ...APNS, EIDO_APNS_KEY_ID: "SHORT" },
+      "EIDO_APNS_KEY_ID must be",
+    ],
+    [
+      "a topic with a path in it",
+      { ...APNS, EIDO_APNS_TOPIC: "invalid/example" },
+      "EIDO_APNS_TOPIC must be",
+    ],
+    [
+      "an unknown environment",
+      { ...APNS, EIDO_APNS_ENVIRONMENT: "staging" },
+      "EIDO_APNS_ENVIRONMENT must be production or development",
+    ],
+  ])("refuses %s", (_name, settings, message) => {
+    expect(() => gateConfig({ ...BASE, ...settings })).toThrow(message)
+  })
+
+  it("needs the Web Push subject, whose vault and settings it rides", () => {
+    expect(() =>
+      gateConfig({ ...BASE, ...APNS, EIDO_PUSH_VAPID_SUBJECT: "" })
+    ).toThrow("EIDO_APNS_TEAM_ID needs EIDO_PUSH_VAPID_SUBJECT")
   })
 })
 

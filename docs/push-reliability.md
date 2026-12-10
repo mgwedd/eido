@@ -32,6 +32,18 @@ Only probes the push service accepted with a 2xx status count. A probe with no r
 
 Everything above is tested against a fake push service (201, 404, 410, 429, 5xx) and a fake service worker. Whether iOS actually delivers within 60 seconds, and whether it revokes a subscription over time, only shows on the installed PWA, over the seven days of #622.
 
+## Native app push (APNs)
+
+The native iOS app (#1169) gets the same push events as the PWA through APNs (#1176): a pending approval (coalesced by the same window), a recovery that started, and an execution that did not run. The sender is `packages/gate/src/internal/push-apns.ts`; it uses `node:http2` to the one APNs host the `EIDO_APNS_ENVIRONMENT` setting names, signs a provider token with the `.p8` key from the vault, and shares the notifier's expiry rule (`apns-expiration` is 60 seconds from the send, the same as Web Push's `ttl`) and its audit trail.
+
+- A device registers its token with `POST /push/apns` (session tier, so it needs the device's `eido_gate_session`). Tokens are stored per device. Revoking the device removes its tokens, and a 410, or a 400 with `BadDeviceToken`, from APNs removes the token (audited as `push.apns_removed`).
+- The payload is `{aps:{alert:{loc-key}, category, mutable-content}, v:1, category, id}`: a category and a fresh event id, no count, no intent, no text. The app opens and asks the gate what is waiting.
+- Audit: one row per token per event, `push.apns_<event>_<outcome>.<status>` with the event `pending`, `recovery` or `execution`: `push.apns_pending_sent.200`, `push.apns_pending_failed.503`, `push.apns_recovery_failed.error` (no answer), `push.apns_execution_gone.410` and `push.apns_pending_gone.400` (BadDeviceToken; the token is removed). `unavailable` carries no status because nothing was sent. The row names the token by its row id and holds a hash of the category and APNs `reason`; never a token, a payload or the provider key.
+- No retry loop: a 429 or 5xx is audited and the next event tries again, as for Web Push. A 403 with `ExpiredProviderToken` drops the cached provider token so the next send signs a new one.
+- There are no probes. The probe receipt comes from a service worker, which the native app does not have, so the seven-day verdict above measures Web Push only.
+
+Guaranteed, because it is tested against a fake APNs HTTP/2 server (200, 400 BadDeviceToken, 410, 429, 5xx, 403 ExpiredProviderToken, no answer): the request line, headers and payload, that only the configured host and the vault key are used, that dead tokens are removed, that a revoked device is never sent to, and that no key or payload is logged. Only a real device shows whether Apple accepts the team id, key id and topic, whether `production` and `development` tokens match the build, and whether iOS delivers the notification, and when. That is unverified until the app runs on a phone.
+
 ## Brief
 
 `GET /brief/latest` carries `pendingApprovals`: how many approvals wait in the gate at the time of the read, a number and no text. It is left out when the gate cannot answer. The morning brief card shows no line for it yet, because the design has no such line.

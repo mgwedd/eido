@@ -112,6 +112,22 @@
           "type": "string",
           "maxLength": 4096
         },
+        "EIDO_APNS_TEAM_ID": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_APNS_KEY_ID": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_APNS_TOPIC": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_APNS_ENVIRONMENT": {
+          "type": "string",
+          "maxLength": 4096
+        },
         "EIDO_GMAIL_CLIENT_ID": {
           "type": "string",
           "maxLength": 4096
