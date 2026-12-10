@@ -193,3 +193,15 @@ Web Push also lives in this vault. The gate turns push on only when
 batching window (default 60000). `pnpm stack:prod` forwards all three to the gate
 alone; restart the stack after setting them. On iPhone, add the app to the Home
 Screen before enabling notifications.
+
+## APNs (native app push)
+
+The native iOS app's push (#1176) uses the same push settings and the same vault. It turns on only with
+Web Push on and `EIDO_APNS_TEAM_ID`, `EIDO_APNS_KEY_ID` and `EIDO_APNS_TOPIC` all set
+(`EIDO_APNS_ENVIRONMENT` is `production` by default, or `development` for Xcode builds). The provider key
+is the `.p8` file Apple issues for the team; it cannot be generated here, so seal it with
+`pnpm stack:gate connect apns` (it asks for the path to the `.p8` file and prints no part of it). The vault account is connector `eido-apns`,
+kind `api_key`, client `write`. Only the gate reads it, to sign a provider token that lives about 30
+minutes in memory. The key is not an environment setting, is never sent to core or web, and the gate logs
+only `apns_key_missing` or `apns_key_invalid` at start, never any part of it. Restart the gate after
+connecting.

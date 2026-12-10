@@ -27,6 +27,8 @@ export type PhoneState = {
     /** Sends every verified subscription one measurement probe (#40). */
     probe: () => Promise<ProbeSend[]>
   }
+  /** True when the gate sends the native app's push through APNs (#1176); tokens register only then. */
+  apns?: boolean
   backupStampPath?: string
   /** The owner's re-reviewed manifest for a drifted connector (#97); undefined when none is placed. */
   reviewedManifest?: (connector: string) => unknown

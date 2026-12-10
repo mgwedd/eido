@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { readFile } from "node:fs/promises"
 import { CONTROL_SOCKET_ENV } from "./enrol-code"
 import { BRIDGE_PASSWORD_KEY } from "./internal/bridge/bridge"
 import {
@@ -20,6 +21,7 @@ import { promptHidden } from "./internal/connect/prompt"
 import { claimSimpleFin } from "./internal/connect/simplefin-claim"
 import type { ClaimResult } from "./internal/connect/simplefin-claim"
 import { GMAIL_CONNECTOR } from "./internal/gmail-writers"
+import { APNS_KEY, isApnsKey } from "./internal/push-apns"
 import type { Vault } from "./internal/vault/vault"
 import {
   createVault,
@@ -43,7 +45,10 @@ import {
 
 /** The command's name for Gmail's read client; the gate checks it as the `gmail` connector. */
 const GMAIL_READ_TARGET = "gmail-read"
+/** The command's name for the native app's APNs provider key (#1176); it is no connector. */
+const APNS_TARGET = "apns"
 const TARGETS = [
+  APNS_TARGET,
   GMAIL_CONNECTOR,
   GMAIL_READ_TARGET,
   DRIVE_CONNECTOR,
@@ -109,6 +114,8 @@ export type ConnectDeps = {
   signInTimeoutMs?: number
   /** How often the command asks the gate whether the sign-in finished; default 1 s. */
   pollMs?: number
+  /** Reads the APNs `.p8` file; by default the file system. */
+  readFile?: (path: string) => Promise<string>
 }
 
 const isTarget = (name: string): name is Target =>
@@ -265,6 +272,43 @@ async function connectSimpleFin(
   return { ok: true }
 }
 
+/**
+ * Seals the APNs provider key (#1176) into the gate vault. Apple issues the `.p8` file once, so
+ * this takes its path at a no-echo prompt, checks it is an EC P-256 key (the only kind APNs token
+ * auth takes) and stores its contents. It prints no part of the key. It needs no running gate: the
+ * key is no connector, and the gate reads it when it next starts with the APNs settings.
+ */
+async function connectApns(
+  vault: Vault,
+  io: ConnectIo,
+  deps: ConnectDeps
+): Promise<number> {
+  const path = (
+    await io.prompt("Path to the AuthKey_<id>.p8 file from Apple (not shown): ")
+  )?.trim()
+  if (path === undefined || path === "") {
+    io.err("No path was given. Nothing was stored.")
+    return 1
+  }
+  let pem: string
+  try {
+    pem = await (deps.readFile ?? ((file) => readFile(file, "utf8")))(path)
+  } catch {
+    io.err("That file could not be read. Nothing was stored.")
+    return 1
+  }
+  if (!isApnsKey(pem)) {
+    io.err("That file is not an EC P-256 private key. Nothing was stored.")
+    return 1
+  }
+  await vault.set(APNS_KEY, pem)
+  io.out("Stored the APNs provider key in the gate vault.")
+  io.out(
+    "Delete the .p8 file now; the gate holds the only copy it needs. Then set EIDO_APNS_TEAM_ID, EIDO_APNS_KEY_ID and EIDO_APNS_TOPIC and restart the gate."
+  )
+  return 0
+}
+
 function selectVault(
   env: Readonly<Record<string, string | undefined>>,
   io: ConnectIo
@@ -292,6 +336,10 @@ export async function connect(
   if (target === undefined || rest.length > 0 || !isTarget(target)) {
     io.err(USAGE)
     return 2
+  }
+  if (target === APNS_TARGET) {
+    const apnsVault = deps.vault ?? selectVault(env, io)
+    return apnsVault === undefined ? 2 : connectApns(apnsVault, io, deps)
   }
   const socketPath = env[CONTROL_SOCKET_ENV] ?? ""
   if (socketPath === "") {

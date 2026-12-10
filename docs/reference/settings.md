@@ -276,6 +276,42 @@ The window in which pushes are coalesced into one.
 - Change: `stack.env` (restart).
 - Risk: low.
 
+### `EIDO_APNS_TEAM_ID`
+
+Turns on push to the native iOS app and names the Apple developer team that owns the APNs key. It needs `EIDO_APNS_KEY_ID` and `EIDO_APNS_TOPIC`, and the Web Push settings (`EIDO_PUSH_VAPID_SUBJECT` and a vault).
+
+- Default: unset, which means no native push.
+- Values: the 10-character team id from the Apple developer account.
+- Change: `stack.env` (restart).
+- Risk: low. The `.p8` key is not a setting: `pnpm stack:gate connect apns` seals it in the vault, where only the gate reads it. Pushes carry an id and a category only. See `docs/push-reliability.md`.
+
+### `EIDO_APNS_KEY_ID`
+
+The id of the APNs token-auth key (the `.p8` file) the gate signs with.
+
+- Default: unset. Set it together with `EIDO_APNS_TEAM_ID` and `EIDO_APNS_TOPIC`.
+- Values: the 10-character key id shown beside the key in the Apple developer account.
+- Change: `stack.env` (restart).
+- Risk: low. The id is not a secret.
+
+### `EIDO_APNS_TOPIC`
+
+The bundle id of the native app, sent as the `apns-topic` of every push.
+
+- Default: unset. Set it together with `EIDO_APNS_TEAM_ID` and `EIDO_APNS_KEY_ID`.
+- Values: a bundle id such as `com.example.eido`.
+- Change: `stack.env` (restart).
+- Risk: low.
+
+### `EIDO_APNS_ENVIRONMENT`
+
+Which APNs host the gate sends to.
+
+- Default: `production`.
+- Values: `production` (`api.push.apple.com`, for TestFlight and App Store builds) or `development` (`api.sandbox.push.apple.com`, for builds run from Xcode).
+- Change: `stack.env` (restart).
+- Risk: low. A token from one environment is refused by the other host, so the gate removes it as dead.
+
 ### `EIDO_BACKUP_STAMP_FILE`
 
 The file the gate reads for the time of the last successful backup, shown under Settings, Data.

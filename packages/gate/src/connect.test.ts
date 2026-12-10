@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { createHash, generateKeyPairSync } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import type { Server } from "node:http"
 import { tmpdir } from "node:os"
@@ -1256,13 +1256,83 @@ describe("connect simplefin", () => {
   })
 })
 
+describe("connect apns (#1176)", () => {
+  const P8_PATH = "/keys/AuthKey_KEY1234567.p8"
+  const APNS_VAULT_KEY = {
+    connector: "eido-apns",
+    kind: "api_key",
+    client: "write",
+  } as const
+  const p256 = () =>
+    generateKeyPairSync("ec", { namedCurve: "P-256" })
+      .privateKey.export({ type: "pkcs8", format: "pem" })
+      .toString()
+  const files = (contents: Record<string, string>) => (path: string) => {
+    const found = contents[path]
+    return found === undefined
+      ? Promise.reject(new Error("ENOENT"))
+      : Promise.resolve(found)
+  }
+
+  it("seals a P-256 key into the vault, prints no part of it and needs no running gate", async () => {
+    const pem = p256()
+    answers = [P8_PATH]
+    const status = await connect(["apns"], {}, io(), {
+      vault,
+      readFile: files({ [P8_PATH]: pem }),
+    })
+    expect(status).toBe(0)
+    expect(questions).toEqual([
+      "Path to the AuthKey_<id>.p8 file from Apple (not shown): ",
+    ])
+    expect(await vault.get(APNS_VAULT_KEY)).toBe(pem)
+    const printed = [...out, ...err].join("\n")
+    expect(printed).toContain("Stored the APNs provider key")
+    expect(printed).not.toContain("PRIVATE KEY")
+    expect(printed).not.toContain(pem.split("\n")[1] ?? "unreachable")
+  })
+
+  it.each([
+    ["no path", [""], {}, "No path was given"],
+    ["an unreadable file", [P8_PATH], {}, "could not be read"],
+    [
+      "a file that is no EC P-256 key",
+      [P8_PATH],
+      {
+        [P8_PATH]:
+          "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----",
+      },
+      "not an EC P-256 private key",
+    ],
+    [
+      "a P-384 key",
+      [P8_PATH],
+      {
+        [P8_PATH]: generateKeyPairSync("ec", { namedCurve: "P-384" })
+          .privateKey.export({ type: "pkcs8", format: "pem" })
+          .toString(),
+      },
+      "not an EC P-256 private key",
+    ],
+  ])("stores nothing for %s", async (_name, given, contents, message) => {
+    answers = [...given]
+    const status = await connect(["apns"], {}, io(), {
+      vault,
+      readFile: files(contents),
+    })
+    expect(status).toBe(1)
+    expect(err.join("\n")).toContain(message)
+    expect(await vault.get(APNS_VAULT_KEY)).toBeUndefined()
+  })
+})
+
 describe("connect refusals", () => {
   it.each([[[]], [["dropbox"]], [["gmail", "extra"]]])(
     "prints usage for %j",
     async (args) => {
       expect(await connect(args, env(), io(), { vault })).toBe(2)
       expect(err).toEqual([
-        "usage: pnpm --filter @eido/gate connect <gmail|gmail-read|drive|proton-mail|proton-calendar|simplefin>",
+        "usage: pnpm --filter @eido/gate connect <apns|gmail|gmail-read|drive|proton-mail|proton-calendar|simplefin>",
       ])
     }
   )

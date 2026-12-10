@@ -79,6 +79,12 @@ export const PASS_THROUGH = {
     // Web Push turns on in the gate when a subject is set; it also needs the Keychain vault.
     "EIDO_PUSH_VAPID_SUBJECT",
     "EIDO_PUSH_WINDOW_MS",
+    // The native app's push (APNs, #1176) rides the Web Push settings above; the `.p8` key is
+    // sealed in the vault by `connect apns`, never set here.
+    "EIDO_APNS_TEAM_ID",
+    "EIDO_APNS_KEY_ID",
+    "EIDO_APNS_TOPIC",
+    "EIDO_APNS_ENVIRONMENT",
     "EIDO_GOOGLE_CLIENT_ID",
     "EIDO_GMAIL_CLIENT_ID",
     "EIDO_GMAIL_READ_CLIENT_ID",
