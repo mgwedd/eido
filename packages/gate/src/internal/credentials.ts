@@ -4,6 +4,7 @@ import type {
   GatePasskeyList,
   GateWebAuthnRegistration,
 } from "@eido/schemas"
+import { removeApnsTokensOfDevice } from "./apns-tokens"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { consumeEnrolmentCode } from "./enrolment"
@@ -610,6 +611,7 @@ export function revokeCredential(
       "UPDATE credentials SET revoked_at = ? WHERE credential_id = ?"
     ).run(new Date().toISOString(), credentialId)
     audit(db, surface, "credential.revoked", credentialId, "revoked")
+    removeApnsTokensOfDevice(db, credentialId)
     return { ok: true }
   })
 }

@@ -7,6 +7,7 @@ import {
   INFERENCE_VENDOR_HOSTS,
   REVIEWED_MANIFESTS,
   WEB_PUSH_HOSTS,
+  APNS_HOSTS,
 } from "@eido/schemas"
 import { describe, expect, it } from "vitest"
 
@@ -48,6 +49,8 @@ describe("egressTargets", () => {
       hosts: [
         "api.anthropic.com",
         "api.openai.com",
+        "api.push.apple.com",
+        "api.sandbox.push.apple.com",
         "bridge.simplefin.org",
         "generativelanguage.googleapis.com",
         "gmail.googleapis.com",
@@ -112,6 +115,14 @@ describe("egressTargets", () => {
       expect(isHostName(host)).toBe(true)
       expect(hosts).toContain(host)
     }
+  })
+
+  it("allows both APNs hosts, each a plain name pf can resolve", () => {
+    const { hosts } = egressTargets(REVIEWED_MANIFESTS, {})
+    expect(hosts).toContain("api.push.apple.com")
+    expect(hosts).toContain("api.sandbox.push.apple.com")
+    for (const host of Object.values(APNS_HOSTS))
+      expect(isHostName(host)).toBe(true)
   })
 
   it("lowercases names, drops a trailing dot and lists each host and endpoint once", () => {
