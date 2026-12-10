@@ -490,9 +490,9 @@ The pin of the Bridge certificate.
 Retired. The gate throws "EIDO_BRIDGE_ALLOW_SELF_SIGNED is unsupported; pin Bridge's certificate" if this is set at all, even to `0`.
 
 - Default: unset. Leave it unset.
-- Values: none. It is not a setting: the stack neither lists nor validates it, and the settings API treats it as an unknown key. The gate refuses to start with it present.
+- Values: none. It is not a setting: a `stack.env` line makes the stack refuse to start with "EIDO_BRIDGE_ALLOW_SELF_SIGNED is not a stack setting", the settings API refuses it as an unknown key, and the stack does not pass it from the shell to the gate. A gate started with it in its own environment refuses to start.
 - Change: do not set it. Pin the certificate with `EIDO_BRIDGE_CERT_SHA256` instead.
-- Risk: setting it stops the gate from starting.
+- Risk: a `stack.env` line stops the stack from starting.
 
 ### `EIDO_BRIDGE_SEARCH_FOLDERS`
 
