@@ -80,7 +80,6 @@ const PATH_KEYS: ReadonlySet<string> = new Set([
 const FLAG_KEYS: ReadonlySet<string> = new Set([
   "EIDO_GATE_SIMPLEFIN",
   "EIDO_DEV_VAULT",
-  "EIDO_BRIDGE_ALLOW_SELF_SIGNED",
   "EIDO_FILES_SYNC",
 ])
 
@@ -139,7 +138,6 @@ export const API_REFUSED_KEYS: ReadonlySet<string> = new Set([
   "EIDO_EVENTKIT_HELPER_SHA256",
   "EIDO_DEV_VAULT",
   "EIDO_GATE_VAULT_FILE",
-  "EIDO_BRIDGE_ALLOW_SELF_SIGNED",
   // Moving the gate between the owner's login and the plane's daemons is a host change.
   "EIDO_STACK_PLANE",
   // Trusting a replacement key or clearing it changes who may write to core.

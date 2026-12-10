@@ -14,7 +14,7 @@ How a setting is changed depends on where the process that reads it gets its env
 
 - **`stack.env`**: a file of `KEY=value` lines in the stack directory (mode 0600). It is written by `pnpm stack:setup`, by `llama use <id>` and by the supervisor settings endpoint; you can also edit it by hand. Only allowlisted keys are accepted, and an environment variable of the same name wins over the file. Secrets never go in it: client secrets, the Bridge password and tokens stay in the gate vault, and the Auth0 values stay in `apps/web/.env.local`. A change applies when the process that reads it restarts.
 - **Supervisor settings endpoint**: `GET /settings` and `POST /settings` on the supervisor's local socket. A write must carry the current `expectedSha256` (otherwise `409 stale_settings`), each key is validated, and an empty value removes the key. No page in the web app writes settings in general. The only gate caller is the Bridge pin flow, which writes `EIDO_BRIDGE_CERT_SHA256` after a signed approval.
-- **Refused by the API**: these keys can be written only by the local setup command, never through the settings endpoint: `EIDO_EVENTKIT_HELPER`, `EIDO_EVENTKIT_HELPER_SHA256`, `EIDO_DEV_VAULT`, `EIDO_GATE_VAULT_FILE`, `EIDO_BRIDGE_ALLOW_SELF_SIGNED`, `EIDO_STACK_PLANE` and `EIDO_CORE_ROLE_PUBLIC_KEY`. Moving the gate between login and plane daemons is a host change, and the core role key decides who may write to core.
+- **Refused by the API**: these keys can be written only by the local setup command, never through the settings endpoint: `EIDO_EVENTKIT_HELPER`, `EIDO_EVENTKIT_HELPER_SHA256`, `EIDO_DEV_VAULT`, `EIDO_GATE_VAULT_FILE`, `EIDO_STACK_PLANE` and `EIDO_CORE_ROLE_PUBLIC_KEY`. Moving the gate between login and plane daemons is a host change, and the core role key decides who may write to core.
 - **Shell environment only**: names that are not in the `stack.env` allowlist are read from the environment of the process that runs the code. The login agent passes only `PATH` and `EIDO_STACK_DIR`, so these work only for a stack or tool started from a shell that exports them.
 - **Set by the stack**: the stack computes the value and passes it to the child process; you do not set it.
 
@@ -487,12 +487,12 @@ The pin of the Bridge certificate.
 
 ### `EIDO_BRIDGE_ALLOW_SELF_SIGNED`
 
-Not supported. The gate throws "EIDO_BRIDGE_ALLOW_SELF_SIGNED is unsupported; pin Bridge's certificate" if this is set at all, even to `0`.
+Retired. The gate throws "EIDO_BRIDGE_ALLOW_SELF_SIGNED is unsupported; pin Bridge's certificate" if this is set at all, even to `0`.
 
 - Default: unset. Leave it unset.
-- Values: none. The stack's allowlist and validator still accept `0` or `1`, and the settings API refuses it, but the gate refuses to start with it present.
+- Values: none. It is not a setting: a `stack.env` line makes the stack refuse to start with "EIDO_BRIDGE_ALLOW_SELF_SIGNED is not a stack setting", the settings API refuses it as an unknown key, and the stack does not pass it from the shell to the gate. A gate started with it in its own environment refuses to start.
 - Change: do not set it. Pin the certificate with `EIDO_BRIDGE_CERT_SHA256` instead.
-- Risk: setting it stops the gate from starting.
+- Risk: a `stack.env` line stops the stack from starting.
 
 ### `EIDO_BRIDGE_SEARCH_FOLDERS`
 
