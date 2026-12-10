@@ -5,24 +5,16 @@ import { MATERIAL_RULES, fence, toMaterial } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
 import type { ModelClient } from "../inference/types"
 import { McpError, createMcpClient, holdsFencedMaterial } from "../mcp"
-import type { SettingsToolkit, TurnPosture } from "../mcp"
 import { coverageLabel } from "./answer"
-import type { AskResult } from "./types"
+import type { AskResult, AskSettingsDeps } from "./types"
+
+export type { AskRole, AskSettingsDeps } from "./types"
 
 // Settings mode of the Ask panel (#1163, ADR 0015). The local model answers a question about the
 // owner's settings by calling the settings toolkit over MCP, one JSON step at a time. A tool that
 // could change something returns a proposal, which goes back to the owner as a card; nothing here
 // posts a ceremony. Every tool result is fenced, and the turn's posture is computed from its
 // prompt parts, so once a result is in the prompt only read tools are offered.
-
-/** Who is asking (ADR 0010). The assistant role is offered read tools only and gets no proposal. */
-export type AskRole = "owner" | "assistant"
-
-export interface AskSettingsDeps {
-  /** A toolkit for this turn, whose server reads the turn's posture from `posture`. */
-  toolkit: (posture: () => TurnPosture) => SettingsToolkit
-  role: AskRole
-}
 
 /** Model steps per turn: enough to read, then propose or answer. */
 export const SETTINGS_STEP_LIMIT = 4
@@ -109,10 +101,7 @@ export function stepSchema(tools: readonly string[]): Record<string, unknown> {
 }
 
 /** The model's step, checked field by field. Null when it is not a usable step. */
-export function parseStep(
-  text: string,
-  tools: readonly string[]
-): Step | null {
+export function parseStep(text: string, tools: readonly string[]): Step | null {
   let value: unknown
   try {
     value = JSON.parse(text)

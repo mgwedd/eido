@@ -119,7 +119,10 @@ describe("POST /ask", () => {
           return Promise.resolve(RESULT)
         },
       })
-    await post({ question: "Which tools are on?" }, withRole(() => "assistant"))
+    await post(
+      { question: "Which tools are on?" },
+      withRole(() => "assistant")
+    )
     await post({ question: "Which tools are on?" }, withRole())
     expect(roles).toEqual(["assistant", "owner"])
   })

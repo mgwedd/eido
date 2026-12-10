@@ -165,11 +165,7 @@ function SettingsProposalCard({
         ) : (
           <>
             {state?.status !== "saved" && (
-              <Button
-                className="min-h-11"
-                disabled={busy}
-                onClick={onSign}
-              >
+              <Button className="min-h-11" disabled={busy} onClick={onSign}>
                 Sign with passkey
               </Button>
             )}
@@ -692,7 +688,10 @@ export function AskView() {
   async function sign(index: number) {
     if (lock.current || state.status !== "ready") return
     const ceremony = state.result.proposals?.[index]?.ceremony
-    if (ceremony?.purpose !== "policy.set" || settings[index]?.status === "saved")
+    if (
+      ceremony?.purpose !== "policy.set" ||
+      settings[index]?.status === "saved"
+    )
       return
     lock.current = true
     setSettings((previous) => ({ ...previous, [index]: { status: "signing" } }))

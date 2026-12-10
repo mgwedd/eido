@@ -127,7 +127,8 @@ export function outcomeMessage(outcome: ToolLimitOutcome): {
     case "refused":
       return {
         role: "alert",
-        text: outcome.message ?? "The gate refused the change. Nothing changed.",
+        text:
+          outcome.message ?? "The gate refused the change. Nothing changed.",
       }
   }
 }

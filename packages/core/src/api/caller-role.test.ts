@@ -233,12 +233,12 @@ describe("createCallerRole", () => {
 
   it("reads a missing, forged or lapsed assertion as the assistant", () => {
     expect(roleOf(request())).toBe("assistant")
-    expect(
-      roleOf(request(token({ role: "owner" }, stranger.privateKey)))
-    ).toBe("assistant")
-    expect(
-      roleOf(request(token({ role: "owner", exp: nowSeconds - 1 })))
-    ).toBe("assistant")
+    expect(roleOf(request(token({ role: "owner" }, stranger.privateKey)))).toBe(
+      "assistant"
+    )
+    expect(roleOf(request(token({ role: "owner", exp: nowSeconds - 1 })))).toBe(
+      "assistant"
+    )
   })
 })
 

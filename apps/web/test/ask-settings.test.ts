@@ -126,7 +126,11 @@ describe("signToolLimits", () => {
       { status: "refused", message: "invalid tool limits" },
     ],
     ["a refusal without a message", json(500, "x"), { status: "refused" }],
-    ["an answer outside the schema", json(200, { id: 1 }), { status: "refused" }],
+    [
+      "an answer outside the schema",
+      json(200, { id: 1 }),
+      { status: "refused" },
+    ],
   ])("maps %s at prepare", async (_name, reply, outcome) => {
     stubGate(reply)
     expect(await signToolLimits(toolLimits)).toEqual(outcome)

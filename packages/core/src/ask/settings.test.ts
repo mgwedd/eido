@@ -186,9 +186,11 @@ describe("parseStep", () => {
     expect(
       parseStep('{"action":"call","tool":"docs","arguments":{"q":1}}', READS)
     ).toEqual({ action: "call", tool: "docs", arguments: { q: 1 } })
-    expect(
-      parseStep('{"action":"call","tool":"docs"}', READS)
-    ).toEqual({ action: "call", tool: "docs", arguments: {} })
+    expect(parseStep('{"action":"call","tool":"docs"}', READS)).toEqual({
+      action: "call",
+      tool: "docs",
+      arguments: {},
+    })
     expect(parseStep('{"action":"answer","text":" Done. "}', READS)).toEqual({
       action: "answer",
       text: "Done.",
