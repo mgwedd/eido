@@ -86,6 +86,9 @@
     },
     {
       "$ref": "intent-apple-reminder_complete.schema.json"
+    },
+    {
+      "$ref": "intent-messages-send.schema.json"
     }
   ]
 }

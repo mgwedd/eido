@@ -9,7 +9,7 @@ public enum ChatSchema {
     "message": [
       "ROWID", "guid", "text", "attributedBody", "handle_id", "service", "date", "date_edited",
       "date_retracted", "is_from_me", "associated_message_type", "item_type",
-      "is_system_message", "thread_originator_guid", "message_summary_info",
+      "is_system_message", "thread_originator_guid", "message_summary_info", "is_sent", "error",
     ],
     "chat": ["ROWID", "guid", "style", "display_name", "service_name"],
     "handle": ["ROWID", "id"],
@@ -120,6 +120,18 @@ public final class ChatDB {
     return guids.filter { found.contains($0) && seen.insert($0).inserted }
   }
 
+  // MARK: tail
+
+  /// The newest `limit` messages of one chat, newest first, read from one snapshot. The gate reads
+  /// it back after a send, to learn whether Messages delivered the message (`delivery`).
+  public func tail(chat: String, limit: Int) throws -> [Message] {
+    try db.snapshot {
+      let rows = try fetch(
+        chats: [chat], condition: "1 = 1", values: [], order: "m.ROWID DESC", limit: limit)
+      return try rows.compactMap(message)
+    }
+  }
+
   // MARK: sync
 
   /// One page of `sync`, read from one snapshot. First the messages at or below `cursor.rowid`
@@ -185,6 +197,8 @@ public final class ChatDB {
     var system: Bool
     var replyTo: String?
     var summary: Data?
+    var isSent: Bool
+    var errorCode: Int64
     var handle: String?
     var chat: String
     var chatService: String?
@@ -205,7 +219,7 @@ public final class ChatDB {
       SELECT m.ROWID, m.guid, m.text, m.attributedBody, m.service, m.is_from_me, m.date,
         m.date_edited, m.date_retracted, m.associated_message_type, m.item_type,
         m.is_system_message, m.thread_originator_guid, m.message_summary_info, h.id, c.guid,
-        c.service_name
+        c.service_name, m.is_sent, m.error
       FROM picked p JOIN message m ON m.ROWID = p.mid JOIN chat c ON c.ROWID = p.cid
       LEFT JOIN handle h ON h.ROWID = m.handle_id
       WHERE \(condition) ORDER BY \(order) LIMIT ?
@@ -216,6 +230,7 @@ public final class ChatDB {
         service: row.text(4), fromMe: row.int(5) != 0, date: row.int(6), edited: row.int(7),
         retracted: row.int(8), associatedType: row.int(9), itemType: row.int(10),
         system: row.int(11) != 0, replyTo: row.text(12), summary: row.blob(13),
+        isSent: row.int(17) != 0, errorCode: row.int(18),
         handle: row.text(14), chat: row.text(15) ?? "", chatService: row.text(16))
     }
   }
@@ -246,7 +261,17 @@ public final class ChatDB {
       sender: raw.fromMe ? nil : bounded(raw.handle, WireLimits.handleLength),
       fromMe: raw.fromMe, sentAt: isoDate(raw.date),
       editedAt: raw.edited > 0 ? isoDate(raw.edited) : nil, content: content,
-      attachments: shown, replyTo: raw.replyTo.flatMap { isWireGUID($0) ? $0 : nil })
+      attachments: shown, delivery: Self.delivery(raw),
+      replyTo: raw.replyTo.flatMap { isWireGUID($0) ? $0 : nil })
+  }
+
+  /// For a message the owner sent: `failed` when Messages recorded an error, `sent` when it marks
+  /// the message sent, nil while neither is known. Never set for a received message. An error wins
+  /// over the sent flag, which Messages can leave set on a message that later failed.
+  static func delivery(_ raw: RawMessage) -> String? {
+    guard raw.fromMe else { return nil }
+    if raw.errorCode != 0 { return "failed" }
+    return raw.isSent ? "sent" : nil
   }
 
   /// The body: `text` when it is set, otherwise the string in `attributedBody`. Attachment

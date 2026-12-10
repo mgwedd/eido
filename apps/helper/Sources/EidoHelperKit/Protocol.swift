@@ -453,6 +453,9 @@ public enum BridgeRequest: Equatable {
   /// the root (or `identify` path) it names, for the approved-roots check, and the file
   /// helper's SHA-256 the caller pinned, when it sent one.
   case file(op: String, target: FileTarget, stdin: Data, sha256: String? = nil)
+  /// One message to one recipient handle through the Messages app, with the keyed claim every
+  /// write has (ADR 0014, decision 8). The key is required: a send is never run twice.
+  case messagesSend(to: String, service: String, text: String, idempotencyKey: String)
   /// Asks for the bridge's own build hash (#964). Carries nothing and runs nothing.
   case status
 
@@ -508,6 +511,18 @@ public enum BridgeRequest: Equatable {
       else { throw BridgeFailure.invalidRequest }
       return .file(
         op: fileOp, target: try FileOps.target(fileOp, fields), stdin: stdin, sha256: sha256 ?? nil)
+    case "messages_send":
+      guard keys == ["op", "to", "service", "text", "idempotencyKey"],
+        let to = object["to"] as? String, let service = object["service"] as? String,
+        let text = object["text"] as? String,
+        let key = try idempotencyKey(object),
+        !to.isEmpty, to.utf8.count <= MessagesSendScript.handleLimit,
+        to.utf8.allSatisfy({ $0 >= 0x21 && $0 <= 0x7e }),
+        MessagesSendScript.services.contains(service),
+        (1...MessagesSendScript.textLimit).contains(text.unicodeScalars.count),
+        !text.contains("\0")
+      else { throw BridgeFailure.invalidRequest }
+      return .messagesSend(to: to, service: service, text: text, idempotencyKey: key)
     case "status":
       guard keys == ["op"] else { throw BridgeFailure.invalidRequest }
       return .status

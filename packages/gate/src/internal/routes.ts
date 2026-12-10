@@ -56,6 +56,8 @@ import { inferenceRoute } from "./inference/routes"
 import type { RemoteInference } from "./inference/proxy"
 import { messagesRoute } from "./messages/routes"
 import type { MessagesReader } from "./messages/reader-client"
+import { messagesSendRefusal } from "./messages/refusal"
+import type { MessagesSendRefusalCode } from "./messages/refusal"
 import type { Vault } from "./vault/vault"
 import type { WebAuthnConfig } from "./webauthn"
 
@@ -141,8 +143,32 @@ async function proposeRoute(
     )
   }
   const proposal = checked.value
+  const send = validateIntent(proposal.intent)
+  let messagesRefusal: MessagesSendRefusalCode | undefined
+  if (send.ok && send.value.kind === "messages.send") {
+    // The reader knows the conversation as it is now; the signed allowlist is checked by policy.
+    if (gate.messages === undefined)
+      return apiError(
+        503,
+        "unavailable",
+        "the Messages reader is not available"
+      )
+    try {
+      messagesRefusal = messagesSendRefusal(
+        send.value.args,
+        await gate.messages.conversations()
+      )
+    } catch {
+      return apiError(
+        503,
+        "unavailable",
+        "the Messages reader is not available"
+      )
+    }
+  }
   const result = propose(gate.db, gate.policy, {
     intent: proposal.intent,
+    ...(messagesRefusal === undefined ? {} : { messagesRefusal }),
     origin: proposal.origin,
     ...(proposal.taskId === undefined ? {} : { taskId: proposal.taskId }),
     ...(proposal.sources === undefined

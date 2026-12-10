@@ -431,17 +431,31 @@ script, a path to run, a shell word, or an environment variable.
 
 ### Operations
 
-Every request is an object whose `op` selects one of four entries. Unknown keys
+Every request is an object whose `op` selects one of five entries. Unknown keys
 are refused with `invalid_request`, and an unknown `op` with `unknown_op`. An
-`eventkit` or `things` request may also carry `idempotencyKey` (see
-[Idempotency keys](#idempotency-keys)); a `file` request may not.
+`eventkit`, `things` or `messages_send` request may also carry `idempotencyKey` (see
+[Idempotency keys](#idempotency-keys)); a `messages_send` request must; a `file` request may not.
 
-| `op`       | Fields                                        | What runs                                    |
-| ---------- | --------------------------------------------- | -------------------------------------------- |
-| `eventkit` | `request`: a request-mode object              | the request-mode service, in process         |
-| `things`   | `script`, `sha256`, `argv` (array of strings) | a pinned Things script through `osascript -` |
-| `file`     | `request`: a file-helper request              | the pinned file helper                       |
-| `status`   | none (`{"op":"status"}`)                      | nothing: it answers the bridge's build hash  |
+| `op`            | Fields                                        | What runs                                                 |
+| --------------- | --------------------------------------------- | --------------------------------------------------------- |
+| `eventkit`      | `request`: a request-mode object              | the request-mode service, in process                      |
+| `things`        | `script`, `sha256`, `argv` (array of strings) | a pinned Things script through `osascript -`              |
+| `file`          | `request`: a file-helper request              | the pinned file helper                                    |
+| `messages_send` | `to`, `service`, `text`, `idempotencyKey`     | the one pinned Messages send script through `osascript -` |
+| `status`        | none (`{"op":"status"}`)                      | nothing: it answers the bridge's build hash               |
+
+**`messages_send`.** `to` is one recipient handle (1 to 320 printable ASCII
+characters, no space), `service` is `iMessage` or `SMS`, `text` is 1 to 20,000
+characters without NUL, and `idempotencyKey` is required: a repeat of a key whose
+first attempt has no recorded outcome answers `timeout`, so a send never runs twice
+(ADR 0014, decision 8). The gate names no script: the bridge runs its one built-in
+script (`MessagesSendScript`, SHA-256 pinned in the source and its test) through
+`/usr/bin/osascript -`, with `to`, `service` and `text` as `argv`, never spliced
+into the source, environment `PATH=/usr/bin:/bin`, a 10-second limit and a 4 KiB
+stdout limit. Exit 0 answers `{"ok":true,"result":{"stdoutBase64":"..."}}` and
+does not mean delivered: the gate reads chat.db back through the reader's `tail`
+op. A refused Automation grant answers `automation_denied`. The send needs the
+Automation grant for Messages, given to the bridge from a GUI session.
 
 **`status`.** The response is `{"ok":true,"result":{"buildSha256":"<64 lowercase hex>"}}`:
 the SHA-256 of the bridge's own executable, read from the path the kernel reports
@@ -872,6 +886,12 @@ Replies are `{"ok":true,"result":...}` or `{"ok":false,"code":...}` with code
   page is waiting.
 - `present`: which of the given message guids are still linked to the named
   chats, so core can drop messages deleted on the Mac.
+- `tail`: the newest `limit` (1 to 50) messages of the one named chat, newest
+  first, in the shape `sync` returns. Each of the owner's own messages carries
+  `delivery`: `sent` when chat.db has it sent and delivered without an error,
+  `failed` when it carries an error, otherwise `pending`. The gate reads it before
+  and after a send to find the message it sent: `osascript` exits 0 on an
+  undelivered send, so this is the only proof.
 
 ### What it reads
 

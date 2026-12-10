@@ -146,6 +146,7 @@ export {
   validateMessagesReaderConversations,
   validateMessagesReaderDoctor,
   validateMessagesReaderPresent,
+  validateMessagesReaderTail,
   validateMessagesReaderRequest,
   validateMessagesReaderResponse,
   validateMessagesReaderStatus,
