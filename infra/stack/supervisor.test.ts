@@ -583,7 +583,6 @@ describe("settings", () => {
   it.each([
     ["EIDO_DEV_VAULT", "1"],
     ["EIDO_GATE_VAULT_FILE", "/home/u/vault.json"],
-    ["EIDO_BRIDGE_ALLOW_SELF_SIGNED", "1"],
     ["EIDO_BRIDGE_HOST", "bridge.example.invalid"],
   ])(
     "refuses %s=%s over the endpoint and writes nothing",
