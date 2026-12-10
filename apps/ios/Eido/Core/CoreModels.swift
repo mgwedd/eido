@@ -1,0 +1,79 @@
+import Foundation
+
+/// The parts of core's `POST /api/core/ask` response (`CoreApiAskResponse`) the app shows.
+/// Fields the app does not show (follow-up proposals, citation excerpts) are not decoded.
+struct AskAnswer: Decodable, Equatable, Sendable {
+    enum Status: String, Decodable, Sendable { case answered, noMatch = "no_match", refused }
+
+    let status: Status
+    let answer: String
+    let citations: [Citation]
+    let coverage: Coverage
+    let figures: [Figure]
+    let possiblyTruncated: Bool
+    let reason: String?
+
+    struct Citation: Decodable, Equatable, Sendable {
+        let tag: String
+        let documentId: String
+        let source: String
+        let sourceRef: String
+        let title: String?
+        let occurredAt: String?
+        let injectionSuspected: Bool
+    }
+
+    struct Coverage: Decodable, Equatable, Sendable {
+        let searched: Int
+        let matched: Int
+        let readInFull: Int
+        let label: String
+
+        subscript(key: Figure.Key) -> Int {
+            switch key {
+            case .matched: matched
+            case .searched: searched
+            case .readInFull: readInFull
+            }
+        }
+    }
+
+    /// A count computed by search, not written by the model.
+    struct Figure: Decodable, Equatable, Sendable {
+        enum Key: String, Decodable, Sendable { case matched, searched, readInFull }
+        let key: Key
+        let value: Int
+        let location: String
+    }
+}
+
+struct AskRequest: Encodable, Sendable {
+    let question: String
+}
+
+struct ConversationSearchResponse: Decodable, Equatable, Sendable {
+    let hits: [Hit]
+
+    struct Hit: Decodable, Equatable, Sendable {
+        enum Kind: String, Decodable, Sendable { case raw, digest }
+        let conversationId: String
+        let turnId: String?
+        let kind: Kind
+        let snippet: String
+        let score: Double
+    }
+}
+
+struct Conversation: Decodable, Equatable, Sendable {
+    let id: String
+    let conversationId: String
+    let turns: [Turn]
+
+    struct Turn: Decodable, Equatable, Sendable {
+        enum Role: String, Decodable, Sendable { case user, assistant, summary }
+        let id: String
+        let role: Role
+        let text: String
+        let at: String
+    }
+}
