@@ -41,6 +41,16 @@ export type JsonRpcResponse =
       error: { code: number; message: string }
     }
 
+/**
+ * Tells the relay the tool list may have changed. The agent sends it each time it connects
+ * (agent.ts): the tools follow EIDO_ASSISTANT_SURFACES, which changes only when the gate restarts,
+ * and a quick restart can look like no break at all to the relay in front of it.
+ */
+export const TOOLS_LIST_CHANGED = {
+  jsonrpc: "2.0",
+  method: "notifications/tools/list_changed",
+} as const
+
 export type AssistantServerOptions = {
   surfaces: readonly AssistantSurface[]
   /** Read per call, so a gate that is still starting or is locked refuses tools. */
@@ -177,7 +187,7 @@ export function createAssistantServer(
           protocolVersion: negotiateVersion(
             isRecord(params) ? params["protocolVersion"] : undefined
           ),
-          capabilities: { tools: { listChanged: false } },
+          capabilities: { tools: { listChanged: true } },
           serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
           instructions: INSTRUCTIONS,
         })
