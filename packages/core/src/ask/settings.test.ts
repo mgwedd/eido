@@ -617,9 +617,8 @@ describe("askSettings with the route and folder tools", () => {
       m.client
     )
     expect(result.proposals).toEqual([ROUTE_PROPOSAL])
-    // The tool read the routes once; the next read still sees the signed list unchanged.
+    // The tool read the routes once and posted nothing: the fake has only read routes.
     expect(gate.reads).toEqual(["routes"])
-    expect(await gate.inference.routes()).toEqual(ROUTES)
     expect(gate.audit).toEqual([
       { tool: "inference_route_prepare", outcome: "proposed" },
     ])

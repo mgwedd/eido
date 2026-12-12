@@ -90,8 +90,7 @@ describe("the settings toolkit's default table", () => {
 describe("inference_routes_read", () => {
   it("returns the buckets and the kinds that run locally, and nothing else", async () => {
     const result = await createInferenceRoutesReadTool(routesReader()).run({})
-    if (result.type !== "text") throw new Error("expected text")
-    expect(result.data).toEqual({
+    const expected = {
       buckets: ROUTES.buckets,
       local: [
         "ask.answer",
@@ -102,8 +101,10 @@ describe("inference_routes_read", () => {
         "propose.sensitivity",
         "voice.turn",
       ],
-    })
-    expect(JSON.parse(result.text)).toEqual(result.data)
+    }
+    if (result.type !== "text") throw new Error("expected text")
+    expect(result.data).toEqual(expected)
+    expect(JSON.parse(result.text)).toEqual(expected)
   })
 
   it.each([[{}], [undefined]])("takes %j as no arguments", (args) => {
