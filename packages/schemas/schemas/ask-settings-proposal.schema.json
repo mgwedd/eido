@@ -23,6 +23,28 @@
         {
           "type": "object",
           "properties": {
+            "purpose": { "const": "policy.set" },
+            "target": { "const": "inference-routes" },
+            "route": { "const": "/inference/routes/prepare" },
+            "payload": { "$ref": "gate-inference-routes.schema.json" }
+          },
+          "required": ["purpose", "target", "route", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "purpose": { "const": "policy.set" },
+            "target": { "const": "file-roots" },
+            "route": { "const": "/file-roots/prepare" },
+            "payload": { "$ref": "gate-file-roots-request.schema.json" }
+          },
+          "required": ["purpose", "target", "route", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "purpose": { "const": "manifest.pin" },
             "target": { "type": "string", "minLength": 1, "maxLength": 64 },
             "route": {

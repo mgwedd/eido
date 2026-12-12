@@ -3,7 +3,11 @@
 import * as React from "react"
 import Link from "next/link"
 import { ArrowUp, Check, Search, TriangleAlert } from "lucide-react"
-import type { AskSettingsProposal, CoreApiAskResponse } from "@eido/schemas"
+import type {
+  AskSettingsProposal,
+  CoreApiAskResponse,
+  GateFileRootsRequest,
+} from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
@@ -47,9 +51,11 @@ import {
 } from "@/lib/ask"
 import {
   outcomeMessage,
-  signToolLimits,
+  signedOnCard,
+  signProposal,
   type SettingsProposalState,
 } from "@/lib/ask-settings"
+import { REVIEW_EDITED_URL, saveDraft } from "@/lib/file-roots-draft"
 
 export type AskState =
   | { status: "idle" }
@@ -122,6 +128,21 @@ function SourceList({
   )
 }
 
+/** Hands the proposed folder list to the review page, which shows what the Mac finds before signing. */
+function ReviewFoldersLink({ request }: { request: GateFileRootsRequest }) {
+  return (
+    <Link
+      href={REVIEW_EDITED_URL}
+      onClick={() => {
+        saveDraft(request)
+      }}
+      className="inline-flex min-h-11 items-center underline underline-offset-4"
+    >
+      Review and sign
+    </Link>
+  )
+}
+
 function SettingsProposalCard({
   proposal,
   state,
@@ -163,6 +184,8 @@ function SettingsProposalCard({
           >
             Re-pin on Connectors
           </Link>
+        ) : proposal.ceremony.target === "file-roots" ? (
+          <ReviewFoldersLink request={proposal.ceremony.payload} />
         ) : (
           <>
             {state?.status !== "saved" && (
@@ -714,13 +737,14 @@ export function AskView() {
     if (lock.current || state.status !== "ready") return
     const ceremony = state.result.proposals?.[index]?.ceremony
     if (
-      ceremony?.purpose !== "policy.set" ||
+      ceremony === undefined ||
+      !signedOnCard(ceremony) ||
       settings[index]?.status === "saved"
     )
       return
     lock.current = true
     setSettings((previous) => ({ ...previous, [index]: { status: "signing" } }))
-    const outcome = await signToolLimits(ceremony.payload)
+    const outcome = await signProposal(ceremony)
     lock.current = false
     setSettings((previous) => ({ ...previous, [index]: outcome }))
   }

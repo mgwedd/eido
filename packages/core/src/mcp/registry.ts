@@ -1,4 +1,9 @@
-import { FORBIDDEN_SETTINGS_TOOLS, type GateSettingsTools } from "@eido/schemas"
+import {
+  FORBIDDEN_SETTINGS_TOOLS,
+  type GateFileRootsRequest,
+  type GateInferenceRoutes,
+  type GateSettingsTools,
+} from "@eido/schemas"
 
 // The tool registry for the settings toolkit (#1163, ADR 0015). One list of typed tools, each with
 // an `enabled` flag and an `approval` level. The registry only describes tools and their limits;
@@ -33,6 +38,18 @@ export type Ceremony =
       target: "settings-tools"
       route: "/permissions/tools/prepare"
       payload: GateSettingsTools
+    }
+  | {
+      purpose: "policy.set"
+      target: "inference-routes"
+      route: "/inference/routes/prepare"
+      payload: GateInferenceRoutes
+    }
+  | {
+      purpose: "policy.set"
+      target: "file-roots"
+      route: "/file-roots/prepare"
+      payload: GateFileRootsRequest
     }
   | {
       purpose: "manifest.pin"

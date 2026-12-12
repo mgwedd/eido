@@ -82,6 +82,8 @@ describe("settings mode and remote inference", () => {
           createGateSettingsToolkit({
             docsRoot,
             posture,
+            inference: { routes: () => Promise.resolve({ buckets: [] }) },
+            files: { roots: () => Promise.resolve({ roots: [] }) },
             gate: {
               view: () => Promise.reject(new Error("not read")),
               tools: () => Promise.resolve({ tools: [] }),
