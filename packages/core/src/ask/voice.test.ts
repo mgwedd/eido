@@ -337,7 +337,7 @@ describe("voiceTurn in settings mode", () => {
 })
 
 describe("voiceQueue", () => {
-  it("relabels batched jobs and reports the queue's pending count", async () => {
+  it("relabels batched jobs", async () => {
     const m = model(["one"])
     const queue = createInferenceQueue(m.client)
     const voice = voiceQueue(queue)
@@ -355,7 +355,15 @@ describe("voiceQueue", () => {
     )
     expect(result.batches.map((b) => b.output)).toEqual(["one"])
     expect(m.requests.map((r) => r.kind)).toEqual(["voice.turn"])
-    expect(voice.pending).toEqual({ foreground: 0, background: 0 })
+  })
+
+  it("reports the wrapped queue's pending count", () => {
+    const queue: InferenceQueue = {
+      run: () => Promise.reject(new Error("unused")),
+      runBatched: () => Promise.reject(new Error("unused")),
+      pending: { foreground: 3, background: 2 },
+    }
+    expect(voiceQueue(queue).pending).toEqual({ foreground: 3, background: 2 })
   })
 })
 
