@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url"
 
 import type { Deps, ServerProcess } from "./cli.ts"
 import { sha256File, type RunResult } from "./verify.ts"
+import { stableNodePath } from "../node-path.ts"
 
 const run = (command: string, args: readonly string[]) =>
   new Promise<RunResult>((resolve) => {
@@ -123,7 +124,7 @@ export function llamaEffects(): Deps {
     home: homedir(),
     platform: { os: process.platform, arch: process.arch },
     uid: process.getuid?.(),
-    node: process.execPath,
+    node: stableNodePath(),
     launcher: fileURLToPath(new URL("./bin.ts", import.meta.url)),
     defaultLockPath: fileURLToPath(new URL("../model.lock", import.meta.url)),
     fixtureDir: fileURLToPath(new URL("./fixtures", import.meta.url)),
