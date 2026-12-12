@@ -1,3 +1,5 @@
+import { newTraceId, TRACE_HEADER } from "@eido/schemas"
+
 import { CORE_ROLE_REFRESH_PATH } from "@/lib/auth/core-role"
 
 const CORE_PREFIX = "/api/core/"
@@ -16,6 +18,17 @@ function requestPath(input: Parameters<Fetch>[0]): string | null {
   } catch {
     return null
   }
+}
+
+/** The trace id the request carries, so the refresh joins its trace; a fresh one when it has none. */
+function traceIdOf(
+  input: Parameters<Fetch>[0],
+  init: Parameters<Fetch>[1]
+): string {
+  const headers = new Headers(
+    init?.headers ?? (input instanceof Request ? input.headers : undefined)
+  )
+  return headers.get(TRACE_HEADER) ?? newTraceId()
 }
 
 /** Whether `response` is core refusing for want of a valid role assertion. */
@@ -47,6 +60,7 @@ export function withCoreRoleRefresh(base: Fetch): Fetch {
       const refreshed = await base(CORE_ROLE_REFRESH_PATH, {
         method: "POST",
         cache: "no-store",
+        headers: { [TRACE_HEADER]: traceIdOf(input, init) },
       })
       if (!refreshed.ok) return response
     } catch {
