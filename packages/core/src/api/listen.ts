@@ -8,7 +8,7 @@ import type { ProfileStore } from "../profile/store"
 import type { DocumentsDeps } from "./documents-route"
 import type { ConversationStore } from "../conversation/store"
 import type { KeyObject } from "node:crypto"
-import { createRoleGuard } from "./caller-role"
+import { createCallerRole, createRoleGuard } from "./caller-role"
 import type { AppleTargetsDeps } from "./apple-targets-route"
 import type { FileFoldersDeps } from "./file-folders-route"
 import { createApiHandler } from "./handler"
@@ -85,7 +85,10 @@ export type CoreApiOptions = {
   connectorAccounts?: () => readonly KnownAccount[]
   /** The Proton account behind `/connectors/send-from`. */
   sendFrom?: string
-  ask?: (question: string) => Promise<AskResult>
+  ask?: (
+    question: string,
+    caller: { role: "owner" | "assistant" }
+  ) => Promise<AskResult>
   /** The drafter behind `POST /replies/draft`; unset without a local model. */
   draftReply?: ReplyDrafter
   /** The proposer behind `POST /proposals`; unset without a local model. */
@@ -152,7 +155,10 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       basePath: options.basePath,
       ...(options.rolePublicKey === undefined
         ? {}
-        : { roleGuard: createRoleGuard(options.rolePublicKey) }),
+        : {
+            roleGuard: createRoleGuard(options.rolePublicKey),
+            callerRole: createCallerRole(options.rolePublicKey),
+          }),
     })
   let handler = handlerFor([])
   const server = createApiServer((request) => handler(request), options.log)

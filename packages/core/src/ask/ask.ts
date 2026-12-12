@@ -31,6 +31,7 @@ import { routeQuestion } from "../digest/route"
 import { PLAN_SCHEMA, PLAN_SYSTEM, askScope, parsePlan } from "./plan"
 import { directNoteLookup, isDirectNoteLookup } from "./notes-lookup"
 import type { AskCitation, AskDeps, AskResult, SearchPlan } from "./types"
+import { askSettings, isSettingsQuestion } from "./settings"
 
 const DEFAULT_SEARCH_LIMIT = 20
 export const DEFAULT_FOLLOW_UP_RESERVE_TOKENS = 256
@@ -500,5 +501,10 @@ export function ask(question: string, deps: AskDeps): Promise<AskResult> {
   if (isDirectNoteLookup(question)) {
     return directNoteLookup(question, deps)
   }
+  const settings = deps.settings
+  if (settings !== undefined && isSettingsQuestion(question))
+    return deps.queue.run("foreground", (client) =>
+      askSettings(question, settings, client)
+    )
   return deps.queue.run("foreground", (client) => run(question, deps, client))
 }

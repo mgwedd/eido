@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { ArrowUp, Check, Search, TriangleAlert } from "lucide-react"
-import type { CoreApiAskResponse } from "@eido/schemas"
+import type { AskSettingsProposal, CoreApiAskResponse } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
@@ -45,6 +45,11 @@ import {
   submitFollowUp,
   type ProposalLoad,
 } from "@/lib/ask"
+import {
+  outcomeMessage,
+  signToolLimits,
+  type SettingsProposalState,
+} from "@/lib/ask-settings"
 
 export type AskState =
   | { status: "idle" }
@@ -116,6 +121,77 @@ function SourceList({
   )
 }
 
+function SettingsProposalCard({
+  proposal,
+  state,
+  busy,
+  onSign,
+}: {
+  proposal: AskSettingsProposal
+  state: SettingsProposalState | undefined
+  busy: boolean
+  onSign: () => void
+}) {
+  const ended =
+    state === undefined || state.status === "signing"
+      ? undefined
+      : outcomeMessage(state)
+  return (
+    <Card>
+      <CardHeader className="flex flex-col gap-2">
+        <Badge variant="secondary" className="self-start">
+          Proposed
+        </Badge>
+        <CardTitle>
+          <h3 className="break-words">{proposal.what}</h3>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col items-start gap-3">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-muted-foreground">From</dt>
+          <dd className="break-words">{proposal.from}</dd>
+          <dt className="text-muted-foreground">To</dt>
+          <dd className="break-words">{proposal.to}</dd>
+          <dt className="text-muted-foreground">Ceremony</dt>
+          <dd className="font-mono">{proposal.ceremony.purpose}</dd>
+        </dl>
+        {proposal.ceremony.purpose === "manifest.pin" ? (
+          <Link
+            href="/connectors"
+            className="inline-flex min-h-11 items-center underline underline-offset-4"
+          >
+            Re-pin on Connectors
+          </Link>
+        ) : (
+          <>
+            {state?.status !== "saved" && (
+              <Button className="min-h-11" disabled={busy} onClick={onSign}>
+                Sign with passkey
+              </Button>
+            )}
+            {state?.status === "signing" && <p role="status">Signing…</p>}
+            {ended && (
+              <p
+                role={ended.role}
+                className={
+                  ended.role === "alert"
+                    ? "text-sm text-destructive"
+                    : "flex items-center gap-2 text-sm"
+                }
+              >
+                {state?.status === "saved" && (
+                  <Check aria-hidden className="size-4" />
+                )}
+                {ended.text}
+              </p>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 function CitationMark({ count }: { count: number | undefined }) {
   return count === undefined ? null : <CitationSignalMark count={count} />
 }
@@ -124,18 +200,22 @@ export function AskScreen({
   state,
   input,
   proposals,
+  settings = {},
   busy,
   inputRef,
   onInput,
   onSubmit,
   onRetry,
   onPropose,
+  onSign = () => {},
   onOpenSearch,
   keyboardInset = 0,
 }: {
   state: AskState
   input: string
   proposals: Readonly<Record<number, ProposalState>>
+  /** The settings proposal cards' ceremonies, by index in `result.proposals`. */
+  settings?: Readonly<Record<number, SettingsProposalState>>
   busy: boolean
   keyboardInset?: number
   inputRef?: React.Ref<HTMLInputElement>
@@ -143,6 +223,7 @@ export function AskScreen({
   onSubmit: () => void
   onRetry: () => void
   onPropose: (index: number) => void
+  onSign?: (index: number) => void
   onOpenSearch: () => void
 }) {
   const result = state.status === "ready" ? state.result : undefined
@@ -292,6 +373,22 @@ export function AskScreen({
           )}
         </div>
         {result && <SourceList result={result} signalCounts={signalCounts} />}
+        {result?.proposals && result.proposals.length > 0 && (
+          <section
+            aria-label="Settings proposals"
+            className="flex flex-col gap-3 min-[1100px]:col-start-1"
+          >
+            {result.proposals.map((proposal, index) => (
+              <SettingsProposalCard
+                key={index}
+                proposal={proposal}
+                state={settings[index]}
+                busy={busy}
+                onSign={() => onSign(index)}
+              />
+            ))}
+          </section>
+        )}
         {result && (
           <>
             {actionableFollowUps(result).length > 0 && (
@@ -460,6 +557,9 @@ export function AskView() {
   const [proposals, setProposals] = React.useState<
     Record<number, ProposalState>
   >({})
+  const [settings, setSettings] = React.useState<
+    Record<number, SettingsProposalState>
+  >({})
   const lock = React.useRef(false)
   const controllers = React.useRef(new Set<AbortController>())
   const inputRef = React.useRef<HTMLInputElement>(null)
@@ -529,7 +629,8 @@ export function AskView() {
   }, [])
   const busy =
     state.status === "running" ||
-    Object.values(proposals).some((p) => p.status === "proposing")
+    Object.values(proposals).some((p) => p.status === "proposing") ||
+    Object.values(settings).some((s) => s.status === "signing")
   React.useEffect(() => {
     const pending = controllers.current
     return () => {
@@ -550,6 +651,7 @@ export function AskView() {
     const controller = new AbortController()
     controllers.current.add(controller)
     setProposals({})
+    setSettings({})
     setState({ status: "running", question: question.trim() })
     const loaded = await loadAnswer(question, controller.signal)
     controllers.current.delete(controller)
@@ -583,6 +685,20 @@ export function AskView() {
     if (controller.signal.aborted) return
     setProposals((previous) => ({ ...previous, [index]: loaded }))
   }
+  async function sign(index: number) {
+    if (lock.current || state.status !== "ready") return
+    const ceremony = state.result.proposals?.[index]?.ceremony
+    if (
+      ceremony?.purpose !== "policy.set" ||
+      settings[index]?.status === "saved"
+    )
+      return
+    lock.current = true
+    setSettings((previous) => ({ ...previous, [index]: { status: "signing" } }))
+    const outcome = await signToolLimits(ceremony.payload)
+    lock.current = false
+    setSettings((previous) => ({ ...previous, [index]: outcome }))
+  }
   if (searching)
     return (
       <AskSearchView
@@ -605,6 +721,7 @@ export function AskView() {
       state={state}
       input={input}
       proposals={proposals}
+      settings={settings}
       busy={busy}
       inputRef={inputRef}
       keyboardInset={keyboardInset}
@@ -617,6 +734,9 @@ export function AskView() {
       }}
       onPropose={(index) => {
         void propose(index)
+      }}
+      onSign={(index) => {
+        void sign(index)
       }}
       onOpenSearch={openSearch}
     />

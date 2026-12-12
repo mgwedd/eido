@@ -55,7 +55,7 @@ import {
 import { BRIEF_PATH, briefRoute } from "./brief-route"
 import type { PendingApprovals } from "./brief-route"
 import { crossSiteRefused } from "./request-origin"
-import type { RoleGuard } from "./caller-role"
+import type { CallerRole, RoleGuard } from "./caller-role"
 import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
 import { dueSoonRoute } from "./due-soon"
 import {
@@ -121,7 +121,10 @@ export interface ApiDeps {
    * The ask pipeline (`ask` bound to its index, queue and budget). When absent, `/ask` is not
    * served.
    */
-  ask?: (question: string) => Promise<AskResult>
+  ask?: (
+    question: string,
+    caller: { role: "owner" | "assistant" }
+  ) => Promise<AskResult>
   /**
    * Drafts one reply for an owed-reply obligation (`createReplyDrafter`). When absent (no model
    * configured), `/replies/draft` is not served.
@@ -156,6 +159,11 @@ export interface ApiDeps {
    * no Auth0): core has no caller check, as before.
    */
   roleGuard?: RoleGuard
+  /**
+   * The caller's role, for `/ask`: the assistant role is offered read settings tools only (ADR
+   * 0015). Absent (single-owner mode): the caller is the owner.
+   */
+  callerRole?: CallerRole
 }
 
 export type ApiHandler = (request: Request) => Promise<Response>
@@ -485,7 +493,9 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const question = readQuestion(validation.value)
       let result: AskResult
       try {
-        result = await deps.ask(question)
+        result = await deps.ask(question, {
+          role: deps.callerRole?.(request) ?? "owner",
+        })
       } catch {
         return failure("busy", "ask is temporarily unavailable")
       }

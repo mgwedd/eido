@@ -7,6 +7,17 @@ import type {
 import type { InferenceQueue } from "../inference/queue"
 import type { DigestService } from "../digest/service"
 import type { Turn } from "../conversation/types"
+import type { SettingsToolkit, TurnPosture } from "../mcp"
+
+/** Who is asking (ADR 0010). The assistant role is offered read tools only and gets no proposal. */
+export type AskRole = "owner" | "assistant"
+
+/** Settings mode's toolkit and caller (ADR 0015). */
+export interface AskSettingsDeps {
+  /** A toolkit for this turn, whose server reads the turn's posture from `posture`. */
+  toolkit: (posture: () => TurnPosture) => SettingsToolkit
+  role: AskRole
+}
 
 /** What the model's first step asks code to run. Code runs it; the model never counts. */
 export interface SearchPlan {
@@ -57,4 +68,9 @@ export interface AskDeps {
   maxNotesStaleMs?: number
   /** Approved root IDs (from gate configuration) to determine whether notes source is missing. */
   approvedNoteRoots?: readonly string[]
+  /**
+   * The settings toolkit for this turn and who is asking. When set, a question about settings
+   * (`isSettingsQuestion`) runs in settings mode instead of searching the index.
+   */
+  settings?: AskSettingsDeps
 }
