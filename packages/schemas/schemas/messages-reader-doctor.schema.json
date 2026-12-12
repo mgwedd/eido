@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "MessagesReaderDoctor",
-  "description": "Result of the reader's doctor op (ADR 0014, decision 14): whether chat.db opened, and row counts only. counts is null without Full Disk Access. Never identifiers or text.",
+  "description": "Result of the reader's doctor op (ADR 0017, decision 14): whether chat.db opened, and row counts only. counts is null without Full Disk Access. Never identifiers or text.",
   "type": "object",
   "properties": {
     "fullDiskAccess": {

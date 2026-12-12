@@ -1,7 +1,7 @@
 {
   "name": "messages",
   "version": 1,
-  "description": "Messages (iMessage, SMS and RCS) read from chat.db by the gate-owned eido-messages-reader, which alone holds Full Disk Access; only conversations on the owner-signed allowlist are read (ADR 0014).",
+  "description": "Messages (iMessage, SMS and RCS) read from chat.db by the gate-owned eido-messages-reader, which alone holds Full Disk Access; only conversations on the owner-signed allowlist are read (ADR 0017).",
   "auth": {
     "type": "macos-full-disk-access",
     "scopes": ["Messages"]

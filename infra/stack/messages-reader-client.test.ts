@@ -57,7 +57,7 @@ describe("encodeFrame", () => {
   })
 })
 
-// The reader is macOS-only (ADR 0014), and Windows reads a socket path as a named pipe, so these
+// The reader is macOS-only (ADR 0017), and Windows reads a socket path as a named pipe, so these
 // tests, which listen on a Unix socket file, run on macOS and Linux only.
 describe.skipIf(process.platform === "win32")(
   "queryReaderDoctor",

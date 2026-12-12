@@ -17,7 +17,7 @@ Settings named here are explained in [settings.md](settings.md). When something 
 - A connector is a source of data: Gmail, Google Calendar and Drive, Proton Mail through Bridge, SimpleFIN, Apple Calendar, Things, Messages and local files. Setup and per-connector details are in `infra/connectors.md`.
 - A connector reads only after the gate has pinned its manifest (the hosts, routes and daily limit it may use). A connector the gate has not pinned is skipped; see [A connector is unpinned and skipped](troubleshooting.md#a-connector-is-unpinned-and-skipped).
 - Network reads for Google and SimpleFIN go through the gate's egress proxy, which attaches the credential, checks the host and route against the pinned manifest and the global allowlist, applies the daily limit, and refuses anything that is not a read. A refusal carries a code; the codes are listed in [Egress refused](troubleshooting.md#egress-refused).
-- Local sources (Apple Calendar through the helper, Things, Messages, files) are read through gate-owned helper processes and sockets, not by core directly. The Messages reader needs Full Disk Access (`docs/adr/0014-messages.md`); files are covered in `docs/local-files.md` and `docs/adr/0006-native-file-helper.md`.
+- Local sources (Apple Calendar through the helper, Things, Messages, files) are read through gate-owned helper processes and sockets, not by core directly. The Messages reader needs Full Disk Access (`docs/adr/0017-messages.md`); files are covered in `docs/local-files.md` and `docs/adr/0006-native-file-helper.md`.
 - Stored material is checked for integrity and kept at rest as `docs/adr/0007-data-at-rest-boundary.md` and `docs/adr/0008-stored-material-integrity.md` describe.
 
 ## Connector writes

@@ -19,12 +19,17 @@ targets:
     platform: iOS
     sources:
       - path: Eido
+        excludes:
+          - Eido.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.eido.Eido
+        CODE_SIGN_ENTITLEMENTS: Eido/Eido.entitlements
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Eido
         INFOPLIST_KEY_NSFaceIDUsageDescription: Eido uses Face ID to sign you in and to confirm that it is you.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Eido listens when you tap Talk, so you can ask by voice. Your voice stays on this iPhone.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Eido turns your speech into text on this iPhone. Your voice never leaves it.
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait

@@ -40,7 +40,7 @@ export interface AssembleOptions {
 }
 
 const MAX_DEPTH = 2
-/** The index source of Messages documents (ADR 0014). */
+/** The index source of Messages documents (ADR 0017). */
 const MESSAGES_SOURCE = "messages"
 type NeighbourEdge = Exclude<MemberEdge, "seed">
 const EDGE_RANK: Record<NeighbourEdge, number> = {

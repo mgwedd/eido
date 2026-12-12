@@ -340,7 +340,7 @@ WHEN NOT (
 )
 BEGIN SELECT RAISE(ABORT, 'document pages are immutable'); END;
 `,
-  // v19: Messages (ADR 0014, decision 6). Each indexed message version gets its conversation,
+  // v19: Messages (ADR 0017, decision 6). Each indexed message version gets its conversation,
   // sender and attachment metadata. When the owner unsends or deletes a message, or drops its
   // conversation from the allowlist, core removes Eido's copy of its text: the one other step
   // the text row allows, for a `messages` document only, clears every text column at once. The

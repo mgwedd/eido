@@ -1,0 +1,4 @@
+/* The gate's push payload carries only these keys as `loc-key`; the app supplies the words. */
+"approval_waiting" = "An approval is waiting for you";
+"recovery_started" = "A recovery started on your Eido";
+"execution_not_run" = "An approved action did not run";

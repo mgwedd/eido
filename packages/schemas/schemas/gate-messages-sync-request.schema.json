@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateMessagesSyncRequest",
-  "description": "Body of POST /messages/sync on the gate's data-plane socket (ADR 0014, decision 6). The gate reads only the conversations on the owner-signed allowlist; core never names one.",
+  "description": "Body of POST /messages/sync on the gate's data-plane socket (ADR 0017, decision 6). The gate reads only the conversations on the owner-signed allowlist; core never names one.",
   "type": "object",
   "properties": {
     "cursor": {

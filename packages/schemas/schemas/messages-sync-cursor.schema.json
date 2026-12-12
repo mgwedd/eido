@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "MessagesSyncCursor",
-  "description": "Where an incremental Messages sync resumes (ADR 0014, decision 3): the highest message ROWID returned, and the highest date_edited or date_retracted seen, as chat.db's raw value (nanoseconds since 2001-01-01) in decimal, since it exceeds a JSON number's exact range.",
+  "description": "Where an incremental Messages sync resumes (ADR 0017, decision 3): the highest message ROWID returned, and the highest date_edited or date_retracted seen, as chat.db's raw value (nanoseconds since 2001-01-01) in decimal, since it exceeds a JSON number's exact range.",
   "type": "object",
   "properties": {
     "rowid": {
