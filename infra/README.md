@@ -44,7 +44,7 @@ pnpm stack:prod     # turbo run build, then gate, core and next start; no watche
 pnpm stack:stop     # stops what either mode started, then confirms no listener is left on the ports
 pnpm stack:status   # each process, who listens on its port, its health check, and the serve routes
 pnpm stack:doctor   # read-only checks: each ok, warn or fail with one fix command; exits 1 on a fail
-pnpm stack:gate connect|enrol-code|passkeys [args]   # a gate CLI with the gate environment the stack gives the gate (split mode: as _eidogate through sudo, infra/plane-split.md)
+pnpm stack:gate assistant-link|connect|enrol-code|passkeys [args]   # a gate CLI with the gate environment the stack gives the gate (split mode: as _eidogate through sudo, infra/plane-split.md)
 ```
 
 Start runs doctor's blocking checks first and starts nothing on a failure. It then checks that ports 3000, 8789 and 8791 are free, and names the pid holding any that is not. It then applies the serve routes on :8443 (routes on other ports are left alone), and starts gate, core and web in that order, each once the one before answers. In the foreground, Ctrl-C stops all three; `--background` returns once they answer, and `pnpm stack:stop` stops them. Stop leaves the serve routes in place.

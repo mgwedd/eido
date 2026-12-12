@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantLink",
+  "description": "Response of POST /assistant/link-token on the gate's control socket (#1186): the SHA-256 of a new agent token for the remote assistant relay. The gate keeps the token in its vault and never returns it; the owner gives this hash to the relay, which stores only the hash. Each call replaces the previous token.",
+  "type": "object",
+  "properties": {
+    "tokenSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": ["tokenSha256"],
+  "additionalProperties": false
+}

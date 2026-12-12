@@ -17,6 +17,7 @@ import {
   validateGateConnectorHealth,
   validateGateGoogleConnectFlow,
   validateGateGoogleConnectStarted,
+  validateGateAssistantLink,
   validateGateEnrolmentCode,
   validateGateIntentHistory,
   validateGateIntentStatus,
@@ -48,6 +49,7 @@ import type {
   GateGoogleConnectFlow,
   GateGoogleConnectLocalRequest,
   GateGoogleConnectStarted,
+  GateAssistantLink,
   GateEnrolmentCode,
   GateIntentHistory,
   GateIntentProposal,
@@ -580,6 +582,28 @@ export function createEnrolmentClient(options: IntentClientOptions): {
         [201],
         validateGateEnrolmentCode,
         "GateEnrolmentCode"
+      ),
+  }
+}
+
+/**
+ * Rotates the remote assistant relay's agent token over the control socket (#1186), for the
+ * Mac-side `assistant-link` command. The answer is the new token's SHA-256, never the token.
+ */
+export function createAssistantLinkClient(options: IntentClientOptions): {
+  link: () => Promise<GateAssistantLink>
+} {
+  const resolved = {
+    socketPath: options.socketPath,
+    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  }
+  return {
+    link: async () =>
+      expect(
+        await call(resolved, "POST", "/assistant/link-token"),
+        [201],
+        validateGateAssistantLink,
+        "GateAssistantLink"
       ),
   }
 }

@@ -387,6 +387,19 @@ describe("settings passed through", () => {
   )
 
   it.each([
+    ["EIDO_ASSISTANT_RELAY_URL", "http://127.0.0.1:23927"],
+    ["EIDO_ASSISTANT_SURFACES", "status,things"],
+  ])(
+    "passes the assistant setting %s only to the gate, which dials what the pf plan opens (#1186)",
+    (key, value) => {
+      const config = buildStackConfig(input({ env: { [key]: value } }))
+      expect(byName(config, "gate").env[key]).toBe(value)
+      expect(byName(config, "core").env).not.toHaveProperty(key)
+      expect(byName(config, "web").env).not.toHaveProperty(key)
+    }
+  )
+
+  it.each([
     ["EIDO_EVENTKIT_HELPER", "/home/u/bin/eido-helper"],
     ["EIDO_EVENTKIT_HELPER_SHA256", "ab".repeat(32)],
   ])("passes the EventKit setting %s only to the gate", (key, value) => {

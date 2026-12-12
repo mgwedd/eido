@@ -84,8 +84,13 @@ import {
   vapidPublicKey,
 } from "./internal/push-crypto"
 import { APNS_KEY, createApnsSender, isApnsKey } from "./internal/push-apns"
-import type { ApnsEnvironment } from "@eido/schemas"
+import { parseAssistantSetting } from "@eido/schemas"
+import type { ApnsEnvironment, AssistantSetting } from "@eido/schemas"
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
+import { startAssistantAgent } from "./internal/assistant/agent"
+import type { AssistantAgent } from "./internal/assistant/agent"
+import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
+import { createAssistantServer } from "./internal/assistant/mcp"
 import type { Clock } from "./internal/sessions"
 import {
   policyPending,
@@ -292,6 +297,12 @@ export type GateConfig = {
   headroom?: HeadroomAddress
   /** The gate vault the Admin page's connector secret routes seal into (#661). */
   vault?: VaultConfig
+  /**
+   * The remote assistant relay the gate dials out to (#1186, ADR 0018): its loopback agent port
+   * and the surfaces it may offer. Absent without EIDO_ASSISTANT_RELAY_URL; the agent token is in
+   * `vault`.
+   */
+  assistant?: AssistantSetting
   /** Google sign-in through the gate (#662); absent without EIDO_GOOGLE_REDIRECT_URI. */
   google?: {
     redirectUri: string
@@ -530,6 +541,8 @@ export function gateConfig(
     throw new Error(`a read connector needs ${EGRESS_PORT_ENV}`)
   const google = googleConfig(env, config.webAuthn.origin)
   if (google !== undefined) requireVault("Google sign-in")
+  const assistant = parseAssistantSetting(env)
+  if (assistant !== undefined) requireVault("The assistant relay")
   const positive = (name: string, fallback: number): number => {
     const value = env[name]
     if (value === undefined || value === "") return fallback
@@ -557,6 +570,7 @@ export function gateConfig(
         }
       : {}),
     ...(google === undefined ? {} : { google }),
+    ...(assistant === undefined ? {} : { assistant }),
     ...(env["EIDO_GOOGLE_DAILY_REQUESTS"] === undefined ||
     env["EIDO_GOOGLE_DAILY_REQUESTS"] === ""
       ? {}
@@ -788,6 +802,7 @@ export async function runGate(
   let notifier: ReturnType<typeof createPushNotifier> | undefined
   let phone: RunningGate["phone"]
   let egressProxy: Awaited<ReturnType<typeof startEgressProxy>> | undefined
+  let assistantAgent: AssistantAgent | undefined
   let helperCopy: FileHelperCopy | undefined
   try {
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
@@ -1106,11 +1121,14 @@ export async function runGate(
       nativeFiles
     )
     const execute = (id: string) => executor.execute(id)
-    const dataPlane = createGateServer(
-      "data-plane",
-      dataPlaneHandler(state, mail, execute, things, apple),
-      log
+    const dataPlaneRoutes = dataPlaneHandler(
+      state,
+      mail,
+      execute,
+      things,
+      apple
     )
+    const dataPlane = createGateServer("data-plane", dataPlaneRoutes, log)
     const control = createGateServer("control", controlHandler(state, now), log)
     servers.push(dataPlane, control)
     await listen(dataPlane, config.socketPath, DATA_PLANE_SOCKET_MODE)
@@ -1161,16 +1179,47 @@ export async function runGate(
     }
     // The checkpoint may have verified while the gate was still starting.
     if (checkpoint?.denied() === undefined) onVerified()
+    // The remote assistant link (#1186): outbound to the relay's loopback agent port only. Its
+    // reads run through the data-plane routes in process; its proposals always wait for approval.
+    if (config.assistant !== undefined && secretVault !== undefined) {
+      const vault = secretVault
+      const server = createAssistantServer({
+        surfaces: config.assistant.surfaces,
+        context: () => {
+          const current = state()
+          return {
+            db: current.db,
+            policy: current.policy,
+            dataPlane: dataPlaneRoutes,
+            ...(current.notifyPending === undefined
+              ? {}
+              : { notifyPending: current.notifyPending }),
+            now: () => now().getTime(),
+          }
+        },
+      })
+      assistantAgent = startAssistantAgent({
+        setting: config.assistant,
+        token: () => vault.get(ASSISTANT_TOKEN_KEY),
+        handle: server.handle,
+        log,
+      })
+    }
     log("started", {
       socket: config.socketPath,
       controlSocket: config.controlSocketPath,
       phonePort: phone?.port ?? "off",
       egressPort: egressProxy?.port ?? "off",
+      assistant:
+        config.assistant === undefined
+          ? "off"
+          : config.assistant.surfaces.join("+"),
       mail: mail === undefined ? "off" : "bridge",
       overlayErrors: overlayErrors.length,
       settings: (config.settingNames ?? []).join(","),
     })
   } catch (error) {
+    await assistantAgent?.stop()
     notifier?.close()
     await egressProxy?.close()
     await Promise.all(servers.filter((s) => s.listening).map(close))
@@ -1186,6 +1235,7 @@ export async function runGate(
       ? {}
       : { egress: { port: egressProxy.port } }),
     close: async () => {
+      await assistantAgent?.stop()
       notifier?.close()
       await egressProxy?.close()
       await Promise.all(servers.map(close))

@@ -8,7 +8,12 @@ import { createPublicKey } from "node:crypto"
 import { posix, win32 } from "node:path"
 import { parseEnv } from "node:util"
 
-import { parseHeadroomSetting } from "@eido/schemas"
+import {
+  ASSISTANT_RELAY_URL_ENV,
+  ASSISTANT_SURFACES_ENV,
+  parseAssistantSetting,
+  parseHeadroomSetting,
+} from "@eido/schemas"
 
 import { OVERRIDES as LLAMA_OVERRIDES } from "../llama/config.ts"
 import { parsePort } from "../tailscale/serve-routes.ts"
@@ -180,6 +185,25 @@ export function settingProblem(key: string, value: string): string | undefined {
   if (key === "EIDO_HEADROOM_URL" && value !== "") {
     try {
       parseHeadroomSetting({ [key]: value })
+    } catch (error) {
+      return (error as Error).message
+    }
+  }
+  // The gate refuses these at startup; refusing them here stops a bad value before the plan or
+  // the daemon sees it (#1186). Surfaces are checked on their own, against a stand-in URL.
+  if (key === ASSISTANT_RELAY_URL_ENV && value !== "") {
+    try {
+      parseAssistantSetting({ [key]: value })
+    } catch (error) {
+      return (error as Error).message
+    }
+  }
+  if (key === ASSISTANT_SURFACES_ENV && value !== "") {
+    try {
+      parseAssistantSetting({
+        [ASSISTANT_RELAY_URL_ENV]: "http://127.0.0.1:1",
+        [key]: value,
+      })
     } catch (error) {
       return (error as Error).message
     }
