@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiVoiceTurnRequest",
+  "description": "Request body for core's voice-turn endpoint: one spoken question, transcribed on the device. readOnly asks for read tools only and no proposals (the Siri intent sends it).",
+  "type": "object",
+  "properties": {
+    "transcript": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "pattern": "\\S"
+    },
+    "readOnly": { "type": "boolean" }
+  },
+  "required": ["transcript"],
+  "additionalProperties": false
+}

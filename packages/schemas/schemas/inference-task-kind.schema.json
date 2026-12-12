@@ -12,6 +12,7 @@
     "extraction.fields",
     "extraction.document_type",
     "propose.intents",
-    "propose.sensitivity"
+    "propose.sensitivity",
+    "voice.turn"
   ]
 }

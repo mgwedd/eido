@@ -97,6 +97,7 @@ describe("checkedInferenceRoutes", () => {
     "extraction.document_type",
     "propose.intents",
     "propose.sensitivity",
+    "voice.turn",
   ] as const)("refuses a vendor for %s and names the kind", (kind) => {
     const value = {
       buckets: [

@@ -41,6 +41,7 @@ const TASK_KIND_SET: Readonly<Record<InferenceTaskKind, true>> = {
   "extraction.document_type": true,
   "propose.intents": true,
   "propose.sensitivity": true,
+  "voice.turn": true,
 }
 
 export const TASK_KINDS: readonly InferenceTaskKind[] = Object.keys(

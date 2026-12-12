@@ -14,6 +14,8 @@ export {
 } from "./settings"
 export type { AskRole, AskSettingsDeps } from "./settings"
 export { PLAN_SCHEMA, PLAN_SYSTEM, parsePlan } from "./plan"
+export { VOICE_TURN_KIND, voiceTurn } from "./voice"
+export type { VoiceTurnCaller, VoiceTurnDeps } from "./voice"
 export type {
   AskCitation,
   AskCoverage,
