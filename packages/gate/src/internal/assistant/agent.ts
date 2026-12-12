@@ -9,9 +9,11 @@ import { TOOLS_LIST_CHANGED, type JsonRpcResponse } from "./mcp"
 // for the gate to answer. The agent token stays in the gate's vault and only ever goes to the
 // loopback address `parseAssistantSetting` allows.
 //
-// Each time it connects, after the gate starts or after the relay was out of reach, it tells the
-// relay its tool list may have changed (`notifications/tools/list_changed`), so a gateway in front
-// of several agents lists eido's tools again.
+// Each time it connects, after the gate starts or after the relay was out of reach, and whenever
+// the tools on offer change (the owner signed a new access table, ADR 0019), it tells the relay
+// its tool list may have changed (`notifications/tools/list_changed`), so a gateway in front of
+// several agents, and the clients behind it, list eido's tools again. A change is seen at the
+// next poll, so within POLL_WAIT_SECONDS.
 
 export const POLL_WAIT_SECONDS = 25
 const POLL_TIMEOUT_MS = (POLL_WAIT_SECONDS + 10) * 1000
@@ -25,6 +27,8 @@ export type AssistantAgentOptions = {
   /** The agent token from the gate's vault, or undefined before `assistant-link` has run. */
   token: () => Promise<string | undefined>
   handle: (message: unknown) => Promise<JsonRpcResponse | undefined>
+  /** Changes when the tools on offer change (mcp.ts `fingerprint`). */
+  toolsFingerprint?: () => string
   log: Log
   fetch?: typeof fetch
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
@@ -121,8 +125,10 @@ export function startAssistantAgent(
 
   const loop = async () => {
     let backoff = 0
-    // Whether the relay has been told about the tool list since this connection began.
+    // Whether the relay has been told about the tool list since this connection began, and
+    // which tool list it was told about.
     let announced = false
+    let announcedTools = ""
     while (!abort.signal.aborted) {
       let token: string | undefined
       try {
@@ -157,8 +163,10 @@ export function startAssistantAgent(
         }
         note("connected")
         backoff = 0
-        if (!announced) {
+        const tools = fingerprint()
+        if (!announced || (tools !== undefined && tools !== announcedTools)) {
           announced = true
+          if (tools !== undefined) announcedTools = tools
           void deliver(token, [TOOLS_LIST_CHANGED]).catch((error: unknown) => {
             options.log("assistant.announce_failed", { reason: reason(error) })
           })
@@ -177,6 +185,16 @@ export function startAssistantAgent(
         backoff = Math.min(MAX_BACKOFF_MS, backoff === 0 ? 1000 : backoff * 2)
         await sleep(backoff, abort.signal)
       }
+    }
+  }
+
+  // Undefined when the list cannot be read now: the server refuses calls then, and the last
+  // announcement stands until the list reads again.
+  const fingerprint = (): string | undefined => {
+    try {
+      return options.toolsFingerprint?.() ?? ""
+    } catch {
+      return undefined
     }
   }
 

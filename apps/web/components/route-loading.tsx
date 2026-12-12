@@ -189,6 +189,23 @@ export function FolderLoading() {
   )
 }
 
+/** Claude access: back link and title, then the line the page opens with and its groups. */
+export function AssistantAccessLoading() {
+  return (
+    <RouteSkeleton>
+      <div className="flex flex-col gap-1">
+        <Skeleton className="h-11 w-24" />
+        <PageHeaderSkeleton />
+      </div>
+      <div className="flex max-w-2xl flex-col gap-4">
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-40 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+    </RouteSkeleton>
+  )
+}
+
 export function RecoveryLoading() {
   return (
     <RouteSkeleton className="gap-4">
