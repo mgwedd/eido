@@ -1,7 +1,4 @@
-import type {
-  CoreApiVoiceTurnResponse,
-  InferenceTaskKind,
-} from "@eido/schemas"
+import type { CoreApiVoiceTurnResponse, InferenceTaskKind } from "@eido/schemas"
 import type { InferenceQueue } from "../inference/queue"
 import type { ModelClient } from "../inference/types"
 import { ask } from "./ask"
