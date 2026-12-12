@@ -17,7 +17,7 @@ Settings named here are explained in [settings.md](settings.md). When something 
 - A connector is a source of data: Gmail, Google Calendar and Drive, Proton Mail through Bridge, SimpleFIN, Apple Calendar, Things, Messages and local files. Setup and per-connector details are in `infra/connectors.md`.
 - A connector reads only after the gate has pinned its manifest (the hosts, routes and daily limit it may use). A connector the gate has not pinned is skipped; see [A connector is unpinned and skipped](troubleshooting.md#a-connector-is-unpinned-and-skipped).
 - Network reads for Google and SimpleFIN go through the gate's egress proxy, which attaches the credential, checks the host and route against the pinned manifest and the global allowlist, applies the daily limit, and refuses anything that is not a read. A refusal carries a code; the codes are listed in [Egress refused](troubleshooting.md#egress-refused).
-- Local sources (Apple Calendar through the helper, Things, Messages, files) are read through gate-owned helper processes and sockets, not by core directly. The Messages reader needs Full Disk Access (`docs/adr/0014-messages.md`); files are covered in `docs/local-files.md` and `docs/adr/0006-native-file-helper.md`.
+- Local sources (Apple Calendar through the helper, Things, Messages, files) are read through gate-owned helper processes and sockets, not by core directly. The Messages reader needs Full Disk Access (`docs/adr/0017-messages.md`); files are covered in `docs/local-files.md` and `docs/adr/0006-native-file-helper.md`.
 - Stored material is checked for integrity and kept at rest as `docs/adr/0007-data-at-rest-boundary.md` and `docs/adr/0008-stored-material-integrity.md` describe.
 
 ## Connector writes
@@ -69,6 +69,14 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - A question about your settings (connectors, tool limits, permissions, passkeys, push) runs in settings mode on the local model with the settings toolkit below. It never runs on a remote model.
 - A proposed settings change shows as a card with its from and to values and the ceremony that makes it. A tool-limit card is signed in place with your passkey; a connector re-pin card opens Connectors. Nothing changes until you sign.
 - Asked through the assistant role, settings mode only reads; it proposes nothing.
+
+## Voice turns
+
+- `POST /api/core/voice/turn` takes `{ "transcript": "...", "readOnly"?: true }` and answers `{ "status", "spoken", "proposals"?, "reason"? }`. It runs the Ask pipeline above on one spoken question, with no conversation, and returns the answer as speech: citation tags removed and at most 600 characters.
+- Every model call of a voice turn carries the task kind `voice.turn`, which is not on the remote-eligible list. A voice turn always runs on the local model, whatever bucket you sign.
+- A voice turn executes no write. A settings change you ask for comes back as a proposal, for the passkey or Face ID step like any other card.
+- The role comes from the role assertion, as for Ask (ADR 0010): with a role key set, a turn with no valid assertion is refused, and an assistant turn gets the read tools and no proposal. `readOnly: true` does the same for the owner. The Siri shortcut on the iPhone always sends it.
+- Core logs one `voice.turn` record per turn with the route and outcome (`answered`, `no_match`, `refused`, `invalid` or `failed`) under the request id. The transcript, the answer and any error text are never logged or audited.
 
 ## Settings toolkit
 

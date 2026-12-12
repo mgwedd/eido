@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import { validateCoreApiBrief, type CoreApiBrief } from "@eido/schemas"
 
 export type BriefLine = CoreApiBrief["lines"][number]
@@ -136,7 +137,7 @@ export async function loadLatestBrief(
   | { status: "error" }
 > {
   try {
-    const response = await fetch(BRIEF_URL, { cache: "no-store", signal })
+    const response = await tracedFetch(BRIEF_URL, { cache: "no-store", signal })
     if (response.status === 401) return { status: "unauthenticated" }
     if (response.status === 404) return { status: "empty" }
     if (!response.ok) return { status: "error" }

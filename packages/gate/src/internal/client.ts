@@ -475,7 +475,7 @@ export interface MessagesClient {
 
 /**
  * A client for the Messages read routes on the gate's data-plane listener at `socketPath`
- * (ADR 0014). The gate reads only conversations the owner signed into its allowlist.
+ * (ADR 0017). The gate reads only conversations the owner signed into its allowlist.
  */
 export function createMessagesClient(
   options: IntentClientOptions

@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiSimpleFinSync,
   validateGateConnectorHealth,
@@ -26,7 +27,7 @@ export async function loadSimpleFinHealth(
   signal: AbortSignal
 ): Promise<SimpleFinHealthLoad> {
   try {
-    const response = await fetch(CONNECTOR_HEALTH_URL, {
+    const response = await tracedFetch(CONNECTOR_HEALTH_URL, {
       cache: "no-store",
       signal,
     })
@@ -67,7 +68,7 @@ export type SimpleFinSyncOutcome =
 /** Starts one sync. 200 must say synced and 409 must say refused with a reason; anything else failed. */
 export async function runSimpleFinSync(): Promise<SimpleFinSyncOutcome> {
   try {
-    const response = await fetch(SIMPLEFIN_SYNC_URL, {
+    const response = await tracedFetch(SIMPLEFIN_SYNC_URL, {
       method: "POST",
       cache: "no-store",
     })

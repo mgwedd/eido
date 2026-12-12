@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "MessagesSendIntent",
-  "description": "Send a text message to one person in a direct Messages conversation on the owner-signed allowlist (ADR 0014, decisions 8 to 12). Requires signed approval, and the payload hash covers the exact recipient and text, so a change to either invalidates the approval. conversation is the chat guid the reader reports, to is the one participant handle the owner approved, and service picks the Messages account. The gate refuses a group chat, a conversation off the allowlist and a conversation whose participants are no longer exactly [to], at proposal and again at execution.",
+  "description": "Send a text message to one person in a direct Messages conversation on the owner-signed allowlist (ADR 0017, decisions 8 to 12). Requires signed approval, and the payload hash covers the exact recipient and text, so a change to either invalidates the approval. conversation is the chat guid the reader reports, to is the one participant handle the owner approved, and service picks the Messages account. The gate refuses a group chat, a conversation off the allowlist and a conversation whose participants are no longer exactly [to], at proposal and again at execution.",
   "type": "object",
   "properties": {
     "kind": {

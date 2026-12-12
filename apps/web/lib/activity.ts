@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateAuditChainStatus,
   validateGateAuditPage,
@@ -182,7 +183,7 @@ export async function read<T>(
   whenNotFound?: T
 ): Promise<{ status: "ready"; value: T } | Failure> {
   try {
-    const response = await fetch(url, { cache: "no-store", signal })
+    const response = await tracedFetch(url, { cache: "no-store", signal })
     if (response.status === 401) return { status: "unauthenticated" }
     if (response.status === 404 && whenNotFound !== undefined)
       return { status: "ready", value: whenNotFound }

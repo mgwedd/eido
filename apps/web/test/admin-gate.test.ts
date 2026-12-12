@@ -45,7 +45,9 @@ describe("callGate", () => {
     })
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(init.method).toBe("POST")
-    expect(init.headers).toEqual({ "content-type": "application/json" })
+    expect(new Headers(init.headers).get("content-type")).toBe(
+      "application/json"
+    )
     expect(init.body).toBe('{"names":["core"]}')
   })
 

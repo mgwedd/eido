@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateApiError,
   validateGateRepinPrepared,
@@ -72,7 +73,7 @@ async function post(
 > {
   let response: Response
   try {
-    response = await fetch(url, {
+    response = await tracedFetch(url, {
       method: "POST",
       cache: "no-store",
       headers: { "content-type": "application/json" },

@@ -615,7 +615,7 @@ The pin of the EventKit helper binary.
 
 ### `EIDO_MESSAGES_READER_SOCKET`
 
-The socket of the Messages reader, a process in the owner's login session that holds Full Disk Access and reads the Messages database (ADR 0014 Messages).
+The socket of the Messages reader, a process in the owner's login session that holds Full Disk Access and reads the Messages database (ADR 0017 Messages).
 
 - Default: unset, which means the gate serves no Messages read. Any platform other than macOS also leaves it unconfigured.
 - Values: an absolute path, `<owner run dir>/messages-reader/reader.sock`. It must be owned by `EIDO_MESSAGES_READER_UID`, with no group or world write bit, in directories only that user or root can change. A socket that does not exist yet is allowed when its ancestors pass.

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "MessagesConversation",
-  "description": "One Messages conversation as the reader reports it (ADR 0014, decision 3): metadata only, no message text. guid is chat.guid; style is direct for a one-to-one chat and group otherwise; participants are the handles (phone numbers or email addresses) of the other people, in chat_handle_join order.",
+  "description": "One Messages conversation as the reader reports it (ADR 0017, decision 3): metadata only, no message text. guid is chat.guid; style is direct for a one-to-one chat and group otherwise; participants are the handles (phone numbers or email addresses) of the other people, in chat_handle_join order.",
   "type": "object",
   "properties": {
     "guid": {

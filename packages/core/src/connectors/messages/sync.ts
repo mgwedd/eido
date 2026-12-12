@@ -13,7 +13,7 @@ import type { DocumentHeadChange, IndexedDocument } from "../../index/index"
 import { stripInvisible } from "../mail/html-text"
 import type { IngestEntities } from "../ingest-entity"
 
-// The Messages connector (ADR 0014, decision 6). The gate reads approved conversations through
+// The Messages connector (ADR 0017, decision 6). The gate reads approved conversations through
 // its reader; core asks for pages from its cursor, stores each message with text as one document,
 // and removes Eido's copy of a message's text when the owner unsends or deletes it, when the
 // reader redacts it, or when its conversation leaves the allowlist.

@@ -460,7 +460,7 @@ export type PlaneInput = {
    */
   bridge?: BridgeInput
   /**
-   * The Messages reader (#1147, ADR 0014). Independent of the bridge: left out, the plan makes no
+   * The Messages reader (#1147, ADR 0017). Independent of the bridge: left out, the plan makes no
    * reader and the gate gets no reader variables; given, the plan installs the agent and points
    * the gate at its socket.
    */
@@ -580,7 +580,7 @@ export function planeServices(input: PlaneInput): PlaneServices {
                 [BRIDGE_SOCKET_ENV]: layout.bridge.socket,
                 [BRIDGE_UID_ENV]: String(input.bridge.ownerUid),
               }),
-          // Both together as well (ADR 0014): the gate refuses a reader socket without the owner uid.
+          // Both together as well (ADR 0017): the gate refuses a reader socket without the owner uid.
           ...(input.messagesReader === undefined
             ? {}
             : {

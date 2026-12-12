@@ -46,7 +46,7 @@ Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with 
 ## Messages: the reader is missing or has no Full Disk Access
 
 - Symptom: `pnpm stack:doctor` reports the Messages reader as "not installed (optional)", "not running; log in as the owner and check ~/Library/Logs/eido-dev/messages-reader.err.log", "the socket refused this account", or "no Full Disk Access". The Messages connector reads nothing.
-- Cause: Messages are read by a separate process, `eido-messages-reader`, in the owner's login session; macOS lets it open the Messages database only with Full Disk Access (ADR 0014 Messages). The gate serves no Messages read unless `EIDO_MESSAGES_READER_SOCKET` and `EIDO_MESSAGES_READER_UID` are both set, and the socket must be owned by that user with no group or world write bit.
+- Cause: Messages are read by a separate process, `eido-messages-reader`, in the owner's login session; macOS lets it open the Messages database only with Full Disk Access (ADR 0017 Messages). The gate serves no Messages read unless `EIDO_MESSAGES_READER_SOCKET` and `EIDO_MESSAGES_READER_UID` are both set, and the socket must be owned by that user with no group or world write bit.
 - Fix by message:
   - "not installed (optional)": add `--messages-reader <path to eido-messages-reader>` to the plane plan and apply it (`infra/plane-split.md`).
   - "not running": log in as the owner, read `~/Library/Logs/eido-dev/messages-reader.err.log`, or run the plane plan again.
@@ -82,3 +82,9 @@ Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with 
 - Backup: `EIDO_BACKUP_LOG_DIR`, by default `~/Library/Logs/eido`.
 - In the app under `next dev`, the Dev tab (`/dev/diagnostics`) shows redacted gate, core and web logs (at most 200 rows per file, refreshed every 10 seconds), connector health, probes of the gate and core, and which settings the web process sees.
 - Logs never hold tokens or message bodies by design; if you find one, treat it as a bug.
+
+## Following one action across the logs
+
+- Every request the web app makes to core, the gate or its own server carries a trace id in the `x-eido-trace` request header. The web app makes one id per request (16 hex characters, random, never taken from what you typed), through its one fetch helper, `tracedFetch` in `apps/web/lib/traced-fetch.ts`.
+- Core and the gate each run the request under that id, write it as `trace` on every log line the request causes, and answer with the same header. A request without a valid id (8 to 64 URL-safe characters) gets a new one.
+- To follow a request, copy the trace from a log line (the Dev tab's Copy trace does it for all three files) and search the gate, core and web logs for it. A failed request in the browser's network tab shows the same id in its `x-eido-trace` request header.

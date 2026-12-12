@@ -125,6 +125,8 @@ const ROUTE_PERMISSIONS: readonly {
     anyOf: ["connector:update"],
   },
   { methods: ["POST"], path: /^\/ask$/, anyOf: ["ask:query"] },
+  // A voice turn is an ask: it runs no write, and its proposals still need the owner's signature.
+  { methods: ["POST"], path: /^\/voice\/turn$/, anyOf: ["ask:query"] },
   { methods: ["POST"], path: /^\/replies\/draft$/, anyOf: ["draft:create"] },
   { methods: ["POST"], path: /^\/proposals$/, anyOf: ["ask:query"] },
   // Proposals from the document actions and from Ask answers; the gate still needs the owner's

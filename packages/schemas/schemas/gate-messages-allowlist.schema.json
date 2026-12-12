@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateMessagesAllowlist",
-  "description": "The owner-signed list of Messages conversations Eido may read (ADR 0014, decision 5). Stored only through a signed policy.set control approval on target messages-conversations; an unsigned, replayed, tampered or superseded list is never loaded. Empty means nothing is read.",
+  "description": "The owner-signed list of Messages conversations Eido may read (ADR 0017, decision 5). Stored only through a signed policy.set control approval on target messages-conversations; an unsigned, replayed, tampered or superseded list is never loaded. Empty means nothing is read.",
   "type": "object",
   "properties": {
     "conversations": {

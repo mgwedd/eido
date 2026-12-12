@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateEnrolOptions,
   validateGateRecoveryCancelPrepared,
@@ -120,7 +121,7 @@ const fail = (
 
 async function post(path: string, body?: unknown): Promise<Response | null> {
   try {
-    return await fetch(`${GATE_URL}${path}`, {
+    return await tracedFetch(`${GATE_URL}${path}`, {
       method: "POST",
       cache: "no-store",
       headers: { "content-type": "application/json" },

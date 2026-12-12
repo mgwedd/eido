@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateAuditChainStatus,
   validateGateBackupStatus,
@@ -46,7 +47,7 @@ export async function loadSection<T>(
   signal: AbortSignal
 ): Promise<SectionLoad<T>> {
   try {
-    const response = await fetch(url, { cache: "no-store", signal })
+    const response = await tracedFetch(url, { cache: "no-store", signal })
     if (response.status === 401) return { status: "unauthenticated" }
     if (!response.ok) return { status: "error" }
     const parsed = validate(await response.json())

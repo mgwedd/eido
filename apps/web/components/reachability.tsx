@@ -1,5 +1,6 @@
 "use client"
 
+import { tracedFetch } from "@/lib/traced-fetch"
 import * as React from "react"
 
 type Reachability = "reachable" | "unreachable"
@@ -17,7 +18,7 @@ function ReachabilityProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<Reachability>("reachable")
 
   const probe = React.useCallback(() => {
-    fetch(PROBE_URL, { cache: "no-store" }).then(
+    tracedFetch(PROBE_URL, { cache: "no-store" }).then(
       (response) => setState(response.ok ? "reachable" : "unreachable"),
       () => setState("unreachable")
     )

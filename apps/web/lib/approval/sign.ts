@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateApiError,
   validateGateDecisionResult,
@@ -74,7 +75,7 @@ export async function prepareApproval(
 ): Promise<ApprovalResult<GatePrepareApproval>> {
   let response: Response
   try {
-    response = await fetch(
+    response = await tracedFetch(
       `${APPROVALS_URL}/${encodeURIComponent(intentId)}/nonce`,
       { method: "POST", cache: "no-store", signal }
     )
@@ -165,7 +166,7 @@ export async function signApproval(
   }
   let response: Response
   try {
-    response = await fetch(
+    response = await tracedFetch(
       `${APPROVALS_URL}/${encodeURIComponent(prepared.intentId)}/decision`,
       {
         method: "POST",

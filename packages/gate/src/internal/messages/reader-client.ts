@@ -28,7 +28,7 @@ import {
 import type { Lstat } from "../trusted-ancestors"
 import { MESSAGES_READER_SOCKET_ENV } from "./config"
 
-// The gate's client for the Messages reader (ADR 0014, decisions 3 and 5). One request and one
+// The gate's client for the Messages reader (ADR 0017, decisions 3 and 5). One request and one
 // reply per connection, framed as the session bridge is (a 4-byte big-endian length, then UTF-8
 // JSON). Node cannot read a Unix socket's peer credentials, so the reader is authenticated by
 // the file system: before every connect the socket must belong to the owner's uid and sit in

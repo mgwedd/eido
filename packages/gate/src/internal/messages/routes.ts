@@ -38,7 +38,7 @@ import {
 import { MessagesReaderError } from "./reader-client"
 import type { MessagesReader } from "./reader-client"
 
-// The gate's Messages routes (ADR 0014). The data plane serves core two reads, both limited to
+// The gate's Messages routes (ADR 0017). The data plane serves core two reads, both limited to
 // the owner-signed allowlist: core never names a conversation, and nothing outside the list is
 // asked of the reader or returned. The phone listener serves the owner the conversation list and
 // the signed allowlist ceremony. Every read is audited with counts only: no guid, handle or text.

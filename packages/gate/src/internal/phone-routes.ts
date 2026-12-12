@@ -472,7 +472,7 @@ function route(
       return setVendorKey(request, state)
     case "/inference/keys/remove":
       return removeVendorKey(request, state)
-    // The Messages allowlist (#1147, ADR 0014 decision 5): the conversation list from the reader,
+    // The Messages allowlist (#1147, ADR 0017 decision 5): the conversation list from the reader,
     // and the same signed policy.set ceremony with the whole list as the payload.
     case "/messages/conversations":
       return getMessagesConversations(state)

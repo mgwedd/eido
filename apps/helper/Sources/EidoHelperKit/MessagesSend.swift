@@ -1,6 +1,6 @@
 import Foundation
 
-/// The one AppleScript the bridge runs to send a message (ADR 0014, decision 8). The gate sends
+/// The one AppleScript the bridge runs to send a message (ADR 0017, decision 8). The gate sends
 /// no script: it names the recipient handle, the service and the text, and the bridge passes them
 /// to this script as `osascript` arguments, never spliced into its source. A changed script needs
 /// a new hash here and a new bridge build.

@@ -13,6 +13,7 @@ import type {
   CoreApiSendFrom,
   GateConnectorHealth,
   GateProposeResult,
+  Logger,
   ProfileAccountAssignment,
 } from "@eido/schemas"
 import {
@@ -88,6 +89,8 @@ import { APPLE_TARGETS_PATH, appleTargetsRoute } from "./apple-targets-route"
 import type { AppleTargetsDeps } from "./apple-targets-route"
 import { FILE_FOLDERS_PATH, fileFoldersRoute } from "./file-folders-route"
 import type { FileFoldersDeps } from "./file-folders-route"
+import { VOICE_TURN_PATH, voiceTurnRoute } from "./voice-turn-route"
+import type { VoiceTurner } from "./voice-turn-route"
 
 export interface ApiDeps {
   profile: ProfileStore
@@ -164,6 +167,13 @@ export interface ApiDeps {
    * 0015). Absent (single-owner mode): the caller is the owner.
    */
   callerRole?: CallerRole
+  /**
+   * One voice turn (ADR 0016): a transcribed question answered by the Ask pipeline on a local-only
+   * task kind. When absent (no model configured), `/voice/turn` is not served.
+   */
+  voiceTurn?: VoiceTurner
+  /** Route-level events (`voice.turn` outcome). Absent: nothing is logged here. */
+  log?: Logger
 }
 
 export type ApiHandler = (request: Request) => Promise<Response>
@@ -501,6 +511,23 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       const body: CoreApiAskResponse = result
       return json(body)
+    }
+
+    if (path === VOICE_TURN_PATH && deps.voiceTurn !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const result = await voiceTurnRoute(
+        deps.voiceTurn,
+        await readJson(request),
+        deps.callerRole?.(request) ?? "owner",
+        deps.log ?? (() => undefined)
+      )
+      if (result.ok) return json(result.body)
+      if (result.code === "busy") {
+        return failure("busy", "voice is temporarily unavailable")
+      }
+      return failure("invalid", "invalid input", {
+        fields: toFieldErrors(result.issues),
+      })
     }
 
     if (path === REPLY_DRAFT_PATH && deps.draftReply !== undefined) {
