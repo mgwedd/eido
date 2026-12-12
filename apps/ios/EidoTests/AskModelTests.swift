@@ -213,6 +213,22 @@ struct AskModelTests {
         #expect(ask.entries.isEmpty)
     }
 
+    @Test("a spoken question returns the checked answer, not the streamed text")
+    func spokenWaitsForFinal() async throws {
+        let feed = StreamFeed()
+        let (ask, _) = try streaming(feed)
+        let outcome = Task { await ask.sendSpoken("When is the invoice due?") }
+        #expect(await waitUntil { ask.isPending })
+        feed.send(Self.delta("The invoice is due Thursday"))
+        #expect(await waitUntil { ask.entries.first?.state == .streaming("The invoice is due Thursday") })
+        feed.send(Self.final)
+        guard case .answered(let answer)? = await outcome.value else {
+            Issue.record("expected the checked answer")
+            return
+        }
+        #expect(answer.answer == "The invoice is due Friday [M1].")
+    }
+
     @Test("a 401 before the stream starts refuses and asks the app to recheck the session")
     func refusedBeforeStream() async throws {
         let feed = StreamFeed(status: 401, contentType: "application/json")
