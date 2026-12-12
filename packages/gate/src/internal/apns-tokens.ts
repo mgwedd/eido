@@ -9,7 +9,11 @@ export type ApnsToken = { id: string; credentialId: string; token: string }
 
 /** Why a token stopped being sent to; the audit entry's detail records it, never the token. */
 export type ApnsRemoval =
-  "apns_gone" | "bad_device_token" | "device_revoked" | "replaced"
+  | "apns_gone"
+  | "bad_device_token"
+  | "device_revoked"
+  | "replaced"
+  | "unregistered"
 
 function auditToken(
   db: DatabaseSync,
@@ -26,14 +30,21 @@ function auditToken(
   })
 }
 
-function revoke(db: DatabaseSync, id: string, reason: ApnsRemoval): void {
+/** Marks one token revoked and audits it; a token already revoked changes nothing. True when it was live. */
+function revoke(
+  db: DatabaseSync,
+  id: string,
+  reason: ApnsRemoval,
+  actor: "approver" | "system" = "system"
+): boolean {
   const changed = db
     .prepare(
       "UPDATE apns_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL"
     )
     .run(new Date().toISOString(), id)
-  if (Number(changed.changes))
-    auditToken(db, "system", "push.apns_removed", id, { reason })
+  if (!Number(changed.changes)) return false
+  auditToken(db, actor, "push.apns_removed", id, { reason })
+  return true
 }
 
 /**
@@ -90,7 +101,7 @@ export function apnsTokens(db: DatabaseSync): ApnsToken[] {
 export function removeApnsToken(
   db: DatabaseSync,
   id: string,
-  reason: Exclude<ApnsRemoval, "device_revoked" | "replaced">
+  reason: Exclude<ApnsRemoval, "device_revoked" | "replaced" | "unregistered">
 ): void {
   revoke(db, id, reason)
 }
@@ -106,6 +117,28 @@ export function removeApnsTokensOfDevice(
     )
     .all(credentialId)
   for (const row of rows) revoke(db, String(row["id"]), "device_revoked")
+}
+
+/**
+ * The device behind `credentialId` asks to stop being sent to (#1199): every live token of that
+ * device, and only of that device, is revoked, each audited `push.apns_removed` with reason
+ * `unregistered` and the approver as actor. Calling it again removes nothing. Returns how many
+ * tokens it removed.
+ */
+export function unregisterApnsTokens(
+  db: DatabaseSync,
+  credentialId: string
+): number {
+  return atomically(db, () => {
+    const rows = db
+      .prepare(
+        "SELECT id FROM apns_tokens WHERE credential_id = ? AND revoked_at IS NULL"
+      )
+      .all(credentialId)
+    return rows.filter((row) =>
+      revoke(db, String(row["id"]), "unregistered", "approver")
+    ).length
+  })
 }
 
 /** True when `credentialId` is an unrevoked credential of kind `device`, the native app's key. */

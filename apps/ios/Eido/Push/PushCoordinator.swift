@@ -38,8 +38,9 @@ enum PushNotice: Equatable {
 /// Registers this device for push, keeps the gate's copy of the token current, and turns a tap on
 /// a notification into the web app's approval card.
 ///
-/// A push carries only a category and an event id. For an approval the app asks the gate what is
-/// waiting with the device session, and opens the card there: approvals are signed in the web app.
+/// A push carries only a category and an opaque id; for an approval the id is the approval's. The
+/// app asks the gate what is waiting with the device session, and opens the card whose id matches
+/// there (approvals are signed in the web app), so a stale push opens nothing that was decided.
 /// The app holds no token it was not given and logs nothing.
 @MainActor
 @Observable
@@ -104,6 +105,14 @@ final class PushCoordinator {
 
     private func lock() {
         if standing != .lost { standing = .locked }
+    }
+
+    /// The app is signing out while its session cookie is still held: ask the gate to drop this
+    /// device's tokens, then forget them here. A refusal or no answer changes nothing: a revoked
+    /// device's tokens are dropped by the gate itself, and the local cleanup runs either way.
+    func signOut() async {
+        if let gate = gate() { try? await gate.removeApns() }
+        deviceLost()
     }
 
     /// Revoked, key lost or never enrolled: stop push for this device and forget what it held.

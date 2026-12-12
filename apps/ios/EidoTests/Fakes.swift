@@ -186,6 +186,7 @@ final class FakeServer: @unchecked Sendable {
         case ("POST", "/api/gate/auth/login/options"): return challenge()
         case ("POST", "/api/gate/auth/login"): return login(body)
         case ("POST", "/api/core/ask"): return ask(body)
+        case ("POST", "/api/gate/push/apns/remove"): return body.isEmpty ? json(200, ["removed": 1]) : (400, Data())
         default: return (404, Data())
         }
     }

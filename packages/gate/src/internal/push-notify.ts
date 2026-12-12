@@ -120,6 +120,19 @@ function pendingCount(db: DatabaseSync): number {
   return Number(row?.["count"] ?? 0)
 }
 
+/**
+ * The id of the newest pending intent: the native push names it so a tap opens that approval
+ * (#1199). Intent ids are gate-made random UUIDs, so the id says nothing about the intent.
+ */
+function newestPendingId(db: DatabaseSync): string | undefined {
+  const row = db
+    .prepare(
+      "SELECT id FROM intents WHERE state = 'pending' ORDER BY created_at DESC, id DESC LIMIT 1"
+    )
+    .get()
+  return row === undefined ? undefined : String(row["id"])
+}
+
 function auditPush(
   db: DatabaseSync,
   action: string,
@@ -238,11 +251,13 @@ export function createPushNotifier(options: PushOptions) {
   /**
    * Sends one event to one APNs device token. A 410, or a 400 `BadDeviceToken`, removes the
    * token (audited, `system`); any other answer or none is `failed`, retried only by the next
-   * event, as for Web Push. The payload is the id-and-category one and never anything else.
+   * event, as for Web Push. The payload is the id-and-category one and never anything else: `id`
+   * is the pending approval's id for `approval_waiting`, a fresh one for the other events.
    */
   async function deliverApns(
     target: ApnsToken,
     category: ApnsCategory,
+    id: string,
     current: number,
     event: string
   ): Promise<Delivery> {
@@ -250,7 +265,7 @@ export function createPushNotifier(options: PushOptions) {
     if (apns === undefined) return { outcome: "unavailable" }
     const sent = await apns.send(
       target.token,
-      apnsPayload(category, randomUUID()),
+      apnsPayload(category, id),
       Math.floor(current / 1000) + TTL_SECONDS
     )
     let delivery: Delivery
@@ -285,11 +300,12 @@ export function createPushNotifier(options: PushOptions) {
   async function notifyApns(
     category: ApnsCategory,
     current: number,
-    event: string
+    event: string,
+    id: string = randomUUID()
   ): Promise<void> {
     if (options.apns === undefined) return
     for (const target of apnsTokens(options.db))
-      await deliverApns(target, category, current, event)
+      await deliverApns(target, category, id, current, event)
   }
 
   /**
@@ -393,8 +409,9 @@ export function createPushNotifier(options: PushOptions) {
     if (!claimed) return false
     sending = true
     try {
+      const newest = newestPendingId(options.db)
+      if (newest === undefined) return true
       const count = pendingCount(options.db)
-      if (count === 0) return true
       const subscriptions = pushSubscriptions(options.db)
       if (subscriptions.length > 0) {
         const key = await options.privateKey()
@@ -408,7 +425,7 @@ export function createPushNotifier(options: PushOptions) {
           )
         }
       }
-      await notifyApns("approval_waiting", current, "pending")
+      await notifyApns("approval_waiting", current, "pending", newest)
       return true
     } finally {
       sending = false

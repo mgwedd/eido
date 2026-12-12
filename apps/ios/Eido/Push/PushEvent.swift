@@ -8,7 +8,8 @@ enum PushCategory: String, Equatable, Sendable {
     case executionNotRun = "execution_not_run"
 }
 
-/// A push the gate sent: a category and a fresh event id, and nothing else. The app learns what
+/// A push the gate sent: a category and an opaque id, and nothing else. For a waiting approval the
+/// id is that approval's id; for the other categories it is a fresh event id. The app learns what
 /// is waiting by asking the gate with its session; the payload carries no content.
 struct PushEvent: Equatable, Sendable {
     let category: PushCategory
