@@ -1,5 +1,5 @@
 import { createHash, scryptSync } from "node:crypto"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { payloadHash } from "./canonical"
 import {
   beginPhoneRegistration,
@@ -54,6 +54,10 @@ function activeRow(control: ReturnType<typeof db>) {
   if (row === undefined) throw new Error("no active recovery key")
   return row
 }
+
+// Every test here hashes recovery keys with scrypt, which is CPU-bound: a loaded CI runner
+// can pass Vitest's 5 s default (seen on #1195).
+vi.setConfig({ testTimeout: 30_000 })
 
 /** A first enrolment through the phone path, which issues the recovery key. */
 function firstEnrolment(control: ReturnType<typeof db>) {
