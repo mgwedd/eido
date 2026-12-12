@@ -499,6 +499,51 @@ describe("boot", () => {
   })
 })
 
+describe("heal", () => {
+  it("starts the stack again when the gate crashed while the rest runs", async () => {
+    const w = world()
+    await main(["prod", "--background"], w.deps)
+    w.procs.find((p) => p.spec.name === "gate")?.exit(1)
+    w.out.length = 0
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(w.out[0]).toBe(
+      "heal: gate stopped while core, web ran; starting the stack again"
+    )
+    expect(w.builds()).toBe(2)
+    const alive = w.procs.filter((p) => p.alive).map((p) => p.spec.name)
+    expect(alive).toEqual(["gate", "core", "web"])
+  })
+
+  it("leaves a stack stopped on purpose, and core stopped from Admin, alone", async () => {
+    const w = world()
+    expect(await main(["heal"], w.deps)).toBe(0)
+    await main(["prod", "--background"], w.deps)
+    w.procs.find((p) => p.spec.name === "core")?.exit(0)
+    expect(await main(["heal"], w.deps)).toBe(0)
+    await main(["stop"], w.deps)
+    w.out.length = 0
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(w.out).toEqual([])
+    expect(w.builds()).toBe(1)
+  })
+
+  it("does nothing when a stack:stop finished while it waited", async () => {
+    const w = world()
+    await main(["prod", "--background"], w.deps)
+    w.procs.find((p) => p.spec.name === "web")?.exit(1)
+    const sleep = w.deps.clock.sleep
+    w.deps.clock.sleep = async (ms) => {
+      await sleep(ms)
+      // A stack:stop that finished while heal waited: nothing runs any more.
+      for (const p of w.procs) if (p.alive) p.exit(0)
+    }
+    w.out.length = 0
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(w.out).toEqual([])
+    expect(w.builds()).toBe(1)
+  })
+})
+
 const FILLED = [
   `EIDO_GATE_KEYCHAIN_PATH=${"'"}${KEYCHAIN}${"'"}`,
   "EIDO_PUSH_VAPID_SUBJECT=mailto:owner@example.invalid",

@@ -1,7 +1,8 @@
 // Entry point for `pnpm stack:supervisor`: the real effects, the socket, and a clean stop. With
 // `--start-stack` (how the login agent com.eido.stack runs it, #629) it first runs `stack boot`,
 // which starts the prod stack unless a stack process already runs, and exits 1 when that fails,
-// so launchd tries again after its throttle.
+// so launchd tries again after its throttle. It then runs `stack heal` every minute, which starts
+// the stack again when the gate or web crashed (a stack stopped with `stack:stop` stays stopped).
 import { unlinkSync } from "node:fs"
 import { join } from "node:path"
 
@@ -13,6 +14,9 @@ import { diskLogFile } from "./log-file.ts"
 import { settingNames, supervisorLog } from "./log-lines.ts"
 import { createSupervisor, supervisorSocketPath } from "./supervisor.ts"
 import { serveSupervisor, writeAtomic } from "./supervisor-server.ts"
+
+/** How often the login agent's supervisor checks for a crashed gate or web. */
+const HEAL_INTERVAL_MS = 60_000
 
 const uid = process.getuid?.()
 if (process.platform === "win32" || uid === undefined) {
@@ -36,7 +40,8 @@ records.event("started", {
   startStack: process.argv.includes("--start-stack"),
   settings: settingNames(stack.env),
 })
-if (process.argv.includes("--start-stack")) {
+const startStack = process.argv.includes("--start-stack")
+if (startStack) {
   const code = await stackMain(["boot"], stack)
   if (code !== 0) process.exit(1)
 }
@@ -53,8 +58,25 @@ const path = supervisorSocketPath(stack)
 const server = await serveSupervisor(supervisor, path, uid)
 records.event("listening")
 
+// One heal at a time: a start runs the build first and can take longer than the interval.
+let healing = false
+const healTimer = startStack
+  ? setInterval(() => {
+      if (healing) return
+      healing = true
+      void stackMain(["heal"], { ...stack, out: log, err: log })
+        .catch((error: unknown) => {
+          log(`heal: ${error instanceof Error ? error.message : String(error)}`)
+        })
+        .finally(() => {
+          healing = false
+        })
+    }, HEAL_INTERVAL_MS)
+  : undefined
+
 const stop = () => {
   records.event("stopped")
+  if (healTimer !== undefined) clearInterval(healTimer)
   server.close()
   try {
     unlinkSync(path)
