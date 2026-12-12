@@ -302,6 +302,7 @@ describe("Ask citation injection flag", () => {
           onSubmit={() => {}}
           onRetry={() => {}}
           onPropose={() => {}}
+          onSign={() => {}}
           onOpenSearch={() => {}}
         />
       )
@@ -347,6 +348,7 @@ describe("Ask citation injection flag", () => {
           onSubmit={() => {}}
           onRetry={() => {}}
           onPropose={() => {}}
+          onSign={() => {}}
           onOpenSearch={() => {}}
         />
       )

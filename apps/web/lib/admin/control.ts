@@ -68,7 +68,7 @@ export async function checkPrepared(
 }
 
 /** Asks the device passkey to sign the prepared challenge; undefined when the prompt did not complete. */
-export async function signPrepared(
+async function signPrepared(
   prepared: Pick<GateControlPrepared, "challenge">,
   signal?: AbortSignal
 ): Promise<GateWebAuthnAssertion | undefined> {

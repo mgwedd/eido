@@ -481,7 +481,7 @@ describe("DocumentViewer states", () => {
     expect(view.textContent).toContain("Invoice 1042.pdf")
   })
 
-  test("Move to Eido Trash button is disabled for Drive/Gmail with reason", async () => {
+  test("Move to Eido Trash is not offered for Drive/Gmail documents", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: RequestInfo | URL) => {
@@ -504,11 +504,7 @@ describe("DocumentViewer states", () => {
     const trashBtn = Array.from(view.querySelectorAll("button")).find(
       (b) => b.textContent === "Move to Eido Trash"
     )
-    expect(trashBtn).toBeDefined()
-    expect(trashBtn?.hasAttribute("disabled")).toBe(true)
-    expect(trashBtn?.getAttribute("title")).toBe(
-      "Only local files can be moved to Eido Trash"
-    )
+    expect(trashBtn).toBeUndefined()
 
     // Invariant: assert no permanent-delete path exists in UI
     expect(view.textContent?.toLowerCase()).not.toContain("delete permanently")

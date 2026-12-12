@@ -20,10 +20,10 @@ import { callGate } from "@/lib/admin/gate"
 // change is reviewed and signed on the folder review page, which shows the folders the Mac finds;
 // a manifest re-pin is signed on the Connectors page. Both already run those ceremonies.
 
-export const TOOLS_PREPARE_PATH = "/permissions/tools/prepare"
-export const TOOLS_COMPLETE_PATH = "/permissions/tools/complete"
-export const ROUTES_PREPARE_PATH = "/inference/routes/prepare"
-export const ROUTES_COMPLETE_PATH = "/inference/routes/complete"
+const TOOLS_PREPARE_PATH = "/permissions/tools/prepare"
+const TOOLS_COMPLETE_PATH = "/permissions/tools/complete"
+const ROUTES_PREPARE_PATH = "/inference/routes/prepare"
+const ROUTES_COMPLETE_PATH = "/inference/routes/complete"
 
 /** What signing a tool-limit proposal came to. `mismatch`: the gate prepared another change. */
 export type ToolLimitOutcome =

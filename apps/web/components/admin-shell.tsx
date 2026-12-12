@@ -13,7 +13,7 @@ import { AdminProvider, useAdmin } from "@/components/admin-step-up"
 import { remaining } from "@/lib/admin/elevation"
 
 /** The Admin tabs, in the design's order. Each is a page of its own. */
-export const ADMIN_TABS = [
+const ADMIN_TABS = [
   { href: "/admin", label: "Status" },
   { href: "/admin/connectors", label: "Connectors" },
   { href: "/admin/model", label: "Model" },
@@ -22,10 +22,10 @@ export const ADMIN_TABS = [
 ] as const
 
 /** The dev troubleshooting tab, shown only when the panel is enabled. */
-export const DEV_TAB = { href: "/admin/dev", label: "Dev" } as const
+const DEV_TAB = { href: "/admin/dev", label: "Dev" } as const
 
 /** The tabs to show: the dev tab last, only when the panel is enabled. */
-export function adminTabs(
+function adminTabs(
   devPanel: boolean
 ): readonly { href: string; label: string }[] {
   return devPanel ? [...ADMIN_TABS, DEV_TAB] : ADMIN_TABS

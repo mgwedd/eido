@@ -45,6 +45,7 @@ export function legendGroups(
       items: [
         { keys: ["/"], label: "Focus Ask" },
         { keys: ["?"], label: "Show shortcuts" },
+        { keys: ["d"], label: "Toggle theme" },
       ],
     },
     {

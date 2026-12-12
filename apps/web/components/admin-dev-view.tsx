@@ -54,13 +54,13 @@ export const ALL_FILTERS: Filters = {
 }
 
 /** Every log row the server read, all files merged, newest first. */
-export function allRows(data: PanelData): LogRow[] {
+function allRows(data: PanelData): LogRow[] {
   if (data.server === null) return []
   return mergeLogs(data.server.logs.map((source) => source.rows))
 }
 
 /** The merged log rows the filters let through, newest first. */
-export function visibleRows(data: PanelData, filters: Filters): LogRow[] {
+function visibleRows(data: PanelData, filters: Filters): LogRow[] {
   return allRows(data).filter(
     (row) =>
       filters.services.includes(row.service) &&

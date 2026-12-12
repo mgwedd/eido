@@ -24,8 +24,8 @@ import {
 import type { Signer } from "@/lib/admin/connectors"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 
-export const ROUTES_PATH = "/inference/routes"
-export const CAPABILITIES_PATH = "/inference/capabilities"
+const ROUTES_PATH = "/inference/routes"
+const CAPABILITIES_PATH = "/inference/capabilities"
 
 /**
  * Every task kind the gate's schema names. A record keyed by the schema's union, so a kind added
@@ -62,9 +62,9 @@ export const vendorHost = (vendor: InferenceVendor): string =>
   INFERENCE_VENDOR_HOSTS[vendor]
 
 /** The limits the gate enforces on a bucket list; the page checks the same before it asks. */
-export const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/
-export const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
-export const MAX_INPUT_TOKENS = 1_000_000
+const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/
+const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
+const MAX_INPUT_TOKENS = 1_000_000
 export const KEY_PATTERN = /^[!-~]{8,512}$/
 
 // ---------------------------------------------------------------------------
@@ -103,7 +103,7 @@ export function providerLabel(provider: DraftProvider): string {
     : `${VENDOR_LABELS[provider.vendor]} ${provider.model}`
 }
 
-export function sameProvider(a: DraftProvider, b: DraftProvider): boolean {
+function sameProvider(a: DraftProvider, b: DraftProvider): boolean {
   if (typeof a === "string" || typeof b === "string") return a === b
   return (
     a.vendor === b.vendor &&
@@ -203,7 +203,7 @@ const isVendor = (provider: DraftProvider): provider is DraftVendor =>
   typeof provider !== "string"
 
 /** The vendor providers a bucket names, primary first. */
-export const vendorProviders = (bucket: DraftBucket): DraftVendor[] =>
+const vendorProviders = (bucket: DraftBucket): DraftVendor[] =>
   [bucket.provider, ...bucket.steps].filter(isVendor)
 
 /** Kinds that may not leave this Mac, out of those a bucket takes. */

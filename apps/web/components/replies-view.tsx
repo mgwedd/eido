@@ -560,7 +560,7 @@ export function RepliesView({
                                 className={cn(
                                   "px-4 py-3 font-mono text-xs whitespace-nowrap tabular-nums",
                                   dueInfo.isOverdue
-                                    ? "font-semibold text-red-500 dark:text-red-400"
+                                    ? "font-semibold text-status-error"
                                     : "text-muted-foreground"
                                 )}
                               >
@@ -629,7 +629,7 @@ export function RepliesView({
                                   className={cn(
                                     "tabular-nums",
                                     dueInfo.isOverdue &&
-                                      "font-semibold text-red-500 dark:text-red-400"
+                                      "font-semibold text-status-error"
                                   )}
                                 >
                                   waiting {dueInfo.text}
@@ -740,7 +740,7 @@ export function RepliesView({
                                 className={cn(
                                   "px-4 py-3 font-mono text-xs whitespace-nowrap tabular-nums",
                                   dueInfo.isOverdue
-                                    ? "font-semibold text-red-500 dark:text-red-400"
+                                    ? "font-semibold text-status-error"
                                     : "text-muted-foreground"
                                 )}
                               >
@@ -797,7 +797,7 @@ export function RepliesView({
                                   className={cn(
                                     "tabular-nums",
                                     dueInfo.isOverdue &&
-                                      "font-semibold text-red-500 dark:text-red-400"
+                                      "font-semibold text-status-error"
                                   )}
                                 >
                                   asked {dueInfo.text}
@@ -807,7 +807,7 @@ export function RepliesView({
                             <div className="flex shrink-0 flex-col items-end gap-1">
                               <Badge
                                 variant="outline"
-                                className="border-blue-500/30 bg-blue-500/10 text-xs font-medium text-blue-600 dark:text-blue-400"
+                                className="border-confirm-border bg-confirm text-xs font-medium text-confirm-foreground"
                               >
                                 Waiting
                               </Badge>

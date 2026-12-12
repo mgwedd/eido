@@ -25,11 +25,7 @@ export function ledgerObligationUrl(obligationId: string): string {
   return `/ledger?obligation=${encodeURIComponent(obligationId)}`
 }
 
-export const BRIEF_URL = "/api/core/brief/latest"
-
-export function isItemLine(line: BriefLine): line is BriefItemLine {
-  return line.kind !== "more"
-}
+const BRIEF_URL = "/api/core/brief/latest"
 
 /**
  * Filter out lines that lack a valid source link.

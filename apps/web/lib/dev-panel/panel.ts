@@ -87,7 +87,7 @@ export async function readWeb(
   }
 }
 
-export function connectorRows(health: GateConnectorHealth): ConnectorRow[] {
+function connectorRows(health: GateConnectorHealth): ConnectorRow[] {
   return health.connectors.map((row) => {
     const lastError =
       row.lastError === undefined ? null : redactText(row.lastError)
@@ -137,7 +137,7 @@ export async function readCore(
 }
 
 /** The gate's passkey status (public) and control-state status (session) through /api/gate. */
-export async function readGate(now: Clock): Promise<GateRead> {
+async function readGate(now: Clock): Promise<GateRead> {
   const { value: credential, latencyMs } = await timed(now, () =>
     callGate("/passkey/status", validateGateCredentialStatus)
   )
@@ -218,7 +218,7 @@ export function loopbackUp(
 }
 
 /** The services the browser could not reach, in a fixed order. */
-export function downServices(data: PanelData): string[] {
+function downServices(data: PanelData): string[] {
   const down: string[] = []
   if (data.web.state === "down") down.push("web")
   if (!gateAnswered(data.gate)) down.push("gate")
@@ -255,18 +255,18 @@ export function outcomeText(outcome: GateOutcome<unknown>): string {
   }
 }
 
-/** Passkey enrolment and session, in plain words. */
+/** Passkey enrollment and session, in plain words. */
 export function passkeyText(
   outcome: GateOutcome<GateCredentialStatus>
 ): string {
   if (outcome.kind !== "ok") return outcomeText(outcome)
   const { enrolled, revoked, sessionExpiresAt, recovery } = outcome.value
-  const enrolment = enrolled ? "enrolled" : revoked ? "revoked" : "not enrolled"
+  const enrollment = enrolled ? "enrolled" : revoked ? "revoked" : "not enrolled"
   const session =
     sessionExpiresAt === null
       ? "no session"
       : `session until ${sessionExpiresAt}`
-  return `${enrolment}, ${session}${recovery ? ", recovery pending" : ""}`
+  return `${enrollment}, ${session}${recovery ? ", recovery pending" : ""}`
 }
 
 /** The gate's control-state checkpoint, in plain words. */

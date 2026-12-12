@@ -588,7 +588,7 @@ function ApprovalCard({
             {isConfirm ? (
               <Badge
                 variant="outline"
-                className="border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                className="border-confirm-border bg-confirm text-confirm-foreground"
               >
                 Confirm
               </Badge>
@@ -854,7 +854,7 @@ function ApprovalCard({
           </Button>
           <Button
             size="lg"
-            className="min-h-[60px] min-w-32 flex-1 bg-blue-600 text-white hover:bg-blue-700"
+            className="min-h-[60px] min-w-32 flex-1 bg-confirm-foreground text-confirm hover:bg-confirm-foreground/90"
             disabled={!canConfirm}
             aria-keyshortcuts="c"
             onClick={() =>
@@ -973,7 +973,7 @@ function QueueRow({
           {isConfirm ? (
             <Badge
               variant="outline"
-              className="border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400"
+              className="border-confirm-border bg-confirm text-confirm-foreground"
             >
               Confirm
             </Badge>

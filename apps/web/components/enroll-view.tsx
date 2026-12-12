@@ -30,9 +30,9 @@ type EnrollState =
   | { status: "unsupported" }
 
 const MESSAGES = {
-  offline: "Enrolment needs a connection to the Mac.",
+  offline: "Enrollment needs a connection to the Mac.",
   "wrong-origin":
-    "Open Eido from its Tailscale address to enrol. Passkeys are bound to that address.",
+    "Open Eido from its Tailscale address to enroll. Passkeys are bound to that address.",
   unsupported:
     "This browser cannot create passkeys. Use Safari on iOS 17+ or a current desktop browser.",
 } as const
@@ -77,7 +77,7 @@ function progressMessage(
 
 const steps = (copy: ReturnType<typeof authenticatorCopy>) =>
   [
-    "On the Mac, generate a one-time enrolment code",
+    "On the Mac, generate a one-time enrollment code",
     "Enter it here",
     copy.createPasskey,
   ] as const
@@ -120,7 +120,7 @@ function EnrollCard({
               Set up this device
             </p>
             <h1 className="text-xl font-semibold tracking-tight">
-              Enrol your phone with a passkey
+              Enroll your phone with a passkey
             </h1>
             <p className="text-sm text-muted-foreground">
               Eido has no passwords. This phone will approve actions by signing
@@ -131,8 +131,8 @@ function EnrollCard({
           <Alert role="note">
             <Lock aria-hidden />
             <AlertDescription>
-              Enrolment starts on the Mac. You need physical access to it to
-              make a code; there is no way to enrol from this phone alone.
+              Enrollment starts on the Mac. You need physical access to it to
+              make a code; there is no way to enroll from this phone alone.
             </AlertDescription>
           </Alert>
 
@@ -214,9 +214,9 @@ function EnrollCard({
               </ol>
 
               <div className="flex flex-col gap-2">
-                <Label htmlFor="enrol-code">One-time code from the Mac</Label>
+                <Label htmlFor="enroll-code">One-time code from the Mac</Label>
                 <Input
-                  id="enrol-code"
+                  id="enroll-code"
                   value={code}
                   onChange={(event) => onCodeChange(event.target.value)}
                   disabled={enrolling}
@@ -281,7 +281,7 @@ function EnrollView({ next }: { next: string }) {
   const [state, setState] = React.useState<EnrollState>({ status: "checking" })
   const [attempt, setAttempt] = React.useState(0)
   const [code, setCode] = React.useState("")
-  // The recovery key from the first enrolment lives here and nowhere else; Continue drops it.
+  // The recovery key from the first enrollment lives here and nowhere else; Continue drops it.
   const [recoveryKey, setRecoveryKey] = React.useState<string | null>(null)
 
   React.useEffect(() => {

@@ -5,7 +5,7 @@ import {
   type CoreApiSimpleFinSync,
 } from "@eido/schemas"
 
-export const SIMPLEFIN_SYNC_URL = "/api/core/connectors/simplefin/sync"
+const SIMPLEFIN_SYNC_URL = "/api/core/connectors/simplefin/sync"
 export const CONNECTOR_HEALTH_URL = "/api/core/connectors/health"
 
 /** What the simplefin row of core's connector health says about the sync budget. */

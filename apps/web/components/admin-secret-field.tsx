@@ -12,7 +12,7 @@ import type { SecretResult } from "@/lib/admin/connectors"
  * The line a result announces, and whether it is a failure (an alert) or not (a status). The
  * secret is never in a message: the field is cleared after any attempt that read it.
  */
-export function secretMessage(result: SecretResult): {
+function secretMessage(result: SecretResult): {
   role: "status" | "alert"
   text: string
 } {

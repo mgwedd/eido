@@ -239,7 +239,7 @@ describe("EnrollView recovery key", () => {
   const withKey = () =>
     json(200, { expiresAt: "2026-10-27T22:00:00Z", recoveryKey: KEY })
 
-  it("shows the key from the first enrolment and holds the redirect until Continue", async () => {
+  it("shows the key from the first enrollment and holds the redirect until Continue", async () => {
     const setItem = vi.spyOn(Storage.prototype, "setItem")
     setup({ enrol: withKey })
     await render("/queue")

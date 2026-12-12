@@ -113,7 +113,7 @@ function operationNames(payload: string, connector: string) {
  * must hash to `payloadHash`, be this connector's manifest with every added tool and none of
  * the removed ones, and the challenge must be the control-ceremony hash over those values.
  */
-export async function checkedRepinChallenge(
+async function checkedRepinChallenge(
   connector: string,
   drift: { added: readonly string[]; removed: readonly string[] },
   prepared: GateRepinPrepared

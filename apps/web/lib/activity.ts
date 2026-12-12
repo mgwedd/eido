@@ -11,11 +11,11 @@ import {
 export type AuditEntry = GateAuditPage["entries"][number]
 export type HistoryEntry = GateIntentHistory["entries"][number]
 
-export const PAGE_SIZE = 50
-export const AUDIT_URL = "/api/gate/audit"
-export const CHAIN_URL = "/api/gate/audit/chain"
+const PAGE_SIZE = 50
+const AUDIT_URL = "/api/gate/audit"
+const CHAIN_URL = "/api/gate/audit/chain"
 
-export const historyUrl = (intentId: string) =>
+const historyUrl = (intentId: string) =>
   `/api/gate/approvals/${encodeURIComponent(intentId)}/history`
 
 /** The page's own route for an intent's history view. */

@@ -12,10 +12,9 @@ import {
 
 export type DocumentItem = CoreApiDocumentList["documents"][number]
 
-export const DOCUMENTS_URL = "/api/core/documents"
-export const DEFAULT_DOCUMENTS_LIMIT = 50
+const DOCUMENTS_URL = "/api/core/documents"
 
-export const SOURCE_LABELS: Readonly<Record<string, string>> = {
+const SOURCE_LABELS: Readonly<Record<string, string>> = {
   gmail: "Gmail",
   "proton-mail": "Proton Mail",
   "google-drive": "Drive",

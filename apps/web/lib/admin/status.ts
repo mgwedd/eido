@@ -12,7 +12,7 @@ export type StackProcess = StackJobStatus["processes"][number]
 export type StackCheck = StackDoctorReport["checks"][number]
 
 /** The names Start, Stop and Restart act on: the only two the supervisor controls. */
-export const CONTROLLED = ["core", "llama"] as const
+const CONTROLLED = ["core", "llama"] as const
 export type StackVerb = "start" | "stop" | "restart"
 
 export type ChecksState =

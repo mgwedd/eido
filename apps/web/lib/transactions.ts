@@ -7,7 +7,7 @@ import {
 export type TransactionItem = CoreApiTransactionList["transactions"][number]
 export type TransactionAccount = CoreApiTransactionList["accounts"][number]
 
-export const TRANSACTIONS_URL = "/api/core/transactions"
+const TRANSACTIONS_URL = "/api/core/transactions"
 export const TRANSACTIONS_PAGE_SIZE = 50
 export const TRANSACTIONS_CACHE_KEY = "eido.transactions.cache"
 

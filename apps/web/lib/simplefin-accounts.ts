@@ -11,8 +11,8 @@ import { formatAmount } from "@/lib/transactions"
 export type SimpleFinAccount = CoreApiSimpleFinAccount
 export type EntityOption = Pick<CoreApiEntity, "id" | "name">
 
-export const SIMPLEFIN_ACCOUNTS_URL = "/api/core/connectors/simplefin/accounts"
-export const SIMPLEFIN_ASSIGNMENTS_URL =
+const SIMPLEFIN_ACCOUNTS_URL = "/api/core/connectors/simplefin/accounts"
+const SIMPLEFIN_ASSIGNMENTS_URL =
   "/api/core/connectors/simplefin/assignments"
 export const ENTITIES_URL = "/api/core/entities"
 

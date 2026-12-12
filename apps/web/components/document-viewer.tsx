@@ -353,7 +353,7 @@ export function DocumentViewer({
               <Badge
                 variant="outline"
                 role="status"
-                className="border-amber-500/30 bg-amber-500/10 text-xs font-medium text-amber-600 dark:text-amber-400"
+                className="border-status-warn/30 bg-status-warn/10 text-xs font-medium text-status-warn"
               >
                 Waiting for approval to move to Eido Trash.
               </Badge>
@@ -368,18 +368,7 @@ export function DocumentViewer({
               >
                 {submittingTrash ? "Moving…" : "Move to Eido Trash"}
               </Button>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled
-                title="Only local files can be moved to Eido Trash"
-                aria-label="Move to Eido Trash (Only local files can be moved to Eido Trash)"
-                className="cursor-not-allowed opacity-50"
-              >
-                Move to Eido Trash
-              </Button>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -422,7 +411,7 @@ export function DocumentViewer({
         {spanNotFound ? (
           <div
             role="status"
-            className="rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400"
+            className="rounded border border-status-warn/30 bg-status-warn/10 px-3 py-2 text-xs text-status-warn"
           >
             Span not found in this document
           </div>
@@ -482,7 +471,7 @@ export function DocumentViewer({
                       <mark
                         ref={highlightRef}
                         role="mark"
-                        className="rounded border border-yellow-500/40 bg-yellow-500/25 px-0.5 text-foreground"
+                        className="rounded border border-status-warn/40 bg-status-warn/25 px-0.5 text-foreground"
                       >
                         <span className="sr-only">Referenced passage</span>
                         {markText}
@@ -524,8 +513,8 @@ export function DocumentViewer({
                           <span
                             className={
                               field.verified
-                                ? "font-medium text-emerald-500 dark:text-emerald-400"
-                                : "text-amber-500 dark:text-amber-400"
+                                ? "font-medium text-status-ok"
+                                : "text-status-warn"
                             }
                           >
                             {field.verified ? "verified" : "unverified"}

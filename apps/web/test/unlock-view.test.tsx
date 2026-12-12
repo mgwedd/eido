@@ -195,7 +195,7 @@ describe("UnlockView", () => {
     })
     await render("/queue")
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "This passkey was revoked. Re-enrol this device from the Mac."
+      "This passkey was revoked. Re-enroll this device from the Mac."
     )
     expect(container.querySelector("a")).toBeNull()
     expect(button()).toBeNull()

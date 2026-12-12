@@ -19,9 +19,9 @@ export const KIND_FILTERS: readonly { value: KindFilter; label: string }[] = [
 ]
 
 export const SEARCH_DEBOUNCE_MS = 250
-export const MIN_QUERY_LENGTH = 2
+const MIN_QUERY_LENGTH = 2
 export const MAX_QUERY_LENGTH = 256
-export const SEARCH_LIMIT = 20
+const SEARCH_LIMIT = 20
 
 /** Core wraps each match in these private-use characters, which never occur in turn text. */
 const MATCH_START = ""

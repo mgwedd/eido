@@ -58,7 +58,7 @@ export function authenticatorCopy(label: AuthenticatorLabel) {
     signWith: named ? label : "your passkey",
     /** Starts "was cancelled" and "did not complete": "Face ID" / "The passkey prompt" */
     subject: named ? label : "The passkey prompt",
-    /** Enrolment step three */
+    /** Enrollment step three */
     createPasskey: named
       ? `Create a passkey with ${label}`
       : "Create a passkey",

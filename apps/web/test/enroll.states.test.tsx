@@ -43,7 +43,7 @@ function iphone(state: EnrollState) {
   }
 }
 
-describeStates("Enrol states", [
+describeStates("Enroll states", [
   {
     state: "checking",
     render: card({ status: "checking" }),
@@ -88,22 +88,22 @@ describeStates("Enrol states", [
     message: "Face ID was cancelled. Nothing was saved. You can try again.",
   },
   {
-    state: "gate refused the enrolment",
-    render: card({ status: "rejected", message: "the enrolment was refused" }),
+    state: "gate refused the enrollment",
+    render: card({ status: "rejected", message: "the enrollment was refused" }),
     role: "alert",
-    message: "the enrolment was refused",
+    message: "the enrollment was refused",
   },
   {
     state: "gate unreachable while enrolling",
     render: card({ status: "offline" }),
     role: "alert",
-    message: "Enrolment needs a connection to the Mac.",
+    message: "Enrollment needs a connection to the Mac.",
   },
   {
     state: "gate unreachable while checking",
     render: card({ status: "check-failed", offline: true }),
     role: "alert",
-    message: "Enrolment needs a connection to the Mac.",
+    message: "Enrollment needs a connection to the Mac.",
   },
   {
     state: "gate answered something unreadable while checking",
@@ -116,7 +116,7 @@ describeStates("Enrol states", [
     render: card({ status: "wrong-origin" }),
     role: "alert",
     message:
-      "Open Eido from its Tailscale address to enrol. Passkeys are bound to that address.",
+      "Open Eido from its Tailscale address to enroll. Passkeys are bound to that address.",
   },
   {
     state: "browser without passkeys",

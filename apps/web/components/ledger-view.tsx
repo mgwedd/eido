@@ -49,9 +49,9 @@ function StatusChip({
   const chip = obligationStatusChip({ status, direction, hasPendingDraft })
   const variantClass: Record<StatusChipVariant, string> = {
     "draft-ready":
-      "border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400",
+      "border-approval-border bg-approval text-approval-foreground",
     tracking:
-      "border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400",
+      "border-confirm-border bg-confirm text-confirm-foreground",
     open: "border-border text-foreground",
     neutral: "border-border text-muted-foreground",
   }

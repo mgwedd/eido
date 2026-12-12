@@ -14,16 +14,16 @@ import { parseLog, type Service } from "@/lib/dev-panel/logs"
 type Env = Readonly<Record<string, string | undefined>>
 
 /** Most bytes read from the end of each log file. */
-export const TAIL_BYTES = 64 * 1024
+const TAIL_BYTES = 64 * 1024
 
 /** How long a loopback probe waits for an answer. */
-export const PROBE_TIMEOUT_MS = 2000
+const PROBE_TIMEOUT_MS = 2000
 
 /**
  * The settings the web process reads (lib/auth, proxy.ts, next.config.ts, this panel). Any
  * other `EIDO_*` name set in its environment is listed as well. Names only, never values.
  */
-export const WEB_SETTINGS = [
+const WEB_SETTINGS = [
   "AUTH0_DOMAIN",
   "EIDO_ASSISTANT_EMAILS",
   "EIDO_GATE_DATA_DIR",
