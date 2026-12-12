@@ -3,7 +3,7 @@ import XCTest
 
 @testable import EidoHelperKit
 
-/// The bridge's `messages_send` op (ADR 0014, decision 8). No test starts `osascript`: the
+/// The bridge's `messages_send` op (ADR 0017, decision 8). No test starts `osascript`: the
 /// recording runner stands in for it, so no message is ever sent.
 final class MessagesSendTests: XCTestCase {
   var directory = ""

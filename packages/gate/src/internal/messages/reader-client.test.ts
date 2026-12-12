@@ -22,7 +22,7 @@ import {
 } from "./reader-client"
 import type { MessagesReaderFailure } from "./reader-client"
 
-// The reader speaks the session bridge's framing (ADR 0014, decision 3), so the bridge's fake
+// The reader speaks the session bridge's framing (ADR 0017, decision 3), so the bridge's fake
 // stands in for it over a real Unix socket. Unix sockets exist only where the reader runs.
 const unix = process.platform === "win32" ? describe.skip : describe
 

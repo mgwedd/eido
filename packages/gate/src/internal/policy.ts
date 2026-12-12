@@ -290,7 +290,7 @@ export function kindTier(
   if (kind.startsWith("apple.")) return { tier: "approval" }
   // Moving a file to Trash always needs approval; a forbidden manifest was refused above.
   if (kind === "file.delete") return { tier: "approval" }
-  // A sent message cannot be recalled, so it is signed every time (ADR 0014, decision 9).
+  // A sent message cannot be recalled, so it is signed every time (ADR 0017, decision 9).
   if (kind === "messages.send") return { tier: "approval" }
   if (configured === "auto" && operation.reversibility !== "reversible") {
     return { tier: "approval" }

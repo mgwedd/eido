@@ -54,7 +54,7 @@ Work is worktree-driven, and claimed on an issue. Read the rule file before you 
 - Every external write needs a signed approval.
 - No tools for money movement or permanent deletes.
 - Tokens are read only by the gate.
-- Inference is local by default. A request reaches a remote model only through the gate, for a task kind on the remote-eligible list in code, under an assignment the owner signed; mail, calendar, file, finance and message content and any fenced material never leave the Mac (ADR 0012, ADR 0014; the path is built, and with no signed assignment every request runs on the local model).
+- Inference is local by default. A request reaches a remote model only through the gate, for a task kind on the remote-eligible list in code, under an assignment the owner signed; mail, calendar, file, finance and message content and any fenced material never leave the Mac (ADR 0012, ADR 0017; the path is built, and with no signed assignment every request runs on the local model).
 - The audit log is append-only.
 
 ## Conventions
