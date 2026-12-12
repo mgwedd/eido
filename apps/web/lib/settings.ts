@@ -86,6 +86,26 @@ export function isRevoked(passkey: Passkey): boolean {
   return passkey.revokedAt !== null
 }
 
+/**
+ * Whether the phone listener would revoke this key: the gate keeps the last passkey (device keys
+ * do not count, since they cannot sign in to the web app) for the Mac to revoke, and a device key
+ * goes only while another key remains. The gate checks the same rule again at the mutation.
+ */
+export function revocable(
+  passkeys: readonly Passkey[],
+  target: Passkey
+): boolean {
+  if (isRevoked(target)) return false
+  const others = passkeys.filter((p) => p !== target && !isRevoked(p))
+  return target.kind === "device"
+    ? others.length > 0
+    : others.some((p) => p.kind !== "device")
+}
+
+/** The signed ceremony's payload for revoking this key, as the gate prepares it. */
+export const revokePayload = (fingerprint: string) =>
+  ({ action: "passkey.revoke", fingerprint }) as const
+
 export const TIER_LABELS: Readonly<Record<Tier, string>> = {
   auto: "Automatic",
   approval: "Needs approval",

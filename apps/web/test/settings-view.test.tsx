@@ -2,6 +2,12 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
+
+const router = vi.hoisted(() => ({ push: vi.fn() }))
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/settings",
+}))
 import { ThemeProvider } from "../components/theme-provider"
 import { SettingsView } from "../components/settings-view"
 import {
@@ -161,6 +167,10 @@ test("lists passkeys with created time, this device and revoked status", async (
   expect(items[1]?.textContent).not.toContain("Active")
   expect(items[2]?.textContent).toContain("Revoked")
   expect(items[2]?.querySelectorAll("time")).toHaveLength(2)
+  // Revoke sits on each unrevoked key; a revoked one has none.
+  expect(
+    [...items].map((item) => item.querySelector("button")?.textContent ?? null)
+  ).toEqual(["Revoke", "Revoke", null])
 })
 
 const recoveryRow = () =>
@@ -325,13 +335,27 @@ test("about shows the build's version and id", async () => {
   expect(text()).toContain("deadbeef0001")
 })
 
-test("no control revokes a passkey or edits permissions", async () => {
+test("no control edits permissions; the passkey controls are Revoke and Add", async () => {
   gate(healthy)
   await render()
   const labels = [...container.querySelectorAll("button")].map(
     (b) => b.getAttribute("aria-label") ?? b.textContent ?? ""
   )
-  expect(labels.join("|")).not.toMatch(/^(remove|revoke|edit|delete)/i)
+  expect(
+    labels.filter((label) => /^(remove|edit|delete)/i.test(label))
+  ).toEqual([])
+  const devices = container.querySelector(
+    '[aria-labelledby="settings-devices"]'
+  )!
+  expect(
+    [...devices.querySelectorAll("button")].map(
+      (b) => b.getAttribute("aria-label") ?? b.textContent
+    )
+  ).toEqual([
+    "Revoke passkey aaaaaaaa",
+    "Revoke passkey c2c2c2c2",
+    "Add a passkey",
+  ])
   // The only controls that change anything are the theme radios, the push switch and the
   // SimpleFIN entity pickers.
   // The switch mirrors its state into an aria-hidden checkbox input, which is not a
@@ -433,13 +457,11 @@ test("how-it-works tooltip opens from a tap on its focusable trigger", async () 
   gate(healthy)
   await render()
   const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="About Devices and passkeys"]'
+    '[aria-label="About Assistant behaviour"]'
   )!
   expect(trigger.tagName).toBe("BUTTON")
   act(() => trigger.click())
-  expect(document.body.textContent).toContain(
-    "enrolled and removed from the Mac"
-  )
+  expect(document.body.textContent).toContain("Only the Mac changes them")
 })
 
 test("data lists the signed folder count and links to Review", async () => {

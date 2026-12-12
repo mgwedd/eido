@@ -150,7 +150,15 @@ function DevicesBody({
   )
 }
 
-function AdminDevicesView() {
+/**
+ * Issues one enrolment code under a signed ceremony, the flow the Devices page and Settings
+ * share. The code is dropped from state the moment it expires.
+ */
+function useEnrolmentCode(): {
+  state: DevicesState
+  issue: () => void
+  done: () => void
+} {
   const admin = useAdmin()
   const [state, setState] = React.useState<DevicesState>({ status: "idle" })
   const mounted = React.useRef(true)
@@ -166,7 +174,6 @@ function AdminDevicesView() {
     }
   }, [])
 
-  // The code is dropped from state the moment it expires.
   const expiresAt = state.status === "code" ? state.expiresAt : undefined
   React.useEffect(() => {
     if (expiresAt === undefined) return
@@ -243,14 +250,17 @@ function AdminDevicesView() {
     }
   }, [admin])
 
-  return (
-    <DevicesBody
-      state={state}
-      onIssue={() => void issue()}
-      onDone={() => setState({ status: "idle" })}
-    />
-  )
+  return {
+    state,
+    issue: React.useCallback(() => void issue(), [issue]),
+    done: React.useCallback(() => setState({ status: "idle" }), []),
+  }
 }
 
-export { AdminDevicesView, DevicesBody }
+function AdminDevicesView() {
+  const { state, issue, done } = useEnrolmentCode()
+  return <DevicesBody state={state} onIssue={issue} onDone={done} />
+}
+
+export { AdminDevicesView, CodePanel, DevicesBody, useEnrolmentCode }
 export type { DevicesState }
