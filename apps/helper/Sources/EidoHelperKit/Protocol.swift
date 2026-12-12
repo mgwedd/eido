@@ -454,7 +454,7 @@ public enum BridgeRequest: Equatable {
   /// helper's SHA-256 the caller pinned, when it sent one.
   case file(op: String, target: FileTarget, stdin: Data, sha256: String? = nil)
   /// One message to one recipient handle through the Messages app, with the keyed claim every
-  /// write has (ADR 0014, decision 8). The key is required: a send is never run twice.
+  /// write has (ADR 0017, decision 8). The key is required: a send is never run twice.
   case messagesSend(to: String, service: String, text: String, idempotencyKey: String)
   /// Asks for the bridge's own build hash (#964). Carries nothing and runs nothing.
   case status

@@ -32,10 +32,10 @@ test("loads the day's events from core without caching", async () => {
   const signal = new AbortController().signal
   const result = await loadTodayEvents(signal)
   expect(result).toEqual({ status: "ok", data: eventsReply })
-  expect(fetchMock).toHaveBeenCalledWith(TODAY_EVENTS_URL, {
-    cache: "no-store",
-    signal,
-  })
+  expect(fetchMock).toHaveBeenCalledWith(
+    TODAY_EVENTS_URL,
+    expect.objectContaining({ cache: "no-store", signal })
+  )
   expect(TODAY_EVENTS_URL).toBe("/api/core/today/events")
 })
 

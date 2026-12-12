@@ -166,6 +166,8 @@ export {
   validateProfileUpdate,
   validateCoreApiAskRequest,
   validateCoreApiAskResponse,
+  validateCoreApiVoiceTurnRequest,
+  validateCoreApiVoiceTurnResponse,
   validateCoreApiDocumentList,
   validateCoreApiDocumentView,
   validateCoreApiDocumentTypeRequest,

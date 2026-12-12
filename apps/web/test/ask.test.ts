@@ -27,10 +27,14 @@ describe("Ask HTTP client", () => {
       {
         method: "POST",
         cache: "no-store",
-        headers: { "content-type": "application/json" },
         body: '{"question":"Find the invoice"}',
       },
     ])
+    expect(
+      new Headers(
+        (fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].headers
+      ).get("content-type")
+    ).toBe("application/json")
   })
   test("asks for an event stream when it wants the text as it is written, and returns the checked final answer", async () => {
     const encoder = new TextEncoder()

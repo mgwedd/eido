@@ -65,12 +65,27 @@ function notifierFor(
   })
 }
 
-function propose1(s: ReturnType<typeof setup>): void {
+function propose1(s: ReturnType<typeof setup>): string {
   const proposed = propose(s.db, s.policy, {
     intent: sample("email.send"),
     origin: "reactive",
   })
-  expect(proposed.ok).toBe(true)
+  if (!proposed.ok) throw new Error("the sample intent was refused")
+  return proposed.intentId
+}
+
+/** Pins an intent's creation time and state, so "newest pending" does not hang on insert order. */
+function pin(
+  db: DatabaseSync,
+  id: string,
+  createdAt: string,
+  state = "pending"
+): void {
+  db.prepare("UPDATE intents SET created_at = ?, state = ? WHERE id = ?").run(
+    createdAt,
+    state,
+    id
+  )
 }
 
 beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }))
@@ -119,6 +134,47 @@ describe("APNs fan-out of the push events", () => {
       for (const token of [first, second])
         expect(loggedText(s.db)).not.toContain(token)
       expect(loggedText(s.db)).not.toContain("approval_waiting")
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
+  it("names the newest pending approval in the payload when several wait (#1199)", async () => {
+    const s = setup()
+    const first = newToken()
+    const second = newToken()
+    registerApnsToken(s.db, device(s.db, "dev-a"), first)
+    registerApnsToken(s.db, device(s.db, "dev-b"), second)
+    const clock = { time: 1_000 }
+    const apns = scripted(() => answered(200))
+    const notifier = notifierFor(s, apns.sender, clock)
+    try {
+      const older = propose1(s)
+      const newest = propose1(s)
+      const oldest = propose1(s)
+      const settled = propose1(s)
+      pin(s.db, oldest, "2026-01-01T00:00:00.000Z")
+      pin(s.db, older, "2026-01-02T00:00:00.000Z")
+      pin(s.db, newest, "2026-01-03T00:00:00.000Z")
+      // Newer still, but no longer waiting: a tap must not open it.
+      pin(s.db, settled, "2026-01-04T00:00:00.000Z", "rejected")
+      notifier.notifyPending()
+      clock.time = 61_000
+      expect(await notifier.flushDue()).toBe(true)
+      expect(apns.calls).toHaveLength(2)
+      for (const call of apns.calls) {
+        const payload = parsed(call.payload)
+        expect(payload["id"]).toBe(newest)
+        // Still no count, intent or text next to the id.
+        expect(Object.keys(payload).sort()).toEqual([
+          "aps",
+          "category",
+          "id",
+          "v",
+        ])
+        expect(call.payload).not.toContain("email")
+      }
     } finally {
       notifier.close()
       s.cleanup()

@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiTodayEvents,
   type CoreApiTodayEvents,
@@ -30,7 +31,7 @@ export async function loadTodayEvents(
   signal: AbortSignal
 ): Promise<TodayEventsLoad> {
   try {
-    const response = await fetch(TODAY_EVENTS_URL, {
+    const response = await tracedFetch(TODAY_EVENTS_URL, {
       cache: "no-store",
       signal,
     })

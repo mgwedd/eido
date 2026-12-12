@@ -1,4 +1,4 @@
-// The owner's end of the Messages reader's socket (ADR 0014, decisions 2 and 14): one request per
+// The owner's end of the Messages reader's socket (ADR 0017, decisions 2 and 14): one request per
 // connection, a 4-byte big-endian length then UTF-8 JSON, the answer framed the same way. Doctor
 // uses it for the `doctor` op, which the reader admits for the owner's uid. This file only moves
 // bytes; what the answer means is doctor's.

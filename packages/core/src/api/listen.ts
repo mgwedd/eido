@@ -19,6 +19,7 @@ import type { Proposer } from "./proposal-route"
 import type { ReplyDrafter } from "./reply-draft-route"
 import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
 import type { SimpleFinSyncer } from "./simplefin-sync-route"
+import type { VoiceTurner } from "./voice-turn-route"
 import { createApiServer } from "./server"
 
 // Core's API has no auth of its own: the tailnet is the trust boundary, and `tailscale serve`
@@ -89,6 +90,8 @@ export type CoreApiOptions = {
     question: string,
     caller: { role: "owner" | "assistant" }
   ) => Promise<AskResult>
+  /** The voice turn behind `POST /voice/turn`; unset without a local model. */
+  voiceTurn?: VoiceTurner
   /** The drafter behind `POST /replies/draft`; unset without a local model. */
   draftReply?: ReplyDrafter
   /** The proposer behind `POST /proposals`; unset without a local model. */
@@ -142,6 +145,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       connectorAccounts: options.connectorAccounts,
       sendFrom: options.sendFrom,
       ask: options.ask,
+      voiceTurn: options.voiceTurn,
       draftReply: options.draftReply,
       proposeFromText: options.proposeFromText,
       confirmCard: options.confirmCard,
@@ -153,6 +157,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       conversations: options.conversations,
       allowedHosts,
       basePath: options.basePath,
+      ...(options.log === undefined ? {} : { log: options.log }),
       ...(options.rolePublicKey === undefined
         ? {}
         : {

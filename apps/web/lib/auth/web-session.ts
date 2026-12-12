@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import { createPublicKey, verify, type KeyObject } from "node:crypto"
 
 // Web session verification for apps/web (issue 679).
@@ -67,9 +68,12 @@ export async function loadWebSessionPublicKey(): Promise<KeyObject | null> {
   const gatePort = process.env["EIDO_GATE_PHONE_PORT"] ?? "8791"
   const gateHost = process.env["EIDO_GATE_PHONE_HOST"] ?? "127.0.0.1"
   try {
-    const res = await fetch(`http://${gateHost}:${gatePort}/auth/jwt-key`, {
-      cache: "no-store",
-    })
+    const res = await tracedFetch(
+      `http://${gateHost}:${gatePort}/auth/jwt-key`,
+      {
+        cache: "no-store",
+      }
+    )
     if (res.ok) {
       const data = (await res.json()) as { publicKey?: unknown }
       if (typeof data.publicKey === "string") {

@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import { open } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -124,7 +125,7 @@ export async function readTail(
 export async function probe(
   service: Probe["service"],
   url: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = tracedFetch,
   now: () => number = performance.now.bind(performance)
 ): Promise<Probe> {
   const started = now()
@@ -166,7 +167,7 @@ const defaultDeps = (): CollectDeps => ({
   env: process.env,
   platform: process.platform,
   home: homedir(),
-  fetch,
+  fetch: tracedFetch,
   readTail: (path) => readTail(path),
   now: () => new Date(),
 })

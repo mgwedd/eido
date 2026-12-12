@@ -81,7 +81,7 @@ import {
   verifyWebSession,
   WEB_SESSION_COOKIE,
 } from "./sessions"
-import { apnsTokens } from "./apns-tokens"
+import { apnsTokens, registerApnsToken } from "./apns-tokens"
 import { listReviewedManifests, readReviewedManifest } from "./repin"
 import { DATA_DIR_ENV, placeReviewedManifest } from "../reviewed-manifest"
 import { createExecutor } from "./executor"
@@ -1321,6 +1321,8 @@ describe("the route table", () => {
     ["GET", "/approvals/abc/history", "/approvals/:id/history", "abc"],
     ["POST", "/approvals/a%2Fb/nonce", "/approvals/:id/nonce", "a/b"],
     ["POST", "/auth/login", "/auth/login", ""],
+    ["POST", "/push/apns/remove", "/push/apns/remove", ""],
+    ["POST", "/push/sub-1/remove", "/push/:id/remove", "sub-1"],
   ])("matches %s %s", (method, path, route, id) => {
     expect(matchRoute(method, path)).toMatchObject({
       route: { path: route },
@@ -5113,5 +5115,93 @@ describe("phoneHandler: APNs token registration (#1176)", () => {
     await call("POST", "/push/apns", { cookie, body: { token: replacement } })
     expect(apnsTokens(s.db).map((t) => t.token)).toEqual([replacement])
     expect(loggedText(s.db)).not.toContain(replacement)
+  })
+})
+
+describe("phoneHandler: APNs token removal (#1199)", () => {
+  const OWN = "ab".repeat(32)
+  const OTHER = "cd".repeat(32)
+
+  function sessionOf(credentialId: string, kind: "device" | "passkey") {
+    s.db
+      .prepare(
+        "INSERT INTO credentials (credential_id, public_key, sign_count, created_at, revoked_at, kind) VALUES (?, 'key', 0, ?, NULL, ?)"
+      )
+      .run(credentialId, START.toISOString(), kind)
+    return `${SESSION_COOKIE}=${startSession(s.db, credentialId, START).token}`
+  }
+
+  /** Two enrolled devices with a token each; the session is the first device's. */
+  function twoDevices() {
+    const cookie = sessionOf("dev-1", "device")
+    sessionOf("dev-2", "device")
+    const own = registerApnsToken(s.db, "dev-1", OWN)
+    registerApnsToken(s.db, "dev-2", OTHER)
+    return { cookie, own }
+  }
+
+  const removals = () =>
+    auditRows(s.db).filter((row) => row.action === "push.apns_removed")
+
+  it("removes the calling device's token and no other, audited without the token", async () => {
+    // Native push is not configured here: a device still signs out of it.
+    const { cookie, own } = twoDevices()
+    const reply = await call("POST", "/push/apns/remove", { cookie, body: {} })
+    expect([reply.status, reply.body]).toEqual([200, { removed: 1 }])
+    expect(apnsTokens(s.db).map((t) => [t.credentialId, t.token])).toEqual([
+      ["dev-2", OTHER],
+    ])
+    expect(
+      removals().map((row) => [row.actor, row.target, row.detail_hash])
+    ).toEqual([
+      ["approver", own, payloadHash({ tokenId: own, reason: "unregistered" })],
+    ])
+    expect(loggedText(s.db)).not.toContain(OWN)
+  })
+
+  it("is idempotent: a second removal removes and audits nothing", async () => {
+    const { cookie } = twoDevices()
+    await call("POST", "/push/apns/remove", { cookie, body: {} })
+    const again = await call("POST", "/push/apns/remove", { cookie, body: {} })
+    expect([again.status, again.body]).toEqual([200, { removed: 0 }])
+    expect(removals()).toHaveLength(1)
+    expect(apnsTokens(s.db).map((t) => t.token)).toEqual([OTHER])
+  })
+
+  it.each([
+    [{ token: OTHER }],
+    [{ credentialId: "dev-2" }],
+    [{ id: "any" }],
+    [[]],
+    [null],
+  ])(
+    "rejects the body %j, so a request cannot name another device's token",
+    async (body) => {
+      const { cookie } = twoDevices()
+      const reply = await call("POST", "/push/apns/remove", { cookie, body })
+      expect([reply.status, code(reply)]).toEqual([400, "invalid_request"])
+      expect(
+        apnsTokens(s.db)
+          .map((t) => t.token)
+          .sort()
+      ).toEqual([OWN, OTHER].sort())
+      expect(removals()).toEqual([])
+    }
+  )
+
+  it("refuses a request without a session, and a passkey session", async () => {
+    twoDevices()
+    const anonymous = await call("POST", "/push/apns/remove", { body: {} })
+    expect([anonymous.status, code(anonymous)]).toEqual([
+      401,
+      "unauthenticated",
+    ])
+    const passkey = await call("POST", "/push/apns/remove", {
+      cookie: sessionOf("pk-1", "passkey"),
+      body: {},
+    })
+    expect([passkey.status, code(passkey)]).toEqual([403, "forbidden"])
+    expect(apnsTokens(s.db)).toHaveLength(2)
+    expect(removals()).toEqual([])
   })
 })

@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiTransactionList,
   type CoreApiTransactionList,
@@ -114,7 +115,7 @@ export async function loadTransactions(
       url.searchParams.set("offset", String(options.offset))
     }
 
-    const response = await fetch(url.toString(), {
+    const response = await tracedFetch(url.toString(), {
       cache: "no-store",
       signal,
     })

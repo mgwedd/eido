@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { runInNewContext } from "node:vm"
+import { TRACE_HEADER, isTraceId } from "@eido/schemas"
 import { describe, expect, test } from "vitest"
 
 type Kind = "static" | "navigation" | "api-read" | "network-only"
@@ -25,8 +26,8 @@ const source = readFileSync(
   "utf8"
 )
 const exported: unknown = runInNewContext(
-  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, recordProbeReceipt, uploadProbeReceipts, APPROVAL_QUEUE_URL, SIGN_IN_URL, ACTIVITY_URL })`,
-  { URL }
+  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, recordProbeReceipt, uploadProbeReceipts, newTraceId, TRACE_HEADER, APPROVAL_QUEUE_URL, SIGN_IN_URL, ACTIVITY_URL })`,
+  { URL, crypto }
 )
 const {
   classifyRequest,
@@ -34,6 +35,8 @@ const {
   notificationForPush,
   recordProbeReceipt,
   uploadProbeReceipts,
+  newTraceId,
+  TRACE_HEADER: SW_TRACE_HEADER,
   APPROVAL_QUEUE_URL,
   SIGN_IN_URL,
   ACTIVITY_URL,
@@ -53,10 +56,24 @@ const {
     post: (body: UploadBody) => Promise<boolean>,
     now: () => number
   ) => Promise<number>
+  newTraceId: () => string
+  TRACE_HEADER: string
   APPROVAL_QUEUE_URL: string
   SIGN_IN_URL: string
   ACTIVITY_URL: string
 }
+
+describe("trace id (issue 1194)", () => {
+  test("uses the header core and the gate read", () => {
+    expect(SW_TRACE_HEADER).toBe(TRACE_HEADER)
+  })
+
+  test("makes a well-formed id, a new one each call", () => {
+    const first = newTraceId()
+    expect(isTraceId(first)).toBe(true)
+    expect(newTraceId()).not.toBe(first)
+  })
+})
 
 const ORIGIN = "https://eido.example.ts.net"
 function classify(pathname: string, init: Partial<Request> = {}): Kind {
@@ -650,7 +667,12 @@ describe("service worker probe handling (#40)", () => {
     )
     const listeners = new Map<string, (event: unknown) => void>()
     const shown: { title: string; options: unknown }[] = []
-    const posts: { url: string; body: UploadBody; credentials: unknown }[] = []
+    const posts: {
+      url: string
+      body: UploadBody
+      credentials: unknown
+      trace: unknown
+    }[] = []
     const db = fakeIndexedDb()
     const worker = {
       location: { origin: ORIGIN },
@@ -671,15 +693,21 @@ describe("service worker probe handling (#40)", () => {
       Promise,
       setTimeout,
       indexedDB: db.indexedDB,
+      crypto,
       importScripts: () => undefined,
       fetch: (
         url: string,
-        init: { body: string; credentials: unknown }
+        init: {
+          body: string
+          credentials: unknown
+          headers: Record<string, unknown>
+        }
       ): Promise<{ ok: boolean }> => {
         posts.push({
           url,
           body: JSON.parse(init.body) as UploadBody,
           credentials: init.credentials,
+          trace: init.headers[TRACE_HEADER],
         })
         return Promise.resolve({ ok: accept() })
       },
@@ -713,6 +741,7 @@ describe("service worker probe handling (#40)", () => {
     const [post] = w.posts
     expect(post?.url).toBe("/api/gate/push/receipts")
     expect(post?.credentials).toBe("same-origin")
+    expect(isTraceId(post?.trace)).toBe(true)
     expect(post?.body.receipts).toHaveLength(1)
     expect(post?.body.receipts[0]?.probe).toBe(
       "0b9f3f3e-4a52-4b5b-9d3a-6f1d7f3c2a10"

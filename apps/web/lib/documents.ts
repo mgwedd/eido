@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiDocumentList,
   validateCoreApiDocumentType,
@@ -126,7 +127,7 @@ export async function loadDocumentsList(
       url.searchParams.set("offset", String(options.offset))
     }
 
-    const response = await fetch(url.toString(), {
+    const response = await tracedFetch(url.toString(), {
       cache: "no-store",
       signal,
     })
@@ -207,7 +208,7 @@ export async function proposeMoveToTrash(
   signal?: AbortSignal
 ): Promise<ProposeTrashResult> {
   try {
-    const response = await fetch("/api/core/intents", {
+    const response = await tracedFetch("/api/core/intents", {
       method: "POST",
       headers: { "content-type": "application/json" },
       cache: "no-store",
@@ -245,7 +246,7 @@ export async function loadPendingTrashKeys(
 ): Promise<Set<string>> {
   const keys = new Set<string>()
   try {
-    const response = await fetch("/api/gate/approvals", {
+    const response = await tracedFetch("/api/gate/approvals", {
       cache: "no-store",
       signal,
     })
@@ -283,7 +284,7 @@ export async function setDocumentType(
 ): Promise<SetDocumentTypeResult> {
   try {
     const request: CoreApiDocumentTypeRequest = { type }
-    const response = await fetch(`${DOCUMENTS_URL}/${sha256}/type`, {
+    const response = await tracedFetch(`${DOCUMENTS_URL}/${sha256}/type`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       cache: "no-store",

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiVoiceTurnResponse",
+  "description": "One voice turn's answer, built by the Ask pipeline and shaped to be spoken: citation tags removed and the length capped. Proposals are data for the device's passkey or Face ID step; nothing in a voice turn runs a write.",
+  "type": "object",
+  "properties": {
+    "status": { "type": "string", "enum": ["answered", "no_match", "refused"] },
+    "spoken": { "type": "string", "minLength": 1, "maxLength": 600 },
+    "proposals": {
+      "type": "array",
+      "items": { "$ref": "ask-settings-proposal.schema.json" },
+      "minItems": 1,
+      "maxItems": 4
+    },
+    "reason": { "type": "string", "maxLength": 500 }
+  },
+  "required": ["status", "spoken"],
+  "additionalProperties": false
+}

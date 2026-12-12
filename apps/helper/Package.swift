@@ -26,7 +26,7 @@ let package = Package(
           ], .when(platforms: [.macOS]))
       ]),
     .testTarget(name: "EidoHelperKitTests", dependencies: ["EidoHelperKit"]),
-    // The Messages reader is its own binary with its own Full Disk Access grant (ADR 0014). It
+    // The Messages reader is its own binary with its own Full Disk Access grant (ADR 0017). It
     // does not link EidoHelperKit, so the EventKit Helper never holds chat.db access.
     .target(name: "EidoMessagesReaderKit"),
     .executableTarget(

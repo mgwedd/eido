@@ -96,6 +96,7 @@ import {
   probePush,
   pushReceipts,
   registerApns,
+  unregisterApns,
   pushReliabilityReport,
   registerPush,
 } from "./phone/push"
@@ -194,6 +195,8 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/push/subscriptions", tier: "session" },
   { method: "POST", path: "/push/prepare", tier: "session" },
   { method: "POST", path: "/push/apns", tier: "session" },
+  // Before "/push/:id/remove", which would otherwise read "apns" as a subscription id.
+  { method: "POST", path: "/push/apns/remove", tier: "session" },
   { method: "POST", path: "/push/subscriptions", tier: "signed" },
   { method: "POST", path: "/push/:id/remove", tier: "session" },
   { method: "POST", path: "/push/probe", tier: "session" },
@@ -395,6 +398,8 @@ function route(
       return preparePush(state, request)
     case "/push/apns":
       return registerApns(state, request, now)
+    case "/push/apns/remove":
+      return unregisterApns(state, request, now)
     case "/push/probe":
       return probePush(state)
     case "/push/receipts":
@@ -467,7 +472,7 @@ function route(
       return setVendorKey(request, state)
     case "/inference/keys/remove":
       return removeVendorKey(request, state)
-    // The Messages allowlist (#1147, ADR 0014 decision 5): the conversation list from the reader,
+    // The Messages allowlist (#1147, ADR 0017 decision 5): the conversation list from the reader,
     // and the same signed policy.set ceremony with the whole list as the payload.
     case "/messages/conversations":
       return getMessagesConversations(state)

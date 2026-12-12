@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiConversationGet,
   validateCoreApiConversationSearch,
@@ -115,7 +116,7 @@ export async function loadSearch(
     kind,
   })
   try {
-    const response = await fetch(
+    const response = await tracedFetch(
       `/api/core/conversations/search?${params.toString()}`,
       { cache: "no-store", signal }
     )
@@ -139,7 +140,7 @@ export async function loadConversation(
   signal: AbortSignal
 ): Promise<ConversationLoad> {
   try {
-    const response = await fetch(
+    const response = await tracedFetch(
       `/api/core/conversations/${encodeURIComponent(id)}`,
       { cache: "no-store", signal }
     )

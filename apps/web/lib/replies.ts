@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiError,
   validateCoreApiObligationState,
@@ -167,7 +168,7 @@ export async function requestDraftReply(
 ): Promise<DraftReplyOutcome> {
   let response: Response
   try {
-    response = await fetch(DRAFT_REPLY_URL, {
+    response = await tracedFetch(DRAFT_REPLY_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
       cache: "no-store",
@@ -256,7 +257,7 @@ export async function requestResolveObligation(
 ): Promise<ResolveOutcome> {
   let response: Response
   try {
-    response = await fetch(resolveObligationUrl(obligationId), {
+    response = await tracedFetch(resolveObligationUrl(obligationId), {
       method: "POST",
       cache: "no-store",
     })

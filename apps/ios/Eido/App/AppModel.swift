@@ -73,6 +73,10 @@ final class AppModel {
     /// The hands-free voice loop over `ask`, present exactly while `ask` is.
     private(set) var voice: VoiceLoop?
 
+    /// Runs as the device signs out, before its session cookies are dropped: push removes this
+    /// device's token from the gate with it.
+    var signingOut: (() async -> Void)?
+
     private let dependencies: AppDependencies
 
     init(dependencies: AppDependencies) {
@@ -91,7 +95,7 @@ final class AppModel {
             return
         }
         guard dependencies.signer.hasKey() else {
-            lose(.keyLost)
+            await lose(.keyLost)
             return
         }
         self.origin = origin
@@ -110,7 +114,7 @@ final class AppModel {
         do {
             let status = try await gate.status()
             if status.revoked && !status.enrolled {
-                lose(.revoked)
+                await lose(.revoked)
             } else if let ends = status.sessionExpiresAt.flatMap(ISODate.parse),
                       ends > dependencies.now() {
                 open(until: ends)
@@ -137,7 +141,7 @@ final class AppModel {
             }
             let signer = dependencies.signer
             guard let spki = WireFormat.spki(x963PublicKey: try signer.publicKey()) else {
-                lose(.keyLost)
+                await lose(.keyLost)
                 return
             }
             let challenge = try await gate.loginOptions()
@@ -153,19 +157,19 @@ final class AppModel {
             guard let ends = ISODate.parse(session.expiresAt) else { throw APIError.invalidResponse }
             open(until: ends)
         } catch {
-            handleUnlockFailure(error)
+            await handleUnlockFailure(error)
         }
     }
 
-    private func handleUnlockFailure(_ error: any Error) {
+    private func handleUnlockFailure(_ error: any Error) async {
         switch error {
-        case DeviceKeyError.keyMissing: lose(.keyLost)
+        case DeviceKeyError.keyMissing: await lose(.keyLost)
         case DeviceKeyError.cancelled: lockNotice = .cancelled
         case DeviceKeyError.biometryFailed: lockNotice = .biometryFailed
         case APIError.unreachable: lockNotice = .offline
         // The gate gives one generic refusal for an unknown, revoked or wrong-origin key. The
         // origin matched at enrolment, so the key is the cause.
-        case APIError.http(status: 403, _): lose(.revoked)
+        case APIError.http(status: 403, _): await lose(.revoked)
         default: lockNotice = .failed
         }
     }
@@ -305,7 +309,8 @@ final class AppModel {
 
     /// The device can no longer sign in: forget the key and the session, remember why, and go
     /// back to enrolment.
-    private func lose(_ reason: EnrolmentLoss) {
+    private func lose(_ reason: EnrolmentLoss) async {
+        await signingOut?()
         dependencies.signer.deleteKey()
         if let origin { dependencies.forgetSession(origin) }
         dependencies.store.isEnrolled = false

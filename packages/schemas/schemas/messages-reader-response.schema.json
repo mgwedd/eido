@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "MessagesReaderResponse",
-  "description": "The reader's answer envelope (ADR 0014, decision 3). ok true carries the op's result, which the gate validates with the op's own schema (MessagesReaderStatus, MessagesReaderDoctor, MessagesReaderConversations, MessagesReaderSyncPage, MessagesReaderPresent). ok false carries a code: no_full_disk_access when chat.db cannot be opened, schema_mismatch when a column the reader needs is missing, not_permitted when the peer's uid may not use the op, invalid_request, frame_too_large, unavailable for any other failure.",
+  "description": "The reader's answer envelope (ADR 0017, decision 3). ok true carries the op's result, which the gate validates with the op's own schema (MessagesReaderStatus, MessagesReaderDoctor, MessagesReaderConversations, MessagesReaderSyncPage, MessagesReaderPresent). ok false carries a code: no_full_disk_access when chat.db cannot be opened, schema_mismatch when a column the reader needs is missing, not_permitted when the peer's uid may not use the op, invalid_request, frame_too_large, unavailable for any other failure.",
   "oneOf": [
     {
       "type": "object",

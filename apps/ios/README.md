@@ -10,6 +10,7 @@ What is in this version:
 - Voice Ask: tap Talk, ask out loud, hear the answer, and keep talking hands-free until you tap Stop (see Voice).
 - Today, Queue, Activity and Settings open the web app in Safari.
 - Push notifications: the app registers with APNs, tells the gate its token, and opens the matching approval in the web app when you tap a notification.
+- "Ask Eido" in Siri and Shortcuts: speaks Eido's answer to one question, read-only. It needs the iPhone unlocked and an enrolled device, sends `readOnly: true`, and never acts on a proposal; a request to change something is answered in words only. It does not ask for Face ID per question: the unlocked iPhone is the check.
 
 Left out on purpose: follow-up proposals, the queue badge and the recovery flow. None of them exist behind a control.
 
@@ -64,7 +65,7 @@ The server address must be exactly the origin the web app is served from. The ga
 - There is no software-key fallback. A device without a Secure Enclave and Face ID (the simulator) cannot enrol and says so.
 - The session is the gate's cookie pair, kept by `URLSession` in the system cookie storage. The app sends no bearer token and reads no token.
 - `UserDefaults` holds the server address, whether the device is enrolled, and why it is not (revoked or key lost). None of it is secret.
-- The Ask thread lives in memory and is dropped when the session ends or the app locks. Nothing is written to disk and the app writes no logs, so no question, answer or search text is logged.
+- The Ask thread lives in memory and is dropped when the session ends or the app locks. Nothing is written to disk and the app writes no logs, so no question, answer or search text is logged. The Siri intent keeps nothing: it sends the question and speaks the answer.
 - The recovery key lives in memory on its own screen, until you confirm you stored it.
 
 ## Wire format
@@ -76,16 +77,16 @@ The app builds the same envelope a platform authenticator would. Binary fields a
 - The signature is DER ECDSA P-256 SHA-256 over `authenticatorData || SHA-256(clientDataJSON)`.
 - The credential id is `base64url(SHA-256(SPKI DER))`, and the public key is sent as SPKI DER.
 
-Routes used: `POST /api/gate/passkey/enroll/options`, `POST /api/gate/device/enroll`, `POST /api/gate/auth/login/options`, `POST /api/gate/auth/login`, `GET /api/gate/passkey/status`, `POST /api/core/ask`, `GET /api/core/conversations/search`, `GET /api/core/conversations/:id`, `POST /api/gate/push/apns` and `GET /api/gate/approvals`.
+Routes used: `POST /api/gate/passkey/enroll/options`, `POST /api/gate/device/enroll`, `POST /api/gate/auth/login/options`, `POST /api/gate/auth/login`, `GET /api/gate/passkey/status`, `POST /api/core/ask`, `POST /api/core/voice/turn`, `GET /api/core/conversations/search`, `GET /api/core/conversations/:id`, `POST /api/gate/push/apns`, `POST /api/gate/push/apns/remove` and `GET /api/gate/approvals`.
 
 ## Push and approvals
 
 - After unlock the app asks for permission to show alerts, registers for remote notifications and sends the hex token to `POST /api/gate/push/apns` with the device session. A new token (the system rotates it) is sent again; an unchanged one is not. A failed send is retried the next time the session opens. The gate keeps one live token per device.
 - If you decline alerts the app sends no token, so the gate has nothing to push to.
 - A payload is accepted only when it has exactly the gate's shape: top-level keys `aps`, `category`, `id` and `v` (1), a known category (`approval_waiting`, `recovery_started`, `execution_not_run`), and an `aps` dictionary with nothing beyond the category, `mutable-content` and a `loc-key` alert for the same category. Anything else is ignored: no banner, no tap handling. The payload carries no message text; the banner text comes from the app's own `Localizable.strings`.
-- Tapping a notification fetches the pending approvals from the gate (`GET /api/gate/approvals`, never the payload) and opens the web app: the card whose id matches, else the only pending approval, else the queue when several are waiting. With nothing pending the app says so in a plain message. The gate's push `id` is a fresh id per event, not an approval id, so today the single-pending and queue routes are the ones that run; the match applies once the gate sends approval ids. Approvals are signed in the web app, not here.
+- Tapping a notification fetches the pending approvals from the gate (`GET /api/gate/approvals`, never the payload) and opens the web app: the card whose id matches, else the only pending approval, else the queue when several are waiting. With nothing pending the app says so in a plain message. For a waiting approval the push `id` is the newest pending approval's id, so the tap opens that approval when several wait; the single-pending and queue fallbacks cover a push whose approval is no longer pending. Approvals are signed in the web app, not here.
 - A tap that arrives while the app is locked or still launching waits for the unlock, then runs.
-- When the gate refuses the session (revoked or signed out) the app checks the session, which sends it back to enrolment; at that point it unregisters from remote notifications and clears delivered notifications. The gate removes a device's tokens when the device is revoked, and drops a token that APNs reports as dead. The gate has no unregister route, so a device that only locks keeps its token until one of those happens.
+- When the gate refuses the session (revoked or signed out) the app checks the session, which sends it back to enrolment; at that point it unregisters from remote notifications and clears delivered notifications. Before it forgets the key and the session cookie, the app asks the gate to remove this device's token (`POST /api/gate/push/apns/remove`, body `{}`); the local cleanup runs whether or not the gate answers. The gate also removes a device's tokens when the device is revoked, and drops a token that APNs reports as dead. A device that only locks keeps its token.
 - The `aps-environment` entitlement is `development` in `Eido/Eido.entitlements`. Automatic signing swaps in `production` for an archive distributed through TestFlight.
 
 ## TestFlight

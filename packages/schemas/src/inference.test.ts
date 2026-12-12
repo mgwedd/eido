@@ -42,6 +42,7 @@ describe("inference task kinds", () => {
       "extraction.document_type",
       "propose.intents",
       "propose.sensitivity",
+      "voice.turn",
     ]) {
       expect(validateInferenceTaskKind(kind).ok, kind).toBe(true)
     }

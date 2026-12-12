@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import { validateGateUndoResult } from "@eido/schemas"
 
 /** The gate's undo route for one execution; the id is the executed intent's id. */
@@ -31,7 +32,7 @@ export type UndoOutcome = "confirmed" | "unconfirmed" | "unauthenticated"
  */
 export async function requestUndo(executionId: string): Promise<UndoOutcome> {
   try {
-    const response = await fetch(undoUrl(executionId), {
+    const response = await tracedFetch(undoUrl(executionId), {
       method: "POST",
       cache: "no-store",
       headers: { "content-type": "application/json" },
