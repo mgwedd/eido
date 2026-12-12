@@ -549,6 +549,13 @@ const VALID: Record<string, unknown> = {
   },
 }
 
+VALID["messages.send"] = {
+  conversation: "iMessage;-;ada@example.invalid",
+  to: "ada@example.invalid",
+  service: "iMessage",
+  text: "Dinner is at seven.",
+}
+
 const EXPECTED_KINDS = Object.keys(VALID)
 
 function intent(kind: string, args: unknown = VALID[kind]) {
@@ -1376,5 +1383,31 @@ describe("edit form pickers (#991)", () => {
       validateCoreApiFileFolders({ folders: [""], truncated: false }).ok
     ).toBe(false)
     expect(validateCoreApiFileFolders({ folders: [] }).ok).toBe(false)
+  })
+})
+
+describe("messages.send (#1148)", () => {
+  const send = (args: Record<string, unknown>) =>
+    validateIntent({
+      kind: "messages.send",
+      args: { ...(VALID["messages.send"] as object), ...args },
+    })
+
+  test.each([
+    ["a service other than iMessage or SMS", { service: "WhatsApp" }],
+    ["an empty text", { text: "" }],
+    ["a text over 20000 characters", { text: "x".repeat(20001) }],
+    ["a recipient with a space", { to: "ada example" }],
+    ["a missing conversation", { conversation: undefined }],
+  ])("rejects %s", (_name, args) => {
+    expect(send(args).ok).toBe(false)
+  })
+
+  test("rejects an argument the schema does not name", () => {
+    expect(send({ attachments: ["a.png"] }).ok).toBe(false)
+  })
+
+  test("accepts SMS and a text of exactly 20000 characters", () => {
+    expect(send({ service: "SMS", text: "x".repeat(20000) }).ok).toBe(true)
   })
 })

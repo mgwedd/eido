@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateSessionBridgeRequest",
-  "description": "One request the gate sends to the session bridge (apps/helper/README.md, #826). An eventkit or things write carries idempotencyKey (the intent id, or <id>:undo): the bridge claims the key before it runs the write and answers a second request with the same key from its journal, never running the write again (#911). A read does not send a key, and a file op never does. A status op carries no fields and asks the bridge for its build hash (#964).",
+  "description": "One request the gate sends to the session bridge (apps/helper/README.md, #826). An eventkit or things write carries idempotencyKey (the intent id, or <id>:undo): the bridge claims the key before it runs the write and answers a second request with the same key from its journal, never running the write again (#911). A messages_send op always carries its key, names the one recipient handle, the service and the text, and runs the one AppleScript the bridge embeds and pins by hash (ADR 0014, decision 8): the gate sends no script. A read does not send a key, and a file op never does. A status op carries no fields and asks the bridge for its build hash (#964).",
   "oneOf": [
     {
       "type": "object",
@@ -27,6 +27,25 @@
         }
       },
       "required": ["op", "script", "sha256", "argv"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": { "const": "messages_send" },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320,
+          "pattern": "^[!-~]+$"
+        },
+        "service": { "enum": ["iMessage", "SMS"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "idempotencyKey": {
+          "$ref": "gate-session-bridge-idempotency-key.schema.json"
+        }
+      },
+      "required": ["op", "to", "service", "text", "idempotencyKey"],
       "additionalProperties": false
     },
     {

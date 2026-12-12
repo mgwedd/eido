@@ -49,12 +49,13 @@ public enum ReaderRequest: Equatable, Sendable {
   case conversations
   case sync(chats: [String], cursor: SyncCursor?, limit: Int)
   case present(chats: [String], guids: [String])
+  case tail(chat: String, limit: Int)
 
   /// The owner's own uid may use these, which return no identifiers or text.
   var ownerMayUse: Bool {
     switch self {
     case .status, .doctor: return true
-    case .conversations, .sync, .present: return false
+    case .conversations, .sync, .present, .tail: return false
     }
   }
 
@@ -81,6 +82,11 @@ public enum ReaderRequest: Equatable, Sendable {
         let guids = guidList(object["guids"], max: 5_000)
       else { return nil }
       return .present(chats: chats, guids: guids)
+    case "tail":
+      guard keys == ["op", "chat", "limit"], let chat = object["chat"] as? String,
+        isWireGUID(chat), let limit = integer(object["limit"]), (1...50).contains(limit)
+      else { return nil }
+      return .tail(chat: chat, limit: Int(limit))
     default: return nil
     }
   }
@@ -179,6 +185,8 @@ public final class ReaderHandler: Sendable {
         if reply.count <= responseLimit || size == 1 { return reply }
         size = max(1, size / 2)
       }
+    case .tail(let chat, let limit):
+      return try success(Tail(messages: try ChatDB(path: databasePath).tail(chat: chat, limit: limit)))
     case .present(let chats, let guids):
       return try success(Present(present: try ChatDB(path: databasePath).present(chats: chats, guids: guids)))
     }
@@ -217,6 +225,10 @@ private struct Doctor: Encodable {
 
 private struct Conversations: Encodable {
   let conversations: [Conversation]
+}
+
+private struct Tail: Encodable {
+  let messages: [Message]
 }
 
 private struct Present: Encodable {

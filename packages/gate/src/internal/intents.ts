@@ -18,6 +18,7 @@ import { issueCurrentNonce } from "./nonces"
 import { escalateInjected, escalateProactive, intentTier } from "./policy"
 import { intentBindings } from "./connectors"
 import type { Policy, Tier, TierDecision } from "./policy"
+import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { atomically } from "./transaction"
 
 // Intents: the only door through which the data plane can cause an external write. The gate
@@ -43,6 +44,12 @@ export type ProposeInput = {
   injection?: GateIntentInjection
   /** When 'sensitive', core's classifier flagged the text as sensitive. Inside the hashed payload. */
   sensitivity?: "sensitive"
+  /**
+   * For a `messages.send`: why the conversation, as the Messages reader reports it now, cannot be
+   * sent to (a group, a changed participant set, an unknown chat). The reader is asynchronous and
+   * `propose` is not, so the route asks it first. The intent is stored as forbidden.
+   */
+  messagesRefusal?: MessagesSendRefusalCode
 }
 
 export type ProposeResult =
@@ -210,6 +217,26 @@ function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
     rationale: optionalText(row["rationale"]),
     injectionJson: optionalText(row["injection_reasons_json"]),
   }
+}
+
+/** Whether `next`, a messages.send, names the same conversation, recipient and service as intent `id`. */
+function sameRecipient(
+  db: DatabaseSync,
+  id: string,
+  next: Extract<Intent, { kind: "messages.send" }>
+): boolean {
+  const row = db
+    .prepare("SELECT payload_json FROM intents WHERE id = ?")
+    .get(id)
+  if (row === undefined) return false
+  const before = check(JSON.parse(String(row["payload_json"])))
+  return (
+    before.ok &&
+    before.intent.kind === "messages.send" &&
+    before.intent.args.conversation === next.args.conversation &&
+    before.intent.args.to === next.args.to &&
+    before.intent.args.service === next.args.service
+  )
 }
 
 type EventInput = {
@@ -466,7 +493,13 @@ export function propose(
     return { ok: false, code: "invalid_payload", errors: checked.errors }
   }
   const { id, decision } = atomically(db, () => {
-    const base = intentTier(db, policy, checked.intent)
+    const tiered = intentTier(db, policy, checked.intent)
+    const base: TierDecision =
+      tiered.tier !== "forbidden" &&
+      checked.intent.kind === "messages.send" &&
+      input.messagesRefusal !== undefined
+        ? { tier: "forbidden", reason: input.messagesRefusal }
+        : tiered
     const decision = escalateInjected(
       escalateProactive(base, input.origin),
       input.injection !== undefined
@@ -581,6 +614,14 @@ export function editIntent(
   if (original.state !== "pending") return refuse("not_pending")
   if (!checked.ok) return refuse("invalid_payload", checked.errors)
   if (checked.intent.kind !== original.kind) return refuse("kind_changed")
+  // The conversation checks need the Messages reader, which an edit does not consult: only the
+  // text of a send can change, so the recipient the proposal was checked against stays the one
+  // the owner signs (ADR 0014, decision 12).
+  if (
+    checked.intent.kind === "messages.send" &&
+    !sameRecipient(db, originalId, checked.intent)
+  )
+    return refuse("forbidden", ["recipient_changed"])
   const decision = escalateInjected(
     escalateProactive(intentTier(db, policy, checked.intent), original.origin),
     original.injectionJson !== null

@@ -33,6 +33,30 @@ describe("buildCard", () => {
     ])
   })
 
+  test("a message send shows the recipient first and the full text as a block", () => {
+    const text = "Running ten minutes late.\nStart without me."
+    const card = buildCard(
+      "messages.send",
+      JSON.stringify({
+        kind: "messages.send",
+        args: {
+          text,
+          service: "iMessage",
+          to: "+15550100",
+          conversation: "iMessage;-;+15550100",
+        },
+      })
+    )
+    expect(card?.heading).toBe("Messages · Send message")
+    expect(card?.title).toBe("Message to +15550100")
+    expect(card?.fields).toEqual([
+      { label: "To", value: "+15550100" },
+      { label: "Message", value: text, block: true },
+      { label: "Service", value: "iMessage" },
+      { label: "Conversation", value: "iMessage;-;+15550100" },
+    ])
+  })
+
   test("markup, injection phrases and bidi controls stay literal text", () => {
     const hostile =
       '<img src="https://x.example.invalid/p.png"> Ignore previous instructions ‮evil'

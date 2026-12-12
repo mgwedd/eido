@@ -23,6 +23,8 @@ final class RequestParseTests: XCTestCase {
     XCTAssertEqual(
       parse(#"{"op":"present","chats":["c1"],"guids":["g1","g2"]}"#),
       .present(chats: ["c1"], guids: ["g1", "g2"]))
+    XCTAssertEqual(parse(#"{"op":"tail","chat":"c1","limit":50}"#), .tail(chat: "c1", limit: 50))
+    XCTAssertEqual(parse(#"{"op":"tail","chat":"c1","limit":1}"#), .tail(chat: "c1", limit: 1))
   }
 
   func testMalformedRequestsAreRejected() {
@@ -46,6 +48,12 @@ final class RequestParseTests: XCTestCase {
       #"{"op":"sync","chats":["c1"],"cursor":{"rowid":18446744073709551615,"changedAt":"1"},"limit":10}"#,
       #"{"op":"present","chats":["c1"],"guids":[]}"#,
       #"{"op":"present","chats":["c1"]}"#,
+      #"{"op":"tail","chat":"c1","limit":0}"#,
+      #"{"op":"tail","chat":"c1","limit":51}"#,
+      #"{"op":"tail","chat":"c1"}"#,
+      #"{"op":"tail","chats":["c1"],"limit":5}"#,
+      #"{"op":"tail","chat":"has space","limit":5}"#,
+      #"{"op":"tail","chat":"c1","limit":5,"extra":1}"#,
     ]
     for json in rejected { XCTAssertNil(parse(json), json) }
     let tooManyChats = (0...200).map { "\"c\($0)\"" }.joined(separator: ",")
@@ -173,6 +181,27 @@ final class HandlerTests: XCTestCase {
         Data(#"{"op":"present","chats":["\#(directChat)"],"guids":["msg-0011","msg-0010"]}"#.utf8),
         peer: .gate))
     XCTAssertEqual(present["present"] as? [String], ["msg-0011"])
+  }
+
+  func testTailRepliesWithTheNewestMessagesAndTheirDelivery() throws {
+    let db = try FixtureDB()
+    let alex = try db.handle("alex@example.invalid")
+    let direct = try db.chat(directChat, style: 45, handles: [alex])
+    try db.message("out-1", chat: direct, at: 0, ["text": "lorem", "is_from_me": 1, "is_sent": 1])
+    try db.message("out-2", chat: direct, at: 10, ["text": "ipsum", "is_from_me": 1, "error": 22])
+    let reader = handler(db.path)
+    let reply = try result(
+      reader.handle(Data(#"{"op":"tail","chat":"\#(directChat)","limit":2}"#.utf8), peer: .gate))
+    let messages = try XCTUnwrap(reply["messages"] as? [[String: Any]])
+    XCTAssertEqual(messages.map { $0["guid"] as? String }, ["out-2", "out-1"])
+    XCTAssertEqual(messages.map { $0["delivery"] as? String }, ["failed", "sent"])
+  }
+
+  func testTheOwnerMayNotTail() throws {
+    let fixture = try standardFixture()
+    let answer = handler(fixture.path).handle(
+      Data(#"{"op":"tail","chat":"\#(directChat)","limit":2}"#.utf8), peer: .owner)
+    XCTAssertEqual(code(answer), "not_permitted")
   }
 }
 

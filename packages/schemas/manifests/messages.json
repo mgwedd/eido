@@ -27,6 +27,16 @@
       "sensitivity": "sensitive",
       "untrustedOutput": true,
       "authScopes": ["Messages"]
+    },
+    {
+      "name": "send_message",
+      "effect": "write",
+      "reversibility": "irreversible",
+      "defaultTier": "approval",
+      "intentKind": "messages.send",
+      "sensitivity": "sensitive",
+      "untrustedOutput": false,
+      "authScopes": ["Messages"]
     }
   ],
   "triggers": [

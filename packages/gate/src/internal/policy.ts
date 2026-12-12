@@ -19,6 +19,8 @@ import type {
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import { approvedFileRoot } from "./files/file-roots"
+import { approvedMessagesAllowlist } from "./messages/allowlist"
+import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { withControlView } from "./control-checkpoint"
 import type { ControlView } from "./control-checkpoint"
 import {
@@ -182,6 +184,7 @@ export type ForbiddenReason =
   | "root_not_allowed"
   | "connector_disabled"
   | "event_not_found"
+  | MessagesSendRefusalCode
 
 export type TierDecision =
   { tier: ConfigTier } | { tier: "forbidden"; reason: ForbiddenReason }
@@ -287,6 +290,8 @@ export function kindTier(
   if (kind.startsWith("apple.")) return { tier: "approval" }
   // Moving a file to Trash always needs approval; a forbidden manifest was refused above.
   if (kind === "file.delete") return { tier: "approval" }
+  // A sent message cannot be recalled, so it is signed every time (ADR 0014, decision 9).
+  if (kind === "messages.send") return { tier: "approval" }
   if (configured === "auto" && operation.reversibility !== "reversible") {
     return { tier: "approval" }
   }
@@ -331,6 +336,15 @@ function changesEventWithGuests(
     : decision
 }
 
+/** Whether `guid` is on the verified, owner-signed Messages allowlist; false when it is not or cannot be verified. */
+function onMessagesAllowlist(db: DatabaseSync, guid: string): boolean {
+  try {
+    return approvedMessagesAllowlist(db).conversations.includes(guid)
+  } catch {
+    return false
+  }
+}
+
 /** The tier of one validated intent: the kind's tier, then the payload rules in code. */
 export function intentTier(
   db: DatabaseSync,
@@ -353,6 +367,12 @@ export function intentTier(
       if (approvedFileRoot(db, intent.args.root) === undefined) {
         return forbidden("root_not_allowed")
       }
+      break
+    case "messages.send":
+      // The conversation must be on the owner-signed allowlist. An unverified list is as good as
+      // none: the send is refused, never allowed on a list the gate cannot trust.
+      if (!onMessagesAllowlist(db, intent.args.conversation))
+        return forbidden("conversation_not_allowed")
       break
     case "calendar.create":
       if (hasOtherGuest(intent.args.guests, policy.ownerAddresses)) {

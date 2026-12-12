@@ -32,6 +32,8 @@ import { appleDestination } from "./apple/destinations"
 import { APPLE_CONNECTOR } from "./apple/apple-routes"
 import { thingsDestination } from "./things/destinations"
 import { THINGS_CONNECTOR } from "./things/things-routes"
+import { MESSAGES_SEND_DESTINATION } from "./messages/destinations"
+import { MESSAGES_CONNECTOR } from "./messages/routes"
 
 /** Provider representation before the gate takes an immutable canonical snapshot. */
 export type UpstreamRequest = { method: string; url: string; body: unknown }
@@ -68,8 +70,25 @@ export interface UpstreamWriter {
    * "eventkit": only the apple-eventkit connector's four fixed native destinations; no network egress.
    * "things": only the things connector's fixed THINGS_DESTINATIONS; the write is an AppleScript run
    * in the owner's session (#1013), with no network egress.
+   * "messages": only the messages connector's one fixed MESSAGES_SEND_DESTINATION; the send is an
+   * AppleScript run in the owner's session through the session bridge (ADR 0014), with no network
+   * egress.
    */
-  channel?: "bridge" | "eventkit" | "things"
+  channel?: "bridge" | "eventkit" | "things" | "messages"
+}
+
+/**
+ * A write the gate refused to send after the claim, with a code of its own. The transport throws
+ * it before any byte reaches the session bridge, so nothing was sent; the executor records the
+ * intent as failed with `code`, not as an upstream error (ADR 0014, decision 12).
+ */
+export class WriteRefusedError extends Error {
+  readonly code: string
+  constructor(code: string) {
+    super(`write refused: ${code}`)
+    this.name = "WriteRefusedError"
+    this.code = code
+  }
 }
 
 /**
@@ -449,6 +468,37 @@ function thingsConfigured(db: DatabaseSync, connector: string): boolean {
   )
 }
 
+/**
+ * Messages sends run only for the messages connector whose pinned manifest uses Full Disk Access
+ * (the reader's grant) and declares no egress: the send drives the local Messages app and reaches
+ * no network.
+ */
+function messagesConfigured(db: DatabaseSync, connector: string): boolean {
+  const manifest = getPinnedManifest(db, connector)
+  return (
+    connector === MESSAGES_CONNECTOR &&
+    manifest?.auth.type === "macos-full-disk-access" &&
+    manifest.egress.hosts.length === 0 &&
+    (manifest.egress.local?.length ?? 0) === 0
+  )
+}
+
+/** The one destination of `messages.send`, which must name the operation it is pinned to. */
+function messagesWriteDestination(
+  kind: Intent["kind"],
+  operation: string,
+  request: UpstreamRequest
+): string {
+  if (
+    kind !== "messages.send" ||
+    request.method !== "POST" ||
+    request.url !== MESSAGES_SEND_DESTINATION ||
+    MESSAGES_SEND_DESTINATION !== `messages:${operation}`
+  )
+    throw new Error("unpinned Messages route")
+  return MESSAGES_SEND_DESTINATION
+}
+
 /** The one destination of a Things intent kind, which must name the operation it is pinned to. */
 function thingsWriteDestination(
   kind: Intent["kind"],
@@ -581,7 +631,11 @@ export function createExecutor(
       ? unsent(id, direction, connector)
       : outcomeUnknown(error)
         ? unknown(id, direction)
-        : fail(id, direction, code)
+        : fail(
+            id,
+            direction,
+            error instanceof WriteRefusedError ? error.code : code
+          )
 
   function prepare(id: string, direction: Direction): Ready | ExecutionResult {
     const stored = readIntent(db, id)
@@ -617,7 +671,9 @@ export function createExecutor(
     }
     if (
       direction === "execute" &&
-      (intent.kind === "email.untrash" || intent.kind.startsWith("apple.")) &&
+      (intent.kind === "email.untrash" ||
+        intent.kind.startsWith("apple.") ||
+        intent.kind === "messages.send") &&
       stored.tier !== "approval"
     )
       return refuse(id, direction, "invalid_state")
@@ -736,6 +792,8 @@ export function createExecutor(
       return refuse(id, direction, "connector_misconfigured")
     if (writer.channel === "things" && !thingsConfigured(db, connector))
       return refuse(id, direction, "connector_misconfigured")
+    if (writer.channel === "messages" && !messagesConfigured(db, connector))
+      return refuse(id, direction, "connector_misconfigured")
     return { intent, writer, stored, connector, operation }
   }
 
@@ -763,7 +821,9 @@ export function createExecutor(
             ? eventkitDestination(intent.kind, operation, snapshot)
             : writer.channel === "things"
               ? thingsWriteDestination(intent.kind, operation, snapshot)
-              : writeDestination(db, connector, operation, snapshot)
+              : writer.channel === "messages"
+                ? messagesWriteDestination(intent.kind, operation, snapshot)
+                : writeDestination(db, connector, operation, snapshot)
       if (destination !== snapshot.url) throw new Error("noncanonical target")
       const decoded = await writer.intentFromRequest(
         Object.freeze({ ...snapshot, body: parse(snapshot.body) }),

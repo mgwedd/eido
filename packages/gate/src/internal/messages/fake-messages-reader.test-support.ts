@@ -74,12 +74,14 @@ export type ReaderCall =
       limit: number
     }
   | { op: "present"; chats: string[]; guids: string[] }
+  | { op: "tail"; chat: string; limit: number }
 
 export type FakeReaderAnswers = {
   status?: () => MessagesReaderStatus
   conversations?: () => MessagesConversation[]
   sync?: (chats: readonly string[]) => MessagesReaderSyncPage
   present?: (chats: readonly string[], guids: readonly string[]) => string[]
+  tail?: (chat: string, limit: number) => MessagesMessage[]
 }
 
 /**
@@ -128,6 +130,12 @@ export function fakeMessagesReader(
       calls.push({ op: "present", chats: [...chats], guids: [...guids] })
       return run(() =>
         answers.present === undefined ? [] : answers.present(chats, guids)
+      )
+    },
+    tail: (chat, limit) => {
+      calls.push({ op: "tail", chat, limit })
+      return run(() =>
+        answers.tail === undefined ? [] : answers.tail(chat, limit)
       )
     },
   }
