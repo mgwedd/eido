@@ -23,8 +23,9 @@ final class FakePushSystem: PushSystem {
     func open(_ url: URL) { opened.append(url) }
 }
 
-/// A gate that answers the two routes push uses, and checks the bodies the way the gate does:
-/// `POST /push/apns` takes exactly `{token}` with 32 to 100 bytes of hex.
+/// A gate that answers the routes push uses, and checks the bodies the way the gate does:
+/// `POST /push/apns` takes exactly `{token}` with 32 to 100 bytes of hex, and
+/// `POST /push/apns/remove` takes exactly `{}` and drops the session's device's tokens.
 final class FakePushGate: @unchecked Sendable {
     private let lock = NSLock()
     private var _pending: [String] = []
@@ -32,17 +33,25 @@ final class FakePushGate: @unchecked Sendable {
     private var _approvalsStatus = 200
     private var _reachable = true
     private var _tokens: [String] = []
+    private var _removeStatus = 200
+    private var _removals = 0
 
-    func configure(pending: [String]? = nil, apnsStatus: Int? = nil, approvalsStatus: Int? = nil, reachable: Bool? = nil) {
+    func configure(
+        pending: [String]? = nil, apnsStatus: Int? = nil, approvalsStatus: Int? = nil, removeStatus: Int? = nil,
+        reachable: Bool? = nil
+    ) {
         lock.withLock {
             if let pending { _pending = pending }
             if let apnsStatus { _apnsStatus = apnsStatus }
+            if let removeStatus { _removeStatus = removeStatus }
             if let approvalsStatus { _approvalsStatus = approvalsStatus }
             if let reachable { _reachable = reachable }
         }
     }
 
     var tokens: [String] { lock.withLock { _tokens } }
+    /// How many removals the gate accepted.
+    var removals: Int { lock.withLock { _removals } }
 
     /// How many times the app asked for the waiting approvals.
     var approvalReads: Int { transport.requests.filter { $0.url?.path == "/api/gate/approvals" }.count }
@@ -68,6 +77,19 @@ final class FakePushGate: @unchecked Sendable {
             }
             lock.withLock { _tokens.append(token) }
             return (201, Data(#"{"id":"row-1"}"#.utf8))
+        case ("POST", "/api/gate/push/apns/remove"):
+            let status = lock.withLock { _removeStatus }
+            guard status == 200 else { return (status, Data()) }
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            guard request.value(forHTTPHeaderField: "Content-Type") == "application/json", body?.isEmpty == true
+            else { return (400, Data()) }
+            let removed = lock.withLock {
+                let removed = _tokens.count
+                _tokens.removeAll()
+                _removals += 1
+                return removed
+            }
+            return (200, Data(#"{"removed":\#(removed)}"#.utf8))
         default:
             return (404, Data())
         }
@@ -213,19 +235,58 @@ struct PushCoordinatorTests {
         #expect(t.system.registrations == 2)
     }
 
+    @Test("signing out asks the gate to drop this device's token, then stops push here")
+    func signOut() async throws {
+        let t = try Self()
+        await t.coordinator.phaseChanged(Self.ready)
+        await t.coordinator.tokenReceived(token(0x09))
+        await t.coordinator.signOut()
+        #expect(t.gate.removals == 1)
+        #expect(t.gate.tokens.isEmpty)
+        let removal = try #require(t.gate.transport.requests.last)
+        #expect(removal.url?.path == "/api/gate/push/apns/remove")
+        #expect(removal.httpBody.map { String(decoding: $0, as: UTF8.self) } == "{}")
+        #expect(t.system.unregistrations == 1)
+        #expect(t.system.clears == 1)
+        await t.coordinator.tokenReceived(token(0x0A))
+        #expect(t.gate.tokens.isEmpty)
+    }
+
+    @Test("sign-out still stops push here when the gate refuses or cannot be reached")
+    func signOutWithoutGate() async throws {
+        for configure in [{ (gate: FakePushGate) in gate.configure(removeStatus: 403) },
+                          { (gate: FakePushGate) in gate.configure(reachable: false) }] {
+            let t = try Self()
+            await t.coordinator.phaseChanged(Self.ready)
+            await t.coordinator.tokenReceived(token(0x0B))
+            configure(t.gate)
+            await t.coordinator.signOut()
+            #expect(t.gate.removals == 0)
+            #expect(t.system.unregistrations == 1)
+            #expect(t.system.clears == 1)
+            #expect(t.refused.value == 0)
+            t.gate.configure(reachable: true)
+            await t.coordinator.tokenReceived(token(0x0C))
+            #expect(t.gate.tokens == [tokenHex(0x0B)])
+        }
+    }
+
     // MARK: Taps
 
-    @Test("a tap loads the waiting approvals from the gate and opens the card whose id matches")
+    @Test("with several waiting, a tap opens exactly the approval the push names")
     func opensMatchingApproval() async throws {
         let t = try Self()
-        t.gate.configure(pending: ["intent-a", "evt-1"])
+        let named = "5e0c7a52-2b1f-4c3d-8e9a-0f1b2c3d4e5f"
+        t.gate.configure(pending: ["a1d0e6f4-0000-4000-8000-000000000001", named, "c9b8a7f6-0000-4000-8000-000000000003"])
         await t.coordinator.phaseChanged(Self.ready)
-        await t.coordinator.tapped(try t.event(.approvalWaiting))
-        #expect(t.system.opened.map(\.absoluteString) == ["https://eido.example.invalid:8443/queue?intent=evt-1"])
+        await t.coordinator.tapped(try t.event(.approvalWaiting, id: named))
+        #expect(t.system.opened.map(\.absoluteString) == [
+            "https://eido.example.invalid:8443/queue?intent=5e0c7a52-2b1f-4c3d-8e9a-0f1b2c3d4e5f",
+        ])
         #expect(t.gate.approvalReads == 1)
     }
 
-    @Test("an event id is fresh, so one approval waiting is the one the tap opens")
+    @Test("a push naming an approval no longer waiting, with one other waiting, opens that one")
     func opensTheOnlyApproval() async throws {
         let t = try Self()
         t.gate.configure(pending: ["intent-a"])
@@ -234,7 +295,7 @@ struct PushCoordinatorTests {
         #expect(t.system.opened.map(\.absoluteString) == ["https://eido.example.invalid:8443/queue?intent=intent-a"])
     }
 
-    @Test("with several waiting and none matching, the tap opens the queue")
+    @Test("with several waiting and none the one the push names, the tap opens the queue")
     func opensTheQueue() async throws {
         let t = try Self()
         t.gate.configure(pending: ["intent-a", "intent-b"])

@@ -13,6 +13,7 @@ struct EidoApp: App {
             gate: { [weak model] in model?.gateClient() }, origin: { [weak model] in model?.origin },
             system: LivePushSystem(), sessionRefused: { [weak model] in await model?.refreshSession() })
         PushBridge.shared.coordinator = push
+        model.signingOut = { [weak push] in await push?.signOut() }
         _model = State(initialValue: model)
         _push = State(initialValue: push)
     }

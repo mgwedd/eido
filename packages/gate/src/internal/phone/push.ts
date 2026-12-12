@@ -3,7 +3,11 @@ import {
   validateGatePushReceipts,
   validateGatePushRegistration,
 } from "@eido/schemas"
-import { isLiveDevice, registerApnsToken } from "../apns-tokens"
+import {
+  isLiveDevice,
+  registerApnsToken,
+  unregisterApnsTokens,
+} from "../apns-tokens"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import {
@@ -139,4 +143,47 @@ export async function registerApns(
     checked.value.token.toLowerCase()
   )
   return { status: 201, body: { id } }
+}
+
+/**
+ * The calling device stops native push (#1199): the app calls it as it signs out. It removes the
+ * live tokens of the session's own device credential and nothing else; the body is `{}`, so a
+ * request cannot name a token or another device. Works whether or not APNs is configured, and
+ * again after the tokens are gone (`removed: 0`). The answer is a count, never a token.
+ */
+export async function unregisterApns(
+  state: PhoneState,
+  request: GateRequest,
+  now: Clock
+): Promise<Reply> {
+  const credentialId = sessionCredential(
+    state.db,
+    sessionToken(request.headers.cookie),
+    now
+  )
+  if (credentialId === undefined)
+    return apiError(401, "unauthenticated", "no session")
+  if (!isLiveDevice(state.db, credentialId))
+    return apiError(403, "forbidden", "only an enrolled device has a token")
+  const body = await jsonBody(request)
+  if (!body.ok) return body.reply
+  if (!isEmptyObject(body.value))
+    return apiError(
+      400,
+      "invalid_request",
+      "the body is {}: a device removes only its own tokens"
+    )
+  return {
+    status: 200,
+    body: { removed: unregisterApnsTokens(state.db, credentialId) },
+  }
+}
+
+function isEmptyObject(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 0
+  )
 }
