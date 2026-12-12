@@ -18,6 +18,10 @@
 //   boot       what the agent runs first: `prod --background`, unless a stack process already runs
 //   heal       what the agent runs every minute after that: when the gate or web crashed while
 //              another stack process still runs, it starts the stack again
+// `pnpm stack:update`: after a git pull, `pnpm install --frozen-lockfile` (which regenerates the
+//   schema validators), then `restart`: stop the stack and start it on the new code. With the login
+//   agent installed it loads the agent again, so the supervisor runs the new code too and its boot
+//   starts prod; without it, prod starts in the background. Split mode's daemons are left alone.
 // `pnpm stack:bootstrap` (#648): the whole first run as one command, safe to rerun. It installs the
 //   dependencies, installs the pinned llama-server build (no model: that is the Admin page's job),
 //   runs setup, starts the prod stack, registers the login agent (macOS) and ends by printing the
@@ -153,7 +157,7 @@ export type Deps = {
 }
 
 const USAGE =
-  "usage: stack dev|prod|stop|status|doctor [--no-serve] [--background] | setup | bootstrap | install | uninstall | boot | heal | gate assistant-link|connect|enrol-code|passkeys [args]"
+  "usage: stack dev|prod|stop|status|doctor [--no-serve] [--background] | setup | bootstrap | install | uninstall | boot | heal | restart | gate assistant-link|connect|enrol-code|passkeys [args]"
 
 export const GATE_SCRIPTS = [
   "assistant-link",
@@ -187,6 +191,7 @@ export type Parsed =
         | "uninstall"
         | "boot"
         | "heal"
+        | "restart"
       flags: Flags
     }
   | { command: "gate"; script: GateScript; args: string[] }
@@ -203,7 +208,8 @@ export function parseArgs(argv: readonly string[]): Parsed | undefined {
     command === "install" ||
     command === "uninstall" ||
     command === "boot" ||
-    command === "heal"
+    command === "heal" ||
+    command === "restart"
   )
     return rest.length === 0
       ? { command, flags: { serve: true, background: false } }
@@ -746,18 +752,35 @@ export function writeAgentPlist(deps: Deps): void {
   )
 }
 
+/** How long install waits for launchd to finish tearing down the old job after bootout. */
+export const AGENT_UNLOAD_WAIT_MS = 10_000
+const AGENT_UNLOAD_POLL_MS = 250
+/** Bootstrap tries, a second apart: launchd can refuse one (error 5) just after an unload. */
+const BOOTSTRAP_TRIES = 3
+
 async function installAgent(deps: Deps): Promise<number> {
   const uid = agentUid(deps, "install")
   if (uid === undefined) return 1
   const paths = agentLayout(deps.home)
-  // bootstrap refuses a label that is already loaded, so a re-install boots the old job out first.
-  if ((await deps.exec("launchctl", agentPrintArgs(uid))).code === 0)
+  const loaded = async () =>
+    (await deps.exec("launchctl", agentPrintArgs(uid))).code === 0
+  // bootstrap refuses a label that is already loaded, so a re-install boots the old job out
+  // first. bootout returns before launchd has finished, so wait until the job is gone.
+  if (await loaded()) {
     await deps.exec("launchctl", agentBootoutArgs(uid))
+    const deadline = deps.clock.now() + AGENT_UNLOAD_WAIT_MS
+    while ((await loaded()) && deps.clock.now() < deadline)
+      await deps.clock.sleep(AGENT_UNLOAD_POLL_MS)
+  }
   writeAgentPlist(deps)
-  const run = await deps.exec(
+  let run = await deps.exec(
     "launchctl",
     agentBootstrapArgs(uid, paths.plistPath)
   )
+  for (let tries = 1; run.code !== 0 && tries < BOOTSTRAP_TRIES; tries++) {
+    await deps.clock.sleep(1000)
+    run = await deps.exec("launchctl", agentBootstrapArgs(uid, paths.plistPath))
+  }
   if (run.code !== 0) {
     deps.err(
       `FAIL: launchctl bootstrap: ${run.stderr.trim() || `exit ${run.code}`}`
@@ -805,6 +828,26 @@ async function boot(deps: Deps): Promise<number> {
     )
     return 0
   }
+  return await start(deps, "prod", { serve: true, background: true })
+}
+
+/**
+ * `stack:update`'s last step, once `pnpm install` has run: stop the stack, then start it on the
+ * new code. With the login agent's plist in place, the agent is loaded again (installAgent), so
+ * the supervisor itself runs the new code and its boot starts prod. Otherwise prod starts in the
+ * background. In split mode the plane's daemons keep running the code they were installed with.
+ */
+async function restart(deps: Deps): Promise<number> {
+  const stopped = await stop(deps)
+  if (stopped !== 0) return stopped
+  if (isSplit(deps))
+    deps.out(
+      "Split mode: the plane's gate and core keep their installed code; update them with the plane plan (infra/plane-split.md)."
+    )
+  const agentInstalled =
+    deps.platform === "darwin" &&
+    deps.files.exists(agentLayout(deps.home).plistPath)
+  if (agentInstalled) return await installAgent(deps)
   return await start(deps, "prod", { serve: true, background: true })
 }
 
@@ -1112,6 +1155,8 @@ export async function main(
         return await boot(withSettings)
       case "heal":
         return await heal(withSettings)
+      case "restart":
+        return await restart(withSettings)
       case "gate":
         return await gate(withSettings, parsed.script, parsed.args)
     }

@@ -70,6 +70,9 @@ export function world(
     agentLoaded?: boolean
     /** launchctl answers bootstrap or bootout with this failure. */
     launchctlFails?: "bootstrap" | "bootout"
+    /** After bootout, launchd still shows the job as loaded for this many prints, and refuses
+     *  a bootstrap meanwhile, as it does while the old job is being torn down. */
+    bootoutLag?: number
     uid?: number
     /** The gate reports a passkey on /passkey/status. */
     enrolled?: boolean
@@ -119,6 +122,7 @@ export function world(
   const serve: ServeConfig = structuredClone(options.serve ?? {})
   let builds = 0
   let agentLoaded = options.agentLoaded === true
+  let unloading = 0
   const launchctlCalls: string[] = []
   const planeLabels = {
     "com.eido.plane.gate": "gate",
@@ -154,6 +158,14 @@ export function world(
         )
       return { code: 113, stdout: "", stderr: "Could not find service" }
     }
+    if (
+      verb === "print" &&
+      unloading > 0 &&
+      target === "gui/501/com.eido.stack"
+    ) {
+      unloading--
+      return ok("gui/501/com.eido.stack = {\n\tstate = exiting\n}\n")
+    }
     if (verb === "print")
       return agentLoaded && target === "gui/501/com.eido.stack"
         ? ok(
@@ -165,11 +177,20 @@ export function world(
             stderr: `Could not find service in domain`,
           }
     if (verb === "bootstrap") {
+      if (unloading > 0) {
+        unloading--
+        return {
+          code: 5,
+          stdout: "",
+          stderr: "Bootstrap failed: 5: Input/output error",
+        }
+      }
       agentLoaded = true
       return ok()
     }
     if (verb === "bootout") {
       agentLoaded = false
+      unloading = options.bootoutLag ?? 0
       return ok()
     }
     return { code: 1, stdout: "", stderr: `unexpected: ${args.join(" ")}` }
