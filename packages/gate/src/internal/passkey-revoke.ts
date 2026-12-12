@@ -115,8 +115,10 @@ export function preparePasskeyRevoke(
 }
 
 class Refused extends Error {
-  constructor(readonly code: Exclude<RevokeRefusal, "verification_failed">) {
+  readonly code: Exclude<RevokeRefusal, "verification_failed">
+  constructor(code: Exclude<RevokeRefusal, "verification_failed">) {
     super(code)
+    this.code = code
   }
 }
 
