@@ -626,12 +626,12 @@ The relay's agent port, which the gate long-polls for tool calls. Unset means th
 
 ### `EIDO_ASSISTANT_SURFACES`
 
-Which tools the connector offers, as a comma-separated list.
+The most the connector may offer, as a comma-separated list of surfaces. Which tools are on within it is the owner-signed access table (Settings, Claude access; ADR 0019).
 
-- Default: `status` (approvals waiting and connector health, no content).
-- Values: any of `status`, `things`, `calendar_busy`, `reminders`, `proposals`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
+- Default: unset, which allows every surface; the signed table then decides, and with no table every low-sensitivity tool is on and every proposal waits for your passkey.
+- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
 - Change: `stack.env` (restart).
-- Risk: medium to high. Each name adds content the remote assistant can read; `proposals` lets it ask for writes, which always wait for your signed approval.
+- Risk: medium to high. It caps what a signed table can turn on; set it to keep a surface off even for someone holding your phone session.
 
 ## Messages
 

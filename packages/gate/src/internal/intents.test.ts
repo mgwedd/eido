@@ -456,6 +456,57 @@ describe("remote proposals (#1186)", () => {
   })
 })
 
+describe("remote proposals under the owner's policy approval (ADR 0019)", () => {
+  it("keeps an auto tier, audits that it did, and writes no escalation", () => {
+    const s = fresh()
+    const remote = ok(
+      propose(s.db, s.policy, {
+        intent: sample("calendar.create"),
+        origin: "reactive",
+        remote: true,
+        remoteApproval: "policy",
+      })
+    )
+    expect(remote).toMatchObject({ tier: "auto", state: "approved" })
+    const rows = auditRows(s.db).filter((r) => r.target === remote.intentId)
+    expect(rows.map((r) => r.action)).toContain("intent.remote_policy_tier")
+    expect(rows.map((r) => r.action)).not.toContain("intent.tier_escalated")
+    expect(
+      rows.find((r) => r.action === "intent.remote_policy_tier")?.detail_hash
+    ).toBe(payloadHash({ tier: "auto", payload_hash: remote.payloadHash }))
+  })
+
+  it("still waits for approval where the kind's tier or a floor says so, and still refuses what is forbidden", () => {
+    const s = fresh()
+    const input = (kind: Parameters<typeof sample>[0], extra = {}) => ({
+      intent: sample(kind, extra),
+      origin: "reactive" as const,
+      remote: true,
+      remoteApproval: "policy" as const,
+    })
+    expect(ok(propose(s.db, s.policy, input("email.send"))).tier).toBe(
+      "approval"
+    )
+    expect(
+      propose(s.db, s.policy, input("file.delete", { root: "secrets" }))
+    ).toMatchObject({ ok: false, code: "forbidden" })
+  })
+
+  it("still raises a proposal the injection check flags", () => {
+    const s = fresh()
+    const flagged = ok(
+      propose(s.db, s.policy, {
+        intent: sample("calendar.create"),
+        origin: "reactive",
+        remote: true,
+        remoteApproval: "policy",
+        injection: { reasons: ["fence-tag"] },
+      })
+    )
+    expect(flagged).toMatchObject({ tier: "approval", state: "pending" })
+  })
+})
+
 describe("injection flag", () => {
   it("raises an auto-tier proposal with an injection flag to pending approval; a clean one stays auto", () => {
     const s = fresh()

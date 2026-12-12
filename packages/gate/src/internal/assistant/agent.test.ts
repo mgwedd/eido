@@ -287,6 +287,62 @@ describe("startAssistantAgent", () => {
     }
   })
 
+  it("tells the relay again when the tools on offer change, without a new connection", async () => {
+    const fake = relay([
+      () => new Response(null, { status: 204 }),
+      () => new Response(null, { status: 204 }),
+      () => new Response(null, { status: 204 }),
+      () => new Response(null, { status: 204 }),
+    ])
+    let tools = "a"
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: 23927 },
+      token: () => Promise.resolve("tok-123"),
+      handle: () => Promise.resolve(undefined),
+      toolsFingerprint: () => {
+        const now = tools
+        // The owner signs a new access table after the second poll.
+        if (fake.polls() >= 2) tools = "b"
+        return now
+      },
+      log: () => undefined,
+      fetch: fake.fetchImpl,
+      sleep: noSleep,
+    })
+    await settle()
+    await agent.stop()
+    const announcements = fake.calls.filter((call) =>
+      call.url.endsWith("/agent/deliver")
+    )
+    // Once at the start, and once when the list changed.
+    expect(announcements).toHaveLength(2)
+  })
+
+  it("keeps the last announcement when the tool list cannot be read", async () => {
+    const fake = relay([
+      () => new Response(null, { status: 204 }),
+      () => new Response(null, { status: 204 }),
+    ])
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: 23927 },
+      token: () => Promise.resolve("t"),
+      handle: () => Promise.resolve(undefined),
+      toolsFingerprint: () => {
+        // Readable once, then unreadable: the gap is not a change.
+        if (fake.polls() >= 2) throw new Error("control state unverified")
+        return "a"
+      },
+      log: () => undefined,
+      fetch: fake.fetchImpl,
+      sleep: noSleep,
+    })
+    await settle()
+    await agent.stop()
+    expect(
+      fake.calls.filter((call) => call.url.endsWith("/agent/deliver"))
+    ).toHaveLength(1)
+  })
+
   it("logs a failed announcement by its reason alone", async () => {
     const events: Array<[string, unknown]> = []
     const fake = relay([() => new Response(null, { status: 204 })])

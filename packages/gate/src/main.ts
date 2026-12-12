@@ -90,6 +90,7 @@ import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
 import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
+import { grantedTools } from "./internal/assistant/access"
 import { createAssistantServer } from "./internal/assistant/mcp"
 import type { Clock } from "./internal/sessions"
 import {
@@ -1049,6 +1050,7 @@ export async function runGate(
       ...(bridge === undefined ? {} : { bridge }),
       fileHelper: nativeFiles,
       files: fileReads,
+      assistantSurfaces: config.assistant?.surfaces ?? [],
       db: gate.db,
       options: gate.options,
       webAuthn: gate.webAuthn,
@@ -1181,11 +1183,13 @@ export async function runGate(
     // The checkpoint may have verified while the gate was still starting.
     if (checkpoint?.denied() === undefined) onVerified()
     // The remote assistant link (#1186): outbound to the relay's loopback agent port only. Its
-    // reads run through the data-plane routes in process; its proposals always wait for approval.
+    // reads run through the data-plane routes in process. Which tools it offers, and whether a
+    // proposal may keep its own tier, follow the owner-signed access table (ADR 0019), read live.
     if (config.assistant !== undefined && secretVault !== undefined) {
       const vault = secretVault
+      const ceiling = config.assistant.surfaces
       const server = createAssistantServer({
-        surfaces: config.assistant.surfaces,
+        grants: () => grantedTools(state().db, ceiling),
         context: () => {
           const current = state()
           return {
@@ -1195,6 +1199,7 @@ export async function runGate(
             ...(current.notifyPending === undefined
               ? {}
               : { notifyPending: current.notifyPending }),
+            execute,
             now: () => now().getTime(),
           }
         },
@@ -1203,6 +1208,7 @@ export async function runGate(
         setting: config.assistant,
         token: () => vault.get(ASSISTANT_TOKEN_KEY),
         handle: server.handle,
+        toolsFingerprint: server.fingerprint,
         log,
       })
     }

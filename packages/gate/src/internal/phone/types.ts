@@ -10,6 +10,7 @@ import type { WebAuthnConfig } from "../webauthn"
 import type { ProbeSend } from "../push-notify"
 import type { NotRunOutcome } from "./execution-outcome"
 import type { MessagesReader } from "../messages/reader-client"
+import type { AssistantSurface } from "@eido/schemas"
 
 export type PhoneState = {
   db: DatabaseSync
@@ -48,4 +49,6 @@ export type PhoneState = {
   google?: GoogleConnect
   /** The Messages reader client (#1147); undefined off macOS or without the reader's env. */
   messages?: MessagesReader
+  /** The assistant connector's Mac-local ceiling (ADR 0019); empty when the link is not set up. */
+  assistantSurfaces?: readonly AssistantSurface[]
 }

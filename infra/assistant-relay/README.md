@@ -2,7 +2,7 @@
 
 Lets Claude reach eido as a custom connector, through the same connector as Things (#1186, [ADR 0018](../../docs/adr/0018-remote-assistant-connector.md)). eido is one upstream of this Mac's relay gateway, a [mac-mcp-relay](https://github.com/mgwedd/mac-mcp-relay) instance (named `mac`) that also serves Things. The gateway gives each upstream its own agent token, queue and OAuth scope, and Claude sees eido's tools as `eido__*`. The scripts here run mac-mcp-relay's with eido's settings. The gate dials out to the gateway on 127.0.0.1; nothing new listens on the gate.
 
-Claude sees only the surfaces you turn on, and every change it asks for waits in eido's approval queue for your passkey.
+Claude sees only the tools you leave on, and every change it asks for waits in eido's approval queue for your passkey unless you signed that tool to follow your own permission tiers.
 
 ## Setup
 
@@ -11,10 +11,9 @@ Claude sees only the surfaces you turn on, and every change it asks for waits in
 
    ```
    EIDO_ASSISTANT_RELAY_URL=http://127.0.0.1:23917
-   EIDO_ASSISTANT_SURFACES=status
    ```
 
-   `23917` is the gateway's agent port. Add `things`, `calendar_busy`, `reminders` or `proposals`, separated by commas, when you want them. Then re-run the host setup so pf lets the gate reach that port, and restart the gate.
+   `23917` is the gateway's agent port. Choose what Claude sees on the phone, in Settings, Claude access (ADR 0019): every planning tool is on by default and every change waits for your passkey unless you set that tool to follow your permission tiers. `EIDO_ASSISTANT_SURFACES` is an optional ceiling on the Mac; leave it unset to let the signed table decide. Then re-run the host setup so pf lets the gate reach that port, and restart the gate.
 
 3. Add eido to the gateway, as yourself:
 
@@ -26,7 +25,7 @@ Claude sees only the surfaces you turn on, and every change it asks for waits in
 
 4. In Claude, remove the old eido connector (the one ending `:10000/mcp`) if you had one. On the Things connector, `https://<this-mac>.<tailnet>.ts.net/mcp`, disconnect and connect again, and tick eido on the sign-in page.
 
-When the gate restarts with other surfaces, it tells the gateway its tool list may have changed, and the gateway passes that on to Claude.
+When you sign a new access table, or the gate restarts, it tells the gateway its tool list changed within a poll, and the gateway passes that on to Claude.
 
 ## Turning it off
 

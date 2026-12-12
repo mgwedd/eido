@@ -1,7 +1,17 @@
 import { afterEach, describe, expect, it } from "vitest"
 import type { AssistantSurface } from "@eido/schemas"
 import { verifyChain } from "../audit"
-import { auditRows, loggedText, setup } from "../test-fixtures"
+import {
+  grantedTools,
+  prepareAssistantAccess,
+  setAssistantAccess,
+} from "./access"
+import {
+  auditRows,
+  controlAuthorization,
+  loggedText,
+  setup,
+} from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import {
   CALL_LIMIT,
@@ -28,7 +38,7 @@ function server(
   return {
     db: s.db,
     server: createAssistantServer({
-      surfaces,
+      grants: () => grantedTools(s.db, surfaces),
       context: () => {
         if (options.locked === true) throw new Error("checkpoint denied")
         return {
@@ -111,6 +121,39 @@ describe("tools/list", () => {
     expect(tools[0]).toMatchObject({
       annotations: { readOnlyHint: true, destructiveHint: false },
     })
+  })
+})
+
+describe("the owner's signed access", () => {
+  it("follows a signed wall-off on the next list and call, and changes the fingerprint", async () => {
+    const { server: s, db } = server(["status", "things"])
+    const listed = async () => {
+      const tools = result(await s.handle(request(1, "tools/list")))["tools"]
+      if (!Array.isArray(tools)) throw new Error("no tools")
+      return tools.map((tool: { name: unknown }) => tool.name)
+    }
+    expect(await listed()).toContain("things_list")
+    const before = s.fingerprint()
+    const table = { tools: [{ name: "things_list", enabled: false }] }
+    setAssistantAccess(
+      db,
+      table,
+      controlAuthorization(db, prepareAssistantAccess(db, table))
+    )
+    expect(await listed()).not.toContain("things_list")
+    expect(s.fingerprint()).not.toBe(before)
+    expect(
+      await s.handle(
+        request(2, "tools/call", { name: "things_list", arguments: {} })
+      )
+    ).toMatchObject({
+      error: { code: INVALID_PARAMS, message: "Unknown tool: things_list" },
+    })
+  })
+
+  it("keeps the fingerprint while nothing changes", () => {
+    const { server: s } = server(["status"])
+    expect(s.fingerprint()).toBe(s.fingerprint())
   })
 })
 
