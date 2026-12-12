@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 import { main } from "./cli.ts"
 import type { ResticResult, ResticRun } from "./restic.ts"
+import { stableNodePath } from "../node-path.ts"
 
 // A split host's root daemon names restic by absolute path; PATH is only a single-user fallback.
 const env = process.env
@@ -40,7 +41,7 @@ process.exitCode = await main(process.argv.slice(2), {
   env,
   home: homedir(),
   repoRoot: join(import.meta.dirname, "..", ".."),
-  nodePath: process.execPath,
+  nodePath: stableNodePath(),
   binPath: join(import.meta.dirname, "bin.ts"),
   io: { out: (line) => console.log(line), err: (line) => console.error(line) },
 })

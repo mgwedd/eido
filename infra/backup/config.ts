@@ -13,6 +13,7 @@ import {
 } from "../host/plane-base.ts"
 import { buildStackConfig, type Env } from "../stack/config.ts"
 import { BackupError } from "./errors.ts"
+import { stableNodePath } from "../node-path.ts"
 
 // Core and gate own these names (`DATA_DB_FILE` in packages/core/src/main.ts, `CONTROL_DB_FILE`
 // in packages/gate/src/main.ts); infra may not import either package.
@@ -123,7 +124,7 @@ export function buildBackupConfig(input: BackupConfigInput): BackupConfig {
     env: input.env,
     home: input.home,
     repoRoot: input.repoRoot,
-    nodePath: process.execPath,
+    nodePath: stableNodePath(),
     tailnetHost: "localhost",
   })
   const gateDir = stack.processes.find((p) => p.name === "gate")?.env[
