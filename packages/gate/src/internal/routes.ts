@@ -28,6 +28,7 @@ import { issueEnrolmentCode } from "./enrolment"
 import { mailRoute } from "./bridge/mail-routes"
 import type { MailReads } from "./bridge/mail-routes"
 import { thingsRoute } from "./things/things-routes"
+import { assistantLinkRoute } from "./assistant/link"
 import { appleRoute } from "./apple/apple-routes"
 import type { AppleReads } from "./apple/apple-adapter"
 import type { ThingsReads } from "./things/things-adapter"
@@ -584,6 +585,8 @@ export function controlHandler(gate: () => GateState, now: Clock): Handler {
     if (request.method === "GET" && request.path === "/audit/control") {
       return controlStatusRoute(state.db)
     }
+    const linkReply = await assistantLinkRoute(request, state)
+    if (linkReply !== undefined) return linkReply
     if (request.method === "POST" && request.path === "/enrolment-codes") {
       return enrolmentCodeRoute(state.db, now)
     }

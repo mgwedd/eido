@@ -433,6 +433,18 @@ export function escalateInjected(
   return injected && decision.tier === "auto" ? { tier: "approval" } : decision
 }
 
+/**
+ * An intent proposed from outside the Mac, through the remote assistant connector (#1186, ADR
+ * 0018), is raised from auto to approval: nothing a remote client proposes runs without the
+ * owner's signed approval. A tier is never lowered.
+ */
+export function escalateRemote(
+  decision: TierDecision,
+  remote: boolean
+): TierDecision {
+  return remote && decision.tier === "auto" ? { tier: "approval" } : decision
+}
+
 type TableResult =
   { ok: true; table: PermissionTable } | { ok: false; errors: string[] }
 

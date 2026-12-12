@@ -103,6 +103,24 @@ describe("settingProblem", () => {
     }
   )
 
+  it("checks the assistant relay settings as the gate would (#1186)", () => {
+    expect(
+      settingProblem("EIDO_ASSISTANT_RELAY_URL", "http://127.0.0.1:23927")
+    ).toBeUndefined()
+    expect(
+      settingProblem("EIDO_ASSISTANT_RELAY_URL", "http://192.0.2.1:23927")
+    ).toMatch(/loopback/)
+    expect(
+      settingProblem("EIDO_ASSISTANT_RELAY_URL", "http://127.0.0.1")
+    ).toBeDefined()
+    expect(
+      settingProblem("EIDO_ASSISTANT_SURFACES", "status,things")
+    ).toBeUndefined()
+    expect(
+      settingProblem("EIDO_ASSISTANT_SURFACES", "status,mail")
+    ).toBeDefined()
+  })
+
   it("accepts a loopback Headroom URL and an absolute socket, and refuses a relative one", () => {
     expect(
       settingProblem("EIDO_HEADROOM_URL", "http://127.0.0.1:9100")

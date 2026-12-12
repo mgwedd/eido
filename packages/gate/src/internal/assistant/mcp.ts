@@ -1,0 +1,204 @@
+import { createHash } from "node:crypto"
+import type { AssistantSurface } from "@eido/schemas"
+import { append } from "../audit"
+import { allowAttempt } from "../rate-limit"
+import type { RateState } from "../rate-limit"
+import { ArgumentError, isRecord } from "./args"
+import { enabledTools } from "./tools"
+import type { AssistantContext, AssistantTool, ToolResult } from "./tools"
+
+// The remote assistant connector's MCP server (#1186, ADR 0018): the JSON-RPC 2.0 subset a
+// remote client needs (initialize, ping, tools/list, tools/call), hand-rolled as core's settings
+// toolkit is (ADR 0015), so the gate takes no MCP dependency. It answers one message at a time,
+// in the gate process, for messages the relay forwards. Every tools/call writes one hash-only
+// audit row before it answers; if that row cannot be written, the call fails closed.
+
+/** Newest first. A client asking for a version not listed gets the newest, as MCP allows. */
+export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"] as const
+
+export const SERVER_NAME = "eido"
+export const SERVER_VERSION = "0.1.0"
+
+const INSTRUCTIONS =
+  "eido is the owner's private assistant on their Mac. These tools read only what the owner turned on, in a narrow shape. Any change is a proposal: it waits for the owner's passkey approval in eido and nothing changes until then. Say so when you propose something."
+
+export const PARSE_OR_INVALID = -32600
+export const METHOD_NOT_FOUND = -32601
+export const INVALID_PARAMS = -32602
+export const INTERNAL_ERROR = -32603
+
+/** Calls per window across all tools; a remote client cannot drive the Mac's connectors hard. */
+export const CALL_LIMIT = 60
+export const CALL_WINDOW_MS = 60_000
+
+type JsonRpcId = string | number
+
+export type JsonRpcResponse =
+  | { jsonrpc: "2.0"; id: JsonRpcId | null; result: unknown }
+  | {
+      jsonrpc: "2.0"
+      id: JsonRpcId | null
+      error: { code: number; message: string }
+    }
+
+export type AssistantServerOptions = {
+  surfaces: readonly AssistantSurface[]
+  /** Read per call, so a gate that is still starting or is locked refuses tools. */
+  context: () => AssistantContext
+}
+
+export type AssistantServer = {
+  handle: (message: unknown) => Promise<JsonRpcResponse | undefined>
+}
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex")
+}
+
+function success(id: JsonRpcId, result: unknown): JsonRpcResponse {
+  return { jsonrpc: "2.0", id, result }
+}
+
+function failure(
+  id: JsonRpcId | null,
+  code: number,
+  message: string
+): JsonRpcResponse {
+  return { jsonrpc: "2.0", id, error: { code, message } }
+}
+
+/** The protocol version to answer with: the client's when supported, else the newest. */
+export function negotiateVersion(requested: unknown): string {
+  const match = SUPPORTED_PROTOCOL_VERSIONS.find(
+    (version) => version === requested
+  )
+  return match ?? SUPPORTED_PROTOCOL_VERSIONS[0]
+}
+
+function descriptor(tool: AssistantTool) {
+  return {
+    name: tool.name,
+    title: tool.title,
+    description: tool.description,
+    inputSchema: tool.inputSchema,
+    annotations: {
+      readOnlyHint: tool.readOnly,
+      destructiveHint: false,
+      idempotentHint: tool.readOnly,
+      openWorldHint: false,
+    },
+  }
+}
+
+function callResult(result: ToolResult) {
+  if (result.outcome === "ok")
+    return {
+      content: [{ type: "text", text: JSON.stringify(result.value) }],
+      structuredContent: result.value,
+    }
+  return { content: [{ type: "text", text: result.message }], isError: true }
+}
+
+export function createAssistantServer(
+  options: AssistantServerOptions,
+  now: () => number = Date.now
+): AssistantServer {
+  const tools = enabledTools(options.surfaces)
+  const rate: RateState = new Map()
+
+  const call = async (id: JsonRpcId, params: unknown) => {
+    if (!isRecord(params) || typeof params["name"] !== "string")
+      return failure(id, INVALID_PARAMS, "tools/call needs a tool name")
+    const name = params["name"]
+    const rawArgs = params["arguments"] ?? {}
+    const tool = tools.find((candidate) => candidate.name === name)
+    if (tool === undefined)
+      return failure(id, INVALID_PARAMS, `Unknown tool: ${name.slice(0, 64)}`)
+    if (!isRecord(rawArgs))
+      return failure(id, INVALID_PARAMS, "arguments must be an object")
+    const context = options.context()
+    let result: ToolResult
+    let outcome: string
+    if (!allowAttempt(rate, "calls", now(), CALL_LIMIT, CALL_WINDOW_MS)) {
+      result = {
+        outcome: "refused",
+        message: "Too many calls; try again in a minute",
+      }
+      outcome = "rate_limited"
+    } else {
+      try {
+        result = await tool.run(rawArgs, context)
+        outcome = result.outcome
+      } catch (error) {
+        if (!(error instanceof ArgumentError)) throw error
+        result = { outcome: "refused", message: error.message }
+        outcome = "invalid_arguments"
+      }
+    }
+    const reply = callResult(result)
+    // Hashes only: the arguments and the reply may carry the owner's content.
+    append(context.db, {
+      actor: "gate",
+      action: `assistant.tool_call.${outcome}`,
+      target: tool.name,
+      detailHash: sha256(
+        JSON.stringify({
+          tool: tool.name,
+          request: sha256(JSON.stringify(rawArgs)),
+          reply: sha256(JSON.stringify(reply)),
+        })
+      ),
+    })
+    return success(id, reply)
+  }
+
+  const handle = async (
+    message: unknown
+  ): Promise<JsonRpcResponse | undefined> => {
+    if (!isRecord(message) || message["jsonrpc"] !== "2.0")
+      return failure(null, PARSE_OR_INVALID, "not a JSON-RPC 2.0 message")
+    const rawId = message["id"]
+    const method = message["method"]
+    // A notification (no id) gets no reply; neither does a stray response.
+    if (rawId === undefined) return undefined
+    if (typeof rawId !== "string" && typeof rawId !== "number")
+      return failure(
+        null,
+        PARSE_OR_INVALID,
+        "the id must be a string or number"
+      )
+    const id: JsonRpcId = rawId
+    if (typeof method !== "string")
+      return failure(id, PARSE_OR_INVALID, "the method must be a string")
+    const params = message["params"]
+    switch (method) {
+      case "initialize":
+        return success(id, {
+          protocolVersion: negotiateVersion(
+            isRecord(params) ? params["protocolVersion"] : undefined
+          ),
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
+          instructions: INSTRUCTIONS,
+        })
+      case "ping":
+        return success(id, {})
+      case "tools/list":
+        return success(id, { tools: tools.map(descriptor) })
+      case "tools/call":
+        try {
+          return await call(id, params)
+        } catch {
+          return failure(id, INTERNAL_ERROR, "eido could not answer that call")
+        }
+      default:
+        return failure(
+          id,
+          METHOD_NOT_FOUND,
+          `Method not found: ${method.slice(0, 64)}`
+        )
+    }
+  }
+
+  return { handle }
+}

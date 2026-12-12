@@ -1,0 +1,59 @@
+# The eido relay: a second copy of the things-mcp-server relay, run for eido (#1186, ADR 0018).
+# install.sh runs this; you should not need to by hand. It builds the image from your
+# things-mcp-server checkout (EIDO_RELAY_SRC) and reads relay.env, which install.sh writes:
+#
+#   THINGS_RELAY_PUBLIC_URL        https://<this-mac>.<tailnet>.ts.net:10000
+#   THINGS_RELAY_ALLOWED_CLIENTS   Anthropic's outbound ranges, or empty
+#   THINGS_RELAY_SERVICE_NAME      eido
+#   THINGS_RELAY_CONSENT_PURPOSE   the sentence the sign-in page shows
+#
+# Its own project, container, volumes, network and ports, so it shares nothing with the Things
+# relay: a separate passphrase, agent token, registered clients and refresh tokens.
+
+name: eido-relay
+
+services:
+  relay:
+    build:
+      context: ${EIDO_RELAY_SRC:?set EIDO_RELAY_SRC to your things-mcp-server checkout}
+      dockerfile: deploy/macos/Dockerfile
+    image: eido-relay:local
+    env_file: relay.env
+    user: node
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Reachable from this Mac only. Tailscale Funnel on port 10000 forwards to the public port
+    # (27491); the gate dials the agent port (23927), which pf opens for the gate user alone.
+    ports:
+      - "127.0.0.1:${EIDO_RELAY_PUBLIC_PORT:-27491}:8787"
+      - "127.0.0.1:${EIDO_RELAY_AGENT_PORT:-23927}:8788"
+    volumes:
+      - state:/var/lib/things-relay/state
+      - credentials:/var/lib/things-relay/credentials:ro
+    networks: [relay]
+    restart: unless-stopped
+    init: true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "3"
+
+volumes:
+  state:
+    name: eido-relay-state
+  # Created and filled by install.sh through one-shot containers; uninstall.sh --purge removes it.
+  credentials:
+    name: eido-relay-credentials
+    external: true
+
+networks:
+  relay:
+    name: eido-relay

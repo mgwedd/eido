@@ -1,4 +1,4 @@
-// The gate's command line tools (connect, enrol-code, passkeys) in split plane mode (#795). The
+// The gate's command line tools (assistant-link, connect, enrol-code, passkeys) in split plane mode (#795). The
 // gate's control socket and its keychain belong to the hidden user `_eidogate`, so the owner's own
 // account cannot reach either. The tools therefore run as that user: `sudo` asks the owner for
 // their password and starts node under `_eidogate` against the plane's gate directory and control
@@ -13,8 +13,8 @@ export type PlaneGateInput = {
   node: string
   /** The gate script's node arguments, from `packages/gate/package.json` in the plane's app copy. */
   scriptArgs: readonly string[]
-  /** `connect` also needs the keychain; the other two reach the gate through its control socket alone. */
-  script: "connect" | "enrol-code" | "passkeys"
+  /** `connect` also needs the keychain; the others reach the gate through its control socket alone. */
+  script: "assistant-link" | "connect" | "enrol-code" | "passkeys"
   /** The tool's own arguments, passed through. */
   args: readonly string[]
 }

@@ -9,6 +9,7 @@ import {
   APNS_HOSTS,
   INFERENCE_VENDOR_HOSTS,
   WEB_PUSH_HOSTS,
+  parseAssistantSetting,
   parseHeadroomSetting,
   validateConnectorManifest,
   type ConnectorManifest,
@@ -73,6 +74,21 @@ export function headroomLocal(
     : []
 }
 
+/**
+ * The remote assistant relay's loopback agent port (#1186, ADR 0018), which the gate dials out to,
+ * from the same `EIDO_ASSISTANT_RELAY_URL` setting and reader (`parseAssistantSetting`,
+ * `@eido/schemas`) the gate starts with. Unset, there is no rule. A setting the gate would refuse
+ * stops the plan.
+ */
+export function assistantLocal(
+  settings: Readonly<Record<string, string | undefined>>
+): LocalEndpoint[] {
+  const setting = parseAssistantSetting(settings)
+  return setting === undefined
+    ? []
+    : [{ host: setting.host, port: setting.port }]
+}
+
 /** The only loopback addresses the gate dials (the Proton Bridge hosts, gate bridge/config.ts). */
 const LOOPBACK = new Set(["127.0.0.1", "::1"])
 
@@ -119,7 +135,10 @@ export function egressTargets(
   }
   for (const { host } of base) addHost(host, "the base list")
   try {
-    for (const { host, port } of headroomLocal(settings))
+    for (const { host, port } of [
+      ...headroomLocal(settings),
+      ...assistantLocal(settings),
+    ])
       local.set(`${host} ${String(port)}`, { host, port })
   } catch (error) {
     problems.push(error instanceof Error ? error.message : String(error))

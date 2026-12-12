@@ -1,0 +1,228 @@
+import { afterEach, describe, expect, it } from "vitest"
+import type { AssistantSurface } from "@eido/schemas"
+import { verifyChain } from "../audit"
+import { auditRows, loggedText, setup } from "../test-fixtures"
+import type { Setup } from "../test-fixtures"
+import {
+  CALL_LIMIT,
+  createAssistantServer,
+  INTERNAL_ERROR,
+  INVALID_PARAMS,
+  METHOD_NOT_FOUND,
+  negotiateVersion,
+} from "./mcp"
+import type { JsonRpcResponse } from "./mcp"
+
+let current: Setup | undefined
+afterEach(() => {
+  current?.cleanup()
+  current = undefined
+})
+
+function server(
+  surfaces: AssistantSurface[] = ["status"],
+  options: { locked?: boolean } = {}
+) {
+  current = setup()
+  const s = current
+  return {
+    db: s.db,
+    server: createAssistantServer({
+      surfaces,
+      context: () => {
+        if (options.locked === true) throw new Error("checkpoint denied")
+        return {
+          db: s.db,
+          policy: s.policy,
+          now: () => 0,
+          dataPlane: () => ({ status: 404, body: {} }),
+        }
+      },
+    }),
+  }
+}
+
+const request = (id: number, method: string, params?: unknown) => ({
+  jsonrpc: "2.0",
+  id,
+  method,
+  ...(params === undefined ? {} : { params }),
+})
+
+function result(reply: JsonRpcResponse | undefined): Record<string, unknown> {
+  if (reply === undefined || !("result" in reply))
+    throw new Error(`expected a result, got ${JSON.stringify(reply)}`)
+  const value: unknown = reply.result
+  if (typeof value !== "object" || value === null) throw new Error("no object")
+  return Object.fromEntries(Object.entries(value))
+}
+
+describe("initialize", () => {
+  it("echoes a supported version and answers Claude's newer one with ours", async () => {
+    expect(negotiateVersion("2025-03-26")).toBe("2025-03-26")
+    expect(negotiateVersion("2026-07-28")).toBe("2025-06-18")
+    expect(negotiateVersion(undefined)).toBe("2025-06-18")
+    const { server: s } = server()
+    const reply = result(
+      await s.handle(
+        request(1, "initialize", {
+          protocolVersion: "2026-07-28",
+          capabilities: {},
+          clientInfo: { name: "claude", version: "1" },
+        })
+      )
+    )
+    expect(reply).toMatchObject({
+      protocolVersion: "2025-06-18",
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: { name: "eido" },
+    })
+  })
+
+  it("answers ping, gives no reply to a notification, and refuses an unknown method", async () => {
+    const { server: s } = server()
+    expect(await s.handle(request(2, "ping"))).toEqual({
+      jsonrpc: "2.0",
+      id: 2,
+      result: {},
+    })
+    expect(
+      await s.handle({ jsonrpc: "2.0", method: "notifications/initialized" })
+    ).toBeUndefined()
+    expect(await s.handle(request(3, "resources/list"))).toMatchObject({
+      error: { code: METHOD_NOT_FOUND },
+    })
+    expect(await s.handle({ id: 4, method: "ping" })).toMatchObject({
+      id: null,
+      error: { code: -32600 },
+    })
+  })
+})
+
+describe("tools/list", () => {
+  it("lists only the configured surfaces' tools, with read-only hints", async () => {
+    const { server: s } = server(["status", "proposals"])
+    const tools = result(await s.handle(request(1, "tools/list")))["tools"]
+    if (!Array.isArray(tools)) throw new Error("no tools")
+    const names: unknown[] = tools.map((tool: { name: unknown }) => tool.name)
+    expect(names).toContain("approvals_waiting")
+    expect(names).toContain("propose_things_todo")
+    expect(names).not.toContain("things_list")
+    expect(tools[0]).toMatchObject({
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    })
+  })
+})
+
+describe("tools/call", () => {
+  it("answers with structured content and writes one hash-only audit row first", async () => {
+    const { server: s, db } = server(["status", "proposals"])
+    const before = auditRows(db).length
+    const reply = result(
+      await s.handle(
+        request(1, "tools/call", {
+          name: "propose_things_todo",
+          arguments: { title: "Renew passport-7f3a" },
+        })
+      )
+    )
+    expect(reply["isError"]).toBeUndefined()
+    expect(reply["structuredContent"]).toMatchObject({ state: "pending" })
+    const rows = auditRows(db).slice(before)
+    const call = rows.find((row) => row.action.startsWith("assistant."))
+    expect(call).toMatchObject({
+      actor: "gate",
+      action: "assistant.tool_call.ok",
+      target: "propose_things_todo",
+    })
+    expect(call?.detail_hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(loggedText(db)).not.toContain("Renew passport-7f3a")
+    expect(verifyChain(db).ok).toBe(true)
+  })
+
+  it("refuses a tool that is not offered, as an unknown tool", async () => {
+    const { server: s, db } = server(["status"])
+    expect(
+      await s.handle(
+        request(1, "tools/call", { name: "propose_things_todo", arguments: {} })
+      )
+    ).toMatchObject({ error: { code: INVALID_PARAMS } })
+    expect(
+      auditRows(db).some((row) => row.action.startsWith("assistant."))
+    ).toBe(false)
+  })
+
+  it("returns bad arguments as a tool error and audits them", async () => {
+    const { server: s, db } = server(["proposals"])
+    const reply = result(
+      await s.handle(
+        request(1, "tools/call", {
+          name: "propose_things_schedule",
+          arguments: { id: "t1", when: "soon" },
+        })
+      )
+    )
+    expect(reply["isError"]).toBe(true)
+    expect(auditRows(db).at(-1)?.action).toBe(
+      "assistant.tool_call.invalid_arguments"
+    )
+    expect(
+      await s.handle(
+        request(2, "tools/call", { name: "approvals_waiting", arguments: [] })
+      )
+    ).toMatchObject({ error: { code: INVALID_PARAMS } })
+  })
+
+  it("limits how often a remote client can call", async () => {
+    const { server: s, db } = server(["status"])
+    for (let i = 0; i < CALL_LIMIT; i += 1)
+      await s.handle(request(i, "tools/call", { name: "connector_health" }))
+    const reply = result(
+      await s.handle(request(999, "tools/call", { name: "connector_health" }))
+    )
+    expect(reply["isError"]).toBe(true)
+    expect(auditRows(db).at(-1)?.action).toBe(
+      "assistant.tool_call.rate_limited"
+    )
+  })
+
+  it("fails closed while the gate cannot give it a context", async () => {
+    const { server: s } = server(["status"], { locked: true })
+    expect(
+      await s.handle(request(1, "tools/call", { name: "approvals_waiting" }))
+    ).toMatchObject({ error: { code: INTERNAL_ERROR } })
+  })
+
+  it("refuses a call without a tool name or with arguments that are not an object", async () => {
+    const { server: s } = server(["status"])
+    expect(await s.handle(request(1, "tools/call", {}))).toMatchObject({
+      error: { code: INVALID_PARAMS },
+    })
+    expect(await s.handle(request(2, "tools/call"))).toMatchObject({
+      error: { code: INVALID_PARAMS },
+    })
+  })
+})
+
+describe("message shape", () => {
+  it("refuses an id that is not a string or number and a method that is not a string", async () => {
+    const { server: s } = server()
+    expect(
+      await s.handle({ jsonrpc: "2.0", id: { x: 1 }, method: "ping" })
+    ).toMatchObject({ id: null, error: { code: -32600 } })
+    expect(await s.handle({ jsonrpc: "2.0", id: 5, method: 7 })).toMatchObject({
+      id: 5,
+      error: { code: -32600 },
+    })
+    expect(await s.handle("not an object")).toMatchObject({
+      error: { code: -32600 },
+    })
+  })
+
+  it("answers initialize without params with the newest version", async () => {
+    const { server: s } = server()
+    expect(result(await s.handle(request(1, "initialize")))).toMatchObject({
+      protocolVersion: "2025-06-18",
+    })
+  })
+})

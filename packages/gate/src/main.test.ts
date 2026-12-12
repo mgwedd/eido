@@ -679,6 +679,58 @@ describe("Web Push configuration", () => {
   })
 })
 
+describe("assistant relay configuration (#1186)", () => {
+  const BASE = {
+    EIDO_GATE_DATA_DIR: "/d",
+    EIDO_GATE_SOCKET: "/d/gate.sock",
+    EIDO_GATE_CONTROL_SOCKET: "/d/control.sock",
+    EIDO_WEBAUTHN_RP_ID: WEBAUTHN.rpId,
+    EIDO_WEBAUTHN_ORIGIN: WEBAUTHN.origin,
+  }
+  const VAULT = { EIDO_GATE_VAULT_FILE: "/tmp/vault", EIDO_DEV_VAULT: "1" }
+
+  it("is off without its URL", () => {
+    expect(gateConfig(BASE).assistant).toBeUndefined()
+  })
+
+  it("needs the gate vault, which holds its agent token", () => {
+    expect(() =>
+      gateConfig({
+        ...BASE,
+        EIDO_ASSISTANT_RELAY_URL: "http://127.0.0.1:23927",
+      })
+    ).toThrow("The assistant relay needs EIDO_GATE_KEYCHAIN_PATH")
+  })
+
+  it("offers only the status surface by default and reads the others when named", () => {
+    expect(
+      gateConfig({
+        ...BASE,
+        ...VAULT,
+        EIDO_ASSISTANT_RELAY_URL: "http://127.0.0.1:23927",
+      }).assistant
+    ).toEqual({ host: "127.0.0.1", port: 23927, surfaces: ["status"] })
+    expect(
+      gateConfig({
+        ...BASE,
+        ...VAULT,
+        EIDO_ASSISTANT_RELAY_URL: "http://127.0.0.1:23927",
+        EIDO_ASSISTANT_SURFACES: "proposals,things,status",
+      }).assistant?.surfaces
+    ).toEqual(["status", "things", "proposals"])
+  })
+
+  it("dials loopback only", () => {
+    expect(() =>
+      gateConfig({
+        ...BASE,
+        ...VAULT,
+        EIDO_ASSISTANT_RELAY_URL: "http://192.0.2.7:23927",
+      })
+    ).toThrow("loopback")
+  })
+})
+
 describe("APNs configuration (#1176)", () => {
   const BASE = {
     EIDO_GATE_DATA_DIR: "/d",
