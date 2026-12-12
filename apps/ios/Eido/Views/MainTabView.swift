@@ -14,8 +14,8 @@ struct MainTabView: View {
                 HandoffView(destination: .queue, model: model)
             }
             Tab("Ask", systemImage: "bubble.left.and.text.bubble.right") {
-                if let ask = model.ask, let core = model.coreClient() {
-                    AskView(ask: ask, core: core, model: model)
+                if let ask = model.ask, let voice = model.voice, let core = model.coreClient() {
+                    AskView(ask: ask, voice: voice, core: core, model: model)
                 }
             }
             Tab("Activity", systemImage: "clock.arrow.circlepath") {

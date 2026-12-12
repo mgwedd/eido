@@ -28,6 +28,7 @@ struct EidoApp: App {
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { Task { await model.refreshSession() } }
+                    if phase == .background { model.pauseVoice() }
                 }
                 .alert(
                     push.notice?.title ?? "", isPresented: noticeShown, presenting: push.notice
