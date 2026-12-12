@@ -706,7 +706,7 @@ The pin of the file helper binary.
 
 The address of the local llama.cpp server.
 
-- Default: unset; set it together with `EIDO_LLAMA_PORT`. The injection eval defaults to 127.0.0.1.
+- Default: `127.0.0.1`, set by the stack for core together with `EIDO_LLAMA_PORT`.
 - Values: `127.0.0.1`, `::1` or `localhost`. In a plane split it must be 127.0.0.1.
 - Change: `stack.env` (restart).
 - Risk: inference is local by default; the host is loopback only so content never leaves the Mac (ADR 0012).
