@@ -46,7 +46,7 @@ describe("parseAssistantSetting", () => {
     "http://localhost:23927",
     "http://10.0.0.2:23927",
     "http://example.ts.net:23927",
-    "http://user:pw@127.0.0.1:23927",
+    "http://user:password@127.0.0.1:23927",
     "http://127.0.0.1:23927/agent",
     "http://127.0.0.1:23927/?x=1",
     "not a url",
