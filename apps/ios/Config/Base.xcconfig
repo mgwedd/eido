@@ -1,0 +1,3 @@
+// Per-developer settings live in Local.xcconfig (gitignored), for example:
+//   DEVELOPMENT_TEAM = ABCDE12345
+#include? "Local.xcconfig"
