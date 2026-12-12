@@ -69,7 +69,7 @@ export async function signToolLimits(
     validateGateSettingsToolsPrepared,
     { method: "POST", body: payload }
   )
-  if (prepared.kind !== "ok") return failed(prepared)
+  if (prepared.kind !== "ok") return failedOutcome(prepared)
   if (!(await checkToolsPrepared(prepared.value, payload)))
     return { status: "mismatch" }
   const table = prepared.value.table
@@ -82,7 +82,7 @@ export async function signToolLimits(
   )
   if (saved.kind === "ok") return { status: "saved" }
   if (saved.kind === "cancelled") return { status: "cancelled" }
-  return failed(saved)
+  return failedOutcome(saved)
 }
 
 /** Prepares the proposed bucket list on the gate, checks it, signs it with the passkey and stores it. */
@@ -94,7 +94,7 @@ export async function signInferenceRoutes(
     validateGateInferenceRoutesPrepared,
     { method: "POST", body: payload }
   )
-  if (prepared.kind !== "ok") return failed(prepared)
+  if (prepared.kind !== "ok") return failedOutcome(prepared)
   if (!(await checkedRoutes(payload, prepared.value)))
     return { status: "mismatch" }
   const routes = prepared.value.routes
@@ -107,7 +107,7 @@ export async function signInferenceRoutes(
   )
   if (saved.kind === "ok") return { status: "saved" }
   if (saved.kind === "cancelled") return { status: "cancelled" }
-  return failed(saved)
+  return failedOutcome(saved)
 }
 
 type Ceremony = AskSettingsProposal["ceremony"]
@@ -135,7 +135,8 @@ export function signProposal(
     : signInferenceRoutes(ceremony.payload)
 }
 
-function failed(
+/** The outcome for a gate answer that was not a save. Shared with the Claude access page. */
+export function failedOutcome(
   outcome:
     | { kind: "unreachable" | "expired" | "step-up" | "invalid" }
     | { kind: "refused"; message?: string }

@@ -350,6 +350,15 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      revoked_at TEXT
    ) STRICT;
    CREATE UNIQUE INDEX apns_tokens_live_device ON apns_tokens(credential_id) WHERE revoked_at IS NULL;`,
+  // The owner-signed access table of the remote assistant connector (ADR 0019). Read only after
+  // its policy.set approval on target assistant-access, its audit row and the chain verify, and
+  // only if it is the latest.
+  `CREATE TABLE approved_assistant_access (
+     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+     payload_json TEXT NOT NULL,
+     payload_hash TEXT NOT NULL,
+     approval_id TEXT NOT NULL REFERENCES control_approvals(id)
+   ) STRICT;`,
 ]
 
 function userVersion(db: DatabaseSync): number {

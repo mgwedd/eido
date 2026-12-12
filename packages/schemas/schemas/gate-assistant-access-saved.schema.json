@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantAccessSaved",
+  "description": "Response of POST /assistant/access/complete on the phone listener: the signed access table replaced the stored one, and the connector's tool list now follows it.",
+  "type": "object",
+  "properties": {
+    "saved": {
+      "const": true
+    }
+  },
+  "required": ["saved"],
+  "additionalProperties": false
+}

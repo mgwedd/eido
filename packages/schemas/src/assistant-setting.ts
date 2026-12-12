@@ -12,20 +12,22 @@ export const ASSISTANT_RELAY_URL_ENV = "EIDO_ASSISTANT_RELAY_URL"
 export const ASSISTANT_SURFACES_ENV = "EIDO_ASSISTANT_SURFACES"
 
 /**
- * What the connector may offer, narrowest first. `status` (approvals waiting, connector health)
- * carries no content and is the default; each other surface is turned on by name.
+ * The groups of tools the connector can offer, narrowest first. `EIDO_ASSISTANT_SURFACES` is a
+ * Mac-local ceiling: when set, only tools in the surfaces it names can be offered at all. Which
+ * of those are on is the owner-signed assistant access table's choice (ADR 0019), where each
+ * tool defaults by its sensitivity. Unset, every surface is within the ceiling.
  */
 export const ASSISTANT_SURFACES = [
   "status",
   "things",
   "calendar_busy",
+  "calendar",
   "reminders",
   "proposals",
 ] as const
 export type AssistantSurface = (typeof ASSISTANT_SURFACES)[number]
-export const DEFAULT_ASSISTANT_SURFACES: readonly AssistantSurface[] = [
-  "status",
-]
+export const DEFAULT_ASSISTANT_SURFACES: readonly AssistantSurface[] =
+  ASSISTANT_SURFACES
 
 const LOOPBACK_HOSTS = ["127.0.0.1", "::1"] as const
 export type AssistantLoopbackHost = (typeof LOOPBACK_HOSTS)[number]

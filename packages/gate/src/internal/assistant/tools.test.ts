@@ -92,7 +92,14 @@ describe("enabledTools", () => {
   it("offers each surface's tools only when it is named", () => {
     const names = (surfaces: AssistantSurface[]) =>
       enabledTools(surfaces).map((tool) => tool.name)
-    expect(names(["things"])).toEqual(["things_list", "things_due"])
+    expect(names(["things"])).toEqual([
+      "things_list",
+      "things_due",
+      "things_todo",
+      "things_projects",
+      "things_areas_tags",
+    ])
+    expect(names(["calendar"])).toEqual(["calendar_events"])
     expect(names(["calendar_busy"])).toEqual(["calendar_busy"])
     expect(names(["reminders"])).toEqual(["reminders_list"])
     expect(names(["proposals"])).toEqual([
@@ -102,6 +109,10 @@ describe("enabledTools", () => {
       "propose_reminder",
       "propose_reminder_complete",
     ])
+  })
+
+  it("marks every tool it ships as low sensitivity, so mail, messages and money stay out", () => {
+    for (const tool of ASSISTANT_TOOLS) expect(tool.sensitivity).toBe("low")
   })
 
   it("never offers a tool for money, deletes, mail or files", () => {
@@ -213,6 +224,97 @@ describe("Things reads", () => {
   })
 })
 
+describe("Things detail reads", () => {
+  it("returns one to-do with its notes, cut to the limit", async () => {
+    const { context: ctx, requests } = context({
+      "/things/items/t%201": () => ({
+        status: 200,
+        body: todo("t 1", "Plan trip", {
+          notes: "pack the blue bag ".repeat(400),
+          activationDate: "2026-12-13",
+        }),
+      }),
+    })
+    const result = value(await run("things_todo", { id: "t 1" }, ctx))
+    expect(requests.map((r) => r.path)).toEqual(["/things/items/t%201"])
+    expect(result).toMatchObject({
+      id: "t 1",
+      title: "Plan trip",
+      when: "2026-12-13",
+    })
+    expect(String(result["notes"])).toHaveLength(4000)
+  })
+
+  it("withholds a flagged to-do, and only the notes when only they are flagged", async () => {
+    const { context: ctx } = context({
+      "/things/items/t1": () => ({
+        status: 200,
+        body: todo("t1", "Call the doctor about results"),
+      }),
+      "/things/items/t2": () => ({
+        status: 200,
+        body: todo("t2", "Errand", { notes: "ask about the biopsy results" }),
+      }),
+    })
+    expect(value(await run("things_todo", { id: "t1" }, ctx))).toEqual({
+      id: "t1",
+      withheld: true,
+    })
+    const second = value(await run("things_todo", { id: "t2" }, ctx))
+    expect(second).toMatchObject({ title: "Errand", notesWithheld: true })
+    expect(JSON.stringify(second)).not.toContain("biopsy")
+  })
+
+  it("lists open projects without notes and withholds flagged ones", async () => {
+    const project = (id: string, name: string, status = "open") => ({
+      id,
+      name,
+      area: null,
+      status,
+      headings: [],
+      todoCount: 2,
+      notes: "project notes",
+    })
+    const { context: ctx } = context({
+      "/things/projects": () => ({
+        status: 200,
+        body: {
+          projects: [
+            project("p1", "Kitchen"),
+            project("p2", "Old thing", "completed"),
+            project("p3", "Therapy diagnosis paperwork"),
+          ],
+        },
+      }),
+    })
+    const result = value(await run("things_projects", {}, ctx))
+    expect(result).toEqual({
+      projects: [
+        { id: "p1", title: "Kitchen", area: null, deadline: null, todos: 2 },
+        { id: "p3", withheld: true },
+      ],
+    })
+    expect(JSON.stringify(result)).not.toContain("project notes")
+  })
+
+  it("names areas and tags, leaving flagged names out", async () => {
+    const { context: ctx } = context({
+      "/things/areas": () => ({
+        status: 200,
+        body: { areas: [{ id: "a1", name: "Home" }] },
+      }),
+      "/things/tags": () => ({
+        status: 200,
+        body: { tags: ["errand", "diagnosis"] },
+      }),
+    })
+    expect(value(await run("things_areas_tags", {}, ctx))).toEqual({
+      areas: [{ id: "a1", title: "Home" }],
+      tags: ["errand"],
+    })
+  })
+})
+
 describe("calendar_busy", () => {
   const event = (start: number, end: number, extra = {}) => ({
     id: `e${String(start)}`,
@@ -269,6 +371,68 @@ describe("calendar_busy", () => {
     const { context: ctx } = context()
     await expect(run("calendar_busy", { days: 30 }, ctx)).rejects.toThrow(
       /days must be a whole number from 1 to 14/
+    )
+  })
+})
+
+describe("calendar_events", () => {
+  const event = (start: number, title: string, extra = {}) => ({
+    id: `e${String(start)}`,
+    calendarId: "c1",
+    title,
+    start: new Date(start).toISOString(),
+    end: new Date(start + HOUR).toISOString(),
+    allDay: false,
+    location: "Room 4",
+    notes: "agenda notes",
+    hasAttendees: true,
+    recurring: false,
+    modifiedAt: new Date(NOW).toISOString(),
+    ...extra,
+  })
+
+  it("lists events in order with no notes or guests, withholding flagged ones", async () => {
+    const { context: ctx, requests } = context({
+      "/apple/calendars": () => ({
+        status: 200,
+        body: { calendars: [{ id: "c1", title: "Work", writable: true }] },
+      }),
+      "/apple/events": () => ({
+        status: 200,
+        body: {
+          events: [
+            event(NOW + 3 * HOUR, "Planning"),
+            event(NOW + HOUR, "Therapy session"),
+          ],
+        },
+      }),
+    })
+    const result = value(await run("calendar_events", { days: 2 }, ctx))
+    expect(requests[1]?.query.get("end")).toBe(
+      new Date(NOW + 48 * HOUR).toISOString()
+    )
+    expect(result["events"]).toEqual([
+      {
+        start: new Date(NOW + HOUR).toISOString(),
+        end: new Date(NOW + 2 * HOUR).toISOString(),
+        withheld: true,
+      },
+      {
+        title: "Planning",
+        start: new Date(NOW + 3 * HOUR).toISOString(),
+        end: new Date(NOW + 4 * HOUR).toISOString(),
+        allDay: false,
+        place: "Room 4",
+        calendar: "Work",
+      },
+    ])
+    expect(JSON.stringify(result)).not.toContain("agenda notes")
+  })
+
+  it("refuses more than 14 days", async () => {
+    const { context: ctx } = context()
+    await expect(run("calendar_events", { days: 15 }, ctx)).rejects.toThrow(
+      ArgumentError
     )
   })
 })
@@ -345,6 +509,53 @@ describe("proposals", () => {
     expect(auditRows(ctx.db).map((r) => r.action)).toContain(
       "intent.tier_escalated"
     )
+  })
+
+  it("keeps an auto tier and runs it at once when the owner set policy approval", async () => {
+    const { context: ctx, notified } = context()
+    const ran: string[] = []
+    const result = value(
+      await run(
+        "propose_things_todo",
+        { title: "Book flights" },
+        {
+          ...ctx,
+          approval: "policy",
+          execute: (id) => {
+            ran.push(id)
+            return Promise.resolve({ ok: true })
+          },
+        }
+      )
+    )
+    const id = String(result["proposalId"])
+    expect(ran).toEqual([id])
+    expect(intentStatus(ctx.db, id)?.tier).toBe("auto")
+    expect(notified()).toBe(0)
+    const actions = auditRows(ctx.db).map((r) => r.action)
+    expect(actions).toContain("intent.remote_policy_tier")
+    expect(actions).not.toContain("intent.tier_escalated")
+  })
+
+  it("still waits for the passkey under policy approval when the kind's tier is approval", async () => {
+    const { context: ctx } = context()
+    const ran: string[] = []
+    const result = value(
+      await run(
+        "propose_things_complete",
+        { id: "t1" },
+        {
+          ...ctx,
+          approval: "policy",
+          execute: (id) => {
+            ran.push(id)
+            return Promise.resolve({ ok: true })
+          },
+        }
+      )
+    )
+    expect(result["state"]).toBe("pending")
+    expect(ran).toEqual([])
   })
 
   it("checks arguments before proposing", async () => {

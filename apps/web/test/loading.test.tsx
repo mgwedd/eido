@@ -24,6 +24,7 @@ import TransactionsLoading from "../app/(shell)/ledger/transactions/loading"
 import TodayLoading from "../app/(shell)/loading"
 import ProfileLoading from "../app/(shell)/profile/loading"
 import QueueLoading from "../app/(shell)/queue/loading"
+import AssistantAccessLoading from "../app/(shell)/settings/assistant/loading"
 import FolderLoading from "../app/(shell)/settings/folders/loading"
 import SettingsLoading from "../app/(shell)/settings/loading"
 import RecoveryLoading from "../app/(shell)/settings/recovery/loading"
@@ -64,6 +65,7 @@ const ROUTES = {
   profile: ProfileLoading,
   queue: QueueLoading,
   settings: SettingsLoading,
+  "settings/assistant": AssistantAccessLoading,
   "settings/folders": FolderLoading,
   "settings/recovery": RecoveryLoading,
   admin: AdminStatusLoading,

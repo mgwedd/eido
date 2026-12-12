@@ -1,3 +1,8 @@
+import {
+  completeAssistantAccessRoute,
+  getAssistantAccess,
+  prepareAssistantAccessRoute,
+} from "./assistant/access-routes"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateFileRoots, GatePendingIntentList } from "@eido/schemas"
 import { issueNonce } from "./approvals"
@@ -217,6 +222,9 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/permissions/tools", tier: "session" },
   { method: "POST", path: "/permissions/tools/prepare", tier: "session" },
   { method: "POST", path: "/permissions/tools/complete", tier: "signed" },
+  { method: "GET", path: "/assistant/access", tier: "session" },
+  { method: "POST", path: "/assistant/access/prepare", tier: "session" },
+  { method: "POST", path: "/assistant/access/complete", tier: "signed" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
@@ -463,6 +471,14 @@ function route(
       return prepareSettingsToolsRoute(request, state)
     case "/permissions/tools/complete":
       return completeSettingsToolsRoute(request, state)
+    // The assistant connector's access table (ADR 0019): which tools a remote assistant sees and
+    // whether a proposal may keep its own tier. The same signed policy.set ceremony.
+    case "/assistant/access":
+      return getAssistantAccess(state)
+    case "/assistant/access/prepare":
+      return prepareAssistantAccessRoute(request, state)
+    case "/assistant/access/complete":
+      return completeAssistantAccessRoute(request, state)
     // Vendor API keys (#1075, ADR 0012): the control listener's handlers, shared. The key is in
     // the request body only; it goes to the vault and is never returned or logged.
     case "/inference/keys/prepare":

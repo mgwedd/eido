@@ -492,7 +492,28 @@ function PermissionsSection({ load }: { load: SettingsData["permissions"] }) {
       ) : (
         <SectionError load={load} what="Permissions" />
       )}
+      <ClaudeAccessRow />
     </Section>
+  )
+}
+
+/** The way to the signed table of what Claude sees through eido (ADR 0019). */
+function ClaudeAccessRow() {
+  return (
+    <div className="flex min-h-11 items-center justify-between gap-3">
+      <span className="flex min-w-0 flex-col">
+        <span className="text-sm">Claude access</span>
+        <span className="text-xs text-muted-foreground">
+          What Claude can see and propose through eido
+        </span>
+      </span>
+      <Link
+        href="/settings/assistant"
+        className={`${buttonVariants({ variant: "outline" })} min-h-11 shrink-0`}
+      >
+        Edit
+      </Link>
+    </div>
   )
 }
 

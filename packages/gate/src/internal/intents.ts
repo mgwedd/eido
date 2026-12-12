@@ -57,9 +57,17 @@ export type ProposeInput = {
   messagesRefusal?: MessagesSendRefusalCode
   /**
    * Proposed through the remote assistant connector (#1186, ADR 0018): raised from auto to
-   * approval, so it never runs without the owner's signed approval.
+   * approval, so it never runs without the owner's signed approval, unless `remoteApproval` is
+   * `policy`.
    */
   remote?: boolean
+  /**
+   * How a remote proposal is approved, from the owner-signed assistant access table (ADR 0019).
+   * `each` (the default) raises it to approval. `policy` leaves the kind's own tier, so only a
+   * reversible kind the owner's signed permissions set to auto runs without a passkey; every
+   * floor in `kindTier` and every other escalation still applies.
+   */
+  remoteApproval?: "each" | "policy"
 }
 
 export type ProposeResult =
@@ -477,7 +485,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * escalation keeps the reason it has always recorded; a remote one says so.
  */
 function escalationReason(input: ProposeInput): "remote" | "proactive" {
-  return input.remote === true ? "remote" : "proactive"
+  return raisedAsRemote(input) ? "remote" : "proactive"
+}
+
+/** Whether a remote proposal is raised to approval: always, unless the owner signed `policy`. */
+function raisedAsRemote(input: ProposeInput): boolean {
+  return input.remote === true && input.remoteApproval !== "policy"
 }
 
 export function propose(
@@ -523,7 +536,7 @@ export function propose(
         escalateProactive(base, input.origin),
         input.injection !== undefined
       ),
-      input.remote === true
+      raisedAsRemote(input)
     )
     const id = insert(db, {
       checked,
@@ -571,6 +584,18 @@ export function propose(
         }),
       })
     }
+    if (input.remote === true && !raisedAsRemote(input))
+      // The owner signed `policy` for this tool: say so, so the audit shows why a remote
+      // proposal kept its own tier.
+      append(db, {
+        actor: "policy",
+        action: "intent.remote_policy_tier",
+        target: id,
+        detailHash: payloadHash({
+          tier: decision.tier,
+          payload_hash: checked.hash,
+        }),
+      })
     applyTier(db, id, decision)
     return { id, decision }
   })
