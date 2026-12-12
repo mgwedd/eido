@@ -121,6 +121,68 @@ unix("createSettingsClient", () => {
     ).rejects.toBeInstanceOf(GateRequestError)
   })
 
+  test("reads the model profiles and rejects a profile that carries a field outside the contract", async () => {
+    const models = {
+      active: "default",
+      profiles: [
+        {
+          id: "default",
+          sizeBytes: 1,
+          disk: "present",
+          verified: true,
+          origin: "lock",
+          isDefault: true,
+        },
+      ],
+    }
+    const good = await gate((_entry, res) => json(res, 200, models))
+    expect(
+      await createSettingsClient({ socketPath: good.socketPath }).models()
+    ).toEqual(models)
+    expect(good.seen.map((s) => [s.method, s.path])).toEqual([
+      ["GET", "/settings/models"],
+    ])
+    const leaky = await gate((_entry, res) =>
+      json(res, 200, {
+        ...models,
+        profiles: [{ ...models.profiles[0], path: "/Users/x/m.gguf" }],
+      })
+    )
+    await expect(
+      createSettingsClient({ socketPath: leaky.socketPath }).models()
+    ).rejects.toBeInstanceOf(GateRequestError)
+  })
+
+  test("reads the inference capabilities and rejects a reply that carries a key", async () => {
+    const capabilities = {
+      remoteEligibleKinds: ["digest.summarize"],
+      vendors: ["anthropic"],
+      keys: [{ vendor: "anthropic", set: true }],
+      maxBuckets: 16,
+      maxEscalationSteps: 2,
+    }
+    const good = await gate((_entry, res) => json(res, 200, capabilities))
+    expect(
+      await createSettingsClient({
+        socketPath: good.socketPath,
+      }).inferenceCapabilities()
+    ).toEqual(capabilities)
+    expect(good.seen.map((s) => [s.method, s.path])).toEqual([
+      ["GET", "/inference/capabilities"],
+    ])
+    const leaky = await gate((_entry, res) =>
+      json(res, 200, {
+        ...capabilities,
+        keys: [{ vendor: "anthropic", set: true, key: "PLANTED" }],
+      })
+    )
+    await expect(
+      createSettingsClient({
+        socketPath: leaky.socketPath,
+      }).inferenceCapabilities()
+    ).rejects.toBeInstanceOf(GateRequestError)
+  })
+
   test("rejects a view that carries a field outside the contract", async () => {
     const { socketPath } = await gate((_entry, res) =>
       json(res, 200, {

@@ -80,10 +80,11 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 ## Settings toolkit
 
-- Core has a settings toolkit (ADR 0015): `docs`, `tools`, `settings_read` and `stack_settings_read` read, and `tool_limit_prepare` and `connector_pin_prepare` propose. No tool changes a setting. A proposal names the signed ceremony; the change happens only when you sign it with your passkey.
+- Core has a settings toolkit (ADR 0015): `docs`, `tools`, `settings_read`, `stack_settings_read`, `model_profiles_read` and `inference_capabilities_read` read, and `tool_limit_prepare` and `connector_pin_prepare` propose. No tool changes a setting. A proposal names the signed ceremony; the change happens only when you sign it with your passkey.
 - Claude can reach the gate as a custom connector through a relay the gate dials out to (ADR 0018, `infra/assistant-relay/`). By default it sees counts and states only; the owner turns on more with `EIDO_ASSISTANT_SURFACES`. Its changes are proposals that always wait for a passkey, even where policy would allow them automatically.
 - `settings_read` reads what the gate reports for connectors, permission tiers, devices, push and tool limits. It carries no account, credential, token or message content.
 - `stack_settings_read` reads which `stack.env` settings are set. It shows a value only for a port, a 0 or 1 flag, a count, a time of day or a fixed word; a path, host, address, URL, identifier, key or hash shows as set or unset. Ask never changes a stack setting.
+- `model_profiles_read` reads the local model profiles: id, size, whether the file is on disk at the right size, whether it passed the template check, whether it ships with Eido or was added, and which is active. The model name shows only for a profile that ships with Eido. `inference_capabilities_read` reads which task kinds may leave the Mac, the vendors, whether each has a key (never the key) and the list limits. Ask changes neither: models are switched on the Mac, and routes are proposed with `inference_route_prepare`.
 - Each tool's limits (on or off, and the approval a change needs) are a table you sign. With none signed, every tool has its default. A signed table can turn a tool off or ask for a stronger approval, never a weaker one. When the gate cannot read or verify the table, only the read tools are offered.
 - Passkey revocation, permission-override writes, money movement and permanent deletes are never tools.
 - A turn that holds fenced mail, message, file or calendar text is offered the read tools only.

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
   validateGateApiError,
+  validateGateInferenceCapabilities,
   validateGateInferenceRoutes,
   validateGateInferenceRoutesCompletion,
   validateGateInferenceRoutesPrepared,
@@ -8,6 +9,9 @@ import {
 } from "@eido/schemas"
 import type { GateInferenceRoutes } from "@eido/schemas"
 import { describe, expect, it } from "vitest"
+import { InMemoryVault, KeychainLockedError } from "../vault/vault"
+import type { Vault } from "../vault/vault"
+import { vendorKeyEntry } from "./vendor-key"
 import { verifyChain } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
 import { openControlDb } from "../control-db"
@@ -434,5 +438,64 @@ describe("the signed change over the control routes", () => {
       { routes: ROUTES, authorization }
     )
     expect([reply.status, errorCode(reply)]).toEqual([503, "unavailable"])
+  })
+})
+
+describe("GET /inference/capabilities on the data listener", () => {
+  const KEY = "fake-vendor-key-PLANTED-1210"
+
+  async function capabilities(
+    state: State & { vault?: Vault }
+  ): Promise<Reply> {
+    const reply = await inferenceRoute(
+      request("GET", "/inference/capabilities"),
+      state,
+      "data"
+    )
+    if (reply === undefined)
+      throw new Error("GET /inference/capabilities was not routed")
+    return reply
+  }
+
+  it("says which vendors have a key, never the key", async () => {
+    const vault = new InMemoryVault()
+    await vault.set(vendorKeyEntry("openai"), KEY)
+    const reply = await capabilities({ db: newState().db, vault })
+    expect(reply.status).toBe(200)
+    const checked = validateGateInferenceCapabilities(reply.body)
+    expect(checked.ok && checked.value.keys).toEqual([
+      { vendor: "anthropic", set: false },
+      { vendor: "openai", set: true },
+      { vendor: "gemini", set: false },
+    ])
+    expect(JSON.stringify(reply.body)).not.toContain("PLANTED")
+  })
+
+  it("reports every vendor as having no key when the gate has no vault", async () => {
+    const reply = await capabilities({ db: newState().db })
+    const checked = validateGateInferenceCapabilities(reply.body)
+    expect(checked.ok && checked.value.keys.every((key) => !key.set)).toBe(true)
+  })
+
+  it("is 503 when the vault cannot be read, not 'no key'", async () => {
+    const reply = await capabilities({
+      db: newState().db,
+      vault: {
+        get: () => Promise.reject(new KeychainLockedError()),
+        set: () => Promise.resolve(),
+        delete: () => Promise.resolve(),
+      },
+    })
+    expect([reply.status, errorCode(reply)]).toEqual([503, "unavailable"])
+  })
+
+  it("is not served on the control listener", async () => {
+    expect(
+      await inferenceRoute(
+        request("GET", "/inference/capabilities"),
+        newState(),
+        "control"
+      )
+    ).toBeUndefined()
   })
 })

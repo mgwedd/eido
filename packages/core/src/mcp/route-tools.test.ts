@@ -56,6 +56,8 @@ describe("the settings toolkit's default table", () => {
     view: unused,
     tools: unused,
     stack: unused,
+    inferenceCapabilities: unused,
+    models: unused,
     recordToolCall: unused,
   }
   const { registry } = createGateSettingsToolkit({
@@ -72,6 +74,8 @@ describe("the settings toolkit's default table", () => {
       tools: { enabled: true, approval: "none" },
       settings_read: { enabled: true, approval: "none" },
       stack_settings_read: { enabled: true, approval: "none" },
+      inference_capabilities_read: { enabled: true, approval: "none" },
+      model_profiles_read: { enabled: true, approval: "none" },
       inference_routes_read: { enabled: true, approval: "none" },
       file_roots_read: { enabled: true, approval: "none" },
       tool_limit_prepare: { enabled: true, approval: "signed" },

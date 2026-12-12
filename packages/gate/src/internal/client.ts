@@ -30,6 +30,8 @@ import {
   validateGatePendingIntentList,
   validateGateProposeRefusal,
   validateGateProposeResult,
+  validateGateInferenceCapabilities,
+  validateGateSettingsModels,
   validateGateSettingsStack,
   validateGateSettingsTools,
   validateGateSettingsView,
@@ -63,6 +65,8 @@ import type {
   GatePasskeyList,
   GatePendingIntentList,
   GateProposeResult,
+  GateInferenceCapabilities,
+  GateSettingsModels,
   GateSettingsStack,
   GateSettingsTools,
   GateSettingsView,
@@ -522,8 +526,11 @@ export function createMessagesClient(
  * Core's view of the settings the MCP settings toolkit may read (ADR 0015, #1163): content-free,
  * with no account, credential, error text or secret. `tools` is the owner-signed tool-limit table
  * (empty when none is signed). `stack` says which stack settings are set, with a value only for a
- * port, flag, count, time or fixed word (503 when the supervisor does not answer). `recordToolCall` appends one hash-only audit row per tool call and
- * rejects when the gate does not write it, so the caller can fail the call closed. Every call
+ * port, flag, count, time or fixed word (503 when the supervisor does not answer). `models` lists the
+ * local model profiles by id, size and disk check, on the same terms. `inferenceCapabilities` is what
+ * the owner may route off the Mac: the remote-eligible kinds, the vendors, whether each vendor has a
+ * key (never the key) and the list limits. `recordToolCall` appends one hash-only audit row per tool
+ * call and rejects when the gate does not write it, so the caller can fail the call closed. Every call
  * rejects with GateRequestError on a refusal (503 when the stored limits do not verify) and with
  * GateUnavailableError when the gate cannot be reached.
  */
@@ -531,6 +538,8 @@ export type SettingsClient = {
   view: () => Promise<GateSettingsView>
   tools: () => Promise<GateSettingsTools>
   stack: () => Promise<GateSettingsStack>
+  inferenceCapabilities: () => Promise<GateInferenceCapabilities>
+  models: () => Promise<GateSettingsModels>
   recordToolCall: (
     entry: GateToolCallAuditRequest
   ) => Promise<GateAuditRecordResult>
@@ -564,6 +573,20 @@ export function createSettingsClient(
         [200],
         validateGateSettingsStack,
         "GateSettingsStack"
+      ),
+    inferenceCapabilities: async () =>
+      expect(
+        await call(resolved, "GET", "/inference/capabilities"),
+        [200],
+        validateGateInferenceCapabilities,
+        "GateInferenceCapabilities"
+      ),
+    models: async () =>
+      expect(
+        await call(resolved, "GET", "/settings/models"),
+        [200],
+        validateGateSettingsModels,
+        "GateSettingsModels"
       ),
     recordToolCall: async (entry) =>
       expect(

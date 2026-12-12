@@ -1,9 +1,14 @@
 import {
+  validateGateSettingsModels,
   validateGateSettingsStack,
   validateGateSettingsToolsPrepared,
   validateGateSettingsView,
 } from "@eido/schemas"
-import type { GateSettingsTools, StackSettings } from "@eido/schemas"
+import type {
+  GateSettingsTools,
+  StackModelList,
+  StackSettings,
+} from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { canonicalize, payloadHash } from "./canonical"
 import { recordConnectorAccountEmail } from "./connector-health"
@@ -285,6 +290,176 @@ describe("GET /settings/stack", () => {
       expect(JSON.stringify(reply?.body)).not.toContain("PLANTED")
     }
   )
+})
+
+/** A supervisor whose only answer is `models`; any other call fails the test. */
+function supervisorWithModels(
+  models: () => Promise<StackModelList>
+): SupervisorClient {
+  return {
+    ...supervisorWith(() => Promise.reject(new Error("unexpected call"))),
+    models,
+  }
+}
+
+describe("GET /settings/models", () => {
+  it("serves each profile's id, size and disk check, names only a shipped model, and copies nothing else", async () => {
+    const supervisor = supervisorWithModels(() =>
+      Promise.resolve({
+        active: "default",
+        profiles: [
+          {
+            id: "default",
+            model: "Example-Model-8B",
+            quantization: "Q4_K_M",
+            sizeBytes: 4_900_000_000,
+            disk: "present",
+            verified: true,
+            origin: "lock",
+            isDefault: true,
+          },
+          {
+            id: "mine",
+            // The owner's own file name: it must not leave the gate.
+            model: "PLANTED-private-finetune",
+            quantization: "Q8_0",
+            sizeBytes: 2_100_000_000,
+            disk: "wrong_size",
+            verified: false,
+            origin: "user",
+            isDefault: false,
+          },
+        ],
+      })
+    )
+    const reply = await settingsDataRoute(request("GET", "/settings/models"), {
+      ...env,
+      supervisor,
+    })
+    expect(reply).toEqual({
+      status: 200,
+      body: {
+        active: "default",
+        profiles: [
+          {
+            id: "default",
+            model: "Example-Model-8B",
+            quantization: "Q4_K_M",
+            sizeBytes: 4_900_000_000,
+            disk: "present",
+            verified: true,
+            origin: "lock",
+            isDefault: true,
+          },
+          {
+            id: "mine",
+            quantization: "Q8_0",
+            sizeBytes: 2_100_000_000,
+            disk: "wrong_size",
+            verified: false,
+            origin: "user",
+            isDefault: false,
+          },
+        ],
+      },
+    })
+    expect(validateGateSettingsModels(reply?.body).ok).toBe(true)
+    expect(JSON.stringify(reply?.body)).not.toContain("PLANTED")
+  })
+
+  it("is 503 outside the stack, where there is no supervisor", async () => {
+    const reply = await settingsDataRoute(
+      request("GET", "/settings/models"),
+      env
+    )
+    expect(reply).toEqual({
+      status: 503,
+      body: {
+        code: "supervisor_unavailable",
+        message: "the stack supervisor is not answering",
+      },
+    })
+  })
+
+  it.each([
+    [
+      new SupervisorUnavailableError("connect ECONNREFUSED /tmp/PLANTED.sock"),
+      503,
+    ],
+    [
+      new SupervisorRequestError(200, "bad_response", "PLANTED reply text"),
+      502,
+    ],
+  ])(
+    "answers a supervisor failure with its status and none of its text",
+    async (error, status) => {
+      const supervisor = supervisorWithModels(() => Promise.reject(error))
+      const reply = await settingsDataRoute(
+        request("GET", "/settings/models"),
+        { ...env, supervisor }
+      )
+      expect(reply?.status).toBe(status)
+      expect(JSON.stringify(reply?.body)).not.toContain("PLANTED")
+    }
+  )
+})
+
+describe("GateSettingsModels schema", () => {
+  const profile = {
+    id: "default",
+    model: "Example-Model-8B",
+    quantization: "Q4_K_M",
+    sizeBytes: 1,
+    disk: "present",
+    verified: true,
+    origin: "lock",
+    isDefault: true,
+  }
+  it.each([
+    [
+      "an extra field on the response",
+      { active: "default", profiles: [], x: 1 },
+    ],
+    [
+      "an extra field on a profile",
+      { active: "default", profiles: [{ ...profile, path: "/Users/x" }] },
+    ],
+    [
+      "a model that is a path",
+      {
+        active: "default",
+        profiles: [{ ...profile, model: "/Users/x/m.gguf" }],
+      },
+    ],
+    [
+      "a quantization with a space",
+      { active: "default", profiles: [{ ...profile, quantization: "Q4 K" }] },
+    ],
+    [
+      "a disk state outside the list",
+      { active: "default", profiles: [{ ...profile, disk: "corrupt" }] },
+    ],
+    [
+      "an origin outside the list",
+      { active: "default", profiles: [{ ...profile, origin: "remote" }] },
+    ],
+  ])("refuses %s", (_name, body) => {
+    expect(validateGateSettingsModels(body).ok).toBe(false)
+  })
+
+  it("accepts a profile with neither model nor quantization", () => {
+    const bare = {
+      id: "default",
+      sizeBytes: 1,
+      disk: "present",
+      verified: true,
+      origin: "lock",
+      isDefault: true,
+    }
+    expect(
+      validateGateSettingsModels({ active: "default", profiles: [bare] }).ok
+    ).toBe(true)
+  })
 })
 
 describe("GateSettingsStack schema", () => {

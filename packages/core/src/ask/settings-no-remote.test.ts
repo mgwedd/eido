@@ -88,6 +88,9 @@ describe("settings mode and remote inference", () => {
               view: () => Promise.reject(new Error("not read")),
               tools: () => Promise.resolve({ tools: [] }),
               stack: () => Promise.reject(new Error("not read")),
+              inferenceCapabilities: () =>
+                Promise.reject(new Error("not read")),
+              models: () => Promise.reject(new Error("not read")),
               recordToolCall: () => Promise.resolve({ seq: 1 }),
             },
           }),
