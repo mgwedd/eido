@@ -16,6 +16,8 @@
 //              supervisor at login and keeps it running; the supervisor starts the prod stack
 //   uninstall  boots the agent out and removes its plist; the stack's processes keep running
 //   boot       what the agent runs first: `prod --background`, unless a stack process already runs
+//   heal       what the agent runs every minute after that: when the gate or web crashed while
+//              another stack process still runs, it starts the stack again
 // `pnpm stack:bootstrap` (#648): the whole first run as one command, safe to rerun. It installs the
 //   dependencies, installs the pinned llama-server build (no model: that is the Admin page's job),
 //   runs setup, starts the prod stack, registers the login agent (macOS) and ends by printing the
@@ -151,7 +153,7 @@ export type Deps = {
 }
 
 const USAGE =
-  "usage: stack dev|prod|stop|status|doctor [--no-serve] [--background] | setup | bootstrap | install | uninstall | boot | gate assistant-link|connect|enrol-code|passkeys [args]"
+  "usage: stack dev|prod|stop|status|doctor [--no-serve] [--background] | setup | bootstrap | install | uninstall | boot | heal | gate assistant-link|connect|enrol-code|passkeys [args]"
 
 export const GATE_SCRIPTS = [
   "assistant-link",
@@ -184,6 +186,7 @@ export type Parsed =
         | "install"
         | "uninstall"
         | "boot"
+        | "heal"
       flags: Flags
     }
   | { command: "gate"; script: GateScript; args: string[] }
@@ -199,7 +202,8 @@ export function parseArgs(argv: readonly string[]): Parsed | undefined {
     command === "bootstrap" ||
     command === "install" ||
     command === "uninstall" ||
-    command === "boot"
+    command === "boot" ||
+    command === "heal"
   )
     return rest.length === 0
       ? { command, flags: { serve: true, background: false } }
@@ -804,6 +808,46 @@ async function boot(deps: Deps): Promise<number> {
   return await start(deps, "prod", { serve: true, background: true })
 }
 
+/** How long `heal` waits before it looks again, so a `stack:stop` under way is not taken for a crash. */
+export const HEAL_CONFIRM_MS = 15_000
+
+/** The processes `heal` restarts the stack for. Core may be stopped on purpose from the Admin page. */
+const HEAL_REQUIRED: readonly ProcessName[] = ["gate", "web"]
+
+/**
+ * What the login agent runs every minute after `boot` (supervisor-main.ts): when the gate or web
+ * has stopped while another stack process still runs, it crashed, since `stack:stop` stops them
+ * all. Then it stops what is left and starts prod again in the background. With nothing running
+ * the stack was stopped on purpose and is left so. Split mode's daemons are launchd's to restart.
+ */
+async function heal(deps: Deps): Promise<number> {
+  if (isSplit(deps)) return 0
+  const config = configFor(deps, "prod", "localhost")
+  const crashed = async (): Promise<
+    { down: ProcessName[]; running: ProcessName[] } | undefined
+  > => {
+    const running: ProcessName[] = []
+    const down: ProcessName[] = []
+    for (const spec of config.processes)
+      ((await isRunning(deps, config, spec.name)) ? running : down).push(
+        spec.name
+      )
+    const missing = down.filter((name) => HEAL_REQUIRED.includes(name))
+    return running.length > 0 && missing.length > 0
+      ? { down: missing, running }
+      : undefined
+  }
+  if ((await crashed()) === undefined) return 0
+  await deps.clock.sleep(HEAL_CONFIRM_MS)
+  const found = await crashed()
+  if (found === undefined) return 0
+  deps.out(
+    `heal: ${found.down.join(", ")} stopped while ${found.running.join(", ")} ran; starting the stack again`
+  )
+  await stop(deps)
+  return await start(deps, "prod", { serve: true, background: true })
+}
+
 async function status(deps: Deps, flags: Flags): Promise<number> {
   const config = configFor(deps, "dev", await resolveHost(deps, flags.serve))
   const probe = probeWith(deps.fetch)
@@ -1066,6 +1110,8 @@ export async function main(
         return await uninstall(withSettings)
       case "boot":
         return await boot(withSettings)
+      case "heal":
+        return await heal(withSettings)
       case "gate":
         return await gate(withSettings, parsed.script, parsed.args)
     }
