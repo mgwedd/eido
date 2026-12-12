@@ -21,10 +21,10 @@ describeStates("Today: connectors", [
     message: "Loading connectors…",
   },
   {
-    state: "empty",
+    state: "empty (nothing pinned yet)",
     render: card({ status: "ready", connectors: [] }),
     role: "status",
-    message: "No connectors pinned yet.",
+    message: "0 manifests pinned · 0 breakers open",
   },
   {
     state: "populated",
@@ -39,7 +39,7 @@ describeStates("Today: connectors", [
       connectors: [thingsUnavailable, gmail, appleUnavailable],
     }),
     role: "status",
-    selector: "li:first-child",
+    selector: "li:nth-child(7)",
     message: "ThingsUnavailableSigned out on the Mac",
   },
 

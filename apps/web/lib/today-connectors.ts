@@ -1,7 +1,9 @@
 import {
+  catalogRows,
   displayName,
   disabledByDrift,
   sessionUnavailable,
+  type CatalogRow,
   type Connector,
 } from "@/lib/connectors"
 
@@ -10,7 +12,7 @@ const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 
 export type ConnectorDot =
-  "healthy" | "degraded" | "open" | "disabled" | "unavailable"
+  "healthy" | "degraded" | "open" | "disabled" | "unavailable" | "not-connected"
 
 export type ConnectorRow = {
   name: string
@@ -19,6 +21,12 @@ export type ConnectorRow = {
   status: string
   /** The secondary text: last sync, breaker detail or the disabled reason. */
   detail: string
+}
+
+export type CatalogConnectorRow = ConnectorRow & {
+  id: string
+  /** The way to set the connector up, only for one the gate has no row for. */
+  connect: { href: string; label: string } | null
 }
 
 /** The largest whole unit of a span: "less than a minute", "4 min", "22 h", "2 d". */
@@ -99,6 +107,31 @@ export function connectorRow(connector: Connector, now: Date): ConnectorRow {
       ? formatSynced(connector.lastSuccessAt, now)
       : "Not synced yet",
   }
+}
+
+/**
+ * One row per built-in connector, in catalog order: the gate's state where it reports one, else
+ * "Not connected" with the way to set it up.
+ */
+export function catalogConnectorRows(
+  reported: readonly Connector[],
+  now: Date
+): CatalogConnectorRow[] {
+  return catalogRows(reported).map((row: CatalogRow) =>
+    row.connector === undefined
+      ? {
+          id: row.id,
+          name: row.name,
+          dot: "not-connected",
+          status: "Not connected",
+          detail: "",
+          connect:
+            row.setup === null
+              ? null
+              : { href: row.setup.href, label: "Connect" },
+        }
+      : { ...connectorRow(row.connector, now), id: row.id, connect: null }
+  )
 }
 
 /** "4 manifests pinned · 1 breaker open"; counts come from the rows the gate sent. */

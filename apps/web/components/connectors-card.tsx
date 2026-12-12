@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { ConnectorsCardSkeleton } from "@/components/skeletons"
 import type { Connector } from "@/lib/connectors"
 import {
-  connectorRow,
+  catalogConnectorRows,
   connectorSummary,
   type ConnectorDot,
 } from "@/lib/today-connectors"
@@ -23,9 +23,10 @@ const DOT_CLASS: Readonly<Record<ConnectorDot, string>> = {
   open: "bg-destructive",
   disabled: "border border-muted-foreground bg-transparent",
   unavailable: "bg-muted-foreground/50",
+  "not-connected": "border border-muted-foreground bg-transparent",
 }
 
-/** The Connectors card on Today: one row per connector the gate reports, with its health. */
+/** The Connectors card on Today: one row per built-in connector: the gate's health where it reports one, else Not connected. */
 export function ConnectorsCard({
   state,
   now,
@@ -49,7 +50,7 @@ export function ConnectorsCard({
             Open connectors
           </Link>
         </div>
-        {state.status === "ready" && state.connectors.length > 0 ? (
+        {state.status === "ready" ? (
           <p role="status" className="text-xs text-muted-foreground">
             {connectorSummary(state.connectors)}
           </p>
@@ -74,36 +75,38 @@ export function ConnectorsCard({
             </Button>
           </>
         ) : null}
-        {state.status === "ready" && state.connectors.length === 0 ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            No connectors pinned yet.
-          </p>
-        ) : null}
-        {state.status === "ready" && state.connectors.length > 0 ? (
+        {state.status === "ready" ? (
           <ul className="flex flex-col divide-y divide-border">
-            {state.connectors.map((connector) => {
-              const row = connectorRow(connector, now)
-              return (
-                <li
-                  key={connector.name}
-                  className="flex flex-col gap-0.5 py-3 first:pt-0 last:pb-0"
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      aria-hidden="true"
-                      className={`size-2 shrink-0 rounded-full ${DOT_CLASS[row.dot]}`}
-                    />
-                    <span className="text-sm font-medium">{row.name}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {row.status}
-                    </span>
-                  </div>
+            {catalogConnectorRows(state.connectors, now).map((row) => (
+              <li
+                key={row.id}
+                className="flex flex-col gap-0.5 py-3 first:pt-0 last:pb-0"
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={`size-2 shrink-0 rounded-full ${DOT_CLASS[row.dot]}`}
+                  />
+                  <span className="text-sm font-medium">{row.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {row.status}
+                  </span>
+                </div>
+                {row.detail === "" ? null : (
                   <span className="pl-4 text-xs break-words text-muted-foreground">
                     {row.detail}
                   </span>
-                </li>
-              )
-            })}
+                )}
+                {row.connect === null ? null : (
+                  <Link
+                    href={row.connect.href}
+                    className="pl-4 text-xs underline"
+                  >
+                    {row.connect.label}
+                  </Link>
+                )}
+              </li>
+            ))}
           </ul>
         ) : null}
       </CardContent>

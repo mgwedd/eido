@@ -15,6 +15,7 @@ import {
   gmail,
   protonMailOpen,
   sharedBridgeOpen,
+  thingsUnavailable,
 } from "./fixtures/connectors"
 
 vi.mock("../lib/connector-repin", () => ({ repinConnector: vi.fn() }))
@@ -59,7 +60,7 @@ const cards = () => [...container.querySelectorAll('[role="group"]')]
 const cardFor = (title: string) =>
   cards().find((c) => c.querySelector("h2")?.textContent === title)
 
-test("reads the gate's connector settings and lists exactly those connectors", async () => {
+test("reads the gate's connector settings and merges them into the catalog", async () => {
   const fetchMock = vi.fn<typeof fetch>(() =>
     Promise.resolve(Response.json({ connectors: [gmail, driveDegraded] }))
   )
@@ -69,6 +70,13 @@ test("reads the gate's connector settings and lists exactly those connectors", a
   expect(cards().map((c) => c.querySelector("h2")?.textContent)).toEqual([
     "Gmail",
     "Drive",
+    "Proton Mail (Bridge)",
+    "Proton Calendar (invitations via Bridge)",
+    "SimpleFIN",
+    "Local folders",
+    "Things",
+    "Apple Calendar & Reminders",
+    "Messages",
   ])
   const drive = cardFor("Drive")!
   expect(drive.textContent).toContain("Degraded")
@@ -115,12 +123,86 @@ test("a disabled connector shows as disabled, not healthy", async () => {
   expect(drive.textContent).not.toContain("Healthy")
 })
 
-test("the page has no controls other than Retry, and renders no secrets", async () => {
+test("with nothing pinned, every catalog connector reads Not connected and reaches its setup", async () => {
+  respond({ connectors: [], asOf: AS_OF })
+  await render()
+  const expected: [string, string | null][] = [
+    ["Gmail", "/admin/connectors#connector-gmail"],
+    ["Drive", "/admin/connectors#connector-drive"],
+    ["Proton Mail (Bridge)", "/admin/connectors#connector-proton-mail"],
+    [
+      "Proton Calendar (invitations via Bridge)",
+      "/admin/connectors#connector-proton-mail",
+    ],
+    ["SimpleFIN", "/admin/connectors#connector-simplefin"],
+    ["Local folders", "/admin/connectors#connector-files"],
+    ["Things", null],
+    ["Apple Calendar & Reminders", null],
+    ["Messages", null],
+  ]
+  expect(
+    cards().map((card) => [
+      card.querySelector("h2")?.textContent,
+      card.querySelector("a")?.getAttribute("href") ?? null,
+    ])
+  ).toEqual(expected)
+  for (const card of cards()) {
+    expect(card.textContent).toContain("Not connected")
+  }
+  expect(container.querySelector("a")?.textContent).toBe("Connect")
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(
+    "0 of 9 connectors pinned"
+  )
+  expect(container.textContent).not.toContain("No connectors are configured.")
+})
+
+test("a connected provider keeps the gate's health and offers Reconnect, or Manage for Local folders", async () => {
+  respond({ connectors: [gmail, { ...drive, name: "files" }] })
+  await render()
+  const gmailCard = cardFor("Gmail")!
+  expect(gmailCard.textContent).toContain("Healthy")
+  expect(gmailCard.textContent).not.toContain("Not connected")
+  const reconnect = gmailCard.querySelector("a")!
+  expect(reconnect.textContent).toBe("Reconnect")
+  expect(reconnect.getAttribute("href")).toBe(
+    "/admin/connectors#connector-gmail"
+  )
+  const folders = cardFor("Local folders")!.querySelector("a")!
+  expect(folders.textContent).toBe("Manage")
+  expect(folders.getAttribute("href")).toBe("/admin/connectors#connector-files")
+})
+
+test("a connected Helper connector has no setup link", async () => {
+  respond({ connectors: [thingsUnavailable] })
+  await render()
+  const things = cardFor("Things")!
+  expect(things.textContent).toContain("Signed out on the Mac")
+  expect(things.querySelector("a")).toBeNull()
+})
+
+test("a connector the catalog does not know is listed as sent, after the catalog", async () => {
+  respond({ connectors: [{ ...gmail, name: "future-thing" }] })
+  await render()
+  expect(cards().at(-1)?.querySelector("h2")?.textContent).toBe("future-thing")
+  expect(cards().at(-1)?.querySelector("a")).toBeNull()
+})
+
+test("the page has no controls other than setup links, Retry and re-pin, and renders no inputs", async () => {
   respond({ connectors: sharedBridgeOpen })
   await render()
   expect(
-    container.querySelectorAll("button, input, select, textarea, a")
+    container.querySelectorAll("button, input, select, textarea")
   ).toHaveLength(0)
+  expect(
+    [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"))
+  ).toEqual([
+    "/admin/connectors#connector-gmail",
+    "/admin/connectors#connector-drive",
+    "/admin/connectors#connector-proton-mail",
+    "/admin/connectors#connector-proton-mail",
+    "/admin/connectors#connector-simplefin",
+    "/admin/connectors#connector-files",
+  ])
 })
 
 test("a gate error shows the error message with Retry", async () => {
@@ -147,13 +229,13 @@ test("retry reads again", async () => {
     container.querySelector("button")!.click()
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
-  expect(cards()).toHaveLength(1)
+  expect(cardFor("Gmail")!.textContent).toContain("Healthy")
 })
 
 test("offline renders no rows and nothing is written to browser storage", async () => {
   respond({ connectors: sharedBridgeOpen })
   await render()
-  expect(cards()).toHaveLength(4)
+  expect(cardFor("Proton Mail (Bridge)")!.textContent).toContain("Open")
   expect(localStorage.length).toBe(0)
   expect(sessionStorage.length).toBe(0)
   act(() => root.unmount())

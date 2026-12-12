@@ -1,17 +1,19 @@
 "use client"
 
 import { TriangleAlert, WifiOff } from "lucide-react"
+import Link from "next/link"
 import * as React from "react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
-import { Button } from "@eido/ui/components/button"
+import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { ConnectorCardsSkeleton } from "@/components/skeletons"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { repinConnector } from "@/lib/connector-repin"
 import {
+  catalogRows,
   bridgeNotice,
   breakerLabel,
   disabledByDrift,
@@ -23,6 +25,7 @@ import {
   loadConnectors,
   sessionNotice,
   sessionUnavailable,
+  type CatalogRow,
   type Connector,
 } from "@/lib/connectors"
 
@@ -134,11 +137,46 @@ function RepinAction({
   )
 }
 
+function SetupLink({ href, label }: { href: string; label: string }) {
+  return (
+    <Link
+      href={href}
+      className={`${buttonVariants({ variant: "outline" })} min-h-11 self-start`}
+    >
+      {label}
+    </Link>
+  )
+}
+
+/** A catalog connector the gate has no row for: its status and the way to set it up, if the web app has one. */
+function NotConnectedCard({ row }: { row: CatalogRow }) {
+  const headingId = `connector-${row.id}`
+  return (
+    <Card role="group" aria-labelledby={headingId}>
+      <CardHeader>
+        <div className="flex items-start justify-between gap-3">
+          <h2 id={headingId} className="text-base font-semibold">
+            {row.name}
+          </h2>
+          <Badge variant="outline">Not connected</Badge>
+        </div>
+      </CardHeader>
+      {row.setup === null ? null : (
+        <CardContent className="flex flex-col">
+          <SetupLink href={row.setup.href} label="Connect" />
+        </CardContent>
+      )}
+    </Card>
+  )
+}
+
 function ConnectorCard({
   connector,
+  setup,
   onRepinned,
 }: {
   connector: Connector
+  setup: CatalogRow["setup"]
   onRepinned: () => void
 }) {
   const unavailable = sessionUnavailable(connector)
@@ -253,6 +291,9 @@ function ConnectorCard({
             </ul>
           </div>
         ) : null}
+        {setup === null ? null : (
+          <SetupLink href={setup.href} label={setup.connectedLabel} />
+        )}
       </CardContent>
     </Card>
   )
@@ -265,14 +306,13 @@ function ConnectorList({
   connectors: readonly Connector[]
   onRepinned: () => void
 }) {
+  const rows = catalogRows(connectors)
   const notice = bridgeNotice(connectors)
   const session = sessionNotice(connectors)
   return (
     <>
       <p role="status" className="sr-only" data-slot="count">
-        {connectors.length === 1
-          ? "1 connector"
-          : `${connectors.length} connectors`}
+        {`${connectors.length} of ${rows.length} connectors pinned`}
       </p>
       {notice ? (
         <Alert role={undefined}>
@@ -290,13 +330,18 @@ function ConnectorList({
         </Alert>
       ) : null}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,380px),1fr))] items-start gap-4">
-        {connectors.map((connector) => (
-          <ConnectorCard
-            key={connector.name}
-            connector={connector}
-            onRepinned={onRepinned}
-          />
-        ))}
+        {rows.map((row) =>
+          row.connector === undefined ? (
+            <NotConnectedCard key={row.id} row={row} />
+          ) : (
+            <ConnectorCard
+              key={row.id}
+              connector={row.connector}
+              setup={row.setup}
+              onRepinned={onRepinned}
+            />
+          )
+        )}
       </div>
     </>
   )
@@ -342,12 +387,6 @@ function ConnectorsBody({
         </Button>
       </>
     )
-  if (state.connectors.length === 0)
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        No connectors are configured.
-      </p>
-    )
   return <ConnectorList connectors={state.connectors} onRepinned={onRetry} />
 }
 
@@ -358,7 +397,7 @@ function ConnectorsView() {
       <header className="flex flex-col gap-0.5">
         <h1 className="text-xl font-semibold tracking-tight">Connectors</h1>
         <p className="min-h-5 text-sm text-muted-foreground">
-          {state.status === "ready" && state.connectors.length > 0 && state.asOf
+          {state.status === "ready" && state.asOf
             ? `Status as of ${formatDateTime(state.asOf)}`
             : null}
         </p>

@@ -56,6 +56,7 @@ import {
   type SecretResult,
 } from "@/lib/admin/connectors"
 import {
+  connectorAnchor,
   displayName,
   healthLabel,
   loadConnectors,
@@ -115,18 +116,21 @@ function StatusBadge({ connector }: { connector: Connector | undefined }) {
 }
 
 function ConnectorCard({
+  id,
   title,
   description,
   badges,
   children,
 }: {
+  /** The connector's gate name; the card's anchor id, which the Connectors page links to. */
+  id: string
   title: string
   description?: string
   badges: React.ReactNode
   children: React.ReactNode
 }) {
   return (
-    <Card role="group" aria-label={title}>
+    <Card id={connectorAnchor(id)} role="group" aria-label={title}>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           <h2 className="font-heading text-base font-medium">{title}</h2>
@@ -399,6 +403,7 @@ function GoogleCard({
 
   return (
     <ConnectorCard
+      id={id}
       title={displayName(id)}
       description={scopes === "" ? undefined : scopes}
       badges={
@@ -460,6 +465,7 @@ function BridgeCard({
   const pinId = React.useId()
   return (
     <ConnectorCard
+      id={PROTON}
       title="Proton (Bridge)"
       description="Proton Mail and Proton Calendar invitations · via Bridge on the Mac"
       badges={<StatusBadge connector={connector} />}
@@ -509,6 +515,7 @@ function SimpleFinCard({
 }) {
   return (
     <ConnectorCard
+      id={SIMPLEFIN}
       title="SimpleFIN"
       badges={
         <>
@@ -530,6 +537,7 @@ function SimpleFinCard({
 function FoldersCard({ folders }: { folders: number | null }) {
   return (
     <ConnectorCard
+      id="files"
       title="Local folders"
       description={
         folders === null
@@ -765,6 +773,14 @@ export function AdminConnectorsView({
     })
     return () => controller.abort()
   }, [attempt, sessionEnded])
+
+  // The cards render after the load, so the browser cannot scroll to a `#connector-…` link itself.
+  const loaded = state.status === "ready"
+  React.useEffect(() => {
+    if (!loaded) return
+    const target = decodeURIComponent(window.location.hash.slice(1))
+    if (target !== "") document.getElementById(target)?.scrollIntoView()
+  }, [loaded])
 
   const reload = React.useCallback(() => setAttempt((n) => n + 1), [])
   const retry = React.useCallback(() => {
