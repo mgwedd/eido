@@ -31,6 +31,8 @@ import {
 import { ask } from "./ask/ask"
 import type { AskDeps } from "./ask/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
+import { voiceTurn as runVoiceTurn } from "./ask/voice"
+import type { VoiceTurnCaller } from "./ask/voice"
 import { createGateSettingsToolkit } from "./mcp"
 import { coverageLabel } from "./ask/answer"
 import type { AskFigure, Logger } from "@eido/schemas"
@@ -1713,6 +1715,32 @@ export async function serveDataPlane(
           })
           return result
         }
+  // A voice turn keeps no conversation: each spoken question stands alone (ADR 0016).
+  const voiceTurn =
+    modelBaseUrl === undefined
+      ? undefined
+      : async (transcript: string, caller: VoiceTurnCaller) =>
+          runVoiceTurn(transcript, caller, {
+            db: plane.db,
+            queue: await getQueue(),
+            budgetTokens: Math.max(
+              1,
+              Math.min(
+                ASK_CONTEXT_BUDGET_TOKENS,
+                Math.floor(plane.getModelContextTokens() / 2)
+              )
+            ),
+            digest: await getDigestService(),
+            settings: {
+              role: caller.role,
+              toolkit: (posture) =>
+                createGateSettingsToolkit({
+                  docsRoot: DOCS_ROOT,
+                  gate: plane.settings,
+                  posture,
+                }),
+            },
+          })
   const draftReply =
     modelBaseUrl === undefined
       ? undefined
@@ -1807,6 +1835,7 @@ export async function serveDataPlane(
     connectorAccounts: plane.connectorAccounts,
     sendFrom: config.protonUsername,
     ...(ask === undefined ? {} : { ask }),
+    ...(voiceTurn === undefined ? {} : { voiceTurn }),
     ...(draftReply === undefined ? {} : { draftReply }),
     ...(proposeFromText === undefined ? {} : { proposeFromText }),
     confirmCard: plane.confirmCard,
