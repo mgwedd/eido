@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GatePasskeyRevokePrepared",
+  "description": "Response of POST /passkeys/revoke/prepare on the phone listener (#1229): the signed control ceremony for revoking one passkey or device key. The payload names the fingerprint, so the device checks target, payload and payloadHash before it signs.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "purpose": {
+      "const": "policy.set"
+    },
+    "target": {
+      "const": "credential"
+    },
+    "payload": {
+      "type": "string",
+      "pattern": "^\\{\"action\":\"passkey\\.revoke\",\"fingerprint\":\"[0-9a-f]{64}\"\\}$"
+    },
+    "payloadHash": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "nonce": {
+      "type": "string",
+      "minLength": 43,
+      "maxLength": 43,
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "challenge": {
+      "type": "string",
+      "minLength": 43,
+      "maxLength": 43,
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    }
+  },
+  "required": [
+    "id",
+    "purpose",
+    "target",
+    "payload",
+    "payloadHash",
+    "nonce",
+    "challenge"
+  ],
+  "additionalProperties": false
+}

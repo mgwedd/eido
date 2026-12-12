@@ -536,8 +536,8 @@ function enrolmentCodeRoute(db: DatabaseSync, now: Clock): Reply {
 }
 
 // The owner revokes a lost or replaced phone's passkey from the Mac (#419), by the fingerprint
-// GET /passkeys lists. Like enrolment codes, only the control socket serves this; the phone
-// listener has no revoke route, so a stolen phone session cannot revoke the owner's key.
+// GET /passkeys lists. The fingerprint alone is enough here; the phone listener's revoke route
+// (#1229) needs a signed ceremony and never revokes the last passkey, which stays on this route.
 async function revokePasskeyRoute(
   request: GateRequest,
   db: DatabaseSync

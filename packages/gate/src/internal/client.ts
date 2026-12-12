@@ -644,7 +644,7 @@ export function createAssistantLinkClient(options: IntentClientOptions): {
 
 /**
  * The owner's passkey client for the control socket (#419), used by the Mac-side `passkeys`
- * command. Revoking a passkey signs its phone out; the phone listener has no revoke route.
+ * command. Revoking a passkey signs its phone out. This is the only way to revoke the last one.
  */
 export function createPasskeyAdminClient(options: IntentClientOptions): {
   list: () => Promise<GatePasskeyList>
