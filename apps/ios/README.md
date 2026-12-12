@@ -91,6 +91,7 @@ Needs an Apple Developer Program team and an app record for `dev.eido.Eido` in A
    ```
 
    This runs `xcodegen`, then `xcodebuild archive -scheme Eido -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates`, and writes `build/Eido.xcarchive`.
+
 4. Upload: open the archive in Xcode (Window > Organizer, Distribute App, App Store Connect), or run `scripts/archive.sh --upload`, which archives and then runs `xcodebuild -exportArchive` with an options file it writes under `build/` from your team id.
 5. In App Store Connect, wait for processing, add yourself as an internal tester and install from the TestFlight app.
 
