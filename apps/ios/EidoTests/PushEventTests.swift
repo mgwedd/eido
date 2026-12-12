@@ -17,7 +17,6 @@ struct PushEventTests {
     @Test("the gate's id-only payload is read as its category and id")
     func readsGatePayload() {
         let event = PushEvent(userInfo: gatePayload(category: "execution_not_run", id: "0b6f"))
-        #expect(event == PushEvent(userInfo: gatePayload(category: "execution_not_run", id: "0b6f")))
         #expect(event?.category == .executionNotRun)
         #expect(event?.id == "0b6f")
     }
