@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiMailSignals,
   type CoreApiMailSignals,
@@ -49,7 +50,7 @@ export async function loadMailSignals(
 ): Promise<MailSignalsLoad> {
   let response: Response
   try {
-    response = await fetch(mailSignalsUrl(sha256), {
+    response = await tracedFetch(mailSignalsUrl(sha256), {
       cache: "no-store",
       signal,
     })

@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiEntityList,
   validateCoreApiSimpleFinAccount,
@@ -36,7 +37,7 @@ async function read<T>(
   signal: AbortSignal
 ): Promise<Read<T>> {
   try {
-    const response = await fetch(url, { cache: "no-store", signal })
+    const response = await tracedFetch(url, { cache: "no-store", signal })
     if (response.status === 404) return { ok: false, status: "not_configured" }
     if (!response.ok) return { ok: false, status: "error" }
     const parsed = validate(await response.json())
@@ -78,7 +79,7 @@ export async function saveSimpleFinEntity(
   entityId: string
 ): Promise<SimpleFinAccount | null> {
   try {
-    const response = await fetch(SIMPLEFIN_ASSIGNMENTS_URL, {
+    const response = await tracedFetch(SIMPLEFIN_ASSIGNMENTS_URL, {
       method: "PUT",
       cache: "no-store",
       headers: { "content-type": "application/json" },

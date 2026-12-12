@@ -224,7 +224,9 @@ describe("signApproval", () => {
     })
     const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(call[0]).toBe("/api/gate/approvals/intent-1/decision")
-    expect(call[1].headers).toEqual({ "content-type": "application/json" })
+    expect(new Headers(call[1].headers).get("content-type")).toBe(
+      "application/json"
+    )
   })
 
   it("sends nothing when the passkey prompt is cancelled", async () => {

@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateNotRunList,
   validateGateRetryResult,
@@ -86,7 +87,7 @@ export type RetryOutcome =
 export async function requestRetry(intentId: string): Promise<RetryOutcome> {
   let response: Response
   try {
-    response = await fetch(retryUrl(intentId), {
+    response = await tracedFetch(retryUrl(intentId), {
       method: "POST",
       cache: "no-store",
       headers: { "content-type": "application/json" },

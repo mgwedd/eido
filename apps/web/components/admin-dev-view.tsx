@@ -1,5 +1,6 @@
 "use client"
 
+import { tracedFetch } from "@/lib/traced-fetch"
 import { Copy, Pause, Play, RefreshCw } from "lucide-react"
 import * as React from "react"
 
@@ -565,7 +566,7 @@ export function AdminDevView() {
   React.useEffect(() => {
     let live = true
     void loadPanel({
-      fetch: (input, init) => fetch(input, init),
+      fetch: (input, init) => tracedFetch(input, init),
       now: () => performance.now(),
       date: () => new Date(),
       origin: window.location.origin,

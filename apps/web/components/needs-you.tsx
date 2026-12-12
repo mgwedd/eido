@@ -1,5 +1,6 @@
 "use client"
 
+import { tracedFetch } from "@/lib/traced-fetch"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import * as React from "react"
@@ -51,7 +52,10 @@ type NeedsYouState =
 
 async function loadPending(signal: AbortSignal): Promise<NeedsYouState> {
   try {
-    const response = await fetch(PENDING_URL, { cache: "no-store", signal })
+    const response = await tracedFetch(PENDING_URL, {
+      cache: "no-store",
+      signal,
+    })
     if (response.status === 401) return { status: "unauthenticated" }
     if (!response.ok) return { status: "error" }
     const parsed = validateGatePendingIntentList(await response.json())

@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiEntityList,
   validateCoreApiTodayDueSoon,
@@ -194,7 +195,10 @@ export async function loadDueSoon(
     if (entityId && entityId !== "all") {
       url.searchParams.set("entity", entityId)
     }
-    const response = await fetch(url.toString(), { cache: "no-store", signal })
+    const response = await tracedFetch(url.toString(), {
+      cache: "no-store",
+      signal,
+    })
     if (response.status === 401) return { status: "unauthenticated" }
     if (!response.ok) return { status: "error" }
     const parsed = validateCoreApiTodayDueSoon(await response.json())
@@ -214,7 +218,10 @@ export async function loadEntities(
   | { status: "error" }
 > {
   try {
-    const response = await fetch(ENTITIES_URL, { cache: "no-store", signal })
+    const response = await tracedFetch(ENTITIES_URL, {
+      cache: "no-store",
+      signal,
+    })
     if (response.status === 401) return { status: "unauthenticated" }
     if (!response.ok) return { status: "error" }
     const parsed = validateCoreApiEntityList(await response.json())

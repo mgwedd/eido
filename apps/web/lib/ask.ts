@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiAskRequest,
   validateCoreApiAskResponse,
@@ -16,7 +17,7 @@ export async function loadAnswer(
   const request = validateCoreApiAskRequest({ question: question.trim() })
   if (!request.ok) return { status: "error" }
   try {
-    const response = await fetch("/api/core/ask", {
+    const response = await tracedFetch("/api/core/ask", {
       method: "POST",
       headers: { "content-type": "application/json" },
       cache: "no-store",
@@ -44,7 +45,7 @@ export async function submitFollowUp(
   const checked = validateIntent(intent)
   if (!checked.ok) return { status: "error" }
   try {
-    const response = await fetch("/api/core/intents", {
+    const response = await tracedFetch("/api/core/intents", {
       method: "POST",
       headers: { "content-type": "application/json" },
       cache: "no-store",

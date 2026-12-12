@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateConnectorSettings,
   type GateConnectorSettings,
@@ -139,7 +140,10 @@ export async function loadConnectors(
   signal: AbortSignal
 ): Promise<ConnectorsLoad> {
   try {
-    const response = await fetch(CONNECTORS_URL, { cache: "no-store", signal })
+    const response = await tracedFetch(CONNECTORS_URL, {
+      cache: "no-store",
+      signal,
+    })
     if (response.status === 401) return { status: "unauthenticated" }
     if (!response.ok) return { status: "error" }
     const parsed = validateGateConnectorSettings(await response.json())

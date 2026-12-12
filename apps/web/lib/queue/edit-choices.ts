@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiAppleTargets,
   validateCoreApiFileFolders,
@@ -22,7 +23,7 @@ export type ChoiceLoad =
 export const TOP_LEVEL_LABEL = "Top level"
 
 async function readJson(url: string, signal: AbortSignal): Promise<unknown> {
-  const response = await fetch(url, { cache: "no-store", signal })
+  const response = await tracedFetch(url, { cache: "no-store", signal })
   if (!response.ok) throw new Error(`status ${response.status}`)
   return response.json()
 }

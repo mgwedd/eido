@@ -32,10 +32,10 @@ describe("performSignOut", () => {
 
     await performSignOut()
 
-    expect(fetchMock).toHaveBeenCalledWith("/api/gate/auth/logout", {
-      method: "POST",
-      cache: "no-store",
-    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/gate/auth/logout",
+      expect.objectContaining({ method: "POST", cache: "no-store" })
+    )
     expect(window.location.href).toBe("/unlock")
   })
 
@@ -45,10 +45,10 @@ describe("performSignOut", () => {
 
     await performSignOut()
 
-    expect(fetchMock).toHaveBeenCalledWith("/api/gate/auth/logout", {
-      method: "POST",
-      cache: "no-store",
-    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/gate/auth/logout",
+      expect.objectContaining({ method: "POST", cache: "no-store" })
+    )
     expect(window.location.href).toBe("/unlock")
   })
 

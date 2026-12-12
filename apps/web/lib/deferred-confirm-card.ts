@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import { validateCoreApiConfirmCardResponse } from "@eido/schemas"
 
 /** Core's route that opens the confirm card behind a deferred extraction brief line. */
@@ -20,7 +21,7 @@ export async function requestConfirmCard(
   extractionId: number
 ): Promise<ConfirmCardOutcome> {
   try {
-    const response = await fetch(CONFIRM_CARD_URL, {
+    const response = await tracedFetch(CONFIRM_CARD_URL, {
       method: "POST",
       cache: "no-store",
       headers: { "content-type": "application/json" },

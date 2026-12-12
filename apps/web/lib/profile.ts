@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiAccountList,
   validateCoreApiAssignmentList,
@@ -72,7 +73,7 @@ async function call(
   init: { method?: string; body?: unknown; signal?: AbortSignal } = {}
 ): Promise<Raw> {
   try {
-    const response = await fetch(`${CORE_URL}${path}`, {
+    const response = await tracedFetch(`${CORE_URL}${path}`, {
       method: init.method ?? "GET",
       cache: "no-store",
       ...(init.body === undefined

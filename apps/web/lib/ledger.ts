@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiObligationList,
   type CoreApiObligationList,
@@ -56,7 +57,7 @@ export async function loadLedgerObligations(
       url.searchParams.set("offset", String(options.offset))
     }
 
-    const response = await fetch(url.toString(), {
+    const response = await tracedFetch(url.toString(), {
       cache: "no-store",
       signal,
     })
