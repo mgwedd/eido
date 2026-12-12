@@ -11,6 +11,8 @@ struct AppModelTests {
     private let store: MemorySettings
     private let forgotten = Counter()
     private let clock = Date()
+    private let recognizer = FakeRecognizer()
+    private let synthesizer = FakeSynthesizer()
 
     private init(enrolled: Bool = false, hasKey: Bool = false, loss: EnrolmentLoss? = nil) throws {
         origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid:8443"))
@@ -26,7 +28,8 @@ struct AppModelTests {
         let forgotten = forgotten
         return AppModel(dependencies: AppDependencies(
             transport: server.transport, signer: signer, store: store, now: { Date() },
-            forgetSession: { _ in forgotten.increment() }))
+            forgetSession: { _ in forgotten.increment() },
+            makeRecognizer: { [recognizer] in recognizer }, makeSynthesizer: { [synthesizer] in synthesizer }))
     }
 
     // MARK: Enrolment
@@ -160,6 +163,25 @@ struct AppModelTests {
         #expect(model.lockNotice == .sessionEnded)
         #expect(UnlockView.message(model.lockNotice) == "Your session ended. Unlock to continue.")
         #expect(model.ask == nil)
+    }
+
+    @Test("the voice loop exists with the session; leaving the app or ending the session closes the microphone")
+    func voiceFollowsSession() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        await model.start()
+        let voice = try #require(model.voice)
+        await voice.start()
+        #expect(t.recognizer.isRunning)
+        model.pauseVoice()
+        #expect(voice.state == .idle)
+        #expect(!t.recognizer.isRunning)
+        await voice.start()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(-60)))
+        await model.refreshSession()
+        #expect(voice.state == .idle)
+        #expect(!t.recognizer.isRunning)
+        #expect(model.voice == nil)
     }
 
     @Test("a refused login means the device was revoked: back to enrolment with the stated copy")

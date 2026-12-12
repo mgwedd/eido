@@ -36,6 +36,9 @@ struct AppDependencies: Sendable {
     let now: @Sendable () -> Date
     /// Drops the gate's cookies for an origin, so an old session cannot outlive its enrolment.
     let forgetSession: @Sendable (ServerOrigin) -> Void
+    /// Make the speech parts of a voice loop. Tests pass fakes; the app passes the device's.
+    let makeRecognizer: @MainActor @Sendable () -> any SpeechRecognizing
+    let makeSynthesizer: @MainActor @Sendable () -> any SpeechSynthesizing
 
     static func live() -> AppDependencies {
         AppDependencies(
@@ -47,7 +50,9 @@ struct AppDependencies: Sendable {
                 guard let url = origin.url("/api/gate") else { return }
                 let storage = HTTPCookieStorage.shared
                 for cookie in storage.cookies(for: url) ?? [] { storage.deleteCookie(cookie) }
-            }
+            },
+            makeRecognizer: { DeviceSpeechRecognizer() },
+            makeSynthesizer: { DeviceSpeechSynthesizer() }
         )
     }
 }
@@ -65,6 +70,8 @@ final class AppModel {
     private(set) var isBusy = false
     /// Present only while a session is open: the thread leaves memory when the session ends.
     private(set) var ask: AskModel?
+    /// The hands-free voice loop over `ask`, present exactly while `ask` is.
+    private(set) var voice: VoiceLoop?
 
     private let dependencies: AppDependencies
 
@@ -253,7 +260,7 @@ final class AppModel {
         return true
     }
 
-    private func gateClient() -> GateClient? {
+    func gateClient() -> GateClient? {
         guard let origin else { return nil }
         return GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
     }
@@ -270,13 +277,28 @@ final class AppModel {
             return
         }
         if let core = coreClient() {
-            ask = AskModel(core: core, onRefused: { [weak self] in await self?.coreRefusedRequest() ?? true })
+            let ask = AskModel(core: core, onRefused: { [weak self] in await self?.coreRefusedRequest() ?? true })
+            self.ask = ask
+            voice = VoiceLoop(
+                recognizer: dependencies.makeRecognizer(), synthesizer: dependencies.makeSynthesizer(), ask: ask)
         }
         phase = .ready(until: ends)
     }
 
-    private func lock(_ notice: LockNotice?) {
+    /// The thread and the voice loop leave memory together; the microphone closes first.
+    private func dropSession() {
+        voice?.stop()
+        voice = nil
         ask = nil
+    }
+
+    /// The app left the screen: the microphone closes and the loop ends.
+    func pauseVoice() {
+        voice?.stop()
+    }
+
+    private func lock(_ notice: LockNotice?) {
+        dropSession()
         lockNotice = notice
         phase = .locked
     }
@@ -290,12 +312,12 @@ final class AppModel {
         dependencies.store.loss = reason
         loss = reason
         enrolmentFailure = nil
-        ask = nil
+        dropSession()
         phase = .enrolment
     }
 
     private func show(_ next: Phase) {
-        ask = nil
+        dropSession()
         phase = next
     }
 }

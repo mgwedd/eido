@@ -40,6 +40,15 @@ enum AskPresentation {
         }
     }
 
+    /// The plain sentence for a failed question, shown and spoken.
+    static func message(for failure: AskModel.Failure) -> String {
+        switch failure {
+        case .offline: "Ask needs a connection to the Mac."
+        case .modelUnavailable: "Ask could not reach the local model. Check the Mac and try again."
+        case .refused: "Eido refused this question. Try again."
+        }
+    }
+
     static func label(for key: AskAnswer.Figure.Key) -> String {
         switch key {
         case .matched: "Matched"
