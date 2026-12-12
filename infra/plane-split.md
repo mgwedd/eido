@@ -296,7 +296,7 @@ Live checks (owner's host, not run in CI): the socket ACL and that a peer other 
 
 ## Messages reader
 
-The gate reads Messages through `eido-messages-reader` (#1147, ADR 0014), not through the session bridge: chat.db opens only with Full Disk Access, which you grant to that one binary, so the bridge never holds it. The reader is opt in. `plane plan` without `--messages-reader` makes no reader and leaves `EIDO_MESSAGES_READER_SOCKET` and `EIDO_MESSAGES_READER_UID` unset for the gate.
+The gate reads Messages through `eido-messages-reader` (#1147, ADR 0017), not through the session bridge: chat.db opens only with Full Disk Access, which you grant to that one binary, so the bridge never holds it. The reader is opt in. `plane plan` without `--messages-reader` makes no reader and leaves `EIDO_MESSAGES_READER_SOCKET` and `EIDO_MESSAGES_READER_UID` unset for the gate.
 
 ```sh
 node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan \

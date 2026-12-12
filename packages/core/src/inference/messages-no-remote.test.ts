@@ -15,7 +15,7 @@ import { createRemoteClient } from "./remote"
 import { createRoutedClient } from "./router"
 import type { InferenceRequest, ModelClient } from "./types"
 
-// ADR 0012 and ADR 0014: message content never leaves the Mac, even when the owner signed a
+// ADR 0012 and ADR 0017: message content never leaves the Mac, even when the owner signed a
 // bucket that sends the task kind to a vendor. The message travels the real path: synced into
 // the index, assembled into a pack, fenced, and sent as prompt parts.
 

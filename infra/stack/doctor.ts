@@ -790,14 +790,14 @@ async function checkPlane(
   return checks
 }
 
-/** Where the plane puts the reader's socket: the owner's stack run dir (ADR 0014, decision 5). */
+/** Where the plane puts the reader's socket: the owner's stack run dir (ADR 0017, decision 5). */
 export const messagesReaderSocket = (env: Env, home: string): string =>
   `${stackDirOf("darwin", env, home)}/run/${MESSAGES_READER_DIR_NAME}/${MESSAGES_READER_SOCKET_NAME}`
 
 const MESSAGES_READER_INSTALLED_PATH = `${PLANE_ROOT}/${MESSAGES_READER_DIR_NAME}/${MESSAGES_READER_PRODUCT}`
 
 /**
- * The Messages reader (#1147, ADR 0014): the owner's login agent that reads chat.db. The check asks
+ * The Messages reader (#1147, ADR 0017): the owner's login agent that reads chat.db. The check asks
  * its socket for the `doctor` op, as the owner, and reports only what that answers: whether it can
  * open chat.db and four row counts, never an identifier or text. The id is `ports`, with no fix,
  * for the reason `checkPlane` gives: the report schema has no reader id or action yet. Not

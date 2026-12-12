@@ -71,7 +71,7 @@ export interface UpstreamWriter {
    * "things": only the things connector's fixed THINGS_DESTINATIONS; the write is an AppleScript run
    * in the owner's session (#1013), with no network egress.
    * "messages": only the messages connector's one fixed MESSAGES_SEND_DESTINATION; the send is an
-   * AppleScript run in the owner's session through the session bridge (ADR 0014), with no network
+   * AppleScript run in the owner's session through the session bridge (ADR 0017), with no network
    * egress.
    */
   channel?: "bridge" | "eventkit" | "things" | "messages"
@@ -80,7 +80,7 @@ export interface UpstreamWriter {
 /**
  * A write the gate refused to send after the claim, with a code of its own. The transport throws
  * it before any byte reaches the session bridge, so nothing was sent; the executor records the
- * intent as failed with `code`, not as an upstream error (ADR 0014, decision 12).
+ * intent as failed with `code`, not as an upstream error (ADR 0017, decision 12).
  */
 export class WriteRefusedError extends Error {
   readonly code: string

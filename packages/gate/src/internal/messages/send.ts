@@ -21,7 +21,7 @@ import { messagesSendRefusal } from "./refusal"
 import type { MessagesReader } from "./reader-client"
 import { MESSAGES_CONNECTOR } from "./routes"
 
-// The send path of Messages (ADR 0014, decisions 8 to 12). The signed approval binds the exact
+// The send path of Messages (ADR 0017, decisions 8 to 12). The signed approval binds the exact
 // recipient and text: both are in the intent the approval's hash covers, so a change to either
 // is a different intent that no approval matches. This module adds the three checks an approval
 // cannot make, each run when the intent is proposed and again at execution, after the claim:

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 
 /**
- * The sources whose indexed text can be removed. Only Messages (ADR 0014, decision 6): every other
+ * The sources whose indexed text can be removed. Only Messages (ADR 0017, decision 6): every other
  * source's text stays immutable, and the schema refuses the clear for any other source.
  */
 export type PurgeableSource = "messages"

@@ -1,6 +1,6 @@
 import Foundation
 
-/// One-time-code detection (ADR 0014, decision 4). A body that matches is never returned; the
+/// One-time-code detection (ADR 0017, decision 4). A body that matches is never returned; the
 /// message comes back as `{ kind: "redacted", reason: "verification-code" }`. The test errs on
 /// the side of dropping: a body with a keyword and any standalone 4 to 8 digit number is dropped,
 /// even when the number is a year.

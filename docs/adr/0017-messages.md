@@ -1,4 +1,4 @@
-# 0014: Messages: a Full Disk Access reader for chat.db, and sends only with a signed approval
+# 0017: Messages: a Full Disk Access reader for chat.db, and sends only with a signed approval
 
 Status: accepted (#1145). Read path: #1147. Send path: #1148. Conversation picker design: #1146.
 Related: ADR 0003 (plane split), 0005 (control state), 0006 (native helper), 0012 (remote inference), 0013 (Mac host).

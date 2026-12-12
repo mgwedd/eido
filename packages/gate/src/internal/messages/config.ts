@@ -3,7 +3,7 @@ import { assertSocketPath, socketRefusal } from "../session-bridge/client"
 import { trustedAncestors } from "../trusted-ancestors"
 import type { Lstat } from "../trusted-ancestors"
 
-// The Messages reader's settings (ADR 0014, decisions 5 and 13). The reader runs in the owner's
+// The Messages reader's settings (ADR 0017, decisions 5 and 13). The reader runs in the owner's
 // login session and holds Full Disk Access; the gate reaches it over a Unix socket with the
 // session bridge's trust rules (#892): the socket and every directory above it must be the
 // owner's (or root's), checked here at start and again before every connect.
@@ -47,7 +47,7 @@ export function messagesReaderConfig(
     throw new Error(
       `${MESSAGES_READER_SOCKET_ENV} and ${MESSAGES_READER_UID_ENV} must be set together`
     )
-  // Messages and its chat.db exist only on macOS (ADR 0014, decision 13).
+  // Messages and its chat.db exist only on macOS (ADR 0017, decision 13).
   if (check.platform !== "darwin") return {}
   assertSocketPath(socketPath, MESSAGES_READER_SOCKET_ENV)
   if (!/^(0|[1-9][0-9]{0,9})$/.test(uid) || Number(uid) > 0xffff_ffff)

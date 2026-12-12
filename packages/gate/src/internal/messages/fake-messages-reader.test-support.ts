@@ -7,7 +7,7 @@ import type {
 } from "@eido/schemas"
 import type { MessagesReader } from "./reader-client"
 
-// An in-memory Messages reader for the gate's route tests (ADR 0014). It records every call, so a
+// An in-memory Messages reader for the gate's route tests (ADR 0017). It records every call, so a
 // test can prove what the gate asked the reader for. All data is synthetic: invented names,
 // handles at example.invalid and numbers in the fictional +1 555 01xx range. Tests only.
 
