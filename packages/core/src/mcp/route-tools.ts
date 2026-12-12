@@ -83,7 +83,11 @@ export function createInferenceRoutesReadTool(
     kind: "read",
     description:
       "Read which model answers each kind of task: the owner's signed inference buckets (the task kinds each takes, an optional input size limit, the provider and its escalation steps) and the kinds no bucket takes, which run on the local model. Carries no keys. Use the docs tool to explain routing.",
-    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+    },
     parse: (args) =>
       args === undefined || (isRecord(args) && Object.keys(args).length === 0)
         ? { ok: true, value: {} }
@@ -109,7 +113,11 @@ export function createFileRootsReadTool(
     kind: "read",
     description:
       "Read the folders Eido may work in: each allowed folder's id, path and trash folder name. Carries no file names or content. Use the docs tool to explain allowed folders.",
-    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+    },
     parse: (args) =>
       args === undefined || (isRecord(args) && Object.keys(args).length === 0)
         ? { ok: true, value: {} }
@@ -328,7 +336,10 @@ export function createFileRootPrepareTool(
       const existing = current.roots.find((root) => root.id === change.id)
       if (change.action === "remove") {
         if (existing === undefined)
-          return { type: "text", text: `no allowed folder has the id ${change.id}` }
+          return {
+            type: "text",
+            text: `no allowed folder has the id ${change.id}`,
+          }
         return {
           type: "proposal",
           summary: `Stop allowing ${existing.path}. Review and sign on the phone to apply.`,
@@ -357,7 +368,11 @@ export function createFileRootPrepareTool(
           type: "text",
           text: `Eido allows at most ${String(FILE_ROOT_LIMIT)} folders`,
         }
-      const added = { id: change.id, path: change.path, trashDir: change.trashDir }
+      const added = {
+        id: change.id,
+        path: change.path,
+        trashDir: change.trashDir,
+      }
       return {
         type: "proposal",
         summary: `Allow ${change.path} as ${change.id}. Review and sign on the phone to apply.`,

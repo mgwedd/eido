@@ -127,7 +127,9 @@ const ANY_SECRET =
  */
 export function secretAnswer(question: string): string | null {
   if (!ANY_SECRET.test(question)) return null
-  const topic = VENDOR_SECRET.test(question) ? "vendor-keys" : "connector-accounts"
+  const topic = VENDOR_SECRET.test(question)
+    ? "vendor-keys"
+    : "connector-accounts"
   const { place, path } = UNSUPPORTED_DESTINATIONS[topic]
   return `Secrets never pass through the assistant. Set it at ${place} (${path}), where you approve the change with your passkey.`
 }

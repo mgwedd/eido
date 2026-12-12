@@ -90,23 +90,19 @@ describe("the settings toolkit's default table", () => {
 describe("inference_routes_read", () => {
   it("returns the buckets and the kinds that run locally, and nothing else", async () => {
     const result = await createInferenceRoutesReadTool(routesReader()).run({})
-    expect(result).toEqual({
-      type: "text",
-      text: expect.any(String),
-      data: {
-        buckets: ROUTES.buckets,
-        local: [
-          "ask.answer",
-          "ask.settings",
-          "conversation.compact",
-          "extraction.fields",
-          "extraction.document_type",
-          "propose.sensitivity",
-          "voice.turn",
-        ],
-      },
-    })
     if (result.type !== "text") throw new Error("expected text")
+    expect(result.data).toEqual({
+      buckets: ROUTES.buckets,
+      local: [
+        "ask.answer",
+        "ask.settings",
+        "conversation.compact",
+        "extraction.fields",
+        "extraction.document_type",
+        "propose.sensitivity",
+        "voice.turn",
+      ],
+    })
     expect(JSON.parse(result.text)).toEqual(result.data)
   })
 
