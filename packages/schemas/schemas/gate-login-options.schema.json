@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateLoginOptions",
-  "description": "Response of POST /auth/login/options on the phone listener: a single-use login challenge for navigator.credentials.get with a discoverable passkey (no allowCredentials). It expires after five minutes.",
+  "description": "Response of POST /auth/login/options on the phone listener: a single-use login challenge for navigator.credentials.get, with the ids of the unrevoked passkeys to offer so the browser never shows a stale one. It expires after five minutes.",
   "type": "object",
   "properties": {
     "challenge": {
@@ -15,6 +15,17 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 253
+    },
+    "allowCredentials": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024,
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "description": "Credential ids (base64url) of the unrevoked passkeys; device keys are not WebAuthn credentials and are left out. Absent when none is enrolled."
     },
     "expiresAt": {
       "type": "string",

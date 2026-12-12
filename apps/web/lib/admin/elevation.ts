@@ -3,7 +3,7 @@ import {
   validateGateSession,
   type ValidationResult,
 } from "@eido/schemas"
-import { fromBase64url } from "@/lib/approval/challenge"
+import { allowedCredentials, fromBase64url } from "@/lib/approval/challenge"
 import { toAssertion } from "@/lib/approval/sign"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 
@@ -46,6 +46,7 @@ export async function stepUp(): Promise<StepUpOutcome> {
       publicKey: {
         challenge: fromBase64url(options.value.challenge).buffer as ArrayBuffer,
         rpId: options.value.rpId,
+        allowCredentials: allowedCredentials(options.value.allowCredentials),
         userVerification: "required",
         timeout: 60_000,
       },

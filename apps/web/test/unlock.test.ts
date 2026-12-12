@@ -141,6 +141,34 @@ describe("loadCredentialStatus", () => {
 describe("unlock", () => {
   const session = { expiresAt: "2026-10-27T22:00:00.000Z" }
 
+  it("offers only the passkeys the gate lists, and leaves the choice open when it lists none", async () => {
+    const get = stubWebAuthn(async () => new FakeCredential())
+    route({
+      "/api/gate/auth/login/options": () =>
+        json(200, { ...options, allowCredentials: ["CQ", "Cg"] }),
+      "/api/gate/auth/login": () => json(200, session),
+    })
+    await unlock()
+    const listed = get.mock.calls[0] as unknown as [CredentialRequestOptions]
+    expect(
+      listed[0].publicKey?.allowCredentials?.map((c) => [
+        c.type,
+        Buffer.from(c.id as ArrayBuffer).toString("hex"),
+      ])
+    ).toEqual([
+      ["public-key", "09"],
+      ["public-key", "0a"],
+    ])
+
+    route({
+      "/api/gate/auth/login/options": () => json(200, options),
+      "/api/gate/auth/login": () => json(200, session),
+    })
+    await unlock()
+    const open = get.mock.calls[1] as unknown as [CredentialRequestOptions]
+    expect(open[0].publicKey?.allowCredentials).toBeUndefined()
+  })
+
   it("signs the gate's challenge with user verification and posts the assertion", async () => {
     const get = stubWebAuthn(async () => new FakeCredential())
     const fetchMock = route({

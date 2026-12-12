@@ -6,7 +6,7 @@ import {
   validateGateSession,
   type GateCredentialStatus,
 } from "@eido/schemas"
-import { fromBase64url } from "@/lib/approval/challenge"
+import { allowedCredentials, fromBase64url } from "@/lib/approval/challenge"
 import { toAssertion } from "@/lib/approval/sign"
 
 const GATE_URL = "/api/gate"
@@ -140,6 +140,7 @@ export async function unlock(): Promise<UnlockResult> {
       publicKey: {
         challenge: fromBase64url(options.challenge).buffer as ArrayBuffer,
         rpId: options.rpId,
+        allowCredentials: allowedCredentials(options.allowCredentials),
         userVerification: "required",
         timeout: 60_000,
       },

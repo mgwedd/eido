@@ -60,6 +60,25 @@ describe("loadElevation", () => {
 })
 
 describe("stepUp", () => {
+  it("offers only the passkeys the gate lists", async () => {
+    const get = stubPasskey(async () => new FakeCredential())
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.endsWith("/options")
+          ? json(200, { ...options, allowCredentials: ["CQ"] })
+          : json(200, { expiresAt: UNTIL })
+      )
+    )
+    await stepUp()
+    const request = get.mock.calls[0] as unknown as [CredentialRequestOptions]
+    expect(
+      request[0].publicKey?.allowCredentials?.map((c) =>
+        Buffer.from(c.id as ArrayBuffer).toString("hex")
+      )
+    ).toEqual(["09"])
+  })
+
   it("takes the gate's challenge, asks the passkey with user verification, and posts the assertion", async () => {
     const get = stubPasskey(async () => new FakeCredential())
     const fetchMock = vi.fn(async (url: string) =>

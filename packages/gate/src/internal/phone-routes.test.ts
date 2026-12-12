@@ -1638,6 +1638,34 @@ describe("phoneHandler: session", () => {
     }
   )
 
+  it("offers the browser only the unrevoked passkeys at login and step-up", async () => {
+    const offered = async (path: string, cookie?: string): Promise<unknown> => {
+      const reply = await call("POST", path, { cookie })
+      const parsed = validateGateLoginOptions(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      return parsed.value.allowCredentials
+    }
+    expect(await offered("/auth/login/options")).toBeUndefined()
+    enrol(auth)
+    const cookie = await signIn()
+    s.db
+      .prepare(
+        "INSERT INTO credentials (credential_id, public_key, sign_count, created_at, revoked_at) VALUES ('revoked-passkey', 'k', 0, ?, ?)"
+      )
+      .run(START.toISOString(), START.toISOString())
+    s.db
+      .prepare(
+        "INSERT INTO credentials (credential_id, public_key, sign_count, created_at, kind) VALUES ('device-key', 'k', 0, ?, 'device')"
+      )
+      .run(START.toISOString())
+    expect(await offered("/auth/login/options")).toEqual([auth.credentialId])
+    expect(await offered("/auth/step-up/options", cookie)).toEqual([
+      auth.credentialId,
+    ])
+    expect(revokeCredential(s.db, "admin", auth.credentialId).ok).toBe(true)
+    expect(await offered("/auth/login/options")).toBeUndefined()
+  })
+
   it("sets both the gate and web session cookies on login (#678)", async () => {
     enrol(auth)
     const options = await call("POST", "/auth/login/options")

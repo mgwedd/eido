@@ -18,6 +18,7 @@ import {
   login,
   logoutSession,
   onlyRevokedCredentials,
+  passkeyCredentialIds,
   sessionCookie,
   sessionExpiry,
   sessionToken,
@@ -53,9 +54,11 @@ export function credentialStatus(
 
 export function loginOptions(state: PhoneState, now: Clock): Reply {
   const { challenge, expiresAt } = beginLogin(state.db, now)
+  const allowCredentials = passkeyCredentialIds(state.db)
   const options: GateLoginOptions = {
     challenge,
     rpId: state.webAuthn.rpId,
+    ...(allowCredentials.length === 0 ? {} : { allowCredentials }),
     expiresAt: expiresAt.toISOString(),
   }
   return { status: 200, body: options }
