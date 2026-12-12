@@ -136,6 +136,7 @@ export {
   validateGateMessagesAllowlistPrepared,
   validateGateMessagesAllowlistRequest,
   validateAskSettingsProposal,
+  validateGateSettingsModels,
   validateGateSettingsStack,
   validateGateSettingsTools,
   validateGateSettingsToolsCompletion,

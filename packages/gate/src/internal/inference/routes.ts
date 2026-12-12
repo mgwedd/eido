@@ -85,7 +85,8 @@ const VENDORS: readonly InferenceVendor[] = Object.keys(
 })
 
 /**
- * `GET /inference/capabilities` (phone listener, session): what the settings page may offer.
+ * `GET /inference/capabilities` (phone listener with a session, and the data listener for the
+ * settings toolkit's read tool): what the settings page may offer.
  * The remote-eligible kinds and vendors come from code, the limits are the schema's, and `keys`
  * says only whether each vendor has a key in the vault. A key is read to answer that and is
  * never put in the reply. A vault that cannot be read (locked keychain) is 503, not "no key".
@@ -198,7 +199,8 @@ async function remoteRoute(
 
 /**
  * The `/inference/` prefix. The data-plane socket serves the approved list (core reads it
- * before each remote decision) and the remote call. The control listener serves the signed
+ * before each remote decision), the capabilities (the settings toolkit reads them) and the remote
+ * call. The control listener serves the signed
  * changes, the bucket list and the vendor keys: the phone listener serves the bucket and key handlers
  * behind a session (phone-routes.ts).
  */
@@ -210,6 +212,8 @@ export async function inferenceRoute(
   if (listener === "data") {
     if (request.method === "GET" && request.path === "/inference/routes")
       return getInferenceRoutes(state.db)
+    if (request.method === "GET" && request.path === "/inference/capabilities")
+      return getInferenceCapabilities(state)
     if (request.method === "POST" && request.path === "/inference/remote")
       return remoteRoute(request, state)
     return undefined

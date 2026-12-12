@@ -73,6 +73,8 @@ function fakeGate(): Gate {
       view: () => Promise.resolve(VIEW),
       tools: () => Promise.resolve({ tools: [] }),
       stack: () => Promise.reject(new Error("not read")),
+      inferenceCapabilities: () => Promise.reject(new Error("not read")),
+      models: () => Promise.reject(new Error("not read")),
       recordToolCall: (entry) => {
         audit.push(entry)
         return Promise.resolve({ seq: audit.length })
@@ -178,6 +180,8 @@ const READS = [
   "tools",
   "settings_read",
   "stack_settings_read",
+  "inference_capabilities_read",
+  "model_profiles_read",
   "inference_routes_read",
   "file_roots_read",
 ]

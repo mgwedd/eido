@@ -26,6 +26,7 @@ import {
   setSettingsTools,
   SettingsToolsInvalid,
 } from "./settings-tools"
+import { modelProfilesView } from "./settings-models"
 import { stackSettingsView } from "./settings-stack"
 import type { SupervisorClient } from "./supervisor-client"
 import type { WebAuthnConfig } from "./webauthn"
@@ -71,6 +72,27 @@ export async function getSettingsStack(
     )
   try {
     return { status: 200, body: stackSettingsView(await supervisor.settings()) }
+  } catch (error) {
+    return supervisorFailure(error)
+  }
+}
+
+/**
+ * `GET /settings/models`: the local model profiles by id, size and disk check, from the
+ * supervisor. The same rules as `GET /settings/stack`: only the gate asks, and a supervisor that
+ * does not answer is 503 with none of its text.
+ */
+export async function getSettingsModels(
+  supervisor: SupervisorClient | undefined
+): Promise<Reply> {
+  if (supervisor === undefined)
+    return apiError(
+      503,
+      "supervisor_unavailable",
+      "the stack supervisor is not answering"
+    )
+  try {
+    return { status: 200, body: modelProfilesView(await supervisor.models()) }
   } catch (error) {
     return supervisorFailure(error)
   }
@@ -175,6 +197,8 @@ export async function settingsDataRoute(
     return getSettingsTools(state.db)
   if (request.method === "GET" && request.path === "/settings/stack")
     return getSettingsStack(state.supervisor)
+  if (request.method === "GET" && request.path === "/settings/models")
+    return getSettingsModels(state.supervisor)
   if (request.method === "POST" && request.path === "/audit/tool-call")
     return toolCallAuditRoute(request, state.db)
   return undefined

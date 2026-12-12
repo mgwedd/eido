@@ -1,5 +1,7 @@
 import type { SettingsClient } from "@eido/gate"
 import type {
+  GateInferenceCapabilities,
+  GateSettingsModels,
   GateSettingsStack,
   GateSettingsTools,
   GateSettingsView,
@@ -55,6 +57,41 @@ const STACK: GateSettingsStack = {
   ],
 }
 
+const MODELS: GateSettingsModels = {
+  active: "default",
+  profiles: [
+    {
+      id: "default",
+      model: "Example-Model-8B",
+      quantization: "Q4_K_M",
+      sizeBytes: 4_900_000_000,
+      disk: "present",
+      verified: true,
+      origin: "lock",
+      isDefault: true,
+    },
+    {
+      id: "mine",
+      sizeBytes: 2_100_000_000,
+      disk: "missing",
+      verified: false,
+      origin: "user",
+      isDefault: false,
+    },
+  ],
+}
+
+const CAPABILITIES: GateInferenceCapabilities = {
+  remoteEligibleKinds: ["digest.summarize"],
+  vendors: ["anthropic", "openai"],
+  keys: [
+    { vendor: "anthropic", set: true },
+    { vendor: "openai", set: false },
+  ],
+  maxBuckets: 8,
+  maxEscalationSteps: 3,
+}
+
 interface FakeGate {
   client: SettingsClient
   inference: InferenceRoutesReader
@@ -106,6 +143,21 @@ function fakeGate(
         return Promise.resolve({
           ...structuredClone(STACK),
           path: "/Users/example/PLANTED-stack-path",
+        })
+      },
+      inferenceCapabilities: () => {
+        calls.push("capabilities")
+        // A gate that leaked: a field the schema forbids, which the tool must not pass on.
+        return Promise.resolve({
+          ...structuredClone(CAPABILITIES),
+          apiKey: "PLANTED-vendor-key",
+        })
+      },
+      models: () => {
+        calls.push("models")
+        return Promise.resolve({
+          ...structuredClone(MODELS),
+          path: "/Users/example/PLANTED-model-path",
         })
       },
       recordToolCall: (entry) => {
@@ -274,6 +326,8 @@ describe("gate settings toolkit", () => {
       "tools",
       "settings_read",
       "stack_settings_read",
+      "inference_capabilities_read",
+      "model_profiles_read",
       "inference_routes_read",
       "file_roots_read",
     ])
@@ -336,6 +390,8 @@ describe("gate settings toolkit", () => {
       "tools",
       "settings_read",
       "stack_settings_read",
+      "inference_capabilities_read",
+      "model_profiles_read",
       "inference_routes_read",
       "file_roots_read",
     ])
@@ -419,6 +475,126 @@ describe("stack_settings_read", () => {
     ])
     expect(row).toMatchObject({ tool: "stack_settings_read", outcome: "ok" })
     expect(JSON.stringify(gate.audit)).not.toContain("EIDO_")
+  })
+})
+
+describe("model_profiles_read", () => {
+  it("returns the active profile and each profile's id, size and disk check, and nothing the gate added", async () => {
+    const gate = fakeGate()
+    const result = await connect(gate).callTool("model_profiles_read", {})
+    expect(result.structuredContent).toEqual(MODELS)
+    expect(result.content[0]?.text).toBe(
+      '{"active":"default","profiles":[{"id":"default","model":"Example-Model-8B","quantization":"Q4_K_M","sizeBytes":4900000000,"disk":"present","verified":true,"origin":"lock","isDefault":true},{"id":"mine","sizeBytes":2100000000,"disk":"missing","verified":false,"origin":"user","isDefault":false}]}'
+    )
+    expect(result.content[0]?.text).not.toContain("PLANTED")
+    expect(gate.calls).toEqual(["tools", "models", "recordToolCall"])
+  })
+
+  it("is a read: on with no approval, offered in a fenced turn", async () => {
+    const tools = await connect(fakeGate(), true).listTools()
+    expect(tools.map((tool) => tool.name)).toContain("model_profiles_read")
+    const status = await createGateSettingsToolkit({
+      docsRoot: root,
+      gate: fakeGate().client,
+      inference: fakeGate().inference,
+      files: fakeGate().files,
+      posture: () => ({ fenced: true }),
+    }).server.status()
+    expect(status.find((tool) => tool.name === "model_profiles_read")).toEqual({
+      name: "model_profiles_read",
+      kind: "read",
+      enabled: true,
+      approval: "none",
+      offered: true,
+    })
+  })
+
+  it("refuses an argument", async () => {
+    const gate = fakeGate()
+    const result = await connect(gate).callTool("model_profiles_read", {
+      id: "default",
+    })
+    expect(result.content[0]?.text).toBe(
+      "invalid arguments: takes no arguments"
+    )
+    expect(gate.calls).not.toContain("models")
+  })
+
+  it("audits the tool and outcome only", async () => {
+    const gate = fakeGate()
+    await connect(gate).callTool("model_profiles_read", {})
+    expect(gate.audit).toHaveLength(1)
+    const [row] = gate.audit
+    expect(Object.keys(row as object).sort()).toEqual([
+      "outcome",
+      "requestId",
+      "tool",
+    ])
+    expect(row).toMatchObject({ tool: "model_profiles_read", outcome: "ok" })
+    expect(JSON.stringify(gate.audit)).not.toContain("Example-Model")
+  })
+})
+
+describe("inference_capabilities_read", () => {
+  it("returns the kinds, vendors, key flags and limits, and nothing the gate added", async () => {
+    const gate = fakeGate()
+    const result = await connect(gate).callTool(
+      "inference_capabilities_read",
+      {}
+    )
+    expect(result.structuredContent).toEqual(CAPABILITIES)
+    expect(result.content[0]?.text).toBe(
+      '{"remoteEligibleKinds":["digest.summarize"],"vendors":["anthropic","openai"],"keys":[{"vendor":"anthropic","set":true},{"vendor":"openai","set":false}],"maxBuckets":8,"maxEscalationSteps":3}'
+    )
+    expect(result.content[0]?.text).not.toContain("PLANTED")
+    expect(gate.calls).toEqual(["tools", "capabilities", "recordToolCall"])
+  })
+
+  it("is a read: on with no approval, offered in a fenced turn", async () => {
+    const status = await createGateSettingsToolkit({
+      docsRoot: root,
+      gate: fakeGate().client,
+      inference: fakeGate().inference,
+      files: fakeGate().files,
+      posture: () => ({ fenced: true }),
+    }).server.status()
+    expect(
+      status.find((tool) => tool.name === "inference_capabilities_read")
+    ).toEqual({
+      name: "inference_capabilities_read",
+      kind: "read",
+      enabled: true,
+      approval: "none",
+      offered: true,
+    })
+  })
+
+  it("refuses an argument", async () => {
+    const gate = fakeGate()
+    const result = await connect(gate).callTool("inference_capabilities_read", {
+      vendor: "anthropic",
+    })
+    expect(result.content[0]?.text).toBe(
+      "invalid arguments: takes no arguments"
+    )
+    expect(gate.calls).not.toContain("capabilities")
+  })
+
+  it("audits the tool and outcome only", async () => {
+    const gate = fakeGate()
+    await connect(gate).callTool("inference_capabilities_read", {})
+    expect(gate.audit).toHaveLength(1)
+    const [row] = gate.audit
+    expect(Object.keys(row as object).sort()).toEqual([
+      "outcome",
+      "requestId",
+      "tool",
+    ])
+    expect(row).toMatchObject({
+      tool: "inference_capabilities_read",
+      outcome: "ok",
+    })
+    expect(JSON.stringify(gate.audit)).not.toContain("anthropic")
   })
 })
 

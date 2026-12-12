@@ -1,7 +1,9 @@
 import type { SettingsClient } from "@eido/gate"
 import type {
   GateFileRoots,
+  GateInferenceCapabilities,
   GateInferenceRoutes,
+  GateSettingsModels,
   GateSettingsStack,
   GateSettingsView,
 } from "@eido/schemas"
@@ -94,6 +96,37 @@ const STACK: GateSettingsStack = {
   ],
 }
 
+const MODELS: GateSettingsModels = {
+  active: "default",
+  profiles: [
+    {
+      id: "default",
+      model: "Example-Model-8B",
+      sizeBytes: 4_900_000_000,
+      disk: "present",
+      verified: true,
+      origin: "lock",
+      isDefault: true,
+    },
+    {
+      id: "mine",
+      sizeBytes: 2_100_000_000,
+      disk: "wrong_size",
+      verified: false,
+      origin: "user",
+      isDefault: false,
+    },
+  ],
+}
+
+const CAPABILITIES: GateInferenceCapabilities = {
+  remoteEligibleKinds: ["digest.summarize"],
+  vendors: ["anthropic"],
+  keys: [{ vendor: "anthropic", set: true }],
+  maxBuckets: 8,
+  maxEscalationSteps: 3,
+}
+
 interface Gate {
   client: SettingsClient
   inference: InferenceRoutesReader
@@ -131,6 +164,20 @@ function fakeGate(options: { auditFails?: boolean } = {}): Gate {
         return Promise.resolve({
           ...structuredClone(STACK),
           path: "/Users/example/PLANTED-stack-path",
+        })
+      },
+      inferenceCapabilities: () => {
+        reads.push("capabilities")
+        return Promise.resolve({
+          ...structuredClone(CAPABILITIES),
+          apiKey: "PLANTED-vendor-key",
+        })
+      },
+      models: () => {
+        reads.push("models")
+        return Promise.resolve({
+          ...structuredClone(MODELS),
+          path: "/Users/example/PLANTED-model-path",
         })
       },
       recordToolCall: (entry) => {
@@ -254,6 +301,8 @@ const READS = [
   "tools",
   "settings_read",
   "stack_settings_read",
+  "inference_capabilities_read",
+  "model_profiles_read",
   "inference_routes_read",
   "file_roots_read",
 ]
@@ -278,6 +327,8 @@ describe("isSettingsQuestion", () => {
     "Set my OpenAI API key",
     "Which inference routes leave the Mac?",
     "Change the core port in stack.env",
+    "Which model profiles are on disk?",
+    "Which remote models can I use?",
   ])("routes %j to settings", (question) => {
     expect(isSettingsQuestion(question)).toBe(true)
   })
@@ -672,6 +723,58 @@ describe("askSettings with the route and folder tools", () => {
     expect(gate.reads).toEqual(["roots"])
     expect(gate.audit).toEqual([{ tool: "file_roots_read", outcome: "ok" }])
   })
+})
+
+describe("askSettings with the model profiles and inference capabilities reads", () => {
+  it.each([
+    ["model_profiles_read", "models", '"id":"default"'],
+    ["inference_capabilities_read", "capabilities", '"maxBuckets":8'],
+  ])(
+    "%s: fences the result as tool material, offers only reads after it, and audits the tool and outcome",
+    async (tool, route, shown) => {
+      const gate = fakeGate()
+      const m = model([
+        { action: "call", tool, arguments: {} },
+        // The model reaches for a prepare tool after the fenced result, outside its grammar.
+        ROUTE_CALL,
+      ])
+      const result = await askSettings(
+        "Which models are set up?",
+        deps(gate),
+        m.client
+      )
+      expect(result.status).toBe("refused")
+      expect(result.proposals).toBeUndefined()
+      expect(offered(m.requests[0])).toEqual(ALL)
+      expect(offered(m.requests[1])).toEqual(READS)
+      expect(prompt(m.requests[1])).toMatch(
+        /<material id="B" source="tool">\narguments: \{\}\n[^]*\n<\/material id="B">/u
+      )
+      expect(prompt(m.requests[1])).toContain(shown)
+      expect(trustedText(m.requests[1])).not.toContain(shown)
+      expect(gate.reads).toEqual([route])
+      expect(gate.audit).toEqual([{ tool, outcome: "ok" }])
+    }
+  )
+
+  it.each(["model_profiles_read", "inference_capabilities_read"])(
+    "%s: passes on only the schema's fields: a key or path the gate should not send never reaches the model or the audit",
+    async (tool) => {
+      const gate = fakeGate()
+      const m = model([
+        { action: "call", tool, arguments: {} },
+        { action: "answer", text: "Here is what is set up." },
+      ])
+      const result = await askSettings(
+        "Which models are set up?",
+        deps(gate),
+        m.client
+      )
+      expect(result.status).toBe("answered")
+      expect(prompt(m.requests[1])).not.toContain("PLANTED")
+      expect(JSON.stringify(gate.audit)).not.toContain("PLANTED")
+    }
+  )
 })
 
 describe("askSettings with the stack settings read", () => {

@@ -137,6 +137,73 @@ export function createStackSettingsReadTool(
   }
 }
 
+/**
+ * `model_profiles_read`: the local model profiles the stack knows, by id, size and disk check, and
+ * which one is active. The gate drops the model name of a profile the owner added, and reports no
+ * path, URL, file name or hash. Which models answer which task kinds, and whether one is local or
+ * remote, is `inference_routes_read`.
+ */
+export function createModelProfilesReadTool(
+  gate: Pick<SettingsClient, "models">
+): ToolDefinition<Record<string, never>> {
+  return {
+    name: "model_profiles_read",
+    kind: "read",
+    description:
+      "Read the local model profiles: each one's id, size, whether its file is on disk at the right size, whether it passed the template check, whether it ships with Eido or was added, and which is active. Carries no paths or links. Models are switched on the Mac, not here. Use inference_routes_read for which model answers which task, and the docs tool to explain a profile.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+    },
+    parse: (args) =>
+      args === undefined || (isRecord(args) && Object.keys(args).length === 0)
+        ? { ok: true, value: {} }
+        : { ok: false, reason: "takes no arguments" },
+    run: async () => {
+      const { active, profiles } = await gate.models()
+      const value = { active, profiles }
+      return { type: "text", text: JSON.stringify(value), data: value }
+    },
+  }
+}
+
+/**
+ * `inference_capabilities_read`: what the owner may route off the Mac. The kinds on the gate's
+ * remote-eligible list, the vendors it can call, whether each vendor has a key (never the key) and
+ * the list limits. Every other kind stays on the local model.
+ */
+export function createInferenceCapabilitiesReadTool(
+  gate: Pick<SettingsClient, "inferenceCapabilities">
+): ToolDefinition<Record<string, never>> {
+  return {
+    name: "inference_capabilities_read",
+    kind: "read",
+    description:
+      "Read what may be routed to a remote model: the task kinds allowed to leave the Mac, the vendors the gate can call, whether each vendor has a key set (never the key), and the most buckets and escalation steps a list may hold. Every other task kind stays on the local model. Use inference_routes_read for the owner's current routing and the docs tool to explain remote models.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+    },
+    parse: (args) =>
+      args === undefined || (isRecord(args) && Object.keys(args).length === 0)
+        ? { ok: true, value: {} }
+        : { ok: false, reason: "takes no arguments" },
+    run: async () => {
+      const capabilities = await gate.inferenceCapabilities()
+      const value = {
+        remoteEligibleKinds: capabilities.remoteEligibleKinds,
+        vendors: capabilities.vendors,
+        keys: capabilities.keys,
+        maxBuckets: capabilities.maxBuckets,
+        maxEscalationSteps: capabilities.maxEscalationSteps,
+      }
+      return { type: "text", text: JSON.stringify(value), data: value }
+    },
+  }
+}
+
 export interface ToolLimitChange {
   tool: string
   kind: ToolKind
