@@ -191,7 +191,7 @@ final class VoiceLoop {
             switch outcome {
             case .answered(let answer): speak(SpokenText.make(from: answer))
             case .failed(let failure): speak(AskPresentation.message(for: failure))
-            case .pending, nil: listen()
+            case .pending, .streaming, nil: listen()
             }
         }
     }

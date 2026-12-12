@@ -1645,7 +1645,12 @@ export async function serveDataPlane(
   const ask =
     modelBaseUrl === undefined
       ? undefined
-      : async (question: string, caller: { role: AskRole }) => {
+      : async (
+          question: string,
+          caller: { role: AskRole; onText?: (delta: string) => void }
+        ) => {
+          const onText =
+            caller.onText === undefined ? {} : { onText: caller.onText }
           const settings: AskSettingsDeps = {
             role: caller.role,
             toolkit: (posture) =>
@@ -1662,6 +1667,7 @@ export async function serveDataPlane(
             return askPipeline(question, plane.db, await getQueue(), {
               digest: await getDigestService(),
               settings,
+              ...onText,
             })
           }
           const queue = await getQueue()
@@ -1705,6 +1711,7 @@ export async function serveDataPlane(
             allocateSourceTag: (sourceRef) =>
               conversation.allocateSourceTag(conversationId, sourceRef),
             settings,
+            ...onText,
           })
           await conversation.appendTurn(conversationId, {
             id: randomUUID(),
@@ -1877,6 +1884,7 @@ function askPipeline(
       | "allocateSourceTag"
       | "digest"
       | "settings"
+      | "onText"
     >
   > = {}
 ) {

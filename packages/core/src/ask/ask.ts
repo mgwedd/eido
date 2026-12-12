@@ -32,6 +32,7 @@ import { PLAN_SCHEMA, PLAN_SYSTEM, askScope, parsePlan } from "./plan"
 import { directNoteLookup, isDirectNoteLookup } from "./notes-lookup"
 import type { AskCitation, AskDeps, AskResult, SearchPlan } from "./types"
 import { askSettings, isSettingsQuestion } from "./settings"
+import { createProvisionalStream } from "./stream"
 
 const DEFAULT_SEARCH_LIMIT = 20
 export const DEFAULT_FOLLOW_UP_RESERVE_TOKENS = 256
@@ -387,25 +388,40 @@ async function run(
 
   // Step 2: the model answers from the pack.
   let answered
+  const onText = deps.onText
+  const stream =
+    onText === undefined
+      ? undefined
+      : createProvisionalStream(
+          {
+            matches: matchCount,
+            read: readInFull + readPartially,
+            searched,
+          },
+          onText
+        )
   try {
-    answered = await client.complete({
-      kind: "ask.answer",
-      system: ANSWER_SYSTEM,
-      messages: [
-        {
-          role: "user",
-          // The material first; the owner's question last, unfenced.
-          content: [
-            ...historyParts,
-            `${facts}\n\nMessages:\n`,
-            ...summaryParts,
-            ...packParts(pack),
-            `\n\nQuestion: ${question}\n\n${ANSWER_REMINDER}`,
-          ],
-        },
-      ],
-      temperature: 0,
-    })
+    answered = await client.complete(
+      {
+        kind: "ask.answer",
+        system: ANSWER_SYSTEM,
+        messages: [
+          {
+            role: "user",
+            // The material first; the owner's question last, unfenced.
+            content: [
+              ...historyParts,
+              `${facts}\n\nMessages:\n`,
+              ...summaryParts,
+              ...packParts(pack),
+              `\n\nQuestion: ${question}\n\n${ANSWER_REMINDER}`,
+            ],
+          },
+        ],
+        temperature: 0,
+      },
+      stream === undefined ? undefined : { onText: stream.push }
+    )
   } catch (error) {
     if (error instanceof PromptTooLargeError)
       return refused(

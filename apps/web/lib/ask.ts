@@ -6,25 +6,41 @@ import {
   validateIntent,
 } from "@eido/schemas"
 import type { AskFigure, AskFollowUp, CoreApiAskResponse } from "@eido/schemas"
+import { readAskStream } from "@/lib/ask-stream"
 
 export type AskLoad =
   { status: "ready"; value: CoreApiAskResponse } | { status: "error" }
 
+/**
+ * Asks core a question. Core answers as an event stream when asked to: `onText` then hears the
+ * provisional text as it is written, and the returned value is the checked answer, which
+ * replaces whatever the stream showed. A plain JSON answer is read the same way without `onText`.
+ */
 export async function loadAnswer(
   question: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onText?: (delta: string) => void
 ): Promise<AskLoad> {
   const request = validateCoreApiAskRequest({ question: question.trim() })
   if (!request.ok) return { status: "error" }
   try {
     const response = await tracedFetch("/api/core/ask", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(onText === undefined ? {} : { accept: "text/event-stream" }),
+      },
       cache: "no-store",
       body: JSON.stringify(request.value),
       signal,
     })
     if (!response.ok) return { status: "error" }
+    if (
+      onText !== undefined &&
+      response.body !== null &&
+      response.headers.get("content-type")?.startsWith("text/event-stream")
+    )
+      return await readAskStream(response.body, onText)
     const checked = validateCoreApiAskResponse(await response.json())
     return checked.ok
       ? { status: "ready", value: checked.value }

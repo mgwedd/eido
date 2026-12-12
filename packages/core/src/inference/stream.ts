@@ -45,7 +45,12 @@ const FINISH: Record<string, FinishReason> = {
   limit: "length",
 }
 
-function applyChunk(state: StreamState, chunk: unknown, status: number): void {
+function applyChunk(
+  state: StreamState,
+  chunk: unknown,
+  status: number,
+  onText: ((delta: string) => void) | undefined
+): void {
   if (!isRecord(chunk)) throw malformed(status, "stream chunk is not an object")
   if ("error" in chunk) {
     const error = chunk.error
@@ -64,6 +69,7 @@ function applyChunk(state: StreamState, chunk: unknown, status: number): void {
       throw malformed(status, "stream chunk content is not a string")
     }
     state.text += content
+    if (content !== "") onText?.(content)
   }
   if (!stop) return
   const stopType = chunk.stop_type
@@ -81,11 +87,12 @@ function applyChunk(state: StreamState, chunk: unknown, status: number): void {
   state.final = { finishReason: finish, promptTokens: evaluated }
 }
 
-/** Applies one server-sent event to `state`. */
+/** Applies one server-sent event to `state`; `onText` hears each piece of content as it arrives. */
 export function applyEvent(
   state: StreamState,
   event: string,
-  status: number
+  status: number,
+  onText?: (delta: string) => void
 ): void {
   for (const line of event.split(/\r?\n/)) {
     if (!line.startsWith("data:")) continue // comments, `event:` and `id:` lines
@@ -105,7 +112,7 @@ export function applyEvent(
         }
       )
     }
-    applyChunk(state, chunk, status)
+    applyChunk(state, chunk, status, onText)
   }
 }
 

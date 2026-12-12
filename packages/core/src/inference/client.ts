@@ -131,7 +131,8 @@ async function post(
 async function readStream(
   response: Response,
   body: ReadableStream<Uint8Array>,
-  signal: AbortSignal | undefined
+  signal: AbortSignal | undefined,
+  onText: ((delta: string) => void) | undefined
 ): Promise<ReturnType<typeof finishStream>> {
   const status = response.status
   const reader = body.getReader()
@@ -148,10 +149,10 @@ async function readStream(
         : decoder.decode(value, { stream: true })
       const { events, rest } = splitEvents(buffer)
       buffer = rest
-      for (const event of events) applyEvent(state, event, status)
+      for (const event of events) applyEvent(state, event, status, onText)
       if (done) break
     }
-    if (buffer.trim() !== "") applyEvent(state, buffer, status)
+    if (buffer.trim() !== "") applyEvent(state, buffer, status, onText)
     return finishStream(state, status)
   } catch (cause) {
     await reader.cancel().catch(ignore)
@@ -218,7 +219,8 @@ function completionProbabilities(
 
 async function readCompletion(
   response: Response,
-  signal: AbortSignal | undefined
+  signal: AbortSignal | undefined,
+  onText: ((delta: string) => void) | undefined
 ): Promise<{
   text: string
   finishReason: "stop" | "length"
@@ -236,7 +238,7 @@ async function readCompletion(
     )
   const type = response.headers.get("content-type") ?? ""
   if (!type.includes("application/json"))
-    return readStream(response, response.body, signal)
+    return readStream(response, response.body, signal, onText)
   let answer: unknown
   try {
     answer = await response.json()
@@ -677,7 +679,7 @@ export function createModelClient(
           `model server answered ${String(response.status)}`
         )
       }
-      const streamed = await readCompletion(response, signal)
+      const streamed = await readCompletion(response, signal, opts.onText)
       return {
         text: streamed.text,
         ...(streamed.tokenProbabilities === undefined

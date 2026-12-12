@@ -111,6 +111,18 @@ private struct EntryView: View {
                     Button("Cancel", action: ask.cancel)
                 }
                 .accessibilityElement(children: .combine)
+            case .streaming(let text):
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(text)
+                    HStack {
+                        ProgressView()
+                        Spacer()
+                        Button("Cancel", action: ask.cancel)
+                    }
+                }
+                .padding(12)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+                .accessibilityElement(children: .contain)
             case .answered(let answer):
                 AnswerView(answer: answer)
             case .failed(let failure):

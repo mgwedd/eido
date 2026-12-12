@@ -103,3 +103,75 @@ test("a handler that throws becomes a 500 with no cause", async () => {
   expect(res.status).toBe(500)
   expect(text).not.toContain("owner@example.test")
 })
+
+test.skipIf(process.platform === "win32")(
+  "an event stream reaches the caller event by event while the answer is still being written",
+  async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const profile = createProfileStore(openIndex(":memory:"), {
+      audit: () => Promise.resolve(),
+    })
+    const streaming = createApiServer((request) =>
+      createApiHandler({
+        profile,
+        allowedHosts: [request.headers.get("host") ?? ""],
+        ask: async (_question, caller) => {
+          caller.onText?.("First words.")
+          await gate
+          return {
+            status: "no_match",
+            answer: "Done.",
+            citations: [],
+            coverage: {
+              searched: 0,
+              matched: 0,
+              readInFull: 0,
+              label: "read 0 of 0 matching messages in full",
+            },
+            facts: { matchCount: 0 },
+            figures: [],
+            followUps: [],
+            droppedTags: [],
+            possiblyTruncated: false,
+          }
+        },
+      })(request)
+    )
+    await new Promise<void>((resolve) =>
+      streaming.listen(0, "127.0.0.1", resolve)
+    )
+    const port = (streaming.address() as AddressInfo).port
+    try {
+      const response = await fetch(`http://127.0.0.1:${String(port)}/ask`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "text/event-stream",
+        },
+        body: JSON.stringify({ question: "When?" }),
+      })
+      expect(response.headers.get("content-type")).toBe("text/event-stream")
+      const reader = response.body?.getReader()
+      const decoder = new TextDecoder()
+      const first = await reader?.read()
+      // The first event is here while the pipeline is still held open.
+      expect(decoder.decode(first?.value)).toBe(
+        'event: delta\ndata: {"text":"First words."}\n\n'
+      )
+      release()
+      let rest = ""
+      for (;;) {
+        const chunk = await reader?.read()
+        if (chunk === undefined || chunk.done) break
+        rest += decoder.decode(chunk.value)
+      }
+      expect(rest.startsWith("event: final\n")).toBe(true)
+      expect(rest).toContain('"answer":"Done."')
+    } finally {
+      release()
+      await new Promise<void>((resolve) => streaming.close(() => resolve()))
+    }
+  },
+  30_000
+)

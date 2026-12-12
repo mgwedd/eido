@@ -6,7 +6,7 @@ What is in this version:
 
 - Enrolment with the one-time code from the Mac, and the recovery key screen for the gate's first device.
 - Unlock with Face ID. Every signature asks for a fresh Face ID match.
-- Typed Ask: send a question, read the answer with its citations, search coverage and counts, and search past conversations.
+- Typed Ask: send a question, watch the answer being written (`Accept: text/event-stream` on `POST /api/core/ask`), read the checked answer with its citations, search coverage and counts, and search past conversations.
 - Voice Ask: tap Talk, ask out loud, hear the answer, and keep talking hands-free until you tap Stop (see Voice).
 - Today, Queue, Activity and Settings open the web app in Safari.
 - Push notifications: the app registers with APNs, tells the gate its token, and opens the matching approval in the web app when you tap a notification.
@@ -111,7 +111,7 @@ The archive compiles without a team (checked with `CODE_SIGNING_ALLOWED=NO`). Si
 
 ## Limits
 
-- Ask is not streamed. Core answers `POST /api/core/ask` in one JSON response, so a question shows "Reading your mail…" and the whole answer appears when it arrives; a spoken answer starts then too. Streaming needs a core change.
+- Streamed text is provisional. Core checks the finished answer (citations, counts) and sends it last, and it replaces the text; text the checks drop does not stay on screen. A spoken answer is read from the checked answer, never from the streamed text. If the stream breaks or core sends an error after some text, the question shows the failure and the partial text is dropped. Retry asks again. A core that answers in plain JSON still works: the answer appears at once.
 - Core has no conversation list route, so the Ask thread is not restored after the app locks. Past answers are reachable through search.
 - Core asserts the owner role from the web app's role cookie (ADR 0010). The app signs in through the gate only, so Ask works when core runs in single-owner mode (no `EIDO_CORE_ROLE_PUBLIC_KEY`). With a role key set, core refuses the app's requests until the app can obtain a role assertion; the app then shows the refusal and checks the gate session.
 - Safari has its own cookies. A screen opened in the web app asks for a passkey sign-in there.

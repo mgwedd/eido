@@ -73,4 +73,11 @@ export interface AskDeps {
    * (`isSettingsQuestion`) runs in settings mode instead of searching the index.
    */
   settings?: AskSettingsDeps
+  /**
+   * Hears the answer step's text as the local model writes it, for a streamed response. The text
+   * is provisional: counts are filled in and citation tags are left out, and the returned
+   * `AskResult` replaces it. Never called for a result built by code (no match, refused, settings
+   * mode) or when the answer step runs on a remote or Apple provider.
+   */
+  onText?: (delta: string) => void
 }

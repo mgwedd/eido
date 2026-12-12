@@ -30,11 +30,71 @@ describe("Ask HTTP client", () => {
         body: '{"question":"Find the invoice"}',
       },
     ])
+    const headers = new Headers(
+      (fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].headers
+    )
+    expect(headers.get("content-type")).toBe("application/json")
+    // A caller that does not want the text as it is written gets the plain JSON answer.
+    expect(headers.get("accept")).toBeNull()
+  })
+  test("asks for an event stream when it wants the text as it is written, and returns the checked final answer", async () => {
+    const encoder = new TextEncoder()
+    const events = [
+      `event: delta\ndata: ${JSON.stringify({ text: "The invoice " })}\n\n`,
+      `event: delta\ndata: ${JSON.stringify({ text: "was paid." })}\n\n`,
+      `event: final\ndata: ${JSON.stringify(answered)}\n\n`,
+    ]
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(encoder.encode(events.join("")), {
+          headers: { "content-type": "text/event-stream" },
+        })
+      )
+    )
+    vi.stubGlobal("fetch", fetcher)
+    const heard: string[] = []
     expect(
-      new Headers(
-        (fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].headers
-      ).get("content-type")
-    ).toBe("application/json")
+      await loadAnswer("Find the invoice", signal(), (delta) =>
+        heard.push(delta)
+      )
+    ).toEqual({ status: "ready", value: answered })
+    expect(heard).toEqual(["The invoice ", "was paid."])
+    const headers = new Headers(fetcher.mock.calls[0]?.[1]?.headers)
+    expect(headers.get("content-type")).toBe("application/json")
+    expect(headers.get("accept")).toBe("text/event-stream")
+  })
+  test("a stream that fails partway is an error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(() =>
+        Promise.resolve(
+          new Response(
+            `event: delta\ndata: ${JSON.stringify({ text: "The inv" })}\n\n`,
+            { headers: { "content-type": "text/event-stream" } }
+          )
+        )
+      )
+    )
+    const heard: string[] = []
+    expect(
+      await loadAnswer("Find the invoice", signal(), (delta) =>
+        heard.push(delta)
+      )
+    ).toEqual({ status: "error" })
+    expect(heard).toEqual(["The inv"])
+  })
+  test("a JSON answer to a streaming request is read as before", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(() => Promise.resolve(Response.json(answered)))
+    )
+    const heard: string[] = []
+    expect(
+      await loadAnswer("Find the invoice", signal(), (delta) =>
+        heard.push(delta)
+      )
+    ).toEqual({ status: "ready", value: answered })
+    expect(heard).toEqual([])
   })
   test.each(["", " ", "x".repeat(2001)])(
     "rejects an invalid question without a request",
