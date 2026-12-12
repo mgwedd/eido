@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateApiError,
   validateGateEnrolOptions,
@@ -96,7 +97,7 @@ function rejected(message: string): EnrolResult {
 
 async function postJson(url: string, body: unknown): Promise<Response | null> {
   try {
-    return await fetch(url, {
+    return await tracedFetch(url, {
       method: "POST",
       cache: "no-store",
       headers: { "content-type": "application/json" },
@@ -184,7 +185,7 @@ export async function loadPasskeyCreatedAt(
   signal?: AbortSignal
 ): Promise<string | null> {
   try {
-    const response = await fetch(`${GATE_URL}/passkeys`, {
+    const response = await tracedFetch(`${GATE_URL}/passkeys`, {
       cache: "no-store",
       signal,
     })

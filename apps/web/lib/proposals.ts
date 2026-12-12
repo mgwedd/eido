@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiError,
   validateCoreApiProposalRequest,
@@ -30,7 +31,7 @@ export async function requestProposals(
   if (!request.ok) return { status: "error" }
   let response: Response
   try {
-    response = await fetch("/api/core/proposals", {
+    response = await tracedFetch("/api/core/proposals", {
       method: "POST",
       headers: { "content-type": "application/json" },
       cache: "no-store",

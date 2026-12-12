@@ -55,6 +55,16 @@ var EXECUTION_TITLE = "Eido"
 var PROBE_TITLE = "Eido push check"
 var PROBE_ID = /^[A-Za-z0-9-]{1,64}$/
 var RECEIPTS_URL = "/api/gate/push/receipts"
+// The service worker cannot import tracedFetch; these mirror TRACE_HEADER and newTraceId in
+// @eido/schemas (issue 1194), and sw-routing.test.ts checks them against it.
+var TRACE_HEADER = "x-eido-trace"
+
+/** A new random trace id: 16 hex characters, never derived from what the request carries. */
+function newTraceId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(8)), function (b) {
+    return b.toString(16).padStart(2, "0")
+  }).join("")
+}
 // The most receipts one upload carries; the gate's schema allows the same.
 var MAX_RECEIPTS_PER_UPLOAD = 200
 // Copy for an approved write that did not run (#952), one line per outcome.

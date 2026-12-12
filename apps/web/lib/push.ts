@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateApiError,
   validateGatePushKey,
@@ -146,7 +147,7 @@ async function call(
 ): Promise<PushResult<unknown>> {
   let response: Response
   try {
-    response = await fetch(
+    response = await tracedFetch(
       `${PUSH_URL}${path}`,
       body === undefined
         ? { cache: "no-store" }
@@ -258,7 +259,7 @@ export async function loadPushStatus(device: PushDevice): Promise<PushStatus> {
   if (availability !== "available") return { status: availability }
   let listed: string[]
   try {
-    const response = await fetch(`${PUSH_URL}/subscriptions`, {
+    const response = await tracedFetch(`${PUSH_URL}/subscriptions`, {
       cache: "no-store",
     })
     if (response.status === 401) return { status: "unauthenticated" }

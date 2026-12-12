@@ -3,6 +3,7 @@
 // and clear both eido_gate_session and eido_web_session cookies.
 // Then navigates to /unlock (or /auth/logout if Auth0 is enabled).
 
+import { tracedFetch } from "@/lib/traced-fetch"
 import { clearUserCaches } from "@/lib/clear-user-caches"
 
 /**
@@ -20,7 +21,7 @@ export function interceptSignOut(event: { preventDefault(): void }): void {
 
 export async function performSignOut(): Promise<void> {
   try {
-    await fetch("/api/gate/auth/logout", {
+    await tracedFetch("/api/gate/auth/logout", {
       method: "POST",
       cache: "no-store",
     })

@@ -60,9 +60,7 @@ describe("web-session", () => {
     expect(key).not.toBeNull()
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:4041/auth/jwt-key",
-      {
-        cache: "no-store",
-      }
+      expect.objectContaining({ cache: "no-store" })
     )
   })
 

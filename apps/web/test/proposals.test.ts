@@ -21,10 +21,14 @@ describe("requestProposals", () => {
       {
         method: "POST",
         cache: "no-store",
-        headers: { "content-type": "application/json" },
         body: '{"text":"Call the plumber"}',
       },
     ])
+    expect(
+      new Headers(
+        (fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].headers
+      ).get("content-type")
+    ).toBe("application/json")
   })
 
   test("a rejected reply is still an answer, carrying core's reason", async () => {

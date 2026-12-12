@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateApiError,
   validateGateCredentialStatus,
@@ -58,7 +59,7 @@ export async function loadCredentialStatus(
 ): Promise<StatusResult> {
   let response: Response
   try {
-    response = await fetch(`${GATE_URL}/passkey/status`, {
+    response = await tracedFetch(`${GATE_URL}/passkey/status`, {
       cache: "no-store",
       signal,
     })
@@ -92,7 +93,7 @@ function rejected(message: string): UnlockResult {
 
 async function postJson(url: string, body?: unknown): Promise<Response | null> {
   try {
-    return await fetch(url, {
+    return await tracedFetch(url, {
       method: "POST",
       cache: "no-store",
       headers: { "content-type": "application/json" },

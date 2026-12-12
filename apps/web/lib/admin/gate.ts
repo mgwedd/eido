@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import { validateGateApiError, type ValidationResult } from "@eido/schemas"
 
 /** The gate's phone listener, as the browser reaches it through tailscale serve. */
@@ -36,7 +37,7 @@ export async function callGate<T>(
   const method = init.method ?? (init.body === undefined ? "GET" : "POST")
   let response: Response
   try {
-    response = await fetch(`${GATE_URL}${path}`, {
+    response = await tracedFetch(`${GATE_URL}${path}`, {
       method,
       cache: "no-store",
       ...(method === "POST"

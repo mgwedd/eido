@@ -53,7 +53,10 @@ const NOTICE = "Can't reach Eido"
 test("shows nothing while the probe succeeds", async () => {
   fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
   await mount()
-  expect(fetchMock).toHaveBeenCalledWith("/healthz", { cache: "no-store" })
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/healthz",
+    expect.objectContaining({ cache: "no-store" })
+  )
   expect(banner()).not.toContain(NOTICE)
 })
 

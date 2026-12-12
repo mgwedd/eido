@@ -1,5 +1,6 @@
 "use client"
 
+import { tracedFetch } from "@/lib/traced-fetch"
 import Link from "next/link"
 import * as React from "react"
 import type {
@@ -203,7 +204,7 @@ export function DocumentViewer({
 
     void (async () => {
       try {
-        const res = await fetch(`/api/core/documents/${sha256}${qStr}`, {
+        const res = await tracedFetch(`/api/core/documents/${sha256}${qStr}`, {
           cache: "no-store",
           signal: controller.signal,
         })
@@ -214,10 +215,13 @@ export function DocumentViewer({
         if (res.status === 400) {
           // Out of range or invalid span
           // Fetch without span so we can still display the document with "Span not found" banner
-          const fallbackRes = await fetch(`/api/core/documents/${sha256}`, {
-            cache: "no-store",
-            signal: controller.signal,
-          })
+          const fallbackRes = await tracedFetch(
+            `/api/core/documents/${sha256}`,
+            {
+              cache: "no-store",
+              signal: controller.signal,
+            }
+          )
           if (!fallbackRes.ok) {
             setState({ status: "not_found" })
             return

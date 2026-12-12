@@ -1,3 +1,4 @@
+import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiDocumentList,
   validateGateApiError,
@@ -29,7 +30,7 @@ async function getJson<T>(
   signal?: AbortSignal
 ): Promise<Loaded<T>> {
   try {
-    const response = await fetch(url, { cache: "no-store", signal })
+    const response = await tracedFetch(url, { cache: "no-store", signal })
     if (!response.ok) return { ok: false, status: response.status }
     const parsed = validate(await response.json())
     return parsed.ok
@@ -98,7 +99,7 @@ export async function rejectIntent(
     ...(reasonCode ? { reasonCode } : {}),
   }
   try {
-    const response = await fetch(
+    const response = await tracedFetch(
       `${APPROVALS_URL}/${encodeURIComponent(intentId)}/decision`,
       {
         method: "POST",
@@ -171,7 +172,7 @@ export async function editIntent(
   const body: GateEditRequest = { intent }
   let response: Response
   try {
-    response = await fetch(
+    response = await tracedFetch(
       `${APPROVALS_URL}/${encodeURIComponent(intentId)}/edit`,
       {
         method: "POST",
@@ -225,7 +226,7 @@ export async function confirmFieldIntent(
   value?: unknown
 ): Promise<{ ok: true; state: string } | { ok: false; message: string }> {
   try {
-    const coreRes = await fetch(
+    const coreRes = await tracedFetch(
       `/api/core/extractions/${encodeURIComponent(String(extractionId))}/confirm`,
       {
         method: "POST",
@@ -256,7 +257,7 @@ export async function confirmFieldIntent(
     decision: "approved",
   }
   try {
-    const gateRes = await fetch(
+    const gateRes = await tracedFetch(
       `/api/gate/approvals/${encodeURIComponent(intentId)}/decision`,
       {
         method: "POST",

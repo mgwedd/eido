@@ -82,3 +82,9 @@ Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with 
 - Backup: `EIDO_BACKUP_LOG_DIR`, by default `~/Library/Logs/eido`.
 - In the app under `next dev`, the Dev tab (`/dev/diagnostics`) shows redacted gate, core and web logs (at most 200 rows per file, refreshed every 10 seconds), connector health, probes of the gate and core, and which settings the web process sees.
 - Logs never hold tokens or message bodies by design; if you find one, treat it as a bug.
+
+## Following one action across the logs
+
+- Every request the web app makes to core, the gate or its own server carries a trace id in the `x-eido-trace` request header. The web app makes one id per request (16 hex characters, random, never taken from what you typed), through its one fetch helper, `tracedFetch` in `apps/web/lib/traced-fetch.ts`.
+- Core and the gate each run the request under that id, write it as `trace` on every log line the request causes, and answer with the same header. A request without a valid id (8 to 64 URL-safe characters) gets a new one.
+- To follow a request, copy the trace from a log line (the Dev tab's Copy trace does it for all three files) and search the gate, core and web logs for it. A failed request in the browser's network tab shows the same id in its `x-eido-trace` request header.
