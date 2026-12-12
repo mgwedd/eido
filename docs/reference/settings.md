@@ -617,7 +617,7 @@ These two settings turn on the remote assistant connector (ADR 0018): the gate d
 
 ### `EIDO_ASSISTANT_RELAY_URL`
 
-The relay's agent port, which the gate long-polls for tool calls. Unset means the connector is off.
+The relay's agent port, which the gate long-polls for tool calls. Unset means the connector is off. Behind this Mac's relay gateway (`infra/assistant-relay/`) it is the gateway's agent port, `http://127.0.0.1:23917`; eido's own relay used `http://127.0.0.1:23927`.
 
 - Default: unset (off).
 - Values: `http://127.0.0.1:<port>` or `http://[::1]:<port>`, with no path, query or credentials. Any other address stops the gate from starting, so the token is never sent off the host.

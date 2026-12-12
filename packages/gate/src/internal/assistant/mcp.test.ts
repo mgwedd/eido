@@ -74,7 +74,7 @@ describe("initialize", () => {
     )
     expect(reply).toMatchObject({
       protocolVersion: "2025-06-18",
-      capabilities: { tools: { listChanged: false } },
+      capabilities: { tools: { listChanged: true } },
       serverInfo: { name: "eido" },
     })
   })
