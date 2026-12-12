@@ -17,6 +17,8 @@
     "llama",
     "host",
     "prereq",
+    "node-path.ts",
+    "node-path.test.ts",
     "ts-hooks.ts",
     "ts-hooks.test.ts",
     "vitest.config.ts"

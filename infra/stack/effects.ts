@@ -26,6 +26,7 @@ import type { RunResult } from "./ports.ts"
 import { processControl } from "./process-control.ts"
 import { diskLogFile } from "./log-file.ts"
 import { stackLog } from "./log-lines.ts"
+import { stableNodePath } from "../node-path.ts"
 
 const repoRoot = join(import.meta.dirname, "..", "..")
 
@@ -134,7 +135,7 @@ export function stackEffects(): Deps {
     env,
     home: homedir(),
     repoRoot,
-    nodePath: process.execPath,
+    nodePath: stableNodePath(),
     uid: process.getuid?.(),
     exec,
     build: () =>

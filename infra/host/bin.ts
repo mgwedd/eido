@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url"
 import { REVIEWED_MANIFESTS } from "@eido/schemas"
 
 import { main, type RunResult } from "./cli.ts"
+import { stableNodePath } from "../node-path.ts"
 
 const run = (command: string, args: readonly string[]) =>
   new Promise<RunResult>((resolve) => {
@@ -39,7 +40,7 @@ process.exitCode = await main(process.argv.slice(2), {
     },
   },
   repoRoot: fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, ""),
-  execPath: process.execPath,
+  execPath: stableNodePath(),
   manifests: REVIEWED_MANIFESTS,
   out: (line) => console.log(line),
   err: (line) => console.error(line),
