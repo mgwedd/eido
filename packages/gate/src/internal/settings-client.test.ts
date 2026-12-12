@@ -98,6 +98,29 @@ unix("createSettingsClient", () => {
     })
   })
 
+  test("reads the stack settings and rejects a row that carries a field outside the contract", async () => {
+    const stack = {
+      file: true,
+      settings: [{ key: "EIDO_EDGE_PORT", set: true, value: "8443" }],
+    }
+    const good = await gate((_entry, res) => json(res, 200, stack))
+    expect(
+      await createSettingsClient({ socketPath: good.socketPath }).stack()
+    ).toEqual(stack)
+    expect(good.seen.map((s) => [s.method, s.path])).toEqual([
+      ["GET", "/settings/stack"],
+    ])
+    const leaky = await gate((_entry, res) =>
+      json(res, 200, {
+        ...stack,
+        settings: [{ ...stack.settings[0], path: "/Users/x/stack.env" }],
+      })
+    )
+    await expect(
+      createSettingsClient({ socketPath: leaky.socketPath }).stack()
+    ).rejects.toBeInstanceOf(GateRequestError)
+  })
+
   test("rejects a view that carries a field outside the contract", async () => {
     const { socketPath } = await gate((_entry, res) =>
       json(res, 200, {

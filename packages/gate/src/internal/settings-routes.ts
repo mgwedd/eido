@@ -14,6 +14,7 @@ import { payloadHash } from "./canonical"
 import { getConnectorHealth } from "./connector-health"
 import { getConnectorState } from "./connectors"
 import { listPasskeys } from "./credentials"
+import { supervisorFailure } from "./admin-routes"
 import { apiError } from "./http"
 import type { GateRequest, Reply } from "./http"
 import { permissionTiers } from "./policy"
@@ -25,6 +26,8 @@ import {
   setSettingsTools,
   SettingsToolsInvalid,
 } from "./settings-tools"
+import { stackSettingsView } from "./settings-stack"
+import type { SupervisorClient } from "./supervisor-client"
 import type { WebAuthnConfig } from "./webauthn"
 
 // The settings toolkit's gate side (ADR 0015). The data plane serves core a content-free view of
@@ -32,7 +35,12 @@ import type { WebAuthnConfig } from "./webauthn"
 // call. The phone listener serves the signed ceremony that changes the table. Nothing here takes
 // or returns a secret, a credential id, an account or an error text.
 
-type SettingsState = { db: DatabaseSync; policy: Policy }
+type SettingsState = {
+  db: DatabaseSync
+  policy: Policy
+  /** The stack supervisor; absent outside the stack, so `GET /settings/stack` answers 503. */
+  supervisor?: SupervisorClient
+}
 
 /**
  * `GET /settings/tools`: the approved tool-limit table, empty when none is stored. A stored table
@@ -44,6 +52,27 @@ export function getSettingsTools(db: DatabaseSync): Reply {
     return { status: 200, body: table }
   } catch {
     return apiError(503, "unavailable", "the tool limits cannot be verified")
+  }
+}
+
+/**
+ * `GET /settings/stack`: which stack settings are set, and the value of those that are a port,
+ * flag, count, time or fixed word. The gate asks the supervisor; core never reaches it (ADR 0009
+ * decision 6). A supervisor that does not answer is 503, with none of its text.
+ */
+export async function getSettingsStack(
+  supervisor: SupervisorClient | undefined
+): Promise<Reply> {
+  if (supervisor === undefined)
+    return apiError(
+      503,
+      "supervisor_unavailable",
+      "the stack supervisor is not answering"
+    )
+  try {
+    return { status: 200, body: stackSettingsView(await supervisor.settings()) }
+  } catch (error) {
+    return supervisorFailure(error)
   }
 }
 
@@ -144,6 +173,8 @@ export async function settingsDataRoute(
     return getSettingsView(state)
   if (request.method === "GET" && request.path === "/settings/tools")
     return getSettingsTools(state.db)
+  if (request.method === "GET" && request.path === "/settings/stack")
+    return getSettingsStack(state.supervisor)
   if (request.method === "POST" && request.path === "/audit/tool-call")
     return toolCallAuditRoute(request, state.db)
   return undefined

@@ -87,6 +87,7 @@ describe("settings mode and remote inference", () => {
             gate: {
               view: () => Promise.reject(new Error("not read")),
               tools: () => Promise.resolve({ tools: [] }),
+              stack: () => Promise.reject(new Error("not read")),
               recordToolCall: () => Promise.resolve({ seq: 1 }),
             },
           }),

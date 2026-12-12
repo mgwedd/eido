@@ -55,6 +55,7 @@ describe("the settings toolkit's default table", () => {
   const gate: SettingsClient = {
     view: unused,
     tools: unused,
+    stack: unused,
     recordToolCall: unused,
   }
   const { registry } = createGateSettingsToolkit({
@@ -70,6 +71,7 @@ describe("the settings toolkit's default table", () => {
       docs: { enabled: true, approval: "none" },
       tools: { enabled: true, approval: "none" },
       settings_read: { enabled: true, approval: "none" },
+      stack_settings_read: { enabled: true, approval: "none" },
       inference_routes_read: { enabled: true, approval: "none" },
       file_roots_read: { enabled: true, approval: "none" },
       tool_limit_prepare: { enabled: true, approval: "signed" },

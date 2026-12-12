@@ -2,6 +2,7 @@ import type { SettingsClient } from "@eido/gate"
 import type {
   GateFileRoots,
   GateInferenceRoutes,
+  GateSettingsStack,
   GateSettingsView,
 } from "@eido/schemas"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -84,6 +85,15 @@ const ROOTS: GateFileRoots = {
   ],
 }
 
+const STACK: GateSettingsStack = {
+  file: true,
+  settings: [
+    { key: "EIDO_CORE_PORT", set: true, value: "8787" },
+    { key: "EIDO_TAILNET_HOST", set: true },
+    { key: "EIDO_BRIDGE_USERNAME", set: false },
+  ],
+}
+
 interface Gate {
   client: SettingsClient
   inference: InferenceRoutesReader
@@ -115,6 +125,14 @@ function fakeGate(options: { auditFails?: boolean } = {}): Gate {
     client: {
       view: () => Promise.resolve(VIEW),
       tools: () => Promise.resolve({ tools: [] }),
+      stack: () => {
+        reads.push("stack")
+        // A gate that leaked: a field the schema forbids, which the tool must not pass on.
+        return Promise.resolve({
+          ...structuredClone(STACK),
+          path: "/Users/example/PLANTED-stack-path",
+        })
+      },
       recordToolCall: (entry) => {
         if (options.auditFails === true)
           return Promise.reject(new Error("audit down"))
@@ -235,6 +253,7 @@ const READS = [
   "docs",
   "tools",
   "settings_read",
+  "stack_settings_read",
   "inference_routes_read",
   "file_roots_read",
 ]
@@ -258,6 +277,7 @@ describe("isSettingsQuestion", () => {
     "Add ~/Projects to the allowed folders",
     "Set my OpenAI API key",
     "Which inference routes leave the Mac?",
+    "Change the core port in stack.env",
   ])("routes %j to settings", (question) => {
     expect(isSettingsQuestion(question)).toBe(true)
   })
@@ -329,6 +349,7 @@ describe("stepSchema", () => {
           "devices",
           "recovery",
           "new-connector",
+          "stack-settings",
           "permission-tiers",
         ],
       },
@@ -424,6 +445,10 @@ describe("clarify and unsupported steps", () => {
     [
       "new-connector",
       "I can't add or pin a new connector here. Do it at Connectors (/connectors).",
+    ],
+    [
+      "stack-settings",
+      "I can't change stack settings here. Do it at stack.env on the Mac (docs/reference/settings.md).",
     ],
     [
       "permission-tiers",
@@ -646,6 +671,66 @@ describe("askSettings with the route and folder tools", () => {
     expect(offered(m.requests[1])).toEqual(READS)
     expect(gate.reads).toEqual(["roots"])
     expect(gate.audit).toEqual([{ tool: "file_roots_read", outcome: "ok" }])
+  })
+})
+
+describe("askSettings with the stack settings read", () => {
+  it("fences the result as tool material, offers only reads after it, and audits the tool and outcome", async () => {
+    const gate = fakeGate()
+    const m = model([
+      { action: "call", tool: "stack_settings_read", arguments: {} },
+      // The model reaches for a prepare tool after the fenced result, outside its grammar.
+      ROUTE_CALL,
+    ])
+    const result = await askSettings(
+      "Which stack settings are set?",
+      deps(gate),
+      m.client
+    )
+    expect(result.status).toBe("refused")
+    expect(result.proposals).toBeUndefined()
+    expect(offered(m.requests[0])).toEqual(ALL)
+    expect(offered(m.requests[1])).toEqual(READS)
+    expect(prompt(m.requests[1])).toMatch(
+      /<material id="B" source="tool">\narguments: \{\}\n[^]*"EIDO_CORE_PORT"[^]*\n<\/material id="B">/u
+    )
+    expect(trustedText(m.requests[1])).not.toContain("EIDO_CORE_PORT")
+    expect(gate.reads).toEqual(["stack"])
+    expect(gate.audit).toEqual([{ tool: "stack_settings_read", outcome: "ok" }])
+  })
+
+  it("passes on only the schema's fields: a path the gate should not send never reaches the model or the audit", async () => {
+    const gate = fakeGate()
+    const m = model([
+      { action: "call", tool: "stack_settings_read", arguments: {} },
+      { action: "answer", text: "The core port is set." },
+    ])
+    const result = await askSettings(
+      "Which stack settings are set?",
+      deps(gate),
+      m.client
+    )
+    expect(result.status).toBe("answered")
+    expect(prompt(m.requests[1])).toContain('"EIDO_TAILNET_HOST","set":true')
+    expect(prompt(m.requests[1])).not.toContain("PLANTED")
+    expect(JSON.stringify(gate.audit)).not.toContain("PLANTED")
+  })
+
+  it("answers a request to change a stack setting with where it is changed, without a model write", async () => {
+    const gate = fakeGate()
+    const m = model([{ action: "unsupported", topic: "stack-settings" }])
+    const result = await askSettings(
+      "Change the core port in stack.env to 9000",
+      deps(gate),
+      m.client
+    )
+    expect(result.status).toBe("answered")
+    expect(result.answer).toBe(
+      "I can't change stack settings here. Do it at stack.env on the Mac (docs/reference/settings.md)."
+    )
+    expect(result.proposals).toBeUndefined()
+    expect(gate.reads).toEqual([])
+    expect(gate.audit).toEqual([])
   })
 })
 

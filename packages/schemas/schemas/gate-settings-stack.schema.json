@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateSettingsStack",
+  "description": "Response of GET /settings/stack on the data-plane listener (ADR 0015): which stack settings are set, read through the stack supervisor by the gate. Content-free: a value appears only for a setting whose value is a port, a 0 or 1 flag, a count, a time of day or one of a fixed list of words, and only when it has that form. A path, host, address, URL, identifier, key, hash or configuration object is reported as set or unset, never by value. The file's own hash is not reported.",
+  "type": "object",
+  "properties": {
+    "file": {
+      "type": "boolean",
+      "description": "Whether stack.env exists."
+    },
+    "settings": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "title": "GateSettingsStackKey",
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^EIDO_[A-Z0-9_]+$"
+          },
+          "set": { "type": "boolean" },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16,
+            "pattern": "^[A-Za-z0-9:]+$"
+          }
+        },
+        "required": ["key", "set"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["file", "settings"],
+  "additionalProperties": false
+}

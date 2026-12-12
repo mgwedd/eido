@@ -59,6 +59,7 @@ import { messagesRoute } from "./messages/routes"
 import type { MessagesReader } from "./messages/reader-client"
 import { messagesSendRefusal } from "./messages/refusal"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
+import type { SupervisorClient } from "./supervisor-client"
 import type { Vault } from "./vault/vault"
 import type { WebAuthnConfig } from "./webauthn"
 
@@ -88,6 +89,8 @@ export type GateState = {
   inference?: RemoteInference
   /** The Messages reader client (#1147); absent, the Messages routes answer 503. */
   messages?: MessagesReader
+  /** The stack supervisor's client (ADR 0009); `GET /settings/stack` reads through it. */
+  supervisor?: SupervisorClient
 }
 
 const MAX_ERRORS = 50

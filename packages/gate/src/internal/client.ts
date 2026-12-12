@@ -30,6 +30,7 @@ import {
   validateGatePendingIntentList,
   validateGateProposeRefusal,
   validateGateProposeResult,
+  validateGateSettingsStack,
   validateGateSettingsTools,
   validateGateSettingsView,
   validateGateThingsAreaList,
@@ -62,6 +63,7 @@ import type {
   GatePasskeyList,
   GatePendingIntentList,
   GateProposeResult,
+  GateSettingsStack,
   GateSettingsTools,
   GateSettingsView,
   GateToolCallAuditRequest,
@@ -519,7 +521,8 @@ export function createMessagesClient(
 /**
  * Core's view of the settings the MCP settings toolkit may read (ADR 0015, #1163): content-free,
  * with no account, credential, error text or secret. `tools` is the owner-signed tool-limit table
- * (empty when none is signed). `recordToolCall` appends one hash-only audit row per tool call and
+ * (empty when none is signed). `stack` says which stack settings are set, with a value only for a
+ * port, flag, count, time or fixed word (503 when the supervisor does not answer). `recordToolCall` appends one hash-only audit row per tool call and
  * rejects when the gate does not write it, so the caller can fail the call closed. Every call
  * rejects with GateRequestError on a refusal (503 when the stored limits do not verify) and with
  * GateUnavailableError when the gate cannot be reached.
@@ -527,6 +530,7 @@ export function createMessagesClient(
 export type SettingsClient = {
   view: () => Promise<GateSettingsView>
   tools: () => Promise<GateSettingsTools>
+  stack: () => Promise<GateSettingsStack>
   recordToolCall: (
     entry: GateToolCallAuditRequest
   ) => Promise<GateAuditRecordResult>
@@ -553,6 +557,13 @@ export function createSettingsClient(
         [200],
         validateGateSettingsTools,
         "GateSettingsTools"
+      ),
+    stack: async () =>
+      expect(
+        await call(resolved, "GET", "/settings/stack"),
+        [200],
+        validateGateSettingsStack,
+        "GateSettingsStack"
       ),
     recordToolCall: async (entry) =>
       expect(

@@ -33,7 +33,7 @@ export const PROPOSAL_ANSWER = "Review the proposed change below."
 // Nouns of the settings the toolkit reads or proposes changes to, or names the place to change,
 // and verbs that change one.
 const SETTINGS_NOUN =
-  /\b(?:settings_read|tool_limit_prepare|connector_pin_prepare|inference_routes_read|inference_route_prepare|file_roots_read|file_root_prepare|settings?|connectors?|manifests?|re-?pin(?:ned|ning)?|passkeys?|device keys?|push (?:notifications?|subscriptions?)|permission tiers?|permissions|tool limits?|approval levels?|settings tools?|inference(?: routes?| buckets?)?|routing|model routes?|buckets?|local model|file roots?|allowed folders?|approved folders?|api keys?|vendor keys?|client secrets?|app passwords?|recovery (?:code|kit|phrase)s?)\b/iu
+  /\b(?:settings_read|stack_settings_read|tool_limit_prepare|connector_pin_prepare|inference_routes_read|inference_route_prepare|file_roots_read|file_root_prepare|settings?|connectors?|manifests?|re-?pin(?:ned|ning)?|passkeys?|device keys?|push (?:notifications?|subscriptions?)|permission tiers?|permissions|tool limits?|approval levels?|settings tools?|inference(?: routes?| buckets?)?|routing|model routes?|buckets?|local model|file roots?|allowed folders?|approved folders?|stack\.env|api keys?|vendor keys?|client secrets?|app passwords?|recovery (?:code|kit|phrase)s?)\b/iu
 const SETTINGS_VERB =
   /\b(?:turn (?:on|off)|switch (?:on|off)|enabled?|disabled?|enabling|disabling|re-?pin|change|configure|set|update|rotate|replace|add|allow|remove|move|route)\b/iu
 const SETTINGS_QUESTION =
@@ -86,6 +86,11 @@ export const UNSUPPORTED_DESTINATIONS = {
     action: "add or pin a new connector",
     place: "Connectors",
     path: "/connectors",
+  },
+  "stack-settings": {
+    action: "change stack settings",
+    place: "stack.env on the Mac",
+    path: "docs/reference/settings.md",
   },
   "permission-tiers": {
     action: "change permission tiers",
