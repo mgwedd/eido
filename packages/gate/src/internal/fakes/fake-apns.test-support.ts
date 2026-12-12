@@ -9,9 +9,7 @@ export type Seen = {
 export type Answer = { status: number; body?: string } | "hang"
 
 /** A cleartext HTTP/2 server standing in for APNs: records each request, answers as told. */
-export async function fakeApns(
-  answer: (seen: Seen, count: number) => Answer
-) {
+export async function fakeApns(answer: (seen: Seen, count: number) => Answer) {
   const requests: Seen[] = []
   const sessions = new Set<ServerHttp2Session>()
   const server: Http2Server = createServer()
@@ -47,4 +45,3 @@ export async function fakeApns(
       }),
   }
 }
-

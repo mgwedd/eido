@@ -5180,9 +5180,11 @@ describe("phoneHandler: APNs token removal (#1199)", () => {
       const { cookie } = twoDevices()
       const reply = await call("POST", "/push/apns/remove", { cookie, body })
       expect([reply.status, code(reply)]).toEqual([400, "invalid_request"])
-      expect(apnsTokens(s.db).map((t) => t.token).sort()).toEqual(
-        [OWN, OTHER].sort()
-      )
+      expect(
+        apnsTokens(s.db)
+          .map((t) => t.token)
+          .sort()
+      ).toEqual([OWN, OTHER].sort())
       expect(removals()).toEqual([])
     }
   )
