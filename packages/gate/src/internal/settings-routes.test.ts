@@ -14,6 +14,9 @@ import { canonicalize, payloadHash } from "./canonical"
 import { recordConnectorAccountEmail } from "./connector-health"
 import {
   controlAuthorization,
+  FILE_OPS,
+  MAIL_OPS,
+  manifest,
   WEBAUTHN,
   auditRows,
   setup,
@@ -116,6 +119,76 @@ describe("GET /settings", () => {
         },
       })
     }
+  })
+})
+
+describe("GET /settings: unpinned reviewed manifests (#1212)", () => {
+  // The default setup pins mail, calendar, files and things; "gmail" has no row.
+  const placed = (files: Record<string, unknown>) => ({
+    ...env,
+    reviewedManifests: () => Object.keys(files),
+    reviewedManifest: (name: string) => files[name],
+  })
+
+  async function view(state: Parameters<typeof settingsDataRoute>[1]) {
+    const reply = await settingsDataRoute(request("GET", "/settings"), state)
+    expect(reply?.status).toBe(200)
+    const checked = validateGateSettingsView(reply?.body)
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    return { value: checked.value, text: JSON.stringify(reply?.body) }
+  }
+
+  it("names a placed manifest of a never-pinned connector by its tool names, and nothing else of it", async () => {
+    const planted = {
+      ...manifest("gmail", MAIL_OPS),
+      description: "PLANTED-description-text",
+    }
+    const { value, text } = await view(placed({ gmail: planted }))
+    expect(value.unpinned).toEqual([
+      {
+        name: "gmail",
+        operations: [
+          "save_draft",
+          "set_labels",
+          "archive",
+          "mark_read",
+          "send",
+          "reply",
+          "forward",
+          "trash",
+          "restore_trash",
+        ],
+      },
+    ])
+    expect(text).not.toContain("PLANTED-description-text")
+    expect(text).not.toContain("scopes")
+    expect(text).not.toContain("gmail.example.com")
+  })
+
+  it("omits unpinned when no manifest is placed", async () => {
+    const { value } = await view(env)
+    expect(value).not.toHaveProperty("unpinned")
+  })
+
+  it("does not list a pinned name, an invalid manifest or one named otherwise", async () => {
+    const { value } = await view(
+      placed({
+        files: manifest("files", FILE_OPS, 2),
+        broken: null,
+        renamed: manifest("other", MAIL_OPS),
+      })
+    )
+    expect(value).not.toHaveProperty("unpinned")
+  })
+
+  it("lists nothing when the placed manifests cannot be read", async () => {
+    const { value } = await view({
+      ...env,
+      reviewedManifests: () => {
+        throw new Error("unreadable")
+      },
+    })
+    expect(value).not.toHaveProperty("unpinned")
   })
 })
 

@@ -1,4 +1,4 @@
-import type { SettingsClient } from "@eido/gate"
+import { createSettingsClient, type SettingsClient } from "@eido/gate"
 import type {
   GateInferenceCapabilities,
   GateSettingsModels,
@@ -6,6 +6,7 @@ import type {
   GateSettingsTools,
   GateSettingsView,
 } from "@eido/schemas"
+import { createServer, type ServerResponse } from "node:http"
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -46,6 +47,15 @@ const VIEW: GateSettingsView = {
   ],
   pushSubscriptions: 2,
   tools: { tools: [] },
+}
+
+// The gate lists the reviewed manifests of connectors it has never pinned, by tool names only.
+const UNPINNED_VIEW: GateSettingsView = {
+  ...VIEW,
+  unpinned: [
+    { name: "gmail", operations: ["save_draft", "send"] },
+    { name: "drive", operations: ["create_file"] },
+  ],
 }
 
 const STACK: GateSettingsStack = {
@@ -106,6 +116,7 @@ function fakeGate(
     tools?: GateSettingsTools
     toolsFail?: boolean
     auditFails?: boolean
+    view?: GateSettingsView
   } = {}
 ): FakeGate {
   const calls: string[] = []
@@ -129,7 +140,7 @@ function fakeGate(
     client: {
       view: () => {
         calls.push("view")
-        return Promise.resolve(VIEW)
+        return Promise.resolve(options.view ?? VIEW)
       },
       tools: () => {
         calls.push("tools")
@@ -618,6 +629,50 @@ describe("connector_pin_prepare", () => {
     })
   })
 
+  it("proposes the first pin of a reviewed manifest the gate lists, naming its tools", async () => {
+    const result = await connect(fakeGate({ view: UNPINNED_VIEW })).callTool(
+      "connector_pin_prepare",
+      { connector: "gmail" }
+    )
+    expect(result.structuredContent).toEqual({
+      proposal: {
+        what: "connector gmail manifest",
+        from: "not pinned",
+        to: "reviewed manifest (2 tools), connector on",
+        ceremony: {
+          purpose: "manifest.pin",
+          target: "gmail",
+          route: "/connector-settings/gmail/pin",
+          payload: { operations: ["save_draft", "send"] },
+        },
+      },
+    })
+  })
+
+  it("refuses a connector or manifest the gate does not list", async () => {
+    const gate = fakeGate({ view: UNPINNED_VIEW })
+    for (const connector of ["slack", "../gmail", "gmail/pin"]) {
+      const result = await connect(gate).callTool("connector_pin_prepare", {
+        connector,
+      })
+      expect(result.structuredContent).toBeUndefined()
+      expect(result.content[0]?.text).toBe(
+        `no connector or reviewed manifest is named ${connector}`
+      )
+    }
+  })
+
+  it("lists the reviewed manifests not yet pinned with the connectors", async () => {
+    const result = await connect(fakeGate({ view: UNPINNED_VIEW })).callTool(
+      "settings_read",
+      { area: "connectors" }
+    )
+    expect(result.structuredContent).toEqual({
+      connectors: UNPINNED_VIEW.connectors,
+      unpinned: UNPINNED_VIEW.unpinned,
+    })
+  })
+
   it("proposes nothing for a connector without drift", async () => {
     const result = await connect(fakeGate()).callTool("connector_pin_prepare", {
       connector: "mail",
@@ -632,5 +687,60 @@ describe("connector_pin_prepare", () => {
     expect(result.content[0]?.text).toBe(
       "invalid arguments: connector must be a connector name"
     )
+  })
+})
+
+describe("connector_pin_prepare over the gate's socket", () => {
+  it("proposes a first pin by reading the view and never calls a prepare, complete or decision route", async () => {
+    const seen: string[] = []
+    const answer = (route: string, res: ServerResponse) => {
+      const reply = (status: number, body: unknown) => {
+        res.writeHead(status, { "content-type": "application/json" })
+        res.end(JSON.stringify(body))
+      }
+      if (route === "GET /settings") return reply(200, UNPINNED_VIEW)
+      if (route === "GET /settings/tools") return reply(200, { tools: [] })
+      if (route === "POST /audit/tool-call") return reply(201, { seq: 1 })
+      return reply(404, { code: "not_found", message: "no such route" })
+    }
+    const socketPath = path.join(root, "gate.sock")
+    const server = createServer((req, res) => {
+      const route = `${req.method ?? ""} ${req.url ?? ""}`
+      seen.push(route)
+      req.resume()
+      req.on("end", () => answer(route, res))
+    })
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve))
+    try {
+      const gate = fakeGate()
+      const { server: toolkit } = createGateSettingsToolkit({
+        docsRoot: root,
+        gate: createSettingsClient({ socketPath }),
+        inference: gate.inference,
+        files: gate.files,
+        posture: () => ({ fenced: false }),
+      })
+      const result = await createMcpClient((message) =>
+        toolkit.handle(message)
+      ).callTool("connector_pin_prepare", { connector: "gmail" })
+      expect(result.structuredContent).toMatchObject({
+        proposal: {
+          ceremony: {
+            purpose: "manifest.pin",
+            route: "/connector-settings/gmail/pin",
+          },
+        },
+      })
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+    expect(seen).toContain("GET /settings")
+    for (const route of seen)
+      expect([
+        "GET /settings",
+        "GET /settings/tools",
+        "POST /audit/tool-call",
+      ]).toContain(route)
   })
 })

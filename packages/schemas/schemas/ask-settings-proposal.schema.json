@@ -60,6 +60,38 @@
           },
           "required": ["purpose", "target", "route", "payload"],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "First pin of a reviewed manifest the owner placed on the Mac. The card signs it: payload.operations are the tool names the owner is shown, and the card refuses a prepared manifest with any other set.",
+          "properties": {
+            "purpose": { "const": "manifest.pin" },
+            "target": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "route": {
+              "type": "string",
+              "pattern": "^/connector-settings/[^/]+/pin$",
+              "maxLength": 300
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "operations": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                }
+              },
+              "required": ["operations"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["purpose", "target", "route", "payload"],
+          "additionalProperties": false
         }
       ]
     }

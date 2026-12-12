@@ -10,6 +10,7 @@ import {
   type ParsedArgs,
   type ToolConfig,
   type ToolConfigTable,
+  type ToolResult,
   type ToolDefinition,
   type ToolKind,
 } from "./registry"
@@ -82,7 +83,7 @@ export function createSettingsReadTool(
     name: "settings_read",
     kind: "read",
     description:
-      "Read one area of the owner's settings as the gate reports it: connectors (state, health, manifest drift), permissions (the tier of each action kind), devices (enrolled passkeys and device keys), push (how many phones receive alerts) or tools (the signed tool limits). Carries no accounts, credentials or message content. Use the docs tool to explain a setting.",
+      "Read one area of the owner's settings as the gate reports it: connectors (state, health, manifest drift, and reviewed manifests not yet pinned), permissions (the tier of each action kind), devices (enrolled passkeys and device keys), push (how many phones receive alerts) or tools (the signed tool limits). Carries no accounts, credentials or message content. Use the docs tool to explain a setting.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -101,7 +102,14 @@ export function createSettingsReadTool(
       const value =
         area === "push"
           ? { pushSubscriptions: view.pushSubscriptions }
-          : { [area]: view[area] }
+          : area === "connectors"
+            ? {
+                connectors: view.connectors,
+                ...(view.unpinned === undefined
+                  ? {}
+                  : { unpinned: view.unpinned }),
+              }
+            : { [area]: view[area] }
       return { type: "text", text: JSON.stringify(value), data: value }
     },
   }
@@ -324,8 +332,10 @@ export function createToolLimitPrepareTool(deps: {
 }
 
 /**
- * `connector_pin_prepare`: proposes re-pinning a connector that manifest drift turned off. The
- * owner reviews the added and removed tools and signs the `manifest.pin` ceremony on the phone.
+ * `connector_pin_prepare`: proposes re-pinning a connector that manifest drift turned off, or
+ * the first pin of a reviewed manifest the owner placed on the Mac for a connector never pinned.
+ * Only names the gate's view lists can be proposed. The owner reviews the tools and signs the
+ * `manifest.pin` ceremony on this device; core never calls the gate's prepare or complete routes.
  */
 export function createConnectorPinPrepareTool(
   gate: Pick<SettingsReader, "view">
@@ -334,7 +344,7 @@ export function createConnectorPinPrepareTool(
     name: "connector_pin_prepare",
     kind: "signed-prepare",
     description:
-      "Propose re-pinning a connector that was turned off because its tool manifest changed. The owner reviews the added and removed tools and signs on the phone; nothing changes before that. Use settings_read with area connectors to find one.",
+      "Propose re-pinning a connector that was turned off because its tool manifest changed, or pinning the reviewed manifest of a connector that was never pinned. The owner reviews the tools and signs on their device; nothing changes before that. Use settings_read with area connectors to find one: a connector with drift, or an entry under unpinned.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -351,11 +361,35 @@ export function createConnectorPinPrepareTool(
       args.connector.length <= 64
         ? { ok: true, value: { connector: args.connector } }
         : { ok: false, reason: "connector must be a connector name" },
-    run: async ({ connector }) => {
+    run: async ({ connector }): Promise<ToolResult> => {
       const view = await gate.view()
       const found = view.connectors.find((entry) => entry.name === connector)
-      if (found === undefined)
-        return { type: "text", text: `no connector is named ${connector}` }
+      if (found === undefined) {
+        const unpinned = view.unpinned?.find(
+          (entry) => entry.name === connector
+        )
+        if (unpinned === undefined)
+          return {
+            type: "text",
+            text: `no connector or reviewed manifest is named ${connector}`,
+          }
+        const tools = unpinned.operations.length
+        return {
+          type: "proposal",
+          summary: `Pin ${connector}'s reviewed manifest (${tools} tools). Review and sign on your device to turn it on.`,
+          proposal: {
+            what: `connector ${connector} manifest`,
+            from: "not pinned",
+            to: `reviewed manifest (${tools} tools), connector on`,
+            ceremony: {
+              purpose: "manifest.pin",
+              target: connector,
+              route: `/connector-settings/${encodeURIComponent(connector)}/pin`,
+              payload: { operations: unpinned.operations },
+            },
+          },
+        }
+      }
       if (found.drift === undefined)
         return {
           type: "text",

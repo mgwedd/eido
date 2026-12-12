@@ -11,7 +11,10 @@ import {
 } from "@/lib/ask-settings"
 import { FAKE_ASSERTION, FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
+  firstPinAnswered,
   movedRoutes,
+  pinOperations,
+  pinPrepared,
   routesAnswered,
   settingsAnswered,
   toolLimits,
@@ -249,13 +252,84 @@ describe("signProposal", () => {
     ])
   })
 
-  it("leaves folder and re-pin ceremonies to the pages that run them", () => {
+  it("leaves folder and re-pin ceremonies to the pages that run them, and signs a first pin on the card", () => {
     expect(
       [
         ...(settingsAnswered.proposals ?? []),
         ...(routesAnswered.proposals ?? []),
+        ...(firstPinAnswered.proposals ?? []),
       ].map((proposal) => signedOnCard(proposal.ceremony))
-    ).toEqual([true, false, true, false])
+    ).toEqual([true, false, true, false, true])
+  })
+
+  describe("a first pin", () => {
+    const ceremony = firstPinAnswered.proposals?.[0]?.ceremony
+    if (ceremony === undefined || !signedOnCard(ceremony))
+      throw new Error("expected a card ceremony")
+
+    /** Answers the pin routes in order: prepare first, then the decision. */
+    function stubPin(...responses: Response[]) {
+      const urls: string[] = []
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          urls.push(url)
+          return responses.shift() ?? json(500, {})
+        })
+      )
+      return urls
+    }
+
+    it("prepares the pin, signs the checked challenge and decides over the connector's routes", async () => {
+      const get = stubPasskey(async () => new FakeCredential())
+      const pin = pinPrepared(pinOperations)
+      const urls = stubPin(
+        json(200, pin),
+        json(200, { connector: "notes", manifestHash: pin.payloadHash })
+      )
+      expect(await signProposal(ceremony)).toEqual({ status: "saved" })
+      expect(get).toHaveBeenCalledTimes(1)
+      expect(urls).toEqual([
+        "/api/gate/connector-settings/notes/pin",
+        "/api/gate/connector-settings/notes/pin/decision",
+      ])
+    })
+
+    it("signs nothing when the gate prepared a manifest with a tool the card did not show", async () => {
+      const get = stubPasskey(async () => new FakeCredential())
+      const urls = stubPin(
+        json(200, pinPrepared([...pinOperations, "notes.delete_all"]))
+      )
+      expect(await signProposal(ceremony)).toEqual({
+        status: "refused",
+        message:
+          "The manifest the gate prepared does not match the tools shown. Nothing was signed.",
+      })
+      expect(get).not.toHaveBeenCalled()
+      expect(urls).toHaveLength(1)
+    })
+
+    it("signs nothing when the gate prepared fewer tools than the card showed", async () => {
+      const get = stubPasskey(async () => new FakeCredential())
+      stubPin(json(200, pinPrepared(["notes.list"])))
+      expect(await signProposal(ceremony)).toMatchObject({ status: "refused" })
+      expect(get).not.toHaveBeenCalled()
+    })
+
+    it("signs nothing when the challenge is not over the prepared values", async () => {
+      const get = stubPasskey(async () => new FakeCredential())
+      stubPin(
+        json(200, { ...pinPrepared(pinOperations), challenge: "A".repeat(43) })
+      )
+      expect(await signProposal(ceremony)).toMatchObject({ status: "refused" })
+      expect(get).not.toHaveBeenCalled()
+    })
+
+    it("reports an ended session as expired", async () => {
+      stubPasskey(async () => new FakeCredential())
+      stubPin(json(401, {}))
+      expect(await signProposal(ceremony)).toEqual({ status: "expired" })
+    })
   })
 })
 

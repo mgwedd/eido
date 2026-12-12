@@ -9,7 +9,10 @@ import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 import {
   answered,
+  firstPinAnswered,
   noMatch,
+  pinOperations,
+  pinPrepared,
   refused,
   movedRoutes,
   proposedFolders,
@@ -601,6 +604,89 @@ test(
       "/api/core/ask",
       "/api/gate/inference/routes/prepare",
       "/api/gate/inference/routes/complete",
+    ])
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "a first-pin card lists the tools, links nowhere, and signs the pin only after checking the prepared manifest",
+  async () => {
+    const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
+    const pin = pinPrepared(pinOperations)
+    const fetcher = vi.fn<typeof fetch>((url) =>
+      Promise.resolve(
+        Response.json(
+          url === "/api/core/ask"
+            ? firstPinAnswered
+            : url === "/api/gate/connector-settings/notes/pin"
+              ? pin
+              : { connector: "notes", manifestHash: pin.payloadHash }
+        )
+      )
+    )
+    stubFetch(fetcher)
+    await render()
+    await fill("Turn on the notes connector")
+    await send()
+    const cards = () =>
+      container.querySelector('[aria-label="Settings proposals"]')
+    expect(cards()?.querySelector("a")).toBeNull()
+    expect(
+      [
+        ...(cards()?.querySelectorAll(
+          '[aria-label="Tools in the manifest"] li'
+        ) ?? []),
+      ].map((li) => li.textContent)
+    ).toEqual(["notes.list", "notes.read"])
+    expect(get).not.toHaveBeenCalled()
+    await click("Sign with passkey")
+    await waitUntil(
+      () =>
+        cards()?.querySelector('[role="status"]')?.textContent ===
+        "Signed and saved.",
+      "the pin card never said it was saved"
+    )
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
+      "/api/core/ask",
+      "/api/gate/connector-settings/notes/pin",
+      "/api/gate/connector-settings/notes/pin/decision",
+    ])
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "a first-pin card whose prepared manifest carries another tool never reaches the passkey prompt",
+  async () => {
+    const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
+    const fetcher = vi.fn<typeof fetch>((url) =>
+      Promise.resolve(
+        Response.json(
+          url === "/api/core/ask"
+            ? firstPinAnswered
+            : pinPrepared([...pinOperations, "notes.delete_all"])
+        )
+      )
+    )
+    stubFetch(fetcher)
+    await render()
+    await fill("Turn on the notes connector")
+    await send()
+    await click("Sign with passkey")
+    await waitUntil(
+      () =>
+        container.querySelector(
+          '[aria-label="Settings proposals"] [role="alert"]'
+        )?.textContent ===
+        "The manifest the gate prepared does not match the tools shown. Nothing was signed.",
+      "the card never refused the prepared manifest"
+    )
+    expect(get).not.toHaveBeenCalled()
+    expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
+      "/api/core/ask",
+      "/api/gate/connector-settings/notes/pin",
     ])
   },
   WAITING_TEST_TIMEOUT_MS
