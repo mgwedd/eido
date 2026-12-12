@@ -219,6 +219,30 @@ struct AppModelTests {
         #expect(relaunched.loss == .keyLost)
     }
 
+    @Test("signing out removes this device's push token through the gate before the session cookie is dropped")
+    func signOutRemovesPushTokenFirst() async throws {
+        let t = try Self(enrolled: true, hasKey: false)
+        let transport = t.server.transport
+        let removalPath = "/api/gate/push/apns/remove"
+        let forgotAfterRemoval = Counter()
+        let model = AppModel(dependencies: AppDependencies(
+            transport: transport, signer: t.signer, store: t.store, now: { Date() },
+            forgetSession: { _ in
+                if transport.requests.contains(where: { $0.url?.path == removalPath }) { forgotAfterRemoval.increment() }
+            },
+            makeRecognizer: { [recognizer = t.recognizer] in recognizer },
+            makeSynthesizer: { [synthesizer = t.synthesizer] in synthesizer }))
+        let push = PushCoordinator(
+            gate: { [weak model] in model?.gateClient() }, origin: { [weak model] in model?.origin },
+            system: FakePushSystem(), sessionRefused: {})
+        model.signingOut = { await push.signOut() }
+        await model.start()
+        #expect(model.loss == .keyLost)
+        let removals = transport.requests.filter { $0.url?.path == removalPath }
+        #expect(removals.map { $0.httpBody.map { String(decoding: $0, as: UTF8.self) } } == ["{}"])
+        #expect(forgotAfterRemoval.value == 1)
+    }
+
     @Test("cancelling or failing Face ID at unlock keeps the lock screen with a notice")
     func faceIDNotices() async throws {
         let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
