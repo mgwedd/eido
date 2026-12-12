@@ -1,5 +1,9 @@
 import type { SettingsClient } from "@eido/gate"
-import type { GateSettingsTools, GateSettingsView } from "@eido/schemas"
+import type {
+  GateSettingsStack,
+  GateSettingsTools,
+  GateSettingsView,
+} from "@eido/schemas"
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -40,6 +44,15 @@ const VIEW: GateSettingsView = {
   ],
   pushSubscriptions: 2,
   tools: { tools: [] },
+}
+
+const STACK: GateSettingsStack = {
+  file: true,
+  settings: [
+    { key: "EIDO_CORE_PORT", set: true, value: "8787" },
+    { key: "EIDO_TAILNET_HOST", set: true },
+    { key: "EIDO_BRIDGE_USERNAME", set: false },
+  ],
 }
 
 interface FakeGate {
@@ -86,6 +99,14 @@ function fakeGate(
         return options.toolsFail === true
           ? Promise.reject(new Error("gate down"))
           : Promise.resolve(options.tools ?? { tools: [] })
+      },
+      stack: () => {
+        calls.push("stack")
+        // A gate that leaked: a field the schema forbids, which the tool must not pass on.
+        return Promise.resolve({
+          ...structuredClone(STACK),
+          path: "/Users/example/PLANTED-stack-path",
+        })
       },
       recordToolCall: (entry) => {
         calls.push("recordToolCall")
@@ -252,6 +273,7 @@ describe("gate settings toolkit", () => {
       "docs",
       "tools",
       "settings_read",
+      "stack_settings_read",
       "inference_routes_read",
       "file_roots_read",
     ])
@@ -313,6 +335,7 @@ describe("gate settings toolkit", () => {
       "docs",
       "tools",
       "settings_read",
+      "stack_settings_read",
       "inference_routes_read",
       "file_roots_read",
     ])
@@ -339,6 +362,63 @@ describe("settings_read", () => {
     expect(result.content[0]?.text).toBe(
       "invalid arguments: area must be one of connectors, permissions, devices, push, tools"
     )
+  })
+})
+
+describe("stack_settings_read", () => {
+  it("returns the file flag and each key with whether it is set, and nothing the gate added", async () => {
+    const gate = fakeGate()
+    const result = await connect(gate).callTool("stack_settings_read", {})
+    expect(result.structuredContent).toEqual(STACK)
+    expect(result.content[0]?.text).toBe(
+      '{"file":true,"settings":[{"key":"EIDO_CORE_PORT","set":true,"value":"8787"},{"key":"EIDO_TAILNET_HOST","set":true},{"key":"EIDO_BRIDGE_USERNAME","set":false}]}'
+    )
+    expect(result.content[0]?.text).not.toContain("PLANTED")
+    expect(gate.calls).toEqual(["tools", "stack", "recordToolCall"])
+  })
+
+  it("is a read: on with no approval, offered in a fenced turn, and absent from the prepare tools", async () => {
+    const tools = await connect(fakeGate(), true).listTools()
+    expect(tools.map((tool) => tool.name)).toContain("stack_settings_read")
+    const status = await createGateSettingsToolkit({
+      docsRoot: root,
+      gate: fakeGate().client,
+      inference: fakeGate().inference,
+      files: fakeGate().files,
+      posture: () => ({ fenced: true }),
+    }).server.status()
+    expect(status.find((tool) => tool.name === "stack_settings_read")).toEqual({
+      name: "stack_settings_read",
+      kind: "read",
+      enabled: true,
+      approval: "none",
+      offered: true,
+    })
+  })
+
+  it("refuses an argument", async () => {
+    const gate = fakeGate()
+    const result = await connect(gate).callTool("stack_settings_read", {
+      key: "EIDO_CORE_PORT",
+    })
+    expect(result.content[0]?.text).toBe(
+      "invalid arguments: takes no arguments"
+    )
+    expect(gate.calls).not.toContain("stack")
+  })
+
+  it("audits the tool and outcome only", async () => {
+    const gate = fakeGate()
+    await connect(gate).callTool("stack_settings_read", {})
+    expect(gate.audit).toHaveLength(1)
+    const [row] = gate.audit
+    expect(Object.keys(row as object).sort()).toEqual([
+      "outcome",
+      "requestId",
+      "tool",
+    ])
+    expect(row).toMatchObject({ tool: "stack_settings_read", outcome: "ok" })
+    expect(JSON.stringify(gate.audit)).not.toContain("EIDO_")
   })
 })
 

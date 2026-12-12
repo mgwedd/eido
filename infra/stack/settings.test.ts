@@ -1,3 +1,4 @@
+import { validateStackSettings } from "@eido/schemas"
 import { generateKeyPairSync } from "node:crypto"
 import { describe, expect, it } from "vitest"
 
@@ -8,6 +9,7 @@ import {
   getStackSetting,
   parseStackSettings,
   readStackSettings,
+  SETTING_KEYS,
   settingProblem,
   stackSettingsPath,
   validateSettings,
@@ -527,5 +529,27 @@ describe("core settings (#935)", () => {
     expect(
       apiSettingProblem("EIDO_TRIAGE_CONFIG", '{"perDay":2}')
     ).toBeUndefined()
+  })
+})
+
+describe("the StackSettings schema", () => {
+  // The gate checks the supervisor's reply against this schema, so a key the supervisor accepts that
+  // the schema lacks would make `GET /settings/stack` fail for a stack.env that sets it.
+  it("accepts every key the supervisor accepts", () => {
+    // EIDO_STACK_DIR is listed but refused by the supervisor, so a file never reports it. An empty
+    // value is accepted for every other key, so the filter drops that one key and no other.
+    const settings = Object.fromEntries(
+      SETTING_KEYS.filter((key) => settingProblem(key, "") === undefined).map(
+        (key) => [key, "1"]
+      )
+    )
+    expect(validateStackSettings({ sha256: null, settings }).ok).toBe(true)
+  })
+
+  it("refuses a key the supervisor does not accept", () => {
+    expect(
+      validateStackSettings({ sha256: null, settings: { EIDO_UNLISTED: "1" } })
+        .ok
+    ).toBe(false)
   })
 })

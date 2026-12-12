@@ -3,6 +3,7 @@ import { createDocsTool } from "./docs-tool"
 import {
   createConnectorPinPrepareTool,
   createSettingsReadTool,
+  createStackSettingsReadTool,
   createToolLimitPrepareTool,
   gateToolAudit,
   signedToolConfig,
@@ -37,6 +38,7 @@ export type { TurnPosture } from "./posture"
 export {
   createConnectorPinPrepareTool,
   createSettingsReadTool,
+  createStackSettingsReadTool,
   createToolLimitPrepareTool,
   gateToolAudit,
   SETTINGS_AREAS,
@@ -141,6 +143,7 @@ export function createGateSettingsToolkit(
     docsRoot: deps.docsRoot,
     extraTools: [
       createSettingsReadTool(deps.gate),
+      createStackSettingsReadTool(deps.gate),
       createInferenceRoutesReadTool(deps.inference),
       createFileRootsReadTool(deps.files),
       createToolLimitPrepareTool({ gate: deps.gate, kinds: () => kinds }),

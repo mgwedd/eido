@@ -1,8 +1,9 @@
 import {
+  validateGateSettingsStack,
   validateGateSettingsToolsPrepared,
   validateGateSettingsView,
 } from "@eido/schemas"
-import type { GateSettingsTools } from "@eido/schemas"
+import type { GateSettingsTools, StackSettings } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { canonicalize, payloadHash } from "./canonical"
 import { recordConnectorAccountEmail } from "./connector-health"
@@ -20,6 +21,11 @@ import {
   settingsDataRoute,
 } from "./settings-routes"
 import { prepareSettingsTools, setSettingsTools } from "./settings-tools"
+import {
+  SupervisorRequestError,
+  SupervisorUnavailableError,
+} from "./supervisor-client"
+import type { SupervisorClient } from "./supervisor-client"
 
 const TABLE: GateSettingsTools = {
   tools: [{ name: "file_roots_prepare", enabled: false, approval: "signed" }],
@@ -115,6 +121,194 @@ describe("GET /settings/tools", () => {
       env
     )
     expect(reply).toEqual({ status: 200, body: { tools: [] } })
+  })
+})
+
+const FILE_HASH = "a".repeat(64)
+
+/** A supervisor whose only answer is `settings`; any other call fails the test. */
+function supervisorWith(
+  settings: () => Promise<StackSettings>
+): SupervisorClient {
+  const unexpected = () => Promise.reject(new Error("unexpected call"))
+  return {
+    doctor: unexpected,
+    jobs: unexpected,
+    start: unexpected,
+    stop: unexpected,
+    restart: unexpected,
+    models: unexpected,
+    useModel: unexpected,
+    fetchModel: unexpected,
+    settings,
+    writeSettings: unexpected,
+    loginItem: unexpected,
+    setLoginItem: unexpected,
+  }
+}
+
+describe("GET /settings/stack", () => {
+  it("says which keys are set, shows only port, flag, count, time and word values, and copies nothing else", async () => {
+    const supervisor = supervisorWith(() =>
+      Promise.resolve({
+        sha256: FILE_HASH,
+        settings: {
+          EIDO_EDGE_PORT: "8443",
+          EIDO_GATE_SIMPLEFIN: "1",
+          EIDO_STACK_PLANE: "split",
+          EIDO_BRIDGE_TLS: "tls",
+          EIDO_SIMPLEFIN_SYNC_TIME: "06:30",
+          EIDO_DIGEST_SECTION_TOKENS: "400",
+          // Planted values that must never leave the gate.
+          EIDO_TAILNET_HOST: "tok-live-PLANTED-host.example.invalid",
+          EIDO_GATE_VAULT_FILE: "/Users/planted/secret-vault.json",
+          EIDO_BRIDGE_USERNAME: "planted-user@example.invalid",
+          EIDO_REPLIES_CONFIG: '{"password":"PLANTED-json-secret"}',
+          // A key that may show a value, holding something that is not that form.
+          EIDO_CORE_PORT: "sk-live-PLANTED-port",
+          EIDO_WEB_PORT: "65536",
+        },
+      })
+    )
+    const reply = await settingsDataRoute(request("GET", "/settings/stack"), {
+      ...env,
+      supervisor,
+    })
+    expect(reply?.status).toBe(200)
+    const view = validateGateSettingsStack(reply?.body)
+    if (!view.ok) throw new Error(view.errors.join("; "))
+    const byKey = new Map(view.value.settings.map((row) => [row.key, row]))
+    expect(view.value.file).toBe(true)
+    expect(byKey.get("EIDO_EDGE_PORT")).toEqual({
+      key: "EIDO_EDGE_PORT",
+      set: true,
+      value: "8443",
+    })
+    expect(byKey.get("EIDO_GATE_SIMPLEFIN")).toEqual({
+      key: "EIDO_GATE_SIMPLEFIN",
+      set: true,
+      value: "1",
+    })
+    expect(byKey.get("EIDO_STACK_PLANE")).toEqual({
+      key: "EIDO_STACK_PLANE",
+      set: true,
+      value: "split",
+    })
+    expect(byKey.get("EIDO_BRIDGE_TLS")).toEqual({
+      key: "EIDO_BRIDGE_TLS",
+      set: true,
+      value: "tls",
+    })
+    expect(byKey.get("EIDO_SIMPLEFIN_SYNC_TIME")).toEqual({
+      key: "EIDO_SIMPLEFIN_SYNC_TIME",
+      set: true,
+      value: "06:30",
+    })
+    expect(byKey.get("EIDO_DIGEST_SECTION_TOKENS")).toEqual({
+      key: "EIDO_DIGEST_SECTION_TOKENS",
+      set: true,
+      value: "400",
+    })
+    // Set, but with no value: a host, a path, an address, a config object, and two port keys
+    // whose value is not a port.
+    for (const key of [
+      "EIDO_TAILNET_HOST",
+      "EIDO_GATE_VAULT_FILE",
+      "EIDO_BRIDGE_USERNAME",
+      "EIDO_REPLIES_CONFIG",
+      "EIDO_CORE_PORT",
+      "EIDO_WEB_PORT",
+    ])
+      expect(byKey.get(key)).toEqual({ key, set: true })
+    expect(byKey.get("EIDO_DATA_DIR")).toEqual({
+      key: "EIDO_DATA_DIR",
+      set: false,
+    })
+    const text = JSON.stringify(reply?.body)
+    for (const planted of [
+      "PLANTED",
+      "planted",
+      "example.invalid",
+      "secret-vault",
+      "65536",
+      FILE_HASH,
+    ])
+      expect(text).not.toContain(planted)
+  })
+
+  it("reports no file when the supervisor has none", async () => {
+    const supervisor = supervisorWith(() =>
+      Promise.resolve({ sha256: null, settings: {} })
+    )
+    const reply = await settingsDataRoute(request("GET", "/settings/stack"), {
+      ...env,
+      supervisor,
+    })
+    const view = validateGateSettingsStack(reply?.body)
+    if (!view.ok) throw new Error(view.errors.join("; "))
+    expect(view.value.file).toBe(false)
+    expect(view.value.settings.every((row) => !row.set)).toBe(true)
+  })
+
+  it("is 503 outside the stack, where there is no supervisor", async () => {
+    const reply = await settingsDataRoute(
+      request("GET", "/settings/stack"),
+      env
+    )
+    expect(reply).toEqual({
+      status: 503,
+      body: {
+        code: "supervisor_unavailable",
+        message: "the stack supervisor is not answering",
+      },
+    })
+  })
+
+  it.each([
+    [
+      new SupervisorUnavailableError("connect ECONNREFUSED /tmp/PLANTED.sock"),
+      503,
+    ],
+    [
+      new SupervisorRequestError(200, "bad_response", "PLANTED reply text"),
+      502,
+    ],
+  ])(
+    "answers a supervisor failure with its status and none of its text",
+    async (error, status) => {
+      const supervisor = supervisorWith(() => Promise.reject(error))
+      const reply = await settingsDataRoute(request("GET", "/settings/stack"), {
+        ...env,
+        supervisor,
+      })
+      expect(reply?.status).toBe(status)
+      expect(JSON.stringify(reply?.body)).not.toContain("PLANTED")
+    }
+  )
+})
+
+describe("GateSettingsStack schema", () => {
+  const row = { key: "EIDO_EDGE_PORT", set: true, value: "8443" }
+  it.each([
+    ["an extra field on the response", { file: true, settings: [], extra: 1 }],
+    [
+      "an extra field on a row",
+      { file: true, settings: [{ ...row, path: "/Users/x" }] },
+    ],
+    [
+      "a value that is not word-like",
+      { file: true, settings: [{ ...row, value: "/Users/x/vault" }] },
+    ],
+    [
+      "a value over 16 characters",
+      { file: true, settings: [{ ...row, value: "a".repeat(17) }] },
+    ],
+    [
+      "a key that is not an EIDO_ name",
+      { file: true, settings: [{ ...row, key: "token" }] },
+    ],
+  ])("refuses %s", (_name, body) => {
+    expect(validateGateSettingsStack(body).ok).toBe(false)
   })
 })
 

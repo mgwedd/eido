@@ -107,6 +107,36 @@ export function createSettingsReadTool(
   }
 }
 
+/**
+ * `stack_settings_read`: which stack settings are set, read through the gate (`GET /settings/stack`).
+ * A value is shown only for a port, a flag, a count, a time of day or one of a few words; a path,
+ * host, address, id or configuration is reported as set or unset. Nothing here changes a setting.
+ */
+export function createStackSettingsReadTool(
+  gate: Pick<SettingsClient, "stack">
+): ToolDefinition<Record<string, never>> {
+  return {
+    name: "stack_settings_read",
+    kind: "read",
+    description:
+      "Read which of the stack's settings are set, from the stack's settings file: each name with whether it is set, and the value only for a port, a flag, a count, a time of day or one of a few fixed words. Carries no paths, hosts, accounts, keys or secrets. Stack settings are changed on the Mac, not here. Use the docs tool to explain a setting.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+    },
+    parse: (args) =>
+      args === undefined || (isRecord(args) && Object.keys(args).length === 0)
+        ? { ok: true, value: {} }
+        : { ok: false, reason: "takes no arguments" },
+    run: async () => {
+      const { file, settings } = await gate.stack()
+      const value = { file, settings }
+      return { type: "text", text: JSON.stringify(value), data: value }
+    },
+  }
+}
+
 export interface ToolLimitChange {
   tool: string
   kind: ToolKind

@@ -215,6 +215,90 @@
         "EIDO_EVENTKIT_HELPER": {
           "type": "string",
           "maxLength": 4096
+        },
+        "EIDO_ASSISTANT_RELAY_URL": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_ASSISTANT_SURFACES": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_CORE_ROLE_PUBLIC_KEY": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_DIGEST_SECTION_TOKENS": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_EVENTKIT_HELPER_SHA256": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_EXTRACTION_BACKFILL_CONFIG": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_GATE_EGRESS_PORT": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_GATE_SIMPLEFIN": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_GOOGLE_CLIENT_ID": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_GOOGLE_REDIRECT_URI": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_HEADROOM_SOCKET": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_HEADROOM_URL": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_OWNER_ADDRESS": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_PROTON_CALENDAR_OWNER_ADDRESS": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_PROTON_USERNAME": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_REPLIES_CONFIG": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_SIMPLEFIN_MAX_RANGE_DAYS": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_SIMPLEFIN_SYNC_TIME": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_STACK_PLANE": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_TRIAGE_CONFIG": {
+          "type": "string",
+          "maxLength": 4096
         }
       },
       "additionalProperties": false
