@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
+import { TRACE_HEADER } from "@eido/schemas"
+
 import { withCoreRoleRefresh } from "@/lib/auth/core-fetch"
 
 const unauthenticated = () =>
@@ -25,10 +27,11 @@ describe("withCoreRoleRefresh", () => {
     const init = { method: "POST", body: "{}" }
     expect(await fetch("/api/core/ask", init)).toBe(ok)
     expect(base).toHaveBeenCalledTimes(3)
-    expect(base.mock.calls[1]).toEqual([
-      "/auth/core-role",
-      { method: "POST", cache: "no-store" },
-    ])
+    expect(base.mock.calls[1]?.[0]).toBe("/auth/core-role")
+    expect(base.mock.calls[1]?.[1]).toMatchObject({
+      method: "POST",
+      cache: "no-store",
+    })
     expect(base.mock.calls[2]).toEqual(["/api/core/ask", init])
   })
 
@@ -88,5 +91,29 @@ describe("withCoreRoleRefresh", () => {
       new Request("http://x.test/api/core/intents", { method: "POST" })
     )
     expect(base).toHaveBeenCalledTimes(3)
+  })
+
+  it("sends the refresh under the trace id of the request it retries", async () => {
+    const { base, fetch } = setup([
+      unauthenticated(),
+      new Response(null, { status: 204 }),
+      Response.json({}),
+    ])
+    await fetch("/api/core/ask", { headers: { [TRACE_HEADER]: "trace-abc" } })
+    const refreshInit = base.mock.calls[1]?.[1]
+    expect(new Headers(refreshInit?.headers).get(TRACE_HEADER)).toBe(
+      "trace-abc"
+    )
+  })
+
+  it("gives the refresh a fresh trace id when the request had none", async () => {
+    const { base, fetch } = setup([
+      unauthenticated(),
+      new Response(null, { status: 204 }),
+      Response.json({}),
+    ])
+    await fetch("/api/core/ask")
+    const sent = new Headers(base.mock.calls[1]?.[1]?.headers).get(TRACE_HEADER)
+    expect(sent).toMatch(/^[0-9a-f]{16}$/)
   })
 })
