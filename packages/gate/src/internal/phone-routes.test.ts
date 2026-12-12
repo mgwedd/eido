@@ -1795,6 +1795,7 @@ describe("phoneHandler: session", () => {
       enrolled: true,
       revoked: false,
       sessionExpiresAt: "2026-10-19T20:00:00.000Z",
+      allowCredentials: [auth.credentialId],
     })
   })
 
@@ -3073,6 +3074,7 @@ describe("phoneHandler: passkey enrolment with a code (#202)", () => {
       enrolled: true,
       revoked: false,
       sessionExpiresAt: "2026-10-19T20:00:00.000Z",
+      allowCredentials: [auth.credentialId],
     })
   })
 

@@ -5,6 +5,7 @@ import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { GateRepinPrepared } from "@eido/schemas"
 import { repinConnector } from "@/lib/connector-repin"
+import { ENROLLED_ID, offeredIds } from "./enrolled-credentials-stub"
 
 const DRIFT = { added: ["drive.move_bulk"], removed: ["drive.save"] }
 
@@ -98,6 +99,7 @@ describe("repinConnector", () => {
       Buffer.from(options.challenge as ArrayBuffer).toString("base64url")
     ).toBe(prepared.challenge)
     expect(options.userVerification).toBe("required")
+    expect(offeredIds(options.allowCredentials)).toEqual([[...ENROLLED_ID]])
     const sent = JSON.parse(
       (fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1]
         .body as string

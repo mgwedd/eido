@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { GateFileRootsCompletion } from "@eido/schemas"
 import {
+  browserFileRootsDevice,
   challengeCode,
   checkedFileRoots,
   identity,
@@ -22,6 +23,7 @@ import {
   signedRoots,
 } from "./fixtures/file-roots"
 import { stubWebAuthnGlobals } from "./push-device"
+import { ENROLLED_ID, offeredIds } from "./enrolled-credentials-stub"
 
 const PREPARE = "/api/gate/file-roots/prepare"
 const COMPLETE = "/api/gate/file-roots/complete"
@@ -405,5 +407,20 @@ describe("signFileRoots", () => {
       ok: false,
       expired: true,
     })
+  })
+})
+
+describe("browserFileRootsDevice", () => {
+  test("asks the browser for the enrolled passkeys only", async () => {
+    const get = vi.fn(() => Promise.resolve(null))
+    vi.stubGlobal("navigator", { credentials: { get } })
+    await browserFileRootsDevice().getCredential({
+      publicKey: { challenge: new ArrayBuffer(1) },
+    })
+    const asked = get.mock.calls[0] as unknown as [CredentialRequestOptions]
+    expect(offeredIds(asked[0].publicKey?.allowCredentials)).toEqual([
+      [...ENROLLED_ID],
+    ])
+    vi.unstubAllGlobals()
   })
 })

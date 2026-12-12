@@ -1,3 +1,4 @@
+import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
 import {
   validateGateControlPrepared,
   type GateControlPrepared,
@@ -74,7 +75,7 @@ export async function signPrepared(
 ): Promise<GateWebAuthnAssertion | undefined> {
   let credential: Credential | null
   try {
-    credential = await navigator.credentials.get({
+    credential = await getEnrolledPasskey({
       publicKey: {
         challenge: fromBase64url(prepared.challenge).buffer as ArrayBuffer,
         rpId: window.location.hostname,

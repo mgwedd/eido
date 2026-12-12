@@ -25,6 +25,7 @@ import {
   recoveryFixtures,
   sha256,
 } from "./fixtures/recovery"
+import { ENROLLED_ID, offeredIds } from "./enrolled-credentials-stub"
 
 const { pending, matured, expired } = recoveryFixtures
 
@@ -329,12 +330,21 @@ describe("cancelRecovery", () => {
       value: REPLACEMENT_KEY,
     })
     const options = get.mock.calls[0] as unknown as [
-      { publicKey: { challenge: ArrayBuffer; rpId: string } },
+      {
+        publicKey: {
+          challenge: ArrayBuffer
+          rpId: string
+          allowCredentials?: PublicKeyCredentialDescriptor[]
+        }
+      },
     ]
     expect(
       Buffer.from(options[0].publicKey.challenge).toString("base64url")
     ).toBe(prepared().challenge)
     expect(options[0].publicKey.rpId).toBe("eido.tail1234.ts.net")
+    expect(offeredIds(options[0].publicKey.allowCredentials)).toEqual([
+      [...ENROLLED_ID],
+    ])
     const body = JSON.parse(bodyText(fetchStub.mock.calls[1]?.[1])) as {
       approval: { id: string; nonce: string; assertion: { signature: string } }
     }

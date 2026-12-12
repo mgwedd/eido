@@ -43,11 +43,13 @@ export function credentialStatus(
     state.db,
     now
   )
+  const allowCredentials = passkeyCredentialIds(state.db)
   const status: GateCredentialStatus = {
     enrolled: hasCredential(state.db),
     revoked: onlyRevokedCredentials(state.db),
     sessionExpiresAt: expiry === undefined ? null : expiry.toISOString(),
     ...(recovery === undefined ? {} : { recovery }),
+    ...(allowCredentials.length === 0 ? {} : { allowCredentials }),
   }
   return { status: 200, body: status }
 }

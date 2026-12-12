@@ -1,3 +1,4 @@
+import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateEnrolOptions,
@@ -281,7 +282,7 @@ export async function cancelRecovery(
 
   let credential: Credential | null
   try {
-    credential = await navigator.credentials.get({
+    credential = await getEnrolledPasskey({
       publicKey: {
         challenge: challenge.buffer as ArrayBuffer,
         rpId,

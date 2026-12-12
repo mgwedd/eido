@@ -8,6 +8,7 @@ import {
   prepareApproval,
   signApproval,
 } from "@/lib/approval/sign"
+import { ENROLLED_ID, offeredIds } from "./enrolled-credentials-stub"
 
 const prepared: GatePrepareApproval = {
   intentId: "intent-1",
@@ -186,6 +187,9 @@ describe("signApproval", () => {
       )
       expect(sent[0].publicKey?.userVerification).toBe("required")
       expect(sent[0].publicKey?.rpId).toBe(window.location.hostname)
+      expect(offeredIds(sent[0].publicKey?.allowCredentials)).toEqual([
+        [...ENROLLED_ID],
+      ])
       const init = fetchMock.mock.calls[index] as unknown as [
         string,
         RequestInit,
