@@ -1,4 +1,4 @@
-// The Messages reader's part of the host plane (#1147, ADR 0014): a login agent that runs
+// The Messages reader's part of the host plane (#1147, ADR 0017): a login agent that runs
 // `eido-messages-reader` in the owner's own session, because chat.db is readable only with Full
 // Disk Access, which the owner grants to that one binary (not to the session bridge, so the bridge
 // never holds it). The reader listens on a Unix socket in a directory the owner owns; only the
@@ -14,7 +14,7 @@ export const MESSAGES_READER_DIR_NAME = "messages-reader"
 export const MESSAGES_READER_SOCKET_NAME = "reader.sock"
 export const MESSAGES_READER_PRODUCT = "eido-messages-reader"
 
-/** The environment variables the gate reads to find the reader (ADR 0014, decision 5). */
+/** The environment variables the gate reads to find the reader (ADR 0017, decision 5). */
 export const MESSAGES_READER_SOCKET_ENV = "EIDO_MESSAGES_READER_SOCKET"
 export const MESSAGES_READER_UID_ENV = "EIDO_MESSAGES_READER_UID"
 

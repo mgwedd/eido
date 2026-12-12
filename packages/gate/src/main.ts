@@ -278,7 +278,7 @@ export type GateConfig = {
    */
   sessionBridge?: SessionBridgeConfig
   /**
-   * The Messages reader's socket and the owner uid that must own it (#1147, ADR 0014). Absent
+   * The Messages reader's socket and the owner uid that must own it (#1147, ADR 0017). Absent
    * off macOS or with its env unset: the Messages routes answer 503 and Messages is not probed.
    */
   messagesReader?: MessagesReaderConfig

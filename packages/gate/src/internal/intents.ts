@@ -616,7 +616,7 @@ export function editIntent(
   if (checked.intent.kind !== original.kind) return refuse("kind_changed")
   // The conversation checks need the Messages reader, which an edit does not consult: only the
   // text of a send can change, so the recipient the proposal was checked against stays the one
-  // the owner signs (ADR 0014, decision 12).
+  // the owner signs (ADR 0017, decision 12).
   if (
     checked.intent.kind === "messages.send" &&
     !sameRecipient(db, originalId, checked.intent)

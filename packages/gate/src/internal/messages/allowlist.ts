@@ -12,7 +12,7 @@ import {
 } from "../control-approvals"
 import type { ControlAuthorization } from "../control-approvals"
 
-// The owner-signed list of Messages conversations the gate may read (ADR 0014, decision 5).
+// The owner-signed list of Messages conversations the gate may read (ADR 0017, decision 5).
 // Every change is one signed policy.set ceremony on this target, stored and re-verified the way
 // the file roots and inference routes are: an unsigned, replayed, tampered or superseded list is
 // never served.

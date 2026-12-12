@@ -1,7 +1,7 @@
 import type { Intent, MessagesConversation } from "@eido/schemas"
 
 // The conversation checks a send must pass, shared by the proposal (the gate's propose route) and
-// the execution (the Messages transport), so the two cannot disagree (ADR 0014, decision 12).
+// the execution (the Messages transport), so the two cannot disagree (ADR 0017, decision 12).
 
 type SendIntent = Extract<Intent, { kind: "messages.send" }>
 export type MessagesSendArgs = SendIntent["args"]

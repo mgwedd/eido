@@ -46,7 +46,7 @@ Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with 
 ## Messages: the reader is missing or has no Full Disk Access
 
 - Symptom: `pnpm stack:doctor` reports the Messages reader as "not installed (optional)", "not running; log in as the owner and check ~/Library/Logs/eido-dev/messages-reader.err.log", "the socket refused this account", or "no Full Disk Access". The Messages connector reads nothing.
-- Cause: Messages are read by a separate process, `eido-messages-reader`, in the owner's login session; macOS lets it open the Messages database only with Full Disk Access (ADR 0014 Messages). The gate serves no Messages read unless `EIDO_MESSAGES_READER_SOCKET` and `EIDO_MESSAGES_READER_UID` are both set, and the socket must be owned by that user with no group or world write bit.
+- Cause: Messages are read by a separate process, `eido-messages-reader`, in the owner's login session; macOS lets it open the Messages database only with Full Disk Access (ADR 0017 Messages). The gate serves no Messages read unless `EIDO_MESSAGES_READER_SOCKET` and `EIDO_MESSAGES_READER_UID` are both set, and the socket must be owned by that user with no group or world write bit.
 - Fix by message:
   - "not installed (optional)": add `--messages-reader <path to eido-messages-reader>` to the plane plan and apply it (`infra/plane-split.md`).
   - "not running": log in as the owner, read `~/Library/Logs/eido-dev/messages-reader.err.log`, or run the plane plan again.

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AskView: View {
     let ask: AskModel
+    let voice: VoiceLoop
     let core: CoreClient
     let model: AppModel
     @State private var searching = false
@@ -11,7 +12,8 @@ struct AskView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 thread
-                Composer(ask: ask)
+                VoiceStatus(voice: voice)
+                Composer(ask: ask, voice: voice)
             }
             .navigationTitle("Ask")
             .navigationBarTitleDisplayMode(.inline)
@@ -55,10 +57,12 @@ struct AskView: View {
 
 private struct Composer: View {
     let ask: AskModel
+    let voice: VoiceLoop
     @Bindable private var bindable: AskModel
 
-    init(ask: AskModel) {
+    init(ask: AskModel, voice: VoiceLoop) {
         self.ask = ask
+        self.voice = voice
         self.bindable = ask
     }
 
@@ -75,6 +79,7 @@ private struct Composer: View {
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.send)
                     .onSubmit { ask.send() }
+                VoiceButton(voice: voice)
                 Button(action: ask.send) {
                     Image(systemName: "arrow.up.circle.fill").font(.title)
                 }
@@ -110,18 +115,10 @@ private struct EntryView: View {
                 AnswerView(answer: answer)
             case .failed(let failure):
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(Self.message(failure)).foregroundStyle(.red)
+                    Text(AskPresentation.message(for: failure)).foregroundStyle(.red)
                     Button("Retry") { ask.retry(entry.id) }
                 }
             }
-        }
-    }
-
-    static func message(_ failure: AskModel.Failure) -> String {
-        switch failure {
-        case .offline: "Ask needs a connection to the Mac."
-        case .modelUnavailable: "Ask could not reach the local model. Check the Mac and try again."
-        case .refused: "Eido refused this question. Try again."
         }
     }
 }

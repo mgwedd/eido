@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "MessagesMessage",
-  "description": "One message from an approved conversation (ADR 0014, decisions 3 and 4). content is text (normalised by core before indexing, never trusted), redacted when the reader dropped a one-time code, unsent when the sender retracted it, or none for an attachment-only message. sender is the other person's handle and is absent when fromMe is true. Attachments are metadata only: no path and no bytes. replyTo is the guid of the message this one replies to in a thread.",
+  "description": "One message from an approved conversation (ADR 0017, decisions 3 and 4). content is text (normalised by core before indexing, never trusted), redacted when the reader dropped a one-time code, unsent when the sender retracted it, or none for an attachment-only message. sender is the other person's handle and is absent when fromMe is true. Attachments are metadata only: no path and no bytes. replyTo is the guid of the message this one replies to in a thread.",
   "type": "object",
   "properties": {
     "rowid": {
@@ -117,7 +117,7 @@
     },
     "delivery": {
       "enum": ["sent", "failed"],
-      "description": "For a message the owner sent (fromMe): sent when chat.db marks it delivered to the service, failed when Messages recorded an error, absent while neither is known. The gate reads it back after a send, because osascript exits 0 on an undelivered send (ADR 0014, decision 12)."
+      "description": "For a message the owner sent (fromMe): sent when chat.db marks it delivered to the service, failed when Messages recorded an error, absent while neither is known. The gate reads it back after a send, because osascript exits 0 on an undelivered send (ADR 0017, decision 12)."
     },
     "replyTo": {
       "type": "string",

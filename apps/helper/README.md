@@ -448,7 +448,7 @@ are refused with `invalid_request`, and an unknown `op` with `unknown_op`. An
 characters, no space), `service` is `iMessage` or `SMS`, `text` is 1 to 20,000
 characters without NUL, and `idempotencyKey` is required: a repeat of a key whose
 first attempt has no recorded outcome answers `timeout`, so a send never runs twice
-(ADR 0014, decision 8). The gate names no script: the bridge runs its one built-in
+(ADR 0017, decision 8). The gate names no script: the bridge runs its one built-in
 script (`MessagesSendScript`, SHA-256 pinned in the source and its test) through
 `/usr/bin/osascript -`, with `to`, `service` and `text` as `argv`, never spliced
 into the source, environment `PATH=/usr/bin:/bin`, a 10-second limit and a 4 KiB
@@ -833,7 +833,7 @@ host when #827 installs the LaunchAgent.
 
 ## Messages reader
 
-`eido-messages-reader` (#1147, ADR 0014) is a separate executable in this package
+`eido-messages-reader` (#1147, ADR 0017) is a separate executable in this package
 that reads the Messages database (`~/Library/Messages/chat.db`) for the gate. It
 does not link `EidoHelperKit`: the Full Disk Access grant it needs goes to this
 binary alone, not to the EventKit helper. Its logic lives in the

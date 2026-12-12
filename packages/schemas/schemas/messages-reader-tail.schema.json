@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "MessagesReaderTail",
-  "description": "Result of the reader's tail op: the newest messages of the one requested chat, newest first, in the same shape sync returns, with delivery set on the owner's own messages. The gate reads it before and after a send to find the message it sent (ADR 0014, decision 12). A tapback, a system row and an empty row are not returned, so a page can hold fewer messages than limit.",
+  "description": "Result of the reader's tail op: the newest messages of the one requested chat, newest first, in the same shape sync returns, with delivery set on the owner's own messages. The gate reads it before and after a send to find the message it sent (ADR 0017, decision 12). A tapback, a system row and an empty row are not returned, so a page can hold fewer messages than limit.",
   "type": "object",
   "properties": {
     "messages": {
