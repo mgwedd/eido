@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { validateCoreApiAskResponse } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
 import { ask } from "../ask/ask"
 import type { Scripted } from "../ask/ask.test-support"
@@ -269,7 +268,6 @@ describe("POST /ask as an event stream", () => {
       { event: "delta", data: { text: "on 3 May." } },
       { event: "final", data: RESULT },
     ])
-    expect(validateCoreApiAskResponse(events[2]?.data).ok).toBe(true)
   })
 
   test("the final event is the same body the JSON route sends", async () => {

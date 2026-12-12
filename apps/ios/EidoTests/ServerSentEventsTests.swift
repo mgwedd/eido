@@ -19,8 +19,10 @@ struct ServerSentEventsTests {
     @Test("an event cut anywhere across chunks reads the same as one chunk")
     func splitChunks() {
         let whole = "event: delta\ndata: {\"text\":\"a\"}\n\nevent: final\ndata: {}\n\n"
-        let expected = feed([whole])
-        #expect(expected.map(\.name) == ["delta", "final"])
+        let expected = [
+            ServerSentEvent(name: "delta", data: #"{"text":"a"}"#),
+            ServerSentEvent(name: "final", data: "{}"),
+        ]
         for cut in whole.indices {
             let parts = [String(whole[..<cut]), String(whole[cut...])]
             #expect(feed(parts) == expected, "cut at \(whole.distance(from: whole.startIndex, to: cut))")

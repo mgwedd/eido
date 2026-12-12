@@ -30,11 +30,12 @@ describe("Ask HTTP client", () => {
         body: '{"question":"Find the invoice"}',
       },
     ])
-    expect(
-      new Headers(
-        (fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].headers
-      ).get("content-type")
-    ).toBe("application/json")
+    const headers = new Headers(
+      (fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].headers
+    )
+    expect(headers.get("content-type")).toBe("application/json")
+    // A caller that does not want the text as it is written gets the plain JSON answer.
+    expect(headers.get("accept")).toBeNull()
   })
   test("asks for an event stream when it wants the text as it is written, and returns the checked final answer", async () => {
     const encoder = new TextEncoder()
@@ -58,10 +59,9 @@ describe("Ask HTTP client", () => {
       )
     ).toEqual({ status: "ready", value: answered })
     expect(heard).toEqual(["The invoice ", "was paid."])
-    expect(fetcher.mock.calls[0]?.[1]?.headers).toEqual({
-      "content-type": "application/json",
-      accept: "text/event-stream",
-    })
+    const headers = new Headers(fetcher.mock.calls[0]?.[1]?.headers)
+    expect(headers.get("content-type")).toBe("application/json")
+    expect(headers.get("accept")).toBe("text/event-stream")
   })
   test("a stream that fails partway is an error", async () => {
     vi.stubGlobal(

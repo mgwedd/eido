@@ -98,7 +98,7 @@ describe("readAskStream", () => {
     expect(end).toEqual({ status: "error" })
   })
 
-  test("an error event is an error", async () => {
+  test("an error event ends the stream as an error, whatever follows it", async () => {
     const { onText } = collect()
     const end = await readAskStream(
       body([
@@ -106,6 +106,7 @@ describe("readAskStream", () => {
         event("error", {
           error: { code: "busy", message: "ask is temporarily unavailable" },
         }),
+        event("final", answered),
       ]),
       onText
     )

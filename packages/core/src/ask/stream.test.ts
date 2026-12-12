@@ -52,16 +52,14 @@ describe("createProvisionalStream", () => {
       ", {mat",
       "ches}.",
     ])
-    expect(heard.join("")).toBe("Paid on 3 May, 1,284.")
     expect(heard).toEqual(["Paid", " on", " 3 May", ",", " 1,284."])
   })
 
   test("never sends a half-written tag or placeholder", () => {
-    const heard = collect(["Hello [", "M12", "]", " {sear", "ched}"])
-    for (const text of heard) {
-      expect(text).not.toMatch(/[[\]{}]/)
-    }
-    expect(heard.join("")).toBe("Hello 9,000")
+    expect(collect(["Hello [", "M12", "]", " {sear", "ched}"])).toEqual([
+      "Hello",
+      " 9,000",
+    ])
   })
 
   test("sends nothing for a piece that adds only whitespace or a tag", () => {

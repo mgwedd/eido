@@ -249,9 +249,9 @@ test(
     await render()
     await fill()
     await send()
-    expect(fetcher.mock.calls[0]?.[1]?.headers).toMatchObject({
-      accept: "text/event-stream",
-    })
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("accept")).toBe(
+      "text/event-stream"
+    )
     expect(
       container.querySelector('[aria-busy="true"] .animate-pulse')
     ).not.toBeNull()

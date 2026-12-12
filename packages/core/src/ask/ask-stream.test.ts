@@ -61,7 +61,6 @@ describe("streamed answer text", () => {
     const result = await streamed(["It never ", "happened."], heard)
     expect(heard.join("")).toBe("It never happened.")
     expect(result.answer).toBe("No match found in the 2 messages read in full.")
-    expect(result.answer).not.toContain("never happened")
   })
 
   test("a model stream that fails partway rejects after the text it had sent", async () => {
