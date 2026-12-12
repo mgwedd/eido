@@ -10,7 +10,7 @@
 - A test that starts a real server, child process or timer loop passes an explicit timeout as `test`'s third argument (`30_000`). Vitest's 5 s default fails on loaded CI runners.
 - Do not call `eslint` or `tsc` directly when a turbo task does the job. Call `vitest` directly only for a one-shot `vitest related` or `--changed` run, or through the `test:watch` task below.
 - Never put real tokens, personal data or live-service calls in tests.
-- `docs/injection-eval.md` is regenerated on main only. `pnpm eval-injection` writes it from a clean checkout of `origin/main` and writes `eval-local/injection-eval.md` anywhere else. A feature PR puts its eval numbers in the PR body; the regenerated report lands in a PR of its own (`//#check:eval-report`).
+- `docs/injection-eval.md` is regenerated on main only. `pnpm --filter @eido/core eval-injection` writes it from a clean checkout of `origin/main` and writes `eval-local/injection-eval.md` anywhere else. A feature PR puts its eval numbers in the PR body; the regenerated report lands in a PR of its own (`//#check:eval-report`).
 
 ## Coverage
 
