@@ -1,0 +1,85 @@
+import Foundation
+
+/// Pure functions behind the Ask views, kept out of SwiftUI so tests can reach them.
+enum AskPresentation {
+    struct Part: Equatable {
+        let text: String
+        /// The citation tag when this part is a source reference such as `[M1]`.
+        let tag: String?
+    }
+
+    private static var tagPattern: Regex<Substring> { /\[[A-Za-z]+\d+\]/ }
+
+    /// Splits an answer into prose and source references. Only a tag the response cites is a
+    /// reference; any other bracketed text stays prose.
+    static func parts(of result: AskAnswer) -> [Part] {
+        let known = Set(result.citations.map(\.tag))
+        var parts: [Part] = []
+        var cursor = result.answer.startIndex
+        for match in result.answer.matches(of: tagPattern) {
+            let text = String(result.answer[match.range])
+            let tag = String(text.dropFirst().dropLast())
+            guard known.contains(tag) else { continue }
+            if cursor < match.range.lowerBound {
+                parts.append(Part(text: String(result.answer[cursor..<match.range.lowerBound]), tag: nil))
+            }
+            parts.append(Part(text: text, tag: tag))
+            cursor = match.range.upperBound
+        }
+        if cursor < result.answer.endIndex {
+            parts.append(Part(text: String(result.answer[cursor...]), tag: nil))
+        }
+        return parts
+    }
+
+    /// Figures that are search counts: the reference names the coverage field and the value is
+    /// that field's value. A number the model wrote in prose never qualifies.
+    static func computedFigures(of result: AskAnswer) -> [AskAnswer.Figure] {
+        result.figures.filter {
+            $0.location == "/coverage/\($0.key.rawValue)" && $0.value == result.coverage[$0.key]
+        }
+    }
+
+    static func label(for key: AskAnswer.Figure.Key) -> String {
+        switch key {
+        case .matched: "Matched"
+        case .searched: "Searched"
+        case .readInFull: "Read in full"
+        }
+    }
+
+    /// A citation's one-line label: its title, else where it came from.
+    static func label(for citation: AskAnswer.Citation) -> String {
+        if let title = citation.title, !title.isEmpty { return title }
+        return citation.source
+    }
+
+    // MARK: Search snippets
+
+    /// Core marks matched text in a snippet between U+E000 and U+E001 (private-use characters).
+    static let matchStart: Character = "\u{E000}"
+    static let matchEnd: Character = "\u{E001}"
+
+    /// The snippet as styled text, with each matched run in bold. Markers never show.
+    static func highlighted(snippet: String) -> AttributedString {
+        var result = AttributedString()
+        var bold = false
+        var run = ""
+        func flush() {
+            guard !run.isEmpty else { return }
+            var piece = AttributedString(run)
+            if bold { piece.inlinePresentationIntent = .stronglyEmphasized }
+            result.append(piece)
+            run = ""
+        }
+        for character in snippet {
+            switch character {
+            case matchStart: flush(); bold = true
+            case matchEnd: flush(); bold = false
+            default: run.append(character)
+            }
+        }
+        flush()
+        return result
+    }
+}
