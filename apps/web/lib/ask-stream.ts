@@ -1,0 +1,79 @@
+import { validateCoreApiAskResponse } from "@eido/schemas"
+import type { CoreApiAskResponse } from "@eido/schemas"
+
+/** How a streamed Ask ended. */
+export type AskStreamEnd =
+  { status: "ready"; value: CoreApiAskResponse } | { status: "error" }
+
+type ServerEvent = { event: string; data: string }
+
+/** One `event:` / `data:` block of a server-sent event stream; a block with no data is skipped. */
+function parseBlock(block: string): ServerEvent | undefined {
+  let event = "message"
+  const data: string[] = []
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim()
+    else if (line.startsWith("data:")) data.push(line.slice(5).trimStart())
+  }
+  return data.length === 0 ? undefined : { event, data: data.join("\n") }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+function deltaText(data: string): string | undefined {
+  const payload = parseJson(data)
+  if (typeof payload !== "object" || payload === null || !("text" in payload))
+    return undefined
+  return typeof payload.text === "string" ? payload.text : undefined
+}
+
+/**
+ * Reads core's `POST /ask` event stream. `onText` hears each `delta`; the text is provisional,
+ * and the `final` event's checked answer is what the page keeps. A stream that ends without a
+ * valid `final` (an `error` event, a dropped connection, a payload that fails the schema) is an
+ * error: the text shown so far is not an answer.
+ */
+export async function readAskStream(
+  body: ReadableStream<Uint8Array>,
+  onText: (delta: string) => void
+): Promise<AskStreamEnd> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ""
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      buffer += decoder
+        .decode(value, { stream: !done })
+        .replaceAll("\r\n", "\n")
+      let boundary = buffer.indexOf("\n\n")
+      while (boundary !== -1) {
+        const parsed = parseBlock(buffer.slice(0, boundary))
+        buffer = buffer.slice(boundary + 2)
+        boundary = buffer.indexOf("\n\n")
+        if (parsed === undefined) continue
+        if (parsed.event === "delta") {
+          const text = deltaText(parsed.data)
+          if (text === undefined) return { status: "error" }
+          onText(text)
+        } else if (parsed.event === "final") {
+          const checked = validateCoreApiAskResponse(parseJson(parsed.data))
+          return checked.ok
+            ? { status: "ready", value: checked.value }
+            : { status: "error" }
+        } else if (parsed.event === "error") return { status: "error" }
+      }
+      if (done) return { status: "error" }
+    }
+  } catch {
+    return { status: "error" }
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
+}

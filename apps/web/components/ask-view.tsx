@@ -53,7 +53,8 @@ import {
 
 export type AskState =
   | { status: "idle" }
-  | { status: "running" | "error"; question: string }
+  | { status: "running"; question: string; text?: string }
+  | { status: "error"; question: string }
   | { status: "ready"; question: string; result: CoreApiAskResponse }
 export type ProposalState = ProposalLoad | { status: "proposing" }
 
@@ -275,7 +276,22 @@ export function AskScreen({
           {state.status === "running" && (
             <div className="flex flex-col gap-3" aria-busy="true">
               <p role="status">Reading your mail…</p>
-              <Skeleton className="h-24 w-full" />
+              {state.text ? (
+                <Card>
+                  <CardContent>
+                    {/* The text is provisional and is replaced by the checked answer, so it is not announced as it grows. */}
+                    <p
+                      className="break-words whitespace-pre-wrap text-muted-foreground"
+                      aria-label="Eido's answer so far"
+                      aria-live="off"
+                    >
+                      {state.text}
+                    </p>
+                  </CardContent>
+                </Card>
+              ) : (
+                <Skeleton className="h-24 w-full" />
+              )}
             </div>
           )}
           {state.status === "error" && (
@@ -653,7 +669,16 @@ export function AskView() {
     setProposals({})
     setSettings({})
     setState({ status: "running", question: question.trim() })
-    const loaded = await loadAnswer(question, controller.signal)
+    let streamed = ""
+    const loaded = await loadAnswer(question, controller.signal, (delta) => {
+      if (controller.signal.aborted) return
+      streamed += delta
+      setState({
+        status: "running",
+        question: question.trim(),
+        text: streamed,
+      })
+    })
     controllers.current.delete(controller)
     lock.current = false
     if (controller.signal.aborted) return

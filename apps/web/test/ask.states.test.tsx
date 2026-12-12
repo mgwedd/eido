@@ -39,6 +39,17 @@ describeStates("Ask designed states", [
     message: "Reading your mail…",
   },
   {
+    state: "streaming",
+    render: () =>
+      render({
+        status: "running",
+        question: "Find invoice",
+        text: "The invoice was paid",
+      }),
+    role: "status",
+    message: "Reading your mail…",
+  },
+  {
     state: "answered",
     render: () =>
       render({ status: "ready", question: "Find invoice", result: answered }),

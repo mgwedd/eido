@@ -211,6 +211,110 @@ test("a running question is locked against duplicate submits and aborts on unmou
   expect(requestSignal?.aborted).toBe(true)
 })
 
+/** A core stream the test feeds by hand: `send` writes an event, `end` closes it, `fail` breaks it. */
+function fakeCoreStream() {
+  const encoder = new TextEncoder()
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined
+  const body = new ReadableStream<Uint8Array>({
+    start(started) {
+      controller = started
+    },
+  })
+  return {
+    response: new Response(body, {
+      headers: { "content-type": "text/event-stream" },
+    }),
+    send(event: string, data: unknown) {
+      controller?.enqueue(
+        encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+      )
+    },
+    end() {
+      controller?.close()
+    },
+    fail() {
+      controller?.error(new TypeError("network"))
+    },
+  }
+}
+const answerSoFar = () =>
+  container.querySelector('[aria-label="Eido\'s answer so far"]')?.textContent
+
+test(
+  "streamed text grows as it arrives, then the checked answer replaces it",
+  async () => {
+    const core = fakeCoreStream()
+    const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(core.response))
+    stubFetch(fetcher)
+    await render()
+    await fill()
+    await send()
+    expect(fetcher.mock.calls[0]?.[1]?.headers).toMatchObject({
+      accept: "text/event-stream",
+    })
+    expect(
+      container.querySelector('[aria-busy="true"] .animate-pulse')
+    ).not.toBeNull()
+    await flush(() => core.send("delta", { text: "The invoice " }))
+    await waitUntil(
+      () => answerSoFar() === "The invoice ",
+      "the first streamed text never appeared"
+    )
+    await flush(() => core.send("delta", { text: "was paid." }))
+    await waitUntil(
+      () => answerSoFar() === "The invoice was paid.",
+      "the next streamed text never appeared"
+    )
+    expect(container.querySelector("article")).toBeNull()
+    await flush(() => {
+      core.send("final", {
+        ...answered,
+        answer: "A different, checked answer.",
+        citations: [],
+      })
+      core.end()
+    })
+    await waitUntil(
+      () => container.querySelector("article") !== null,
+      "the final answer never replaced the stream"
+    )
+    expect(answerSoFar()).toBeUndefined()
+    expect(container.querySelector("article")?.textContent).toContain(
+      "A different, checked answer."
+    )
+    expect(container.textContent).not.toContain("The invoice was paid.")
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "a stream that fails partway shows the error and drops the text it had shown",
+  async () => {
+    const core = fakeCoreStream()
+    stubFetch(() => Promise.resolve(core.response))
+    await render()
+    await fill()
+    await send()
+    await flush(() => core.send("delta", { text: "The invoice " }))
+    await waitUntil(
+      () => answerSoFar() === "The invoice ",
+      "the streamed text never appeared"
+    )
+    await flush(() => core.fail())
+    await waitUntil(
+      () => container.querySelector('[role="alert"]') !== null,
+      "the failed stream never showed an error"
+    )
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Ask could not reach the local model. Check the Mac and try again.Retry"
+    )
+    expect(answerSoFar()).toBeUndefined()
+    expect(container.textContent).not.toContain("The invoice")
+    expect(container.querySelector("article")).toBeNull()
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
 test("retry preserves the failed question and clears stale data during replacement", async () => {
   const fetcher = vi
     .fn<typeof fetch>()
