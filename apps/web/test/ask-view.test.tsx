@@ -11,9 +11,14 @@ import {
   answered,
   noMatch,
   refused,
+  movedRoutes,
+  proposedFolders,
+  routesAnswered,
   settingsAnswered,
   toolLimitsPrepared,
 } from "./fixtures/ask"
+import { routesPrepared } from "./fixtures/inference"
+import { readDraft } from "../lib/file-roots-draft"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -546,6 +551,57 @@ test(
     expect(
       [...(cards()?.querySelectorAll("button") ?? [])].map((b) => b.textContent)
     ).toEqual(["Sign with passkey"])
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "an inference route card signs the bucket list with the passkey, and a folder card hands its list to the review page",
+  async () => {
+    const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
+    const fetcher = vi.fn<typeof fetch>((url) =>
+      Promise.resolve(
+        Response.json(
+          url === "/api/core/ask"
+            ? routesAnswered
+            : url === "/api/gate/inference/routes/prepare"
+              ? routesPrepared(movedRoutes)
+              : { saved: true }
+        )
+      )
+    )
+    stubFetch(fetcher)
+    await render()
+    await fill("Move digest summaries to the cloud bucket")
+    await send()
+    const cards = () =>
+      container.querySelector('[aria-label="Settings proposals"]')
+    const link = cards()?.querySelector("a")
+    expect(link?.getAttribute("href")).toBe(
+      "/settings/folders/review?list=edited"
+    )
+    expect(link?.textContent).toBe("Review and sign")
+    link?.addEventListener("click", (event) => {
+      event.preventDefault()
+    })
+    await act(async () => {
+      link?.click()
+      await Promise.resolve()
+    })
+    expect(readDraft()).toEqual(proposedFolders)
+    await click("Sign with passkey")
+    await waitUntil(
+      () =>
+        cards()?.querySelector('[role="status"]')?.textContent ===
+        "Signed and saved.",
+      "the route card never said it was saved"
+    )
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
+      "/api/core/ask",
+      "/api/gate/inference/routes/prepare",
+      "/api/gate/inference/routes/complete",
+    ])
   },
   WAITING_TEST_TIMEOUT_MS
 )

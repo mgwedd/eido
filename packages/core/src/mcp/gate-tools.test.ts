@@ -5,7 +5,11 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createMcpClient, McpError } from "./client"
-import { createGateSettingsToolkit } from "./index"
+import {
+  createGateSettingsToolkit,
+  type FileRootsReader,
+  type InferenceRoutesReader,
+} from "./index"
 
 let root: string
 
@@ -40,6 +44,8 @@ const VIEW: GateSettingsView = {
 
 interface FakeGate {
   client: SettingsClient
+  inference: InferenceRoutesReader
+  files: FileRootsReader
   calls: string[]
   audit: unknown[]
 }
@@ -58,6 +64,18 @@ function fakeGate(
   return {
     calls,
     audit,
+    inference: {
+      routes: () => {
+        calls.push("routes")
+        return Promise.resolve({ buckets: [] })
+      },
+    },
+    files: {
+      roots: () => {
+        calls.push("roots")
+        return Promise.resolve({ roots: [] })
+      },
+    },
     client: {
       view: () => {
         calls.push("view")
@@ -84,6 +102,8 @@ function connect(gate: FakeGate, fenced = false) {
   const { server } = createGateSettingsToolkit({
     docsRoot: root,
     gate: gate.client,
+    inference: gate.inference,
+    files: gate.files,
     posture: () => ({ fenced }),
   })
   return createMcpClient((message) => server.handle(message))
@@ -232,6 +252,8 @@ describe("gate settings toolkit", () => {
       "docs",
       "tools",
       "settings_read",
+      "inference_routes_read",
+      "file_roots_read",
     ])
   })
 
@@ -247,6 +269,8 @@ describe("gate settings toolkit", () => {
     const { server } = createGateSettingsToolkit({
       docsRoot: root,
       gate: gate.client,
+      inference: gate.inference,
+      files: gate.files,
       posture: () => ({ fenced: false }),
     })
     expect(
@@ -266,6 +290,20 @@ describe("gate settings toolkit", () => {
         approval: "signed",
         offered: false,
       },
+      {
+        name: "inference_route_prepare",
+        kind: "signed-prepare",
+        enabled: true,
+        approval: "signed",
+        offered: true,
+      },
+      {
+        name: "file_root_prepare",
+        kind: "signed-prepare",
+        enabled: true,
+        approval: "signed",
+        offered: true,
+      },
     ])
   })
 
@@ -275,6 +313,8 @@ describe("gate settings toolkit", () => {
       "docs",
       "tools",
       "settings_read",
+      "inference_routes_read",
+      "file_roots_read",
     ])
   })
 })

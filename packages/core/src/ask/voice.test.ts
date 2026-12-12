@@ -123,6 +123,8 @@ function deps(queue: InferenceQueue, gate?: Gate): VoiceTurnDeps {
                 docsRoot,
                 gate: gate.client,
                 posture,
+                inference: { routes: () => Promise.resolve({ buckets: [] }) },
+                files: { roots: () => Promise.resolve({ roots: [] }) },
               }),
           },
         }),
@@ -170,8 +172,20 @@ const LIMIT_PROPOSAL: AskSettingsProposal = {
   },
 }
 
-const READS = ["docs", "tools", "settings_read"]
-const ALL = [...READS, "tool_limit_prepare", "connector_pin_prepare"]
+const READS = [
+  "docs",
+  "tools",
+  "settings_read",
+  "inference_routes_read",
+  "file_roots_read",
+]
+const ALL = [
+  ...READS,
+  "tool_limit_prepare",
+  "connector_pin_prepare",
+  "inference_route_prepare",
+  "file_root_prepare",
+]
 
 describe("voiceTurn over mail", () => {
   it("answers from the index as speech, every call labelled voice.turn", async () => {

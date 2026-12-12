@@ -30,14 +30,14 @@ const ANSWER_CHARS = 4000
 /** The answer when the steps ran out after a proposal: the cards carry the change. */
 export const PROPOSAL_ANSWER = "Review the proposed change below."
 
-// Nouns of the settings the toolkit reads or proposes changes to, and verbs that change one.
+// Nouns of the settings the toolkit reads or proposes changes to, or names the place to change,
+// and verbs that change one.
 const SETTINGS_NOUN =
-  /\b(?:settings_read|tool_limit_prepare|connector_pin_prepare|settings?|connectors?|manifests?|re-?pin(?:ned|ning)?|passkeys?|device keys?|push (?:notifications?|subscriptions?)|permission tiers?|permissions|tool limits?|approval levels?|settings tools?)\b/iu
+  /\b(?:settings_read|tool_limit_prepare|connector_pin_prepare|inference_routes_read|inference_route_prepare|file_roots_read|file_root_prepare|settings?|connectors?|manifests?|re-?pin(?:ned|ning)?|passkeys?|device keys?|push (?:notifications?|subscriptions?)|permission tiers?|permissions|tool limits?|approval levels?|settings tools?|inference(?: routes?| buckets?)?|routing|model routes?|buckets?|local model|file roots?|allowed folders?|approved folders?|api keys?|vendor keys?|client secrets?|app passwords?|recovery (?:code|kit|phrase)s?)\b/iu
 const SETTINGS_VERB =
-  /\b(?:turn (?:on|off)|switch (?:on|off)|enabled?|disabled?|enabling|disabling|re-?pin|change|configure)\b/iu
+  /\b(?:turn (?:on|off)|switch (?:on|off)|enabled?|disabled?|enabling|disabling|re-?pin|change|configure|set|update|rotate|replace|add|allow|remove|move|route)\b/iu
 const SETTINGS_QUESTION =
   /\b(?:what does|what is|how do i|how can i|which|why is|is)\b/iu
-
 /**
  * Whether a question is about the owner's settings. Conservative: a settings noun with a verb that
  * changes one, or with a question about it. "When did Sam send the connector invoice" stays in mail.
@@ -47,11 +47,100 @@ export function isSettingsQuestion(question: string): boolean {
   return SETTINGS_VERB.test(question) || SETTINGS_QUESTION.test(question)
 }
 
+/**
+ * Settings the toolkit cannot change, and the page that can (#1192). The model names only the
+ * topic; core writes the answer, so a tool result cannot steer the owner to another place.
+ */
+export const UNSUPPORTED_DESTINATIONS = {
+  "vendor-keys": {
+    action: "change vendor API keys",
+    place: "Admin › Inference",
+    path: "/admin/inference",
+  },
+  "connector-accounts": {
+    action: "change connector accounts or secrets",
+    place: "Admin › Connectors",
+    path: "/admin/connectors",
+  },
+  "local-model": {
+    action: "change the local model",
+    place: "Admin › Model",
+    path: "/admin/model",
+  },
+  services: {
+    action: "manage services or read logs",
+    place: "Admin › Status",
+    path: "/admin",
+  },
+  devices: {
+    action: "add or revoke passkeys and devices",
+    place: "Admin › Devices",
+    path: "/admin/devices",
+  },
+  recovery: {
+    action: "change recovery",
+    place: "Settings › Recovery",
+    path: "/settings/recovery",
+  },
+  "new-connector": {
+    action: "add or pin a new connector",
+    place: "Connectors",
+    path: "/connectors",
+  },
+  "permission-tiers": {
+    action: "change permission tiers",
+    place: "Settings",
+    path: "/settings",
+  },
+} as const satisfies Record<
+  string,
+  { action: string; place: string; path: string }
+>
+
+export type UnsupportedTopic = keyof typeof UNSUPPORTED_DESTINATIONS
+
+const UNSUPPORTED_TOPICS = Object.keys(UNSUPPORTED_DESTINATIONS).filter(
+  isUnsupportedTopic
+)
+
+function isUnsupportedTopic(value: unknown): value is UnsupportedTopic {
+  return (
+    typeof value === "string" && Object.hasOwn(UNSUPPORTED_DESTINATIONS, value)
+  )
+}
+
+/** The answer for a setting no tool changes: where the owner changes it instead. */
+export function unsupportedAnswer(topic: UnsupportedTopic): string {
+  const { action, place, path } = UNSUPPORTED_DESTINATIONS[topic]
+  return `I can't ${action} here. Do it at ${place} (${path}).`
+}
+
+// A request that names a secret. It never reaches the model: the owner may have typed the value.
+const VENDOR_SECRET =
+  /\b(?:api[ -]?keys?|vendor keys?|(?:openai|anthropic|vendor|provider) (?:keys?|tokens?))\b/iu
+const ANY_SECRET =
+  /\b(?:api[ -]?keys?|vendor keys?|client secrets?|app passwords?|passwords?|secrets?|(?:access|refresh|api|bearer) tokens?|credentials?)\b/iu
+
+/**
+ * The fixed answer for a request about a secret, or null. A secret is set only in the signed Admin
+ * flows, so the answer names that page and the question is never sent to the model.
+ */
+export function secretAnswer(question: string): string | null {
+  if (!ANY_SECRET.test(question)) return null
+  const topic = VENDOR_SECRET.test(question) ? "vendor-keys" : "connector-accounts"
+  const { place, path } = UNSUPPORTED_DESTINATIONS[topic]
+  return `Secrets never pass through the assistant. Set it at ${place} (${path}), where you approve the change with your passkey.`
+}
+
+const QUESTION_CHARS = 300
+
 /** Stable across requests, so the server's prompt cache keeps it. */
 export const SETTINGS_SYSTEM = [
   "You help the owner with Eido's settings, using only the tools listed in the request.",
   'Reply with JSON only. To use a tool: {"action":"call","tool":"<name>","arguments":{...}}. To finish: {"action":"answer","text":"..."}.',
-  "Use the docs tool to explain a setting, settings_read to see its current state, and a prepare tool to propose a change the owner asked for.",
+  'If the request could mean two different settings, ask one short question instead: {"action":"clarify","question":"...?"}. You can ask only before you call a tool.',
+  `If no tool can make the change, finish with {"action":"unsupported","topic":"<topic>"}, where topic is one of: ${UNSUPPORTED_TOPICS.join(", ")}.`,
+  "Use the docs tool to explain a setting, a read tool to see its current state, and a prepare tool to propose a change the owner asked for.",
   "A prepare tool only proposes: the owner approves the change with a passkey. Never say a setting was changed.",
   "Answer briefly once you have what the owner asked for.",
   MATERIAL_RULES,
@@ -66,13 +155,21 @@ interface ToolInfo {
 type Step =
   | { action: "call"; tool: string; arguments: Record<string, unknown> }
   | { action: "answer"; text: string }
+  | { action: "clarify"; question: string }
+  | { action: "unsupported"; topic: UnsupportedTopic }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
-/** The JSON-schema grammar for one step: only the tools offered this step can be named. */
-export function stepSchema(tools: readonly string[]): Record<string, unknown> {
+/**
+ * The JSON-schema grammar for one step: only the tools offered this step can be named, and a
+ * clarifying question only while `clarify` is set (before any tool result is in the prompt).
+ */
+export function stepSchema(
+  tools: readonly string[],
+  clarify = false
+): Record<string, unknown> {
   const answer = {
     type: "object",
     additionalProperties: false,
@@ -82,26 +179,63 @@ export function stepSchema(tools: readonly string[]): Record<string, unknown> {
       text: { type: "string", minLength: 1, maxLength: ANSWER_CHARS },
     },
   }
-  if (tools.length === 0) return answer
+  const unsupported = {
+    type: "object",
+    additionalProperties: false,
+    required: ["action", "topic"],
+    properties: {
+      action: { const: "unsupported" },
+      topic: { type: "string", enum: [...UNSUPPORTED_TOPICS] },
+    },
+  }
+  const question = {
+    type: "object",
+    additionalProperties: false,
+    required: ["action", "question"],
+    properties: {
+      action: { const: "clarify" },
+      question: {
+        type: "string",
+        minLength: 2,
+        maxLength: QUESTION_CHARS,
+        pattern: "^[^?]+\\?$",
+      },
+    },
+  }
+  const call = {
+    type: "object",
+    additionalProperties: false,
+    required: ["action", "tool", "arguments"],
+    properties: {
+      action: { const: "call" },
+      tool: { type: "string", enum: [...tools] },
+      arguments: { type: "object" },
+    },
+  }
   return {
     oneOf: [
-      {
-        type: "object",
-        additionalProperties: false,
-        required: ["action", "tool", "arguments"],
-        properties: {
-          action: { const: "call" },
-          tool: { type: "string", enum: [...tools] },
-          arguments: { type: "object" },
-        },
-      },
+      ...(tools.length === 0 ? [] : [call]),
       answer,
+      unsupported,
+      ...(clarify ? [question] : []),
     ],
   }
 }
 
+/** One question: a single sentence that ends with its only question mark. */
+function clarifyingQuestion(value: unknown): string | null {
+  if (typeof value !== "string") return null
+  const question = value.trim()
+  if (question.length < 2 || question.length > QUESTION_CHARS) return null
+  return question.indexOf("?") === question.length - 1 ? question : null
+}
+
 /** The model's step, checked field by field. Null when it is not a usable step. */
-export function parseStep(text: string, tools: readonly string[]): Step | null {
+export function parseStep(
+  text: string,
+  tools: readonly string[],
+  clarify = false
+): Step | null {
   let value: unknown
   try {
     value = JSON.parse(text)
@@ -113,6 +247,14 @@ export function parseStep(text: string, tools: readonly string[]): Step | null {
     if (typeof value.text !== "string") return null
     const answer = value.text.trim()
     return answer === "" ? null : { action: "answer", text: answer }
+  }
+  if (value.action === "unsupported")
+    return isUnsupportedTopic(value.topic)
+      ? { action: "unsupported", topic: value.topic }
+      : null
+  if (value.action === "clarify") {
+    const question = clarify ? clarifyingQuestion(value.question) : null
+    return question === null ? null : { action: "clarify", question }
   }
   if (value.action !== "call") return null
   const tool = value.tool
@@ -204,6 +346,8 @@ export async function askSettings(
   deps: AskSettingsDeps,
   client: ModelClient
 ): Promise<AskResult> {
+  const secret = secretAnswer(question)
+  if (secret !== null) return settingsResult(secret, [])
   const parts: PromptPart[] = [`The owner asks: ${question}\n\n`]
   const toolkit = deps.toolkit(() => ({ fenced: holdsFencedMaterial(parts) }))
   const mcp = createMcpClient(toolkit.server.handle)
@@ -215,6 +359,8 @@ export async function askSettings(
   for (let step = 1; step <= SETTINGS_STEP_LIMIT; step++) {
     const tools = (await mcp.listTools()).filter((tool) => allowed(tool.name))
     const names = tools.map((tool) => tool.name)
+    // A question asked after a tool result could carry that result's words to the owner.
+    const clarify = !holdsFencedMaterial(parts)
     let reply
     try {
       reply = await client.complete({
@@ -223,7 +369,7 @@ export async function askSettings(
         messages: [
           { role: "user", content: [...parts, `\n${toolList(tools)}`] },
         ],
-        jsonSchema: stepSchema(names),
+        jsonSchema: stepSchema(names, clarify),
         temperature: 0,
       })
     } catch (error) {
@@ -231,11 +377,14 @@ export async function askSettings(
         return settingsRefused("the question does not fit the model's context")
       throw error
     }
-    const parsed = parseStep(reply.text, names)
+    const parsed = parseStep(reply.text, names, clarify)
     if (parsed === null)
       return settingsRefused("the model did not return a usable step")
     if (parsed.action === "answer")
       return settingsResult(parsed.text, proposals)
+    if (parsed.action === "clarify") return settingsResult(parsed.question, [])
+    if (parsed.action === "unsupported")
+      return settingsResult(unsupportedAnswer(parsed.topic), proposals)
 
     let texts: string[]
     try {

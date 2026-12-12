@@ -34,6 +34,7 @@ import type { AskRole, AskSettingsDeps } from "./ask/settings"
 import { voiceTurn as runVoiceTurn } from "./ask/voice"
 import type { VoiceTurnCaller } from "./ask/voice"
 import { createGateSettingsToolkit } from "./mcp"
+import type { FileRootsReader, InferenceRoutesReader } from "./mcp"
 import { coverageLabel } from "./ask/answer"
 import type { AskFigure, Logger } from "@eido/schemas"
 import type { KeyObject } from "node:crypto"
@@ -605,6 +606,8 @@ export type DataPlane = {
   gate: IntentClient
   /** The gate's settings view, tool limits and tool-call audit, for the Ask panel's settings mode (ADR 0015). */
   settings: SettingsClient
+  /** The signed inference buckets and allowed folders the settings mode reads (#1192). */
+  settingsRoutes: { inference: InferenceRoutesReader; files: FileRootsReader }
   /** The owner profile and entities; each entity or assignment change is audited by the gate. */
   profile: ProfileStore
   files: FilesFacade
@@ -1116,10 +1119,14 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   )
   secureDataFiles([config.dbPath, conversationIndexPath, config.logPath])
   const log = coreLog(config.logPath)
+  const inferenceClient = createInferenceClient({
+    socketPath: config.gateSocket,
+  })
+  const fileClient = createFileClient({ socketPath: config.gateSocket })
   const model = createModelQueueProvider(
     config.api.modelBaseUrl,
     config.api.chatTemplateKwargs,
-    createInferenceClient({ socketPath: config.gateSocket }),
+    inferenceClient,
     log,
     config.onDeviceSocket
   )
@@ -1150,7 +1157,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     db,
     parser,
     intents: gate,
-    files: createFileClient({ socketPath: config.gateSocket }),
+    files: fileClient,
     entityId: async () => (await profile.getDefaultEntityId()) ?? undefined,
   })
   const obligations = createObligationStateStore(db, { audit: audit.record })
@@ -1570,6 +1577,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     conversationIndex,
     gate,
     settings: createSettingsClient({ socketPath: config.gateSocket }),
+    settingsRoutes: { inference: inferenceClient, files: fileClient },
     profile,
     files,
     obligations,
@@ -1657,6 +1665,7 @@ export async function serveDataPlane(
               createGateSettingsToolkit({
                 docsRoot: DOCS_ROOT,
                 gate: plane.settings,
+                ...plane.settingsRoutes,
                 posture,
               }),
           }
@@ -1744,6 +1753,7 @@ export async function serveDataPlane(
                 createGateSettingsToolkit({
                   docsRoot: DOCS_ROOT,
                   gate: plane.settings,
+                  ...plane.settingsRoutes,
                   posture,
                 }),
             },

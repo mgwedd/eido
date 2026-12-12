@@ -4,10 +4,20 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   checkToolsPrepared,
   outcomeMessage,
+  signedOnCard,
+  signInferenceRoutes,
+  signProposal,
   signToolLimits,
 } from "@/lib/ask-settings"
 import { FAKE_ASSERTION, FakeCredential, stubPasskey } from "./admin-webauthn"
-import { toolLimits, toolLimitsPrepared } from "./fixtures/ask"
+import {
+  movedRoutes,
+  routesAnswered,
+  settingsAnswered,
+  toolLimits,
+  toolLimitsPrepared,
+} from "./fixtures/ask"
+import { routesPrepared } from "./fixtures/inference"
 
 const prepared = toolLimitsPrepared
 
@@ -159,6 +169,93 @@ describe("signToolLimits", () => {
       status: "refused",
       message: "the tool limits approval was refused",
     })
+  })
+})
+
+describe("signInferenceRoutes", () => {
+  it("prepares the bucket list, signs the checked challenge and sends the prepared list with the authorization", async () => {
+    const get = stubPasskey(async () => new FakeCredential())
+    const prepared = routesPrepared(movedRoutes)
+    const calls = stubGate(json(200, prepared), json(200, { saved: true }))
+    expect(await signInferenceRoutes(movedRoutes)).toEqual({ status: "saved" })
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(calls).toEqual([
+      { url: "/api/gate/inference/routes/prepare", body: movedRoutes },
+      {
+        url: "/api/gate/inference/routes/complete",
+        body: {
+          routes: movedRoutes,
+          authorization: {
+            id: "routes-1",
+            nonce: "R".repeat(43),
+            assertion: FAKE_ASSERTION,
+          },
+        },
+      },
+    ])
+  })
+
+  it("signs nothing when the gate prepared another list", async () => {
+    const get = stubPasskey(async () => new FakeCredential())
+    const calls = stubGate(json(200, routesPrepared({ buckets: [] })))
+    expect(await signInferenceRoutes(movedRoutes)).toEqual({
+      status: "mismatch",
+    })
+    expect(get).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(1)
+  })
+
+  it("passes on the gate's refusal of a kind that may not leave the Mac", async () => {
+    stubGate(
+      json(400, {
+        code: "invalid_request",
+        message: "ask.answer may not run on a vendor",
+      })
+    )
+    expect(await signInferenceRoutes(movedRoutes)).toEqual({
+      status: "refused",
+      message: "ask.answer may not run on a vendor",
+    })
+  })
+})
+
+describe("signProposal", () => {
+  it("runs the inference routes ceremony for an inference route card", async () => {
+    stubPasskey(async () => new FakeCredential())
+    const calls = stubGate(
+      json(200, routesPrepared(movedRoutes)),
+      json(200, { saved: true })
+    )
+    const ceremony = routesAnswered.proposals?.[0]?.ceremony
+    if (ceremony === undefined || !signedOnCard(ceremony))
+      throw new Error("expected a card ceremony")
+    expect(await signProposal(ceremony)).toEqual({ status: "saved" })
+    expect(calls.map((call) => call.url)).toEqual([
+      "/api/gate/inference/routes/prepare",
+      "/api/gate/inference/routes/complete",
+    ])
+  })
+
+  it("runs the tool limits ceremony for a tool-limit card", async () => {
+    stubPasskey(async () => new FakeCredential())
+    const calls = stubGate(json(200, prepared), json(200, { saved: true }))
+    const ceremony = settingsAnswered.proposals?.[0]?.ceremony
+    if (ceremony === undefined || !signedOnCard(ceremony))
+      throw new Error("expected a card ceremony")
+    expect(await signProposal(ceremony)).toEqual({ status: "saved" })
+    expect(calls.map((call) => call.url)).toEqual([
+      "/api/gate/permissions/tools/prepare",
+      "/api/gate/permissions/tools/complete",
+    ])
+  })
+
+  it("leaves folder and re-pin ceremonies to the pages that run them", () => {
+    expect(
+      [
+        ...(settingsAnswered.proposals ?? []),
+        ...(routesAnswered.proposals ?? []),
+      ].map((proposal) => signedOnCard(proposal.ceremony))
+    ).toEqual([true, false, true, false])
   })
 })
 
