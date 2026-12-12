@@ -115,6 +115,10 @@
         "additionalProperties": false
       }
     },
+    "delivery": {
+      "enum": ["sent", "failed"],
+      "description": "For a message the owner sent (fromMe): sent when chat.db marks it delivered to the service, failed when Messages recorded an error, absent while neither is known. The gate reads it back after a send, because osascript exits 0 on an undelivered send (ADR 0014, decision 12)."
+    },
     "replyTo": {
       "type": "string",
       "minLength": 1,

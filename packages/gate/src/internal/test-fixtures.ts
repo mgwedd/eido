@@ -221,6 +221,12 @@ const ARGS = {
   },
   "apple.reminder_create": { listId: "list-1", title: "Call back" },
   "apple.reminder_complete": { id: "reminder-1" },
+  "messages.send": {
+    conversation: "iMessage;-;+15550100",
+    to: "+15550100",
+    service: "iMessage",
+    text: "Running ten minutes late.",
+  },
 } satisfies { [K in IntentKind]: Extract<Intent, { kind: K }>["args"] }
 
 /** A valid intent of `kind`, with `args` overriding the sample args; parsed, not cast. */

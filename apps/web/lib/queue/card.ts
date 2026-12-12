@@ -84,6 +84,9 @@ export const LABELS: Readonly<Record<string, string>> = {
   read: "Mark as read",
   replyAll: "Reply to all",
   eventUid: "Event",
+  conversation: "Conversation",
+  service: "Service",
+  text: "Message",
 }
 
 /** Fields never shown: a hash of the target message says nothing to the reader. */
@@ -95,6 +98,7 @@ const BLOCK_FIELDS = new Set([
   "description",
   "notes",
   "note",
+  "text",
 ])
 
 /** Shown first, in this order; every other field follows in payload order. */
@@ -124,6 +128,8 @@ function titleFor(kind: string, args: Args): string {
       return to ? `Reply to ${to}` : "Reply"
     case "email.forward":
       return to ? `Forward to ${to}` : "Forward"
+    case "messages.send":
+      return to ? `Message to ${to}` : "Message"
     case "email.label":
     case "email.archive":
     case "email.markRead":

@@ -5,10 +5,12 @@ import {
   validateMessagesReaderRequest,
   validateMessagesReaderResponse,
   validateMessagesReaderStatus,
+  validateMessagesReaderTail,
   validateMessagesReaderSyncPage,
 } from "@eido/schemas"
 import type {
   MessagesConversation,
+  MessagesMessage,
   MessagesReaderRequest,
   MessagesReaderResponse,
   MessagesReaderStatus,
@@ -76,6 +78,8 @@ export type MessagesReader = {
     chats: readonly string[],
     guids: readonly string[]
   ) => Promise<string[]>
+  /** The newest `limit` messages of one chat, newest first, with each outgoing one's delivery. */
+  tail: (chat: string, limit: number) => Promise<MessagesMessage[]>
 }
 
 const absent = (error: unknown): boolean =>
@@ -195,5 +199,10 @@ export function createMessagesReader(
         ),
         "present list"
       ).present,
+    tail: async (chat, limit) =>
+      checked(
+        validateMessagesReaderTail(await call({ op: "tail", chat, limit })),
+        "tail"
+      ).messages,
   }
 }

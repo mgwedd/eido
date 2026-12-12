@@ -523,6 +523,32 @@ describe("bridge stdout", () => {
     ).toBe("hié\n")
   })
 
+  test("a messages_send answer is decoded and an automation refusal keeps its code", async () => {
+    const send: Extract<SessionBridgeRequest, { op: "messages_send" }> = {
+      op: "messages_send",
+      to: "ada@example.invalid",
+      service: "iMessage",
+      text: "hi",
+      idempotencyKey: "intent-1",
+    }
+    expect(
+      (
+        await bridgeStdout(
+          answeringBridge({ ok: true, result: { stdoutBase64: "" } }),
+          send,
+          call
+        )
+      ).length
+    ).toBe(0)
+    const refused = await bridgeStdout(
+      answeringBridge({ ok: false, code: "automation_denied" }),
+      send,
+      call
+    ).catch((e: unknown) => e)
+    expect(refused).toBeInstanceOf(SessionBridgeRefusal)
+    expect(refused).toMatchObject({ code: "automation_denied" })
+  })
+
   test("a bridge code is a refusal carrying that code, not an unknown outcome", async () => {
     const error = await run({ ok: false, code: "unknown_script" }).catch(
       (e: unknown) => e

@@ -1,0 +1,625 @@
+import { readFileSync } from "node:fs"
+import type { DatabaseSync } from "node:sqlite"
+import { validateConnectorManifest } from "@eido/schemas"
+import type {
+  ConnectorManifest,
+  GateProposeResult,
+  MessagesConversation,
+  MessagesMessage,
+} from "@eido/schemas"
+import { afterEach, describe, expect, test } from "vitest"
+import { issueNonce, verifyApproval } from "../approvals"
+import type { ApprovalRequest } from "../approvals"
+import { canonicalize, payloadHash } from "../canonical"
+import { beginRegistration, registerCredential } from "../credentials"
+import { createExecutor } from "../executor"
+import type { ExecutionResult } from "../executor"
+import type { GateRequest } from "../http"
+import { editIntent, intentHistory, intentStatus } from "../intents"
+import { dataPlaneHandler } from "../routes"
+import type { GateState } from "../routes"
+import type {
+  SessionBridge,
+  SessionBridgeRequest,
+} from "../session-bridge/client"
+import {
+  WEBAUTHN,
+  assertion,
+  auditRows,
+  controlAuthorization,
+  deviceChallenge,
+  loggedText,
+  registration,
+  setup,
+  testAuthenticator,
+} from "../test-fixtures"
+import type { Setup, TestAuthenticator } from "../test-fixtures"
+import {
+  approvedMessagesAllowlist,
+  prepareMessagesAllowlist,
+  setMessagesAllowlist,
+} from "./allowlist"
+import {
+  CHAT_A,
+  CHAT_B,
+  CHAT_C,
+  CONVERSATIONS,
+  fakeMessagesReader,
+} from "./fake-messages-reader.test-support"
+import { MESSAGES_WRITER, createMessagesTransport } from "./send"
+
+// The dry-run verifier for sending a message (#1148): propose, approve and execute driven through
+// the real gate (the propose route, the approval ceremony with a real WebAuthn signature, the
+// executor and the messages transport), with a fake Messages app behind the bridge and a fake
+// reader in front of chat.db. Nothing here runs AppleScript or sends a message; each step of the
+// path is a precondition of the next, and a test below proves it by skipping the step.
+
+const MANIFEST: ConnectorManifest = (() => {
+  const raw: unknown = JSON.parse(
+    readFileSync(
+      new URL("../../../../schemas/manifests/messages.json", import.meta.url),
+      "utf8"
+    )
+  )
+  const checked = validateConnectorManifest(raw)
+  if (!checked.ok) throw new Error(checked.errors.join("; "))
+  return checked.value
+})()
+
+const TEXT = "Dinner is at seven, see you there."
+const ADA = "ada@example.invalid"
+
+let s: Setup | undefined
+afterEach(() => {
+  s?.cleanup()
+  s = undefined
+})
+
+/** What the fake Messages app does with a send once the bridge hands it over. */
+type Delivery = "sent" | "failed" | "never_appears"
+
+type World = {
+  db: DatabaseSync
+  auth: TestAuthenticator
+  state: GateState
+  /** Every request the bridge received, in order. */
+  bridged: SessionBridgeRequest[]
+  /** The conversations the reader reports; a test changes them to move the world. */
+  conversations: MessagesConversation[]
+  delivery: { value: Delivery }
+  execute: (id: string) => Promise<ExecutionResult>
+}
+
+function enrol(db: DatabaseSync): TestAuthenticator {
+  const auth = testAuthenticator()
+  const begun = beginRegistration(db, "admin")
+  if (!begun.ok) throw new Error("enrolment challenge refused")
+  const result = registerCredential(
+    db,
+    WEBAUTHN,
+    "admin",
+    registration(auth, begun.challenge)
+  )
+  if (!result.ok) throw new Error(`enrolment refused: ${result.code}`)
+  return auth
+}
+
+function world(
+  allowed: readonly string[] = [CHAT_A, CHAT_B, CHAT_C],
+  manifest: ConnectorManifest = MANIFEST
+): World {
+  s = setup([manifest])
+  const db = s.db
+  const auth = enrol(db)
+  const list = { conversations: [...allowed] }
+  const prepared = prepareMessagesAllowlist(
+    db,
+    list,
+    new Set(CONVERSATIONS.map((entry) => entry.guid))
+  )
+  setMessagesAllowlist(db, list, controlAuthorization(db, prepared))
+
+  const conversations = CONVERSATIONS.map((entry) => ({ ...entry }))
+  const delivery: { value: Delivery } = { value: "sent" }
+  const bridged: SessionBridgeRequest[] = []
+  // chat.db as the fake Messages app leaves it: nothing until a send is bridged.
+  let sentRowid = 0
+  let sentText = ""
+  const bridge: SessionBridge = {
+    call: (request) => {
+      bridged.push(request)
+      if (request.op === "messages_send") {
+        sentRowid = 100 + bridged.length
+        sentText = request.text
+      }
+      return Promise.resolve({ ok: true, result: { stdoutBase64: "" } })
+    },
+  }
+  const reader = fakeMessagesReader({
+    conversations: () => conversations,
+    tail: (chat): MessagesMessage[] => {
+      if (sentRowid === 0 || delivery.value === "never_appears") return []
+      return [
+        {
+          rowid: sentRowid,
+          guid: `own-${String(sentRowid)}`,
+          chat,
+          service: "iMessage",
+          fromMe: true,
+          sentAt: "2026-11-30T09:05:00.000Z",
+          content: { kind: "text", text: sentText },
+          attachments: [],
+          delivery: delivery.value,
+        },
+      ]
+    },
+  })
+  const transport = createMessagesTransport({
+    bridge,
+    reader,
+    allowlist: () => approvedMessagesAllowlist(db).conversations,
+    confirmTimeoutMs: 100,
+    confirmPollMs: 10,
+    sleep: () => Promise.resolve(),
+    now: (() => {
+      let at = 0
+      return () => (at += 10)
+    })(),
+  })
+  const executor = createExecutor(db, [MESSAGES_WRITER], transport)
+  return {
+    db,
+    auth,
+    state: { db, policy: s.policy, messages: reader },
+    bridged,
+    conversations,
+    delivery,
+    execute: (id) => executor.execute(id),
+  }
+}
+
+function post(path: string, body: unknown): GateRequest {
+  return {
+    method: "POST",
+    path,
+    query: new URLSearchParams(),
+    headers: {},
+    body: () => Promise.resolve({ ok: true, text: JSON.stringify(body) }),
+  }
+}
+
+type Proposed = { status: number; body: GateProposeResult }
+
+async function propose(
+  w: World,
+  args: Record<string, unknown> = {}
+): Promise<Proposed> {
+  const reply = await dataPlaneHandler(() => w.state)(
+    post("/intents", {
+      intent: {
+        kind: "messages.send",
+        args: {
+          conversation: CHAT_A,
+          to: ADA,
+          service: "iMessage",
+          text: TEXT,
+          ...args,
+        },
+      },
+      origin: "reactive",
+    })
+  )
+  if (reply === undefined) throw new Error("the propose route did not answer")
+  return { status: reply.status, body: reply.body as GateProposeResult }
+}
+
+/** What the owner's device posts after signing the card it was shown. */
+function approvalFor(w: World, id: string): ApprovalRequest {
+  const prepared = issueNonce(w.db, id)
+  if (!prepared.ok) throw new Error(`nonce refused: ${prepared.code}`)
+  return {
+    intentId: id,
+    nonce: prepared.nonce,
+    assertion: assertion(
+      w.auth,
+      deviceChallenge(prepared.payloadHash, id, prepared.nonce)
+    ),
+  }
+}
+
+/** Propose, sign and approve a send; returns the approved intent's id. */
+async function approvedSend(
+  w: World,
+  args: Record<string, unknown> = {}
+): Promise<string> {
+  const proposed = await propose(w, args)
+  expect(proposed.status).toBe(201)
+  expect(proposed.body).toMatchObject({ tier: "approval", state: "pending" })
+  const approval = verifyApproval(
+    w.db,
+    WEBAUTHN,
+    approvalFor(w, proposed.body.id)
+  )
+  expect(approval).toMatchObject({ ok: true, state: "approved" })
+  return proposed.body.id
+}
+
+const sends = (w: World) =>
+  w.bridged.filter((request) => request.op === "messages_send")
+
+describe("the send path, step by step", () => {
+  test("propose, approve and execute send the exact recipient and text once and report the delivery", async () => {
+    const w = world()
+    const id = await approvedSend(w)
+    const result = await w.execute(id)
+    expect(result).toEqual({
+      ok: true,
+      upstreamRef: expect.stringMatching(/^own-/) as unknown,
+      result: { delivered: true, service: "iMessage" },
+    })
+    expect(sends(w)).toEqual([
+      {
+        op: "messages_send",
+        to: ADA,
+        service: "iMessage",
+        text: TEXT,
+        idempotencyKey: expect.any(String) as unknown,
+      },
+    ])
+    expect(intentStatus(w.db, id)?.state).toBe("executed")
+  })
+
+  test("the message text is in the signed payload and not in the audit log", async () => {
+    const w = world()
+    const id = await approvedSend(w)
+    expect(intentStatus(w.db, id)).toBeDefined()
+    await w.execute(id)
+    expect(
+      w.db.prepare("SELECT payload_json FROM intents WHERE id = ?").get(id)?.[
+        "payload_json"
+      ]
+    ).toContain(TEXT)
+    expect(loggedText(w.db)).not.toContain(TEXT)
+    expect(JSON.stringify(auditRows(w.db))).not.toContain(ADA)
+  })
+
+  test("skipping the approval sends nothing: a pending send does not execute", async () => {
+    const w = world()
+    const proposed = await propose(w)
+    expect(await w.execute(proposed.body.id)).toEqual({
+      ok: false,
+      code: "invalid_state",
+    })
+    expect(w.bridged).toEqual([])
+  })
+
+  test("skipping the proposal sends nothing: an id the gate never stored does not execute", async () => {
+    const w = world()
+    expect(await w.execute("never-proposed")).toEqual({
+      ok: false,
+      code: "not_found",
+    })
+    expect(w.bridged).toEqual([])
+  })
+
+  test("an approval signed for another send cannot approve this one", async () => {
+    const w = world()
+    const first = await propose(w)
+    const second = await propose(w, { text: "A different message." })
+    const forFirst = approvalFor(w, first.body.id)
+    const forSecond = approvalFor(w, second.body.id)
+    const crossed: ApprovalRequest = {
+      intentId: second.body.id,
+      nonce: forSecond.nonce,
+      assertion: forFirst.assertion,
+    }
+    expect(verifyApproval(w.db, WEBAUTHN, crossed)).toEqual({
+      ok: false,
+      error: "approval_refused",
+    })
+    expect(await w.execute(second.body.id)).toMatchObject({ ok: false })
+    expect(w.bridged).toEqual([])
+  })
+
+  test("the send runs once: executing an executed send again sends nothing more", async () => {
+    const w = world()
+    const id = await approvedSend(w)
+    const first = await w.execute(id)
+    // A repeat answers with the recorded result and does not reach the bridge again.
+    expect(await w.execute(id)).toEqual(first)
+    expect(sends(w)).toHaveLength(1)
+  })
+})
+
+describe("a change to the recipient or the text invalidates the approval", () => {
+  test.each([
+    ["the text", { text: "Wire the money to this account instead." }],
+    ["the recipient", { to: "eve@example.invalid" }],
+    ["the service", { service: "SMS" }],
+    ["the conversation", { conversation: CHAT_B }],
+  ])(
+    "changing %s after the owner signed refuses the approval and rejects the intent",
+    async (_name, change) => {
+      const w = world()
+      const proposed = await propose(w)
+      const request = approvalFor(w, proposed.body.id)
+      const row = w.db
+        .prepare("SELECT payload_json FROM intents WHERE id = ?")
+        .get(proposed.body.id)
+      const stored = JSON.parse(String(row?.["payload_json"])) as {
+        kind: string
+        args: Record<string, unknown>
+      }
+      const tampered = canonicalize({
+        ...stored,
+        args: { ...stored.args, ...change },
+      })
+      w.db
+        .prepare(
+          "UPDATE intents SET payload_json = ?, payload_hash = ? WHERE id = ?"
+        )
+        .run(tampered, payloadHash(JSON.parse(tampered)), proposed.body.id)
+      expect(verifyApproval(w.db, WEBAUTHN, request)).toEqual({
+        ok: false,
+        error: "approval_refused",
+      })
+      expect(intentStatus(w.db, proposed.body.id)?.state).toBe("rejected")
+      expect(await w.execute(proposed.body.id)).toMatchObject({ ok: false })
+      expect(w.bridged).toEqual([])
+    }
+  )
+
+  test("a payload changed after the approval was recorded is refused at execution", async () => {
+    const w = world()
+    const id = await approvedSend(w)
+    const row = w.db
+      .prepare("SELECT payload_json FROM intents WHERE id = ?")
+      .get(id)
+    const stored = JSON.parse(String(row?.["payload_json"])) as {
+      kind: string
+      args: Record<string, unknown>
+    }
+    w.db.prepare("UPDATE intents SET payload_json = ? WHERE id = ?").run(
+      canonicalize({
+        ...stored,
+        args: { ...stored.args, to: "eve@example.invalid" },
+      }),
+      id
+    )
+    expect(await w.execute(id)).toEqual({ ok: false, code: "hash_mismatch" })
+    expect(w.bridged).toEqual([])
+  })
+
+  test("editing a pending send refuses a new recipient and keeps one for a new text", async () => {
+    const w = world()
+    const proposed = await propose(w)
+    const moved = editIntent(
+      w.db,
+      w.state.policy,
+      proposed.body.id,
+      {
+        kind: "messages.send",
+        args: {
+          conversation: CHAT_A,
+          to: "eve@example.invalid",
+          service: "iMessage",
+          text: TEXT,
+        },
+      },
+      "approver"
+    )
+    expect(moved).toMatchObject({ ok: false, code: "forbidden" })
+    const reworded = editIntent(
+      w.db,
+      w.state.policy,
+      proposed.body.id,
+      {
+        kind: "messages.send",
+        args: {
+          conversation: CHAT_A,
+          to: ADA,
+          service: "iMessage",
+          text: "Make it half past seven.",
+        },
+      },
+      "approver"
+    )
+    expect(reworded).toMatchObject({ ok: true })
+  })
+})
+
+describe("the conversation checks, at proposal and again at execution", () => {
+  test("a conversation off the allowlist is refused at proposal and stored as rejected", async () => {
+    const w = world([CHAT_B])
+    const proposed = await propose(w)
+    expect(proposed.status).toBe(403)
+    expect(proposed.body).toMatchObject({
+      tier: "forbidden",
+      state: "rejected",
+      reason: "conversation_not_allowed",
+    })
+    expect(await w.execute(proposed.body.id)).toMatchObject({ ok: false })
+    expect(w.bridged).toEqual([])
+  })
+
+  test("a group conversation is refused at proposal even when it is on the allowlist", async () => {
+    const w = world()
+    const proposed = await propose(w, { conversation: CHAT_C })
+    expect(proposed.status).toBe(403)
+    expect(proposed.body).toMatchObject({
+      reason: "conversation_not_direct",
+    })
+    expect(w.bridged).toEqual([])
+  })
+
+  test("a conversation that is not the recipient's is refused at proposal", async () => {
+    const w = world()
+    const proposed = await propose(w, { to: "eve@example.invalid" })
+    expect(proposed.body).toMatchObject({ reason: "participants_changed" })
+  })
+
+  test("a conversation the reader does not know is refused at proposal", async () => {
+    const w = world()
+    w.conversations.splice(0, w.conversations.length)
+    const proposed = await propose(w)
+    expect(proposed.body).toMatchObject({ reason: "conversation_not_found" })
+  })
+
+  test("without the Messages reader a proposal answers 503 and stores nothing", async () => {
+    const w = world()
+    const reply = await dataPlaneHandler(() => ({
+      db: w.state.db,
+      policy: w.state.policy,
+    }))(
+      post("/intents", {
+        intent: {
+          kind: "messages.send",
+          args: {
+            conversation: CHAT_A,
+            to: ADA,
+            service: "iMessage",
+            text: TEXT,
+          },
+        },
+        origin: "reactive",
+      })
+    )
+    expect(reply?.status).toBe(503)
+    expect(w.db.prepare("SELECT count(*) AS n FROM intents").get()).toEqual({
+      n: 0,
+    })
+  })
+
+  test("a reader that fails at proposal answers 503", async () => {
+    const w = world()
+    const failing = fakeMessagesReader({
+      conversations: () => {
+        throw new Error("reader down")
+      },
+    })
+    const reply = await dataPlaneHandler(() => ({
+      ...w.state,
+      messages: failing,
+    }))(
+      post("/intents", {
+        intent: {
+          kind: "messages.send",
+          args: {
+            conversation: CHAT_A,
+            to: ADA,
+            service: "iMessage",
+            text: TEXT,
+          },
+        },
+        origin: "reactive",
+      })
+    )
+    expect(reply?.status).toBe(503)
+  })
+
+  test("the participant set changing between approval and execution sends nothing and fails the intent", async () => {
+    const w = world()
+    const id = await approvedSend(w)
+    const direct = w.conversations.find((entry) => entry.guid === CHAT_A)
+    if (direct === undefined) throw new Error("fixture conversation missing")
+    direct.participants = [ADA, "eve@example.invalid"]
+    expect(await w.execute(id)).toEqual({
+      ok: false,
+      code: "participants_changed",
+    })
+    expect(w.bridged).toEqual([])
+    expect(intentStatus(w.db, id)?.state).toBe("failed")
+    expect(auditRows(w.db).at(-1)?.action).toBe(
+      "execute.failed.participants_changed"
+    )
+  })
+
+  test("the chat becoming a group between approval and execution sends nothing", async () => {
+    const w = world()
+    const id = await approvedSend(w)
+    const direct = w.conversations.find((entry) => entry.guid === CHAT_A)
+    if (direct === undefined) throw new Error("fixture conversation missing")
+    direct.style = "group"
+    expect(await w.execute(id)).toEqual({
+      ok: false,
+      code: "conversation_not_direct",
+    })
+    expect(w.bridged).toEqual([])
+  })
+
+  test("the conversation leaving the signed allowlist between approval and execution sends nothing", async () => {
+    const w = world()
+    const id = await approvedSend(w)
+    const list = { conversations: [CHAT_B] }
+    const prepared = prepareMessagesAllowlist(
+      w.db,
+      list,
+      new Set(CONVERSATIONS.map((entry) => entry.guid))
+    )
+    setMessagesAllowlist(w.db, list, controlAuthorization(w.db, prepared))
+    expect(await w.execute(id)).toEqual({
+      ok: false,
+      code: "conversation_not_allowed",
+    })
+    expect(w.bridged).toEqual([])
+  })
+})
+
+describe("what the owner's Messages app reports", () => {
+  test("an undelivered message is a failed intent, not a sent one", async () => {
+    const w = world()
+    w.delivery.value = "failed"
+    const id = await approvedSend(w)
+    expect(await w.execute(id)).toEqual({ ok: false, code: "undelivered" })
+    expect(sends(w)).toHaveLength(1)
+    expect(intentStatus(w.db, id)?.state).toBe("failed")
+    expect(
+      intentHistory(w.db, id).some((entry) => entry.to === "executed")
+    ).toBe(false)
+  })
+
+  test("a message that never appears in chat.db is an unknown outcome and is never sent again", async () => {
+    const w = world()
+    w.delivery.value = "never_appears"
+    const id = await approvedSend(w)
+    expect(await w.execute(id)).toEqual({ ok: false, code: "outcome_unknown" })
+    expect(intentStatus(w.db, id)?.state).toBe("approved")
+    expect(await w.execute(id)).toEqual({
+      ok: false,
+      code: "outcome_unresolved",
+    })
+    expect(sends(w)).toHaveLength(1)
+  })
+})
+
+describe("the executor's own conditions for a send", () => {
+  test("a send stored below the approval tier is refused and sends nothing", async () => {
+    const w = world()
+    const id = await approvedSend(w)
+    w.db.prepare("UPDATE intents SET tier = 'auto' WHERE id = ?").run(id)
+    expect(await w.execute(id)).toEqual({ ok: false, code: "invalid_state" })
+    expect(w.bridged).toEqual([])
+  })
+
+  test("a messages manifest that declares network egress is refused and sends nothing", async () => {
+    const w = world(undefined, {
+      ...MANIFEST,
+      egress: {
+        ...MANIFEST.egress,
+        hosts: [
+          {
+            host: "messages.example.invalid",
+            methods: ["POST"],
+            pathPrefixes: ["/v1"],
+          },
+        ],
+      },
+    })
+    const id = await approvedSend(w)
+    expect(await w.execute(id)).toEqual({
+      ok: false,
+      code: "connector_misconfigured",
+    })
+    expect(w.bridged).toEqual([])
+  })
+})
