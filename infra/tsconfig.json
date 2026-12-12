@@ -8,6 +8,7 @@
     "types": ["node"]
   },
   "include": [
+    "assistant-relay",
     "tailscale",
     "stack",
     "backup",

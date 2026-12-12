@@ -71,8 +71,9 @@ describe("startAssistantAgent", () => {
       url: "http://127.0.0.1:23927/agent/poll?wait=25",
       auth: "Bearer tok-123",
     })
-    const deliver = fake.calls.find((call) =>
-      call.url.endsWith("/agent/deliver")
+    const deliver = fake.calls.find(
+      (call) =>
+        call.url.endsWith("/agent/deliver") && call.body?.includes('"r1"')
     )
     expect(deliver).toMatchObject({ method: "POST", auth: "Bearer tok-123" })
     expect(JSON.parse(deliver?.body ?? "null")).toEqual([
@@ -251,6 +252,64 @@ describe("startAssistantAgent", () => {
       { reason: "TypeError" },
     ])
     expect(JSON.stringify(events)).not.toContain("secret body text")
+  })
+
+  it("tells the relay once per connection that its tool list may have changed", async () => {
+    const fake = relay([
+      () => new Response(null, { status: 204 }),
+      () => new Response(null, { status: 204 }),
+      () => {
+        throw new TypeError("fetch failed")
+      },
+      () => new Response(null, { status: 204 }),
+      () => new Response(null, { status: 204 }),
+    ])
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: 23927 },
+      token: () => Promise.resolve("tok-123"),
+      handle: () => Promise.resolve(undefined),
+      log: () => undefined,
+      fetch: fake.fetchImpl,
+      sleep: noSleep,
+    })
+    await settle()
+    await agent.stop()
+    const announcements = fake.calls.filter((call) =>
+      call.url.endsWith("/agent/deliver")
+    )
+    // Once after the gate starts, and once more after the relay was out of reach.
+    expect(announcements).toHaveLength(2)
+    for (const call of announcements) {
+      expect(call).toMatchObject({ method: "POST", auth: "Bearer tok-123" })
+      expect(JSON.parse(call.body ?? "null")).toEqual([
+        { jsonrpc: "2.0", method: "notifications/tools/list_changed" },
+      ])
+    }
+  })
+
+  it("logs a failed announcement by its reason alone", async () => {
+    const events: Array<[string, unknown]> = []
+    const fake = relay([() => new Response(null, { status: 204 })])
+    const fetchImpl = (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : ""
+      if (url.endsWith("/agent/deliver"))
+        return Promise.reject(new TypeError("fetch failed"))
+      return fake.fetchImpl(input, init)
+    }
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: 23927 },
+      token: () => Promise.resolve("t"),
+      handle: () => Promise.resolve(undefined),
+      log: (event, fields) => events.push([event, fields]),
+      fetch: fetchImpl,
+      sleep: noSleep,
+    })
+    await settle()
+    await agent.stop()
+    expect(events).toContainEqual([
+      "assistant.announce_failed",
+      { reason: "TypeError" },
+    ])
   })
 
   it("stops while it waits, with the real timer", async () => {

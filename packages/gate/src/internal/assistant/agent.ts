@@ -1,6 +1,6 @@
 import type { AssistantSetting } from "@eido/schemas"
 import type { Log } from "../http"
-import type { JsonRpcResponse } from "./mcp"
+import { TOOLS_LIST_CHANGED, type JsonRpcResponse } from "./mcp"
 
 // The gate's one outbound link to the remote assistant relay (#1186, ADR 0018). The relay runs
 // in its own container on this Mac and publishes its agent port on loopback only; the gate
@@ -8,6 +8,10 @@ import type { JsonRpcResponse } from "./mcp"
 // opens no listener for this, and the relay never reaches the gate: it can only queue messages
 // for the gate to answer. The agent token stays in the gate's vault and only ever goes to the
 // loopback address `parseAssistantSetting` allows.
+//
+// Each time it connects, after the gate starts or after the relay was out of reach, it tells the
+// relay its tool list may have changed (`notifications/tools/list_changed`), so a gateway in front
+// of several agents lists eido's tools again.
 
 export const POLL_WAIT_SECONDS = 25
 const POLL_TIMEOUT_MS = (POLL_WAIT_SECONDS + 10) * 1000
@@ -86,7 +90,10 @@ export function startAssistantAgent(
     options.log(`assistant.${state}`, fields)
   }
 
-  const deliver = async (token: string, replies: JsonRpcResponse[]) => {
+  const deliver = async (
+    token: string,
+    replies: ReadonlyArray<JsonRpcResponse | typeof TOOLS_LIST_CHANGED>
+  ) => {
     const response = await fetchImpl(`${base}/agent/deliver`, {
       method: "POST",
       headers: {
@@ -114,6 +121,8 @@ export function startAssistantAgent(
 
   const loop = async () => {
     let backoff = 0
+    // Whether the relay has been told about the tool list since this connection began.
+    let announced = false
     while (!abort.signal.aborted) {
       let token: string | undefined
       try {
@@ -124,6 +133,7 @@ export function startAssistantAgent(
         continue
       }
       if (token === undefined) {
+        announced = false
         note("no_token")
         await sleep(NO_TOKEN_RETRY_MS, abort.signal)
         continue
@@ -137,6 +147,7 @@ export function startAssistantAgent(
           }
         )
         if (response.status === 401) {
+          announced = false
           note("token_refused")
           await sleep(NO_TOKEN_RETRY_MS, abort.signal)
           continue
@@ -146,6 +157,12 @@ export function startAssistantAgent(
         }
         note("connected")
         backoff = 0
+        if (!announced) {
+          announced = true
+          void deliver(token, [TOOLS_LIST_CHANGED]).catch((error: unknown) => {
+            options.log("assistant.announce_failed", { reason: reason(error) })
+          })
+        }
         if (response.status === 204) continue
         const body: unknown = await response.json()
         if (!Array.isArray(body)) throw new Error("poll body is not a list")
@@ -155,6 +172,7 @@ export function startAssistantAgent(
         })
       } catch (error) {
         if (abort.signal.aborted) break
+        announced = false
         note("relay_unreachable", { reason: reason(error) })
         backoff = Math.min(MAX_BACKOFF_MS, backoff === 0 ? 1000 : backoff * 2)
         await sleep(backoff, abort.signal)
