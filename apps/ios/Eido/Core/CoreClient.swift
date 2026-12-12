@@ -4,11 +4,50 @@ import Foundation
 struct CoreClient: Sendable {
     let api: APIClient
 
-    /// A question is 1 to 2000 characters. Core answers in one JSON response, after the local
-    /// model has read the matches, which can take a while.
-    func ask(_ question: String) async throws -> AskAnswer {
-        try await api.post("/api/core/ask", body: AskRequest(question: question), timeout: 180)
+    /// Asks a question, 1 to 2000 characters, and streams the answer. `onText` hears the answer's
+    /// text as the model writes it, in order. That text is provisional: core checks the finished
+    /// answer (citations, counts) and sends it last, and the returned answer replaces whatever
+    /// `onText` showed. A stream that ends without that answer, or with an `error` event, throws
+    /// `APIError.invalidResponse`; one that breaks throws `APIError.unreachable`. A core that
+    /// answers in plain JSON instead is read the same way, without any `onText` call.
+    func ask(_ question: String, onText: @MainActor (String) -> Void) async throws -> AskAnswer {
+        let (isEventStream, pieces) = try await api.postEventStream(
+            "/api/core/ask", body: AskRequest(question: question), timeout: 180)
+        var reader = ServerSentEventReader()
+        var whole = Data()
+        do {
+            for try await piece in pieces {
+                guard isEventStream else {
+                    whole.append(piece)
+                    continue
+                }
+                for event in reader.feed(piece) {
+                    switch event.name {
+                    case "delta":
+                        guard let text = try? JSONDecoder().decode(Delta.self, from: Data(event.data.utf8)).text
+                        else { throw APIError.invalidResponse }
+                        await onText(text)
+                    case "final":
+                        guard let answer = try? JSONDecoder().decode(AskAnswer.self, from: Data(event.data.utf8))
+                        else { throw APIError.invalidResponse }
+                        return answer
+                    case "error":
+                        throw APIError.invalidResponse
+                    default:
+                        continue
+                    }
+                }
+            }
+        } catch {
+            throw APIClient.mapped(error)
+        }
+        guard !isEventStream, let answer = try? JSONDecoder().decode(AskAnswer.self, from: whole) else {
+            throw APIError.invalidResponse
+        }
+        return answer
     }
+
+    private struct Delta: Decodable { let text: String }
 
     func search(_ query: String, limit: Int) async throws -> [ConversationSearchResponse.Hit] {
         let path = "/api/core/conversations/search?q=\(Self.encode(query))&limit=\(limit)"

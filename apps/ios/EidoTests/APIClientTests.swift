@@ -100,7 +100,7 @@ struct CoreClientTests {
     func ask() async throws {
         let server = FakeServer(origin: try #require(ServerOrigin(parsing: "https://eido.example.invalid")), now: Date())
         let core = CoreClient(api: APIClient(origin: server.origin, transport: server.transport))
-        let answer = try await core.ask("When is the invoice due?")
+        let answer = try await core.ask("When is the invoice due?") { _ in }
         #expect(answer.status == .answered)
         #expect(answer.citations.map(\.tag) == ["M1"])
         #expect(answer.coverage.matched == 4)

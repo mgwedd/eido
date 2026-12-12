@@ -3,25 +3,74 @@ import Foundation
 
 @testable import Eido
 
-/// Answers each request from a closure and records what was sent.
+/// A streamed reply a test feeds piece by piece.
+struct FakeStreamReply: Sendable {
+    var status = 200
+    var contentType = "text/event-stream"
+    var pieces: AsyncThrowingStream<Data, Error>
+}
+
+/// The writing end of a `FakeStreamReply`.
+final class StreamFeed: Sendable {
+    let reply: FakeStreamReply
+    private let continuation: AsyncThrowingStream<Data, Error>.Continuation
+
+    init(status: Int = 200, contentType: String = "text/event-stream") {
+        let (pieces, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
+        self.reply = FakeStreamReply(status: status, contentType: contentType, pieces: pieces)
+        self.continuation = continuation
+    }
+
+    func send(_ text: String) { continuation.yield(Data(text.utf8)) }
+    func send(_ data: Data) { continuation.yield(data) }
+    func finish() { continuation.finish() }
+    func fail(_ error: any Error) { continuation.finish(throwing: error) }
+}
+
+/// Answers each request from a closure and records what was sent. A streamed request is answered
+/// by `stream` when given, otherwise from the plain handler as one JSON piece.
 final class FakeTransport: HTTPTransport, @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) throws -> (status: Int, body: Data)
+    typealias StreamHandler = @Sendable (URLRequest) throws -> FakeStreamReply
 
     private let lock = NSLock()
     private var recorded: [URLRequest] = []
     private let handler: Handler
+    private let streamHandler: StreamHandler?
 
-    init(_ handler: @escaping Handler) { self.handler = handler }
+    init(_ handler: @escaping Handler, stream: StreamHandler? = nil) {
+        self.handler = handler
+        self.streamHandler = stream
+    }
+
+    func stream(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
+        if let streamHandler {
+            lock.withLock { recorded.append(request) }
+            let reply = try streamHandler(request)
+            return (try Self.response(for: request, status: reply.status, contentType: reply.contentType), reply.pieces)
+        }
+        let (body, response) = try await send(request)
+        let pieces = AsyncThrowingStream<Data, Error> { continuation in
+            continuation.yield(body)
+            continuation.finish()
+        }
+        return (response, pieces)
+    }
+
+    private static func response(for request: URLRequest, status: Int, contentType: String) throws -> HTTPURLResponse {
+        guard let url = request.url,
+              let response = HTTPURLResponse(
+                url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": contentType])
+        else { throw APIError.invalidResponse }
+        return response
+    }
 
     var requests: [URLRequest] { lock.withLock { recorded } }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         lock.withLock { recorded.append(request) }
         let (status, body) = try handler(request)
-        guard let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)
-        else { throw APIError.invalidResponse }
-        return (body, response)
+        return (body, try Self.response(for: request, status: status, contentType: "application/json"))
     }
 }
 

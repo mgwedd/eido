@@ -3,6 +3,8 @@ import Foundation
 /// One HTTP exchange. The app uses `URLSessionTransport`; tests pass a fake.
 protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// The response head, then the body as it arrives, in pieces of any size.
+    func stream(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>)
 }
 
 /// `URLSession` with the default cookie storage. The gate's session cookies
@@ -29,6 +31,33 @@ struct URLSessionTransport: HTTPTransport {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         return (data, http)
+    }
+
+    func stream(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        let body = AsyncThrowingStream<Data, Error> { continuation in
+            let reading = Task {
+                do {
+                    // One piece per line: an event ends at a blank line, so the reader sees each
+                    // line as soon as it is complete.
+                    var line = Data()
+                    for try await byte in bytes {
+                        line.append(byte)
+                        if byte == 0x0A {
+                            continuation.yield(line)
+                            line = Data()
+                        }
+                    }
+                    if !line.isEmpty { continuation.yield(line) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in reading.cancel() }
+        }
+        return (http, body)
     }
 }
 
@@ -59,6 +88,41 @@ struct APIClient: Sendable {
         return try await perform(try request(path, method: "POST", body: data, timeout: timeout))
     }
 
+    /// A POST whose answer may arrive as a server-sent event stream. A reply that is not a stream
+    /// (an older core) is returned whole as a single piece, so the caller reads one JSON answer
+    /// the same way.
+    func postEventStream<Body: Encodable>(
+        _ path: String, body: Body, timeout: TimeInterval = 15
+    ) async throws -> (isEventStream: Bool, pieces: AsyncThrowingStream<Data, Error>) {
+        let data = try JSONEncoder().encode(body)
+        var urlRequest = try request(path, method: "POST", body: data, timeout: timeout)
+        urlRequest.setValue("text/event-stream, application/json", forHTTPHeaderField: "Accept")
+        let response: HTTPURLResponse
+        let pieces: AsyncThrowingStream<Data, Error>
+        do {
+            (response, pieces) = try await transport.stream(urlRequest)
+        } catch {
+            throw Self.mapped(error)
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            var failure = Data()
+            do { for try await piece in pieces { failure.append(piece) } } catch { throw Self.mapped(error) }
+            throw APIError.http(status: response.statusCode, code: Self.errorCode(in: failure))
+        }
+        let type = response.value(forHTTPHeaderField: "Content-Type") ?? ""
+        return (type.hasPrefix("text/event-stream"), pieces)
+    }
+
+    /// What a failure while sending or reading means to the caller.
+    static func mapped(_ error: any Error) -> any Error {
+        switch error {
+        case is CancellationError: CancellationError()
+        case let error as URLError where error.code == .cancelled: CancellationError()
+        case let error as APIError: error
+        default: APIError.unreachable
+        }
+    }
+
     private func request(
         _ path: String, method: String, body: Data?, timeout: TimeInterval
     ) throws -> URLRequest {
@@ -78,14 +142,8 @@ struct APIClient: Sendable {
         let response: HTTPURLResponse
         do {
             (data, response) = try await transport.send(request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as URLError where error.code == .cancelled {
-            throw CancellationError()
-        } catch let error as APIError {
-            throw error
         } catch {
-            throw APIError.unreachable
+            throw Self.mapped(error)
         }
         guard (200..<300).contains(response.statusCode) else {
             throw APIError.http(status: response.statusCode, code: Self.errorCode(in: data))

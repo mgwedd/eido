@@ -122,6 +122,113 @@ struct AskModelTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(ask.entries.isEmpty)
     }
+
+    private func streaming(_ feed: StreamFeed) throws -> (AskModel, FakeTransport) {
+        let server = try server()
+        let transport = FakeTransport({ _ in (404, Data()) }, stream: { _ in feed.reply })
+        let ask = AskModel(core: CoreClient(api: APIClient(origin: server.origin, transport: transport)), onRefused: { false })
+        return (ask, transport)
+    }
+
+    private static func delta(_ text: String) -> String {
+        "event: delta\ndata: {\"text\":\"\(text)\"}\n\n"
+    }
+
+    private static let final = "event: final\ndata: \(FakeServer.answeredBody.replacingOccurrences(of: "\n", with: ""))\n\n"
+
+    @Test("streamed text shows as it arrives, then the checked answer replaces it")
+    func streamsThenAnswers() async throws {
+        let feed = StreamFeed()
+        let (ask, transport) = try streaming(feed)
+        ask.draft = "When is the invoice due?"
+        ask.send()
+        #expect(ask.entries.first?.state == .pending)
+        feed.send(Self.delta("The invoice is "))
+        #expect(await waitUntil { ask.entries.first?.state == .streaming("The invoice is ") })
+        #expect(ask.isPending)
+        #expect(!ask.canSend)
+        feed.send(Self.delta("due Thursday"))
+        #expect(await waitUntil { ask.entries.first?.state == .streaming("The invoice is due Thursday") })
+        feed.send(Self.final)
+        #expect(await waitUntil { !ask.isPending })
+        guard case .answered(let answer) = ask.entries.first?.state else {
+            Issue.record("expected an answer, got \(String(describing: ask.entries.first?.state))")
+            return
+        }
+        // The checked answer corrected the provisional text; nothing of the streamed text is kept.
+        #expect(answer.answer == "The invoice is due Friday [M1].")
+        #expect(answer.citations.map(\.tag) == ["M1"])
+        #expect(transport.requests.first?.value(forHTTPHeaderField: "Accept")?.contains("text/event-stream") == true)
+    }
+
+    @Test("a stream that breaks partway shows the offline failure and drops the partial text")
+    func breaksPartway() async throws {
+        let feed = StreamFeed()
+        let (ask, _) = try streaming(feed)
+        ask.draft = "q"
+        ask.send()
+        feed.send(Self.delta("The invoice"))
+        #expect(await waitUntil { ask.entries.first?.state == .streaming("The invoice") })
+        feed.fail(URLError(.networkConnectionLost))
+        #expect(await waitUntil { ask.entries.first?.state == .failed(.offline) })
+        #expect(!ask.isPending)
+    }
+
+    @Test("an error event after some text is the model-unavailable failure")
+    func errorEvent() async throws {
+        let feed = StreamFeed()
+        let (ask, _) = try streaming(feed)
+        ask.draft = "q"
+        ask.send()
+        feed.send(Self.delta("The invoice"))
+        #expect(await waitUntil { ask.entries.first?.state == .streaming("The invoice") })
+        feed.send("event: error\ndata: {\"error\":{\"code\":\"busy\",\"message\":\"x\"}}\n\n")
+        #expect(await waitUntil { ask.entries.first?.state == .failed(.modelUnavailable) })
+    }
+
+    @Test("a stream that ends without a final answer is the model-unavailable failure")
+    func endsWithoutFinal() async throws {
+        let feed = StreamFeed()
+        let (ask, _) = try streaming(feed)
+        ask.draft = "q"
+        ask.send()
+        feed.send(Self.delta("The invoice"))
+        feed.finish()
+        #expect(await waitUntil { ask.entries.first?.state == .failed(.modelUnavailable) })
+    }
+
+    @Test("cancel mid-stream takes the question out and ignores what core sends after")
+    func cancelMidStream() async throws {
+        let feed = StreamFeed()
+        let (ask, _) = try streaming(feed)
+        ask.draft = "q"
+        ask.send()
+        feed.send(Self.delta("The invoice"))
+        #expect(await waitUntil { ask.entries.first?.state == .streaming("The invoice") })
+        ask.cancel()
+        #expect(ask.entries.isEmpty)
+        feed.send(Self.delta(" is due"))
+        feed.send(Self.final)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(ask.entries.isEmpty)
+    }
+
+    @Test("a 401 before the stream starts refuses and asks the app to recheck the session")
+    func refusedBeforeStream() async throws {
+        let feed = StreamFeed(status: 401, contentType: "application/json")
+        feed.send(#"{"error":{"code":"unauthorized","message":"x"}}"#)
+        feed.finish()
+        let server = try server()
+        let rechecked = Counter()
+        let transport = FakeTransport({ _ in (404, Data()) }, stream: { _ in feed.reply })
+        let ask = AskModel(
+            core: CoreClient(api: APIClient(origin: server.origin, transport: transport)),
+            onRefused: { rechecked.increment(); return false })
+        ask.draft = "q"
+        ask.send()
+        #expect(await waitUntil { ask.entries.first?.state == .failed(.refused) })
+        #expect(rechecked.value == 1)
+    }
 }
 
 /// Blocks a fake transport's handler until the test opens it.

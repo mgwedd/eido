@@ -1,9 +1,10 @@
 import Foundation
 import Observation
 
-/// The typed Ask thread. Core answers a question in one JSON response, so a question is pending
-/// until the whole answer arrives, then shows at once. The thread lives in memory only and is
-/// dropped when the session ends.
+/// The typed Ask thread. A question is pending until core starts to write; the text then shows as
+/// it arrives. That text is provisional: core checks the finished answer (citations, counts) and
+/// sends it last, and it replaces the text. The thread lives in memory only and is dropped when
+/// the session ends.
 @MainActor
 @Observable
 final class AskModel {
@@ -20,8 +21,18 @@ final class AskModel {
 
     enum State: Equatable {
         case pending
+        /// The text written so far, not yet checked. Replaced by the answer, or dropped by a failure.
+        case streaming(String)
         case answered(AskAnswer)
         case failed(Failure)
+
+        /// Waiting for the answer, with or without text to show.
+        var isWorking: Bool {
+            switch self {
+            case .pending, .streaming: true
+            case .answered, .failed: false
+            }
+        }
     }
 
     struct Entry: Identifiable, Equatable {
@@ -45,7 +56,7 @@ final class AskModel {
     }
 
     var isPending: Bool {
-        entries.contains { $0.state == .pending }
+        entries.contains { $0.state.isWorking }
     }
 
     var trimmedDraft: String {
@@ -78,7 +89,18 @@ final class AskModel {
     func cancel() {
         task?.cancel()
         task = nil
-        entries.removeAll { $0.state == .pending }
+        entries.removeAll { $0.state.isWorking }
+    }
+
+    /// Adds streamed text to the entry that is still waiting. A late piece for an entry that was
+    /// cancelled or answered is dropped.
+    private func append(_ text: String, to id: Entry.ID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        switch entries[index].state {
+        case .pending: entries[index].state = .streaming(text)
+        case .streaming(let shown): entries[index].state = .streaming(shown + text)
+        case .answered, .failed: break
+        }
     }
 
     private func run(_ id: Entry.ID) {
@@ -86,7 +108,9 @@ final class AskModel {
         task = Task { [core] in
             let state: State
             do {
-                state = .answered(try await core.ask(question))
+                state = .answered(try await core.ask(question) { [weak self] text in
+                    self?.append(text, to: id)
+                })
             } catch is CancellationError {
                 return
             } catch APIError.unreachable {
