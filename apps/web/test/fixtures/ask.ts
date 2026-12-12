@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto"
 import type {
   CoreApiAskResponse,
   GateFileRootsRequest,
   GateInferenceRoutes,
+  GateRepinPrepared,
   GateSettingsTools,
   GateSettingsToolsPrepared,
 } from "@eido/schemas"
@@ -187,4 +189,59 @@ export const routesAnswered: CoreApiAskResponse = {
       },
     },
   ],
+}
+
+/** The tools of the reviewed `notes` manifest a first-pin card shows. */
+export const pinOperations = ["notes.list", "notes.read"] as const
+
+/** A settings-mode answer with a first-pin card for the reviewed `notes` manifest (#1212). */
+export const firstPinAnswered: CoreApiAskResponse = {
+  ...settingsAnswered,
+  answer: "Sign the card to turn it on.",
+  proposals: [
+    {
+      what: "connector notes manifest",
+      from: "not pinned",
+      to: "reviewed manifest (2 tools), connector on",
+      ceremony: {
+        purpose: "manifest.pin",
+        target: "notes",
+        route: "/connector-settings/notes/pin",
+        payload: { operations: [...pinOperations] },
+      },
+    },
+  ],
+}
+
+/**
+ * What the gate prepares for a first pin of `notes` with these tools: the manifest text, its hash
+ * and the control-ceremony challenge over them, written out from the spec, not by the web code.
+ */
+export function pinPrepared(operations: readonly string[]): GateRepinPrepared {
+  const payload = `{"name":"notes","operations":[${operations
+    .map((name) => `{"name":"${name}"}`)
+    .join(",")}],"version":1}`
+  const payloadHash = createHash("sha256").update(payload).digest("hex")
+  const id = "pin-1"
+  const nonce = "N".repeat(43)
+  return {
+    id,
+    purpose: "manifest.pin",
+    target: "notes",
+    payload,
+    payloadHash,
+    nonce,
+    challenge: createHash("sha256")
+      .update(
+        JSON.stringify([
+          "eido.control.v1",
+          "manifest.pin",
+          "notes",
+          id,
+          payloadHash,
+          nonce,
+        ])
+      )
+      .digest("base64url"),
+  }
 }

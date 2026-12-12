@@ -177,17 +177,34 @@ function SettingsProposalCard({
           <dt className="text-muted-foreground">Ceremony</dt>
           <dd className="font-mono">{proposal.ceremony.purpose}</dd>
         </dl>
-        {proposal.ceremony.purpose === "manifest.pin" ? (
+        {proposal.ceremony.purpose === "manifest.pin" &&
+        !("operations" in proposal.ceremony.payload) ? (
           <Link
             href="/connectors"
             className="inline-flex min-h-11 items-center underline underline-offset-4"
           >
             Re-pin on Connectors
           </Link>
-        ) : proposal.ceremony.target === "file-roots" ? (
+        ) : proposal.ceremony.purpose === "policy.set" &&
+          proposal.ceremony.target === "file-roots" ? (
           <ReviewFoldersLink request={proposal.ceremony.payload} />
         ) : (
           <>
+            {proposal.ceremony.purpose === "manifest.pin" &&
+              "operations" in proposal.ceremony.payload && (
+                <ul
+                  aria-label="Tools in the manifest"
+                  className="flex flex-wrap gap-1"
+                >
+                  {proposal.ceremony.payload.operations.map((name) => (
+                    <li key={name}>
+                      <Badge variant="outline" className="font-mono">
+                        {name}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              )}
             {state?.status !== "saved" && (
               <Button className="min-h-11" disabled={busy} onClick={onSign}>
                 Sign with passkey

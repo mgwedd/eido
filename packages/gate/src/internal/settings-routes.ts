@@ -18,6 +18,7 @@ import { supervisorFailure } from "./admin-routes"
 import { apiError } from "./http"
 import type { GateRequest, Reply } from "./http"
 import { permissionTiers } from "./policy"
+import { unpinnedReviewed } from "./repin"
 import { jsonBody } from "./phone/shared"
 import type { Policy } from "./policy"
 import {
@@ -41,6 +42,10 @@ type SettingsState = {
   policy: Policy
   /** The stack supervisor; absent outside the stack, so `GET /settings/stack` answers 503. */
   supervisor?: SupervisorClient
+  /** The owner's placed reviewed manifest for a connector; undefined when none is placed. */
+  reviewedManifest?: (connector: string) => unknown
+  /** The connector names with a reviewed manifest placed; none when undefined. */
+  reviewedManifests?: () => string[]
 }
 
 /**
@@ -121,6 +126,26 @@ function connectorView(db: DatabaseSync): GateSettingsView["connectors"] {
   })
 }
 
+/**
+ * The reviewed manifests of connectors never pinned, by name and tool names only: what a first
+ * pin proposal may name. Scopes and the manifest itself stay on the Mac. A reader that fails
+ * lists nothing.
+ */
+function unpinnedView(state: SettingsState): GateSettingsView["unpinned"] {
+  try {
+    const listed = unpinnedReviewed(
+      state.db,
+      state.reviewedManifests?.() ?? [],
+      (name) => state.reviewedManifest?.(name)
+    )
+      .slice(0, 50)
+      .map(({ name, operations }) => ({ name, operations }))
+    return listed.length === 0 ? undefined : listed
+  } catch {
+    return undefined
+  }
+}
+
 /** Enrolled passkeys and device keys: kind, enrolment time and whether revoked; no fingerprint. */
 function deviceView(db: DatabaseSync): GateSettingsView["devices"] {
   return listPasskeys(db).map((entry) => ({
@@ -147,8 +172,10 @@ export function getSettingsView(state: SettingsState): Reply {
   } catch {
     return apiError(503, "unavailable", "the tool limits cannot be verified")
   }
+  const unpinned = unpinnedView(state)
   const body: GateSettingsView = {
     connectors: connectorView(state.db),
+    ...(unpinned === undefined ? {} : { unpinned }),
     permissions: permissionTiers(state.db, state.policy),
     devices: deviceView(state.db),
     pushSubscriptions: pushCount(state.db),

@@ -91,6 +91,10 @@ export type GateState = {
   messages?: MessagesReader
   /** The stack supervisor's client (ADR 0009); `GET /settings/stack` reads through it. */
   supervisor?: SupervisorClient
+  /** The owner's placed reviewed manifest for a connector (#97); `GET /settings` lists the unpinned ones. */
+  reviewedManifest?: (connector: string) => unknown
+  /** The connector names with a reviewed manifest placed (#627). */
+  reviewedManifests?: () => string[]
 }
 
 const MAX_ERRORS = 50
