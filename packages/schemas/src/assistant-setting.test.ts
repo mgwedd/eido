@@ -10,12 +10,23 @@ describe("parseAssistantSetting", () => {
     ).toBeUndefined()
   })
 
-  it("defaults to the content-free status surface", () => {
+  it("puts every surface within the ceiling when none is named", () => {
     expect(
       parseAssistantSetting({
         EIDO_ASSISTANT_RELAY_URL: "http://127.0.0.1:23927",
       })
-    ).toEqual({ host: "127.0.0.1", port: 23927, surfaces: ["status"] })
+    ).toEqual({
+      host: "127.0.0.1",
+      port: 23927,
+      surfaces: [
+        "status",
+        "things",
+        "calendar_busy",
+        "calendar",
+        "reminders",
+        "proposals",
+      ],
+    })
   })
 
   it("reads an IPv6 loopback URL and named surfaces in a fixed order", () => {

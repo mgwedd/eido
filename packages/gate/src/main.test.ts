@@ -702,14 +702,25 @@ describe("assistant relay configuration (#1186)", () => {
     ).toThrow("The assistant relay needs EIDO_GATE_KEYCHAIN_PATH")
   })
 
-  it("offers only the status surface by default and reads the others when named", () => {
+  it("leaves every surface to the signed access table by default and narrows to the ones named", () => {
     expect(
       gateConfig({
         ...BASE,
         ...VAULT,
         EIDO_ASSISTANT_RELAY_URL: "http://127.0.0.1:23927",
       }).assistant
-    ).toEqual({ host: "127.0.0.1", port: 23927, surfaces: ["status"] })
+    ).toEqual({
+      host: "127.0.0.1",
+      port: 23927,
+      surfaces: [
+        "status",
+        "things",
+        "calendar_busy",
+        "calendar",
+        "reminders",
+        "proposals",
+      ],
+    })
     expect(
       gateConfig({
         ...BASE,

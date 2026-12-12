@@ -26,6 +26,8 @@ var SENSITIVE_SEGMENTS = [
   "messages",
   "backup",
   "permissions",
+  // The assistant connector's signed access table (ADR 0019).
+  "assistant",
   "push",
   "approve",
   "sign",
