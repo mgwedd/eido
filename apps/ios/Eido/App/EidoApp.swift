@@ -12,6 +12,7 @@ struct EidoApp: App {
                 .task { await model.start() }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { Task { await model.refreshSession() } }
+                    if phase == .background { model.pauseVoice() }
                 }
         }
     }
