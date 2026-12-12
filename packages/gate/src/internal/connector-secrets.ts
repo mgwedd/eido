@@ -13,7 +13,10 @@ import { PROTON_CALENDAR_CONNECTOR, PROTON_CONNECTOR } from "./bridge/config"
 import { payloadHash } from "./canonical"
 import { claimSimpleFin } from "./connect/simplefin-claim"
 import { checkConnector } from "./connector-connect"
-import type { ConnectorProbes } from "./connector-connect"
+import type {
+  ConnectorProbes,
+  ReviewedManifestReader,
+} from "./connector-connect"
 import {
   getConnectorHealth,
   recordConnectorAccountEmail,
@@ -68,6 +71,8 @@ export type SecretState = {
   bridge?: { certificateSha256: string; certificatePath: string }
   supervisor?: SupervisorClient
   probes?: ConnectorProbes
+  /** The reviewed manifest a never-pinned connector is auto-pinned from (#1218). */
+  reviewedManifest?: ReviewedManifestReader
   fetch?: typeof fetch
 }
 
@@ -178,10 +183,16 @@ async function sealed(
   names: readonly string[],
   now: () => number
 ): Promise<Reply> {
-  const pinned = new Set(getConnectorHealth(state.db).map(({ name }) => name))
+  // A never-pinned connector is pinned from its reviewed manifest on the way (#1218).
   for (const name of names)
-    if (pinned.has(name) && state.probes?.[name] !== undefined)
-      await checkConnector(state.db, name, state.probes, now)
+    if (state.probes?.[name] !== undefined)
+      await checkConnector(
+        state.db,
+        name,
+        state.probes,
+        now,
+        state.reviewedManifest
+      )
   const body: GateConnectorHealth = {
     connectors: getConnectorHealth(state.db).filter(({ name }) =>
       names.includes(name)

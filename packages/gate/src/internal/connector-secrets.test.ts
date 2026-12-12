@@ -273,6 +273,45 @@ describe("connector secret routes (#661)", () => {
     )
   })
 
+  it("pins a never-pinned Bridge connector from its reviewed manifest, unsigned, when the password is sealed (#1218)", async () => {
+    const calendar = manifest("proton-calendar", MAIL_OPS)
+    state = {
+      ...state,
+      probes: {
+        "proton-mail": () => Promise.resolve("ok"),
+        "proton-calendar": () => Promise.resolve("ok"),
+      },
+      reviewedManifest: (name) =>
+        name === "proton-calendar" ? calendar : undefined,
+    }
+    const cookie = await signIn()
+    const ceremony = await prepare("/admin/secrets/bridge/prepare", cookie, {
+      certificateSha256: current.sha256,
+    })
+    const reply = await call("/admin/secrets/bridge", {
+      cookie,
+      body: {
+        approval: controlAuthorization(s.db, ceremony).request,
+        certificateSha256: current.sha256,
+        password: PASSWORD,
+      },
+    })
+    const health = validateGateConnectorHealth(reply.body)
+    if (!health.ok) throw new Error("the reply does not match the schema")
+    expect(
+      health.value.connectors.map(({ name, health }) => [name, health])
+    ).toEqual([
+      ["proton-calendar", "healthy"],
+      ["proton-mail", "healthy"],
+    ])
+    expect(
+      auditRows(s.db)
+        .filter((r) => r.action === "connector.pinned")
+        .map((r) => [r.actor, r.target])
+        .at(-1)
+    ).toEqual(["gate", "proton-calendar"])
+  })
+
   it("seals nothing for a forged, unsigned or other-pin request", async () => {
     const cookie = await signIn()
     const ceremony = await prepare("/admin/secrets/bridge/prepare", cookie, {

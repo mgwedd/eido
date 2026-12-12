@@ -6,7 +6,7 @@
  */
 export const EGRESS_HINTS = {
   connector_unknown:
-    "The connector is not pinned in the gate. Pin it on /connectors.",
+    "The connector is not pinned in the gate. Connect it on /connectors; the gate pins its reviewed manifest when it does.",
   connector_disabled:
     "The gate turned the connector off, usually after its manifest changed. Re-pin it on /connectors.",
   connector_open:

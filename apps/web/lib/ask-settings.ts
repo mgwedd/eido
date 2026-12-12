@@ -12,16 +12,13 @@ import { canonicalize, sha256 } from "@/lib/approval/canonical"
 import { checkedRoutes } from "@/lib/admin/inference"
 import { controlChallenge, submitControl } from "@/lib/admin/control"
 import { callGate } from "@/lib/admin/gate"
-import { pinConnector, type RepinOutcome } from "@/lib/connector-repin"
 
 // Settings proposals from the Ask panel (issues 1163 and 1192, ADR 0015). Core only proposes; this
 // device runs the ceremony. A tool-limit change is a `policy.set` on target `settings-tools` over
 // the whole table, and an inference route change one on target `inference-routes` over the whole
 // bucket list: each is prepared by the gate, checked here, and signed with the passkey. A folder
 // change is reviewed and signed on the folder review page, which shows the folders the Mac finds;
-// a manifest re-pin is signed on the Connectors page. Both already run those ceremonies. A first
-// pin of a reviewed manifest is signed on the card through the Connectors page's own ceremony,
-// which checks the prepared tool set and challenge on this device before the passkey prompt.
+// a manifest re-pin is signed on the Connectors page. Both already run those ceremonies.
 
 export const TOOLS_PREPARE_PATH = "/permissions/tools/prepare"
 export const TOOLS_COMPLETE_PATH = "/permissions/tools/complete"
@@ -115,20 +112,13 @@ export async function signInferenceRoutes(
 
 type Ceremony = AskSettingsProposal["ceremony"]
 
-/** A first pin of a reviewed manifest: the tool names the owner is shown, which the card holds the gate to. */
-type FirstPinCeremony = Extract<
+/** A ceremony this card signs itself: the ones it can check whole on this device. */
+export type CardCeremony = Extract<
   Ceremony,
-  { purpose: "manifest.pin"; payload: { operations: readonly string[] } }
+  { target: "settings-tools" | "inference-routes" }
 >
 
-/** A ceremony this card signs itself: the ones it can check whole on this device. */
-export type CardCeremony =
-  | Extract<Ceremony, { target: "settings-tools" | "inference-routes" }>
-  | FirstPinCeremony
-
 export function signedOnCard(ceremony: Ceremony): ceremony is CardCeremony {
-  if (ceremony.purpose === "manifest.pin")
-    return "operations" in ceremony.payload
   return (
     ceremony.purpose === "policy.set" &&
     (ceremony.target === "settings-tools" ||
@@ -136,21 +126,10 @@ export function signedOnCard(ceremony: Ceremony): ceremony is CardCeremony {
   )
 }
 
-/** A pin attempt as a card outcome: the Connectors page's own messages carry the reason. */
-function pinOutcome(outcome: RepinOutcome): ToolLimitOutcome {
-  if (outcome.ok) return { status: "saved" }
-  if (outcome.expired) return { status: "expired" }
-  return { status: "refused", message: outcome.message }
-}
-
 /** Runs the card's ceremony: prepare, check on this device, passkey, complete. */
-export async function signProposal(
+export function signProposal(
   ceremony: CardCeremony
 ): Promise<ToolLimitOutcome> {
-  if (ceremony.purpose === "manifest.pin")
-    return pinOutcome(
-      await pinConnector(ceremony.target, ceremony.payload.operations)
-    )
   return ceremony.target === "settings-tools"
     ? signToolLimits(ceremony.payload)
     : signInferenceRoutes(ceremony.payload)

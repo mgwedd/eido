@@ -90,22 +90,21 @@ The stack now runs and starts at login. Download the model from the Admin page.
    "/Applications/Proton Mail Bridge.app/Contents/MacOS/bridge" --cli
    ```
 
-3. In Admin, review and pin `proton-mail` and `proton-calendar`, signing with your passkey.
-4. Install the Bridge LaunchAgent:
+3. Install the Bridge LaunchAgent:
 
    ```bash
    pnpm --filter @eido/infra bridge plan
    pnpm --filter @eido/infra bridge install
    ```
 
-5. Store the Bridge password in the gate vault. Each command asks for it at a prompt.
+4. Store the Bridge password in the gate vault. Each command asks for it at a prompt; the gate pins the connector's reviewed manifest the first time it is connected.
 
    ```bash
    pnpm stack:gate connect proton-mail
    pnpm stack:gate connect proton-calendar
    ```
 
-6. Add the settings to `~/Library/Application Support/eido-dev/stack.env` (no password among them), then restart with `pnpm stack:stop` and `pnpm stack:prod`:
+5. Add the settings to `~/Library/Application Support/eido-dev/stack.env` (no password among them), then restart with `pnpm stack:stop` and `pnpm stack:prod`:
 
    ```
    EIDO_BRIDGE_HOST=127.0.0.1
@@ -115,13 +114,13 @@ The stack now runs and starts at login. Download the model from the Admin page.
    EIDO_PROTON_USERNAME=<the same address>
    ```
 
-7. Pin Bridge's certificate. Export the public certificate from Bridge's settings to `bridge-cert.pem`, compute its digest, add `EIDO_BRIDGE_CERT_PATH` (an absolute path) and `EIDO_BRIDGE_CERT_SHA256` to `stack.env`, and restart again.
+6. Pin Bridge's certificate. Export the public certificate from Bridge's settings to `bridge-cert.pem`, compute its digest, add `EIDO_BRIDGE_CERT_PATH` (an absolute path) and `EIDO_BRIDGE_CERT_SHA256` to `stack.env`, and restart again.
 
    ```bash
    openssl x509 -in bridge-cert.pem -outform DER | shasum -a 256
    ```
 
-8. Check. Bridge must listen on 127.0.0.1 only.
+7. Check. Bridge must listen on 127.0.0.1 only.
 
    ```bash
    pnpm --filter @eido/infra bridge health

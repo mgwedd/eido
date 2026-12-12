@@ -21,15 +21,12 @@ The same command connects a connector for the first time and reconnects one late
 
   The command writes the same vault the gate reads. Google's client ids live in the gate's environment only. By default, a single `EIDO_GOOGLE_CLIENT_ID` configures `gmail`, `gmail-read`, and `drive`, and reuses the stored client secret across targets in the gate vault. Optional per-target overrides (`EIDO_GMAIL_CLIENT_ID`, `EIDO_GMAIL_READ_CLIENT_ID`, `EIDO_DRIVE_CLIENT_ID`) take precedence when set, allowing read/write separation across distinct Google Cloud OAuth clients; the gate runs the Google sign-in itself.
 
-- **The gate must be running.** The command asks the gate for connector health before it prompts for anything. If the gate is not reachable, or the connector is not pinned, it stops and nothing is stored.
-- **The connector must already be pinned.** Pin its reviewed manifest first; this command does not pin. On a fresh install, in this order:
-  1. Nothing to place: every connector's reviewed manifest is committed in `packages/schemas/manifests/` and the gate offers it. Only a SimpleFIN daily budget below the default needs a placed file (`pnpm --silent --filter @eido/core connector-manifest simplefin | EIDO_GATE_DATA_DIR=<gate data dir> pnpm --filter @eido/gate reviewed-manifest -`, see `docs/gate-signed-control-changes.md`).
-  2. In the Admin page (or on the phone), open Connectors, choose Review and pin on the Not pinned card, and sign with the passkey.
-  3. Run `pnpm stack:gate connect gmail`.
+- **The gate must be running.** The command asks the gate for connector health before it prompts for anything. If the gate is not reachable, it stops and nothing is stored.
+- **No pin step.** The gate pins a connector's reviewed manifest itself the first time it is connected (#1218). Every connector's reviewed manifest is committed in `packages/schemas/manifests/`; only a SimpleFIN daily budget below the default needs a placed file (`pnpm --silent --filter @eido/core connector-manifest simplefin | EIDO_GATE_DATA_DIR=<gate data dir> pnpm --filter @eido/gate reviewed-manifest -`, see `docs/gate-signed-control-changes.md`). A placed file that is invalid or names another connector is refused: the credential stays stored, the connector stays off, and the command says the gate could not check it.
 
 ## What the command does
 
-1. It checks that the gate is running and that the connector is pinned.
+1. It checks that the gate is running.
 2. It takes the credential:
    - **Gmail and Drive:** a Google sign-in in the browser, run by the gate (below).
    - **Proton:** the Bridge password at a prompt.
@@ -39,7 +36,7 @@ The same command connects a connector for the first time and reconnects one late
    - a connector disabled because its credential was refused is re-enabled for the check;
    - a backoff is lifted, so the check runs at once.
 
-   The gate records the result in connector health. It writes one audit row, `connector.connected`, that holds only a hash of the outcome.
+   The gate records the result in connector health. It writes one audit row, `connector.connected`, that holds only a hash of the outcome. On a connector's first connect it first pins the reviewed manifest and writes a `connector.pinned` row with actor `gate`.
 
 5. It prints `<connector>: healthy`, or the health and its reason, for example `gmail: open (auth_failed)`.
 

@@ -19,7 +19,10 @@ import {
   pkcePair,
 } from "./connect/oauth"
 import { checkConnector } from "./connector-connect"
-import type { ConnectorProbes } from "./connector-connect"
+import type {
+  ConnectorProbes,
+  ReviewedManifestReader,
+} from "./connector-connect"
 import {
   getConnectorHealth,
   recordConnectorAccountEmail,
@@ -178,6 +181,8 @@ export type GoogleConnect = {
   /** Each client's id; a target without one cannot start. */
   clientIds: Partial<Record<GoogleTarget, string>>
   probes?: ConnectorProbes
+  /** The reviewed manifest a never-pinned connector is auto-pinned from (#1218). */
+  reviewedManifest?: ReviewedManifestReader
   fetch?: typeof fetch
 }
 
@@ -451,11 +456,15 @@ export async function googleCallback(
   })
   const connector = GOOGLE_TARGETS[pending.target].connector
   recordConnectorAccountEmail(google.db, connector, null)
-  const pinned = getConnectorHealth(google.db).some(
-    ({ name }) => name === connector
-  )
-  if (pinned && google.probes?.[connector] !== undefined)
-    await checkConnector(google.db, connector, google.probes, now)
+  // A never-pinned connector is pinned from its reviewed manifest on the way (#1218).
+  if (google.probes?.[connector] !== undefined)
+    await checkConnector(
+      google.db,
+      connector,
+      google.probes,
+      now,
+      google.reviewedManifest
+    )
   const health: GateConnectorHealth = {
     connectors: getConnectorHealth(google.db).filter(
       ({ name }) => name === connector

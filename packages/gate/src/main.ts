@@ -73,7 +73,7 @@ import {
   SIMPLEFIN_CONNECTOR,
 } from "./internal/connector-secrets"
 import { createSupervisorClient } from "./internal/supervisor-client"
-import { listReviewedManifests, readReviewedManifest } from "./internal/repin"
+import { readReviewedManifest } from "./internal/repin"
 import {
   createPushNotifier,
   type ExecutionNotRun,
@@ -1027,6 +1027,8 @@ export async function runGate(
             webOrigin: config.webAuthn.origin,
             clientIds: config.google.clientIds,
             probes,
+            reviewedManifest: (connector: string) =>
+              readReviewedManifest(config.dataDir, connector),
           }
     // Policy is read through the getter, so only routes that use it are denied while a gate that
     // started locked waits for its checkpoint to verify.
@@ -1057,7 +1059,6 @@ export async function runGate(
       backupStampPath: config.backupStampPath ?? defaultBackupStampPath(),
       reviewedManifest: (connector: string) =>
         readReviewedManifest(config.dataDir, connector),
-      reviewedManifests: () => listReviewedManifests(config.dataDir),
       ...(supervisor === undefined ? {} : { supervisor }),
       notifyPending: notifier?.notifyPending,
       ...(push === undefined

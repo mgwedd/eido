@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { validateConnectorManifest } from "@eido/schemas"
+import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
 import type {
   ConnectorManifest,
   ConnectorOperation,
@@ -15,7 +15,12 @@ import type {
   ControlAuthorization,
   PreparedControlApproval,
 } from "./control-approvals"
-import { ControlStateError, withControlView } from "./control-checkpoint"
+import {
+  captureAutoPin,
+  controlTransaction,
+  ControlStateError,
+  withControlView,
+} from "./control-checkpoint"
 import type { ControlView } from "./control-checkpoint"
 
 // Pinned connector manifests. The pinned manifest is the only description of a connector that
@@ -174,15 +179,12 @@ function inTransaction<T>(db: DatabaseSync, work: () => T): T {
  * changed manifest is the re-review path and needs a higher version than the one pinned; a
  * drift-disabled connector needs that too, so re-pinning the same manifest cannot re-enable it.
  * Appends `connector.pinned` with a detail binding the manifest and approval reference.
- * With `firstPin`, the pin applies only when no row exists for the name (#627): it is checked
- * in the same transaction as the signature, so a first pin can never replace an existing pin.
  */
 export function pinManifest(
   db: DatabaseSync,
   manifest: unknown,
   actor: string,
-  authorization?: ControlAuthorization,
-  options: { firstPin?: boolean } = {}
+  authorization?: ControlAuthorization
 ): void {
   const result = validateConnectorManifest(manifest)
   if (!result.ok) {
@@ -197,14 +199,6 @@ export function pinManifest(
     hash,
     authorization,
     (approvalRefHash) => {
-      if (
-        options.firstPin === true &&
-        db
-          .prepare("SELECT 1 FROM connectors WHERE name = ?")
-          .get(valid.name) !== undefined
-      ) {
-        throw new Error(`connector ${valid.name} is already pinned`)
-      }
       const current = storedRow(db, valid.name, undefined)
       if (current !== undefined && valid.version <= current.manifest.version) {
         // A changed manifest is a new review, so it needs a new version. A drift-disabled
@@ -257,6 +251,79 @@ export function pinManifest(
       return { result: undefined, auditSeq: audit.seq }
     }
   )
+}
+
+/** Why the gate pinned a connector itself: its manifest is the repo's, or one the owner placed. */
+export type AutoPinReason = "repo-manifest" | "owner-placed"
+
+export type AutoPinRefusal =
+  "already_pinned" | "no_reviewed_manifest" | "invalid_manifest"
+
+/** The reason an auto-pin of this manifest records. */
+function autoPinReason(manifest: ConnectorManifest): AutoPinReason {
+  const committed = Object.hasOwn(REVIEWED_MANIFESTS, manifest.name)
+    ? validateConnectorManifest(REVIEWED_MANIFESTS[manifest.name])
+    : undefined
+  return committed?.ok === true &&
+    manifestHash(committed.value) === manifestHash(manifest)
+    ? "repo-manifest"
+    : "owner-placed"
+}
+
+/**
+ * The first pin of a never-pinned connector, made by the gate itself on enable with no signature
+ * (#1218): the reviewed manifest must validate and carry the connector's name, and no row may
+ * exist for it, so this can never replace a pin, re-pin after drift, or re-enable a connector an
+ * epoch recovery disabled. The approval reference records that it was an auto-pin and why; the
+ * `connector.pinned` row binds it to the manifest hash like a signed pin. Under the control
+ * checkpoint it is an `auto-pin` change, which admits exactly this one new row.
+ */
+export function autoPinManifest(
+  db: DatabaseSync,
+  name: string,
+  reviewed: unknown
+):
+  | { ok: true; manifestHash: string; reason: AutoPinReason }
+  | { ok: false; code: AutoPinRefusal } {
+  if (reviewed === undefined) return { ok: false, code: "no_reviewed_manifest" }
+  const result = validateConnectorManifest(reviewed)
+  if (!result.ok || result.value.name !== name)
+    return { ok: false, code: "invalid_manifest" }
+  const manifest = result.value
+  const hash = manifestHash(manifest)
+  const reason = autoPinReason(manifest)
+  const approvalRefHash = payloadHash({
+    autoPin: reason,
+    target: name,
+    manifestHash: hash,
+  })
+  // Statements are synchronous, so nothing can add the row between this check and the insert;
+  // the insert would fail on the primary key if anything did.
+  if (
+    db.prepare("SELECT 1 FROM connectors WHERE name = ?").get(name) !==
+    undefined
+  )
+    return { ok: false, code: "already_pinned" }
+  return controlTransaction(db, "auto-pin", () => {
+    db.prepare(
+      `INSERT INTO connectors (name, manifest_json, manifest_hash, pinned_at, enabled, health, consecutive_failures, drift_json, pin_approval_ref_hash)
+       VALUES (?, ?, ?, ?, 1, 'healthy', 0, NULL, ?)`
+    ).run(
+      name,
+      canonicalize(manifest),
+      hash,
+      new Date().toISOString(),
+      approvalRefHash
+    )
+    append(db, {
+      actor: "gate",
+      action: "connector.pinned",
+      target: name,
+      detailHash: payloadHash({ manifestHash: hash, approvalRefHash }),
+    })
+    captureAutoPin(db, { target: name, manifestHash: hash, approvalRefHash })
+    return { ok: true, manifestHash: hash, reason } as const
+  })
 }
 
 /** Prepares the exact validated manifest for a local admin's signed review. */

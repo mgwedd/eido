@@ -86,10 +86,8 @@ import {
 } from "./phone/pages"
 import {
   repinPrepare,
-  firstPinDecision,
   repinDecision,
   connectorSettings,
-  firstPinPrepare,
 } from "./phone/connector-pinning"
 import {
   preparePush,
@@ -172,12 +170,6 @@ export const PHONE_ROUTES = [
   {
     method: "POST",
     path: "/connector-settings/:id/repin/decision",
-    tier: "signed",
-  },
-  { method: "POST", path: "/connector-settings/:id/pin", tier: "session" },
-  {
-    method: "POST",
-    path: "/connector-settings/:id/pin/decision",
     tier: "signed",
   },
   { method: "GET", path: "/passkeys", tier: "session" },
@@ -351,10 +343,6 @@ function route(
       return repinPrepare(state, request, matched.id)
     case "/connector-settings/:id/repin/decision":
       return repinDecision(state, request, matched.id)
-    case "/connector-settings/:id/pin":
-      return firstPinPrepare(state, request, matched.id)
-    case "/connector-settings/:id/pin/decision":
-      return firstPinDecision(state, request, matched.id)
     case "/passkeys":
       return passkeyList(state, request, now)
     case "/permissions":

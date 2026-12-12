@@ -91,10 +91,8 @@ export type GateState = {
   messages?: MessagesReader
   /** The stack supervisor's client (ADR 0009); `GET /settings/stack` reads through it. */
   supervisor?: SupervisorClient
-  /** The owner's placed reviewed manifest for a connector (#97); `GET /settings` lists the unpinned ones. */
+  /** The reviewed manifest a never-pinned connector is auto-pinned from on connect (#1218). */
   reviewedManifest?: (connector: string) => unknown
-  /** The connector names with a reviewed manifest placed (#627). */
-  reviewedManifests?: () => string[]
 }
 
 const MAX_ERRORS = 50
@@ -601,7 +599,8 @@ export function controlHandler(gate: () => GateState, now: Clock): Handler {
       request,
       state.db,
       state.probes,
-      () => now().getTime()
+      () => now().getTime(),
+      state.reviewedManifest
     )
     if (connected !== undefined) return connected
     const google = await googleControlRoute(request, state.google, () =>

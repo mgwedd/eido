@@ -279,7 +279,7 @@ describe("buildReport", () => {
       "serve via https://eido.example.invalid: gate ok, core ok"
     )
     expect(report).toContain(
-      "simplefin: degraded, 2 failures egress refused (connector_unknown) [connector_unknown: The connector is not pinned in the gate. Pin it on /connectors.]"
+      "simplefin: degraded, 2 failures egress refused (connector_unknown) [connector_unknown: The connector is not pinned in the gate. Connect it on /connectors; the gate pins its reviewed manifest when it does.]"
     )
     expect(report).toContain("loopback core: down (1 ms)")
     expect(report).toContain("core log: missing")

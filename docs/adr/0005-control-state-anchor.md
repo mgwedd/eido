@@ -39,6 +39,17 @@ The assertions for existing `connector.pinned` and `policy.set` changes were not
 
 If a checkpoint is lost, damaged, stale, or mismatched, keep routing and external execution disabled. Recovery requires a local administrator to inspect the DB and audit export, establish a new installation epoch with an owner presence ceremony, and re-sign every active connector and policy. An old checkpoint or DB backup must not silently replace the current epoch. Backup/restore of the anchor and DB as a pair, plus a monotonic anti-rollback mechanism for the anchor itself, need Mac-host tests before claiming protection against administrator-level rollback; the #189 attacker cannot alter the anchor.
 
+### Amendment: unsigned first pins (#1218)
+
+With the owner's approval, the first pin of a connector no longer needs a passkey. When a connector is connected and has no row, the gate pins its reviewed manifest itself: the committed manifest in `@eido/schemas`, or a valid one the owner placed in `reviewed-manifests/` on the Mac. This relaxes the "never enable a connector without a signature" rule above for that one case only.
+
+- The checkpoint has an `auto-pin` change kind. It may add exactly one new connector row, unsigned (`pin_approval_id` null), whose manifest hash and approval reference match the pin the gate captured in that transaction, and change nothing else: no other connector, value, roster, approval or assertion. Any other shape is refused as an unsigned control change, and no other kind may carry a captured auto-pin.
+- The protected record keeps an `autoPins` list (target, manifest hash, approval-reference hash). An unsigned row is anchored only when it matches an entry there; a row planted in the database with an auto-pin-shaped reference does not match the checkpoint and is refused like any forged row.
+- The approval reference is a hash of the reason (`repo-manifest` or `owner-placed`), target and manifest hash, and the `connector.pinned` audit row (actor `gate`) carries it.
+- An invalid manifest, or one whose name does not match, is refused and the connector stays off.
+- Re-pinning after drift is unchanged: it is a signed `manifest.pin` ceremony, and an unsigned re-pin of an existing row is refused. A signed re-pin drops the connector's `autoPins` entry.
+- Epoch recovery keeps no `autoPins` entries: recovered auto-pinned connectors stay disabled like any other unsigned row.
+
 ## Rejected alternatives and dependencies
 
 - An in-DB approval lookup, SQLite trigger, or unkeyed audit hash shares the attacker's write authority and cannot distinguish the forged state.

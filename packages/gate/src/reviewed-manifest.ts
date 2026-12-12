@@ -4,13 +4,13 @@ import { validateConnectorManifest } from "@eido/schemas"
 import { REVIEWED_MANIFEST_DIR } from "./internal/repin"
 
 // `pnpm --filter @eido/gate reviewed-manifest <manifest.json | ->`: run on the Mac, as the gate
-// user, to place the manifest the owner has reviewed where pin and re-pin read it (#497, #97, #627). It
+// user, to place the manifest the owner has reviewed where the auto-pin and re-pin read it (#497, #97, #1218). It
 // checks the manifest against the connector manifest schema and writes
 // `reviewed-manifests/<connector>.json` in the gate's data dir. The gate imports nothing from
 // core, so core prints the current manifest (`pnpm --filter @eido/core connector-manifest
 // <connector>`) and this command receives it from a file or, with `-`, from stdin. It never
-// touches the pin: the gate still checks the name, the version and the tool names when the owner
-// starts a pin or re-pin, and only a passkey assertion changes the pin.
+// touches the pin: a never-pinned connector is pinned from it, unsigned, when it is connected,
+// after the gate checks it and its name; an existing pin changes only by a signed re-pin.
 
 export const DATA_DIR_ENV = "EIDO_GATE_DATA_DIR"
 
@@ -71,7 +71,7 @@ export function placeReviewedManifest(
   }
   output.out(`Placed ${manifest.name} version ${manifest.version} at ${target}`)
   output.out(
-    "Open Connectors on the phone and choose Review and pin, or Review and re-pin."
+    "Connect the connector to pin it, or open Connectors and choose Review and re-pin if it was disabled for drift."
   )
   return 0
 }

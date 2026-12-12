@@ -354,16 +354,10 @@ export async function connect(
     google === undefined ? (deps.vault ?? selectVault(env, io)) : undefined
   if (google === undefined && vault === undefined) return 2
   const client = createConnectClient({ socketPath })
-  // Check the gate before asking for any secret: the connector must be pinned, and the gate
-  // must be running to check it afterwards.
+  // Check the gate before asking for any secret: it must be running to check the connector
+  // afterwards. A connector with no pin is pinned by the gate on that check (#1218).
   try {
-    const health = await client.health()
-    if (!health.connectors.some((connector) => connector.name === name)) {
-      io.err(
-        `${name} is not pinned in the gate. Pin its reviewed manifest first.`
-      )
-      return 1
-    }
+    await client.health()
   } catch (error) {
     io.err(
       error instanceof GateUnavailableError

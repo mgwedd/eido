@@ -292,7 +292,8 @@ test("an explicit owner reconnect recovers after granting EventKit access", asyn
         state.db,
         APPLE_CONNECTOR,
         { [APPLE_CONNECTOR]: appleProbe(granted) },
-        Date.now
+        Date.now,
+        undefined
       )
     ).status
   ).toBe(200)
