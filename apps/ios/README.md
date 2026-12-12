@@ -8,8 +8,9 @@ What is in this version:
 - Unlock with Face ID. Every signature asks for a fresh Face ID match.
 - Typed Ask: send a question, read the answer with its citations, search coverage and counts, and search past conversations.
 - Today, Queue, Activity and Settings open the web app in Safari.
+- Push notifications: the app registers with APNs, tells the gate its token, and opens the matching approval in the web app when you tap a notification.
 
-Left out on purpose: voice controls, follow-up proposals, the queue badge, push notifications and the recovery flow. None of them exist behind a control.
+Left out on purpose: voice controls, follow-up proposals, the queue badge and the recovery flow. None of them exist behind a control.
 
 ## Build
 
@@ -64,7 +65,36 @@ The app builds the same envelope a platform authenticator would. Binary fields a
 - The signature is DER ECDSA P-256 SHA-256 over `authenticatorData || SHA-256(clientDataJSON)`.
 - The credential id is `base64url(SHA-256(SPKI DER))`, and the public key is sent as SPKI DER.
 
-Routes used: `POST /api/gate/passkey/enroll/options`, `POST /api/gate/device/enroll`, `POST /api/gate/auth/login/options`, `POST /api/gate/auth/login`, `GET /api/gate/passkey/status`, `POST /api/core/ask`, `GET /api/core/conversations/search` and `GET /api/core/conversations/:id`.
+Routes used: `POST /api/gate/passkey/enroll/options`, `POST /api/gate/device/enroll`, `POST /api/gate/auth/login/options`, `POST /api/gate/auth/login`, `GET /api/gate/passkey/status`, `POST /api/core/ask`, `GET /api/core/conversations/search`, `GET /api/core/conversations/:id`, `POST /api/gate/push/apns` and `GET /api/gate/approvals`.
+
+## Push and approvals
+
+- After unlock the app asks for permission to show alerts, registers for remote notifications and sends the hex token to `POST /api/gate/push/apns` with the device session. A new token (the system rotates it) is sent again; an unchanged one is not. A failed send is retried the next time the session opens. The gate keeps one live token per device.
+- If you decline alerts the app sends no token, so the gate has nothing to push to.
+- A payload is accepted only when it has exactly the gate's shape: top-level keys `aps`, `category`, `id` and `v` (1), a known category (`approval_waiting`, `recovery_started`, `execution_not_run`), and an `aps` dictionary with nothing beyond the category, `mutable-content` and a `loc-key` alert for the same category. Anything else is ignored: no banner, no tap handling. The payload carries no message text; the banner text comes from the app's own `Localizable.strings`.
+- Tapping a notification fetches the pending approvals from the gate (`GET /api/gate/approvals`, never the payload) and opens the web app: the card whose id matches, else the only pending approval, else the queue when several are waiting. With nothing pending the app says so in a plain message. The gate's push `id` is a fresh id per event, not an approval id, so today the single-pending and queue routes are the ones that run; the match applies once the gate sends approval ids. Approvals are signed in the web app, not here.
+- A tap that arrives while the app is locked or still launching waits for the unlock, then runs.
+- When the gate refuses the session (revoked or signed out) the app checks the session, which sends it back to enrolment; at that point it unregisters from remote notifications and clears delivered notifications. The gate removes a device's tokens when the device is revoked, and drops a token that APNs reports as dead. The gate has no unregister route, so a device that only locks keeps its token until one of those happens.
+- The `aps-environment` entitlement is `development` in `Eido/Eido.entitlements`. Automatic signing swaps in `production` for an archive distributed through TestFlight.
+
+## TestFlight
+
+Needs an Apple Developer Program team and an app record for `dev.eido.Eido` in App Store Connect. Nothing about the team is committed: the team id lives in `Config/Local.xcconfig` (ignored by git), and no key or profile is stored in the repo.
+
+1. Copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and put your 10 character team id in `DEVELOPMENT_TEAM`.
+2. Sign in to your Apple ID in Xcode (Settings > Accounts) so automatic signing can create the distribution certificate and profile, including the Push Notifications capability.
+3. Archive:
+
+   ```bash
+   cd apps/ios
+   scripts/archive.sh
+   ```
+
+   This runs `xcodegen`, then `xcodebuild archive -scheme Eido -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates`, and writes `build/Eido.xcarchive`.
+4. Upload: open the archive in Xcode (Window > Organizer, Distribute App, App Store Connect), or run `scripts/archive.sh --upload`, which archives and then runs `xcodebuild -exportArchive` with an options file it writes under `build/` from your team id.
+5. In App Store Connect, wait for processing, add yourself as an internal tester and install from the TestFlight app.
+
+The archive compiles without a team (checked with `CODE_SIGNING_ALLOWED=NO`). Signing, upload, APNs delivery and the TestFlight install need your team and a real device, and are checked under #1181.
 
 ## Limits
 
