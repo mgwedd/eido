@@ -8,8 +8,9 @@ What is in this version:
 - Unlock with Face ID. Every signature asks for a fresh Face ID match.
 - Typed Ask: send a question, read the answer with its citations, search coverage and counts, and search past conversations.
 - Today, Queue, Activity and Settings open the web app in Safari.
+- "Ask Eido" in Siri and Shortcuts: speaks Eido's answer to one question, read-only. It needs the iPhone unlocked and an enrolled device, sends `readOnly: true`, and never acts on a proposal; a request to change something is answered in words only.
 
-Left out on purpose: voice controls, follow-up proposals, the queue badge, push notifications and the recovery flow. None of them exist behind a control.
+Left out on purpose: voice controls in the app, follow-up proposals, the queue badge, push notifications and the recovery flow. None of them exist behind a control.
 
 ## Build
 
@@ -52,7 +53,7 @@ The server address must be exactly the origin the web app is served from. The ga
 - There is no software-key fallback. A device without a Secure Enclave and Face ID (the simulator) cannot enrol and says so.
 - The session is the gate's cookie pair, kept by `URLSession` in the system cookie storage. The app sends no bearer token and reads no token.
 - `UserDefaults` holds the server address, whether the device is enrolled, and why it is not (revoked or key lost). None of it is secret.
-- The Ask thread lives in memory and is dropped when the session ends or the app locks. Nothing is written to disk and the app writes no logs, so no question, answer or search text is logged.
+- The Ask thread lives in memory and is dropped when the session ends or the app locks. Nothing is written to disk and the app writes no logs, so no question, answer or search text is logged. The Siri intent keeps nothing: it sends the question and speaks the answer.
 - The recovery key lives in memory on its own screen, until you confirm you stored it.
 
 ## Wire format
@@ -64,7 +65,7 @@ The app builds the same envelope a platform authenticator would. Binary fields a
 - The signature is DER ECDSA P-256 SHA-256 over `authenticatorData || SHA-256(clientDataJSON)`.
 - The credential id is `base64url(SHA-256(SPKI DER))`, and the public key is sent as SPKI DER.
 
-Routes used: `POST /api/gate/passkey/enroll/options`, `POST /api/gate/device/enroll`, `POST /api/gate/auth/login/options`, `POST /api/gate/auth/login`, `GET /api/gate/passkey/status`, `POST /api/core/ask`, `GET /api/core/conversations/search` and `GET /api/core/conversations/:id`.
+Routes used: `POST /api/gate/passkey/enroll/options`, `POST /api/gate/device/enroll`, `POST /api/gate/auth/login/options`, `POST /api/gate/auth/login`, `GET /api/gate/passkey/status`, `POST /api/core/ask`, `POST /api/core/voice/turn`, `GET /api/core/conversations/search` and `GET /api/core/conversations/:id`.
 
 ## Limits
 

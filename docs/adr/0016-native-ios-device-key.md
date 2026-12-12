@@ -44,6 +44,8 @@ The owner's idea: a voice match plus a passphrase counts as authentication. It d
   - the result is the app's own say-so: there is no key behind it that the gate could check, so a compromised or modified app could claim a match it never made.
     A biometric device-key signature is bound to hardware the attacker does not hold and to a fresh, single-use challenge, so a recording or an overheard phrase gains nothing.
 
+- Built in #1193: a voice turn (`POST /api/core/voice/turn`, `docs/reference/behavior.md`) answers a spoken question through the Ask pipeline on the local model only (task kind `voice.turn`, off the remote-eligible list). It executes nothing: a write comes back as a proposal for the device-key step. The Siri App Intent sends `readOnly: true`, so a turn started from Siri, which can run from a locked phone, reads only and proposes nothing.
+
 ## Decision 3: session shape, revocation and push
 
 - **The same session cookie.** A device-key login or enrolment sets the same `eido_gate_session` cookie (`Path=/api/gate; HttpOnly; Secure; SameSite=Strict`, 12 hours) and web session cookie as a passkey. `URLSession` keeps them in `HTTPCookieStorage`; the app never reads them. No bearer token is added: one session model, one expiry, one revocation path. POSTs need `application/json`, as for the PWA.

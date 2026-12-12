@@ -70,6 +70,14 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - A proposed settings change shows as a card with its from and to values and the ceremony that makes it. A tool-limit card is signed in place with your passkey; a connector re-pin card opens Connectors. Nothing changes until you sign.
 - Asked through the assistant role, settings mode only reads; it proposes nothing.
 
+## Voice turns
+
+- `POST /api/core/voice/turn` takes `{ "transcript": "...", "readOnly"?: true }` and answers `{ "status", "spoken", "proposals"?, "reason"? }`. It runs the Ask pipeline above on one spoken question, with no conversation, and returns the answer as speech: citation tags removed and at most 600 characters.
+- Every model call of a voice turn carries the task kind `voice.turn`, which is not on the remote-eligible list. A voice turn always runs on the local model, whatever bucket you sign.
+- A voice turn executes no write. A settings change you ask for comes back as a proposal, for the passkey or Face ID step like any other card.
+- The role comes from the role assertion, as for Ask (ADR 0010): with a role key set, a turn with no valid assertion is refused, and an assistant turn gets the read tools and no proposal. `readOnly: true` does the same for the owner. The Siri shortcut on the iPhone always sends it.
+- Core logs one `voice.turn` record per turn with the route and outcome (`answered`, `no_match`, `refused`, `invalid` or `failed`) under the request id. The transcript, the answer and any error text are never logged or audited.
+
 ## Settings toolkit
 
 - Core has a settings toolkit (ADR 0015): `docs`, `tools` and `settings_read` read, and `tool_limit_prepare` and `connector_pin_prepare` propose. No tool changes a setting. A proposal names the signed ceremony; the change happens only when you sign it with your passkey.
