@@ -630,9 +630,10 @@ describe("connector_pin_prepare", () => {
   })
 
   it("proposes the first pin of a reviewed manifest the gate lists, naming its tools", async () => {
-    const result = await connect(
-      fakeGate({ view: UNPINNED_VIEW })
-    ).callTool("connector_pin_prepare", { connector: "gmail" })
+    const result = await connect(fakeGate({ view: UNPINNED_VIEW })).callTool(
+      "connector_pin_prepare",
+      { connector: "gmail" }
+    )
     expect(result.structuredContent).toEqual({
       proposal: {
         what: "connector gmail manifest",

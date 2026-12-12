@@ -154,6 +154,12 @@ function SettingsProposalCard({
   busy: boolean
   onSign: () => void
 }) {
+  /** The tools a first-pin card lists; undefined for every other card. */
+  const pinTools =
+    proposal.ceremony.purpose === "manifest.pin" &&
+    signedOnCard(proposal.ceremony)
+      ? proposal.ceremony.payload.operations
+      : undefined
   const ended =
     state === undefined || state.status === "signing"
       ? undefined
@@ -178,7 +184,7 @@ function SettingsProposalCard({
           <dd className="font-mono">{proposal.ceremony.purpose}</dd>
         </dl>
         {proposal.ceremony.purpose === "manifest.pin" &&
-        !("operations" in proposal.ceremony.payload) ? (
+        pinTools === undefined ? (
           <Link
             href="/connectors"
             className="inline-flex min-h-11 items-center underline underline-offset-4"
@@ -190,21 +196,20 @@ function SettingsProposalCard({
           <ReviewFoldersLink request={proposal.ceremony.payload} />
         ) : (
           <>
-            {proposal.ceremony.purpose === "manifest.pin" &&
-              "operations" in proposal.ceremony.payload && (
-                <ul
-                  aria-label="Tools in the manifest"
-                  className="flex flex-wrap gap-1"
-                >
-                  {proposal.ceremony.payload.operations.map((name) => (
-                    <li key={name}>
-                      <Badge variant="outline" className="font-mono">
-                        {name}
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-              )}
+            {pinTools !== undefined && (
+              <ul
+                aria-label="Tools in the manifest"
+                className="flex flex-wrap gap-1"
+              >
+                {pinTools.map((name) => (
+                  <li key={name}>
+                    <Badge variant="outline" className="font-mono">
+                      {name}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
             {state?.status !== "saved" && (
               <Button className="min-h-11" disabled={busy} onClick={onSign}>
                 Sign with passkey

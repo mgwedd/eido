@@ -10,6 +10,7 @@ import {
   type ParsedArgs,
   type ToolConfig,
   type ToolConfigTable,
+  type ToolResult,
   type ToolDefinition,
   type ToolKind,
 } from "./registry"
@@ -360,11 +361,13 @@ export function createConnectorPinPrepareTool(
       args.connector.length <= 64
         ? { ok: true, value: { connector: args.connector } }
         : { ok: false, reason: "connector must be a connector name" },
-    run: async ({ connector }) => {
+    run: async ({ connector }): Promise<ToolResult> => {
       const view = await gate.view()
       const found = view.connectors.find((entry) => entry.name === connector)
       if (found === undefined) {
-        const unpinned = view.unpinned?.find((entry) => entry.name === connector)
+        const unpinned = view.unpinned?.find(
+          (entry) => entry.name === connector
+        )
         if (unpinned === undefined)
           return {
             type: "text",
