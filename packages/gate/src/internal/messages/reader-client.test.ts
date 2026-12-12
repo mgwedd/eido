@@ -75,6 +75,7 @@ unix("the Messages reader client", () => {
         return ok({ buildSha256: "d".repeat(64), fullDiskAccess: true })
       if (op === "conversations") return ok({ conversations: CONVERSATIONS })
       if (op === "sync") return ok(page)
+      if (op === "tail") return ok({ messages: [textMessage(9, CHAT_A, "x")] })
       return ok({ present: ["msg-7"] })
     })
     const client = createMessagesReader(reader.socketPath, TEST_OWNER_UID)
@@ -87,11 +88,13 @@ unix("the Messages reader client", () => {
     expect(await client.present([CHAT_A], ["msg-7", "msg-8"])).toEqual([
       "msg-7",
     ])
+    expect(await client.tail(CHAT_A, 5)).toEqual([textMessage(9, CHAT_A, "x")])
     expect(reader.requests).toEqual([
       { op: "status" },
       { op: "conversations" },
       { op: "sync", chats: [CHAT_A, CHAT_B], cursor: null, limit: 50 },
       { op: "present", chats: [CHAT_A], guids: ["msg-7", "msg-8"] },
+      { op: "tail", chat: CHAT_A, limit: 5 },
     ])
   })
 

@@ -91,6 +91,11 @@ final class ServerTests: XCTestCase {
       ReaderFrame.encode(
         try requestBody(["op": "present", "chats": [directChat], "guids": ["msg-0001"]])))
     XCTAssertEqual(try result(try replyBody(present))["present"] as? [String], ["msg-0001"])
+    let tail = exchange(
+      server,
+      ReaderFrame.encode(try requestBody(["op": "tail", "chat": directChat, "limit": 1])))
+    let tailed = try XCTUnwrap(try result(try replyBody(tail))["messages"] as? [[String: Any]])
+    XCTAssertEqual(tailed.map { $0["guid"] as? String }, ["msg-0011"])
   }
 
   func testTheOwnerMayUseStatusAndDoctorOnly() throws {
@@ -104,6 +109,7 @@ final class ServerTests: XCTestCase {
       ["op": "conversations"],
       ["op": "sync", "chats": [directChat], "cursor": NSNull(), "limit": 10],
       ["op": "present", "chats": [directChat], "guids": ["msg-0001"]],
+      ["op": "tail", "chat": directChat, "limit": 1],
     ]
     for request in refused {
       let reply = exchange(server, ReaderFrame.encode(try requestBody(request)))

@@ -264,6 +264,56 @@ final class ChatDBSyncTests: XCTestCase {
   }
 }
 
+final class ChatDBTailTests: XCTestCase {
+  func testTheNewestMessagesOfOneChatComeNewestFirstAndOnlyThatChat() throws {
+    let fixture = try standardFixture()
+    let tail = try ChatDB(path: fixture.path).tail(chat: directChat, limit: 3)
+    // The direct chat has messages 1, 2, 4, 5 and 11 to return (3 is empty, 10 is deleted).
+    XCTAssertEqual(tail.map(\.guid), ["msg-0011", "msg-0005", "msg-0004"])
+    XCTAssertEqual(Set(tail.map(\.chat)), [directChat])
+  }
+
+  func testALimitAboveTheRowsReturnsEveryReturnableMessage() throws {
+    let fixture = try standardFixture()
+    let tail = try ChatDB(path: fixture.path).tail(chat: directChat, limit: 50)
+    XCTAssertEqual(
+      tail.map(\.guid), ["msg-0011", "msg-0005", "msg-0004", "msg-0002", "msg-0001"])
+  }
+
+  func testAChatWithNoMessagesIsEmpty() throws {
+    let fixture = try standardFixture()
+    XCTAssertEqual(try ChatDB(path: fixture.path).tail(chat: quietChat, limit: 5), [])
+  }
+
+  func testDeliveryIsOnlyForMessagesTheOwnerSentAndAnErrorWinsOverSent() throws {
+    let db = try FixtureDB()
+    let alex = try db.handle("alex@example.invalid")
+    let direct = try db.chat(directChat, style: 45, handles: [alex])
+    // Newest last: a received message, then four of the owner's.
+    try db.message("in-0001", chat: direct, at: 0, ["text": "lorem", "handle_id": alex, "is_sent": 1])
+    try db.message("out-pending", chat: direct, at: 10, ["text": "ipsum", "is_from_me": 1])
+    try db.message(
+      "out-sent", chat: direct, at: 20, ["text": "dolor", "is_from_me": 1, "is_sent": 1])
+    try db.message(
+      "out-failed", chat: direct, at: 30, ["text": "sit", "is_from_me": 1, "error": 22])
+    try db.message(
+      "out-failed-after-sent", chat: direct, at: 40,
+      ["text": "amet", "is_from_me": 1, "is_sent": 1, "error": 4])
+    let tail = try ChatDB(path: db.path).tail(chat: directChat, limit: 10)
+    let delivery = Dictionary(uniqueKeysWithValues: tail.map { ($0.guid, $0.delivery ?? "none") })
+    XCTAssertEqual(delivery["in-0001"], "none")
+    XCTAssertEqual(delivery["out-pending"], "none")
+    XCTAssertEqual(delivery["out-sent"], "sent")
+    XCTAssertEqual(delivery["out-failed"], "failed")
+    XCTAssertEqual(delivery["out-failed-after-sent"], "failed")
+  }
+
+  func testAMissingDeliveryColumnIsASchemaMismatch() throws {
+    let fixture = try FixtureDB(omitting: "message.is_sent")
+    XCTAssertThrowsError(try ChatDB(path: fixture.path).tail(chat: directChat, limit: 1))
+  }
+}
+
 final class ChatDBReadTests: XCTestCase {
   func testConversationsListMetadataNewestFirst() throws {
     let fixture = try standardFixture()

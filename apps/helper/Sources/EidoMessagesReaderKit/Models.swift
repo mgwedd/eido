@@ -89,6 +89,7 @@ public struct Message: Equatable, Encodable {
   public var editedAt: String?
   public var content: MessageContent
   public var attachments: [AttachmentInfo]
+  public var delivery: String?
   public var replyTo: String?
 }
 

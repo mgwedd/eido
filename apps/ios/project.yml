@@ -19,9 +19,12 @@ targets:
     platform: iOS
     sources:
       - path: Eido
+        excludes:
+          - Eido.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.eido.Eido
+        CODE_SIGN_ENTITLEMENTS: Eido/Eido.entitlements
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Eido
         INFOPLIST_KEY_NSFaceIDUsageDescription: Eido uses Face ID to sign you in and to confirm that it is you.

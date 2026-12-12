@@ -260,7 +260,7 @@ final class AppModel {
         return true
     }
 
-    private func gateClient() -> GateClient? {
+    func gateClient() -> GateClient? {
         guard let origin else { return nil }
         return GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
     }

@@ -190,6 +190,13 @@ export type SessionBridgeRequest =
       idempotencyKey?: string
     }
   | { op: "file"; request: unknown; sha256: string }
+  | {
+      op: "messages_send"
+      to: string
+      service: "iMessage" | "SMS"
+      text: string
+      idempotencyKey: string
+    }
   | { op: "status" }
 
 export type SessionBridgeCall = {
@@ -420,7 +427,10 @@ export function createSessionBridge(
  */
 export async function bridgeStdout(
   bridge: SessionBridge,
-  request: Extract<SessionBridgeRequest, { op: "things" | "file" }>,
+  request: Extract<
+    SessionBridgeRequest,
+    { op: "things" | "file" | "messages_send" }
+  >,
   options: SessionBridgeCall
 ): Promise<Buffer> {
   const checked = validateGateSessionBridgeResponse(
