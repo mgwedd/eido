@@ -5,7 +5,15 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { AskView } from "../components/ask-view"
 import AskPage from "../app/(shell)/ask/page"
 import { consumeAskFocus, requestAskFocus } from "../lib/shortcuts"
-import { answered, noMatch, refused } from "./fixtures/ask"
+import { FakeCredential, stubPasskey } from "./admin-webauthn"
+import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
+import {
+  answered,
+  noMatch,
+  refused,
+  settingsAnswered,
+  toolLimitsPrepared,
+} from "./fixtures/ask"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -389,3 +397,51 @@ test("without a focus request the field is not focused on mount", async () => {
   await render()
   expect(container.querySelector("input")).not.toBe(document.activeElement)
 })
+
+test(
+  "a tool-limit card signs the proposed table with the passkey, and a re-pin card links to Connectors",
+  async () => {
+    const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
+    const fetcher = vi.fn<typeof fetch>((url) =>
+      Promise.resolve(
+        Response.json(
+          url === "/api/core/ask"
+            ? settingsAnswered
+            : url === "/api/gate/permissions/tools/prepare"
+              ? toolLimitsPrepared
+              : { saved: true }
+        )
+      )
+    )
+    stubFetch(fetcher)
+    await render()
+    await fill("Turn off the settings_read tool")
+    await send()
+    const cards = () =>
+      container.querySelector('[aria-label="Settings proposals"]')
+    expect(cards()?.querySelector("a")?.getAttribute("href")).toBe(
+      "/connectors"
+    )
+    expect(cards()?.textContent).toContain("manifest.pin")
+    await click("Sign with passkey")
+    await waitUntil(
+      () =>
+        cards()?.querySelector('[role="status"]')?.textContent ===
+        "Signed and saved.",
+      "the card never said it was saved"
+    )
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(cards()?.querySelectorAll("button")).toHaveLength(0)
+    expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
+      "/api/core/ask",
+      "/api/gate/permissions/tools/prepare",
+      "/api/gate/permissions/tools/complete",
+    ])
+    await send()
+    expect(cards()?.querySelector('[role="status"]')).toBeNull()
+    expect(
+      [...(cards()?.querySelectorAll("button") ?? [])].map((b) => b.textContent)
+    ).toEqual(["Sign with passkey"])
+  },
+  WAITING_TEST_TIMEOUT_MS
+)

@@ -8,7 +8,14 @@ import { randomBytes } from "node:crypto"
 
 /** Where a block came from. Core writes it; it is never taken from the material itself. */
 export type MaterialSource =
-  "mail" | "message" | "attachment" | "document" | "assistant" | "summary"
+  | "mail"
+  | "message"
+  | "attachment"
+  | "document"
+  | "assistant"
+  | "summary"
+  /** A settings tool's result: it can echo user-written strings (ADR 0015). */
+  | "tool"
 
 export interface MaterialMeta {
   source: MaterialSource

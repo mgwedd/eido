@@ -66,7 +66,9 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 - The Ask panel answers from your local index with the local model. It cites the items it used.
 - It can draft a proposal, which becomes an intent waiting for your approval like any other. It cannot execute a write and cannot change settings.
-- The settings toolkit below is not offered in the panel yet.
+- A question about your settings (connectors, tool limits, permissions, passkeys, push) runs in settings mode on the local model with the settings toolkit below. It never runs on a remote model.
+- A proposed settings change shows as a card with its from and to values and the ceremony that makes it. A tool-limit card is signed in place with your passkey; a connector re-pin card opens Connectors. Nothing changes until you sign.
+- Asked through the assistant role, settings mode only reads; it proposes nothing.
 
 ## Settings toolkit
 

@@ -1,6 +1,6 @@
 # 0015: The settings toolkit proposes, the owner approves
 
-Status: accepted (#1163). The core toolkit and its gate routes are built; the Ask wiring and the rest are listed under Not built.
+Status: accepted (#1163). The core toolkit, its gate routes and the Ask settings mode with its proposal cards are built; the rest is listed under Not built.
 Related: ADR 0003, 0009, 0012
 
 ## Context
@@ -26,7 +26,6 @@ The Ask panel should answer "what does this setting do" and help the owner chang
 
 These need a gate change or a design choice the owner has not made, so they are left out and nothing stubs them:
 
-- Routing Ask into a settings mode on the local model, and the proposal cards in the thread. `createGateSettingsToolkit` exists in core but nothing calls it yet, so the Ask panel offers none of these tools.
 - Tools for stack settings. They live behind the supervisor relay, not the data-plane listener.
 - A first pin for a connector that has never been pinned. It needs the reviewed manifests the phone lists, which the settings view does not carry.
 
@@ -34,4 +33,8 @@ These need a gate change or a design choice the owner has not made, so they are 
 
 - Adding a tool is a registry entry with a kind; its defaults follow from the kind, and a test asserts the default table.
 - The injection posture is one function (`isOffered`), checked on every list and call.
-- Tool results that echo user-controlled strings must be fenced when the Ask loop feeds them back to the model; the loop is not built yet, so this is a requirement on it.
+- The Ask settings mode (`packages/core/src/ask/settings.ts`, task kind `ask.settings`) fences every tool call's arguments and result as `source="tool"` material before the next step sees it. The turn's posture is read from its own prompt parts, so after the first result only read tools are offered. A tool-limit change is therefore proposed only from the owner's question, in the first step.
+- `ask.settings` is not remote-eligible, and its prompt is always prompt parts, which the remote provider refuses, so a settings turn never leaves the Mac.
+- The assistant role (ADR 0010) is offered the read tools only and gets no proposal; a missing or unverifiable role assertion counts as the assistant.
+- Core returns each proposal on the Ask response; it never posts a ceremony. The web panel signs a `policy.set` tool-limit card itself: it prepares the proposed table on the gate, checks on the device that the prepared table, hash and challenge match, then asks for the passkey. A `manifest.pin` card links to the Connectors page, which runs the re-pin ceremony.
+- A tool-limit proposal carries the whole table as the gate reported it during the turn. If the table changes before the owner signs, the signed table replaces it; the card shows the from and to values the owner signs.

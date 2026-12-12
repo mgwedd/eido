@@ -38,6 +38,11 @@
       "maxItems": 100
     },
     "possiblyTruncated": { "type": "boolean" },
+    "proposals": {
+      "type": "array",
+      "items": { "$ref": "ask-settings-proposal.schema.json" },
+      "maxItems": 4
+    },
     "reason": { "type": "string", "maxLength": 500 }
   },
   "required": [

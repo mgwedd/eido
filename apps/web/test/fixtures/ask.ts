@@ -1,4 +1,8 @@
-import type { CoreApiAskResponse } from "@eido/schemas"
+import type {
+  CoreApiAskResponse,
+  GateSettingsTools,
+  GateSettingsToolsPrepared,
+} from "@eido/schemas"
 
 export const answered: CoreApiAskResponse = {
   status: "answered",
@@ -67,4 +71,65 @@ export const refused: CoreApiAskResponse = {
 export const truncated: CoreApiAskResponse = {
   ...answered,
   possiblyTruncated: true,
+}
+
+/** The tool-limit table a settings proposal asks to sign. */
+export const toolLimits = {
+  tools: [{ name: "settings_read", enabled: false, approval: "none" }],
+} satisfies GateSettingsTools
+
+/** The gate's prepare answer for `toolLimits`: hash over the canonical table and challenge over the control array, from Python hashlib. */
+export const toolLimitsPrepared: GateSettingsToolsPrepared = {
+  id: "ctl-7",
+  purpose: "policy.set",
+  target: "settings-tools",
+  payloadHash:
+    "6c0e2505c10388c54ec2b4eeca61103083c711c88741b5c66f5d49b5b49160e0",
+  nonce: "N".repeat(43),
+  challenge: "XQOq-zHiQZei9T8ZIZ5d3-0OG8U73x2FGIRGlcavUIg",
+  table: {
+    tools: [{ approval: "none", enabled: false, name: "settings_read" }],
+  },
+}
+
+/** A settings-mode answer with a tool-limit card and a manifest re-pin card (#1163). */
+export const settingsAnswered: CoreApiAskResponse = {
+  status: "answered",
+  answer: "Sign the card to turn it off.",
+  citations: [],
+  coverage: {
+    searched: 0,
+    matched: 0,
+    readInFull: 0,
+    label: "read 0 of 0 matching messages in full",
+  },
+  facts: { matchCount: 0 },
+  figures: [],
+  followUps: [],
+  droppedTags: [],
+  possiblyTruncated: false,
+  proposals: [
+    {
+      what: "tool settings_read",
+      from: "enabled, approval none",
+      to: "disabled, approval none",
+      ceremony: {
+        purpose: "policy.set",
+        target: "settings-tools",
+        route: "/permissions/tools/prepare",
+        payload: toolLimits,
+      },
+    },
+    {
+      what: "connector notes manifest",
+      from: "pinned manifest, connector off",
+      to: "current manifest (1 added, 0 removed), connector on",
+      ceremony: {
+        purpose: "manifest.pin",
+        target: "notes",
+        route: "/connector-settings/notes/repin",
+        payload: {},
+      },
+    },
+  ],
 }
