@@ -35,7 +35,7 @@ describe("parseArgs", () => {
 
   it("refuses an unknown command or flag, and --background outside start", () => {
     expect(parseArgs([])).toBeUndefined()
-    expect(parseArgs(["restart"])).toBeUndefined()
+    expect(parseArgs(["reboot"])).toBeUndefined()
     expect(parseArgs(["dev", "--watch"])).toBeUndefined()
     expect(parseArgs(["stop", "--background"])).toBeUndefined()
     expect(parseArgs(["install", "--background"])).toBeUndefined()
@@ -404,8 +404,35 @@ describe("install and uninstall", () => {
     expect(w.launchctlCalls).toEqual([
       "print gui/501/com.eido.stack",
       "bootout gui/501/com.eido.stack",
+      "print gui/501/com.eido.stack",
       `bootstrap gui/501 ${PLIST}`,
     ])
+  })
+
+  it("waits for launchd to finish unloading the old job before loading it again", async () => {
+    const w = world({ agentLoaded: true, bootoutLag: 3 })
+    expect(await main(["install"], w.deps)).toBe(0)
+    expect(w.launchctlCalls).toEqual([
+      "print gui/501/com.eido.stack",
+      "bootout gui/501/com.eido.stack",
+      "print gui/501/com.eido.stack",
+      "print gui/501/com.eido.stack",
+      "print gui/501/com.eido.stack",
+      "print gui/501/com.eido.stack",
+      `bootstrap gui/501 ${PLIST}`,
+    ])
+    expect(w.err).toEqual([])
+  })
+
+  it("tries the bootstrap again when launchd refuses it just after an unload", async () => {
+    const w = world({ agentLoaded: true, bootoutLag: 10_000 })
+    expect(await main(["install"], w.deps)).toBe(1)
+    expect(w.err).toEqual([
+      "FAIL: launchctl bootstrap: Bootstrap failed: 5: Input/output error",
+    ])
+    expect(
+      w.launchctlCalls.filter((c) => c.startsWith("bootstrap"))
+    ).toHaveLength(3)
   })
 
   it("reports a failed bootstrap", async () => {
@@ -541,6 +568,31 @@ describe("heal", () => {
     expect(await main(["heal"], w.deps)).toBe(0)
     expect(w.out).toEqual([])
     expect(w.builds()).toBe(1)
+  })
+})
+
+describe("restart", () => {
+  it("stops the stack and loads the login agent again, whose boot starts the new code", async () => {
+    const w = world()
+    expect(await main(["install"], w.deps)).toBe(0)
+    await main(["prod", "--background"], w.deps)
+    w.launchctlCalls.length = 0
+    expect(await main(["restart"], w.deps)).toBe(0)
+    expect(w.procs.filter((p) => p.alive)).toEqual([])
+    expect(w.launchctlCalls).toContain("bootout gui/501/com.eido.stack")
+    expect(w.launchctlCalls.at(-1)).toBe(`bootstrap gui/501 ${PLIST}`)
+    expect(w.builds()).toBe(1)
+    expect(w.err).toEqual([])
+  })
+
+  it("starts prod in the background when no login agent is installed", async () => {
+    const w = world()
+    await main(["prod", "--background"], w.deps)
+    expect(await main(["restart"], w.deps)).toBe(0)
+    expect(w.builds()).toBe(2)
+    expect(w.launchctlCalls.some((c) => c.startsWith("bootstrap"))).toBe(false)
+    const alive = w.procs.filter((p) => p.alive).map((p) => p.spec.name)
+    expect(alive).toEqual(["gate", "core", "web"])
   })
 })
 
