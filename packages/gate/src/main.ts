@@ -37,6 +37,11 @@ import { sessionBridgeConfig } from "./internal/session-bridge/config"
 import { messagesReaderConfig } from "./internal/messages/config"
 import type { MessagesReaderConfig } from "./internal/messages/config"
 import { createMessagesReader } from "./internal/messages/reader-client"
+import { approvedMessagesAllowlist } from "./internal/messages/allowlist"
+import {
+  MESSAGES_WRITER,
+  createMessagesTransport,
+} from "./internal/messages/send"
 import { MESSAGES_CONNECTOR, messagesProbe } from "./internal/messages/routes"
 import type { SessionBridgeConfig } from "./internal/session-bridge/config"
 import {
@@ -1067,6 +1072,11 @@ export async function runGate(
         : bridgeTransport(mail, { tracker, ownerAddress: calendarOwner })
     const thingsTransport = createThingsTransport(thingsRunner(sessionBridge))
     const appleTransport = createAppleTransport(appleRunner)
+    const messagesTransport = createMessagesTransport({
+      bridge: sessionBridge,
+      reader: messages,
+      allowlist: () => approvedMessagesAllowlist(db).conversations,
+    })
     const executor = createExecutor(
       db,
       [
@@ -1074,6 +1084,7 @@ export async function runGate(
         ...GMAIL_WRITERS,
         ...THINGS_WRITERS,
         ...APPLE_WRITERS,
+        MESSAGES_WRITER,
       ],
       (request) =>
         request.connector === GMAIL_CONNECTOR
@@ -1087,7 +1098,11 @@ export async function runGate(
               ? thingsTransport(request)
               : request.connector === APPLE_CONNECTOR
                 ? appleTransport(request)
-                : Promise.reject(new Error("no write transport for connector")),
+                : request.connector === MESSAGES_CONNECTOR
+                  ? messagesTransport(request)
+                  : Promise.reject(
+                      new Error("no write transport for connector")
+                    ),
       nativeFiles
     )
     const execute = (id: string) => executor.execute(id)

@@ -650,6 +650,11 @@ public final class BridgeHandler: FrameHandler, @unchecked Sendable {
       let answer = await runThings(source: source, argv: argv)
       record(key, answer)
       return answer
+    case .messagesSend(let to, let service, let text, let key):
+      if let early = claim(key) { return early }
+      let answer = await runMessagesSend(to: to, service: service, text: text)
+      record(key, answer)
+      return answer
     case .file(let op, let target, let stdin, let sha256):
       return await runFile(op: op, target: target, stdin: stdin, sha256: sha256)
     }
@@ -691,6 +696,32 @@ public final class BridgeHandler: FrameHandler, @unchecked Sendable {
     let text = String(decoding: stderr, as: UTF8.self)
     return BridgeFrame.failure(
       text.contains("-1743") || text.contains("Not authorized to send Apple events")
+        ? .automationDenied : .unavailable)
+  }
+
+  /// Runs the pinned send script with the recipient, service and text as arguments. The answer
+  /// says only that the script ran: `osascript` exits 0 for a message Messages could not
+  /// deliver, so the gate reads chat.db to learn whether it was.
+  private func runMessagesSend(to: String, service: String, text: String) async -> Data {
+    let outcome = await offload {
+      self.runner.run(
+        executable: ThingsScripts.osascript, arguments: ["-", to, service, text],
+        environment: ["PATH": "/usr/bin:/bin"], stdin: Data(MessagesSendScript.source.utf8),
+        outputLimit: MessagesSendScript.outputLimit, timeout: MessagesSendScript.timeout)
+    }
+    // A script killed at its limit may already have handed the message to Messages, so the gate
+    // must not read the answer as proof that nothing was sent.
+    switch outcome {
+    case .timedOut, .overflow: return BridgeFrame.failure(.timeout)
+    default: break
+    }
+    guard case .exited(let status, let stdout, let stderr) = outcome else {
+      return BridgeFrame.failure(.unavailable)
+    }
+    if status == 0 { return BridgeFrame.success(stdout: stdout) }
+    let message = String(decoding: stderr, as: UTF8.self)
+    return BridgeFrame.failure(
+      message.contains("-1743") || message.contains("Not authorized to send Apple events")
         ? .automationDenied : .unavailable)
   }
 

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MessagesSendIntent",
+  "description": "Send a text message to one person in a direct Messages conversation on the owner-signed allowlist (ADR 0014, decisions 8 to 12). Requires signed approval, and the payload hash covers the exact recipient and text, so a change to either invalidates the approval. conversation is the chat guid the reader reports, to is the one participant handle the owner approved, and service picks the Messages account. The gate refuses a group chat, a conversation off the allowlist and a conversation whose participants are no longer exactly [to], at proposal and again at execution.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "const": "messages.send"
+    },
+    "sensitivity": {
+      "type": "string",
+      "enum": ["sensitive"],
+      "maxLength": 20
+    },
+    "args": {
+      "type": "object",
+      "properties": {
+        "conversation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[\\x21-\\x7e]+$"
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320,
+          "pattern": "^[\\x21-\\x7e]+$",
+          "description": "The one recipient handle: a phone number in E.164 form or an email address, exactly as the reader reports it."
+        },
+        "service": {
+          "type": "string",
+          "maxLength": 8,
+          "enum": ["iMessage", "SMS"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000,
+          "description": "The full message text, sent verbatim."
+        }
+      },
+      "required": ["conversation", "to", "service", "text"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["kind", "args"],
+  "additionalProperties": false
+}
