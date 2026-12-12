@@ -1,4 +1,4 @@
-/* global ACTIVITY_URL, APPROVAL_QUEUE_URL, RECEIPTS_URL, SIGN_IN_URL, classifyRequest, isCacheableResponse, notificationForPush, recordProbeReceipt, uploadProbeReceipts */
+/* global ACTIVITY_URL, APPROVAL_QUEUE_URL, RECEIPTS_URL, SIGN_IN_URL, TRACE_HEADER, classifyRequest, isCacheableResponse, newTraceId, notificationForPush, recordProbeReceipt, uploadProbeReceipts */
 /* Eido service worker. Routing and push rules live in sw-routing.js. */
 importScripts("/sw-routing.js")
 
@@ -66,7 +66,10 @@ function postReceipts(body) {
     method: "POST",
     cache: "no-store",
     credentials: "same-origin",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      [TRACE_HEADER]: newTraceId(),
+    },
     body: JSON.stringify(body),
   }).then(function (response) {
     return response.ok
