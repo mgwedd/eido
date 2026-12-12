@@ -261,7 +261,11 @@ export function passkeyText(
 ): string {
   if (outcome.kind !== "ok") return outcomeText(outcome)
   const { enrolled, revoked, sessionExpiresAt, recovery } = outcome.value
-  const enrollment = enrolled ? "enrolled" : revoked ? "revoked" : "not enrolled"
+  const enrollment = enrolled
+    ? "enrolled"
+    : revoked
+      ? "revoked"
+      : "not enrolled"
   const session =
     sessionExpiresAt === null
       ? "no session"

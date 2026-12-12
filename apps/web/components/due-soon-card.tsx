@@ -44,8 +44,7 @@ function StatusChip({
   const variantClass: Record<StatusChipVariant, string> = {
     "draft-ready":
       "border-approval-border bg-approval text-approval-foreground",
-    tracking:
-      "border-confirm-border bg-confirm text-confirm-foreground",
+    tracking: "border-confirm-border bg-confirm text-confirm-foreground",
     open: "border-border text-foreground",
     neutral: "border-border text-muted-foreground",
   }

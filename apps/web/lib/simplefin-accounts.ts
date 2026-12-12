@@ -12,8 +12,7 @@ export type SimpleFinAccount = CoreApiSimpleFinAccount
 export type EntityOption = Pick<CoreApiEntity, "id" | "name">
 
 const SIMPLEFIN_ACCOUNTS_URL = "/api/core/connectors/simplefin/accounts"
-const SIMPLEFIN_ASSIGNMENTS_URL =
-  "/api/core/connectors/simplefin/assignments"
+const SIMPLEFIN_ASSIGNMENTS_URL = "/api/core/connectors/simplefin/assignments"
 export const ENTITIES_URL = "/api/core/entities"
 
 /**

@@ -58,9 +58,7 @@ export interface TransactionsViewProps {
 }
 
 function amountClass(amountCents: number): string {
-  return amountCents > 0
-    ? "text-status-ok"
-    : "text-foreground"
+  return amountCents > 0 ? "text-status-ok" : "text-foreground"
 }
 
 function EntityChip({ name }: { name: string }) {
