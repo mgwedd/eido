@@ -68,6 +68,18 @@ final class AskModel {
         run(entry.id)
     }
 
+    /// Asks a question the owner spoke and waits for the outcome. The question joins the thread
+    /// like a typed one. Returns nil when another question is pending, or when this one was
+    /// cancelled before it was answered.
+    func sendSpoken(_ question: String) async -> State? {
+        guard !isPending, !question.isEmpty, question.count <= Self.maxQuestionLength else { return nil }
+        let entry = Entry(question: question, state: .pending)
+        entries.append(entry)
+        run(entry.id)
+        await task?.value
+        return entries.first { $0.id == entry.id }?.state
+    }
+
     func retry(_ id: Entry.ID) {
         guard !isPending, let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].state = .pending
