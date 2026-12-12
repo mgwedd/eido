@@ -407,6 +407,55 @@ describe("proactive origin", () => {
   })
 })
 
+describe("remote proposals (#1186)", () => {
+  it("raises an auto-tier remote proposal to pending approval and audits why", () => {
+    const s = fresh()
+    const local = ok(proposeKind(s, sample("calendar.create")))
+    expect(local).toMatchObject({ tier: "auto", state: "approved" })
+    const remote = ok(
+      propose(s.db, s.policy, {
+        intent: sample("calendar.create"),
+        origin: "reactive",
+        remote: true,
+      })
+    )
+    expect(remote).toMatchObject({ tier: "approval", state: "pending" })
+    const escalated = auditRows(s.db).find(
+      (r) =>
+        r.target === remote.intentId && r.action === "intent.tier_escalated"
+    )
+    expect(escalated?.detail_hash).toBe(
+      payloadHash({
+        from: "auto",
+        to: "approval",
+        reason: "remote",
+        payload_hash: remote.payloadHash,
+        origin: "reactive",
+      })
+    )
+  })
+
+  it("never lowers a tier and still refuses a forbidden remote proposal", () => {
+    const s = fresh()
+    expect(
+      ok(
+        propose(s.db, s.policy, {
+          intent: sample("email.send"),
+          origin: "reactive",
+          remote: true,
+        })
+      ).tier
+    ).toBe("approval")
+    expect(
+      propose(s.db, s.policy, {
+        intent: sample("file.delete", { root: "secrets" }),
+        origin: "reactive",
+        remote: true,
+      })
+    ).toMatchObject({ ok: false, code: "forbidden" })
+  })
+})
+
 describe("injection flag", () => {
   it("raises an auto-tier proposal with an injection flag to pending approval; a clean one stays auto", () => {
     const s = fresh()

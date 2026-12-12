@@ -381,6 +381,26 @@ describe("stack:gate in split mode", () => {
     ])
   })
 
+  it("links the assistant relay through the control socket alone, with no keychain path (#1186)", async () => {
+    const w = world({ env: OWNER })
+    expect(await main(["gate", "assistant-link"], w.deps)).toBe(0)
+    expect(w.interactive).toEqual([
+      {
+        command: "/usr/bin/sudo",
+        args: asGate(
+          [
+            "EIDO_GATE_DATA_DIR=/Library/Application Support/Eido/gate",
+            "EIDO_GATE_CONTROL_SOCKET=/Library/Application Support/Eido/run/gate-control.sock",
+            "HOME=/Library/Application Support/Eido/home/gate",
+            "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+          ],
+          "./src/assistant-link.ts"
+        ),
+        options: undefined,
+      },
+    ])
+  })
+
   it("gives connect the plane's keychain path and passes its arguments through", async () => {
     const w = world({ env: OWNER })
     expect(await main(["gate", "connect", "gmail"], w.deps)).toBe(0)

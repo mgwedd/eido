@@ -15,7 +15,12 @@ import type {
 import { append } from "./audit"
 import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
 import { issueCurrentNonce } from "./nonces"
-import { escalateInjected, escalateProactive, intentTier } from "./policy"
+import {
+  escalateInjected,
+  escalateProactive,
+  escalateRemote,
+  intentTier,
+} from "./policy"
 import { intentBindings } from "./connectors"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
@@ -50,6 +55,11 @@ export type ProposeInput = {
    * `propose` is not, so the route asks it first. The intent is stored as forbidden.
    */
   messagesRefusal?: MessagesSendRefusalCode
+  /**
+   * Proposed through the remote assistant connector (#1186, ADR 0018): raised from auto to
+   * approval, so it never runs without the owner's signed approval.
+   */
+  remote?: boolean
 }
 
 export type ProposeResult =
@@ -462,6 +472,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
+/**
+ * Why policy raised an intent's tier, for the escalation audit row. A proactive or injected
+ * escalation keeps the reason it has always recorded; a remote one says so.
+ */
+function escalationReason(input: ProposeInput): "remote" | "proactive" {
+  return input.remote === true ? "remote" : "proactive"
+}
+
 export function propose(
   db: DatabaseSync,
   policy: Policy,
@@ -500,9 +518,12 @@ export function propose(
       input.messagesRefusal !== undefined
         ? { tier: "forbidden", reason: input.messagesRefusal }
         : tiered
-    const decision = escalateInjected(
-      escalateProactive(base, input.origin),
-      input.injection !== undefined
+    const decision = escalateRemote(
+      escalateInjected(
+        escalateProactive(base, input.origin),
+        input.injection !== undefined
+      ),
+      input.remote === true
     )
     const id = insert(db, {
       checked,
@@ -544,7 +565,7 @@ export function propose(
         detailHash: payloadHash({
           from: base.tier,
           to: decision.tier,
-          reason: "proactive",
+          reason: escalationReason(input),
           payload_hash: checked.hash,
           origin: input.origin,
         }),

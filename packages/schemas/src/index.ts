@@ -76,6 +76,7 @@ export {
   validateGateEnrolOptionsRequest,
   validateGateEnrolRequest,
   validateGateEnrolled,
+  validateGateAssistantLink,
   validateGateEnrolmentCode,
   validateGateEnrolmentCodePrepared,
   validateGateEnrolmentCodeRequest,
@@ -232,6 +233,18 @@ export {
   parseHeadroomSetting,
 } from "./headroom-setting"
 export type { HeadroomLoopbackHost, HeadroomSetting } from "./headroom-setting"
+export {
+  ASSISTANT_RELAY_URL_ENV,
+  ASSISTANT_SURFACES,
+  ASSISTANT_SURFACES_ENV,
+  DEFAULT_ASSISTANT_SURFACES,
+  parseAssistantSetting,
+} from "./assistant-setting"
+export type {
+  AssistantLoopbackHost,
+  AssistantSetting,
+  AssistantSurface,
+} from "./assistant-setting"
 export { gateAuditDisplayActor } from "./gate-audit-display"
 export { allDayDate, appleEventDatesError } from "./apple-dates"
 export {

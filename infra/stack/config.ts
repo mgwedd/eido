@@ -108,6 +108,10 @@ export const PASS_THROUGH = {
     // settings for the pf rule on the gate user's loopback port, so they decide both (#1076).
     "EIDO_HEADROOM_URL",
     "EIDO_HEADROOM_SOCKET",
+    // The remote assistant relay's loopback agent port and the surfaces it may offer (#1186).
+    // `host plane` reads the URL for the pf rule on the gate user's loopback port, as above.
+    "EIDO_ASSISTANT_RELAY_URL",
+    "EIDO_ASSISTANT_SURFACES",
   ],
   core: [
     "EIDO_LLAMA_HOST",

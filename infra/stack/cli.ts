@@ -151,9 +151,14 @@ export type Deps = {
 }
 
 const USAGE =
-  "usage: stack dev|prod|stop|status|doctor [--no-serve] [--background] | setup | bootstrap | install | uninstall | boot | gate connect|enrol-code|passkeys [args]"
+  "usage: stack dev|prod|stop|status|doctor [--no-serve] [--background] | setup | bootstrap | install | uninstall | boot | gate assistant-link|connect|enrol-code|passkeys [args]"
 
-export const GATE_SCRIPTS = ["connect", "enrol-code", "passkeys"] as const
+export const GATE_SCRIPTS = [
+  "assistant-link",
+  "connect",
+  "enrol-code",
+  "passkeys",
+] as const
 type GateScript = (typeof GATE_SCRIPTS)[number]
 const isGateScript = (value: string | undefined): value is GateScript =>
   GATE_SCRIPTS.some((script) => script === value)

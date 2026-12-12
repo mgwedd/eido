@@ -611,6 +611,28 @@ The pin of the EventKit helper binary.
 - Change: the local setup command only.
 - Risk: high; the gate refuses a binary that does not match.
 
+## Assistant connector
+
+These two settings turn on the remote assistant connector (ADR 0018): the gate dials out to a relay on this Mac and answers a narrow set of tools for a remote assistant. See `infra/assistant-relay/README.md` for the relay itself.
+
+### `EIDO_ASSISTANT_RELAY_URL`
+
+The relay's agent port, which the gate long-polls for tool calls. Unset means the connector is off.
+
+- Default: unset (off).
+- Values: `http://127.0.0.1:<port>` or `http://[::1]:<port>`, with no path, query or credentials. Any other address stops the gate from starting, so the token is never sent off the host.
+- Change: `stack.env` (restart). `host plane` reads the same value for the gate user's pf rule, so a new port also needs `host plane` run again.
+- Risk: high. It lets a remote assistant reach the surfaces below; every write it asks for is still a proposal you approve.
+
+### `EIDO_ASSISTANT_SURFACES`
+
+Which tools the connector offers, as a comma-separated list.
+
+- Default: `status` (approvals waiting and connector health, no content).
+- Values: any of `status`, `things`, `calendar_busy`, `reminders`, `proposals`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
+- Change: `stack.env` (restart).
+- Risk: medium to high. Each name adds content the remote assistant can read; `proposals` lets it ask for writes, which always wait for your signed approval.
+
 ## Messages
 
 ### `EIDO_MESSAGES_READER_SOCKET`

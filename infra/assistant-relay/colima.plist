@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Starts the eido relay's Colima VM (profile eido-relay) at login, and only that profile.
+  install.sh fills in @COLIMA@, @PATH@ and @HOME@ and installs this as
+  ~/Library/LaunchAgents/com.eido.assistant-relay.colima.plist. The relay container inside the
+  VM comes back by itself (restart: unless-stopped).
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.eido.assistant-relay.colima</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@COLIMA@</string>
+		<string>start</string>
+		<string>eido-relay</string>
+		<string>--foreground</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>@PATH@</string>
+		<key>HOME</key>
+		<string>@HOME@</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StandardOutPath</key>
+	<string>@HOME@/Library/Logs/eido-relay-colima.log</string>
+	<key>StandardErrorPath</key>
+	<string>@HOME@/Library/Logs/eido-relay-colima.log</string>
+</dict>
+</plist>

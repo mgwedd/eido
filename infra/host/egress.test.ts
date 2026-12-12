@@ -12,6 +12,7 @@ import {
 import { describe, expect, it } from "vitest"
 
 import {
+  assistantLocal,
   egressHostList,
   egressJob,
   egressRules,
@@ -229,6 +230,34 @@ describe("Headroom setting and the pf plan", () => {
       { host: "127.0.0.1", port: 1025 },
       { host: "127.0.0.1", port: 1143 },
     ])
+  })
+})
+
+describe("assistant relay setting and the pf plan (#1186)", () => {
+  it("opens nothing when the connector is off", () => {
+    expect(assistantLocal({})).toEqual([])
+  })
+
+  it("opens the relay's loopback agent port next to Headroom's", () => {
+    const settings = {
+      EIDO_ASSISTANT_RELAY_URL: "http://127.0.0.1:23927",
+      EIDO_ASSISTANT_SURFACES: "status,things",
+    }
+    expect(assistantLocal(settings)).toEqual([
+      { host: "127.0.0.1", port: 23927 },
+    ])
+    const { local } = egressTargets(REVIEWED_MANIFESTS, settings)
+    expect(egressRules({ uid: 451, local })).toContain(
+      "to 127.0.0.1 port { 1025, 1143, 8787, 23927 } user 451 flags S/SA keep state"
+    )
+  })
+
+  it("stops the plan on a relay address the gate would refuse", () => {
+    expect(() =>
+      egressTargets(REVIEWED_MANIFESTS, {
+        EIDO_ASSISTANT_RELAY_URL: "http://10.0.0.5:23927",
+      })
+    ).toThrow(/EIDO_ASSISTANT_RELAY_URL must be/)
   })
 })
 
