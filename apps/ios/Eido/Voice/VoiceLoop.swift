@@ -113,7 +113,7 @@ final class VoiceLoop {
         case (.listening, .final(let text)), (.speaking, .final(let text)):
             let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if question.isEmpty {
-                restartRecognizer()
+                resume()
             } else {
                 submit(question)
             }
@@ -124,7 +124,7 @@ final class VoiceLoop {
             state = .listening(heard: text)
             armSilenceTimer()
         case (.listening, .noSpeech), (.speaking, .noSpeech):
-            restartRecognizer()
+            resume()
         case (_, .failed(let reason)):
             guard state != .idle, state != .thinking else { return }
             stop()
@@ -134,10 +134,15 @@ final class VoiceLoop {
         }
     }
 
-    /// The recogniser gave up on silence; open a new session in the same state.
-    private func restartRecognizer() {
+    /// The recogniser ended with nothing to ask; open a new session. Words heard without a
+    /// question are dropped and the idle timeout runs again, so the loop cannot listen forever.
+    private func resume() {
         recognizer.stop()
-        startRecognizer()
+        if case .listening(let heard) = state, !heard.isEmpty {
+            listen()
+        } else {
+            startRecognizer()
+        }
     }
 
     private func armSilenceTimer() {

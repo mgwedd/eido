@@ -93,6 +93,8 @@ struct VoiceLoopTests {
         await t.askAloud("q")
         #expect(await waitUntil { t.loop.state == .speaking })
         #expect(t.synthesizer.spoken == ["Ask needs a connection to the Mac."])
+        t.synthesizer.finishSpeaking()
+        #expect(t.loop.state == .listening(heard: ""))
     }
 
     @Test("an empty or no-match answer speaks the reason, not nothing")
@@ -230,6 +232,16 @@ struct VoiceLoopTests {
         #expect(t.loop.state == .listening(heard: ""))
         #expect(t.recognizer.startCount == 2)
         #expect(t.loop.notice == nil)
+    }
+
+    @Test("words that end without a question are dropped and the idle timeout runs again")
+    func emptyUtteranceRearmsIdle() async throws {
+        let t = try Self(silence: .seconds(30), idle: .milliseconds(30))
+        await t.askAloud("um")
+        t.recognizer.emit(.noSpeech)
+        #expect(t.loop.state == .listening(heard: ""))
+        #expect(await waitUntil { t.loop.state == .idle })
+        #expect(t.server.askQuestions.isEmpty)
     }
 
     @Test("a recognition failure stops the loop with a notice")
