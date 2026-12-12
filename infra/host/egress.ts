@@ -6,6 +6,7 @@
 // accumulate until the anchor is next loaded (a reboot or a new plan), which covers the rotating
 // address pools behind Google's API hosts. Pure functions; plane.ts writes the files and the job.
 import {
+  APNS_HOSTS,
   INFERENCE_VENDOR_HOSTS,
   WEB_PUSH_HOSTS,
   parseHeadroomSetting,
@@ -36,6 +37,12 @@ export const BASE_HOSTS: ReadonlyArray<{ host: string; reason: string }> = [
     host,
     reason:
       "Web Push to Safari and the iPhone home-screen app (packages/gate/src/internal/push-notify.ts)",
+  })),
+  // The native app's push (#1176): both hosts, since the gate dials the one EIDO_APNS_ENVIRONMENT names.
+  ...Object.values(APNS_HOSTS).map((host) => ({
+    host,
+    reason:
+      "APNs push to the native app (packages/gate/src/internal/push-apns.ts)",
   })),
   {
     host: "bridge.simplefin.org",

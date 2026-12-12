@@ -339,6 +339,17 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      payload_hash TEXT NOT NULL,
      approval_id TEXT NOT NULL REFERENCES control_approvals(id)
    ) STRICT;`,
+  // The native app's APNs device tokens (#1176): one live token per enrolled device, registered
+  // under that device's session. A token is dead once revoked_at is set (APNs answered 410 or
+  // BadDeviceToken, the device was revoked, or the device registered a newer token).
+  `CREATE TABLE apns_tokens (
+     id TEXT PRIMARY KEY,
+     credential_id TEXT NOT NULL REFERENCES credentials(credential_id),
+     token TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     revoked_at TEXT
+   ) STRICT;
+   CREATE UNIQUE INDEX apns_tokens_live_device ON apns_tokens(credential_id) WHERE revoked_at IS NULL;`,
 ]
 
 function userVersion(db: DatabaseSync): number {

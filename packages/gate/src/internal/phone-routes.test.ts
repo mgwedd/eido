@@ -76,9 +76,12 @@ import {
 } from "./phone-routes"
 import {
   getWebSessionPublicKey,
+  SESSION_COOKIE,
+  startSession,
   verifyWebSession,
   WEB_SESSION_COOKIE,
 } from "./sessions"
+import { apnsTokens } from "./apns-tokens"
 import { listReviewedManifests, readReviewedManifest } from "./repin"
 import { DATA_DIR_ENV, placeReviewedManifest } from "../reviewed-manifest"
 import { createExecutor } from "./executor"
@@ -5021,5 +5024,94 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
       const reply = await call("POST", path, { body: { recoveryKey: 1 } })
       expect([reply.status, code(reply)]).toEqual([400, "invalid_request"])
     }
+  })
+})
+
+describe("phoneHandler: APNs token registration (#1176)", () => {
+  const TOKEN = "AB".repeat(32)
+
+  function sessionOf(credentialId: string, kind: "device" | "passkey") {
+    s.db
+      .prepare(
+        "INSERT INTO credentials (credential_id, public_key, sign_count, created_at, revoked_at, kind) VALUES (?, 'key', 0, ?, NULL, ?)"
+      )
+      .run(credentialId, START.toISOString(), kind)
+    return `${SESSION_COOKIE}=${startSession(s.db, credentialId, START).token}`
+  }
+
+  it("answers 503 while native push is not configured", async () => {
+    const cookie = sessionOf("dev-1", "device")
+    const reply = await call("POST", "/push/apns", {
+      cookie,
+      body: { token: TOKEN },
+    })
+    expect([reply.status, code(reply)]).toEqual([503, "unavailable"])
+    expect(apnsTokens(s.db)).toEqual([])
+  })
+
+  it("refuses a request without a session, and a passkey session", async () => {
+    state.apns = true
+    const anonymous = await call("POST", "/push/apns", {
+      body: { token: TOKEN },
+    })
+    expect([anonymous.status, code(anonymous)]).toEqual([
+      401,
+      "unauthenticated",
+    ])
+    const passkey = await call("POST", "/push/apns", {
+      cookie: sessionOf("pk-1", "passkey"),
+      body: { token: TOKEN },
+    })
+    expect([passkey.status, code(passkey)]).toEqual([403, "forbidden"])
+    expect(apnsTokens(s.db)).toEqual([])
+  })
+
+  it("refuses a session whose device was revoked", async () => {
+    state.apns = true
+    const cookie = sessionOf("dev-1", "device")
+    s.db
+      .prepare("UPDATE credentials SET revoked_at = ? WHERE credential_id = ?")
+      .run(START.toISOString(), "dev-1")
+    const reply = await call("POST", "/push/apns", {
+      cookie,
+      body: { token: TOKEN },
+    })
+    expect([reply.status, code(reply)]).toEqual([401, "unauthenticated"])
+    expect(apnsTokens(s.db)).toEqual([])
+  })
+
+  it.each([
+    [{}],
+    [{ token: "not-hex" }],
+    [{ token: "ab".repeat(31) }],
+    [{ token: "ab".repeat(101) }],
+    [{ token: TOKEN, extra: true }],
+  ])("rejects the body %j and stores nothing", async (body) => {
+    state.apns = true
+    const reply = await call("POST", "/push/apns", {
+      cookie: sessionOf("dev-1", "device"),
+      body,
+    })
+    expect([reply.status, code(reply)]).toEqual([400, "invalid_request"])
+    expect(apnsTokens(s.db)).toEqual([])
+  })
+
+  it("stores the token lowercased for the device, answers only its id, and keeps one live token per device", async () => {
+    state.apns = true
+    const cookie = sessionOf("dev-1", "device")
+    const first = await call("POST", "/push/apns", {
+      cookie,
+      body: { token: TOKEN },
+    })
+    expect(first.status).toBe(201)
+    expect(Object.keys(first.body as object)).toEqual(["id"])
+    expect(JSON.stringify(first.body)).not.toContain(TOKEN.toLowerCase())
+    expect(apnsTokens(s.db).map((t) => [t.credentialId, t.token])).toEqual([
+      ["dev-1", TOKEN.toLowerCase()],
+    ])
+    const replacement = "cd".repeat(32)
+    await call("POST", "/push/apns", { cookie, body: { token: replacement } })
+    expect(apnsTokens(s.db).map((t) => t.token)).toEqual([replacement])
+    expect(loggedText(s.db)).not.toContain(replacement)
   })
 })

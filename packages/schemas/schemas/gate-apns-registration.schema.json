@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateApnsRegistration",
+  "description": "Request of POST /push/apns on the phone listener (#1176): the APNs device token the native app received from iOS. The route needs the session of an enrolled device (a credential of kind device); the gate stores the token against that device, and removes it when the device is revoked or APNs answers 410. The token is lowercase or uppercase hex, as iOS hands it over; it is never returned or logged.",
+  "type": "object",
+  "properties": {
+    "token": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64,200}$"
+    }
+  },
+  "required": ["token"],
+  "additionalProperties": false
+}

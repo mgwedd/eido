@@ -78,6 +78,8 @@ import {
   vapidAuthorization,
   vapidPublicKey,
 } from "./internal/push-crypto"
+import { APNS_KEY, createApnsSender, isApnsKey } from "./internal/push-apns"
+import type { ApnsEnvironment } from "@eido/schemas"
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import type { Clock } from "./internal/sessions"
 import {
@@ -249,6 +251,16 @@ export type GateConfig = {
     windowMs: number
     nudgeThreshold: number
     nudgeWindowMs: number
+    /**
+     * The native app's APNs push (#1176): set only with all of `EIDO_APNS_TEAM_ID`,
+     * `EIDO_APNS_KEY_ID` and `EIDO_APNS_TOPIC`. The `.p8` key is in `vault`, never in config.
+     */
+    apns?: {
+      teamId: string
+      keyId: string
+      topic: string
+      environment: ApnsEnvironment
+    }
   }
   /** Native helper binary and its pinned SHA-256, both required for file execution. */
   fileHelper?: FileHelperConfig
@@ -466,6 +478,7 @@ export function gateConfig(
   if (unlock !== "" && vault?.kind !== "keychain")
     throw new Error(`${KEYCHAIN_UNLOCK_ENV} needs EIDO_GATE_KEYCHAIN_PATH`)
   const pushSubject = env["EIDO_PUSH_VAPID_SUBJECT"] ?? ""
+  const apns = apnsConfig(env, pushSubject)
   const fileHelperPath = env["EIDO_FILE_HELPER_PATH"] ?? ""
   const fileHelperSha256 = env["EIDO_FILE_HELPER_SHA256"] ?? ""
   if ((fileHelperPath === "") !== (fileHelperSha256 === ""))
@@ -575,9 +588,42 @@ export function gateConfig(
             windowMs: positive("EIDO_PUSH_WINDOW_MS", 60_000),
             nudgeThreshold: positive("EIDO_APPROVAL_NUDGE_THRESHOLD", 5),
             nudgeWindowMs: positive("EIDO_APPROVAL_NUDGE_WINDOW_MS", 120_000),
+            ...(apns === undefined ? {} : { apns }),
           },
         }),
   }
+}
+
+/**
+ * The APNs settings (#1176), or undefined when none is set. The team id, key id and topic come
+ * together or not at all, native push rides the Web Push settings (so it needs the VAPID subject
+ * and its vault), and the `.p8` key is never an environment value: `connect apns` seals it in the
+ * vault.
+ */
+export function apnsConfig(
+  env: Readonly<Record<string, string | undefined>>,
+  pushSubject: string
+): NonNullable<GateConfig["push"]>["apns"] {
+  const teamId = env["EIDO_APNS_TEAM_ID"] ?? ""
+  const keyId = env["EIDO_APNS_KEY_ID"] ?? ""
+  const topic = env["EIDO_APNS_TOPIC"] ?? ""
+  const environment = env["EIDO_APNS_ENVIRONMENT"] ?? "production"
+  if (environment !== "production" && environment !== "development")
+    throw new Error("EIDO_APNS_ENVIRONMENT must be production or development")
+  if (teamId === "" && keyId === "" && topic === "") return undefined
+  if (teamId === "" || keyId === "" || topic === "")
+    throw new Error(
+      "EIDO_APNS_TEAM_ID, EIDO_APNS_KEY_ID and EIDO_APNS_TOPIC must be set together"
+    )
+  if (!/^[A-Z0-9]{10}$/.test(teamId))
+    throw new Error("EIDO_APNS_TEAM_ID must be the 10-character Apple team id")
+  if (!/^[A-Z0-9]{10}$/.test(keyId))
+    throw new Error("EIDO_APNS_KEY_ID must be the 10-character APNs key id")
+  if (!/^[A-Za-z0-9.-]{1,155}$/.test(topic))
+    throw new Error("EIDO_APNS_TOPIC must be the app's bundle id")
+  if (pushSubject === "")
+    throw new Error("EIDO_APNS_TEAM_ID needs EIDO_PUSH_VAPID_SUBJECT")
+  return { teamId, keyId, topic, environment }
 }
 
 /** The Google sign-in settings, or undefined when no redirect URI is set. */
@@ -779,6 +825,20 @@ export async function runGate(
       if (push === undefined) return
       const key = await readKey(push.keys)
       vapidAuthorization("https://push.example.invalid/", key, push.subject)
+      const apns =
+        push.apns === undefined
+          ? undefined
+          : createApnsSender({
+              ...push.apns,
+              key: () => push.keys.get(APNS_KEY),
+              now: () => now().getTime(),
+            })
+      if (apns !== undefined) {
+        // Names whether the key is there and usable, never any part of it.
+        const pem = await push.keys.get(APNS_KEY)
+        if (pem === undefined) log("apns_key_missing", {})
+        else if (!isApnsKey(pem)) log("apns_key_invalid", {})
+      }
       notifier = createPushNotifier({
         db,
         privateKey: () => readKey(push.keys),
@@ -786,6 +846,7 @@ export async function runGate(
         fetch,
         now: () => now().getTime(),
         windowMs: push.windowMs,
+        ...(apns === undefined ? {} : { apns }),
       })
     }
     let profileAudit: ProfileAudit | undefined
@@ -982,6 +1043,7 @@ export async function runGate(
       ...(push === undefined
         ? {}
         : {
+            ...(push.apns === undefined ? {} : { apns: true }),
             nudge: {
               threshold: push.nudgeThreshold,
               windowMs: push.nudgeWindowMs,
