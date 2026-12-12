@@ -14,11 +14,10 @@ import {
   manifestHash,
   pinManifest,
   pinnedOperation,
-  prepareManifestPin,
   resolveTier,
 } from "./connectors"
 import { openControlDb } from "./control-db"
-import { controlAuthorization, signedPin } from "./test-fixtures"
+import { signedPin } from "./test-fixtures"
 
 // Synthetic connectors: example.com hosts, made-up scopes, no real client ids or tokens.
 function mail(version = 1): ConnectorManifest {
