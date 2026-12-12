@@ -369,4 +369,26 @@ describe("ask routing", () => {
     })
     expect(m.requests.map((r) => r.kind)).toEqual(["ask.settings", "ask.plan"])
   })
+
+  it("never streams a settings answer, which stays on the local model with no provisional text", async () => {
+    const m = model([{ action: "answer", text: "It lists your connectors." }])
+    const seen: (boolean | undefined)[] = []
+    const client: ModelClient = {
+      complete(req, opts) {
+        seen.push(opts?.onText === undefined)
+        return m.client.complete(req, opts)
+      },
+    }
+    const heard: string[] = []
+    const answered = await ask("What does the settings_read tool do?", {
+      db: openIndex(":memory:"),
+      queue: createInferenceQueue(client),
+      budgetTokens: 4000,
+      settings: deps(fakeGate()),
+      onText: (delta) => heard.push(delta),
+    })
+    expect(answered.answer).toBe("It lists your connectors.")
+    expect(seen).toEqual([true])
+    expect(heard).toEqual([])
+  })
 })

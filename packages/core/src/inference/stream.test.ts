@@ -124,3 +124,26 @@ describe("applyEvent and finishStream", () => {
     expect(error).toMatchObject({ kind: "malformed", status: 200, message })
   })
 })
+
+describe("onText", () => {
+  test("hears each non-empty piece of content in order, before the stream finishes", () => {
+    const state = initialStreamState()
+    const heard: string[] = []
+    const hear = (delta: string) => heard.push(delta)
+    applyEvent(state, piece("Hel"), 200, hear)
+    applyEvent(state, piece(""), 200, hear)
+    applyEvent(state, piece("lo"), 200, hear)
+    expect(heard).toEqual(["Hel", "lo"])
+    expect(state.final).toBeNull()
+  })
+
+  test("a stream cut after some pieces has already delivered them, and still fails", () => {
+    const state = initialStreamState()
+    const heard: string[] = []
+    applyEvent(state, piece("partial"), 200, (delta) => heard.push(delta))
+    expect(heard).toEqual(["partial"])
+    expect(() => finishStream(state, 200)).toThrow(
+      "stream ended before the final chunk"
+    )
+  })
+})

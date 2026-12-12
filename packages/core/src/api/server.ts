@@ -1,5 +1,5 @@
 import { createServer } from "node:http"
-import type { IncomingMessage, Server } from "node:http"
+import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { withTrace } from "@eido/gate"
 import {
   errorFields,
@@ -26,6 +26,26 @@ async function readBody(req: IncomingMessage): Promise<Buffer | null> {
 /** The first value of a request header, or null. */
 function firstHeader(value: string | string[] | undefined): string | null {
   return (Array.isArray(value) ? value[0] : value) ?? null
+}
+
+const ignore = (): void => undefined
+
+/**
+ * Writes a server-sent event stream as it is produced and ends the response. A client that
+ * disconnects cancels the stream, which stops the writer.
+ */
+async function pipeStream(
+  body: ReadableStream<Uint8Array>,
+  res: ServerResponse
+): Promise<void> {
+  const reader = body.getReader()
+  res.once("close", () => void reader.cancel().catch(ignore))
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (!res.destroyed) res.write(value)
+  }
+  res.end()
 }
 
 /** Never logs anything: for a server started without a log. */
@@ -90,12 +110,21 @@ export function createApiServer(
     void withTrace(trace, async () => {
       try {
         const response = await answer()
-        end(response.status)
         res.writeHead(response.status, {
           ...Object.fromEntries(response.headers.entries()),
           [TRACE_HEADER]: trace,
         })
-        res.end(Buffer.from(await response.arrayBuffer()))
+        if (
+          response.body !== null &&
+          response.headers.get("content-type") === "text/event-stream"
+        ) {
+          // Headers go out now, so the caller knows the stream is open before the first event.
+          res.flushHeaders()
+          await pipeStream(response.body, res)
+        } else {
+          res.end(Buffer.from(await response.arrayBuffer()))
+        }
+        end(response.status)
       } catch (error) {
         log("request.failed", {
           method,

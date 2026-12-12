@@ -89,6 +89,12 @@ export interface InferenceResult {
 
 export interface CompleteOptions {
   signal?: AbortSignal
+  /**
+   * Hears each piece of reply text as the local server generates it. Only the local client calls
+   * it: the remote and Apple steps of the routed client return whole replies and never stream. The
+   * text is provisional; the `InferenceResult` is the reply to trust.
+   */
+  onText?: (delta: string) => void
 }
 
 export interface ModelClient {

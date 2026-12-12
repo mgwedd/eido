@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
+import { validateCoreApiAskResponse } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
 import { ask } from "../ask/ask"
 import type { Scripted } from "../ask/ask.test-support"
@@ -200,4 +201,201 @@ describe("POST /ask over the real pipeline", () => {
     expect(text).not.toContain("127.0.0.1")
     fileDb.close()
   })
+})
+
+interface SseEvent {
+  event: string
+  data: unknown
+}
+
+/** The events of a finished event stream, each with its JSON data. */
+function parseEvents(text: string): SseEvent[] {
+  return text
+    .split("\n\n")
+    .filter((block) => block !== "")
+    .map((block) => {
+      const lines = block.split("\n")
+      const event = lines.find((line) => line.startsWith("event: "))
+      const data = lines.find((line) => line.startsWith("data: "))
+      return {
+        event: event?.slice("event: ".length) ?? "",
+        data: JSON.parse(data?.slice("data: ".length) ?? "null") as unknown,
+      }
+    })
+}
+
+function postStream(
+  body: unknown,
+  h: ApiHandler,
+  headers: Record<string, string> = {}
+): Promise<Response> {
+  return h(
+    new Request("http://core.test/ask", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "text/event-stream",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    })
+  )
+}
+
+describe("POST /ask as an event stream", () => {
+  function handlerWith(
+    ask: NonNullable<Parameters<typeof createApiHandler>[0]["ask"]>
+  ) {
+    return createApiHandler({
+      profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+      allowedHosts: ["core.test"],
+      ask,
+    })
+  }
+
+  test("sends the provisional text as delta events, then the checked answer as the final event", async () => {
+    const h = handlerWith((_question, caller) => {
+      caller.onText?.("Paid ")
+      caller.onText?.("on 3 May.")
+      return Promise.resolve(RESULT)
+    })
+    const response = await postStream({ question: "When?" }, h)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-type")).toBe("text/event-stream")
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    const events = parseEvents(await response.text())
+    expect(events).toEqual([
+      { event: "delta", data: { text: "Paid " } },
+      { event: "delta", data: { text: "on 3 May." } },
+      { event: "final", data: RESULT },
+    ])
+    expect(validateCoreApiAskResponse(events[2]?.data).ok).toBe(true)
+  })
+
+  test("the final event is the same body the JSON route sends", async () => {
+    const h = handlerWith(() => Promise.resolve(RESULT))
+    const streamed = parseEvents(
+      await (await postStream({ question: "When?" }, h)).text()
+    )
+    const plain: unknown = await (await post({ question: "When?" }, h)).json()
+    expect(streamed).toEqual([{ event: "final", data: plain }])
+  })
+
+  test("a failure partway ends the stream with a generic error event that drops the cause", async () => {
+    const h = handlerWith((_question, caller) => {
+      caller.onText?.("Paid ")
+      return Promise.reject(new Error("model at /var/eido/models failed"))
+    })
+    const response = await postStream({ question: "When?" }, h)
+    expect(response.status).toBe(200)
+    const text = await response.text()
+    expect(parseEvents(text)).toEqual([
+      { event: "delta", data: { text: "Paid " } },
+      {
+        event: "error",
+        data: {
+          error: { code: "busy", message: "ask is temporarily unavailable" },
+        },
+      },
+    ])
+    expect(text).not.toContain("/var/eido")
+  })
+
+  test("input that is refused before the stream starts is the ordinary JSON error", async () => {
+    const h = handlerWith(() => {
+      throw new Error("must not be asked")
+    })
+    const response = await postStream({ question: "   " }, h)
+    expect(response.status).toBe(422)
+    expect(response.headers.get("content-type")).toBe("application/json")
+    expect(await response.json()).toMatchObject({ error: { code: "invalid" } })
+  })
+
+  test("passes the caller's role, and asks for no streaming without the Accept header", async () => {
+    const seen: { role: string; streams: boolean }[] = []
+    const h = createApiHandler({
+      profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+      allowedHosts: ["core.test"],
+      callerRole: () => "assistant",
+      ask: (_question, caller) => {
+        seen.push({ role: caller.role, streams: caller.onText !== undefined })
+        return Promise.resolve(RESULT)
+      },
+    })
+    await postStream({ question: "When?" }, h)
+    await post({ question: "When?" }, h)
+    expect(seen).toEqual([
+      { role: "assistant", streams: true },
+      { role: "assistant", streams: false },
+    ])
+  })
+
+  test("a caller that goes away mid-stream does not break the pipeline when it finishes", async () => {
+    let finish: () => void = () => undefined
+    let announced: () => void = () => undefined
+    const started = new Promise<void>((resolve) => (announced = resolve))
+    const finished = new Promise<void>((resolve) => (finish = resolve))
+    const h = handlerWith(async (_question, caller) => {
+      caller.onText?.("Paid ")
+      announced()
+      await finished
+      caller.onText?.("late")
+      return RESULT
+    })
+    const response = await postStream({ question: "When?" }, h)
+    const reader = response.body?.getReader()
+    await started
+    await reader?.read()
+    await reader?.cancel()
+    finish()
+    // The pipeline settles after the caller left; nothing may throw or reject unhandled.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+})
+
+describe("POST /ask event stream over the real pipeline", () => {
+  let dir: string
+  let model: Scripted | undefined
+
+  afterEach(async () => {
+    await model?.server.close()
+    model = undefined
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test("the deltas carry no tags, and the final event carries the checked citations", async () => {
+    dir = mkdtempSync(join(tmpdir(), "eido-ask-"))
+    const fileDb = openIndex(join(dir, "eido-data.db"))
+    ingestMatching(fileDb, 2, "invoice")
+    model = await scripted([
+      planReply({ terms: ["invoice"], wants: "find" }),
+      { deltas: ["Paid ", "[M1] and ", "[M7]."], promptTokens: 1_000_000 },
+    ])
+    const queue = model.queue
+    const h = createApiHandler({
+      profile: createProfileStore(fileDb, { audit: () => Promise.resolve() }),
+      allowedHosts: ["core.test"],
+      ask: (question, caller) =>
+        ask(question, {
+          db: fileDb,
+          queue,
+          budgetTokens: 3000,
+          ...(caller.onText === undefined ? {} : { onText: caller.onText }),
+        }),
+    })
+    const response = await postStream({ question: "When was it paid?" }, h)
+    const events = parseEvents(await response.text())
+    const deltas = events.filter((event) => event.event === "delta")
+    expect(
+      deltas.map((event) => (event.data as { text: string }).text).join("")
+    ).toBe("Paid and.")
+    const last = events.at(-1)
+    expect(last?.event).toBe("final")
+    expect(last?.data).toMatchObject({
+      answer: "Paid [M1] and.",
+      droppedTags: ["M7"],
+      coverage: { label: "read 2 of 2 matching messages in full" },
+    })
+    fileDb.close()
+  }, 30_000)
 })

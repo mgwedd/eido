@@ -123,7 +123,11 @@ export interface ApiDeps {
    */
   ask?: (
     question: string,
-    caller: { role: "owner" | "assistant" }
+    caller: {
+      role: "owner" | "assistant"
+      /** Set for a streamed ask: hears the answer's provisional text as it is written. */
+      onText?: (delta: string) => void
+    }
   ) => Promise<AskResult>
   /**
    * Drafts one reply for an owed-reply obligation (`createReplyDrafter`). When absent (no model
@@ -208,6 +212,67 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: {
       "content-type": "application/json",
+      "cache-control": "no-store",
+    },
+  })
+}
+
+/** A caller asks for a streamed answer with `Accept: text/event-stream`. */
+function wantsStream(request: Request): boolean {
+  return (request.headers.get("accept") ?? "").includes("text/event-stream")
+}
+
+/**
+ * The streamed answer to `POST /ask`, as server-sent events (one JSON object per event):
+ *
+ * - `delta`: `{ text }`, provisional answer text, in order. It is never a citation tag or a count
+ *   the model wrote itself. A client shows it as unchecked and replaces it on `final`.
+ * - `final`: the checked `CoreApiAskResponse` (citations, coverage, figures). It is the last event
+ *   of a successful stream and replaces every `delta`.
+ * - `error`: a `CoreApiError`, the last event of a failed stream; the `delta` text before it was
+ *   never checked and must not be kept.
+ *
+ * Failures before the first byte (invalid input, no ask configured) are the ordinary JSON errors
+ * with their status; once the stream has started the status is already 200, so a failure is an
+ * `error` event, with no text from the cause.
+ */
+function askEventStream(
+  run: (onText: (delta: string) => void) => Promise<AskResult>
+): Response {
+  const encoder = new TextEncoder()
+  let open = true
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (event: string, data: unknown): void => {
+        if (open)
+          controller.enqueue(
+            encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+          )
+      }
+      const pump = async (): Promise<void> => {
+        try {
+          const result: CoreApiAskResponse = await run((text) =>
+            send("delta", { text })
+          )
+          send("final", result)
+        } catch {
+          const error: CoreApiError = {
+            error: { code: "busy", message: "ask is temporarily unavailable" },
+          }
+          send("error", error)
+        }
+        if (open) controller.close()
+        open = false
+      }
+      void pump()
+    },
+    cancel() {
+      open = false
+    },
+  })
+  return new Response(body, {
+    headers: {
+      "content-type": "text/event-stream",
       "cache-control": "no-store",
     },
   })
@@ -491,11 +556,14 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         })
       }
       const question = readQuestion(validation.value)
+      const role = deps.callerRole?.(request) ?? "owner"
+      if (wantsStream(request)) {
+        const ask = deps.ask
+        return askEventStream((onText) => ask(question, { role, onText }))
+      }
       let result: AskResult
       try {
-        result = await deps.ask(question, {
-          role: deps.callerRole?.(request) ?? "owner",
-        })
+        result = await deps.ask(question, { role })
       } catch {
         return failure("busy", "ask is temporarily unavailable")
       }
