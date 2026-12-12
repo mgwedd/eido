@@ -192,4 +192,37 @@ describe("tools/call", () => {
       await s.handle(request(1, "tools/call", { name: "approvals_waiting" }))
     ).toMatchObject({ error: { code: INTERNAL_ERROR } })
   })
+
+  it("refuses a call without a tool name or with arguments that are not an object", async () => {
+    const { server: s } = server(["status"])
+    expect(await s.handle(request(1, "tools/call", {}))).toMatchObject({
+      error: { code: INVALID_PARAMS },
+    })
+    expect(await s.handle(request(2, "tools/call"))).toMatchObject({
+      error: { code: INVALID_PARAMS },
+    })
+  })
+})
+
+describe("message shape", () => {
+  it("refuses an id that is not a string or number and a method that is not a string", async () => {
+    const { server: s } = server()
+    expect(
+      await s.handle({ jsonrpc: "2.0", id: { x: 1 }, method: "ping" })
+    ).toMatchObject({ id: null, error: { code: -32600 } })
+    expect(await s.handle({ jsonrpc: "2.0", id: 5, method: 7 })).toMatchObject({
+      id: 5,
+      error: { code: -32600 },
+    })
+    expect(await s.handle("not an object")).toMatchObject({
+      error: { code: -32600 },
+    })
+  })
+
+  it("answers initialize without params with the newest version", async () => {
+    const { server: s } = server()
+    expect(result(await s.handle(request(1, "initialize")))).toMatchObject({
+      protocolVersion: "2025-06-18",
+    })
+  })
 })

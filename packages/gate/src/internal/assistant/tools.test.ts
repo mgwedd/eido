@@ -381,3 +381,142 @@ describe("proposals", () => {
     expect(result.outcome).toBe("refused")
   })
 })
+
+describe("failure paths and limits", () => {
+  const calendars = () => ({
+    status: 200,
+    body: { calendars: [{ id: "c1", title: "Work", writable: true }] },
+  })
+
+  it("passes on the gate's own message, or its status when there is none", async () => {
+    const { context: ctx } = context({
+      "/apple/calendars": () => ({ status: 503, body: "locked" }),
+    })
+    expect(await run("calendar_busy", {}, ctx)).toEqual({
+      outcome: "failed",
+      message: "the gate answered 503",
+    })
+  })
+
+  it("fails on a calendar list or an event list that is not one", async () => {
+    const badCalendars = context({
+      "/apple/calendars": () => ({ status: 200, body: { nope: true } }),
+    })
+    expect((await run("calendar_busy", {}, badCalendars.context)).outcome).toBe(
+      "failed"
+    )
+    const eventsFail = context({
+      "/apple/calendars": calendars,
+      "/apple/events": () => ({
+        status: 500,
+        body: { code: "x", message: "EventKit is off" },
+      }),
+    })
+    expect(await run("calendar_busy", {}, eventsFail.context)).toEqual({
+      outcome: "failed",
+      message: "EventKit is off",
+    })
+    const eventsBad = context({
+      "/apple/calendars": calendars,
+      "/apple/events": () => ({ status: 200, body: { events: "no" } }),
+    })
+    expect((await run("calendar_busy", {}, eventsBad.context)).outcome).toBe(
+      "failed"
+    )
+  })
+
+  it("fails on each reminders step that does not answer as expected", async () => {
+    const lists = () => ({
+      status: 200,
+      body: { calendars: [{ id: "l1", title: "Errands", writable: true }] },
+    })
+    const cases: Record<string, Route>[] = [
+      { "/apple/reminder-lists": () => ({ status: 500, body: {} }) },
+      { "/apple/reminder-lists": () => ({ status: 200, body: [] }) },
+      {
+        "/apple/reminder-lists": lists,
+        "/apple/reminders": () => ({ status: 500, body: {} }),
+      },
+      {
+        "/apple/reminder-lists": lists,
+        "/apple/reminders": () => ({ status: 200, body: { reminders: 1 } }),
+      },
+    ]
+    for (const routes of cases) {
+      current?.cleanup()
+      const { context: ctx } = context(routes)
+      expect((await run("reminders_list", {}, ctx)).outcome).toBe("failed")
+    }
+  })
+
+  it("caps long lists and says how many it left out", async () => {
+    const items = Array.from({ length: 205 }, (_, i) =>
+      todo(`t${String(i)}`, `Task ${String(i)}`)
+    )
+    const { context: ctx } = context({
+      "/things/lists/Today": () => ({ status: 200, body: { items } }),
+    })
+    const result = value(await run("things_list", {}, ctx))
+    expect(result["truncated"]).toBe(5)
+    expect(result["items"]).toHaveLength(200)
+  })
+
+  it("asks for seven days of deadlines when none are given", async () => {
+    const { context: ctx, requests } = context({
+      "/things/lists/deadline": () => ({ status: 200, body: { items: [] } }),
+    })
+    value(await run("things_due", {}, ctx))
+    expect(requests[0]?.query.get("daysAhead")).toBe("7")
+  })
+
+  it("carries every optional field of a to-do into its proposal", async () => {
+    const { context: ctx } = context()
+    const result = value(
+      await run(
+        "propose_things_todo",
+        {
+          title: "Renew registration",
+          notes: "plate and VIN",
+          when: "2026-12-20",
+          deadline: "2026-12-31",
+          tags: ["car"],
+        },
+        ctx
+      )
+    )
+    const row = ctx.db
+      .prepare("SELECT payload_json FROM intents WHERE id = ?")
+      .get(String(result["proposalId"]))
+    expect(JSON.stringify(row)).toContain("plate and VIN")
+    expect(JSON.stringify(row)).toContain("2026-12-31")
+  })
+
+  it("proposes scheduling and completing a to-do, and completing a reminder", async () => {
+    const { context: ctx } = context()
+    expect(
+      value(
+        await run("propose_things_schedule", { id: "t1", when: "today" }, ctx)
+      )["state"]
+    ).toBe("pending")
+    expect(
+      value(await run("propose_things_complete", { id: "t1" }, ctx))["state"]
+    ).toBe("pending")
+    expect(
+      (await run("propose_reminder_complete", { id: "r1" }, ctx)).outcome
+    ).toBe("refused")
+    expect(
+      (
+        await run(
+          "propose_reminder",
+          {
+            listId: "l1",
+            title: "Call the vet",
+            notes: "about the checkup",
+            due: "2026-12-14T09:00:00-10:00",
+          },
+          ctx
+        )
+      ).outcome
+    ).toBe("refused")
+  })
+})

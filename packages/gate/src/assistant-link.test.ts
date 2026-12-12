@@ -60,8 +60,12 @@ describe("assistant-link", () => {
   })
 
   it("exits 2 when the control socket is not configured", async () => {
+    expect(await assistantLink({ [CONTROL_SOCKET_ENV]: "" }, output)).toBe(2)
     expect(await assistantLink({}, output)).toBe(2)
-    expect(err).toEqual([`${CONTROL_SOCKET_ENV} is not set`])
+    expect(err).toEqual([
+      `${CONTROL_SOCKET_ENV} is not set`,
+      `${CONTROL_SOCKET_ENV} is not set`,
+    ])
     expect(out).toEqual([])
   })
 
