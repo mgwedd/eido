@@ -40,3 +40,14 @@ export function fromBase64url(text: string): Uint8Array {
   const padded = standard.padEnd(Math.ceil(standard.length / 4) * 4, "=")
   return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0))
 }
+
+/** The passkeys the gate will accept, as the `allowCredentials` of a WebAuthn get; undefined when it names none. */
+export function allowedCredentials(
+  ids: readonly string[] | undefined
+): PublicKeyCredentialDescriptor[] | undefined {
+  if (ids === undefined || ids.length === 0) return undefined
+  return ids.map((id) => ({
+    type: "public-key",
+    id: fromBase64url(id).buffer as ArrayBuffer,
+  }))
+}

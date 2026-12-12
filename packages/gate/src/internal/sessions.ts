@@ -439,6 +439,16 @@ export function hasCredential(db: DatabaseSync): boolean {
   )
 }
 
+/** Ids of the unrevoked passkeys, for the login `allowCredentials`; device keys are not WebAuthn credentials. */
+export function passkeyCredentialIds(db: DatabaseSync): string[] {
+  return db
+    .prepare(
+      "SELECT credential_id FROM credentials WHERE revoked_at IS NULL AND kind = 'passkey' ORDER BY created_at, credential_id"
+    )
+    .all()
+    .map((row) => String(row["credential_id"]))
+}
+
 // Step-up (ADR 0009). A live session can be elevated for ELEVATION_TTL_MS by a fresh assertion
 // from the passkey that opened it, over a single-use challenge from beginLogin. The elevation is
 // held in memory only, keyed by the session token's hash, so a gate restart ends every one. It

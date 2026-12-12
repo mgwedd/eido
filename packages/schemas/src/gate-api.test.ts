@@ -1160,10 +1160,18 @@ describe("phone sign-in", () => {
       )
     ).toEqual(["$.challenge: does not match pattern ^[A-Za-z0-9_-]{43}$"])
     expect(
+      validateGateLoginOptions({ ...options, allowCredentials: ["Y3JlZA"] }).ok
+    ).toBe(true)
+    expect(
       errorsOf(
-        validateGateLoginOptions({ ...options, allowCredentials: ["Y3JlZA"] })
+        validateGateLoginOptions({ ...options, allowCredentials: ["a.b"] })
       )
-    ).toEqual(["$.allowCredentials: unknown key"])
+    ).toEqual([
+      "$.allowCredentials[0]: does not match pattern ^[A-Za-z0-9_-]+$",
+    ])
+    expect(
+      errorsOf(validateGateLoginOptions({ ...options, extra: true }))
+    ).toEqual(["$.extra: unknown key"])
   })
 
   test("a login request is an assertion and nothing else", () => {
