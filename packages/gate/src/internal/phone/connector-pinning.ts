@@ -4,14 +4,8 @@ import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { getConnectorHealth } from "../connector-health"
 import { getConnectorState } from "../connectors"
-import {
-  applyFirstPin,
-  applyRepin,
-  prepareFirstPin,
-  prepareRepin,
-  unpinnedReviewed,
-} from "../repin"
-import type { FirstPinRefusal, RepinRefusal } from "../repin"
+import { applyRepin, prepareRepin } from "../repin"
+import type { RepinRefusal } from "../repin"
 import type { Clock } from "../sessions"
 import { jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
@@ -81,9 +75,6 @@ export function connectorSettings(state: PhoneState, now: Clock): Reply {
             }),
       }
     })
-  const unpinned = unpinnedReviewed(state.db, placedManifests(state), (name) =>
-    reviewedManifest(state, name)
-  ).slice(0, 50)
   const googleRedirectUri = state.google?.redirectUri
   const googleTargets: GateConnectorSettings["googleTargets"] =
     state.google === undefined
@@ -102,7 +93,6 @@ export function connectorSettings(state: PhoneState, now: Clock): Reply {
         }
   const body: GateConnectorSettings = {
     connectors,
-    ...(unpinned.length === 0 ? {} : { unpinned }),
     asOf: now().toISOString(),
     ...(googleRedirectUri === undefined ? {} : { googleRedirectUri }),
     ...(googleTargets === undefined ? {} : { googleTargets }),
@@ -132,27 +122,6 @@ const REPIN_REFUSALS = {
   RepinRefusal,
   readonly [number, Parameters<typeof apiError>[1], string]
 >
-
-const FIRST_PIN_REFUSALS = {
-  already_pinned: [409, "unavailable", "the connector is already pinned"],
-  no_reviewed_manifest: REPIN_REFUSALS.no_reviewed_manifest,
-  invalid_manifest: [
-    422,
-    "invalid_request",
-    "the reviewed manifest cannot be pinned",
-  ],
-} as const satisfies Record<
-  FirstPinRefusal,
-  readonly [number, Parameters<typeof apiError>[1], string]
->
-
-function placedManifests(state: PhoneState): string[] {
-  try {
-    return state.reviewedManifests?.() ?? []
-  } catch {
-    return []
-  }
-}
 
 function reviewedManifest(state: PhoneState, connector: string): unknown {
   try {
@@ -207,57 +176,6 @@ export async function repinDecision(
     if (result.code === "refused")
       return apiError(403, "verification_failed", "the re-pin was refused")
     const [status, code, message] = REPIN_REFUSALS[result.code]
-    return apiError(status, code, message)
-  }
-  const done: GateRepinResult = { connector, manifestHash: result.manifestHash }
-  return { status: 200, body: done }
-}
-
-export async function firstPinPrepare(
-  state: PhoneState,
-  request: GateRequest,
-  connector: string
-): Promise<Reply> {
-  const body = await jsonBody(request)
-  if (!body.ok) return body.reply
-  if (
-    typeof body.value !== "object" ||
-    body.value === null ||
-    Array.isArray(body.value) ||
-    Object.keys(body.value).length !== 0
-  )
-    return invalid("an empty pin request", ["expected an empty object"])
-  const result = prepareFirstPin(
-    state.db,
-    connector,
-    reviewedManifest(state, connector)
-  )
-  if (!result.ok) {
-    const [status, code, message] = FIRST_PIN_REFUSALS[result.code]
-    return apiError(status, code, message)
-  }
-  return { status: 200, body: result.prepared }
-}
-
-export async function firstPinDecision(
-  state: PhoneState,
-  request: GateRequest,
-  connector: string
-): Promise<Reply> {
-  const body = await jsonBody(request)
-  if (!body.ok) return body.reply
-  const checked = validateGateRepinRequest(body.value)
-  if (!checked.ok) return invalid("a pin request", checked.errors)
-  const result = applyFirstPin(
-    state.db,
-    connector,
-    reviewedManifest(state, connector),
-    { config: state.webAuthn, request: checked.value }
-  )
-  if (!result.ok) {
-    if (result.code === "refused")
-      return apiError(403, "verification_failed", "the pin was refused")
-    const [status, code, message] = FIRST_PIN_REFUSALS[result.code]
     return apiError(status, code, message)
   }
   const done: GateRepinResult = { connector, manifestHash: result.manifestHash }

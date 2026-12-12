@@ -18,16 +18,16 @@ Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with 
 
 ## A connector is unpinned and skipped
 
-- Symptom: Connectors shows "N not pinned", or "<name> signed in. It is not pinned yet, so it stays unused until it is."; sync for that connector never runs; the dev panel hint reads "The connector is not pinned in the gate. Pin it on /connectors." (`connector_unknown`).
-- Cause: the gate has no pinned manifest for the connector, so every read would be refused. Core skips sync for a connector the gate has not pinned. A manifest change disables the pin (`connector_disabled`).
-- Fix: open Admin, Connectors, review the manifest and pin it. Pinning needs a fresh passkey assertion (`docs/gate-signed-control-changes.md`). Then connect the account if it has no credential (`credential_missing`; see `infra/connectors.md`).
+- Symptom: after a sign-in, Connectors shows "<name> signed in, but the gate has no valid reviewed manifest to pin, so it stays off."; sync for that connector never runs; the dev panel hint reads "The connector is not pinned in the gate. Connect it on /connectors; the gate pins its reviewed manifest when it does." (`connector_unknown`).
+- Cause: the gate has no pinned manifest for the connector, so every read would be refused. Core skips sync for a connector the gate has not pinned. The gate pins a connector the first time it is connected, from the manifest committed in `packages/schemas/manifests/` or one placed in `reviewed-manifests/`; it refuses a placed manifest that is invalid or names another connector. A manifest change disables the pin (`connector_disabled`).
+- Fix: connect the connector (`infra/connectors.md`). If it still stays off, remove or replace the placed file in `<EIDO_GATE_DATA_DIR>/reviewed-manifests/` with a valid manifest (`docs/gate-signed-control-changes.md`) and connect again.
 
 ## Egress refused
 
 - Symptom: a Google or SimpleFIN connector shows an error carrying a code such as `connector_open` or `daily_limit` in its last error or in core's log.
 - Cause: the gate's read proxy refused the request. The codes and what they mean:
-  - `connector_unknown`: not pinned; pin it on `/connectors`.
-  - `connector_disabled`: the gate turned it off, usually after a manifest change; pin it again.
+  - `connector_unknown`: not pinned; connect it on `/connectors`, and the gate pins it.
+  - `connector_disabled`: the gate turned it off, usually after a manifest change; review and re-pin it on `/connectors`.
   - `connector_open`: the gate stopped reads after repeated failures; it retries on its own after the backoff. `connector_backoff` is the wait after one failure.
   - `credential_missing`, `credential_invalid`, `grant_revoked`, `token_refresh_failed`: the credential is absent, unusable, revoked by the provider, or could not be refreshed; reconnect the connector in Admin, Connectors (check the network first for `token_refresh_failed`).
   - `control_state_unverified`: the control checkpoint does not verify, so nothing is routed; see `infra/control-checkpoint.md`.

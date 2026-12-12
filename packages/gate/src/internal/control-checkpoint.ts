@@ -181,6 +181,18 @@ export type Snapshot = {
   head: { seq: number; rowHash: string } | null
 }
 
+/**
+ * A first pin the gate made itself on enable, with no signature (#1218): the connector had no row
+ * and its reviewed manifest was valid and of the same name. Only the gate's own auto-pin change
+ * writes one, and only for the one connector row that change added, so a row planted in the
+ * database never matches one.
+ */
+export type AutoPin = {
+  target: string
+  manifestHash: string
+  approvalRefHash: string
+}
+
 export type ControlRecord = {
   version: 1
   installationId: string
@@ -189,6 +201,8 @@ export type ControlRecord = {
   snapshotHash: string
   roster: RosterEntry[]
   provenance: Provenance[]
+  /** Present only when non-empty, so records written before auto-pins keep their bytes. */
+  autoPins?: AutoPin[]
 }
 
 const MAX_RECORD_BYTES = 256 * 1024
@@ -374,6 +388,31 @@ function parseProvenance(value: unknown): Provenance[] | undefined {
   return out
 }
 
+const HASH = /^[0-9a-f]{64}$/
+
+function parseAutoPins(value: unknown): AutoPin[] | undefined {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) return undefined
+  const out: AutoPin[] = []
+  for (const entry of value as unknown[]) {
+    if (
+      !isRecord(entry) ||
+      typeof entry["target"] !== "string" ||
+      typeof entry["manifestHash"] !== "string" ||
+      !HASH.test(entry["manifestHash"]) ||
+      typeof entry["approvalRefHash"] !== "string" ||
+      !HASH.test(entry["approvalRefHash"])
+    )
+      return undefined
+    out.push({
+      target: entry["target"],
+      manifestHash: entry["manifestHash"],
+      approvalRefHash: entry["approvalRefHash"],
+    })
+  }
+  return out
+}
+
 /** The record in `raw`, or undefined when it is not a well-formed version 1 record. */
 export function parseControlRecord(raw: string): ControlRecord | undefined {
   if (raw.length > MAX_RECORD_BYTES) return undefined
@@ -386,10 +425,12 @@ export function parseControlRecord(raw: string): ControlRecord | undefined {
   if (!isRecord(value) || value["version"] !== 1) return undefined
   const roster = parseRoster(value["roster"])
   const provenance = parseProvenance(value["provenance"])
+  const autoPins = parseAutoPins(value["autoPins"])
   const generation = value["generation"]
   if (
     roster === undefined ||
     provenance === undefined ||
+    autoPins === undefined ||
     typeof value["installationId"] !== "string" ||
     typeof value["epoch"] !== "string" ||
     typeof generation !== "number" ||
@@ -407,6 +448,7 @@ export function parseControlRecord(raw: string): ControlRecord | undefined {
     snapshotHash: value["snapshotHash"],
     roster,
     provenance,
+    ...(autoPins.length > 0 ? { autoPins } : {}),
   }
 }
 
@@ -539,6 +581,8 @@ type State = {
   held: Held | undefined
   depth: number
   pending: Provenance[]
+  /** The auto-pin made in this transaction, if any (#1218). */
+  pendingAutoPins: AutoPin[]
 }
 
 type Held = {
@@ -777,6 +821,7 @@ export function attachControlCheckpoint(
     held: undefined,
     depth: 0,
     pending: [],
+    pendingAutoPins: [],
   }
   guards.set(db, state)
   if (options.lockPath !== undefined) {
@@ -842,12 +887,15 @@ function viewOf(record: ControlRecord): ControlView {
   return {
     pinAnchored: (name, ref) =>
       ref !== null &&
-      record.provenance.some(
+      (record.provenance.some(
         (p) =>
           p.purpose === "manifest.pin" &&
           p.target === name &&
           p.approvalRefHash === ref
-      ),
+      ) ||
+        (record.autoPins ?? []).some(
+          (pin) => pin.target === name && pin.approvalRefHash === ref
+        )),
     approvalAnchored: (id) =>
       record.provenance.some((p) => p.approvalId === id),
   }
@@ -923,14 +971,47 @@ export function captureControlAssertion(
   state.pending.push({ ...captured, auditRowHash: rowHash })
 }
 
+/** Records the auto-pin made in this transaction; only an `auto-pin` change accepts one. */
+export function captureAutoPin(db: DatabaseSync, pin: AutoPin): void {
+  const state = guards.get(db)
+  if (state === undefined || state.depth === 0) return
+  state.pendingAutoPins.push(pin)
+}
+
 export type ControlChangeKind =
   /** A change the owner signed: its assertion must be captured in the same transaction. */
   | "signed"
   /** The credential roster changed through the gate's own authenticated enrolment or revocation. */
   | "roster"
+  /**
+   * The gate's unsigned first pin of a never-pinned connector on enable (#1218): exactly one new
+   * connector row, matching the captured auto-pin, and nothing else.
+   */
+  | "auto-pin"
 
 function sameJson(a: unknown, b: unknown): boolean {
   return payloadHash(a) === payloadHash(b)
+}
+
+/** Whether `after` is `before` plus exactly the one connector row the auto-pin describes. */
+function onlyAutoPinned(
+  before: Snapshot,
+  after: Snapshot,
+  pin: AutoPin
+): boolean {
+  if (before.connectors.some((c) => c.name === pin.target)) return false
+  const added = after.connectors.find((c) => c.name === pin.target)
+  if (
+    added === undefined ||
+    added.manifestHash !== pin.manifestHash ||
+    added.pinApprovalRefHash !== pin.approvalRefHash ||
+    added.pinApprovalId !== null
+  )
+    return false
+  return sameJson(
+    before.connectors,
+    after.connectors.filter((c) => c.name !== pin.target)
+  )
 }
 
 function nextRecord(
@@ -955,7 +1036,33 @@ function nextRecord(
     !sameJson(before.connectors, after.connectors) ||
     !sameJson(before.values, after.values) ||
     !sameJson(before.approvals, after.approvals)
-  if (kind === "signed") {
+  const autoPinned = state.pendingAutoPins
+  // An auto-pin stays only while its connector still holds exactly that pin; a signed re-pin
+  // replaces it.
+  const autoPins = (previous.autoPins ?? []).filter((pin) =>
+    after.connectors.some(
+      (c) =>
+        c.name === pin.target &&
+        c.manifestHash === pin.manifestHash &&
+        c.pinApprovalRefHash === pin.approvalRefHash
+    )
+  )
+  if (kind === "auto-pin") {
+    const pin = autoPinned[0]
+    if (
+      autoPinned.length !== 1 ||
+      pin === undefined ||
+      state.pending.length > 0 ||
+      !sameJson(before.roster, after.roster) ||
+      !sameJson(before.values, after.values) ||
+      !sameJson(before.approvals, after.approvals) ||
+      !onlyAutoPinned(before, after, pin)
+    )
+      throw new ControlStateError("unsigned_control_change")
+    autoPins.push(pin)
+  } else if (autoPinned.length > 0) {
+    throw new ControlStateError("unsigned_control_change")
+  } else if (kind === "signed") {
     // Nothing about the roster moves through a signed change, and a change to a pin or a policy
     // value must arrive with its assertion.
     if (!sameJson(before.roster, after.roster))
@@ -966,11 +1073,14 @@ function nextRecord(
     throw new ControlStateError("unsigned_control_change")
   }
   return {
-    ...previous,
+    version: 1,
+    installationId: previous.installationId,
+    epoch: previous.epoch,
     generation: previous.generation + 1,
     snapshotHash: snapshotHash(after),
     roster: after.roster,
     provenance,
+    ...(autoPins.length > 0 ? { autoPins } : {}),
   }
 }
 
@@ -996,6 +1106,7 @@ export function controlTransaction<T>(
   let failed: DenyReason | undefined
   state.depth = 1
   state.pending = []
+  state.pendingAutoPins = []
   try {
     const result = atomically(db, () => {
       if (state.denied !== undefined) throw new ControlStateError(state.denied)
@@ -1041,6 +1152,7 @@ export function controlTransaction<T>(
   } finally {
     state.depth = 0
     state.pending = []
+    state.pendingAutoPins = []
     if (failed !== undefined) {
       if (failed === "keychain_locked") auditLockMove(db, failed)
       scheduleRetry(db, state)

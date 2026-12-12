@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateSettingsView",
-  "description": "Response of GET /settings on the data-plane listener (ADR 0015): the settings the toolkit may read, content-free. Connectors carry name, state, health and the tool names a drift added or removed, never an account, an error text or a token; permissions are the tier table; devices carry kind, enrolment time and whether revoked, never a credential id or fingerprint; push is a count; tools is the signed tool-limit table; unpinned names the reviewed manifests of connectors never pinned, with their tool names.",
+  "description": "Response of GET /settings on the data-plane listener (ADR 0015): the settings the toolkit may read, content-free. Connectors carry name, state, health and the tool names a drift added or removed, never an account, an error text or a token; permissions are the tier table; devices carry kind, enrolment time and whether revoked, never a credential id or fingerprint; push is a count; tools is the signed tool-limit table.",
   "type": "object",
   "properties": {
     "connectors": {
@@ -36,26 +36,6 @@
           }
         },
         "required": ["name", "enabled", "health"],
-        "additionalProperties": false
-      }
-    },
-    "unpinned": {
-      "type": "array",
-      "description": "Reviewed manifests the owner placed on the Mac for connectors that have never been pinned: name and tool names only. Absent when there are none.",
-      "maxItems": 50,
-      "items": {
-        "title": "GateSettingsUnpinned",
-        "type": "object",
-        "properties": {
-          "name": { "type": "string", "minLength": 1, "maxLength": 64 },
-          "operations": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 100,
-            "items": { "type": "string", "minLength": 1, "maxLength": 256 }
-          }
-        },
-        "required": ["name", "operations"],
         "additionalProperties": false
       }
     },

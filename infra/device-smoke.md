@@ -78,9 +78,7 @@ url>/enroll`. If a passkey already exists it prints instead that no
 ## Connect the test accounts (once)
 
 8. Connect one test mail account.
-   1. Pin it. From Today open Connectors (`/connectors`). A new connector
-      shows a "Not pinned" badge; tap "Review and pin" and sign with Face ID.
-   2. Connect it. In Admin, Connectors (`/admin/connectors`), tap "Connect
+   1. Connect it; the gate pins its reviewed manifest on the first connect. In Admin, Connectors (`/admin/connectors`), tap "Connect
       with Google" on the Gmail card and approve in Google. Gmail needs both
       the `gmail` and the `gmail-read` connectors; the `drive` card works the
       same way. For Proton Mail, enter the Bridge password and tap "Seal and

@@ -9,8 +9,8 @@ import simplefin from "../manifests/simplefin.json" with { type: "json" }
 import things from "../manifests/things.json" with { type: "json" }
 
 // The reviewed connector manifests (ADR 0009, decision 7): committed JSON the owner reviews in
-// a pull request, so the gate can offer a first pin from the Admin page without running core
-// code. `pnpm --filter @eido/core connector-manifest <name>` prints each one; a core test fails
+// a pull request, so the gate can pin a connector the first time it is connected (#1218) without
+// running core code. `pnpm --filter @eido/core connector-manifest <name>` prints each one; a core test fails
 // when a file here differs from core's source. Proton Mail and Proton Calendar read the owner's
 // addresses from core's environment only to validate them: the addresses are not in the manifest,
 // so one committed file serves every owner. SimpleFIN's only environment value is its daily

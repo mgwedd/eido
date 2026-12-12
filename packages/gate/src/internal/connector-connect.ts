@@ -11,6 +11,7 @@ import {
   recordConnectorReadFailure,
   recordConnectorReadSuccess,
 } from "./connector-health"
+import { autoPinManifest } from "./connectors"
 import { apiError } from "./http"
 import type { GateRequest, Reply } from "./http"
 
@@ -19,14 +20,17 @@ import type { GateRequest, Reply } from "./http"
 // gate runs the connector's health probe (a real read with the new credential) and records the
 // result through the same health transitions a read makes (#24). A connector disabled because
 // its credential was refused is enabled again here; one disabled for manifest drift or a missing
-// signed pin is not, since only a re-reviewed pin clears that. The audit row holds a hash of the
-// outcome only, never the credential or its hash.
+// signed pin is not, since only a re-reviewed pin clears that. A connector that was never pinned
+// is pinned here first from its reviewed manifest, by the gate itself with no signature (#1218).
+// The audit row holds a hash of the outcome only, never the credential or its hash.
 
 /** What a connector's health probe saw; it never throws. */
 export type ProbeOutcome =
   "ok" | "auth_failed" | "handshake_failed" | "timeout" | "unavailable"
 export type ConnectorProbe = () => Promise<ProbeOutcome>
 export type ConnectorProbes = Readonly<Record<string, ConnectorProbe>>
+/** The reviewed manifest for a connector: the owner's placed file, else the repo's (repin.ts). */
+export type ReviewedManifestReader = (connector: string) => unknown
 
 const CONNECTED_PATH = /^\/connectors\/([a-z0-9][a-z0-9-]{0,63})\/connected$/
 
@@ -61,32 +65,31 @@ export async function connectedRoute(
   request: GateRequest,
   db: DatabaseSync,
   probes: ConnectorProbes | undefined,
-  now: () => number
+  now: () => number,
+  reviewed: ReviewedManifestReader | undefined
 ): Promise<Reply | undefined> {
   if (request.method !== "POST") return undefined
   const match = CONNECTED_PATH.exec(request.path)
   if (match === null) return undefined
-  return checkConnector(db, match[1] ?? "", probes, now)
+  return checkConnector(db, match[1] ?? "", probes, now, reviewed)
 }
+
+const SELECT_ROW =
+  "SELECT enabled, last_error, drift_json FROM connectors WHERE name = ?"
 
 /**
  * Runs a connector's health probe after it gets a new credential, re-enabling it when its old
- * credential was refused. The control socket's connected route and the Admin page's signed
- * secret routes (#661) both use it.
+ * credential was refused, and pinning it first from its reviewed manifest when it was never
+ * pinned. The control socket's connected route, the Admin page's signed secret routes (#661) and
+ * Google connect all use it.
  */
 export async function checkConnector(
   db: DatabaseSync,
   name: string,
   probes: ConnectorProbes | undefined,
-  now: () => number
+  now: () => number,
+  reviewed: ReviewedManifestReader | undefined
 ): Promise<Reply> {
-  const row = db
-    .prepare(
-      "SELECT enabled, last_error, drift_json FROM connectors WHERE name = ?"
-    )
-    .get(name)
-  if (row === undefined)
-    return apiError(404, "not_found", "no connector with that name is pinned")
   const probe = probes?.[name]
   if (probe === undefined)
     return apiError(
@@ -94,8 +97,25 @@ export async function checkConnector(
       "unavailable",
       "the gate has no health probe for this connector; check its configuration"
     )
-  const disabled = row["enabled"] !== 1
-  if (
+  const row = db.prepare(SELECT_ROW).get(name)
+  // A fresh auto-pin is enabled with no error and no drift, so it is not a re-enable.
+  const disabled = row !== undefined && row["enabled"] !== 1
+  if (row === undefined) {
+    const pinned = autoPinManifest(db, name, reviewed?.(name))
+    if (!pinned.ok) {
+      if (pinned.code === "invalid_manifest")
+        return apiError(
+          422,
+          "invalid_request",
+          "the reviewed manifest for this connector is invalid or names another connector; it stays off"
+        )
+      return apiError(
+        404,
+        "not_found",
+        "no connector with that name is pinned and it has no reviewed manifest"
+      )
+    }
+  } else if (
     disabled &&
     (row["last_error"] !== "auth_failed" || row["drift_json"] !== null)
   )

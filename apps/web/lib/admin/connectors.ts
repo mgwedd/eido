@@ -477,6 +477,6 @@ export function landingMessage(landing: GoogleLanding): string {
   if (landing.kind === "failed")
     return `${name} was not connected. ${FAILURE_REASONS[landing.reason] ?? "The sign-in failed."}`
   if (landing.health === "unpinned")
-    return `${name} signed in. It is not pinned yet, so it stays unused until it is.`
+    return `${name} signed in, but the gate has no valid reviewed manifest to pin, so it stays off.`
   return `${name} connected. Health: ${landing.health}.`
 }

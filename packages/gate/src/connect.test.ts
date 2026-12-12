@@ -17,6 +17,7 @@ import { controlHandler } from "./internal/routes"
 import { googleCallback, GoogleFlows } from "./internal/google-connect"
 import type { GoogleConnect, GoogleTarget } from "./internal/google-connect"
 import {
+  auditRows,
   loggedText,
   MAIL_OPS,
   manifest,
@@ -76,6 +77,8 @@ let clientIds: Partial<Record<GoogleTarget, string>>
 let googleFetch: typeof fetch
 /** Whether the running gate has Google sign-in configured. */
 let gateHasGoogle: boolean
+/** The reviewed manifests the gate reads, by connector. */
+let reviewed: Record<string, ConnectorManifest>
 
 const WEB_ORIGIN = "https://eido.example.invalid:8443"
 const NOW = new Date("2026-11-02T09:00:00.000Z")
@@ -389,6 +392,7 @@ beforeEach(async () => {
   callbacks = []
   flows = new GoogleFlows()
   gateHasGoogle = true
+  reviewed = {}
   clientIds = {
     gmail: CLIENT_ID,
     "gmail-read": GMAIL_READ_CLIENT_ID,
@@ -402,6 +406,7 @@ beforeEach(async () => {
         db: s.db,
         policy: s.policy,
         probes,
+        reviewedManifest: (connector: string) => reviewed[connector],
         ...(gateHasGoogle ? { google: gateGoogle() } : {}),
       }),
       () => NOW
@@ -1379,13 +1384,32 @@ describe("connect refusals", () => {
     expect(err[0]).toMatch(/^The gate could not read connector health: /)
   })
 
-  it("asks for nothing when the connector is not pinned", async () => {
-    s.db.prepare("DELETE FROM connectors WHERE name = 'gmail'").run()
-    expect(await connect(["gmail"], env(), io(), { vault })).toBe(1)
-    expect(questions).toEqual([])
-    expect(err).toEqual([
-      "gmail is not pinned in the gate. Pin its reviewed manifest first.",
+  it("lets the gate pin a connector that has no pin yet (#1218)", async () => {
+    s.cleanup()
+    s = setup([gmailManifest()])
+    reviewed = { "proton-mail": manifest("proton-mail", MAIL_OPS) }
+    answers = [BRIDGE_PASSWORD]
+    expect(await connect(["proton-mail"], env(), io(), { vault })).toBe(0)
+    expect(out.at(-1)).toBe("proton-mail: healthy")
+    expect(
+      auditRows(s.db)
+        .filter((r) => r.target === "proton-mail")
+        .map((r) => [r.actor, r.action])
+    ).toEqual([
+      ["gate", "connector.pinned"],
+      ["admin", "connector.connected"],
     ])
+  })
+
+  it("says the credential is stored when the gate has no manifest to pin", async () => {
+    s.cleanup()
+    s = setup([gmailManifest()])
+    answers = [BRIDGE_PASSWORD]
+    expect(await connect(["proton-mail"], env(), io(), { vault })).toBe(1)
+    expect(err).toHaveLength(1)
+    expect(err[0]).toMatch(
+      /^The credential is stored, but the gate could not check proton-mail: /
+    )
   })
 })
 

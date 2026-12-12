@@ -32,8 +32,6 @@ export type PhoneState = {
   backupStampPath?: string
   /** The owner's re-reviewed manifest for a drifted connector (#97); undefined when none is placed. */
   reviewedManifest?: (connector: string) => unknown
-  /** The connector names with a reviewed manifest placed (#627); none when undefined. */
-  reviewedManifests?: () => string[]
   /** The gate-side native helper that identifies a requested file root (#574); never the phone's. */
   fileHelper?: FileHelper
   /** The stack supervisor's socket client (#659); undefined when the gate runs outside the stack. */

@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import { REVIEWED_MANIFESTS } from "@eido/schemas"
 import type { ConnectorManifest } from "@eido/schemas"
 import { describe, expect, it } from "vitest"
 import { append, verifyChain } from "./audit"
 import {
+  autoPinManifest,
   checkDrift,
   egressAllowlist,
   getConnectorState,
@@ -12,11 +14,10 @@ import {
   manifestHash,
   pinManifest,
   pinnedOperation,
-  prepareManifestPin,
   resolveTier,
 } from "./connectors"
 import { openControlDb } from "./control-db"
-import { controlAuthorization, signedPin } from "./test-fixtures"
+import { signedPin } from "./test-fixtures"
 
 // Synthetic connectors: example.com hosts, made-up scopes, no real client ids or tokens.
 function mail(version = 1): ConnectorManifest {
@@ -289,45 +290,114 @@ describe("pinManifest", () => {
   })
 })
 
-describe("pinManifest as a first pin (#627)", () => {
-  it("pins a name that has no row", () => {
+describe("autoPinManifest (#1218)", () => {
+  const ref = (reason: string, target: string, hash: string) =>
+    expectedHash({ autoPin: reason, target, manifestHash: hash })
+
+  function refOf(db: DatabaseSync, name: string): unknown {
+    return db
+      .prepare("SELECT pin_approval_ref_hash FROM connectors WHERE name = ?")
+      .get(name)?.["pin_approval_ref_hash"]
+  }
+
+  it("pins a repo manifest unsigned on first enable and audits it as the gate's auto-pin", () => {
     const db = openControlDb(":memory:")
-    const authorization = controlAuthorization(
-      db,
-      prepareManifestPin(db, mail())
-    )
-    pinManifest(db, mail(), "owner", authorization, { firstPin: true })
-    expect(row(db)).toMatchObject({
-      enabled: 1,
-      manifest_hash: expectedHash(mail()),
+    const gmail = REVIEWED_MANIFESTS["gmail"]
+    const hash = expectedHash(gmail)
+    expect(autoPinManifest(db, "gmail", gmail)).toEqual({
+      ok: true,
+      manifestHash: hash,
+      reason: "repo-manifest",
     })
-    expect(auditRows(db).map((r) => r["action"])).toEqual(["connector.pinned"])
+    expect(row(db, "gmail")).toMatchObject({ enabled: 1, manifest_hash: hash })
+    expect(getPinnedManifest(db, "gmail")).toEqual(gmail)
+    const approvalRefHash = ref("repo-manifest", "gmail", hash)
+    expect(refOf(db, "gmail")).toBe(approvalRefHash)
+    expect(auditRows(db)).toEqual([
+      {
+        actor: "gate",
+        action: "connector.pinned",
+        target: "gmail",
+        detail_hash: expectedHash({ manifestHash: hash, approvalRefHash }),
+      },
+    ])
+    expect(verifyChain(db)).toEqual({ ok: true, rows: 1 })
   })
 
-  it("refuses a validly signed first pin when the name already has a row, and changes nothing", () => {
-    const db = pinned()
-    const higher = mail(2)
-    const prepared = prepareManifestPin(db, higher)
-    const authorization = controlAuthorization(db, prepared)
-    expect(() =>
-      pinManifest(db, higher, "owner", authorization, { firstPin: true })
-    ).toThrow("connector example-mail is already pinned")
-    expect(getPinnedManifest(db, "example-mail")).toEqual(mail())
-    expect(auditRows(db)).toHaveLength(1)
-    // The approval stays unconsumed: the same signature still re-pins without the option.
-    pinManifest(db, higher, "owner", authorization)
-    expect(getPinnedManifest(db, "example-mail")).toEqual(higher)
-  })
-
-  it("refuses an unsigned first pin", () => {
+  it("pins a never-pinned connector from a valid owner-placed manifest", () => {
     const db = openControlDb(":memory:")
-    expect(() =>
-      pinManifest(db, mail(), "owner", undefined, { firstPin: true })
-    ).toThrow()
+    const hash = expectedHash(mail())
+    expect(autoPinManifest(db, "example-mail", mail())).toEqual({
+      ok: true,
+      manifestHash: hash,
+      reason: "owner-placed",
+    })
+    expect(getPinnedManifest(db, "example-mail")).toEqual(mail())
+    expect(refOf(db, "example-mail")).toBe(
+      ref("owner-placed", "example-mail", hash)
+    )
+  })
+
+  it("records an owner-placed manifest for a repo connector name as owner-placed", () => {
+    const db = openControlDb(":memory:")
+    const placed = structuredClone(REVIEWED_MANIFESTS["gmail"])
+    if (
+      typeof placed !== "object" ||
+      placed === null ||
+      !("description" in placed)
+    )
+      throw new Error("the committed gmail manifest has no description")
+    placed.description = "The owner's own Gmail manifest"
+    expect(autoPinManifest(db, "gmail", placed)).toMatchObject({
+      ok: true,
+      reason: "owner-placed",
+    })
+  })
+
+  it.each([
+    ["an invalid manifest", "example-mail", { name: "example-mail" }],
+    ["a manifest of another name", "other-mail", mail()],
+  ])("refuses %s and leaves the connector off", (_, name, reviewed) => {
+    const db = openControlDb(":memory:")
+    expect(autoPinManifest(db, name, reviewed)).toEqual({
+      ok: false,
+      code: "invalid_manifest",
+    })
     expect(
       db.prepare("SELECT COUNT(*) AS n FROM connectors").get()?.["n"]
     ).toBe(0)
     expect(auditRows(db)).toEqual([])
+  })
+
+  it("refuses when there is no reviewed manifest", () => {
+    const db = openControlDb(":memory:")
+    expect(autoPinManifest(db, "example-mail", undefined)).toEqual({
+      ok: false,
+      code: "no_reviewed_manifest",
+    })
+  })
+
+  it("never replaces an existing pin", () => {
+    const db = pinned()
+    expect(autoPinManifest(db, "example-mail", mail(2))).toEqual({
+      ok: false,
+      code: "already_pinned",
+    })
+    expect(getPinnedManifest(db, "example-mail")).toEqual(mail())
+    expect(auditRows(db)).toHaveLength(1)
+  })
+
+  it("refuses an unsigned re-pin of a drift-disabled connector by either path", () => {
+    const db = pinned()
+    checkDrift(db, "example-mail", ["list_messages", "send_message", "extra"])
+    expect(row(db).enabled).toBe(0)
+    expect(autoPinManifest(db, "example-mail", mail(2))).toEqual({
+      ok: false,
+      code: "already_pinned",
+    })
+    expect(() => pinManifest(db, mail(2), "owner")).toThrow()
+    expect(row(db).enabled).toBe(0)
+    expect(getConnectorState(db, "example-mail")?.manifest).toEqual(mail())
   })
 })
 

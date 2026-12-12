@@ -78,12 +78,10 @@ unless the relevant full-access grant already exists. Permissions can also be
 reviewed in System Settings, Privacy & Security, Calendars and Reminders.
 
 After configuring and authorizing the installed binary, start or restart the gate.
-Open the owner Connectors page (`/connectors`, also usable on the phone), select
-**Review and pin** on the
-`apple-eventkit` Not pinned card, and sign with the owner's passkey. Its reviewed
-manifest is committed under `packages/schemas/manifests/`; no credential needs to
-be entered. The existing connector pin ceremony is documented in
-[`infra/connectors.md`](../../infra/connectors.md).
+The gate pins `apple-eventkit` the first time it is checked (the control-socket
+check below), from the reviewed manifest committed under
+`packages/schemas/manifests/`; no passkey or credential is needed. See
+[`docs/gate-signed-control-changes.md`](../../docs/gate-signed-control-changes.md).
 
 If a read was attempted before permission was granted, the connector records
 `auth_failed` and stays disabled. After granting access, an explicit owner check
@@ -96,7 +94,7 @@ curl --fail --silent --show-error --unix-socket "$EIDO_GATE_CONTROL_SOCKET" \
 
 Run this as the gate user with the running gate's control socket path. The check
 returns connector health, never calendar or reminder contents. A missing or
-drifted signed manifest cannot be recovered this way; review and pin it first.
+drifted manifest cannot be recovered this way; review and re-pin it on Connectors first.
 
 The automated tests use an in-memory fake store. They do not request TCC access,
 read real calendars, or write real reminders. A successful native build proves

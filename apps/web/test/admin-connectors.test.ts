@@ -557,7 +557,7 @@ describe("the Google landing", () => {
     expect(
       landingMessage({ kind: "connected", target: "drive", health: "unpinned" })
     ).toBe(
-      "Drive signed in. It is not pinned yet, so it stays unused until it is."
+      "Drive signed in, but the gate has no valid reviewed manifest to pin, so it stays off."
     )
     expect(
       landingMessage({ kind: "failed", target: "drive", reason: "denied" })

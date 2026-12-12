@@ -57,13 +57,6 @@ export type Ceremony =
       route: string
       payload: Record<string, never>
     }
-  | {
-      /** A first pin: the tool names the owner is shown, which the card holds the gate to. */
-      purpose: "manifest.pin"
-      target: string
-      route: string
-      payload: { operations: string[] }
-    }
 
 /** A proposed change shown to the owner: what changes, from what, to what. Never a secret. */
 export interface Proposal {

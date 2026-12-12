@@ -6,14 +6,7 @@ import type { ConnectorProbe, ProbeOutcome } from "./connector-connect"
 import { getConnectorHealth } from "./connector-health"
 import type { GateRequest } from "./http"
 import { controlHandler, dataPlaneHandler } from "./routes"
-import { applyFirstPin, prepareFirstPin } from "./repin"
-import {
-  auditRows,
-  controlAuthorization,
-  MAIL_OPS,
-  manifest,
-  setup,
-} from "./test-fixtures"
+import { auditRows, MAIL_OPS, manifest, setup } from "./test-fixtures"
 import type { Setup } from "./test-fixtures"
 
 const NOW = new Date("2026-11-02T09:00:00.000Z")
@@ -42,10 +35,18 @@ function gate(): Setup {
 async function connected(
   setUp: Setup,
   name: string,
-  probes: Record<string, ConnectorProbe>
+  probes: Record<string, ConnectorProbe>,
+  reviewed?: Record<string, unknown>
 ) {
   return controlHandler(
-    () => ({ db: setUp.db, policy: setUp.policy, probes }),
+    () => ({
+      db: setUp.db,
+      policy: setUp.policy,
+      probes,
+      ...(reviewed === undefined
+        ? {}
+        : { reviewedManifest: (connector: string) => reviewed[connector] }),
+    }),
     () => NOW
   )(post(`/connectors/${name}/connected`))
 }
@@ -68,20 +69,16 @@ function setRow(setUp: Setup, name: string, sql: string): void {
 }
 
 describe("POST /connectors/{name}/connected", () => {
-  it("connects gmail on a fresh gate once its first pin is signed (#627)", async () => {
+  it("pins a never-pinned connector from its reviewed manifest, unsigned, then connects it (#1218)", async () => {
     s = setup([])
     const setUp = s
     const gmail = manifest("gmail", MAIL_OPS)
-    const unpinned = await connected(setUp, "gmail", { gmail: always("ok") })
-    expect(unpinned.status).toBe(404)
-
-    const prepared = prepareFirstPin(setUp.db, "gmail", gmail)
-    if (!prepared.ok)
-      throw new Error(`first pin not prepared: ${prepared.code}`)
-    const authorization = controlAuthorization(setUp.db, prepared.prepared)
-    expect(applyFirstPin(setUp.db, "gmail", gmail, authorization).ok).toBe(true)
-
-    const reply = await connected(setUp, "gmail", { gmail: always("ok") })
+    const reply = await connected(
+      setUp,
+      "gmail",
+      { gmail: always("ok") },
+      { gmail }
+    )
     expect(reply).toEqual({
       status: 200,
       body: {
@@ -90,11 +87,34 @@ describe("POST /connectors/{name}/connected", () => {
         ],
       },
     })
+    expect(row(setUp, "gmail")?.["enabled"]).toBe(1)
     expect(
       auditRows(setUp.db)
         .filter((r) => r.target === "gmail")
-        .map((r) => r.action)
-    ).toEqual(["connector.pinned", "connector.connected"])
+        .map((r) => [r.actor, r.action])
+    ).toEqual([
+      ["gate", "connector.pinned"],
+      ["admin", "connector.connected"],
+    ])
+  })
+
+  it("refuses an invalid reviewed manifest and leaves the connector off", async () => {
+    s = setup([])
+    const setUp = s
+    const probe = vi.fn(always("ok"))
+    const reply = await connected(
+      setUp,
+      "gmail",
+      { gmail: probe },
+      { gmail: manifest("drive", MAIL_OPS) }
+    )
+    expect(reply).toMatchObject({
+      status: 422,
+      body: { code: "invalid_request" },
+    })
+    expect(probe).not.toHaveBeenCalled()
+    expect(row(setUp, "gmail")).toBeUndefined()
+    expect(auditRows(setUp.db).filter((r) => r.target === "gmail")).toEqual([])
   })
 
   it("probes a connector and reports it healthy", async () => {

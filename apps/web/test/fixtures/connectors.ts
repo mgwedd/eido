@@ -3,7 +3,6 @@
 import type { GateConnectorSettings } from "@eido/schemas"
 
 type Connector = GateConnectorSettings["connectors"][number]
-type Unpinned = NonNullable<GateConnectorSettings["unpinned"]>[number]
 
 const gmail: Connector = {
   name: "gmail",
@@ -70,13 +69,6 @@ const sharedBridgeOpen: GateConnectorSettings["connectors"] = [
   drive,
 ]
 
-/** A reviewed manifest placed on the Mac for a connector that has never been pinned (#627). */
-const gmailUnpinned: Unpinned = {
-  name: "gmail",
-  operations: ["gmail.read", "gmail.draft"],
-  scopes: ["https://scopes.example.invalid/mail.read"],
-}
-
 /** A session-bound connector the gate reports unreachable while the owner is signed out on the Mac. */
 const sessionBound = (name: string): Connector => ({
   name,
@@ -104,7 +96,6 @@ export {
   driveDrifted,
   filesUnavailable,
   gmail,
-  gmailUnpinned,
   protonCalendarOpen,
   protonMailOpen,
   sharedBridgeOpen,

@@ -129,7 +129,7 @@ describe("AdminDevView", () => {
       expect(text).toContain("session unavailable")
       expect(text).toContain("next try 2026-12-01T10:05:00.000Z")
       expect(text).toContain(
-        "The connector is not pinned in the gate. Pin it on /connectors."
+        "The connector is not pinned in the gate. Connect it on /connectors; the gate pins its reviewed manifest when it does."
       )
       expect(text).toContain("EIDO_GATE_DATA_DIR set")
       expect(text).toContain("EIDO_TAILNET_HOST unset")

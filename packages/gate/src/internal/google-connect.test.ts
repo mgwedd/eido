@@ -350,6 +350,31 @@ describe("googleCallback", () => {
     empty.cleanup()
   })
 
+  it("pins a never-pinned connector from its reviewed manifest, unsigned, and probes it (#1218)", async () => {
+    const empty = setup([])
+    const gmail = manifest("gmail", MAIL_OPS)
+    google = {
+      ...google,
+      db: empty.db,
+      reviewedManifest: (name) => (name === "gmail" ? gmail : undefined),
+    }
+    const { url } = await started(SECRET)
+    const reply = await callback({
+      state: url.searchParams.get("state") ?? "",
+      code: CODE,
+    })
+    expect(location(reply)).toBe(
+      `${WEB_ORIGIN}/admin/connectors?google=gmail&connected=healthy`
+    )
+    expect(probed).toBe(1)
+    expect(
+      auditRows(empty.db)
+        .filter((r) => r.action === "connector.pinned")
+        .map((r) => [r.actor, r.target])
+    ).toEqual([["gate", "gmail"]])
+    empty.cleanup()
+  })
+
   it("changes nothing for an unknown or used state", async () => {
     const { url } = await started(SECRET)
     const state = url.searchParams.get("state") ?? ""
