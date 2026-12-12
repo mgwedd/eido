@@ -34,6 +34,7 @@ export const CAPABILITIES_PATH = "/inference/capabilities"
 const TASK_KIND_SET: Readonly<Record<InferenceTaskKind, true>> = {
   "ask.plan": true,
   "ask.answer": true,
+  "ask.settings": true,
   "conversation.compact": true,
   "digest.summarize": true,
   "extraction.fields": true,

@@ -35,6 +35,7 @@ describe("inference task kinds", () => {
     for (const kind of [
       "ask.plan",
       "ask.answer",
+      "ask.settings",
       "conversation.compact",
       "digest.summarize",
       "extraction.fields",

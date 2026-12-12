@@ -107,6 +107,26 @@ describe("POST /ask", () => {
     })
   })
 
+  test("passes the caller's role to the pipeline, and the owner when no role check is configured", async () => {
+    const roles: string[] = []
+    const withRole = (callerRole?: () => "owner" | "assistant") =>
+      createApiHandler({
+        profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+        allowedHosts: ["core.test"],
+        ...(callerRole === undefined ? {} : { callerRole }),
+        ask: (_question, caller) => {
+          roles.push(caller.role)
+          return Promise.resolve(RESULT)
+        },
+      })
+    await post(
+      { question: "Which tools are on?" },
+      withRole(() => "assistant")
+    )
+    await post({ question: "Which tools are on?" }, withRole())
+    expect(roles).toEqual(["assistant", "owner"])
+  })
+
   test("answers only POST", async () => {
     const response = await handle(
       new Request("http://core.test/ask", { method: "GET" })

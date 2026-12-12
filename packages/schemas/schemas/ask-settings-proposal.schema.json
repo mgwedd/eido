@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AskSettingsProposal",
+  "description": "A settings change the Ask settings mode proposes (ADR 0015), with the signed ceremony that makes it. Core never posts the ceremony; the owner runs it on their device.",
+  "type": "object",
+  "properties": {
+    "what": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "from": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "to": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "ceremony": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "purpose": { "const": "policy.set" },
+            "target": { "const": "settings-tools" },
+            "route": { "const": "/permissions/tools/prepare" },
+            "payload": { "$ref": "gate-settings-tools.schema.json" }
+          },
+          "required": ["purpose", "target", "route", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "purpose": { "const": "manifest.pin" },
+            "target": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "route": {
+              "type": "string",
+              "pattern": "^/connector-settings/[^/]+/repin$",
+              "maxLength": 300
+            },
+            "payload": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          "required": ["purpose", "target", "route", "payload"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": ["what", "from", "to", "ceremony"],
+  "additionalProperties": false
+}

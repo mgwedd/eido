@@ -6,6 +6,7 @@
   "enum": [
     "ask.plan",
     "ask.answer",
+    "ask.settings",
     "conversation.compact",
     "digest.summarize",
     "extraction.fields",
