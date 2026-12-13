@@ -264,6 +264,24 @@ describe("sealSimpleFin", () => {
     })
   })
 
+  it("says the pasted value is not a setup token, not the generic refusal", async () => {
+    const gate = fakeGate(
+      routes(() =>
+        json(400, {
+          code: "invalid_setup_token",
+          message: "that is not a SimpleFIN setup token",
+        })
+      )
+    )
+    vi.stubGlobal("fetch", gate.fetch)
+    passkey()
+    expect(await sealSimpleFin(signer().signed, () => "t")).toEqual({
+      kind: "failed",
+      reason:
+        "that is not a SimpleFIN setup token; paste the token from bridge.simplefin.org, not an access URL",
+    })
+  })
+
   it("says the token may be spent when SimpleFIN did not answer", async () => {
     const gate = fakeGate(
       routes(() => json(502, { code: "claim_failed", message: "x" }))

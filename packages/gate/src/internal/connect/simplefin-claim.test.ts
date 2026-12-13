@@ -35,6 +35,14 @@ describe("claimUrlOf", () => {
       expect(claimUrlOf(token(url))).toBe("invalid_token")
   })
 
+  test("accepts a token pasted with line breaks, spaces and quotes", () => {
+    const encoded = token(`https://${SIMPLEFIN_HOST}/simplefin/claim/abc`)
+    const pasted = `  "${encoded.slice(0, 10)}\n${encoded.slice(10)}"  `
+    expect(String(claimUrlOf(pasted))).toBe(
+      `https://${SIMPLEFIN_HOST}/simplefin/claim/abc`
+    )
+  })
+
   test("refuses text that is not base64 or not a URL", () => {
     expect(claimUrlOf("not a token!")).toBe("invalid_token")
     expect(claimUrlOf(token("not a url"))).toBe("invalid_token")

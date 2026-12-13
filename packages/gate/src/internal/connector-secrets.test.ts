@@ -573,7 +573,7 @@ describe("connector secret refusals (#661)", () => {
         setupToken: "not-base64-at-all",
       },
     })
-    expect([reply.status, code(reply)]).toEqual([400, "invalid_request"])
+    expect([reply.status, code(reply)]).toEqual([400, "invalid_setup_token"])
     expect(claims).toEqual([])
   })
 

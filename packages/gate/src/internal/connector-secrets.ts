@@ -402,7 +402,11 @@ export async function setSimpleFin(
       reason: claim.reason,
     })
     return claim.reason === "invalid_token" || claim.reason === "host_refused"
-      ? apiError(400, "invalid_request", "that is not a SimpleFIN setup token")
+      ? apiError(
+          400,
+          "invalid_setup_token",
+          "that is not a SimpleFIN setup token"
+        )
       : apiError(
           502,
           "claim_failed",

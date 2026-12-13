@@ -58,6 +58,8 @@ const REFUSAL_REASONS: Readonly<Record<string, string>> = {
   certificate_mismatch:
     "the exported Bridge certificate does not match that pin",
   invalid_request: "the gate did not accept that value",
+  invalid_setup_token:
+    "that is not a SimpleFIN setup token; paste the token from bridge.simplefin.org, not an access URL",
   claim_failed:
     "SimpleFIN did not hand over the access URL; the token may be spent",
   client_secret_required: "the gate has no client secret for this client",

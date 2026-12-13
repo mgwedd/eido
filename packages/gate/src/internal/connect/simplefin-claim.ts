@@ -28,7 +28,8 @@ export type ClaimResult =
 export function claimUrlOf(
   setupToken: string
 ): URL | "invalid_token" | "host_refused" {
-  const token = setupToken.trim()
+  // A paste can carry line breaks, spaces or quotes inside or around the token.
+  const token = setupToken.replace(/[\s"'`]/g, "")
   if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(token)) return "invalid_token"
   let url: URL
   try {
