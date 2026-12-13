@@ -92,7 +92,12 @@ export function fakeBrowser(
         subscribe: (init) => {
           subscribeOptions.push(init)
           if (options.subscribeFails)
-            return Promise.reject(new DOMException("no", "AbortError"))
+            return Promise.reject(
+              new DOMException(
+                "Registration failed - push service error",
+                "AbortError"
+              )
+            )
           const key = init.applicationServerKey
           if (!(key instanceof ArrayBuffer))
             return Promise.reject(new TypeError("key"))
