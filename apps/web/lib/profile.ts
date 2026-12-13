@@ -150,6 +150,30 @@ export async function loadProfilePage(
   }
 }
 
+/** What the owner picks from when a connector has no entity: the entities and the current default. */
+export type EntityChoice = {
+  entities: Entity[]
+  defaultEntityId: string | null
+}
+
+/** Reads the entities and the default entity; null when either cannot be read. */
+export async function loadEntityChoice(
+  signal: AbortSignal
+): Promise<EntityChoice | null> {
+  const [entities, defaultEntity] = await Promise.all([
+    call("/entities", { signal }),
+    call("/default-entity", { signal }),
+  ])
+  if (!entities.ok || !defaultEntity.ok) return null
+  const entityBody = validateCoreApiEntityList(entities.body)
+  const defaultBody = validateCoreApiDefaultEntity(defaultEntity.body)
+  if (!entityBody.ok || !defaultBody.ok) return null
+  return {
+    entities: entityBody.value.entities,
+    defaultEntityId: defaultBody.value.entityId,
+  }
+}
+
 // --- Copy for field errors. Core's messages name internals; the page says it its own way. ---
 
 export const FIELD_MESSAGES = {
