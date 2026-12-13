@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
 import { openDataDb } from "../ledger/db"
+import { ProfileError } from "../profile/errors"
 import { createProfileStore } from "../profile/store"
 import { EntityRequiredError, ingestEntityId } from "./ingest-entity"
 
@@ -62,5 +63,28 @@ describe("ingestEntityId", () => {
     expect(error).toBeInstanceOf(EntityRequiredError)
     expect(error).toMatchObject({ code: "entity_required", connector: "gmail" })
     expect(String(error)).not.toContain("box@example.invalid")
+  })
+
+  test("the owner's pick of an entity unblocks ingest for an account that had none", async () => {
+    const { profile, assigned } = await setup()
+    const account = { accountRef: "box@example.invalid", entities: profile }
+    await expect(ingestEntityId("gmail", account)).rejects.toBeInstanceOf(
+      EntityRequiredError
+    )
+    await profile.setDefaultEntityId(assigned.id)
+    expect(await ingestEntityId("gmail", account)).toBe(assigned.id)
+  })
+
+  test("an entity id that does not exist is rejected and ingest still asks for an entity", async () => {
+    const { profile } = await setup()
+    const account = { accountRef: "box@example.invalid", entities: profile }
+    const error = await profile
+      .setDefaultEntityId("00000000-0000-4000-8000-000000000000")
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ProfileError)
+    expect(error).toMatchObject({ code: "not_found" })
+    await expect(ingestEntityId("gmail", account)).rejects.toBeInstanceOf(
+      EntityRequiredError
+    )
   })
 })
