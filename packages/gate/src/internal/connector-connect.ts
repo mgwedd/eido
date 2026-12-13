@@ -8,8 +8,10 @@ import {
   beginConnectorRead,
   disableConnectorAfterAuthFailure,
   getConnectorHealth,
+  markConnectorSessionUnavailable,
   recordConnectorReadFailure,
   recordConnectorReadSuccess,
+  releaseConnectorProbe,
 } from "./connector-health"
 import { autoPinManifest } from "./connectors"
 import { apiError } from "./http"
@@ -24,9 +26,18 @@ import type { GateRequest, Reply } from "./http"
 // is pinned here first from its reviewed manifest, by the gate itself with no signature (#1218).
 // The audit row holds a hash of the outcome only, never the credential or its hash.
 
-/** What a connector's health probe saw; it never throws. */
+/**
+ * What a connector's health probe saw; it never throws. `session_unavailable`: the probe could
+ * not reach the process that serves the connector on the Mac (the session bridge, or the Eido
+ * Helper's own LaunchAgent, #1263), so nothing was read and the breaker is left as it was.
+ */
 export type ProbeOutcome =
-  "ok" | "auth_failed" | "handshake_failed" | "timeout" | "unavailable"
+  | "ok"
+  | "auth_failed"
+  | "handshake_failed"
+  | "timeout"
+  | "unavailable"
+  | "session_unavailable"
 export type ConnectorProbe = () => Promise<ProbeOutcome>
 export type ConnectorProbes = Readonly<Record<string, ConnectorProbe>>
 /** The reviewed manifest for a connector: the owner's placed file, else the repo's (repin.ts). */
@@ -144,7 +155,10 @@ export async function checkConnector(
   const finished = now()
   if (outcome === "ok") recordConnectorReadSuccess(db, name, attempt, finished)
   else if (outcome === "auth_failed") disableConnectorAfterAuthFailure(db, name)
-  else recordConnectorReadFailure(db, name, outcome, attempt, finished)
+  else if (outcome === "session_unavailable") {
+    markConnectorSessionUnavailable(db, name)
+    releaseConnectorProbe(db, name, attempt)
+  } else recordConnectorReadFailure(db, name, outcome, attempt, finished)
   append(db, {
     actor: "admin",
     action: "connector.connected",

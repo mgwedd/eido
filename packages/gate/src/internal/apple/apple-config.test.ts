@@ -1,4 +1,7 @@
-import { expect, test } from "vitest"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, expect, test } from "vitest"
 import { gateConfig } from "../../main"
 import { WEBAUTHN } from "../test-fixtures"
 
@@ -50,3 +53,33 @@ test.each(["AB".repeat(32), "ab".repeat(31), `${"ab".repeat(31)}zz`])(
     ).toThrow("EIDO_EVENTKIT_HELPER_SHA256 must be a lowercase SHA-256 pin")
   }
 )
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+/** A socket path in a new private directory; nothing listens on it. */
+function agentSocket(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "eido-agent-")))
+  dirs.push(dir)
+  return join(dir, "helper.sock")
+}
+const macTest = process.platform === "darwin" ? test : test.skip
+
+macTest("reads the Helper agent's socket, owned by the gate's own user", () => {
+  const socket = agentSocket()
+  expect(
+    gateConfig({ ...env, EIDO_EVENTKIT_HELPER_SOCKET: socket }).eventKitAgent
+  ).toEqual({ socketPath: socket, ownerUid: process.getuid?.() })
+})
+
+macTest("ignores the Helper agent's socket when the session bridge serves EventKit", () => {
+  const config = gateConfig({
+    ...env,
+    EIDO_SESSION_BRIDGE_SOCKET: agentSocket(),
+    EIDO_SESSION_BRIDGE_UID: String(process.getuid?.()),
+    EIDO_EVENTKIT_HELPER_SOCKET: "relative/helper.sock",
+  })
+  expect(config.sessionBridge).toBeDefined()
+  expect(config.eventKitAgent).toBeUndefined()
+})

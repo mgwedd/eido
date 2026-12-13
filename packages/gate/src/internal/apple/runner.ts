@@ -1,5 +1,3 @@
-import { spawn } from "node:child_process"
-import type { ChildProcess } from "node:child_process"
 import { createHash } from "node:crypto"
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { dirname, isAbsolute } from "node:path"
@@ -17,13 +15,14 @@ import {
 import type { SessionBridge } from "../session-bridge/client"
 
 export const APPLE_MAX_BYTES = 1024 * 1024
+/** How long the Helper's agent (or the session bridge) gives one EventKit call (#911). */
 export const APPLE_TIMEOUT_MS = 30_000
 /**
- * The bridge runs EventKit in process and stops waiting for a call at 30 s (#911), the same
- * limit as the native runner. With the bridge's receive and reply limits the worst case is 50 s.
+ * The agent runs EventKit in process and stops waiting for a call at 30 s (#911). With the
+ * socket's receive and reply limits the worst case is 55 s.
  */
 export const APPLE_BRIDGE_TIMEOUT_MS = bridgeTimeout(APPLE_TIMEOUT_MS)
-/** Helper processes one runner keeps alive at once; a call beyond it is refused, not queued. */
+/** Calls one runner has open at once; a call beyond it is refused, not queued. */
 export const APPLE_MAX_CONCURRENT = 4
 /** The installed Helper binary and the SHA-256 it must have, like the file helper (ADR 0006). */
 export type AppleHelperConfig = { path: string; sha256: string }
@@ -38,9 +37,8 @@ export class AppleError extends Error {
   }
 }
 /**
- * The key of the write being sent (#911). Through the session bridge a write carries it, and a
- * second request with the same key is answered from the bridge's journal instead of running
- * again. A read, and the direct Helper child, ignore it.
+ * The key of the write being sent (#911). A write carries it, and a second request with the same
+ * key is answered from the agent's journal instead of running again. A read ignores it.
  */
 export type AppleCallOptions = { idempotencyKey?: string }
 export type AppleRunner = (
@@ -84,18 +82,6 @@ function trustedParents(
     if (ancestor === parent) break
     parent = ancestor
   }
-}
-
-/** Kills the Helper's process group, so nothing it started outlives it, then the Helper. */
-function killGroup(child: ChildProcess): void {
-  if (child.pid !== undefined) {
-    try {
-      process.kill(-child.pid, "SIGKILL")
-    } catch {
-      // The group is already gone.
-    }
-  }
-  child.kill("SIGKILL")
 }
 
 /** The bridge's own codes that mean the gate's framing or op name was wrong, not the request. */
@@ -152,8 +138,8 @@ async function checkBridgeBuild(
 }
 
 /**
- * Sends the checked request to the bridge's in-process EventKit service (#826). Its answer is
- * the request-mode response, so it gets the Helper's own size limit and schema.
+ * Sends the checked request to the agent's in-process EventKit service (#826). Its answer is
+ * the Helper's response, so it gets the Helper's own size limit and schema.
  */
 async function viaBridge(
   bridge: SessionBridge,
@@ -218,9 +204,12 @@ async function viaBridge(
 }
 
 /**
- * Without `bridge`, the only peer is the child inheriting these anonymous pipes; no listener is
- * opened. With it, the Helper runs in the owner's session instead, and the gate still checks the
- * Helper's pin and the concurrency limit first.
+ * The gate never starts the Helper (#1263). `bridge` is the socket of the Helper's own
+ * LaunchAgent (`eido-helper --eventkit-agent`), or of the session bridge where the plane split
+ * runs one; macOS credits the calendar and reminders grant to the process that runs, so the
+ * Helper must run as itself, not as the gate's child. Before every call the gate checks the
+ * pinned binary on disk, the concurrency limit, and that the process behind the socket reports
+ * the pinned build. Without `bridge` every call is `unavailable`.
  */
 export function createAppleRunner(
   helper: AppleHelperConfig | undefined,
@@ -232,9 +221,11 @@ export function createAppleRunner(
 ): AppleRunner {
   let running = 0
   return async (request, call = {}) => {
+    const { bridge } = options
     if (
       (options.platform ?? process.platform) !== "darwin" ||
       helper === undefined ||
+      bridge === undefined ||
       !isAbsolute(helper.path) ||
       !/^[0-9a-f]{64}$/.test(helper.sha256)
     ) {
@@ -243,18 +234,16 @@ export function createAppleRunner(
     const { path } = helper
     const checked = validateGateAppleRequest(request)
     if (!checked.ok) throw new AppleError("invalid_request")
-    const input = JSON.stringify(checked.value)
-    if (Buffer.byteLength(input) > APPLE_MAX_BYTES)
+    if (Buffer.byteLength(JSON.stringify(checked.value)) > APPLE_MAX_BYTES)
       throw new AppleError("invalid_request")
-    let executable: string
     try {
       const uid = process.getuid?.()
       if (uid === undefined || !lstatSync(path).isFile()) {
         throw new AppleError("unavailable")
       }
-      // Resolve directory aliases once and launch only this canonical path. Checking the
-      // final inode alone leaves an attacker-writable ancestor free to replace it before spawn.
-      executable = realpathSync(path)
+      // Resolve directory aliases once and check this canonical path: an attacker-writable
+      // ancestor could otherwise swap the file the agent is started from.
+      const executable = realpathSync(path)
       const file = lstatSync(executable)
       if (
         !file.isFile() ||
@@ -273,7 +262,8 @@ export function createAppleRunner(
       // otherwise trusted binary this gate configuration resolves to.
       trustedParents(path, uid, true)
       trustedParents(executable, uid, false)
-      // Hash the bytes that will run: a rebuilt or swapped binary is refused before spawn.
+      // Hash the installed bytes: a rebuilt or swapped binary is refused before any call. The
+      // agent's own status answer below proves the running process came from the same bytes.
       const digest = createHash("sha256")
         .update(readFileSync(executable))
         .digest("hex")
@@ -282,92 +272,21 @@ export function createAppleRunner(
       throw new AppleError("unavailable")
     }
     if (running >= APPLE_MAX_CONCURRENT) throw new AppleError("unavailable")
-    if (options.bridge !== undefined) {
-      running += 1
-      try {
-        await checkBridgeBuild(
-          options.bridge,
-          helper.sha256,
-          options.timeoutMs ?? APPLE_BRIDGE_TIMEOUT_MS
-        )
-        return await viaBridge(
-          options.bridge,
-          checked.value,
-          options.timeoutMs ?? APPLE_BRIDGE_TIMEOUT_MS,
-          call.idempotencyKey
-        )
-      } finally {
-        running -= 1
-      }
-    }
-    return new Promise((resolve, reject) => {
-      const child = (() => {
-        try {
-          // detached makes the Helper a process group leader, so a timeout kills its children too.
-          return spawn(executable, [], {
-            cwd: "/",
-            detached: true,
-            env: { PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" },
-            stdio: ["pipe", "pipe", "ignore"],
-          })
-        } catch {
-          throw new AppleError("unavailable")
-        }
-      })()
-      // Held until the process is gone, not just until the call settles.
-      running += 1
-      let released = false
-      const release = () => {
-        if (released) return
-        released = true
-        running -= 1
-      }
-      child.on("exit", release)
-      let settled = false
-      const chunks: Buffer[] = []
-      let size = 0
-      const finish = (error?: AppleError, result?: unknown) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        if (error !== undefined) {
-          killGroup(child)
-          reject(error)
-        } else resolve(result)
-      }
-      const timer = setTimeout(
-        () => finish(new AppleError("unavailable")),
-        options.timeoutMs ?? APPLE_TIMEOUT_MS
+    running += 1
+    try {
+      await checkBridgeBuild(
+        bridge,
+        helper.sha256,
+        options.timeoutMs ?? APPLE_BRIDGE_TIMEOUT_MS
       )
-      child.on("error", () => {
-        if (child.pid === undefined) release()
-        finish(new AppleError("unavailable"))
-      })
-      child.stdin.on("error", () => finish(new AppleError("unavailable")))
-      child.stdout.on("error", () => finish(new AppleError("unavailable")))
-      child.stdout.on("data", (chunk: Buffer) => {
-        size += chunk.length
-        if (size > APPLE_MAX_BYTES) finish(new AppleError("unavailable"))
-        else chunks.push(chunk)
-      })
-      child.on("close", (code) => {
-        release()
-        if (settled) return
-        if (code !== 0) return finish(new AppleError("unavailable"))
-        try {
-          const parsed: unknown = JSON.parse(
-            Buffer.concat(chunks).toString("utf8")
-          )
-          const response = validateGateAppleResponse(parsed)
-          if (!response.ok) return finish(new AppleError("unavailable"))
-          if (!response.value.ok)
-            return finish(new AppleError(response.value.code))
-          finish(undefined, response.value.result)
-        } catch {
-          finish(new AppleError("unavailable"))
-        }
-      })
-      child.stdin.end(input)
-    })
+      return await viaBridge(
+        bridge,
+        checked.value,
+        options.timeoutMs ?? APPLE_BRIDGE_TIMEOUT_MS,
+        call.idempotencyKey
+      )
+    } finally {
+      running -= 1
+    }
   }
 }

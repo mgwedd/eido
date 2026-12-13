@@ -12,12 +12,12 @@ import Foundation
       let data = Data(
         "{\"calendars\":\(granted.calendars),\"reminders\":\(granted.reminders)}".utf8)
       FileHandle.standardOutput.write(data + Data([10]))
-    case .request:
-      await serveOneRequest()
+    case .eventKitAgent(let options):
+      await runEventKitAgent(options)
     case .bridge(let options):
       await runBridge(options)
     case nil:
-      // The gate never passes arguments, so anything here is a misconfiguration.
+      // launchd passes the arguments the install wrote, so anything else is a misconfiguration.
       FileHandle.standardOutput.write(Response.failure(.invalidRequest).data() + Data([10]))
       exit(1)
     }
@@ -26,25 +26,25 @@ import Foundation
   /// Held for the life of the process so the signal handlers stay installed.
   @MainActor static var signalSources: [DispatchSourceSignal] = []
 
-  /// Request mode: the gate is the parent, so the Helper ends with it. `--authorize` is run by
-  /// hand and the bridge is run by launchd, so neither is watched.
-  @MainActor static func serveOneRequest() async {
-    exitWhenParentExits()
+  /// The EventKit agent: serves EventKit ops to the gate until SIGTERM or SIGINT, then lets
+  /// accepted requests finish and exits (#1263).
+  @MainActor static func runEventKitAgent(_ options: EventKitAgentOptions) async {
+    let server: BridgeServer<EventKitAgentHandler>
     do {
-      var input = Data()
-      while let chunk = try FileHandle.standardInput.read(
-        upToCount: min(65_536, Request.byteLimit + 1 - input.count)), !chunk.isEmpty
-      {
-        input.append(chunk)
-        if input.count > Request.byteLimit {
-          FileHandle.standardOutput.write(Response.failure(.invalidRequest).data() + Data([10]))
-          return
-        }
-      }
-      let response = await HelperService(store: EventKitStore()).handle(input)
-      FileHandle.standardOutput.write(response.data() + Data([10]))
+      server = try startEventKitAgent(options) { EventKitStore() }
     } catch {
-      FileHandle.standardOutput.write(Response.failure(.unavailable).data() + Data([10]))
+      refuseStart(error)
+    }
+    signalSources = BridgeShutdown.watch {
+      server.stop()
+      DispatchQueue.global().async {
+        BridgeShutdown.finish(waits: [server.waitForConnections(timeout:)])
+        exit(0)
+      }
+    }
+    // The process ends only from a signal handler above.
+    while true {
+      try? await Task.sleep(nanoseconds: 3_600_000_000_000)
     }
   }
 

@@ -1276,7 +1276,8 @@ final class BridgeTests: XCTestCase {
       "--bridge", "--socket", "/tmp/s", "--peer-user", "_eidogate", "--things-scripts", "/opt/t",
       "--file-helper", "/opt/f", "--file-helper-sha256", sha,
     ]
-    XCTAssertEqual(HelperMode.parse([]), .request)
+    // The Helper is never spawned for a request any more (#1263): no arguments is refused.
+    XCTAssertNil(HelperMode.parse([]))
     XCTAssertEqual(HelperMode.parse(["--authorize"]), .authorize)
     XCTAssertEqual(
       HelperMode.parse(bridge),
@@ -1328,9 +1329,6 @@ final class BridgeTests: XCTestCase {
     for arguments in refused {
       XCTAssertNil(HelperMode.parse(arguments), "\(arguments)")
     }
-    XCTAssertTrue(HelperMode.request.watchesParent)
-    XCTAssertFalse(HelperMode.parse(bridge)!.watchesParent)  // parsed above
-    XCTAssertFalse(HelperMode.authorize.watchesParent)
   }
 }
 
