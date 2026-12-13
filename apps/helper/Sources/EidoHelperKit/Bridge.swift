@@ -482,7 +482,7 @@ public enum ThingsScripts {
     "list-areas": .init(
       sha256: "9a55833b22dc537d9472b9f97e625d0c24f898e88bb9ce275bc47dbc193ef390", argc: 0),
     "list-deadline": .init(
-      sha256: "05e2d9711cc7e01060f5a90d8a6b4a88cbd2976e4d9ca9d60dfd42ff487a1d1c", argc: 1),
+      sha256: "8d5a041ba9785a10a1790dabc81947999d969907a3c8d7d2fafc74fea72e4ee2", argc: 1),
     "list-projects": .init(
       sha256: "c23bc2cb30d1bcffbbbbe64313cb70a6fb2fb8b0adc4505695725986a11dfd75", argc: 1),
     "list-tags": .init(

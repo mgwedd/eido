@@ -85,11 +85,40 @@ export type AssistantTool = {
   run: (args: Args, context: AssistantContext) => Promise<ToolResult>
 }
 
-/** One connector as `connector_health` reports it: whether it is on, and its health. */
+/**
+ * One connector as `connector_health` reports it, in plain words: whether it is on, its health,
+ * and for a connector that is not healthy, why. The gate's own breaker word `open` reads as
+ * "working" to anyone outside it, so it is reported as `stopped`.
+ */
 export type ConnectorState = {
   name: string
   enabled: boolean
-  health: string
+  health: "healthy" | "degraded" | "stopped" | "not_set_up"
+  reason?: string
+}
+
+const HEALTH_WORDS: Readonly<Record<string, ConnectorState["health"]>> = {
+  healthy: "healthy",
+  degraded: "degraded",
+  open: "stopped",
+}
+
+/** The gate's error codes in words a reader can act on; anything else is just `error`. */
+const REASON_WORDS: Readonly<Record<string, string>> = {
+  auth_failed: "access_refused",
+  rate_limited: "rate_limited",
+  "Daily limit": "daily_limit",
+  timeout: "timeout",
+  handshake_failed: "handshake_failed",
+}
+
+function reasonFor(connector: {
+  lastError?: string
+  unavailable?: string
+}): string | undefined {
+  if (connector.unavailable !== undefined) return "mac_session_unavailable"
+  if (connector.lastError === undefined) return undefined
+  return REASON_WORDS[connector.lastError] ?? "error"
 }
 
 /**
@@ -108,11 +137,16 @@ export function connectorStates(
       .map((row) => String(row["name"]))
   )
   const states: ConnectorState[] = getConnectorHealth(db, now).map(
-    (connector) => ({
-      name: connector.name,
-      enabled: enabled.has(connector.name),
-      health: connector.health,
-    })
+    (connector) => {
+      const health = HEALTH_WORDS[connector.health] ?? "stopped"
+      const reason = health === "healthy" ? undefined : reasonFor(connector)
+      return {
+        name: connector.name,
+        enabled: enabled.has(connector.name),
+        health,
+        ...(reason === undefined ? {} : { reason }),
+      }
+    }
   )
   const known = new Set(states.map((state) => state.name))
   const used = new Set(
@@ -467,7 +501,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     sensitivity: "low",
     title: "Connector health",
     description:
-      "Whether each of eido's connectors (mail, calendar, Things and so on) is on, and if so whether it is healthy, degraded or failing. A connector the owner never set up shows as off with health not_set_up; the tools that use it are not offered until it is on. No content.",
+      "Whether each of eido's connectors is on, and its health: healthy, degraded (some calls fail), stopped (eido stopped calling it after errors or refused access) or not_set_up. One that is not healthy has a reason such as access_refused, timeout or mac_session_unavailable. Tools that use a connector are offered only while it is on. No content.",
     inputSchema: NO_ARGS,
     readOnly: true,
     run: (args, context) => {
