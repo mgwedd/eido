@@ -15,6 +15,7 @@ import {
   thingsUnavailable,
 } from "./fixtures/connectors"
 import { describeStates } from "./render-states"
+import { waitUntil } from "./wait-until"
 
 type State = Parameters<typeof ConnectorsBody>[0]["state"]
 const body = (state: State) => () => (
@@ -101,6 +102,36 @@ describeStates("Connectors", [
     role: "status",
     selector: '[data-slot="sync-status"]',
     message: "No entity for this account",
+  },
+  {
+    state: "no entity: the owner question is loading the entities",
+    render: body({
+      status: "ready",
+      connectors: [gmail],
+      asOf: AS_OF,
+      syncStatus: [gmailNoEntity],
+    }),
+    role: "status",
+    selector: '[data-slot="entity-question-status"]',
+    message: "Loading entities…",
+  },
+  {
+    state: "no entity: the entities cannot be read",
+    render: body({
+      status: "ready",
+      connectors: [gmail],
+      asOf: AS_OF,
+      syncStatus: [gmailNoEntity],
+    }),
+    fetch: { kind: "network-failure" },
+    settle: (container) =>
+      waitUntil(
+        () => container.querySelector('[role="alert"]') !== null,
+        "the owner question never reported the entities as unreadable"
+      ),
+    role: "alert",
+    selector: '[data-slot="entity-question-status"]',
+    message: "The entities could not be loaded.",
   },
   {
     state: "core sync failed: any other reason",

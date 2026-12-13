@@ -16,8 +16,10 @@ import {
   gmail,
   gmailNoEntity,
   gmailSynced,
+  personalEntity,
   protonMailOpen,
   protonNoEntity,
+  rentalEntity,
   sharedBridgeOpen,
   thingsRunFailed,
   thingsUnavailable,
@@ -478,9 +480,6 @@ function respondWith(connectors: unknown[], core: unknown[] | null) {
 
 const syncLine = (title: string) =>
   cardFor(title)?.querySelector('[data-slot="sync-status"]')?.textContent
-const profileLink = (title: string) =>
-  cardFor(title)?.querySelector<HTMLAnchorElement>('a[href="/profile"]')
-
 test("a connector that synced shows core's last sync time and no failure", async () => {
   const fetchMock = respondWith([gmail], [gmailSynced])
   await render()
@@ -500,10 +499,79 @@ test("a connector that synced shows core's last sync time and no failure", async
   expect(syncLine("Gmail")).toBeUndefined()
 })
 
-test("Gmail, Drive and Proton Mail read No entity for this account with a link to Profile", async () => {
-  respondWith(
+const questionIn = (title: string) =>
+  cardFor(title)?.querySelector('[data-slot="entity-question"]')
+
+/** Opens the entity select on a card and clicks the option with this name. */
+async function pickEntity(title: string, name: string) {
+  const trigger =
+    questionIn(title)?.querySelector<HTMLElement>('[role="combobox"]')
+  expect(trigger, `no entity select on ${title}`).toBeDefined()
+  await act(async () => {
+    trigger?.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  const option = [
+    ...document.body.querySelectorAll<HTMLElement>('[role="option"]'),
+  ].find((o) => o.textContent === name)
+  expect(option, `no option "${name}"`).toBeDefined()
+  await act(async () => {
+    option?.click()
+    await new Promise((r) => setTimeout(r, 0))
+    await new Promise((r) => setTimeout(r, 0))
+  })
+}
+
+type EntityCore = {
+  entities: unknown[]
+  defaultEntityId: string | null
+  /** The status core answers the default-entity write with. */
+  putStatus?: number
+}
+
+/** Core with sync failures plus the entity routes the owner question reads and writes. */
+function respondWithEntities(
+  connectors: unknown[],
+  core: unknown[],
+  entityCore: EntityCore
+) {
+  const writes: { method: string; url: string; body: unknown }[] = []
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? "GET"
+    if (url === "/api/core/connectors/sync-status")
+      return Promise.resolve(Response.json({ connectors: core }))
+    if (url === "/api/core/entities")
+      return Promise.resolve(Response.json({ entities: entityCore.entities }))
+    if (url === "/api/core/default-entity" && method === "GET")
+      return Promise.resolve(
+        Response.json({ entityId: entityCore.defaultEntityId })
+      )
+    if (url === "/api/core/default-entity" && method === "PUT") {
+      const body: unknown = JSON.parse(
+        typeof init?.body === "string" ? init.body : "null"
+      )
+      writes.push({ method, url, body })
+      if (entityCore.putStatus !== undefined && entityCore.putStatus !== 200)
+        return Promise.resolve(
+          Response.json(
+            { error: { code: "not_found", message: "no such entity" } },
+            { status: entityCore.putStatus }
+          )
+        )
+      return Promise.resolve(Response.json(body))
+    }
+    return Promise.resolve(Response.json({ connectors }))
+  })
+  vi.stubGlobal("fetch", fetchMock)
+  return writes
+}
+
+test("Gmail, Drive and Proton Mail with no entity ask the owner which entity, listing the entities", async () => {
+  respondWithEntities(
     [gmail, drive, protonMailOpen],
-    [gmailNoEntity, driveNoEntity, protonNoEntity]
+    [gmailNoEntity, driveNoEntity, protonNoEntity],
+    { entities: [personalEntity, rentalEntity], defaultEntityId: null }
   )
   await render()
   for (const title of ["Gmail", "Drive", "Proton Mail (Bridge)"]) {
@@ -511,15 +579,89 @@ test("Gmail, Drive and Proton Mail read No entity for this account with a link t
       title,
       "No entity for this account",
     ])
-    expect(profileLink(title)?.textContent).toBe("Open Profile")
+    expect(questionIn(title)?.textContent).toContain(
+      "Which entity do these accounts belong to?"
+    )
+    expect(
+      questionIn(title)?.querySelector('[data-slot="select-value"]')
+        ?.textContent
+    ).toBe("Choose an entity")
   }
+  await act(async () => {
+    questionIn("Gmail")
+      ?.querySelector<HTMLElement>('[role="combobox"]')
+      ?.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  expect(
+    [...document.body.querySelectorAll('[role="option"]')].map(
+      (o) => o.textContent
+    )
+  ).toEqual(["Personal", "Rental"])
 })
 
-test("a failed sync with any other reason says so, without a Profile link", async () => {
+test("picking an entity saves it as the default entity, and says so", async () => {
+  const writes = respondWithEntities([gmail], [gmailNoEntity], {
+    entities: [personalEntity, rentalEntity],
+    defaultEntityId: null,
+  })
+  await render()
+  await pickEntity("Gmail", "Rental")
+  expect(writes).toEqual([
+    {
+      method: "PUT",
+      url: "/api/core/default-entity",
+      body: { entityId: rentalEntity.id },
+    },
+  ])
+  expect(
+    questionIn("Gmail")?.querySelector('[data-slot="select-value"]')
+      ?.textContent
+  ).toBe("Rental")
+  expect(
+    questionIn("Gmail")?.querySelector('[data-slot="entity-question-status"]')
+      ?.textContent
+  ).toBe("Saved. Rental applies when Gmail syncs next.")
+})
+
+test("a refused pick shows an error and does not claim it saved", async () => {
+  respondWithEntities([gmail], [gmailNoEntity], {
+    entities: [personalEntity],
+    defaultEntityId: null,
+    putStatus: 404,
+  })
+  await render()
+  await pickEntity("Gmail", "Personal")
+  expect(
+    questionIn("Gmail")?.querySelector('[data-slot="entity-question-error"]')
+      ?.textContent
+  ).toBe("Not saved. Retry.")
+  expect(questionIn("Gmail")?.textContent).not.toContain("Saved")
+  expect(
+    questionIn("Gmail")?.querySelector('[data-slot="select-value"]')
+      ?.textContent
+  ).toBe("Choose an entity")
+})
+
+test("with no entities the question points to Profile and offers no pick", async () => {
+  respondWithEntities([gmail], [gmailNoEntity], {
+    entities: [],
+    defaultEntityId: null,
+  })
+  await render()
+  const card = cardFor("Gmail")!
+  expect(questionIn("Gmail")).toBeNull()
+  expect(card.textContent).toContain("Add an entity in Profile first.")
+  expect(
+    card.querySelector<HTMLAnchorElement>('a[href="/profile"]')?.textContent
+  ).toBe("Open Profile")
+})
+
+test("a failed sync with any other reason says so, without an entity question", async () => {
   respondWith([thingsUnavailable], [thingsRunFailed])
   await render()
   expect(syncLine("Things")).toBe("Last sync failed")
-  expect(profileLink("Things")).toBeNull()
+  expect(questionIn("Things")).toBeNull()
 })
 
 test("an outcome shows only on its own connector's card", async () => {

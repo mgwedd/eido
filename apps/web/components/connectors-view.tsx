@@ -8,6 +8,7 @@ import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { EntityQuestion } from "@/components/connector-entity-question"
 import { ConnectorCardsSkeleton } from "@/components/skeletons"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
@@ -183,24 +184,19 @@ function NotConnectedCard({ row }: { row: CatalogRow }) {
   )
 }
 
-/** Core's last sync outcome on a card: the failure with its reason, and a way to fix a missing entity. */
+/** Core's last sync outcome on a card: the failure with its reason, and the owner's question when an entity is missing. */
 function SyncFailure({
   outcome,
 }: {
   outcome: Extract<SyncOutcome, { outcome: "failed" }>
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <div className="flex flex-col gap-1">
       <p role="status" className="text-sm" data-slot="sync-status">
         {syncFailureMessage(outcome.reason)}
       </p>
       {outcome.reason === "entity_required" ? (
-        <Link
-          href="/profile"
-          className={`${buttonVariants({ variant: "link" })} min-h-11`}
-        >
-          Open Profile
-        </Link>
+        <EntityQuestion connector={displayName(outcome.name)} />
       ) : null}
     </div>
   )
