@@ -36,7 +36,11 @@ import type { VoiceTurnCaller } from "./ask/voice"
 import { createGateSettingsToolkit } from "./mcp"
 import type { FileRootsReader, InferenceRoutesReader } from "./mcp"
 import { coverageLabel } from "./ask/answer"
-import type { AskFigure, Logger } from "@eido/schemas"
+import type {
+  AskFigure,
+  CoreApiConnectorSyncStatus,
+  Logger,
+} from "@eido/schemas"
 import type { KeyObject } from "node:crypto"
 import { rolePublicKey } from "./api/caller-role"
 import { basePath, listenCoreApi, loopbackHost } from "./api/listen"
@@ -111,7 +115,11 @@ import {
   syncAppleCalendars,
 } from "./connectors/apple-calendar/sync"
 import type { AppleCalendarSyncOptions } from "./connectors/apple-calendar/sync"
-import { EntityRequiredError } from "./connectors/ingest-entity"
+import {
+  createSyncStatusBoard,
+  syncFailureReason,
+  type SyncStatusRecorder,
+} from "./connectors/sync-status"
 import type { IngestEntities } from "./connectors/ingest-entity"
 import { THINGS_CONNECTOR, syncThingsTodos } from "./connectors/things/sync"
 import {
@@ -630,6 +638,8 @@ export type DataPlane = {
   simplefinAccounts?: SimpleFinAccountsDeps
   /** Accounts the configured connectors have reported: Proton's at startup, Gmail's per run. */
   connectorAccounts: () => readonly KnownAccount[]
+  /** Each connector's last sync outcome since core started (#1249). */
+  connectorSyncStatus: () => CoreApiConnectorSyncStatus["connectors"]
   /**
    * The Helper read client and the calendars the owner exposed, set when the Apple connector is
    * configured (`EIDO_APPLE_CALENDARS`). `POST /proposals` offers the Apple create kinds only
@@ -657,6 +667,7 @@ type GmailSyncRuntime = {
   onBatchCommitted?: () => void
   /** Called with the account address each run reads from Gmail's profile. */
   onAccount?: (accountRef: string) => void
+  syncStatus?: SyncStatusRecorder
   log: DataPlane["log"]
 }
 
@@ -680,7 +691,7 @@ export function createGmailSyncRuntime(
           throw new Error("Gmail profile did not provide an account address")
         }
         input.onAccount?.(account.emailAddress)
-        await syncGmailWithHealth(
+        const run = await syncGmailWithHealth(
           input.gate,
           input.db,
           input.client,
@@ -692,7 +703,9 @@ export function createGmailSyncRuntime(
             onBatchCommitted: input.onBatchCommitted,
           }
         )
+        if (run.status === "synced") input.syncStatus?.synced(GMAIL_CONNECTOR)
       } catch (error) {
+        input.syncStatus?.failed(GMAIL_CONNECTOR, error)
         input.log("gmail_sync_failed", {
           reason: error instanceof Error ? error.message : "unknown error",
         })
@@ -715,6 +728,7 @@ type ProtonSyncRuntime = {
   parser?: Parser
   onIngested?: (documents: readonly IndexedDocument[]) => void
   onBatchCommitted?: () => void
+  syncStatus?: SyncStatusRecorder
   log: DataPlane["log"]
 }
 
@@ -739,8 +753,12 @@ export function createProtonSyncRuntime(
           input.profile,
           { parser: input.parser, onIngested: input.onIngested }
         )
-        if (run.status === "synced") input.onBatchCommitted?.()
+        if (run.status === "synced") {
+          input.syncStatus?.synced(PROTON_HEALTH_NAME)
+          input.onBatchCommitted?.()
+        }
       } catch (error) {
+        input.syncStatus?.failed(PROTON_HEALTH_NAME, error)
         input.log("proton_sync_failed", {
           reason: error instanceof Error ? error.message : "unknown error",
         })
@@ -840,6 +858,7 @@ type ThingsSyncRuntime = {
   client: ThingsClient
   entities: IngestEntities
   onBatchCommitted?: () => void
+  syncStatus?: SyncStatusRecorder
   log: DataPlane["log"]
 }
 
@@ -852,7 +871,7 @@ type ThingsSyncRuntime = {
 export function createThingsSyncRuntime(
   input: ThingsSyncRuntime
 ): () => Promise<void> {
-  const { gate, log, onBatchCommitted, ...options } = input
+  const { gate, log, onBatchCommitted, syncStatus, ...options } = input
   let running: Promise<void> | undefined
   return async () => {
     if (running !== undefined) return running
@@ -861,7 +880,9 @@ export function createThingsSyncRuntime(
         const run = await healthAwareSyncRunner(gate)(THINGS_CONNECTOR, () =>
           syncThingsTodos(options)
         )
-        if (run.status === "skipped" || run.result.itemsIngested === 0) return
+        if (run.status === "skipped") return
+        syncStatus?.synced(THINGS_CONNECTOR)
+        if (run.result.itemsIngested === 0) return
         log("things_synced", {
           fetched: String(run.result.itemsFetched),
           ingested: String(run.result.itemsIngested),
@@ -869,12 +890,8 @@ export function createThingsSyncRuntime(
         })
         onBatchCommitted?.()
       } catch (error) {
-        log("things_sync_failed", {
-          reason:
-            error instanceof EntityRequiredError
-              ? "entity_required"
-              : "run_failed",
-        })
+        syncStatus?.failed(THINGS_CONNECTOR, error)
+        log("things_sync_failed", { reason: syncFailureReason(error) })
       } finally {
         running = undefined
       }
@@ -889,6 +906,7 @@ type DriveSyncRuntime = {
   client: DriveClient
   entities: IngestEntities
   onIngested?: (documents: readonly IndexedDocument[]) => void
+  syncStatus?: SyncStatusRecorder
   log: DataPlane["log"]
 }
 
@@ -901,7 +919,7 @@ type DriveSyncRuntime = {
 export function createDriveSyncRuntime(
   input: DriveSyncRuntime
 ): () => Promise<void> {
-  const { gate, log, entities, ...options } = input
+  const { gate, log, entities, syncStatus, ...options } = input
   let running: Promise<void> | undefined
   return async () => {
     if (running !== undefined) return running
@@ -913,19 +931,20 @@ export function createDriveSyncRuntime(
             account: { accountRef: DRIVE_ACCOUNT_REF, entities },
           })
         )
-        if (run.status === "skipped" || run.result.inserted === 0) return
+        if (run.status === "skipped") return
+        syncStatus?.synced(DRIVE_CONNECTOR)
+        if (run.result.inserted === 0) return
         log("drive_synced", {
           inserted: String(run.result.inserted),
           skipped: String(run.result.skipped),
         })
       } catch (error) {
+        syncStatus?.failed(DRIVE_CONNECTOR, error)
         log("drive_sync_failed", {
           reason:
-            error instanceof EntityRequiredError
-              ? "entity_required"
-              : error instanceof DriveError
-                ? error.code
-                : "run_failed",
+            error instanceof DriveError
+              ? error.code
+              : syncFailureReason(error),
         })
       } finally {
         running = undefined
@@ -1190,6 +1209,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   }
   let digestScheduling = Promise.resolve()
   const accounts = createAccountRegistry()
+  const syncStatus = createSyncStatusBoard()
   const addAccount = (account: KnownAccount): void => {
     if (!accounts.add(account)) {
       log("account_list_full", {
@@ -1394,6 +1414,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       parser,
       onIngested,
       onBatchCommitted,
+      syncStatus: syncStatus.recorder,
       onAccount: (accountRef) =>
         addAccount({
           connector: GMAIL_CONNECTOR,
@@ -1422,6 +1443,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       parser,
       onIngested,
       onBatchCommitted,
+      syncStatus: syncStatus.recorder,
       log,
     })
     protonTimer = startSyncTimer(sync, PROTON_SYNC_INTERVAL_MS)
@@ -1468,6 +1490,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         ),
         entities: profile,
         onIngested,
+        syncStatus: syncStatus.recorder,
         log,
       }),
       DRIVE_SYNC_INTERVAL_MS
@@ -1480,6 +1503,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       client: createThingsClient({ socketPath: config.gateSocket }),
       entities: profile,
       onBatchCommitted,
+      syncStatus: syncStatus.recorder,
       log,
     }),
     THINGS_SYNC_INTERVAL_MS
@@ -1598,6 +1622,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           simplefinAccounts: { db, backfill: simplefin.backfill },
         }),
     connectorAccounts: accounts.list,
+    connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
     getDigestService,
     getModelContextTokens: model.getContextTokens,
@@ -1850,6 +1875,7 @@ export async function serveDataPlane(
         }),
     fileFolders: plane.files,
     connectorAccounts: plane.connectorAccounts,
+    connectorSyncStatus: plane.connectorSyncStatus,
     sendFrom: config.protonUsername,
     ...(ask === undefined ? {} : { ask }),
     ...(voiceTurn === undefined ? {} : { voiceTurn }),

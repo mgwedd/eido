@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GateUnavailableError } from "@eido/gate"
-import { validateCoreApiAccountList } from "@eido/schemas"
+import {
+  validateCoreApiAccountList,
+  validateCoreApiConnectorSyncStatus,
+} from "@eido/schemas"
 import type {
   CoreApiAssignmentList,
   CoreApiEntity,
@@ -623,6 +626,60 @@ describe("connector health", () => {
     expect([response.status, await response.json()]).toEqual([
       503,
       { error: { code: "gate_unavailable", message: "gate unavailable" } },
+    ])
+  })
+})
+
+describe("connector sync status", () => {
+  function handlerWith(
+    deps: Partial<Parameters<typeof createApiHandler>[0]>
+  ): ApiHandler {
+    return createApiHandler({
+      profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+      allowedHosts: ["core.test"],
+      ...deps,
+    })
+  }
+
+  test("lists each connector's last outcome, in the shape the schema allows", async () => {
+    const rows = [
+      {
+        name: "gmail",
+        outcome: "failed" as const,
+        at: "2030-01-01T10:00:00.000Z",
+        reason: "entity_required" as const,
+      },
+      {
+        name: "things",
+        outcome: "synced" as const,
+        at: "2030-01-01T10:05:00.000Z",
+      },
+    ]
+    const response = await handlerWith({ connectorSyncStatus: () => rows })(
+      new Request("http://core.test/connectors/sync-status")
+    )
+    const body: unknown = await response.json()
+    expect([response.status, body]).toEqual([200, { connectors: rows }])
+    expect(validateCoreApiConnectorSyncStatus(body).ok).toBe(true)
+  })
+
+  test("lists nothing when no sync has run or the board is not wired", async () => {
+    const response = await handlerWith({})(
+      new Request("http://core.test/connectors/sync-status")
+    )
+    expect([response.status, await response.json()]).toEqual([
+      200,
+      { connectors: [] },
+    ])
+  })
+
+  test("is read-only", async () => {
+    const response = await handlerWith({})(
+      new Request("http://core.test/connectors/sync-status", { method: "POST" })
+    )
+    expect([response.status, response.headers.get("allow")]).toEqual([
+      405,
+      "GET",
     ])
   })
 })

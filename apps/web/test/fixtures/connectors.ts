@@ -1,8 +1,12 @@
 // Synthetic fixtures for the Connectors page. Imported by tests only; never by app code
 // (enforced by the `web-test-fixtures-are-test-only` rule in .dependency-cruiser.mts).
-import type { GateConnectorSettings } from "@eido/schemas"
+import type {
+  CoreApiConnectorSyncStatus,
+  GateConnectorSettings,
+} from "@eido/schemas"
 
 type Connector = GateConnectorSettings["connectors"][number]
+type SyncOutcome = CoreApiConnectorSyncStatus["connectors"][number]
 
 const gmail: Connector = {
   name: "gmail",
@@ -85,6 +89,30 @@ const thingsUnavailable = sessionBound("things")
 const appleUnavailable = sessionBound("apple-eventkit")
 const filesUnavailable = sessionBound("files")
 
+const gmailSynced: SyncOutcome = {
+  name: "gmail",
+  outcome: "synced",
+  at: "2026-10-18T11:20:00.000Z",
+}
+
+const gmailNoEntity: SyncOutcome = {
+  name: "gmail",
+  outcome: "failed",
+  at: "2026-10-18T11:21:00.000Z",
+  reason: "entity_required",
+}
+
+const driveNoEntity: SyncOutcome = { ...gmailNoEntity, name: "drive" }
+
+const protonNoEntity: SyncOutcome = { ...gmailNoEntity, name: "proton-mail" }
+
+const thingsRunFailed: SyncOutcome = {
+  name: "things",
+  outcome: "failed",
+  at: "2026-10-18T11:22:00.000Z",
+  reason: "run_failed",
+}
+
 const AS_OF = "2026-10-18T11:30:00.000Z"
 
 export {
@@ -95,9 +123,14 @@ export {
   driveDisabled,
   driveDrifted,
   filesUnavailable,
+  driveNoEntity,
   gmail,
+  gmailNoEntity,
+  gmailSynced,
   protonCalendarOpen,
   protonMailOpen,
+  protonNoEntity,
   sharedBridgeOpen,
+  thingsRunFailed,
   thingsUnavailable,
 }

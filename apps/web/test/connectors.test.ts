@@ -5,6 +5,8 @@ import {
   disabledByDrift,
   displayName,
   loadConnectors,
+  loadSyncStatus,
+  syncFailureMessage,
   catalogRows,
   connectorAnchor,
   healthLabel,
@@ -137,6 +139,56 @@ describe("loadConnectors", () => {
       status: "ready",
       connectors: [gmail],
     })
+  })
+})
+
+describe("loadSyncStatus", () => {
+  const read = (respond: () => Promise<Response>) => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(respond))
+    return loadSyncStatus(new AbortController().signal)
+  }
+  const failed = {
+    name: "gmail",
+    outcome: "failed",
+    at: "2026-10-18T11:21:00.000Z",
+    reason: "entity_required",
+  }
+  test("carries core's outcomes as sent", async () => {
+    expect(
+      await read(() => Promise.resolve(Response.json({ connectors: [failed] })))
+    ).toEqual([failed])
+  })
+  test("reads nothing from a response that is not the schema, such as free text for a reason", async () => {
+    expect(
+      await read(() =>
+        Promise.resolve(
+          Response.json({
+            connectors: [
+              { ...failed, reason: "mailbox owner@example.invalid" },
+            ],
+          })
+        )
+      )
+    ).toEqual([])
+  })
+  test("reads nothing when core refuses", async () => {
+    expect(
+      await read(() => Promise.resolve(new Response(null, { status: 503 })))
+    ).toEqual([])
+  })
+  test("reads nothing when core is unreachable", async () => {
+    expect(await read(() => Promise.reject(new TypeError("network")))).toEqual(
+      []
+    )
+  })
+})
+
+describe("syncFailureMessage", () => {
+  test("a missing entity reads as such, and any other failure as a failed sync", () => {
+    expect(syncFailureMessage("entity_required")).toBe(
+      "No entity for this account"
+    )
+    expect(syncFailureMessage("run_failed")).toBe("Last sync failed")
   })
 })
 

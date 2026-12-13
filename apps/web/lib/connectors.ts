@@ -1,6 +1,8 @@
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
+  validateCoreApiConnectorSyncStatus,
   validateGateConnectorSettings,
+  type CoreApiConnectorSyncStatus,
   type GateConnectorSettings,
 } from "@eido/schemas"
 
@@ -241,4 +243,40 @@ export async function loadConnectors(
       return { status: "offline" }
     return { status: "error" }
   }
+}
+
+export const SYNC_STATUS_URL = "/api/core/connectors/sync-status"
+
+/** Core's last sync outcome for one connector, named as the gate names it. */
+export type SyncOutcome = CoreApiConnectorSyncStatus["connectors"][number]
+
+/** Core's last sync outcome for each connector it has synced since it started. */
+export type SyncStatus = readonly SyncOutcome[]
+
+/**
+ * Reads core's last sync outcomes. Core being unreachable or answering anything but the schema
+ * leaves the list empty, so the gate's status still shows and no outcome is claimed.
+ */
+export async function loadSyncStatus(signal: AbortSignal): Promise<SyncStatus> {
+  try {
+    const response = await tracedFetch(SYNC_STATUS_URL, {
+      cache: "no-store",
+      signal,
+    })
+    if (!response.ok) return []
+    const parsed = validateCoreApiConnectorSyncStatus(await response.json())
+    return parsed.ok ? parsed.value.connectors : []
+  } catch {
+    return []
+  }
+}
+
+/** What a failed sync reads as on the card, by the fixed code core reports. */
+export function syncFailureMessage(
+  reason: Extract<SyncOutcome, { outcome: "failed" }>["reason"]
+): string {
+  return {
+    entity_required: "No entity for this account",
+    run_failed: "Last sync failed",
+  }[reason]
 }

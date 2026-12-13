@@ -23,16 +23,26 @@ import {
   healthLabel,
   invitationsWait,
   loadConnectors,
+  loadSyncStatus,
   sessionNotice,
   sessionUnavailable,
+  syncFailureMessage,
   type CatalogRow,
   type Connector,
+  type SyncOutcome,
+  type SyncStatus,
 } from "@/lib/connectors"
 
 type ConnectorsState =
   | { status: "loading" }
   | { status: "error" }
-  | { status: "ready"; connectors: Connector[]; asOf?: string }
+  | {
+      status: "ready"
+      connectors: Connector[]
+      asOf?: string
+      /** Core's last sync outcome per connector; empty when core sent none. */
+      syncStatus?: SyncStatus
+    }
   | { status: "offline" }
 
 function useConnectors(): { state: ConnectorsState; retry: () => void } {
@@ -43,15 +53,18 @@ function useConnectors(): { state: ConnectorsState; retry: () => void } {
 
   React.useEffect(() => {
     const controller = new AbortController()
-    void loadConnectors(controller.signal).then((next) => {
+    void Promise.all([
+      loadConnectors(controller.signal),
+      loadSyncStatus(controller.signal),
+    ]).then(([loaded, syncStatus]) => {
       if (controller.signal.aborted) return
-      if (next.status === "unauthenticated") {
+      if (loaded.status === "unauthenticated") {
         window.location.replace(
           expiredUnlockUrl(window.location.pathname + window.location.search)
         )
         return
       }
-      setState(next)
+      setState(loaded.status === "ready" ? { ...loaded, syncStatus } : loaded)
     })
     return () => controller.abort()
   }, [attempt])
@@ -170,13 +183,38 @@ function NotConnectedCard({ row }: { row: CatalogRow }) {
   )
 }
 
+/** Core's last sync outcome on a card: the failure with its reason, and a way to fix a missing entity. */
+function SyncFailure({
+  outcome,
+}: {
+  outcome: Extract<SyncOutcome, { outcome: "failed" }>
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <p role="status" className="text-sm" data-slot="sync-status">
+        {syncFailureMessage(outcome.reason)}
+      </p>
+      {outcome.reason === "entity_required" ? (
+        <Link
+          href="/profile"
+          className={`${buttonVariants({ variant: "link" })} min-h-11`}
+        >
+          Open Profile
+        </Link>
+      ) : null}
+    </div>
+  )
+}
+
 function ConnectorCard({
   connector,
   setup,
+  sync,
   onRepinned,
 }: {
   connector: Connector
   setup: CatalogRow["setup"]
+  sync: SyncOutcome | undefined
   onRepinned: () => void
 }) {
   const unavailable = sessionUnavailable(connector)
@@ -214,6 +252,7 @@ function ConnectorCard({
             recovers.
           </p>
         ) : null}
+        {sync?.outcome === "failed" ? <SyncFailure outcome={sync} /> : null}
         {connector.lastError ? (
           <p className="text-sm break-words" data-testid="last-error">
             Last error: {connector.lastError}
@@ -225,6 +264,11 @@ function ConnectorCard({
               <time dateTime={connector.lastSuccessAt}>
                 {formatDateTime(connector.lastSuccessAt)}
               </time>
+            </Fact>
+          ) : null}
+          {sync ? (
+            <Fact label="Last core sync">
+              <time dateTime={sync.at}>{formatDateTime(sync.at)}</time>
             </Fact>
           ) : null}
           {unavailable ? null : (
@@ -301,9 +345,11 @@ function ConnectorCard({
 
 function ConnectorList({
   connectors,
+  syncStatus,
   onRepinned,
 }: {
   connectors: readonly Connector[]
+  syncStatus: SyncStatus
   onRepinned: () => void
 }) {
   const rows = catalogRows(connectors)
@@ -338,6 +384,7 @@ function ConnectorList({
               key={row.id}
               connector={row.connector}
               setup={row.setup}
+              sync={syncStatus.find((s) => s.name === row.connector?.name)}
               onRepinned={onRepinned}
             />
           )
@@ -387,7 +434,13 @@ function ConnectorsBody({
         </Button>
       </>
     )
-  return <ConnectorList connectors={state.connectors} onRepinned={onRetry} />
+  return (
+    <ConnectorList
+      connectors={state.connectors}
+      syncStatus={state.syncStatus ?? []}
+      onRepinned={onRetry}
+    />
+  )
 }
 
 function ConnectorsView() {

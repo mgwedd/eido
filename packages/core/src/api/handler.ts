@@ -4,6 +4,7 @@ import type {
   CoreApiAssignmentList,
   CoreApiAskRequest,
   CoreApiAskResponse,
+  CoreApiConnectorSyncStatus,
   CoreApiEntity,
   CoreApiEntityList,
   CoreApiDefaultEntity,
@@ -106,6 +107,8 @@ export interface ApiDeps {
   fileFolders?: FileFoldersDeps
   /** Accounts the configured connectors have reported. Absent: none are configured. */
   connectorAccounts?: () => readonly KnownAccount[]
+  /** Each connector's last sync outcome since core started. Absent: no sync has anything to report. */
+  connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
   /** The Proton account the assistant sends from. Absent: Proton is not configured. */
   sendFrom?: string
   /**
@@ -508,6 +511,14 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           : await deps.connectorHealth()
       const body: CoreApiAccountList = {
         accounts: assignableAccounts(known, health),
+      }
+      return json(body)
+    }
+
+    if (path === "/connectors/sync-status") {
+      if (method !== "GET") return notAllowed("GET")
+      const body: CoreApiConnectorSyncStatus = {
+        connectors: deps.connectorSyncStatus?.() ?? [],
       }
       return json(body)
     }
