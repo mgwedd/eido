@@ -19,10 +19,13 @@ import { fileURLToPath } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   findTesseract,
+  htmlPage,
+  invalidUtf8,
   message,
   readPgm,
   scanImage,
   scannedPdf,
+  textFile,
   textPdf,
 } from "./fixtures.test-support"
 import { lookupOffset } from "./offsets"
@@ -147,8 +150,43 @@ describe("bad files", { timeout: CHILD_TIMEOUT }, () => {
   })
 
   it("a type with no parser is unsupported", async () => {
-    const result = await parseBytes(new TextEncoder().encode("a,b"), "text/csv")
+    const result = await parseBytes(
+      new TextEncoder().encode("a,b"),
+      "application/octet-stream"
+    )
     expect(failure(result).reason).toBe("unsupported")
+  })
+})
+
+describe("text and HTML", { timeout: CHILD_TIMEOUT }, () => {
+  it("parses UTF-8 text in the child, normalising line breaks into offset lines", async () => {
+    const result = await parseBytes(textFile(), "text/plain")
+    expect(result).toMatchObject({
+      ok: true,
+      trust: "untrusted",
+      pages: null,
+      text: "Lorem ipsum dolor\nsit amet, caf\u00e9\n\nconsectetur\n",
+    })
+    expect(result.ok && result.offsets.map((e) => e.offset)).toEqual([
+      0, 18, 33, 34, 46,
+    ])
+  })
+
+  it("parses HTML in the child to its visible text", async () => {
+    const result = await parseBytes(htmlPage(), "text/html; charset=utf-8")
+    expect(result.ok && result.text).toBe("Lorem ipsum\n\nDolor sit amet.")
+  })
+
+  it("refuses HTML labelled as CSV, a binary file labelled as text, and invalid UTF-8", async () => {
+    expect(failure(await parseBytes(htmlPage(), "text/csv")).reason).toBe(
+      "unsupported"
+    )
+    expect(failure(await parseBytes(GOOD_PDF, "text/plain")).reason).toBe(
+      "unsupported"
+    )
+    expect(failure(await parseBytes(invalidUtf8(), "text/plain")).reason).toBe(
+      "malformed"
+    )
   })
 })
 

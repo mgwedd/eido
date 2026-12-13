@@ -6,6 +6,7 @@ import { buildText } from "./offsets"
 import type { Section } from "./offsets"
 import { parsePdf } from "./pdf"
 import { formatOf, mismatch, normalizeMime } from "./sniff"
+import { parseText } from "./text"
 import { LIMIT_NAMES, ParseFailed, resolveLimits } from "./types"
 import type { ParseLimits, ParseResult } from "./types"
 
@@ -81,6 +82,8 @@ async function sections(
       return { sections: await parseMail(raw, format, limits), pages: null }
     case "pdf":
       return parsePdf(raw, limits, ocr)
+    case "text":
+      return { sections: parseText(raw, payload.mime), pages: null }
     case "image": {
       const pages = await ocrFile(payload.blobPath, ocr)
       if (pages.length > limits.ocrPages) {

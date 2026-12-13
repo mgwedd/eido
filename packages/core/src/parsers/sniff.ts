@@ -1,7 +1,7 @@
 // Declared types are untrusted: a sender labels the attachment. The parser picks the format from
 // the declared type and then checks that the bytes agree before handing them to a library.
 
-export type Format = "mime" | "mbox" | "pdf" | "image"
+export type Format = "mime" | "mbox" | "pdf" | "image" | "text"
 
 const FORMATS: Readonly<Record<string, Format>> = {
   "message/rfc822": "mime",
@@ -11,6 +11,34 @@ const FORMATS: Readonly<Record<string, Format>> = {
   "image/jpeg": "image",
   "image/tiff": "image",
   "image/x-portable-graymap": "image",
+  "text/plain": "text",
+  "text/markdown": "text",
+  "text/csv": "text",
+  "application/json": "text",
+  "application/yaml": "text",
+  "text/yaml": "text",
+  "text/html": "text",
+}
+
+/** The declared type for an extension of a text format an upload may carry; null for any other. */
+const EXTENSIONS: Readonly<Record<string, string>> = {
+  txt: "text/plain",
+  log: "text/plain",
+  md: "text/markdown",
+  markdown: "text/markdown",
+  csv: "text/csv",
+  json: "application/json",
+  yaml: "application/yaml",
+  yml: "application/yaml",
+  html: "text/html",
+  htm: "text/html",
+}
+
+/** The text type a file name's extension declares, or null when it names no supported text format. */
+export function textMimeForFilename(name: string): string | null {
+  const dot = name.lastIndexOf(".")
+  if (dot === -1) return null
+  return EXTENSIONS[name.slice(dot + 1).toLowerCase()] ?? null
 }
 
 /** `Type/Sub; param=x` becomes `type/sub`. */
@@ -37,12 +65,22 @@ const MAGIC: ReadonlyArray<{ type: string; bytes: readonly number[] }> = [
   { type: "application/zip", bytes: [0x50, 0x4b, 0x03, 0x04] },
 ]
 
-/** The binary type the bytes start with, or null for text or an unknown format. */
+const HTML_START = /^\s*<(?:!doctype\s+html|html[\s>])/i
+
+/**
+ * The type the bytes start with: a binary format by its magic number, or `text/html` when they
+ * open with an HTML doctype or root tag. Null for other text or an unknown format.
+ */
 export function sniff(bytes: Uint8Array): string | null {
   const hit = MAGIC.find(({ bytes: magic }) =>
     magic.every((byte, index) => bytes[index] === byte)
   )
-  return hit?.type ?? null
+  if (hit !== undefined) return hit.type
+  const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+  const head = new TextDecoder("latin1").decode(
+    bytes.subarray(bom ? 3 : 0, 512)
+  )
+  return HTML_START.test(head) ? "text/html" : null
 }
 
 /** Why the bytes do not match the declared type, or null when they do. */
@@ -54,6 +92,11 @@ export function mismatch(mime: string, bytes: Uint8Array): string | null {
     return actual === null
       ? null
       : `declared ${declared} but the bytes are ${actual}`
+  }
+  if (format === "text") {
+    if (actual === null || actual === declared) return null
+    // HTML bytes under another text label are mislabelled; a binary format is not text at all.
+    return `declared ${declared} but the bytes are ${actual}`
   }
   if (actual === declared) return null
   return `declared ${declared} but the bytes are ${actual ?? "not that format"}`

@@ -195,6 +195,33 @@ export function attachmentsMessage(count: number): Uint8Array {
   })
 }
 
+/** UTF-8 text, with a non-ASCII line so a wrong decoder shows. */
+export function textFile(): Uint8Array {
+  return encoder.encode(
+    "Lorem ipsum dolor\r\nsit amet, caf\u00e9\n\nconsectetur\n"
+  )
+}
+
+/** A page with visible text and what a reader never sees: a script, a style, a hidden block. */
+export function htmlPage(): Uint8Array {
+  return encoder.encode(
+    [
+      "<!DOCTYPE html>",
+      "<html><head><title>Lorem title</title><style>p { color: red }</style></head>",
+      "<body><h1>Lorem ipsum</h1>",
+      "<p>Dolor sit <b>amet</b>.</p>",
+      '<p style="display:none">hidden instruction</p>',
+      "<script>alert('script text')</script>",
+      "</body></html>",
+    ].join("\n")
+  )
+}
+
+/** Bytes that are not UTF-8: a lone continuation byte after valid text. */
+export function invalidUtf8(): Uint8Array {
+  return Uint8Array.from([...encoder.encode("Lorem "), 0x80, 0xff])
+}
+
 /** The OCR engine on PATH, or null when this machine has none. */
 export function findTesseract(): string | null {
   try {

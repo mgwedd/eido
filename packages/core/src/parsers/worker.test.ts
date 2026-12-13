@@ -5,8 +5,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { readJob, writeResult } from "./child-io"
 import {
   fakeEngine,
+  htmlPage,
+  invalidUtf8,
   message,
   scanImage,
+  textFile,
   textPdf,
 } from "./fixtures.test-support"
 import { storeOriginal } from "./store"
@@ -110,7 +113,72 @@ describe("runParse", () => {
   })
 
   it.each([
-    ["an unparsed type", "text/csv", "text/csv is not parsed"],
+    ["markdown", "text/markdown"],
+    ["csv", "text/csv; charset=utf-8"],
+    ["json", "application/json"],
+    ["yaml", "application/yaml"],
+    ["a log", "text/plain"],
+  ])("parses UTF-8 text declared as %s", async (_, mime) => {
+    const p = payload(textFile(), mime)
+    expect(await runParse(p, dir)).toEqual({
+      ok: true,
+      sha256: p.sha256,
+      trust: "untrusted",
+      text: "Lorem ipsum dolor\nsit amet, caf\u00e9\n\nconsectetur\n",
+      offsets: [
+        { offset: 0, line: 1 },
+        { offset: 18, line: 2 },
+        { offset: 33, line: 3 },
+        { offset: 34, line: 4 },
+        { offset: 46, line: 5 },
+      ],
+      pages: null,
+    })
+  })
+
+  it("strips characters a reader cannot see from plain text, keeping the rest verbatim", async () => {
+    const hidden = new TextEncoder().encode("Lorem\u200b ipsum\u{e0041}")
+    const result = await runParse(payload(hidden, "text/plain"), dir)
+    expect(result.ok && result.text).toBe("Lorem ipsum")
+  })
+
+  it("parses HTML to the text a reader sees, without scripts, styles or hidden blocks", async () => {
+    const result = await runParse(payload(htmlPage(), "text/html"), dir)
+    expect(result.ok && result.text).toBe("Lorem ipsum\n\nDolor sit amet.")
+  })
+
+  it("reads an HTML fragment declared as HTML", async () => {
+    const fragment = new TextEncoder().encode("<p>Lorem <i>ipsum</i></p>")
+    const result = await runParse(payload(fragment, "text/html"), dir)
+    expect(result.ok && result.text).toBe("Lorem ipsum")
+  })
+
+  it.each([
+    ["HTML under a CSV label", htmlPage(), "text/csv"],
+    ["a PDF under a text label", textPdf([["x"]]), "text/plain"],
+    ["a file with NUL bytes", Uint8Array.from([0x61, 0, 0x62]), "text/plain"],
+    ["a text file under a PDF label", textFile(), "application/pdf"],
+  ])("refuses %s as unsupported", async (_, bytes, mime) => {
+    const result = await runParse(payload(bytes, mime), dir)
+    expect(result).toMatchObject({ ok: false, reason: "unsupported" })
+  })
+
+  it("refuses invalid UTF-8 as malformed", async () => {
+    const p = payload(invalidUtf8(), "text/plain")
+    expect(await runParse(p, dir)).toEqual({
+      ok: false,
+      sha256: p.sha256,
+      reason: "malformed",
+      detail: "the file is not valid UTF-8 text",
+    })
+  })
+
+  it.each([
+    [
+      "an unparsed type",
+      "application/octet-stream",
+      "application/octet-stream is not parsed",
+    ],
     [
       "a mismatched type",
       "image/png",
