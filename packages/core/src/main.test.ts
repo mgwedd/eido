@@ -31,6 +31,7 @@ import { insertExtraction, listObligations } from "./ledger/store"
 import { createProfileStore } from "./profile/store"
 import { createGmailClient } from "./connectors/gmail/client"
 import { createDriveClient } from "./connectors/drive/client"
+import { createSyncStatusBoard } from "./connectors/sync-status"
 import { fakeDrive } from "./connectors/drive/fake-drive.test-support"
 import {
   MemorySource,
@@ -1305,6 +1306,70 @@ describe("Gmail sync runtime", () => {
     db.close()
   }, 60_000)
 
+  describe("sync status", () => {
+    async function gmailRuntime(withDefaultEntity: boolean) {
+      const db = openDataDb(":memory:")
+      const profile = createProfileStore(db, {
+        audit: () => Promise.resolve(),
+      })
+      if (withDefaultEntity) {
+        const entity = await profile.createEntity({
+          kind: "personal",
+          name: "Test Personal",
+          tag: "ME",
+        })
+        await profile.setDefaultEntityId(entity.id)
+      }
+      const gmail = createFakeGmail()
+      gmail.add({
+        id: "gm-status",
+        threadId: "th-status",
+        labelIds: ["INBOX"],
+        raw: rfc822({
+          messageId: "status@mail.example.invalid",
+          subject: "Synthetic subject",
+          body: "Lorem ipsum",
+        }),
+      })
+      const status = createSyncStatusBoard(
+        () => new Date("2030-01-01T10:00:00Z")
+      )
+      const sync = createGmailSyncRuntime({
+        db,
+        gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+        profile,
+        client: createGmailClient(gmail.transport),
+        parser: createParser({ dataDir: join(dir, "parser-data-status") }),
+        syncStatus: status.recorder,
+        log: () => undefined,
+      })
+      return { db, status, sync }
+    }
+
+    it("records a finished sync", async () => {
+      const { db, status, sync } = await gmailRuntime(true)
+      await sync()
+      expect(status.list()).toEqual([
+        { name: "gmail", outcome: "synced", at: "2030-01-01T10:00:00.000Z" },
+      ])
+      db.close()
+    }, 60_000)
+
+    it("records the missing entity as a failure with its fixed reason", async () => {
+      const { db, status, sync } = await gmailRuntime(false)
+      await sync()
+      expect(status.list()).toEqual([
+        {
+          name: "gmail",
+          outcome: "failed",
+          at: "2030-01-01T10:00:00.000Z",
+          reason: "entity_required",
+        },
+      ])
+      db.close()
+    }, 60_000)
+  })
+
   it("fails clearly when configured without a parser", () => {
     const db = openDataDb(":memory:")
     const profile = createProfileStore(db, {
@@ -1465,6 +1530,72 @@ describe("Proton sync runtime", () => {
     expect(indexedMessageIds(db)).toEqual([
       "<p1@example.com>",
       "<p2@example.com>",
+    ])
+    db.close()
+  })
+
+  it("records a failed run without its error text, then the run that recovers it", async () => {
+    const { db, profile, source } = await setup()
+    const status = createSyncStatusBoard(() => new Date("2030-01-01T10:00:00Z"))
+    const sync = createProtonSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+      profile,
+      source,
+      username: ACCOUNT,
+      syncStatus: status.recorder,
+      log: () => undefined,
+    })
+
+    source.failAll = new Error("bridge down for synthetic user")
+    await sync()
+    expect(status.list()).toEqual([
+      {
+        name: "proton-mail",
+        outcome: "failed",
+        at: "2030-01-01T10:00:00.000Z",
+        reason: "run_failed",
+      },
+    ])
+
+    source.failAll = undefined
+    await sync()
+    expect(status.list()).toEqual([
+      {
+        name: "proton-mail",
+        outcome: "synced",
+        at: "2030-01-01T10:00:00.000Z",
+      },
+    ])
+    db.close()
+  })
+
+  it("records the missing entity as a failure with its fixed reason", async () => {
+    const db = openDataDb(":memory:")
+    const profile = createProfileStore(db, {
+      audit: () => Promise.resolve(),
+    })
+    const source = new MemorySource()
+    source.addFolder("INBOX", "7", [
+      { uid: 1, raw: plainMessage("p1", { subject: "First" }) },
+    ])
+    const status = createSyncStatusBoard(() => new Date("2030-01-01T10:00:00Z"))
+    await createProtonSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+      profile,
+      source,
+      username: ACCOUNT,
+      syncStatus: status.recorder,
+      log: () => undefined,
+    })()
+    expect(status.list()).toEqual([
+      {
+        name: "proton-mail",
+        outcome: "failed",
+        at: "2030-01-01T10:00:00.000Z",
+        reason: "entity_required",
+      },
     ])
     db.close()
   })
@@ -2889,6 +3020,121 @@ describe("createThingsSyncRuntime", () => {
   })
 })
 
+describe("createThingsSyncRuntime sync status", () => {
+  const entities = {
+    entityForAccount: () => Promise.resolve(null),
+    getDefaultEntityId: () => Promise.resolve<string | null>("entity-default"),
+  }
+  const noEntities = {
+    entityForAccount: () => Promise.resolve(null),
+    getDefaultEntityId: () => Promise.resolve<string | null>(null),
+  }
+  const clientOf = (listTodos: ThingsClient["listTodos"]): ThingsClient => ({
+    listTodos,
+    listByDeadline: () => Promise.resolve([]),
+    getItem: () => Promise.reject(new Error("unused")),
+    listProjects: () => Promise.resolve([]),
+    listAreas: () => Promise.resolve([]),
+    listTags: () => Promise.resolve([]),
+  })
+  const open = {
+    getConnectorHealth: () =>
+      Promise.resolve([
+        {
+          name: "things",
+          health: "open" as const,
+          consecutiveFailures: 3,
+          nextAttemptAt: new Date(Date.now() + 3_600_000).toISOString(),
+        },
+      ]),
+  }
+
+  function setup() {
+    const db = openDataDb(":memory:")
+    db.prepare(
+      `INSERT INTO entities (id, kind, name, tag, created_at)
+       VALUES ('entity-default', 'personal', 'Ipsum', 'default', datetime('now'))`
+    ).run()
+    const board = createSyncStatusBoard(() => new Date("2030-01-01T10:00:00Z"))
+    return { db, board }
+  }
+
+  it("records a finished sync, even when nothing changed", async () => {
+    const { db, board } = setup()
+    await createThingsSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+      client: clientOf(() => Promise.resolve([])),
+      entities,
+      syncStatus: board.recorder,
+      log: () => undefined,
+    })()
+    expect(board.list()).toEqual([
+      { name: "things", outcome: "synced", at: "2030-01-01T10:00:00.000Z" },
+    ])
+    db.close()
+  })
+
+  it("records the missing entity as a failure with its fixed reason", async () => {
+    const { db, board } = setup()
+    await createThingsSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+      client: clientOf(() => Promise.resolve([thingsTodo("t-1")])),
+      entities: noEntities,
+      syncStatus: board.recorder,
+      log: () => undefined,
+    })()
+    expect(board.list()).toEqual([
+      {
+        name: "things",
+        outcome: "failed",
+        at: "2030-01-01T10:00:00.000Z",
+        reason: "entity_required",
+      },
+    ])
+    db.close()
+  })
+
+  it("records any other failure as run_failed without the error text", async () => {
+    const { db, board } = setup()
+    await createThingsSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+      client: clientOf(() =>
+        Promise.reject(new Error("bridge said synthetic name"))
+      ),
+      entities,
+      syncStatus: board.recorder,
+      log: () => undefined,
+    })()
+    expect(JSON.stringify(board.list())).not.toContain("synthetic name")
+    expect(board.list()).toEqual([
+      {
+        name: "things",
+        outcome: "failed",
+        at: "2030-01-01T10:00:00.000Z",
+        reason: "run_failed",
+      },
+    ])
+    db.close()
+  })
+
+  it("records nothing while the gate reports the connector open", async () => {
+    const { db, board } = setup()
+    await createThingsSyncRuntime({
+      db,
+      gate: open,
+      client: clientOf(() => Promise.resolve([thingsTodo("t-1")])),
+      entities,
+      syncStatus: board.recorder,
+      log: () => undefined,
+    })()
+    expect(board.list()).toEqual([])
+    db.close()
+  })
+})
+
 describe("runDataPlane Things sync", () => {
   let thingsDir: string
   beforeEach(() => {
@@ -3149,6 +3395,95 @@ describe("createDriveSyncRuntime", () => {
       ["drive_sync_failed", { reason: "entity_required" }],
     ])
     expect(stored(db)).toEqual([])
+  })
+
+  const board = () =>
+    createSyncStatusBoard(() => new Date("2030-01-01T10:00:00Z"))
+
+  it("records a finished sync", async () => {
+    const { db, client, log } = await setup()
+    const status = board()
+    await createDriveSyncRuntime({
+      db,
+      gate: healthy,
+      client,
+      entities,
+      syncStatus: status.recorder,
+      log,
+    })()
+    expect(status.list()).toEqual([
+      { name: "drive", outcome: "synced", at: "2030-01-01T10:00:00.000Z" },
+    ])
+  })
+
+  it("records the missing entity as a failure with its fixed reason", async () => {
+    const { db, client, log } = await setup(false)
+    const status = board()
+    await createDriveSyncRuntime({
+      db,
+      gate: healthy,
+      client,
+      entities: {
+        entityForAccount: () => Promise.resolve(null),
+        getDefaultEntityId: () => Promise.resolve(null),
+      },
+      syncStatus: status.recorder,
+      log,
+    })()
+    expect(status.list()).toEqual([
+      {
+        name: "drive",
+        outcome: "failed",
+        at: "2030-01-01T10:00:00.000Z",
+        reason: "entity_required",
+      },
+    ])
+  })
+
+  it("records a Drive read failure as run_failed", async () => {
+    const { db, client, log, fake } = await setup()
+    fake.failures.add("/drive/v3/changes/startPageToken?")
+    const status = board()
+    await createDriveSyncRuntime({
+      db,
+      gate: healthy,
+      client,
+      entities,
+      syncStatus: status.recorder,
+      log,
+    })()
+    expect(status.list()).toEqual([
+      {
+        name: "drive",
+        outcome: "failed",
+        at: "2030-01-01T10:00:00.000Z",
+        reason: "run_failed",
+      },
+    ])
+  })
+
+  it("records nothing while the gate reports the connector open", async () => {
+    const { db, client, log } = await setup()
+    const status = board()
+    await createDriveSyncRuntime({
+      db,
+      gate: {
+        getConnectorHealth: () =>
+          Promise.resolve([
+            {
+              name: "drive",
+              health: "open",
+              consecutiveFailures: 3,
+              nextAttemptAt: new Date(Date.now() + 3_600_000).toISOString(),
+            },
+          ]),
+      },
+      client,
+      entities,
+      syncStatus: status.recorder,
+      log,
+    })()
+    expect(status.list()).toEqual([])
   })
 
   it("runs one sync at a time when a tick arrives mid-run", async () => {

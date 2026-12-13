@@ -35,6 +35,7 @@ const TASK_KIND_SET: Readonly<Record<InferenceTaskKind, true>> = {
   "ask.plan": true,
   "ask.answer": true,
   "ask.settings": true,
+  "choice.resolve": true,
   "conversation.compact": true,
   "digest.summarize": true,
   "extraction.fields": true,

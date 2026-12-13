@@ -30,8 +30,9 @@ import {
   namesReminderCreation,
   selectTools,
 } from "../context/tools"
+import { chooseOption } from "../choice/choose"
 import { PromptTooLargeError } from "../inference/errors"
-import { INJECTION_REASONS } from "../inference/fence"
+import { fence, INJECTION_REASONS, toMaterial } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
 import type { InferenceQueue } from "../inference/queue"
 import type { ToolDef } from "../inference/types"
@@ -75,8 +76,10 @@ export interface ProposalRequest {
   /**
    * The mail connector the owner picked for a fresh email. It is pinned on every proposed
    * `email.draft` and `email.send`. Without it, a request that proposes an email goes to the only
-   * enabled mail connector (`deps.emailConnectors`), or, with two or more, is answered
-   * `needs_connector` before anything reaches the gate. Ignored when `connector` is set.
+   * enabled mail connector (`deps.emailConnectors`), or, with two or more, to the one the local
+   * model picks from that list (`chooseOption`); when it is unsure the request is answered
+   * `needs_connector` before anything reaches the gate. A pick outside the list is answered
+   * `needs_connector` too. Ignored when `connector` is set.
    */
   emailConnector?: string
   /**
@@ -237,26 +240,62 @@ function appleUpdateTargets(
   })
 }
 
+/** The recipients and subject of the reply's mail intents: what the mail connector choice rests on. */
+function mailMaterial(intents: readonly Intent[]): PromptPart[] {
+  const lines = intents.flatMap((intent) => {
+    if (intent.kind !== "email.draft" && intent.kind !== "email.send") return []
+    const { to, cc, subject } = intent.args
+    return [
+      [
+        `${intent.kind} to: ${to.join(", ")}`,
+        ...(cc === undefined || cc.length === 0
+          ? []
+          : [`cc: ${cc.join(", ")}`]),
+        `subject: ${subject}`,
+      ].join("\n"),
+    ]
+  })
+  return lines.length === 0
+    ? []
+    : [fence(toMaterial(lines.join("\n\n"), { source: "assistant" }))]
+}
+
 /**
- * The connector for one email intent of a reply, or `"ask"` when the owner must pick. A request
- * pinned to one connector needs none here. An owner's pick wins over what the model named; the only
- * mail connector is used without asking; with two or more, the model's own suggestion (already
- * checked against the list) stands, and without one the owner is asked. No known connector leaves
- * the intent for the gate to decide.
+ * The mail connector for the reply's email intents, through the shared closed-set choice: the
+ * owner's pick, the only connector, or the local model's suggestion when it names one of the
+ * owner's connectors. `"ask"` when the owner must pick. A request pinned to one connector, a reply
+ * with no email intent, or no known connector needs no choice: the gate decides.
  */
-function emailConnectorFor(
+async function emailConnectorFor(
   request: ProposalRequest,
   choices: readonly EmailConnectorChoice[],
-  intent: Intent
-): { connector?: string } | "ask" {
-  if (request.connector !== undefined || !isEmailKind(intent.kind)) return {}
-  if (request.emailConnector !== undefined)
-    return { connector: request.emailConnector }
-  const [only] = choices
-  if (choices.length === 1 && only !== undefined)
-    return { connector: only.connector }
-  if (choices.length < 2) return {}
-  return "connector" in intent && intent.connector !== undefined ? {} : "ask"
+  intents: readonly Intent[],
+  queue: InferenceQueue
+): Promise<{ connector?: string } | "ask"> {
+  if (request.connector !== undefined) return {}
+  const mail = intents.filter((intent) => isEmailKind(intent.kind))
+  if (mail.length === 0) return {}
+  const outcome = await chooseOption(
+    {
+      question:
+        "Which of the owner's mail accounts should send this email? Pick one only when the owner's request or the email clearly points to it (for example \"from my proton\").",
+      request: request.text,
+      material: mailMaterial(mail),
+      options: choices.map((c) => ({ value: c.connector, label: c.label })),
+      ...(request.emailConnector === undefined
+        ? {}
+        : { picked: request.emailConnector }),
+    },
+    queue
+  )
+  switch (outcome.status) {
+    case "chosen":
+      return { connector: outcome.value }
+    case "ask":
+      return "ask"
+    case "none":
+      return {}
+  }
 }
 
 function validConfig(config: ProposeConfig): void {
@@ -369,13 +408,11 @@ export async function proposeIntents(
   )
   const pin =
     request.connector === undefined ? {} : { connector: request.connector }
-  // The mail connectors to choose from, read before the model runs so it can be told them.
+  // The mail connectors an email intent may be sent from, settled after the reply is checked.
   const mailChoices =
     request.connector === undefined && kinds.some(isEmailKind)
       ? [...((await deps.emailConnectors?.()) ?? [])]
       : []
-  const askModel =
-    request.emailConnector === undefined && mailChoices.length > 1
   const assembled =
     request.seed === undefined
       ? await emptyContextPack(deps.db, deps.config.charsPerToken)
@@ -397,7 +434,6 @@ export async function proposeIntents(
     pack,
     referable,
     kinds,
-    ...(askModel ? { emailConnectors: mailChoices } : {}),
     todos: renderTodosBlock(todos),
     events: renderEventsBlock(events, { appleUpdate }),
     reminders: renderRemindersBlock(reminders),
@@ -426,9 +462,6 @@ export async function proposeIntents(
     appleCalendarIds: new Set(appleTargets.calendars.map((c) => c.id)),
     appleReminderListIds: new Set(appleTargets.reminderLists.map((l) => l.id)),
     appleReminderIds: new Set(reminders.reminders.map((r) => r.id)),
-    ...(askModel
-      ? { emailConnectors: new Set(mailChoices.map((c) => c.connector)) }
-      : {}),
     ...(draft === undefined ? {} : { draft }),
   }
   const injection = injectionFlag(pack, [
@@ -473,10 +506,13 @@ export async function proposeIntents(
     failures = checked.ok ? [] : checked.failures
     if (checked.ok) {
       const chosen = checked.intents.slice(0, deps.config.maxIntentsPerRequest)
-      const emailPins = chosen.map((intent) =>
-        emailConnectorFor(request, mailChoices, intent)
+      const mailConnector = await emailConnectorFor(
+        request,
+        mailChoices,
+        chosen,
+        deps.queue
       )
-      if (emailPins.includes("ask"))
+      if (mailConnector === "ask")
         return {
           intents: [...stored.values()],
           retried,
@@ -484,13 +520,10 @@ export async function proposeIntents(
           status: "needs_connector",
           connectors: mailChoices,
         }
-      const pinned = emailPins.map((emailPin) =>
-        emailPin === "ask" ? {} : emailPin
-      )
-      const kept: Intent[] = chosen.map((intent, index) => ({
+      const kept: Intent[] = chosen.map((intent) => ({
         ...carryAppleDetails(intent, context.appleUpdates),
         ...pin,
-        ...pinned[index],
+        ...(isEmailKind(intent.kind) ? mailConnector : {}),
       }))
       limited = checked.intents.length - kept.length
       for (const [index, intent] of kept.entries()) {

@@ -1,0 +1,88 @@
+// @vitest-environment happy-dom
+import { vi } from "vitest"
+import type { RequestOutcome, RequestState } from "../components/request-box"
+import { RetryScreen } from "../components/retry-request"
+import {
+  ambiguousReply,
+  needsConnectorReply,
+  proposedOne,
+  rejectedReply,
+} from "./fixtures/proposals"
+import { describeStates } from "./render-states"
+
+vi.mock("next/link", () => ({
+  default: ({ children, ...props }: React.ComponentProps<"a">) => (
+    <a {...props}>{children}</a>
+  ),
+}))
+
+function render(state: RequestState) {
+  return (
+    <RetryScreen
+      request="Email Sam the notes"
+      state={state}
+      onRetry={() => {}}
+      onChoose={() => {}}
+    />
+  )
+}
+const done = (outcome: RequestOutcome): RequestState => ({
+  status: "done",
+  outcome,
+})
+
+describeStates("Retry request designed states", [
+  {
+    state: "idle, the refused request with its button",
+    render: () => render({ status: "idle" }),
+    role: "status",
+    selector: '[aria-label="Your request"]',
+    message: "Email Sam the notes",
+  },
+  {
+    state: "proposing",
+    render: () => render({ status: "proposing" }),
+    role: "status",
+    message: "Proposing…",
+  },
+  {
+    state: "needs a mail connector",
+    render: () =>
+      render(done({ status: "answered", response: needsConnectorReply })),
+    role: "status",
+    message: "Which mail account should this email use?",
+  },
+  {
+    state: "proposed one action",
+    render: () => render(done({ status: "answered", response: proposedOne })),
+    role: "status",
+    message: "Proposed 1 action.",
+  },
+  {
+    state: "refused again by policy, its row",
+    render: () =>
+      render(done({ status: "answered", response: ambiguousReply })),
+    role: "status",
+    selector: "li",
+    message:
+      "approvalemail.sendrejectedEido couldn't tell which mail connector to use for this email.Activity",
+  },
+  {
+    state: "rejected",
+    render: () => render(done({ status: "answered", response: rejectedReply })),
+    role: "alert",
+    message: "Eido couldn't turn that into an action. Try rewording it.",
+  },
+  {
+    state: "error",
+    render: () => render(done({ status: "error" })),
+    role: "alert",
+    message: "Couldn't send the request. Try again.",
+  },
+  {
+    state: "gate unreachable",
+    render: () => render(done({ status: "unreachable" })),
+    role: "alert",
+    message: "Can't reach Eido on the Mac. Nothing was proposed.",
+  },
+])

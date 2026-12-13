@@ -7,8 +7,11 @@ import {
   driveDegraded,
   driveDisabled,
   driveDrifted,
+  drive,
   gmail,
+  gmailNoEntity,
   sharedBridgeOpen,
+  thingsRunFailed,
   thingsUnavailable,
 } from "./fixtures/connectors"
 import { describeStates } from "./render-states"
@@ -85,6 +88,31 @@ describeStates("Connectors", [
     selector: '[data-slot="session-notice"]',
     message:
       "Things, Apple Calendar & Reminders and Local folders come back when you sign in on the Mac.",
+  },
+
+  {
+    state: "core sync failed: no entity for the account",
+    render: body({
+      status: "ready",
+      connectors: [gmail],
+      asOf: AS_OF,
+      syncStatus: [gmailNoEntity],
+    }),
+    role: "status",
+    selector: '[data-slot="sync-status"]',
+    message: "No entity for this account",
+  },
+  {
+    state: "core sync failed: any other reason",
+    render: body({
+      status: "ready",
+      connectors: [gmail, drive],
+      asOf: AS_OF,
+      syncStatus: [thingsRunFailed, { ...thingsRunFailed, name: "drive" }],
+    }),
+    role: "status",
+    selector: '[data-slot="sync-status"]',
+    message: "Last sync failed",
   },
 
   {

@@ -39,6 +39,8 @@ import {
   routeUrl,
   type AskRoute,
 } from "@/lib/ask-search"
+import { RetryRequest } from "@/components/retry-request"
+import { takeAskSeed } from "@/lib/ask-seed"
 import { ASK_INPUT_ID, consumeAskFocus } from "@/lib/shortcuts"
 import {
   actionableFollowUps,
@@ -234,6 +236,7 @@ export function AskScreen({
   onSign,
   onOpenSearch,
   keyboardInset = 0,
+  retry,
 }: {
   state: AskState
   input: string
@@ -249,6 +252,8 @@ export function AskScreen({
   onPropose: (index: number) => void
   onSign: (index: number) => void
   onOpenSearch: () => void
+  /** The refused request this conversation is about, with its retry. */
+  retry?: React.ReactNode
 }) {
   const result = state.status === "ready" ? state.result : undefined
   const figures = result ? computedFigures(result) : []
@@ -499,6 +504,7 @@ export function AskScreen({
             )}
           </>
         )}
+        {retry}
       </div>
       <form
         className="sticky bottom-[calc(52px+env(safe-area-inset-bottom)+var(--ask-keyboard-inset))] bg-background py-3 md:bottom-0"
@@ -599,8 +605,12 @@ export function AskView() {
   const [settings, setSettings] = React.useState<
     Record<number, SettingsProposalState>
   >({})
+  const [refused, setRefused] = React.useState<string>()
   const lock = React.useRef(false)
   const controllers = React.useRef(new Set<AbortController>())
+  // The seed a rejected proposal left: taken once on mount and kept until it is sent, so the
+  // second mount of React Strict Mode finds it again instead of an empty hand-off.
+  const seed = React.useRef<ReturnType<typeof takeAskSeed>>(undefined)
   const inputRef = React.useRef<HTMLInputElement>(null)
   const searchInputRef = React.useRef<HTMLInputElement>(null)
   const locationSearch = React.useSyncExternalStore(
@@ -678,6 +688,19 @@ export function AskView() {
   }, [])
   React.useEffect(() => {
     if (consumeAskFocus()) inputRef.current?.focus()
+  }, [])
+  React.useEffect(() => {
+    seed.current ??= takeAskSeed()
+    if (seed.current === undefined) return
+    const timer = setTimeout(() => {
+      const sent = seed.current
+      seed.current = undefined
+      if (sent === undefined) return
+      setRefused(sent.request)
+      void submit(sent.question)
+    }, 0)
+    return () => clearTimeout(timer)
+    // Runs once on mount: `submit` reads only refs and setters.
   }, [])
   React.useEffect(() => {
     if (state.status === "ready" || state.status === "error")
@@ -788,6 +811,9 @@ export function AskView() {
         void sign(index)
       }}
       onOpenSearch={openSearch}
+      retry={
+        refused === undefined ? undefined : <RetryRequest request={refused} />
+      }
     />
   )
 }

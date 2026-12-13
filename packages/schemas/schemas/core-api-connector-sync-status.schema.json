@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiConnectorSyncStatus",
+  "description": "Response of GET /connectors/sync-status (#1249): the outcome of each connector's most recent sync run in core since it started. A run the gate's health check skipped is not an outcome, and a connector that has not run yet is not listed. at is when the run ended. A failed run carries a fixed reason code, never an error message or any content. entity_required: neither the account nor the profile names an entity, so nothing was stored. run_failed: any other failure; core's log has the detail.",
+  "type": "object",
+  "properties": {
+    "connectors": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "title": "CoreApiConnectorSync",
+        "description": "One connector's last sync outcome. name is the gate's connector name, such as gmail or proton-mail.",
+        "oneOf": [
+          {
+            "title": "CoreApiConnectorSynced",
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 50 },
+              "outcome": { "const": "synced" },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "minLength": 20,
+                "maxLength": 40
+              }
+            },
+            "required": ["name", "outcome", "at"],
+            "additionalProperties": false
+          },
+          {
+            "title": "CoreApiConnectorSyncFailed",
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 50 },
+              "outcome": { "const": "failed" },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "minLength": 20,
+                "maxLength": 40
+              },
+              "reason": { "enum": ["entity_required", "run_failed"] }
+            },
+            "required": ["name", "outcome", "at", "reason"],
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  },
+  "required": ["connectors"],
+  "additionalProperties": false
+}
