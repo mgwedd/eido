@@ -25,14 +25,14 @@ describeStates("Admin Devices", [
     state: "code shown, the code",
     render: body(code),
     role: "status",
-    selector: '[aria-label="Enrolment code"] > span:first-child',
+    selector: '[aria-label="Enrollment code"] > span:first-child',
     message: "4F7K-9QX2-MB3D-H8RT",
   },
   {
     state: "code shown, the note",
     render: body(code),
     role: "status",
-    selector: '[aria-label="Enrolment code"] > span:last-child',
+    selector: '[aria-label="Enrollment code"] > span:last-child',
     message:
       "Shown once · expires 10:42 · enter it at /enroll on the new device",
   },

@@ -224,7 +224,7 @@ describe("AdminProvider elevated", () => {
 
 describe("AdminProvider signed", () => {
   const change = {
-    action: "Issue enrolment code",
+    action: "Issue enrollment code",
     fields: [["Action", "enrolment_code.issue"]] as const,
     payloadHash: "abcd1234".repeat(8),
   }

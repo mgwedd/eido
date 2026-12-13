@@ -94,14 +94,14 @@ test("starts idle with the Signed chip and the issue button, and no code", async
   await render()
   expect(container.textContent).toContain("Add a device")
   expect(container.textContent).toContain("Signed")
-  expect(button("Issue enrolment code")).toBeDefined()
+  expect(button("Issue enrollment code")).toBeDefined()
   expect(container.querySelector('[role="alert"]')).toBeNull()
   expect(prepare).not.toHaveBeenCalled()
 })
 
 test("prepares exactly the fixed payload, shows it for signing, then shows the code once", async () => {
   await render()
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(prepare).toHaveBeenCalledWith(
     {
       preparePath: "/admin/enrolment-codes/prepare",
@@ -112,8 +112,8 @@ test("prepares exactly the fixed payload, shows it for signing, then shows the c
   )
   expect(admin.signed).toHaveBeenCalledWith(
     {
-      action: "Issue enrolment code",
-      fields: [["Action", "Issue one enrolment code"]],
+      action: "Issue enrollment code",
+      fields: [["Action", "Issue one enrollment code"]],
       payloadHash: "a".repeat(64),
     },
     expect.any(Function)
@@ -123,11 +123,11 @@ test("prepares exactly the fixed payload, shows it for signing, then shows the c
     "/admin/enrolment-codes",
     expect.any(Function)
   )
-  const region = container.querySelector('[aria-label="Enrolment code"]')
+  const region = container.querySelector('[aria-label="Enrollment code"]')
   expect(region?.textContent).toBe(
     `${CODE}Shown once · expires 10:42 · enter it at /enroll on the new device`
   )
-  expect(button("Issue enrolment code")).toBeUndefined()
+  expect(button("Issue enrollment code")).toBeUndefined()
 })
 
 test("shows Waiting for your passkey… while the change is signed", async () => {
@@ -135,7 +135,7 @@ test("shows Waiting for your passkey… while the change is signed", async () =>
     undefined
   submit.mockReturnValue(new Promise((resolve) => (finish = resolve)))
   await render()
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   const waiting = button("Waiting for your passkey…")
   expect(waiting?.hasAttribute("disabled")).toBe(true)
   act(() => finish({ kind: "cancelled" }))
@@ -145,10 +145,10 @@ test("shows Waiting for your passkey… while the change is signed", async () =>
 
 test("Done hides the code and returns to the issue button", async () => {
   await render()
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   await click("Done")
   expect(container.textContent).not.toContain(CODE)
-  expect(button("Issue enrolment code")).toBeDefined()
+  expect(button("Issue enrollment code")).toBeDefined()
 })
 
 test("the code is dropped when its expiry passes", async () => {
@@ -159,7 +159,7 @@ test("the code is dropped when its expiry passes", async () => {
     await vi.advanceTimersByTimeAsync(0)
   })
   await act(async () => {
-    button("Issue enrolment code")?.dispatchEvent(
+    button("Issue enrollment code")?.dispatchEvent(
       new MouseEvent("click", { bubbles: true })
     )
     await vi.advanceTimersByTimeAsync(0)
@@ -174,13 +174,13 @@ test("the code is dropped when its expiry passes", async () => {
   })
   expect(container.textContent).not.toContain(CODE)
   expect(alertText()).toBe("The code expired unused. Issue a new one.")
-  expect(button("Issue enrolment code")).toBeDefined()
+  expect(button("Issue enrollment code")).toBeDefined()
 })
 
 test("a cancelled passkey is reported as refused and nothing is shown", async () => {
   submit.mockResolvedValue({ kind: "cancelled" })
   await render()
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(alertText()).toBe("Not issued: the passkey signature was refused.")
   expect(container.textContent).not.toContain(CODE)
 })
@@ -192,7 +192,7 @@ test("a 403 from the gate is refused; another refusal is the could-not-issue err
     code: "verification_failed",
   })
   await render()
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(alertText()).toBe("Not issued: the passkey signature was refused.")
 
   submit.mockResolvedValue({
@@ -200,7 +200,7 @@ test("a 403 from the gate is refused; another refusal is the could-not-issue err
     status: 500,
     code: "unavailable",
   })
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(alertText()).toContain(
     "Could not issue a code: the gate did not answer. Nothing was issued."
   )
@@ -209,23 +209,23 @@ test("a 403 from the gate is refused; another refusal is the could-not-issue err
 test("preparing refused with 403 is refused; a mismatch or an invalid answer is the error", async () => {
   prepare.mockResolvedValue({ kind: "refused", status: 403, code: "forbidden" })
   await render()
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(alertText()).toBe("Not issued: the passkey signature was refused.")
 
   prepare.mockResolvedValue({ kind: "mismatch" })
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(alertText()).toContain("Could not issue a code")
   expect(admin.signed).not.toHaveBeenCalled()
 
   prepare.mockResolvedValue({ kind: "invalid" })
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(alertText()).toContain("Could not issue a code")
 })
 
 test("Retry on the error issues again", async () => {
   prepare.mockResolvedValueOnce({ kind: "invalid" })
   await render()
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(alertText()).toContain("Could not issue a code")
   await click("Retry")
   expect(prepare).toHaveBeenCalledTimes(2)
@@ -235,28 +235,28 @@ test("Retry on the error issues again", async () => {
 test("an unreachable gate shows the shared message, from preparing or from signing", async () => {
   prepare.mockResolvedValue({ kind: "unreachable" })
   await render()
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(alertText()).toContain("Can't reach the gate on the host.")
 
   prepare.mockResolvedValue({ kind: "ok", status: 200, value: prepared })
   submit.mockResolvedValue({ kind: "unreachable" })
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(alertText()).toContain("Can't reach the gate on the host.")
 })
 
 test("an ended session sends the owner to sign in and shows no message", async () => {
   prepare.mockResolvedValue({ kind: "expired" })
   await render()
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(admin.sessionEnded).toHaveBeenCalledTimes(1)
   expect(container.querySelector('[role="alert"]')).toBeNull()
-  expect(button("Issue enrolment code")).toBeDefined()
+  expect(button("Issue enrollment code")).toBeDefined()
 })
 
 test("a session that ends while signing shows no message and the button is back", async () => {
   submit.mockResolvedValue({ kind: "expired" })
   await render()
-  await click("Issue enrolment code")
+  await click("Issue enrollment code")
   expect(container.querySelector('[role="alert"]')).toBeNull()
-  expect(button("Issue enrolment code")).toBeDefined()
+  expect(button("Issue enrollment code")).toBeDefined()
 })

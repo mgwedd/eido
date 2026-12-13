@@ -569,7 +569,7 @@ function DataSection({
             <Badge
               role="status"
               variant="outline"
-              className="border-amber-500/40 text-amber-600 dark:border-amber-400/40 dark:text-amber-400"
+              className="border-status-warn/40 text-status-warn"
             >
               No backup yet
             </Badge>
@@ -577,10 +577,10 @@ function DataSection({
             <Badge
               role="status"
               variant="outline"
-              className="gap-1.5 border-amber-500/40 text-amber-600 dark:border-amber-400/40 dark:text-amber-400"
+              className="gap-1.5 border-status-warn/40 text-status-warn"
             >
               <span
-                className="size-1.5 rounded-full bg-amber-500"
+                className="size-1.5 rounded-full bg-status-warn"
                 aria-hidden
               />
               <time dateTime={load.value.lastSuccess}>
@@ -604,8 +604,7 @@ function DataSection({
   )
 }
 
-const WARN_BADGE =
-  "border-amber-500/40 text-amber-600 dark:border-amber-400/40 dark:text-amber-400"
+const WARN_BADGE = "border-status-warn/40 text-status-warn"
 
 function SimpleFinAccountRow({
   account,

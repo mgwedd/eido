@@ -239,10 +239,10 @@ test("Add a passkey issues an enrolment code under a signed ceremony", async () 
   await click("Add a passkey")
   expect(submit.mock.calls[0]?.[1]).toBe("/admin/enrolment-codes")
   expect(
-    container.querySelector('[aria-label="Enrolment code"]')?.textContent
+    container.querySelector('[aria-label="Enrollment code"]')?.textContent
   ).toContain("4F7K-9QX2-MB3D-H8RT")
   await click("Done")
-  expect(container.querySelector('[aria-label="Enrolment code"]')).toBeNull()
+  expect(container.querySelector('[aria-label="Enrollment code"]')).toBeNull()
   expect(button("Add a passkey")).toBeDefined()
 })
 

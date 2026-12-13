@@ -291,10 +291,10 @@ test("data shows the last backup time and a stale state past 36 hours", async ()
     backupStale.lastSuccess
   )
   expect(dataCard.textContent).toContain("Stale")
-  expect(dataCard.querySelector(".bg-amber-500")).not.toBeNull()
+  expect(dataCard.querySelector(".bg-status-warn")).not.toBeNull()
 })
 
-test("data shows amber 'No backup yet' when backup has never run", async () => {
+test("data shows warning 'No backup yet' when backup has never run", async () => {
   gate({ ...healthy, "/api/gate/backup/status": ok(backupNeverRun) })
   await render()
   const dataCard = [...container.querySelectorAll("[role=group]")].find((g) =>

@@ -48,7 +48,7 @@ function CodePanel({
     <>
       <div
         role="status"
-        aria-label="Enrolment code"
+        aria-label="Enrollment code"
         className="flex flex-col items-center gap-2 rounded-xl border p-4"
       >
         <span className="font-mono text-2xl font-medium tracking-wider">
@@ -120,7 +120,7 @@ function DevicesBody({
               ) : (
                 <>
                   <PenLine aria-hidden />
-                  Issue enrolment code
+                  Issue enrollment code
                 </>
               )}
             </Button>
@@ -213,8 +213,8 @@ function useEnrolmentCode(): {
     }
     const outcome = await admin.signed(
       {
-        action: "Issue enrolment code",
-        fields: [["Action", "Issue one enrolment code"]],
+        action: "Issue enrollment code",
+        fields: [["Action", "Issue one enrollment code"]],
         payloadHash: prepared.value.payloadHash,
       },
       () =>
