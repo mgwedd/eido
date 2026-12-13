@@ -9,6 +9,8 @@ export interface SearchQuery {
   source?: string
   limit?: number
   fuzzy?: boolean
+  /** Only documents that are live members of this collection. An unknown id matches nothing. */
+  collectionId?: string
 }
 
 export interface SearchHit {
@@ -36,6 +38,10 @@ interface Plan {
   match: string | null
   hitTerms: Set<string>
 }
+
+/** SQL condition on `t.sha256`: a live member of the collection bound to the one parameter. */
+export const COLLECTION_MEMBER_CONDITION = `t.sha256 IN (
+  SELECT m.sha256 FROM collection_members m WHERE m.collection_id = ? AND m.removed_at IS NULL)`
 
 const quote = (term: string): string => `"${term}"`
 
@@ -101,6 +107,10 @@ function plan(db: DatabaseSync, q: SearchQuery): Plan | null {
   if (q.source !== undefined) {
     conditions.push("d.source = ?")
     params.push(q.source)
+  }
+  if (q.collectionId !== undefined) {
+    conditions.push(COLLECTION_MEMBER_CONDITION)
+    params.push(q.collectionId)
   }
   return {
     where: conditions.map((c) => ` AND ${c}`).join(""),

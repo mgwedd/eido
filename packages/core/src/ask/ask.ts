@@ -1,5 +1,10 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
-import { countMatches, matchTerms, search } from "../index/search"
+import {
+  COLLECTION_MEMBER_CONDITION,
+  countMatches,
+  matchTerms,
+  search,
+} from "../index/search"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 import type { SearchQuery } from "../index/search"
 import { packParts } from "../context/pack-store"
@@ -101,8 +106,15 @@ function figures(
   ]
 }
 
-/** Indexed documents inside the plan's date filters, whatever their text. */
-export function countSearched(db: DatabaseSync, plan: SearchPlan): number {
+/**
+ * Indexed documents inside the plan's date filters, whatever their text. With `collectionId`, only
+ * the live members of that collection.
+ */
+export function countSearched(
+  db: DatabaseSync,
+  plan: SearchPlan,
+  collectionId?: string
+): number {
   const conditions: string[] = []
   const params: SQLInputValue[] = []
   if (plan.after !== undefined) {
@@ -112,6 +124,10 @@ export function countSearched(db: DatabaseSync, plan: SearchPlan): number {
   if (plan.before !== undefined) {
     conditions.push("t.occurred_at < ?")
     params.push(plan.before)
+  }
+  if (collectionId !== undefined) {
+    conditions.push(COLLECTION_MEMBER_CONDITION)
+    params.push(collectionId)
   }
   const where =
     conditions.length === 0 ? "" : ` AND ${conditions.join(" AND ")}`
