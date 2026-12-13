@@ -760,6 +760,27 @@ describe("the sensitivity guard", () => {
       expect(intentTier(s.db, s.policy, intent)).toEqual({ tier: "auto" })
     })
 
+    it("keeps a to-do placed in a project or an area on its text's tier (#1269)", () => {
+      const s = fresh()
+      for (const placement of [
+        { project: "Pr0jectIdAbCdEfGhIjKlM" },
+        { area: "Ar3aIdAbCdEfGhIjKlMnOp" },
+      ]) {
+        expect(
+          intentTier(s.db, s.policy, {
+            kind: "things.add_todo" as const,
+            args: { title: "buy printer paper", ...placement },
+          })
+        ).toEqual({ tier: "auto" })
+        expect(
+          intentTier(s.db, s.policy, {
+            kind: "things.add_todo" as const,
+            args: { title: "Book doctor appointment", ...placement },
+          })
+        ).toEqual({ tier: "approval" })
+      }
+    })
+
     it("leaves ordinary multi-field to-do text as auto", () => {
       const s = fresh()
       const intent = {
