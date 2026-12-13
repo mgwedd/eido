@@ -115,9 +115,9 @@ async function prepare(
 }
 
 function enabled(name: string): unknown {
-  return s.db.prepare("SELECT enabled FROM connectors WHERE name = ?").get(name)?.[
-    "enabled"
-  ]
+  return s.db
+    .prepare("SELECT enabled FROM connectors WHERE name = ?")
+    .get(name)?.["enabled"]
 }
 
 const tierOf = (path: string) =>

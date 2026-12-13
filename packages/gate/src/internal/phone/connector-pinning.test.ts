@@ -11,7 +11,8 @@ describe("messagesReaderState (#1248)", () => {
 
   it("is ready when the reader opens chat.db", async () => {
     const reader = {
-      status: () => Promise.resolve({ buildSha256: BUILD, fullDiskAccess: true }),
+      status: () =>
+        Promise.resolve({ buildSha256: BUILD, fullDiskAccess: true }),
     }
     expect(await messagesReaderState(reader)).toBe("ready")
   })
