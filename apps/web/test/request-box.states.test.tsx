@@ -12,6 +12,7 @@ import {
   needsChoiceWithoutChoiceReply,
   needsConnectorReply,
   needsReminderListReply,
+  needsThingsListReply,
   proposedOne,
   proposedTwo,
   refusedReply,
@@ -87,6 +88,13 @@ describeStates("Request box designed states", [
       render(done({ status: "answered", response: needsReminderListReply })),
     role: "status",
     message: "Which reminders list should this reminder go in?",
+  },
+  {
+    state: "needs a Things list",
+    render: () =>
+      render(done({ status: "answered", response: needsThingsListReply })),
+    role: "status",
+    message: "Which Things list should this to-do go in?",
   },
   {
     state: "asked to choose with nothing to choose from",

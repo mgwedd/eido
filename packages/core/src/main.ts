@@ -647,6 +647,8 @@ export type DataPlane = {
    * when it is set.
    */
   apple?: ProposalRouteDeps["apple"]
+  /** The Things read client: `POST /proposals` reads the projects and areas a new to-do may go in. */
+  things: NonNullable<ProposalRouteDeps["things"]>
   getInferenceQueue: () => Promise<InferenceQueue>
   /** The model-backed digest service; Ask reads thread digests through it. */
   getDigestService: () => Promise<DigestService>
@@ -1495,11 +1497,12 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       DRIVE_SYNC_INTERVAL_MS
     )
   }
+  const thingsClient = createThingsClient({ socketPath: config.gateSocket })
   const thingsTimer = startSyncTimer(
     createThingsSyncRuntime({
       db,
       gate,
-      client: createThingsClient({ socketPath: config.gateSocket }),
+      client: thingsClient,
       entities: profile,
       onBatchCommitted,
       syncStatus: syncStatus.recorder,
@@ -1607,6 +1610,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     accessAudit,
     confirmCard,
     ...(apple === undefined ? {} : { apple }),
+    things: thingsClient,
     log,
     stopGmailSync,
     stopProtonSync,
@@ -1828,6 +1832,7 @@ export async function serveDataPlane(
               await plane.connectorHealth()
             ),
           ...(plane.apple === undefined ? {} : { apple: plane.apple }),
+          things: plane.things,
         })
   let sweeping = false
   const sweep = async (): Promise<void> => {

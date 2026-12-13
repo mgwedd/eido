@@ -87,12 +87,12 @@
       "properties": {
         "target": {
           "type": "string",
-          "enum": ["apple_calendar", "apple_reminder_list"]
+          "enum": ["apple_calendar", "apple_reminder_list", "things_list"]
         },
         "options": {
           "type": "array",
           "minItems": 2,
-          "maxItems": 20,
+          "maxItems": 50,
           "items": {
             "type": "object",
             "properties": {

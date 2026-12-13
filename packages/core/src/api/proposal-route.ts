@@ -7,6 +7,7 @@ import type { InferenceQueue } from "../inference/queue"
 import type { ProposalLimiter } from "../propose/limiter"
 import { proposeIntents } from "../propose/propose"
 import type { EmailConnectorChoice } from "../propose/email-connectors"
+import type { ThingsListReader } from "../propose/things-list"
 import { activityHref } from "./reply-draft-route"
 
 // POST /proposals (#957): the owner's own words in, intents proposed to the gate. The request is
@@ -43,6 +44,8 @@ export interface ProposalRouteDeps {
    * email is proposed with no connector named, and the gate decides.
    */
   emailConnectors?: () => Promise<readonly EmailConnectorChoice[]>
+  /** The Things projects and areas a new to-do may go in (see `ProposeDeps.things`). */
+  things?: ThingsListReader
   now?: () => Date
 }
 
@@ -54,12 +57,13 @@ export type ProposalOutcome =
 
 /**
  * What the owner picked after a `needs_connector` or `needs_choice` answer: the mail connector, and
- * the Apple calendar and reminder list (`CoreApiProposalRequest.picks`).
+ * the Apple calendar and reminder list, and the Things list (`CoreApiProposalRequest.picks`).
  */
 export interface ProposalPicks {
   connector?: string
   appleCalendar?: string
   appleReminderList?: string
+  thingsList?: string
 }
 
 export type Proposer = (
@@ -69,7 +73,7 @@ export type Proposer = (
 
 export function createProposer(deps: ProposalRouteDeps): Proposer {
   return async (text, picks = {}) => {
-    const { connector, appleCalendar, appleReminderList } = picks
+    const { connector, appleCalendar, appleReminderList, thingsList } = picks
     if (connector !== undefined) {
       const choices = (await deps.emailConnectors?.()) ?? []
       if (!choices.some((choice) => choice.connector === connector))
@@ -82,6 +86,7 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
         ...(connector === undefined ? {} : { emailConnector: connector }),
         ...(appleCalendar === undefined ? {} : { appleCalendar }),
         ...(appleReminderList === undefined ? {} : { appleReminderList }),
+        ...(thingsList === undefined ? {} : { thingsList }),
       },
       {
         db: deps.db,
@@ -94,6 +99,7 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
           charsPerToken: deps.charsPerToken,
         },
         ...(deps.apple === undefined ? {} : { apple: deps.apple }),
+        ...(deps.things === undefined ? {} : { things: deps.things }),
         ...(deps.emailConnectors === undefined
           ? {}
           : { emailConnectors: deps.emailConnectors }),

@@ -1402,6 +1402,37 @@ describe("core API proposal schemas", () => {
     ).toBe(false)
   })
 
+  test("the Things list pick is inbox, or a project or area id with its prefix", () => {
+    const valid = (thingsList: string) =>
+      validateCoreApiProposalRequest({
+        text: "buy milk",
+        picks: { thingsList },
+      }).ok
+    expect(valid("inbox")).toBe(true)
+    expect(valid("project:ProjAAAAAAAAAAAAAAAAAAA")).toBe(true)
+    expect(valid("area:AreaAAAAAAAAAAAAAAAAAAA")).toBe(true)
+    expect(valid("ProjAAAAAAAAAAAAAAAAAAA")).toBe(false)
+    expect(valid("project:")).toBe(false)
+    expect(valid("tag:Errand")).toBe(false)
+    expect(valid(`project:${"a".repeat(129)}`)).toBe(false)
+  })
+
+  test("a needs_choice answer may ask for a Things list, with up to 50 options", () => {
+    const options = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        value: `project:p${index}`,
+        label: `Project ${index}`,
+      }))
+    const answer = (count: number) =>
+      validateCoreApiProposalResponse({
+        status: "needs_choice",
+        intents: [],
+        choice: { target: "things_list", options: options(count) },
+      }).ok
+    expect(answer(50)).toBe(true)
+    expect(answer(51)).toBe(false)
+  })
+
   test("a needs_choice answer names what to pick and lists two or more options", () => {
     const option = (value: string) => ({ value, label: `List ${value}` })
     expect(

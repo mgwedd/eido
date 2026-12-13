@@ -258,6 +258,68 @@ describe("POST /proposals with two writable Apple calendars", () => {
   })
 })
 
+describe("POST /proposals with Things projects and areas", () => {
+  const TODO = {
+    kind: "things.add_todo",
+    args: { title: "Draft the launch notes" },
+  }
+  const ask = { text: "Add a todo to draft the launch notes" }
+  const things = {
+    listAreas: () => Promise.resolve([{ id: "area-home", name: "Home" }]),
+    listProjects: () =>
+      Promise.resolve([
+        {
+          id: "proj-site",
+          name: "Website relaunch",
+          area: null,
+          status: "open" as const,
+          headings: [],
+          todoCount: 0,
+        },
+      ]),
+  }
+
+  test("asks which Things list when the model is unsure and sends nothing to the gate", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps(
+      [reply([TODO]), '{"choice":"unsure"}'],
+      gate,
+      { things }
+    )
+    const response = await post(handlerFor(deps), ask)
+    const checked = validateCoreApiProposalResponse(await response.json())
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    expect(checked.value).toEqual({
+      status: "needs_choice",
+      intents: [],
+      choice: {
+        target: "things_list",
+        options: [
+          { value: "inbox", label: "Inbox" },
+          { value: "area:area-home", label: "Home (area)" },
+          { value: "project:proj-site", label: "Website relaunch" },
+        ],
+      },
+    })
+    expect(gate.proposals).toEqual([])
+  })
+
+  test("the same request with the picked project proposes the to-do in it", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([TODO])], gate, { things })
+    const response = await post(handlerFor(deps), {
+      ...ask,
+      picks: { thingsList: "project:proj-site" },
+    })
+    const checked = validateCoreApiProposalResponse(await response.json())
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    expect(checked.value.status).toBe("proposed")
+    expect(gate.proposals.map((p) => p.intent)).toEqual([
+      { ...TODO, args: { ...TODO.args, project: "proj-site" } },
+    ])
+  })
+})
+
 describe("POST /proposals without the Apple connector", () => {
   test("no Apple create kind is offered, and a reply naming one never reaches the gate", async () => {
     const gate = fakeGate()

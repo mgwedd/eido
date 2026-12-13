@@ -18,7 +18,7 @@
     },
     "picks": {
       "type": "object",
-      "description": "The owner's picks from an earlier needs_choice answer, each an id from the options that answer listed: the Apple calendar a new event goes on, the Apple reminder list a new reminder goes on. Core checks each against the Helper's current lists; an id outside them asks again. A request that needs two picks is sent again with each pick already made.",
+      "description": "The owner's picks from an earlier needs_choice answer, each an id from the options that answer listed: the Apple calendar a new event goes on, the Apple reminder list a new reminder goes on, the Things list a new to-do goes in. Core checks each against the current lists; an id outside them asks again. A request that needs two picks is sent again with each pick already made.",
       "properties": {
         "appleCalendar": {
           "type": "string",
@@ -29,6 +29,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024
+        },
+        "thingsList": {
+          "type": "string",
+          "pattern": "^(inbox|(project|area):.+)$",
+          "maxLength": 136,
+          "description": "The Things list a new to-do goes in: inbox, or project: or area: followed by an id core read from Things."
         }
       },
       "additionalProperties": false

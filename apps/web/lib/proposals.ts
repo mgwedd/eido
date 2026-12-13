@@ -10,14 +10,15 @@ import {
 export const REQUEST_MAX_LENGTH = 2000
 
 /**
- * What the owner picked after core asked: a mail connector, an Apple calendar or an Apple
- * reminder list. Picks made for one request stay with it, so a request core asks about twice
+ * What the owner picked after core asked: a mail connector, an Apple calendar, an Apple
+ * reminder list or a Things list (the Inbox, a project or an area). Picks made for one request stay with it, so a request core asks about twice
  * (a calendar, then a list) is sent with both.
  */
 export interface ProposalPicks {
   connector?: string
   appleCalendar?: string
   appleReminderList?: string
+  thingsList?: string
 }
 
 export type ProposeResult =
@@ -40,11 +41,11 @@ export async function requestProposals(
   signal: AbortSignal,
   picks: ProposalPicks = {}
 ): Promise<ProposeResult> {
-  const { connector, ...apple } = picks
+  const { connector, ...lists } = picks
   const request = validateCoreApiProposalRequest({
     text,
     ...(connector === undefined ? {} : { connector }),
-    ...(Object.keys(apple).length === 0 ? {} : { picks: apple }),
+    ...(Object.keys(lists).length === 0 ? {} : { picks: lists }),
   })
   if (!request.ok) return { status: "error" }
   let response: Response
