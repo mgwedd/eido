@@ -11,6 +11,7 @@ import {
   initialOf,
   loadProfilePage,
   removeEntity,
+  saveDefaultEntity,
   saveProfile,
   timezoneOptions,
   unassignAccount,
@@ -236,6 +237,7 @@ describe("loadProfilePage", () => {
     "GET /entities": () => Response.json({ entities: [personal] }),
     "GET /entity-assignments": () =>
       Response.json({ assignments: [gmailToPersonal] }),
+    "GET /default-entity": () => Response.json({ entityId: rental.id }),
     "GET /connectors/accounts": () =>
       Response.json({ accounts: [gmailAccount] }),
     "GET /connectors/send-from": () =>
@@ -250,6 +252,7 @@ describe("loadProfilePage", () => {
         profile: owner,
         entities: [personal],
         assignments: [gmailToPersonal],
+        defaultEntityId: rental.id,
         accounts: [gmailAccount],
         sendFrom: "a@x.invalid",
       },
@@ -285,6 +288,34 @@ describe("loadProfilePage", () => {
     expect(load.status === "ready" && load.data.sendFrom).toBeUndefined()
   })
 
+  test("an unreadable default entity leaves the page usable and marked unavailable", async () => {
+    core({
+      ...ok,
+      "GET /default-entity": () =>
+        failure(500, { code: "internal", message: "x" }),
+    })
+    const load = await loadProfilePage(new AbortController().signal)
+    expect(load.status === "ready" && load.data.defaultEntityId).toBeUndefined()
+  })
+
+  test("a default entity body that breaks the schema is unavailable, not trusted", async () => {
+    core({
+      ...ok,
+      "GET /default-entity": () => Response.json({ entityId: 7 }),
+    })
+    const load = await loadProfilePage(new AbortController().signal)
+    expect(load.status === "ready" && load.data.defaultEntityId).toBeUndefined()
+  })
+
+  test("no default entity set is null", async () => {
+    core({
+      ...ok,
+      "GET /default-entity": () => Response.json({ entityId: null }),
+    })
+    const load = await loadProfilePage(new AbortController().signal)
+    expect(load.status === "ready" && load.data.defaultEntityId).toBeNull()
+  })
+
   test("an unconfigured Proton keeps a null send-from", async () => {
     core({
       ...ok,
@@ -292,6 +323,49 @@ describe("loadProfilePage", () => {
     })
     const load = await loadProfilePage(new AbortController().signal)
     expect(load.status === "ready" && load.data.sendFrom).toBeNull()
+  })
+})
+
+describe("saveDefaultEntity", () => {
+  test("sends the entity id and returns what core stored", async () => {
+    const fetchMock = core({
+      "PUT /default-entity": () => Response.json({ entityId: rental.id }),
+    })
+    expect(await saveDefaultEntity(rental.id)).toEqual({
+      status: "saved",
+      value: { entityId: rental.id },
+    })
+    expect(bodyOf(fetchMock.mock.calls[0]?.[1])).toEqual({
+      entityId: rental.id,
+    })
+  })
+
+  test("clearing sends null and a cleared default is a saved result", async () => {
+    const fetchMock = core({
+      "PUT /default-entity": () => Response.json({ entityId: null }),
+    })
+    expect(await saveDefaultEntity(null)).toEqual({
+      status: "saved",
+      value: { entityId: null },
+    })
+    expect(bodyOf(fetchMock.mock.calls[0]?.[1])).toEqual({ entityId: null })
+  })
+
+  test("a refused write fails", async () => {
+    core({
+      "PUT /default-entity": () =>
+        failure(422, {
+          code: "invalid",
+          message: "invalid input",
+          fields: [{ field: "entityId", message: "unknown entity" }],
+        }),
+    })
+    expect(await saveDefaultEntity(rental.id)).toEqual({ status: "failed" })
+  })
+
+  test("an answer that breaks the schema fails instead of saving", async () => {
+    core({ "PUT /default-entity": () => Response.json({ entityId: 3 }) })
+    expect(await saveDefaultEntity(rental.id)).toEqual({ status: "failed" })
   })
 })
 

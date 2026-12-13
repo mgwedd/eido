@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { act } from "react"
 import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { ProfileBody } from "../components/profile-view"
 import type { ProfilePageData } from "../lib/profile"
@@ -20,6 +21,20 @@ const body = (state: State) => () => (
 )
 const ready = (data: ProfilePageData): State => ({ status: "ready", data })
 
+const chooseRental = async (container: HTMLElement) => {
+  container
+    .querySelector<HTMLElement>(
+      '[data-slot="default-entity"] [role="combobox"]'
+    )
+    ?.click()
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  ;[...document.body.querySelectorAll<HTMLElement>('[role="option"]')]
+    .find((option) => option.textContent === "Rental")
+    ?.click()
+}
+
 describeStates("Profile", [
   {
     state: "loading",
@@ -37,12 +52,14 @@ describeStates("Profile", [
     state: "no entities",
     render: body(ready(noEntities)),
     role: "status",
+    selector: '[data-slot="entities-status"]',
     message: "No entities yet.",
   },
   {
     state: "populated",
     render: body(ready(populated)),
     role: "status",
+    selector: '[data-slot="entities-status"]',
     message: "2 entities",
   },
   {
@@ -55,6 +72,7 @@ describeStates("Profile", [
       })
     ),
     role: "status",
+    selector: '[data-slot="entities-status"]',
     message: "1 entity",
   },
   {
@@ -69,5 +87,36 @@ describeStates("Profile", [
     role: "status",
     selector: '[data-slot="unassigned"]',
     message: "UnassignedDrive · sam@drive.example.invalid",
+  },
+  {
+    state: "default entity: none set",
+    render: body(ready(populated)),
+    role: "status",
+    selector: '[data-slot="default-entity-status"]',
+    message: "No default entity",
+  },
+  {
+    state: "default entity: set",
+    render: body(ready({ ...populated, defaultEntityId: personal.id })),
+    role: "status",
+    selector: '[data-slot="default-entity-status"]',
+    message: "Default entity: Personal",
+  },
+  {
+    state: "default entity: saving",
+    render: body(ready(populated)),
+    interact: chooseRental,
+    role: "status",
+    selector: '[data-slot="default-entity-status"]',
+    message: "Saving default entity…",
+  },
+  {
+    state: "default entity: error",
+    render: body(ready(populated)),
+    fetch: { kind: "response", status: 500 },
+    interact: chooseRental,
+    role: "alert",
+    selector: '[data-slot="default-entity-error"]',
+    message: "Not saved. Retry.",
   },
 ])

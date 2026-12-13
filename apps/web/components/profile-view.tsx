@@ -8,6 +8,13 @@ import { Avatar, AvatarFallback } from "@eido/ui/components/avatar"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@eido/ui/components/select"
 import { ProfileSkeleton } from "@/components/skeletons"
 import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { InfoTip } from "@/components/info-tip"
@@ -24,6 +31,7 @@ import {
   accountText,
   initialOf,
   loadProfilePage,
+  saveDefaultEntity,
   saveProfile,
   type AccountRow,
   type Entity,
@@ -352,13 +360,113 @@ function AccountChips({ rows }: { rows: readonly AccountRow[] }) {
   )
 }
 
+/** Selecting this clears the default; entity ids are UUIDs, so it cannot collide with one. */
+const NO_DEFAULT = "none"
+
+function DefaultEntityControl({
+  entities,
+  defaultEntityId,
+  onChanged,
+}: {
+  entities: readonly Entity[]
+  defaultEntityId: string | null | undefined
+  onChanged: () => void
+}) {
+  const labelId = React.useId()
+  /** The id being saved; `NO_DEFAULT` while clearing. */
+  const [saving, setSaving] = React.useState<string | null>(null)
+  /** What core confirmed, shown until the refresh brings the same value in. */
+  const [saved, setSaved] = React.useState<string | null | undefined>(undefined)
+  const [failed, setFailed] = React.useState(false)
+
+  async function choose(next: string) {
+    if (saving !== null) return
+    setSaving(next)
+    setFailed(false)
+    const result = await saveDefaultEntity(next === NO_DEFAULT ? null : next)
+    setSaving(null)
+    if (result.status === "saved") {
+      setSaved(result.value.entityId)
+      onChanged()
+    } else setFailed(true)
+  }
+
+  if (defaultEntityId === undefined)
+    return (
+      <div className="flex min-h-11 items-center justify-between gap-3">
+        <span className="text-sm">Default entity</span>
+        <span className="text-sm text-muted-foreground">Unavailable</span>
+      </div>
+    )
+
+  const current = saved === undefined ? defaultEntityId : saved
+  const shown = saving ?? current ?? NO_DEFAULT
+  const nameOf = (id: string) =>
+    id === NO_DEFAULT
+      ? "None"
+      : (entities.find((entity) => entity.id === id)?.name ?? "None")
+  return (
+    <div data-slot="default-entity" className="flex flex-col gap-1">
+      <div className="flex min-h-11 items-center justify-between gap-3">
+        <span id={labelId} className="flex items-center gap-1 text-sm">
+          Default entity
+          <InfoTip label="About Default entity">
+            Used for accounts that have no entity.
+          </InfoTip>
+        </span>
+        <Select
+          value={shown}
+          disabled={saving !== null}
+          onValueChange={(value) => {
+            if (typeof value === "string" && value !== shown) void choose(value)
+          }}
+        >
+          <SelectTrigger
+            aria-labelledby={labelId}
+            aria-invalid={failed || undefined}
+            className="min-h-11 w-44"
+          >
+            <SelectValue>{nameOf(shown)}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NO_DEFAULT}>None</SelectItem>
+            {entities.map((entity) => (
+              <SelectItem key={entity.id} value={entity.id}>
+                {entity.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <p role="status" data-slot="default-entity-status" className="sr-only">
+        {saving !== null
+          ? "Saving default entity…"
+          : current === null
+            ? "No default entity"
+            : `Default entity: ${nameOf(current)}`}
+      </p>
+      {failed ? (
+        <p
+          role="alert"
+          data-slot="default-entity-error"
+          className="text-sm text-destructive"
+        >
+          {FIELD_MESSAGES.generic}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
 function EntitiesCard({
   data,
   onEdit,
+  onChanged,
 }: {
   data: ProfilePageData
   /** `null` adds an entity. */
   onEdit: (entity: Entity | null) => void
+  onChanged: () => void
 }) {
   const rows = accountRows(data.accounts, data.assignments)
   const unassigned = rows.filter((row) => row.entityId === null)
@@ -377,15 +485,27 @@ function EntitiesCard({
             The tag starts every calendar invitation and title for that entity.
           </InfoTip>
         </div>
+        {entities.length > 0 ? (
+          <DefaultEntityControl
+            key={String(data.defaultEntityId)}
+            entities={entities}
+            defaultEntityId={data.defaultEntityId}
+            onChanged={onChanged}
+          />
+        ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {entities.length === 0 ? (
-          <p role="status" className="text-sm text-muted-foreground">
+          <p
+            role="status"
+            data-slot="entities-status"
+            className="text-sm text-muted-foreground"
+          >
             No entities yet.
           </p>
         ) : (
           <>
-            <p role="status" className="sr-only">
+            <p role="status" data-slot="entities-status" className="sr-only">
               {entities.length === 1
                 ? "1 entity"
                 : `${entities.length} entities`}
@@ -469,7 +589,7 @@ function ProfileCards({
           <AssistantCard sendFrom={data.sendFrom} />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
-          <EntitiesCard data={data} onEdit={setEntity} />
+          <EntitiesCard data={data} onEdit={setEntity} onChanged={onChanged} />
         </div>
       </div>
       <YouDialog

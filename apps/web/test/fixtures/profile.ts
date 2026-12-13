@@ -73,6 +73,7 @@ export const populated: ProfilePageData = {
   profile: owner,
   entities: [personal, rental],
   assignments: [gmailToPersonal, calendarToRental],
+  defaultEntityId: null,
   accounts: [gmailAccount, calendarAccount, driveAccount],
   sendFrom: SEND_FROM,
 }
@@ -81,6 +82,7 @@ export const noEntities: ProfilePageData = {
   profile: owner,
   entities: [],
   assignments: [],
+  defaultEntityId: null,
   accounts: [],
   sendFrom: SEND_FROM,
 }
