@@ -9,6 +9,12 @@
       "minLength": 1,
       "maxLength": 2000,
       "pattern": "\\S"
+    },
+    "connector": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "The mail connector the owner picked for an email the request proposes, one of the connectors an earlier needs_connector answer listed. Omit it to let core use the only enabled mail connector, or ask."
     }
   },
   "required": ["text"],

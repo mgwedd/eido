@@ -6,6 +6,8 @@ export type {
   ProposeDeps,
   ProposedIntent,
 } from "./propose"
+export { emailConnectorChoices } from "./email-connectors"
+export type { EmailConnectorChoice } from "./email-connectors"
 export { createProposalLimiter } from "./limiter"
 export type { ProposalLimiter, ProposalLimiterOptions } from "./limiter"
 export { ensureProposalFailures, recordProposalFailure } from "./failure-log"

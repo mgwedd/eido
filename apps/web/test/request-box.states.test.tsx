@@ -6,7 +6,9 @@ import {
   type RequestState,
 } from "../components/request-box"
 import {
+  ambiguousReply,
   emptyReply,
+  needsConnectorReply,
   proposedOne,
   proposedTwo,
   refusedReply,
@@ -27,6 +29,7 @@ function render(state: RequestState) {
       text="Remind me to call the plumber"
       onText={() => {}}
       onSubmit={() => {}}
+      onChoose={() => {}}
     />
   )
 }
@@ -60,6 +63,22 @@ describeStates("Request box designed states", [
     role: "status",
     selector: "li",
     message: "approvalemail.sendpending · waiting in Queue belowActivity",
+  },
+  {
+    state: "needs a mail connector",
+    render: () =>
+      render(done({ status: "answered", response: needsConnectorReply })),
+    role: "status",
+    message: "Which mail account should this email use?",
+  },
+  {
+    state: "email refused as ambiguous, its row",
+    render: () =>
+      render(done({ status: "answered", response: ambiguousReply })),
+    role: "status",
+    selector: "li",
+    message:
+      "approvalemail.sendrejectedEido couldn't tell which mail connector to use for this email.Activity",
   },
   {
     state: "empty",

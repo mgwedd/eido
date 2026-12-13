@@ -21,13 +21,17 @@ const UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([502, 504])
 /**
  * Sends the owner's request to core's POST /proposals. A throwing fetch, a 502 or 504 from the
  * proxy and core's gate_unavailable all mean nothing reached the gate (unreachable); every other
- * failure, including a reply that does not match the schema, is a plain error.
+ * failure, including a reply that does not match the schema, is a plain error. `connector` is the
+ * mail connector the owner picked after core answered `needs_connector`.
  */
 export async function requestProposals(
   text: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  connector?: string
 ): Promise<ProposeResult> {
-  const request = validateCoreApiProposalRequest({ text })
+  const request = validateCoreApiProposalRequest(
+    connector === undefined ? { text } : { text, connector }
+  )
   if (!request.ok) return { status: "error" }
   let response: Response
   try {
@@ -60,4 +64,11 @@ export async function requestProposals(
 /** "Proposed 1 action." / "Proposed 2 actions." */
 export function proposedMessage(count: number): string {
   return `Proposed ${String(count)} ${count === 1 ? "action" : "actions"}.`
+}
+
+/** Shown on a rejected intent whose reason has words of its own; any other reason shows none. */
+export function rejectionMessage(reason: string | undefined): string | null {
+  return reason === "ambiguous_operation"
+    ? "Eido couldn't tell which mail connector to use for this email."
+    : null
 }

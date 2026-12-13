@@ -1265,15 +1265,39 @@ describe("core API proposal schemas", () => {
     expect(validateCoreApiProposalRequest({}).ok).toBe(false)
   })
 
-  test("the request takes no document, kind or connector alongside", () => {
-    for (const extra of [
-      { seed: "a".repeat(64) },
-      { kinds: ["email.send"] },
-      { connector: "gmail" },
-    ])
+  test("the request takes no document or kind alongside", () => {
+    for (const extra of [{ seed: "a".repeat(64) }, { kinds: ["email.send"] }])
       expect(
         validateCoreApiProposalRequest({ text: "remind me", ...extra }).ok
       ).toBe(false)
+  })
+
+  test("the request may name the mail connector the owner picked, one non-empty name", () => {
+    expect(
+      validateCoreApiProposalRequest({ text: "email Cleo", connector: "gmail" })
+        .ok
+    ).toBe(true)
+    expect(
+      validateCoreApiProposalRequest({ text: "email Cleo", connector: "" }).ok
+    ).toBe(false)
+  })
+
+  test("a needs_connector answer lists at least two connectors to pick from", () => {
+    const choice = (connector: string) => ({ connector, label: connector })
+    expect(
+      validateCoreApiProposalResponse({
+        status: "needs_connector",
+        intents: [],
+        connectors: [choice("gmail"), choice("proton-mail")],
+      }).ok
+    ).toBe(true)
+    expect(
+      validateCoreApiProposalResponse({
+        status: "needs_connector",
+        intents: [],
+        connectors: [choice("gmail")],
+      }).ok
+    ).toBe(false)
   })
 
   const intent = {

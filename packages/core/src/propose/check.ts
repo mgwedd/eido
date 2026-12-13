@@ -2,6 +2,7 @@ import { validateIntentResult } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import { ID_DEPENDENT_THINGS_KINDS } from "../context/tools"
 import { parseAddress } from "./draft-recipients"
+import { isEmailKind } from "./email-connectors"
 import type { DraftBounds } from "./draft-recipients"
 import type { ProposalFailure, ReferableMessage } from "./prompt"
 
@@ -36,6 +37,11 @@ export interface CheckContext {
    * one of these (#956).
    */
   appleReminderIds?: ReadonlySet<string>
+  /**
+   * The mail connectors the owner may send from, when the model was asked to pick one: an
+   * `email.draft` or `email.send` that names a connector outside this set fails the check.
+   */
+  emailConnectors?: ReadonlySet<string>
   /**
    * Set for a reply draft: every `email.draft` must go only to people on the seed's thread, with
    * no bcc, and reply only to the seed message.
@@ -88,6 +94,20 @@ function referenceFailures(
   if (typeof hash === "string" && !hashes.has(hash))
     unknown(`${at}.args.messageSha256`)
   return failures
+}
+
+/** A mail intent may name only a connector the owner can send from. */
+function emailConnectorFailures(
+  intent: Intent,
+  at: string,
+  allowed: ReadonlySet<string> | undefined
+): ProposalFailure[] {
+  if (allowed === undefined || !isEmailKind(intent.kind)) return []
+  return "connector" in intent &&
+    typeof intent.connector === "string" &&
+    !allowed.has(intent.connector)
+    ? [{ code: "unknown_connector", path: `${at}.connector` }]
+    : []
 }
 
 /** An intent on an existing to-do must carry an id the Todos block showed. */
@@ -257,6 +277,7 @@ export function checkReply(
       return [{ code: "kind_not_offered", path: `${at}.kind` }]
     return [
       ...referenceFailures(intent, at, context),
+      ...emailConnectorFailures(intent, at, context.emailConnectors),
       ...todoFailures(intent, at, context.todoIds ?? new Set()),
       ...(context.isAppleEvent === undefined
         ? []

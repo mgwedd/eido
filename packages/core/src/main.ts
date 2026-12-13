@@ -49,6 +49,7 @@ import { createProposer } from "./api/proposal-route"
 import type { ProposalRouteDeps } from "./api/proposal-route"
 import { createReplyDrafter } from "./api/reply-draft-route"
 import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
+import { emailConnectorChoices } from "./propose/email-connectors"
 import { createProposalLimiter } from "./propose/limiter"
 import { openIndex } from "./index/schema"
 import { DEFAULT_BRIEF_CONFIG, scheduleBrief } from "./brief/index"
@@ -1798,6 +1799,11 @@ export async function serveDataPlane(
             ),
           charsPerToken: DEFAULT_CHARS_PER_TOKEN,
           maxIntentsPerRequest: PROPOSAL_INTENTS_PER_REQUEST,
+          emailConnectors: async () =>
+            emailConnectorChoices(
+              plane.connectorAccounts(),
+              await plane.connectorHealth()
+            ),
           ...(plane.apple === undefined ? {} : { apple: plane.apple }),
         })
   let sweeping = false

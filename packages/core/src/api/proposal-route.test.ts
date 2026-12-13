@@ -232,6 +232,84 @@ describe("POST /proposals without the Apple connector", () => {
   })
 })
 
+const SEND = {
+  kind: "email.send",
+  args: {
+    to: ["cleo.varn@example.invalid"],
+    subject: "Lunch",
+    body: "Lorem ipsum.",
+  },
+}
+const GMAIL = { connector: "gmail", label: "casey@example.invalid" }
+const PROTON = {
+  connector: "proton-mail",
+  label: "casey@proton.example.invalid",
+}
+const MAIL_ACCOUNTS = [GMAIL, PROTON]
+
+describe("POST /proposals for an email, with two mail connectors enabled", () => {
+  const emailConnectors = () => Promise.resolve(MAIL_ACCOUNTS)
+
+  test("asks which connector and sends nothing to the gate", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([SEND])], gate, { emailConnectors })
+    const response = await post(handlerFor(deps), {
+      text: "Email Cleo to ask about lunch",
+    })
+    expect(response.status).toBe(200)
+    const checked = validateCoreApiProposalResponse(await response.json())
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    expect(checked.value).toEqual({
+      status: "needs_connector",
+      intents: [],
+      connectors: MAIL_ACCOUNTS,
+    })
+    expect(gate.proposals).toEqual([])
+  })
+
+  test("the same request with a connector proposes the email on it", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([SEND])], gate, { emailConnectors })
+    const response = await post(handlerFor(deps), {
+      text: "Email Cleo to ask about lunch",
+      connector: "proton-mail",
+    })
+    expect(response.status).toBe(200)
+    expect(gate.proposals.map((p) => p.intent)).toEqual([
+      { ...SEND, connector: "proton-mail" },
+    ])
+  })
+
+  test("a connector that is not an enabled mail connector is refused as invalid input, before any model runs", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([SEND])], gate, { emailConnectors })
+    const response = await post(handlerFor(deps), {
+      text: "Email Cleo to ask about lunch",
+      connector: "things",
+    })
+    expect(response.status).toBe(422)
+    expect((await errorOf(response)).code).toBe("invalid")
+    expect(server?.completions()).toEqual([])
+    expect(gate.proposals).toEqual([])
+  })
+})
+
+describe("POST /proposals for an email, with one mail connector enabled", () => {
+  test("proposes it on that connector without asking", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([SEND])], gate, {
+      emailConnectors: () => Promise.resolve([PROTON]),
+    })
+    const response = await post(handlerFor(deps), {
+      text: "Email Cleo to ask about lunch",
+    })
+    expect(response.status).toBe(200)
+    expect(gate.proposals.map((p) => p.intent)).toEqual([
+      { ...SEND, connector: "proton-mail" },
+    ])
+  })
+})
+
 describe("POST /proposals errors", () => {
   test.each([
     ["blank text", { text: "  " }],
