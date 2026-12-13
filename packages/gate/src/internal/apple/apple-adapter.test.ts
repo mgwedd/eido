@@ -89,6 +89,14 @@ test("reconnect probe checks both grants and exposes only a bounded outcome", as
     Promise.reject(new AppleError("permission_denied"))
   )
   await expect(appleProbe(denied)()).resolves.toBe("auth_failed")
+  const agentDown = createAppleReads(() =>
+    Promise.reject(new AppleError("session_unavailable"))
+  )
+  await expect(appleProbe(agentDown)()).resolves.toBe("session_unavailable")
+  const refused = createAppleReads(() =>
+    Promise.reject(new AppleError("unavailable"))
+  )
+  await expect(appleProbe(refused)()).resolves.toBe("unavailable")
   const unavailable = createAppleReads(() =>
     Promise.reject(new Error("private calendar content"))
   )

@@ -1438,10 +1438,10 @@ final class HelperProcessTests: XCTestCase {
     return condition()
   }
 
-  func testRequestModeExitsWhenItsParentExits() throws {
-    // stdin stays open (sleep holds the pipe), so only the parent watch can end the Helper.
+  func testAHelperStartedWithoutAModeExitsWithoutReadingARequest() throws {
+    // stdin stays open (sleep holds the pipe): a Helper that waited for a request would stay up.
     let pid = try orphan(#"sleep 30 | "$0" > /dev/null & echo $!"#, [try executable()])
-    XCTAssertTrue(waitUntil(5) { !alive(pid) }, "request mode outlived its parent")
+    XCTAssertTrue(waitUntil(5) { !alive(pid) }, "a Helper with no mode waited on stdin")
   }
 
   func testBridgeModeOutlivesItsParentAndStopsOnSIGTERM() throws {

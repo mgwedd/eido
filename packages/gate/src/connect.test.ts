@@ -6,7 +6,9 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ConnectorManifest } from "@eido/schemas"
 import {
+  APPLE_AGENT_HINT,
   APPLE_HELPER_HINT,
+  APPLE_REFUSED_HINT,
   connect as runConnect,
   openInBrowser,
 } from "./connect"
@@ -22,6 +24,7 @@ import { googleCallback, GoogleFlows } from "./internal/google-connect"
 import type { GoogleConnect, GoogleTarget } from "./internal/google-connect"
 import {
   auditRows,
+  CALENDAR_OPS,
   loggedText,
   MAIL_OPS,
   manifest,
@@ -1369,6 +1372,30 @@ describe("connect things and apple-eventkit", () => {
       "things: open (auth_failed)",
       "macOS refused access. Allow it in System Settings, Privacy & Security, then run connect again.",
     ])
+  })
+
+  it("tells the owner to authorize eido-helper when macOS refuses Apple access", async () => {
+    reviewed = { "apple-eventkit": manifest("apple-eventkit", CALENDAR_OPS) }
+    probes = { "apple-eventkit": () => Promise.resolve("auth_failed") }
+    expect(await connect(["apple-eventkit"], env(), io())).toBe(1)
+    expect(out).toEqual([
+      "apple-eventkit: open (auth_failed)",
+      APPLE_REFUSED_HINT,
+    ])
+    expect(APPLE_REFUSED_HINT).toContain(
+      "pnpm install:eventkit-helper --authorize"
+    )
+  })
+
+  it("tells the owner to load the Helper's LaunchAgent when nothing answers on its socket", async () => {
+    reviewed = { "apple-eventkit": manifest("apple-eventkit", CALENDAR_OPS) }
+    probes = { "apple-eventkit": () => Promise.resolve("session_unavailable") }
+    expect(await connect(["apple-eventkit"], env(), io())).toBe(1)
+    expect(out).toEqual([
+      "apple-eventkit: not reached (session_unavailable)",
+      APPLE_AGENT_HINT,
+    ])
+    expect(APPLE_AGENT_HINT).toContain("com.eido.eventkit-helper")
   })
 
   it("says the gate could not check a connector it has no probe for, without mentioning a credential", async () => {

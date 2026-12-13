@@ -12,9 +12,12 @@ import path from "node:path"
 import { parseEnv } from "node:util"
 import { afterEach, describe, expect, test } from "vitest"
 import {
+  agentSocket,
+  authorizeReport,
   defaultInstallDir,
   installEventKitHelper,
   nextSteps,
+  parseArgs,
   pinLines,
   stackEnvPath,
 } from "./install-eventkit-helper.ts"
@@ -112,15 +115,50 @@ describe("install-eventkit-helper", () => {
     )
   })
 
-  test("next steps name the stack.env path and warn off a terminal --authorize", () => {
+  test("puts the agent's socket under the stack's run directory", () => {
+    expect(agentSocket("/Users/o", {})).toBe(
+      "/Users/o/Library/Application Support/eido-dev/run/eventkit-helper/helper.sock"
+    )
+    expect(agentSocket("/Users/o", { EIDO_STACK_DIR: "/var/stack" })).toBe(
+      "/var/stack/run/eventkit-helper/helper.sock"
+    )
+  })
+
+  test("next steps name the stack.env path and send the grant through --authorize", () => {
     const steps = nextSteps(
       "/Users/o/Library/Application Support/eido-dev/stack.env"
     )
     expect(steps).toContain(
       "in /Users/o/Library/Application Support/eido-dev/stack.env,"
     )
-    expect(steps).toContain(
-      "Do not run the Helper with --authorize from a terminal"
+    expect(steps).toContain("pnpm install:eventkit-helper --authorize")
+    expect(steps).toContain("pnpm stack:gate connect apple-eventkit")
+  })
+
+  test("reads --authorize and an install directory", () => {
+    expect(parseArgs([])).toEqual({ authorize: false, installDir: undefined })
+    expect(parseArgs(["/opt/h"])).toEqual({
+      authorize: false,
+      installDir: "/opt/h",
+    })
+    expect(parseArgs(["--authorize", "/opt/h"])).toEqual({
+      authorize: true,
+      installDir: "/opt/h",
+    })
+  })
+
+  test("refuses an unknown flag or a second directory", () => {
+    expect(() => parseArgs(["--force"])).toThrow(/usage:/)
+    expect(() => parseArgs(["/a", "/b"])).toThrow(/usage:/)
+    expect(() => parseArgs(["--authorize", "--authorize"])).toThrow(/usage:/)
+  })
+
+  test("reports each grant and says where to allow a refused one", () => {
+    expect(authorizeReport({ calendars: true, reminders: true })).toBe(
+      "Calendars: allowed\nReminders: allowed"
     )
+    const refused = authorizeReport({ calendars: true, reminders: false })
+    expect(refused).toContain("Reminders: refused")
+    expect(refused).toContain("System Settings, Privacy & Security")
   })
 })

@@ -411,6 +411,29 @@ describe("settings passed through", () => {
     expect(byName(unset, "gate").env).not.toHaveProperty(key)
   })
 
+  it("points the gate at the Helper's LaunchAgent socket in a private run subdir once the Helper is pinned on macOS (#1263)", () => {
+    const stackDir = "/home/u/Library/Application Support/eido-dev"
+    const env = { EIDO_EVENTKIT_HELPER: "/home/u/bin/eido-helper" }
+    const config = buildStackConfig(input({ env }))
+    expect(byName(config, "gate").env["EIDO_EVENTKIT_HELPER_SOCKET"]).toBe(
+      `${stackDir}/run/eventkit-helper/helper.sock`
+    )
+    expect(config.privateDirs).toContain(`${stackDir}/run/eventkit-helper`)
+    for (const other of [
+      input(),
+      input({ env, platform: "linux" }),
+      input({ env: { EIDO_EVENTKIT_HELPER: "" } }),
+    ]) {
+      const built = buildStackConfig(other)
+      expect(byName(built, "gate").env).not.toHaveProperty(
+        "EIDO_EVENTKIT_HELPER_SOCKET"
+      )
+      expect(built.privateDirs.some((d) => d.endsWith("eventkit-helper"))).toBe(
+        false
+      )
+    }
+  })
+
   it("points core at llama-server on loopback port 8080 when nothing overrides it", () => {
     const core = byName(buildStackConfig(input()), "core")
     expect(core.env["EIDO_LLAMA_HOST"]).toBe("127.0.0.1")
