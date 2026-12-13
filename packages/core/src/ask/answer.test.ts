@@ -23,6 +23,9 @@ describe("noMatchAnswer and absenceReplacement", () => {
     expect(noMatchAnswer(["acme", "q3 report"], 12034)).toBe(
       'No match found for "acme", "q3 report" in 12,034 indexed messages.'
     )
+    expect(noMatchAnswer(["hello"], 0)).toBe(
+      "Nothing is indexed yet, so there is nothing to search."
+    )
     expect(absenceReplacement(1500)).toBe(
       "No match found in the 1,500 messages read in full."
     )

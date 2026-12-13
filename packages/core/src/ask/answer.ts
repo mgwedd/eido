@@ -23,6 +23,8 @@ export function coverageLabel(
 
 /** The answer for a plan with no matches, written by code. */
 export function noMatchAnswer(terms: string[], searched: number): string {
+  if (searched === 0)
+    return "Nothing is indexed yet, so there is nothing to search."
   const quoted = terms.map((t) => `"${t}"`).join(", ")
   return `No match found for ${quoted} in ${formatCount(searched)} indexed messages.`
 }
