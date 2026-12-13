@@ -110,14 +110,9 @@ export async function uploadRoute(
     entityId,
   })
   const body = uploadResult(deps.db, outcome.id)
-  // Null only for a duplicate of a document stored before entities were required (a legacy row
-  // with no entity): the upload is recorded, but there is no summary to show for it.
+  // The upload was just recorded, so its row exists; its document exists unless the parse failed.
   if (body === null) {
-    return {
-      ok: false,
-      code: "internal",
-      message: "this file is already indexed without an entity",
-    }
+    return { ok: false, code: "internal", message: "upload not recorded" }
   }
   return { ok: true, status: outcome.status === "parsed" ? 201 : 200, body }
 }

@@ -233,7 +233,7 @@ describe("POST /uploads", () => {
   })
 
   test(
-    "answers 500 for a repeat of a document indexed without an entity, after recording it",
+    "files a repeat of a document indexed without an entity under the upload's entity",
     async () => {
       const bytes = new TextEncoder().encode("Lorem unassigned\n")
       const sha256 = createHash("sha256").update(bytes).digest("hex")
@@ -258,9 +258,11 @@ describe("POST /uploads", () => {
         entity: property.id,
         body: bytes,
       })
-      expect(await errorOf(response)).toMatchObject({
-        status: 500,
-        code: "internal",
+      expect(response.status).toBe(200)
+      expect(await resultOf(response)).toMatchObject({
+        name: "a.txt",
+        state: "indexed",
+        document: { sha256, source: "gmail", entity: { id: property.id } },
       })
       expect(
         db.prepare("SELECT status FROM uploads WHERE sha256 = ?").all(sha256)

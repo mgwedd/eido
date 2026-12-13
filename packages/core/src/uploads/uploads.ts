@@ -205,6 +205,7 @@ type UploadRow = {
   declared_mime: string
   status: string
   failure_reason: string | null
+  entity_id: string
 }
 
 function readRow(row: Record<string, unknown>): UploadRow {
@@ -212,6 +213,7 @@ function readRow(row: Record<string, unknown>): UploadRow {
     sha256: String(row["sha256"]),
     filename: String(row["filename"]),
     declared_mime: String(row["declared_mime"]),
+    entity_id: String(row["entity_id"]),
     status: String(row["status"]),
     failure_reason:
       typeof row["failure_reason"] === "string" ? row["failure_reason"] : null,
@@ -235,13 +237,13 @@ function resultOf(
       document: null,
     }
   }
-  const document = documentSummaryFor(db, row.sha256)
+  const document = documentSummaryFor(db, row.sha256, row.entity_id)
   if (document === null) return null
   return { ...base, state: "indexed", reason: null, document }
 }
 
 const ROW_COLUMNS =
-  "u.sha256, u.filename, u.declared_mime, u.status, u.failure_reason"
+  "u.sha256, u.filename, u.declared_mime, u.status, u.failure_reason, u.entity_id"
 
 /** One upload's result by id, or null when there is no such upload or its document is gone. */
 export function uploadResult(

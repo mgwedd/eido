@@ -70,6 +70,12 @@ const SUMMARY_FROM = `FROM documents d
   JOIN entities e ON e.id = d.entity_id
   LEFT JOIN document_types dt ON dt.sha256 = d.sha256`
 
+/** As SUMMARY_FROM, but a document stored before entities were required is shown under a fallback. */
+const SUMMARY_FROM_WITH_FALLBACK = `FROM documents d
+  JOIN document_text t ON t.sha256 = d.sha256
+  JOIN entities e ON e.id = COALESCE(d.entity_id, ?)
+  LEFT JOIN document_types dt ON dt.sha256 = d.sha256`
+
 /**
  * Serves `GET /documents` (list, filters, text search) and `GET /documents/:sha256` (viewer).
  * Returns null when the path is not a documents route.
@@ -477,12 +483,14 @@ function summary(
 export function documentSummaryFor(
   db: DatabaseSync,
   sha256: string,
-  threshold: number = DEFAULT_CONFIDENCE_THRESHOLD
+  fallbackEntityId: string
 ): CoreApiDocumentSummary | null {
   const row = db
-    .prepare(`SELECT ${SUMMARY_COLUMNS} ${SUMMARY_FROM} WHERE d.sha256 = ?`)
-    .get(sha256)
-  return row === undefined ? null : summary(db, row, threshold)
+    .prepare(
+      `SELECT ${SUMMARY_COLUMNS} ${SUMMARY_FROM_WITH_FALLBACK} WHERE d.sha256 = ?`
+    )
+    .get(fallbackEntityId, sha256)
+  return row === undefined ? null : summary(db, row)
 }
 
 type Line = CoreApiDocumentView["lines"][number]
