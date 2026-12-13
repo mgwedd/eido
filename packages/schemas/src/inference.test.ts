@@ -36,6 +36,7 @@ describe("inference task kinds", () => {
       "ask.plan",
       "ask.answer",
       "ask.settings",
+      "choice.resolve",
       "conversation.compact",
       "digest.summarize",
       "extraction.fields",

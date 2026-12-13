@@ -91,6 +91,7 @@ describe("REMOTE_ELIGIBLE_KINDS", () => {
 describe("checkedInferenceRoutes", () => {
   it.each([
     "ask.answer",
+    "choice.resolve",
     "conversation.compact",
     "digest.summarize",
     "extraction.fields",
