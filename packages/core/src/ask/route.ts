@@ -158,7 +158,12 @@ const NOT_NAMES = new Set(["I", "Eido", "OK", "Ok"])
  * sentence starts with a capital.
  */
 function namesPerson(message: string): boolean {
-  if (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(message) || /(^|\s)@\w+/.test(message))
+  // Per word, with anchored patterns that cannot backtrack: an address or a handle.
+  if (
+    message
+      .split(/\s+/)
+      .some((word) => /^[^@]+@[^@.]+\./.test(word) || /^@\w/.test(word))
+  )
     return true
   return message.split(/(?<=[.!?])\s+/).some((sentence) =>
     sentence
