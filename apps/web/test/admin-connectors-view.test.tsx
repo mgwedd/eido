@@ -12,6 +12,7 @@ import {
   GOOGLE_URL,
   PIN,
   bridgePrepared,
+  connectPrepared,
   drive,
   fakeGate,
   gmail,
@@ -21,6 +22,7 @@ import {
   protonMail,
   protonWithPassword,
   sealedHealth,
+  things,
   type Call,
 } from "./fixtures/admin-connectors"
 
@@ -710,7 +712,7 @@ describe("setup anchors", () => {
     const targets = CONNECTOR_CATALOG.flatMap((entry) =>
       entry.setup === null ? [] : [entry.setup.href]
     )
-    expect(targets).toHaveLength(6)
+    expect(targets).toHaveLength(8)
     for (const href of targets) {
       const [path, hash] = href.split("#")
       expect(path).toBe("/admin/connectors")
@@ -744,5 +746,113 @@ describe("setup anchors", () => {
     expect(scrolled.mock.contexts[0]).toBe(
       container.querySelector("#connector-simplefin")
     )
+  })
+})
+
+describe("Things and Apple Calendar & Reminders (#1248)", () => {
+  it("signs Connect, says the health and reads the list again", async () => {
+    const gate = stubGate([], {
+      "POST /admin/connectors/things/connect/prepare": () =>
+        json(200, connectPrepared("things")),
+      "POST /admin/connectors/things/connect": () =>
+        json(200, {
+          connectors: [
+            { name: "things", health: "healthy", consecutiveFailures: 0 },
+          ],
+        }),
+    })
+    await render()
+    await click(card("Things"), "Connect")
+    await sign()
+    await waitFor(
+      () => card("Things").querySelector('[role="status"]') !== null
+    )
+    expect(card("Things").querySelector('[role="status"]')?.textContent).toBe(
+      "Things connected. Health: healthy."
+    )
+    expect(
+      gate.calls.filter((c) => c.method === "POST").map((c) => c.path)
+    ).toEqual([
+      "/admin/connectors/things/connect/prepare",
+      "/admin/connectors/things/connect",
+    ])
+    expect(countOf(gate, "/connector-settings")).toBe(2)
+  })
+
+  it("offers Reconnect on a connected card", async () => {
+    stubGate([things])
+    await render()
+    expect(button(card("Things"), "Reconnect").disabled).toBe(false)
+    expect(button(card("Apple Calendar & Reminders"), "Connect").disabled).toBe(
+      false
+    )
+  })
+
+  it("says the check failed when the connector is on but unhealthy", async () => {
+    const gate = stubGate([], {
+      "POST /admin/connectors/apple-eventkit/connect/prepare": () =>
+        json(200, connectPrepared("apple-eventkit")),
+      "POST /admin/connectors/apple-eventkit/connect": () =>
+        json(200, {
+          connectors: [
+            {
+              name: "apple-eventkit",
+              health: "degraded",
+              consecutiveFailures: 1,
+              lastError: "unavailable",
+            },
+          ],
+        }),
+    })
+    await render()
+    await click(card("Apple Calendar & Reminders"), "Connect")
+    await sign()
+    await waitFor(
+      () =>
+        card("Apple Calendar & Reminders").querySelector('[role="alert"]') !==
+        null
+    )
+    expect(
+      card("Apple Calendar & Reminders").querySelector('[role="alert"]')
+        ?.textContent
+    ).toBe(
+      "Apple Calendar & Reminders is on, but its check failed: unavailable. Health: degraded."
+    )
+    expect(countOf(gate, "/connector-settings")).toBe(2)
+  })
+
+  it("names the gate's reason when it cannot connect", async () => {
+    const gate = stubGate([], {
+      "POST /admin/connectors/things/connect/prepare": () =>
+        json(200, connectPrepared("things")),
+      "POST /admin/connectors/things/connect": () =>
+        json(403, {
+          code: "forbidden",
+          message: "things is disabled for manifest drift",
+        }),
+    })
+    await render()
+    await click(card("Things"), "Connect")
+    await sign()
+    await waitFor(() => card("Things").querySelector('[role="alert"]') !== null)
+    expect(card("Things").querySelector('[role="alert"]')?.textContent).toBe(
+      "Could not connect Things: things is disabled for manifest drift."
+    )
+    expect(countOf(gate, "/connector-settings")).toBe(1)
+  })
+
+  it("shows the gate's Messages reader state and no button", async () => {
+    stubGate([], {
+      "GET /connector-settings": () =>
+        json(200, { connectors: [], messagesReader: "no_full_disk_access" }),
+    })
+    await render()
+    const messages = card("Messages")
+    expect(
+      messages.querySelector('[data-region="messages-reader"]')?.textContent
+    ).toBe(
+      "Not connected: the Messages reader has no Full Disk Access on the Mac."
+    )
+    expect(messages.querySelectorAll("button")).toHaveLength(0)
   })
 })
