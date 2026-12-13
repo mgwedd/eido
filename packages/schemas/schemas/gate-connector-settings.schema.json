@@ -132,6 +132,11 @@
         }
       },
       "additionalProperties": false
+    },
+    "messagesReader": {
+      "description": "Whether the gate can reach the Messages reader (ADR 0017): not_configured when EIDO_MESSAGES_READER_SOCKET is unset, unreachable when the reader does not answer, no_full_disk_access when it answers without Full Disk Access, ready otherwise. No message content.",
+      "type": "string",
+      "enum": ["not_configured", "unreachable", "no_full_disk_access", "ready"]
     }
   },
   "required": ["connectors"],

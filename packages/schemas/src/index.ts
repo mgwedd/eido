@@ -31,6 +31,7 @@ export {
   validateGateBridgePasswordRequest,
   validateGateBridgePin,
   validateGateBridgePinRequest,
+  validateGateConnectorConnectRequest,
   validateGateConnectorHealth,
   validateGateConnectorRemoved,
   validateGateConnectorSettings,

@@ -4,6 +4,7 @@ import {
   validateGateConnectorRemoved,
   validateGateGoogleConnectPrepared,
   validateGateGoogleConnectStarted,
+  type GateConnectorHealth,
   type GateConnectorRemoved,
   type GateControlPrepared,
   type GateGoogleConnectPrepared,
@@ -251,6 +252,56 @@ export async function sealSimpleFin(
       )
   )
   return sent.kind === "ok" ? { kind: "sealed" } : settle(sent)
+}
+
+/** The connectors that take no credential and connect from their card: Things and Apple. */
+export const THINGS = "things"
+export const APPLE = "apple-eventkit"
+export type NoCredentialConnector = typeof THINGS | typeof APPLE
+
+/** What one Connect attempt came to: the connector's health after the gate checked it, or why not. */
+export type ConnectResult =
+  | { kind: "connected"; health: GateConnectorHealthRow }
+  | Exclude<SecretResult, { kind: "sealed" } | { kind: "invalid" }>
+
+type GateConnectorHealthRow = GateConnectorHealth["connectors"][number]
+
+/**
+ * Turns on Things or Apple Calendar & Reminders: the gate pins the connector from its
+ * reviewed manifest if needed, turns it on and checks it, as `connect things|apple-eventkit` does.
+ */
+export async function connectNoCredential(
+  signed: Signer,
+  id: NoCredentialConnector
+): Promise<ConnectResult> {
+  const path = `/admin/connectors/${id}/connect`
+  const prepared = await prepareControl({
+    preparePath: `${path}/prepare`,
+    target: `connector_enable:${id}`,
+    payload: { action: "connector.enable", connector: id },
+  })
+  if (prepared.kind !== "ok") return failure(prepared)
+  const sent = await signed(
+    {
+      action: `Connect ${displayName(id)}`,
+      fields: [["Connector", displayName(id)]],
+      payloadHash: prepared.value.payloadHash,
+    },
+    () => submitControl(prepared.value, path, validateGateConnectorHealth)
+  )
+  if (sent.kind === "cancelled") return { kind: "cancelled" }
+  // The gate's own words for why the check could not run: no probe, no reviewed manifest, drift.
+  if (
+    sent.kind === "refused" &&
+    sent.code !== "verification_failed" &&
+    sent.message !== undefined
+  )
+    return { kind: "failed", reason: sent.message }
+  if (sent.kind !== "ok") return failure(sent)
+  const health = sent.value.connectors.find((row) => row.name === id)
+  return health === undefined
+    ? { kind: "failed", reason: "the gate's answer was not understood" }
+    : { kind: "connected", health }
 }
 
 function settle(

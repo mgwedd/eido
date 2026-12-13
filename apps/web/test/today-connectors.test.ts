@@ -156,8 +156,12 @@ describe("catalogConnectorRows", () => {
       ],
       ["SimpleFIN", "Not connected", "/admin/connectors#connector-simplefin"],
       ["Local folders", "Not connected", "/admin/connectors#connector-files"],
-      ["Things", "Not connected", null],
-      ["Apple Calendar & Reminders", "Not connected", null],
+      ["Things", "Not connected", "/admin/connectors#connector-things"],
+      [
+        "Apple Calendar & Reminders",
+        "Not connected",
+        "/admin/connectors#connector-apple-eventkit",
+      ],
       ["Messages", "Not connected", null],
     ])
     expect(rows[0]).toMatchObject({

@@ -13,7 +13,7 @@ pnpm stack:gate connect things
 pnpm stack:gate connect apple-eventkit
 ```
 
-Things and Apple Calendar & Reminders take no credential. For them the command only asks the running gate to turn the connector on and check it; on a first run the gate pins it from its reviewed manifest (#1218). Until a connector is on, the remote assistant connector does not offer the tools that use it, and its `connector_health` tool shows it as off (ADR 0019).
+Things and Apple Calendar & Reminders take no credential. For them the command only asks the running gate to turn the connector on and check it; on a first run the gate pins it from its reviewed manifest (#1218). The Admin page's **Connect** button on their cards does the same behind a passkey signature (`POST /admin/connectors/:id/connect`, #1248), and shows the health the gate reports. Until a connector is on, the remote assistant connector does not offer the tools that use it, and its `connector_health` tool shows it as off (ADR 0019).
 
 The same command connects a connector for the first time and reconnects one later. It exits 0 only when the gate reports the connector healthy.
 
@@ -319,6 +319,15 @@ pnpm stack:gate connect things
 The command posts to the gate's control socket, the same as `curl --unix-socket "$EIDO_GATE_CONTROL_SOCKET" --request POST http://localhost/connectors/things/connected`. The same command turns Things on the first time.
 
 A connector disabled for `automation_denied` is enabled again for the check, and the reply is its health. It is `healthy` when the read worked, and core's next sync run (within a minute) goes ahead. It stays `open` with `auth_failed` when macOS still refuses Automation, and `degraded` or `open` with `unavailable` when Things is not running or the owner's session is signed out; fix that and run the command again. The gate writes one `connector.connected` audit row that holds only a hash of the outcome. A Things connector disabled for any other reason (manifest drift or a missing signed pin) is not enabled by this check.
+
+## Messages
+
+Messages has no connect command and no Connect button: the gate reads it through the Messages reader on the Mac (ADR 0017), which needs Full Disk Access. The Admin page's Messages card says why it is not connected, from `messagesReader` on `GET /connector-settings` (#1248), which holds only a state, never message content:
+
+- `not_configured`: the gate has no reader (`EIDO_MESSAGES_READER_SOCKET` is not set);
+- `unreachable`: the reader's `status` op failed or did not answer within 3 seconds;
+- `no_full_disk_access`: the reader answered but cannot open `chat.db`; grant it Full Disk Access in System Settings, Privacy & Security;
+- `ready`: the reader can read; the card shows the connector's own health.
 
 ## Extraction backfill
 

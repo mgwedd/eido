@@ -37,7 +37,9 @@ import { AdminSecretField } from "@/components/admin-secret-field"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
 import { TierChip, useAdmin } from "@/components/admin-step-up"
 import {
+  APPLE,
   changeBridgePin,
+  connectNoCredential,
   googleName,
   landingMessage,
   PROTON,
@@ -51,8 +53,11 @@ import {
   sealSimpleFin,
   SIMPLEFIN,
   startGoogle,
+  THINGS,
+  type ConnectResult,
   type GooglePrepare,
   type GoogleTarget,
+  type NoCredentialConnector,
   type SecretResult,
 } from "@/lib/admin/connectors"
 import {
@@ -76,6 +81,7 @@ export type AdminConnectorsState =
       folders: number | null
       googleRedirectUri?: string
       googleTargets?: GateConnectorSettings["googleTargets"]
+      messagesReader?: GateConnectorSettings["messagesReader"]
     }
 
 /** A line the page announces after an action or a return from Google. */
@@ -92,6 +98,7 @@ export type ConnectorActions = {
     prepared: Extract<GooglePrepare, { kind: "ready" }>["prepared"],
     read: (() => string) | undefined
   ) => Promise<SecretResult>
+  connect: (id: NoCredentialConnector) => Promise<ConnectResult>
   remove: (id: string) => void
 }
 
@@ -534,6 +541,127 @@ function SimpleFinCard({
   )
 }
 
+/** What a Connect attempt announces in its card. */
+export function connectNotice(
+  id: NoCredentialConnector,
+  result: Exclude<ConnectResult, { kind: "cancelled" }>
+): Notice {
+  const name = displayName(id)
+  if (result.kind !== "connected")
+    return {
+      role: "alert",
+      text: `Could not connect ${name}: ${resultReason(result)}.`,
+    }
+  const { health, lastError } = result.health
+  if (health === "healthy")
+    return { role: "status", text: `${name} connected. Health: healthy.` }
+  return {
+    role: "alert",
+    text: `${name} is on, but its check failed${lastError === undefined ? "" : `: ${lastError}`}. Health: ${health}.`,
+  }
+}
+
+/** Things and Apple Calendar & Reminders take no credential: one signed Connect turns them on. */
+function NoCredentialCard({
+  id,
+  connector,
+  actions,
+}: {
+  id: NoCredentialConnector
+  connector: Connector | undefined
+  actions: ConnectorActions
+}) {
+  const [busy, setBusy] = React.useState(false)
+  const [notice, setNotice] = React.useState<Notice | null>(null)
+
+  async function connect() {
+    setBusy(true)
+    setNotice(null)
+    const result = await actions.connect(id)
+    if (result.kind !== "cancelled") setNotice(connectNotice(id, result))
+    setBusy(false)
+  }
+
+  return (
+    <ConnectorCard
+      id={id}
+      title={displayName(id)}
+      badges={<StatusBadge connector={connector} />}
+    >
+      <Button
+        type="button"
+        variant="outline"
+        disabled={busy}
+        className="min-h-11 self-start"
+        onClick={() => void connect()}
+      >
+        <PenLine aria-hidden />
+        {busy
+          ? "Connecting…"
+          : connector?.enabled === true
+            ? "Reconnect"
+            : "Connect"}
+      </Button>
+      {notice === null ? null : (
+        <p
+          role={notice.role}
+          className={
+            notice.role === "alert"
+              ? "text-sm text-destructive"
+              : "text-sm text-muted-foreground"
+          }
+        >
+          {notice.text}
+        </p>
+      )}
+    </ConnectorCard>
+  )
+}
+
+/** Why Messages is not connected, per the reader state the gate reports; ready says nothing. */
+export const MESSAGES_REASONS: Readonly<
+  Record<NonNullable<GateConnectorSettings["messagesReader"]>, string>
+> = {
+  not_configured:
+    "Not connected: the gate has no Messages reader configured (EIDO_MESSAGES_READER_SOCKET is not set).",
+  unreachable:
+    "Not connected: the Messages reader on the Mac is not answering.",
+  no_full_disk_access:
+    "Not connected: the Messages reader has no Full Disk Access on the Mac.",
+  ready: "",
+}
+
+function MessagesCard({
+  connector,
+  reader,
+}: {
+  connector: Connector | undefined
+  reader: GateConnectorSettings["messagesReader"]
+}) {
+  const blocked = reader !== undefined && reader !== "ready"
+  return (
+    <ConnectorCard
+      id="messages"
+      title={displayName("messages")}
+      badges={
+        blocked ? (
+          <Badge variant="outline">Not connected</Badge>
+        ) : (
+          <StatusBadge connector={connector} />
+        )
+      }
+    >
+      <p
+        role="status"
+        data-region="messages-reader"
+        className="text-sm text-muted-foreground"
+      >
+        {reader === undefined ? "" : MESSAGES_REASONS[reader]}
+      </p>
+    </ConnectorCard>
+  )
+}
+
 function FoldersCard({ folders }: { folders: number | null }) {
   return (
     <ConnectorCard
@@ -699,6 +827,16 @@ export function AdminConnectorsBody({
       />
       <SimpleFinCard connector={find(SIMPLEFIN)} actions={actions} />
       <FoldersCard folders={state.folders} />
+      <NoCredentialCard
+        id={THINGS}
+        connector={find(THINGS)}
+        actions={actions}
+      />
+      <NoCredentialCard id={APPLE} connector={find(APPLE)} actions={actions} />
+      <MessagesCard
+        connector={find("messages")}
+        reader={state.messagesReader}
+      />
       <RemoveConfirm
         id={removing}
         onConfirm={(id) => {
@@ -769,6 +907,9 @@ export function AdminConnectorsView({
           ...(connectors.googleTargets === undefined
             ? {}
             : { googleTargets: connectors.googleTargets }),
+          ...(connectors.messagesReader === undefined
+            ? {}
+            : { messagesReader: connectors.messagesReader }),
         })
     })
     return () => controller.abort()
@@ -802,6 +943,11 @@ export function AdminConnectorsView({
       prepareGoogle,
       startGoogle: (target, prepared, read) =>
         startGoogle(admin.signed, target, prepared, read, navigate),
+      connect: async (id) => {
+        const result = await connectNoCredential(admin.signed, id)
+        if (result.kind === "connected") reload()
+        return result
+      },
       remove: (id) => {
         void (async () => {
           const copy = removeCopy(id)

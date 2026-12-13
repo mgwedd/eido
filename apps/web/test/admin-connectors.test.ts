@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   changeBridgePin,
   checkGoogleApproval,
+  connectNoCredential,
   isPin,
   landingMessage,
   normalizePin,
@@ -24,6 +25,7 @@ import {
   OTHER_PIN,
   PIN,
   bridgePrepared,
+  connectPrepared,
   fakeGate,
   googlePrepared,
   json,
@@ -292,6 +294,121 @@ describe("sealSimpleFin", () => {
       kind: "failed",
       reason:
         "SimpleFIN did not hand over the access URL; the token may be spent",
+    })
+  })
+})
+
+describe("connectNoCredential", () => {
+  const routes = (
+    submit: () => Response,
+    prepared = connectPrepared("things")
+  ) => ({
+    "POST /admin/connectors/things/connect/prepare": () => json(200, prepared),
+    "POST /admin/connectors/things/connect": submit,
+  })
+  const thingsHealth = {
+    name: "things",
+    health: "healthy",
+    consecutiveFailures: 0,
+  }
+
+  it("signs the connector's enable and returns its health", async () => {
+    const gate = fakeGate(
+      routes(() => json(200, { connectors: [thingsHealth] }))
+    )
+    vi.stubGlobal("fetch", gate.fetch)
+    passkey()
+    const { signed, shown } = signer()
+    expect(await connectNoCredential(signed, "things")).toEqual({
+      kind: "connected",
+      health: thingsHealth,
+    })
+    expect(shown.map((change) => [change.action, change.fields])).toEqual([
+      ["Connect Things", [["Connector", "Things"]]],
+    ])
+    expect(gate.calls.map((c) => [c.path, c.body])).toEqual([
+      ["/admin/connectors/things/connect/prepare", {}],
+      [
+        "/admin/connectors/things/connect",
+        {
+          approval: {
+            id: "control-1",
+            nonce: "N".repeat(43),
+            assertion: FAKE_ASSERTION,
+          },
+        },
+      ],
+    ])
+  })
+
+  it("signs nothing when the gate prepared another connector", async () => {
+    const gate = fakeGate(
+      routes(
+        () => json(200, { connectors: [thingsHealth] }),
+        connectPrepared("apple-eventkit")
+      )
+    )
+    vi.stubGlobal("fetch", gate.fetch)
+    passkey()
+    const { signed, shown } = signer()
+    expect((await connectNoCredential(signed, "things")).kind).toBe("failed")
+    expect(shown).toEqual([])
+    expect(gate.calls.map((c) => c.path)).toEqual([
+      "/admin/connectors/things/connect/prepare",
+    ])
+  })
+
+  it("reports a closed passkey prompt as cancelled", async () => {
+    const gate = fakeGate(routes(() => json(200, { connectors: [] })))
+    vi.stubGlobal("fetch", gate.fetch)
+    stubPasskey(() => Promise.resolve(null))
+    expect(await connectNoCredential(signer().signed, "things")).toEqual({
+      kind: "cancelled",
+    })
+    expect(gate.calls).toHaveLength(1)
+  })
+
+  it("names the gate's reason when the check could not run", async () => {
+    const gate = fakeGate(
+      routes(() =>
+        json(503, {
+          code: "unavailable",
+          message: "the gate has no health probe for things",
+        })
+      )
+    )
+    vi.stubGlobal("fetch", gate.fetch)
+    passkey()
+    expect(await connectNoCredential(signer().signed, "things")).toEqual({
+      kind: "failed",
+      reason: "the gate has no health probe for things",
+    })
+  })
+
+  it("reports a refused signature as refused, not as the gate's words", async () => {
+    const gate = fakeGate(
+      routes(() =>
+        json(403, { code: "verification_failed", message: "refused" })
+      )
+    )
+    vi.stubGlobal("fetch", gate.fetch)
+    passkey()
+    expect(await connectNoCredential(signer().signed, "things")).toEqual({
+      kind: "refused",
+    })
+  })
+
+  it("fails when the answer has no row for the connector", async () => {
+    const gate = fakeGate(
+      routes(() =>
+        json(200, { connectors: [{ ...thingsHealth, name: "apple-eventkit" }] })
+      )
+    )
+    vi.stubGlobal("fetch", gate.fetch)
+    passkey()
+    expect(await connectNoCredential(signer().signed, "things")).toEqual({
+      kind: "failed",
+      reason: "the gate's answer was not understood",
     })
   })
 })

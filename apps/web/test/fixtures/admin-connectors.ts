@@ -108,6 +108,16 @@ export const simplefinPrepared = controlPrepared("connector_secret:simplefin", {
   action: "connector.secret.set",
   connector: "simplefin",
 })
+export const connectPrepared = (connector: "things" | "apple-eventkit") =>
+  controlPrepared(`connector_enable:${connector}`, {
+    action: "connector.enable",
+    connector,
+  })
+export const things: Connector = {
+  ...base,
+  name: "things",
+  scopes: [],
+}
 
 export const GOOGLE_CLIENT_ID = "client-1.apps.example.invalid"
 export const googlePrepared = (

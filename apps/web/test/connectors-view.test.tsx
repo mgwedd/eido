@@ -136,8 +136,11 @@ test("with nothing pinned, every catalog connector reads Not connected and reach
     ],
     ["SimpleFIN", "/admin/connectors#connector-simplefin"],
     ["Local folders", "/admin/connectors#connector-files"],
-    ["Things", null],
-    ["Apple Calendar & Reminders", null],
+    ["Things", "/admin/connectors#connector-things"],
+    [
+      "Apple Calendar & Reminders",
+      "/admin/connectors#connector-apple-eventkit",
+    ],
     ["Messages", null],
   ]
   expect(
@@ -172,12 +175,16 @@ test("a connected provider keeps the gate's health and offers Reconnect, or Mana
   expect(folders.getAttribute("href")).toBe("/admin/connectors#connector-files")
 })
 
-test("a connected Helper connector has no setup link", async () => {
+test("a connected Things keeps the gate's state and offers Reconnect on its Admin card", async () => {
   respond({ connectors: [thingsUnavailable] })
   await render()
   const things = cardFor("Things")!
   expect(things.textContent).toContain("Signed out on the Mac")
-  expect(things.querySelector("a")).toBeNull()
+  const reconnect = things.querySelector("a")!
+  expect([reconnect.textContent, reconnect.getAttribute("href")]).toEqual([
+    "Reconnect",
+    "/admin/connectors#connector-things",
+  ])
 })
 
 test("a connector the catalog does not know is listed as sent, after the catalog", async () => {
@@ -202,6 +209,8 @@ test("the page has no controls other than setup links, Retry and re-pin, and ren
     "/admin/connectors#connector-proton-mail",
     "/admin/connectors#connector-simplefin",
     "/admin/connectors#connector-files",
+    "/admin/connectors#connector-things",
+    "/admin/connectors#connector-apple-eventkit",
   ])
 })
 

@@ -173,7 +173,7 @@ describe("catalogRows", () => {
       connector: unknown,
     })
   })
-  test("Admin-set-up connectors point at their card; Local folders is managed; Helper ones have no setup", () => {
+  test("Admin-set-up connectors point at their card; Local folders is managed; Messages has no setup", () => {
     const setups = Object.fromEntries(
       catalogRows([]).map((row) => [row.id, row.setup])
     )
@@ -189,8 +189,14 @@ describe("catalogRows", () => {
       href: "/admin/connectors#connector-files",
       connectedLabel: "Manage",
     })
-    expect(setups["things"]).toBeNull()
-    expect(setups["apple-eventkit"]).toBeNull()
+    expect(setups["things"]).toEqual({
+      href: "/admin/connectors#connector-things",
+      connectedLabel: "Reconnect",
+    })
+    expect(setups["apple-eventkit"]).toEqual({
+      href: "/admin/connectors#connector-apple-eventkit",
+      connectedLabel: "Reconnect",
+    })
     expect(setups["messages"]).toBeNull()
   })
   test("SimpleFIN has a display name, and the anchor is the gate name behind a prefix", () => {

@@ -114,6 +114,10 @@ import {
   bridgePinPrepare,
 } from "./phone/connector-secret-routes"
 import {
+  connectPrepareRoute,
+  connectRoute,
+} from "./phone/connector-enable-routes"
+import {
   passkeyRevokePrepareRoute,
   passkeyRevokeRoute,
 } from "./phone/passkey-revoke"
@@ -248,6 +252,12 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/admin/secrets/simplefin/prepare", tier: "session" },
   { method: "POST", path: "/admin/secrets/simplefin", tier: "signed" },
   { method: "POST", path: "/admin/connectors/:id/remove", tier: "elevated" },
+  {
+    method: "POST",
+    path: "/admin/connectors/:id/connect/prepare",
+    tier: "session",
+  },
+  { method: "POST", path: "/admin/connectors/:id/connect", tier: "signed" },
   { method: "POST", path: "/admin/connectors/google/prepare", tier: "session" },
   { method: "POST", path: "/admin/connectors/google/start", tier: "signed" },
   // Google's redirect after consent: the single-use state it carries is the credential (#662).
@@ -431,6 +441,10 @@ function route(
       return simpleFinRoute(state, request, now)
     case "/admin/connectors/:id/remove":
       return removeConnectorSecrets(state, matched.id)
+    case "/admin/connectors/:id/connect/prepare":
+      return connectPrepareRoute(state, matched.id)
+    case "/admin/connectors/:id/connect":
+      return connectRoute(state, request, matched.id, now)
     case "/admin/connectors/google/prepare":
       return googlePrepareRoute(state, request)
     case "/admin/connectors/google/start":

@@ -20,7 +20,7 @@ export type CatalogEntry = {
   /** The name the gate uses for the connector. */
   id: string
   name: string
-  /** Null for connectors the Helper on the Mac provides: nothing in the web app sets them up. */
+  /** Null where nothing in the web app connects it (Messages: the reader's Full Disk Access is granted on the Mac). */
   setup: ConnectorSetup | null
 }
 
@@ -57,8 +57,12 @@ export const CONNECTOR_CATALOG: readonly CatalogEntry[] = [
   },
   { id: "simplefin", name: "SimpleFIN", setup: adminSetup("simplefin") },
   { id: "files", name: "Local folders", setup: adminSetup("files", "Manage") },
-  { id: "things", name: "Things", setup: null },
-  { id: "apple-eventkit", name: "Apple Calendar & Reminders", setup: null },
+  { id: "things", name: "Things", setup: adminSetup("things") },
+  {
+    id: "apple-eventkit",
+    name: "Apple Calendar & Reminders",
+    setup: adminSetup("apple-eventkit"),
+  },
   { id: "messages", name: "Messages", setup: null },
 ]
 
@@ -193,6 +197,7 @@ export type ConnectorsLoad =
       asOf?: string
       googleRedirectUri?: string
       googleTargets?: GateConnectorSettings["googleTargets"]
+      messagesReader?: GateConnectorSettings["messagesReader"]
     }
   | { status: "offline" }
   | { status: "unauthenticated" }
@@ -226,6 +231,9 @@ export async function loadConnectors(
       ...(parsed.value.googleTargets === undefined
         ? {}
         : { googleTargets: parsed.value.googleTargets }),
+      ...(parsed.value.messagesReader === undefined
+        ? {}
+        : { messagesReader: parsed.value.messagesReader }),
     }
   } catch (error) {
     // An aborted read is ignored by the caller; a TypeError is fetch's network failure.
