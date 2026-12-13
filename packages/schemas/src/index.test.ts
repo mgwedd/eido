@@ -85,6 +85,23 @@ describe("Core API Ask response metadata", () => {
     expect(validateCoreApiAskResponse(response).ok).toBe(true)
   })
 
+  test("accepts every route", () => {
+    for (const route of ["search", "read", "propose", "chat"]) {
+      expect(validateCoreApiAskResponse({ ...response, route }).ok, route).toBe(
+        true
+      )
+    }
+  })
+
+  test("rejects a route outside the four", () => {
+    expect(validateCoreApiAskResponse({ ...response, route: "plan" }).ok).toBe(
+      false
+    )
+    expect(validateCoreApiAskResponse({ ...response, route: null }).ok).toBe(
+      false
+    )
+  })
+
   test("rejects a malformed candidate intent", () => {
     expect(
       validateCoreApiAskResponse({
@@ -259,6 +276,26 @@ describe("Core API conversation get response", () => {
       turns: valid.turns.map((t) => ({ ...t, digested: false, digest: false })),
     }
     expect(validateCoreApiConversationGet(withoutDigest).ok).toBe(true)
+  })
+
+  test("accepts a route on a turn and a turn with none", () => {
+    const [user, assistant] = valid.turns
+    expect(
+      validateCoreApiConversationGet({
+        ...valid,
+        turns: [user, { ...assistant, route: "chat" }],
+      }).ok
+    ).toBe(true)
+  })
+
+  test("rejects a turn route outside the four", () => {
+    const [user, assistant] = valid.turns
+    expect(
+      validateCoreApiConversationGet({
+        ...valid,
+        turns: [user, { ...assistant, route: "plan" }],
+      }).ok
+    ).toBe(false)
   })
 
   test("rejects missing required fields", () => {

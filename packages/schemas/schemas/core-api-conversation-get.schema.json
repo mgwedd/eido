@@ -23,7 +23,8 @@
             "items": { "type": "string" }
           },
           "digested": { "type": "boolean" },
-          "digest": { "type": "boolean" }
+          "digest": { "type": "boolean" },
+          "route": { "$ref": "ask-route.schema.json" }
         },
         "required": ["id", "role", "text", "at", "sources", "digested"],
         "additionalProperties": false

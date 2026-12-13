@@ -43,7 +43,8 @@
       "items": { "$ref": "ask-settings-proposal.schema.json" },
       "maxItems": 4
     },
-    "reason": { "type": "string", "maxLength": 500 }
+    "reason": { "type": "string", "maxLength": 500 },
+    "route": { "$ref": "ask-route.schema.json" }
   },
   "required": [
     "status",
