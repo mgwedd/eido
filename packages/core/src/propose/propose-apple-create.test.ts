@@ -10,6 +10,7 @@ import { harness, seedNewsletters, type Harness } from "./propose.test-support"
 
 const reply = (intents: unknown[]): string =>
   JSON.stringify({ result: "intents", intents })
+const choice = (answer: string): string => JSON.stringify({ choice: answer })
 
 let h: Harness | undefined
 let seed = ""
@@ -85,7 +86,7 @@ const REMINDER = {
 describe("proposing an Apple event or reminder create", () => {
   test("'add X to my calendar' yields an apple.event_create naming a listed calendar", async () => {
     const client = fakeClient()
-    const h = await setup([reply([EVENT])], { client })
+    const h = await setup([reply([EVENT]), choice("1")], { client })
     const result = await run(h, "Add lunch with Cleo to my calendar")
     expect(result.status).toBe("proposed")
     expect(h.gate.proposals.map((p) => p.intent)).toEqual([EVENT])
@@ -160,7 +161,7 @@ describe("proposing an Apple event or reminder create", () => {
       ...EVENT,
       args: { ...EVENT.args, calendarId: "cal-ro" },
     }
-    const h = await setup([reply([invented]), reply([EVENT])], {
+    const h = await setup([reply([invented]), reply([EVENT]), choice("1")], {
       client: fakeClient(),
     })
     const result = await run(h, "Add lunch with Cleo to my calendar")

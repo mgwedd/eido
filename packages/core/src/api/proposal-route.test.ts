@@ -168,7 +168,7 @@ describe("POST /proposals with the Apple connector configured", () => {
 
   test("each intent carries the kind of the intent the gate stored, in the order proposed", async () => {
     const deps = await proposerDeps(
-      [reply([EVENT, REMINDER])],
+      [reply([EVENT, REMINDER]), '{"choice":"1"}'],
       fakeGate([
         { id: "int_a", tier: "approval", state: "pending" },
         { id: "int_b", tier: "auto", state: "approved" },
@@ -211,6 +211,50 @@ describe("POST /proposals with the Apple connector configured", () => {
     await post(handlerFor(deps), { text: "Add lunch with Cleo to my calendar" })
     expect(prompt()).toContain("calendarId=cal-1 |")
     expect(prompt()).not.toContain("calendarId=cal-2")
+  })
+})
+
+describe("POST /proposals with two writable Apple calendars", () => {
+  const ask = { text: "Add lunch with Cleo to my calendar" }
+  const apple = { client: fakeHelper(), selection: { kind: "all" } } as const
+
+  test("asks which calendar when the model is unsure and sends nothing to the gate", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps(
+      [reply([EVENT]), '{"choice":"unsure"}'],
+      gate,
+      { apple }
+    )
+    const response = await post(handlerFor(deps), ask)
+    const checked = validateCoreApiProposalResponse(await response.json())
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    expect(checked.value).toEqual({
+      status: "needs_choice",
+      intents: [],
+      choice: {
+        target: "apple_calendar",
+        options: [
+          { value: "cal-1", label: "Personal" },
+          { value: "cal-2", label: "Work" },
+        ],
+      },
+    })
+    expect(gate.proposals).toEqual([])
+  })
+
+  test("the same request with the picked calendar proposes the event on it", async () => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([EVENT])], gate, { apple })
+    const response = await post(handlerFor(deps), {
+      ...ask,
+      picks: { appleCalendar: "cal-2" },
+    })
+    const checked = validateCoreApiProposalResponse(await response.json())
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    expect(checked.value.status).toBe("proposed")
+    expect(gate.proposals.map((p) => p.intent)).toEqual([
+      { ...EVENT, args: { ...EVENT.args, calendarId: "cal-2" } },
+    ])
   })
 })
 

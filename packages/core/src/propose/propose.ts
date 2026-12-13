@@ -9,7 +9,10 @@ import {
   isAppleEventId,
 } from "../connectors/apple-calendar/sync"
 import { loadAppleTargets } from "../connectors/apple/targets"
-import type { AppleTargetsRequest } from "../connectors/apple/targets"
+import type {
+  AppleTargets,
+  AppleTargetsRequest,
+} from "../connectors/apple/targets"
 import { renderAppleTargetsBlock } from "../context/apple-targets"
 import { assembleContext } from "../context/assemble"
 import {
@@ -31,6 +34,7 @@ import {
   selectTools,
 } from "../context/tools"
 import { chooseOption } from "../choice/choose"
+import type { ChoiceOption } from "../choice/choose"
 import { PromptTooLargeError } from "../inference/errors"
 import { fence, INJECTION_REASONS, toMaterial } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
@@ -83,11 +87,27 @@ export interface ProposalRequest {
    */
   emailConnector?: string
   /**
+   * The Apple calendar the owner picked for the events the request proposes, and the reminder list
+   * for its reminders: ids from an earlier `needs_choice` answer. Each is pinned on every proposed
+   * `apple.event_create` (`calendarId`) or `apple.reminder_create` (`listId`). Without one, a
+   * request with two or more writable calendars or lists goes to the one the local model picks
+   * (`chooseOption`); when it is unsure the request is answered `needs_choice` before anything
+   * reaches the gate. A pick outside the Helper's list asks again.
+   */
+  appleCalendar?: string
+  appleReminderList?: string
+  /**
    * A reply draft: each `email.draft` must go only to the seed's sender or a participant of the
    * seed's thread, carry no bcc, and reply only to the seed. A draft that breaks this fails the
    * check like any other bad reply.
    */
   replyDraft?: boolean
+}
+
+/** What the owner is asked to pick when the request does not settle an Apple calendar or list. */
+export interface AppleChoiceAsk {
+  target: "apple_calendar" | "apple_reminder_list"
+  options: ChoiceOption[]
 }
 
 /** From configuration. */
@@ -147,6 +167,7 @@ export interface ProposalResult {
     | "refused"
     | "rate_limited"
     | "needs_connector"
+    | "needs_choice"
   intents: ProposedIntent[]
   retried: boolean
   /** Intents dropped because the reply held more than `maxIntentsPerRequest`. */
@@ -155,6 +176,8 @@ export interface ProposalResult {
   reason?: string
   /** With `needs_connector`: the mail connectors to pick from. Nothing was proposed. */
   connectors?: EmailConnectorChoice[]
+  /** With `needs_choice`: what the owner is asked to pick, and the Helper's options. Nothing was proposed. */
+  choice?: AppleChoiceAsk
   /** The model's own words (its reason for proposing nothing). Never part of what the owner approves. */
   modelNote?: string
 }
@@ -296,6 +319,88 @@ async function emailConnectorFor(
     case "none":
       return {}
   }
+}
+
+/** The titles and times of the reply's Apple events, or the titles of its reminders: what the choice rests on. */
+function appleMaterial(intents: readonly Intent[]): PromptPart[] {
+  const lines = intents.flatMap((intent) => {
+    if (intent.kind === "apple.event_create")
+      return [
+        `event: ${intent.args.title}\nstart: ${intent.args.start}\nend: ${intent.args.end}`,
+      ]
+    if (intent.kind === "apple.reminder_create")
+      return [`reminder: ${intent.args.title}`]
+    return []
+  })
+  return lines.length === 0
+    ? []
+    : [fence(toMaterial(lines.join("\n\n"), { source: "assistant" }))]
+}
+
+/**
+ * The Apple calendar and reminder list for the reply's create intents, through the shared
+ * closed-set choice: the owner's pick, the only writable one, or the local model's suggestion when
+ * it names one of the Helper's. Calendars are settled before lists; `ask` names the first the
+ * owner must pick, with the Helper's options. A reply with no create intent, or a kind with no
+ * list read, needs no choice: the check already held the ids to the Helper's lists.
+ */
+async function appleTargetsFor(
+  request: ProposalRequest,
+  targets: AppleTargets,
+  intents: readonly Intent[],
+  queue: InferenceQueue
+): Promise<{ calendarId?: string; listId?: string } | AppleChoiceAsk> {
+  const pins: { calendarId?: string; listId?: string } = {}
+  const wants = [
+    {
+      kind: "apple.event_create",
+      target: "apple_calendar",
+      available: targets.calendars,
+      picked: request.appleCalendar,
+      question:
+        "Which of the owner's Apple calendars should this event go on? Pick one only when the owner's request clearly points to it (for example \"on my work calendar\").",
+    },
+    {
+      kind: "apple.reminder_create",
+      target: "apple_reminder_list",
+      available: targets.reminderLists,
+      picked: request.appleReminderList,
+      question:
+        "Which of the owner's Apple reminder lists should this reminder go on? Pick one only when the owner's request clearly points to it (for example \"on my groceries list\").",
+    },
+  ] as const
+  for (const want of wants) {
+    const own = intents.filter((intent) => intent.kind === want.kind)
+    if (own.length === 0) continue
+    const outcome = await chooseOption(
+      {
+        question: want.question,
+        request: request.text,
+        material: appleMaterial(own),
+        options: want.available.map((t) => ({ value: t.id, label: t.title })),
+        ...(want.picked === undefined ? {} : { picked: want.picked }),
+      },
+      queue
+    )
+    if (outcome.status === "ask")
+      return { target: want.target, options: outcome.options }
+    if (outcome.status === "chosen")
+      if (want.target === "apple_calendar") pins.calendarId = outcome.value
+      else pins.listId = outcome.value
+  }
+  return pins
+}
+
+/** The intent on the Apple calendar or list the choice settled; any other intent as it is. */
+function pinAppleTarget(
+  intent: Intent,
+  pins: { calendarId?: string; listId?: string }
+): Intent {
+  if (intent.kind === "apple.event_create" && pins.calendarId !== undefined)
+    return { ...intent, args: { ...intent.args, calendarId: pins.calendarId } }
+  if (intent.kind === "apple.reminder_create" && pins.listId !== undefined)
+    return { ...intent, args: { ...intent.args, listId: pins.listId } }
+  return intent
 }
 
 function validConfig(config: ProposeConfig): void {
@@ -520,11 +625,30 @@ export async function proposeIntents(
           status: "needs_connector",
           connectors: mailChoices,
         }
-      const kept: Intent[] = chosen.map((intent) => ({
-        ...carryAppleDetails(intent, context.appleUpdates),
-        ...pin,
-        ...(isEmailKind(intent.kind) ? mailConnector : {}),
-      }))
+      const appleTarget = await appleTargetsFor(
+        request,
+        appleTargets,
+        chosen,
+        deps.queue
+      )
+      if ("target" in appleTarget)
+        return {
+          intents: [...stored.values()],
+          retried,
+          limited,
+          status: "needs_choice",
+          choice: appleTarget,
+        }
+      const kept: Intent[] = chosen.map((intent) =>
+        pinAppleTarget(
+          {
+            ...carryAppleDetails(intent, context.appleUpdates),
+            ...pin,
+            ...(isEmailKind(intent.kind) ? mailConnector : {}),
+          },
+          appleTarget
+        )
+      )
       limited = checked.intents.length - kept.length
       for (const [index, intent] of kept.entries()) {
         const key = JSON.stringify(intent)

@@ -52,14 +52,24 @@ export type ProposalOutcome =
   | { limited: false; unknownConnector: true }
   | { limited: false; unknownConnector?: false; body: CoreApiProposalResponse }
 
-/** `connector` is the mail connector the owner picked after a `needs_connector` answer. */
+/**
+ * What the owner picked after a `needs_connector` or `needs_choice` answer: the mail connector, and
+ * the Apple calendar and reminder list (`CoreApiProposalRequest.picks`).
+ */
+export interface ProposalPicks {
+  connector?: string
+  appleCalendar?: string
+  appleReminderList?: string
+}
+
 export type Proposer = (
   text: string,
-  connector?: string
+  picks?: ProposalPicks
 ) => Promise<ProposalOutcome>
 
 export function createProposer(deps: ProposalRouteDeps): Proposer {
-  return async (text, connector) => {
+  return async (text, picks = {}) => {
+    const { connector, appleCalendar, appleReminderList } = picks
     if (connector !== undefined) {
       const choices = (await deps.emailConnectors?.()) ?? []
       if (!choices.some((choice) => choice.connector === connector))
@@ -70,6 +80,8 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
         id: `proposal-${randomUUID()}`,
         text,
         ...(connector === undefined ? {} : { emailConnector: connector }),
+        ...(appleCalendar === undefined ? {} : { appleCalendar }),
+        ...(appleReminderList === undefined ? {} : { appleReminderList }),
       },
       {
         db: deps.db,
@@ -104,6 +116,7 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
       ...(result.connectors === undefined
         ? {}
         : { connectors: result.connectors }),
+      ...(result.choice === undefined ? {} : { choice: result.choice }),
     }
     return { limited: false, body }
   }
