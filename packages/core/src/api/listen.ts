@@ -1,7 +1,11 @@
 import type { AddressInfo } from "node:net"
 import type { KnownAccount } from "../connectors/accounts"
 import type { IntentClient } from "@eido/gate"
-import type { GateConnectorHealth, Logger } from "@eido/schemas"
+import type {
+  CoreApiConnectorSyncStatus,
+  GateConnectorHealth,
+  Logger,
+} from "@eido/schemas"
 import type { AskResult } from "../ask/types"
 import type { ObligationStateStore } from "../ledger/obligation-state"
 import type { ProfileStore } from "../profile/store"
@@ -84,6 +88,8 @@ export type CoreApiOptions = {
   simplefinAccounts?: SimpleFinAccountsDeps
   /** Accounts the configured connectors have reported, behind `/connectors/accounts`. */
   connectorAccounts?: () => readonly KnownAccount[]
+  /** Each connector's last sync outcome, behind `/connectors/sync-status`. */
+  connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
   /** The Proton account behind `/connectors/send-from`. */
   sendFrom?: string
   ask?: (
@@ -143,6 +149,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       syncSimpleFin: options.syncSimpleFin,
       simplefinAccounts: options.simplefinAccounts,
       connectorAccounts: options.connectorAccounts,
+      connectorSyncStatus: options.connectorSyncStatus,
       sendFrom: options.sendFrom,
       ask: options.ask,
       voiceTurn: options.voiceTurn,

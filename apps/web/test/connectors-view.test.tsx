@@ -12,9 +12,14 @@ import {
   driveDegraded,
   driveDisabled,
   driveDrifted,
+  driveNoEntity,
   gmail,
+  gmailNoEntity,
+  gmailSynced,
   protonMailOpen,
+  protonNoEntity,
   sharedBridgeOpen,
+  thingsRunFailed,
   thingsUnavailable,
 } from "./fixtures/connectors"
 
@@ -359,6 +364,8 @@ test("Review and re-pin signs, then reloads the connectors so the card shows ena
   const fetchMock = vi.fn<typeof fetch>((input) => {
     const url = input instanceof Request ? input.url : input.toString()
     if (url.endsWith("/repin")) return Promise.resolve(Response.json({}))
+    if (url.endsWith("/sync-status"))
+      return Promise.resolve(Response.json({ connectors: [] }))
     reads += 1
     return Promise.resolve(
       Response.json({ connectors: [reads === 1 ? driveDrifted : drive] })
@@ -450,4 +457,83 @@ test("an expired session during re-pin sends the owner to unlock", async () => {
   })
   expect(replace).toHaveBeenCalledTimes(1)
   expect(String(replace.mock.calls[0]![0])).toContain("/unlock")
+})
+
+const requestUrl = (input: Parameters<typeof fetch>[0]): string =>
+  input instanceof Request ? input.url : input.toString()
+
+/** The gate's settings, and core's sync status (or a refusal when `core` is null). */
+function respondWith(connectors: unknown[], core: unknown[] | null) {
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url === "/api/core/connectors/sync-status")
+      return core === null
+        ? Promise.reject(new TypeError("network"))
+        : Promise.resolve(Response.json({ connectors: core }))
+    return Promise.resolve(Response.json({ connectors }))
+  })
+  vi.stubGlobal("fetch", fetchMock)
+  return fetchMock
+}
+
+const syncLine = (title: string) =>
+  cardFor(title)?.querySelector('[data-slot="sync-status"]')?.textContent
+const profileLink = (title: string) =>
+  cardFor(title)?.querySelector<HTMLAnchorElement>('a[href="/profile"]')
+
+test("a connector that synced shows core's last sync time and no failure", async () => {
+  const fetchMock = respondWith([gmail], [gmailSynced])
+  await render()
+  expect(
+    fetchMock.mock.calls.map((call) => requestUrl(call[0])).sort()
+  ).toEqual([
+    "/api/core/connectors/sync-status",
+    "/api/gate/connector-settings",
+  ])
+  const card = cardFor("Gmail")!
+  expect(card.textContent).toContain(
+    `Last core sync${formatDateTime(gmailSynced.at)}`
+  )
+  expect(
+    card.querySelector(`time[datetime='${gmailSynced.at}']`)
+  ).not.toBeNull()
+  expect(syncLine("Gmail")).toBeUndefined()
+})
+
+test("Gmail, Drive and Proton Mail read No entity for this account with a link to Profile", async () => {
+  respondWith(
+    [gmail, drive, protonMailOpen],
+    [gmailNoEntity, driveNoEntity, protonNoEntity]
+  )
+  await render()
+  for (const title of ["Gmail", "Drive", "Proton Mail (Bridge)"]) {
+    expect([title, syncLine(title)]).toEqual([
+      title,
+      "No entity for this account",
+    ])
+    expect(profileLink(title)?.textContent).toBe("Open Profile")
+  }
+})
+
+test("a failed sync with any other reason says so, without a Profile link", async () => {
+  respondWith([thingsUnavailable], [thingsRunFailed])
+  await render()
+  expect(syncLine("Things")).toBe("Last sync failed")
+  expect(profileLink("Things")).toBeNull()
+})
+
+test("an outcome shows only on its own connector's card", async () => {
+  respondWith([gmail, drive], [gmailNoEntity])
+  await render()
+  expect(syncLine("Gmail")).toBe("No entity for this account")
+  expect(syncLine("Drive")).toBeUndefined()
+  expect(cardFor("Drive")!.textContent).not.toContain("Last core sync")
+})
+
+test("with core unreachable the gate's status still shows and no outcome is claimed", async () => {
+  respondWith([gmail], null)
+  await render()
+  expect(cardFor("Gmail")!.textContent).toContain("Healthy")
+  expect(syncLine("Gmail")).toBeUndefined()
+  expect(cardFor("Gmail")!.textContent).not.toContain("Last core sync")
 })

@@ -30,6 +30,7 @@ import {
   validateCoreApiProposalRequest,
   validateCoreApiProposalResponse,
   validateCoreApiSimpleFinSync,
+  validateCoreApiConnectorSyncStatus,
   validateCoreApiSimpleFinAccount,
   validateCoreApiSimpleFinAccountList,
   validateCoreApiSimpleFinAssignmentRequest,
@@ -1179,6 +1180,64 @@ describe("core API SimpleFIN sync schema", () => {
     expect(validateCoreApiSimpleFinSync({ reason: "sync_failed" }).ok).toBe(
       false
     )
+  })
+})
+
+describe("core API connector sync status schema", () => {
+  const at = "2026-07-02T06:30:00.000Z"
+
+  test("a synced row and a failed row with a reason code are accepted", () => {
+    expect(
+      validateCoreApiConnectorSyncStatus({
+        connectors: [
+          { name: "gmail", outcome: "synced", at },
+          { name: "drive", outcome: "failed", at, reason: "entity_required" },
+        ],
+      }).ok
+    ).toBe(true)
+  })
+
+  test("a failed row without a reason, or with free text for one, is refused", () => {
+    expect(
+      validateCoreApiConnectorSyncStatus({
+        connectors: [{ name: "gmail", outcome: "failed", at }],
+      }).ok
+    ).toBe(false)
+    expect(
+      validateCoreApiConnectorSyncStatus({
+        connectors: [
+          {
+            name: "gmail",
+            outcome: "failed",
+            at,
+            reason: "no entity for this gmail account",
+          },
+        ],
+      }).ok
+    ).toBe(false)
+  })
+
+  test("a synced row cannot carry a reason", () => {
+    expect(
+      validateCoreApiConnectorSyncStatus({
+        connectors: [
+          { name: "gmail", outcome: "synced", at, reason: "run_failed" },
+        ],
+      }).ok
+    ).toBe(false)
+  })
+
+  test("a row needs a time and an outcome from the list", () => {
+    expect(
+      validateCoreApiConnectorSyncStatus({
+        connectors: [{ name: "gmail", outcome: "synced" }],
+      }).ok
+    ).toBe(false)
+    expect(
+      validateCoreApiConnectorSyncStatus({
+        connectors: [{ name: "gmail", outcome: "skipped", at }],
+      }).ok
+    ).toBe(false)
   })
 })
 
