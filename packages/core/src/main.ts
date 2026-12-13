@@ -942,9 +942,7 @@ export function createDriveSyncRuntime(
         syncStatus?.failed(DRIVE_CONNECTOR, error)
         log("drive_sync_failed", {
           reason:
-            error instanceof DriveError
-              ? error.code
-              : syncFailureReason(error),
+            error instanceof DriveError ? error.code : syncFailureReason(error),
         })
       } finally {
         running = undefined

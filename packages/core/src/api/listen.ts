@@ -149,7 +149,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       syncSimpleFin: options.syncSimpleFin,
       simplefinAccounts: options.simplefinAccounts,
       connectorAccounts: options.connectorAccounts,
-  connectorSyncStatus: options.connectorSyncStatus,
+      connectorSyncStatus: options.connectorSyncStatus,
       sendFrom: options.sendFrom,
       ask: options.ask,
       voiceTurn: options.voiceTurn,

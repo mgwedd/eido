@@ -11,9 +11,9 @@ describe("syncFailureReason", () => {
   })
 
   test("any other failure is run_failed, whatever it says", () => {
-    expect(syncFailureReason(new Error("no entity for this gmail account"))).toBe(
-      "run_failed"
-    )
+    expect(
+      syncFailureReason(new Error("no entity for this gmail account"))
+    ).toBe("run_failed")
     expect(syncFailureReason("boom")).toBe("run_failed")
   })
 })

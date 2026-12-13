@@ -192,7 +192,7 @@ export {
   validateCoreApiAssignmentList,
   validateCoreApiAccountList,
   validateCoreApiSendFrom,
-validateCoreApiConnectorSyncStatus,
+  validateCoreApiConnectorSyncStatus,
   validateCoreApiError,
   validateCoreApiTodayDueSoon,
   validateCoreApiTodayEvents,
