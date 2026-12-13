@@ -93,6 +93,9 @@ function failure(
       }
     case "refused":
       if (outcome.code === "verification_failed") return { kind: "refused" }
+      // The gate's own words for why it cannot (no Bridge settings, no vault, no Google client).
+      if (outcome.code === "unavailable" && outcome.message !== undefined)
+        return { kind: "failed", reason: outcome.message }
       return {
         kind: "failed",
         reason:

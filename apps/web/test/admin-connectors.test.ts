@@ -406,12 +406,30 @@ describe("prepareGoogle", () => {
   it("names a gate with no client id for the target", async () => {
     const gate = fakeGate({
       "POST /admin/connectors/google/prepare": () =>
-        json(503, { code: "unavailable", message: "x" }),
+        json(503, {
+          code: "unavailable",
+          message: "Google sign-in is not configured on the gate",
+        }),
     })
     vi.stubGlobal("fetch", gate.fetch)
     expect(await prepareGoogle("drive")).toEqual({
       kind: "failed",
-      reason: "the gate cannot do this right now",
+      reason: "Google sign-in is not configured on the gate",
+    })
+  })
+
+  it("names the gate's reason when Bridge is not configured", async () => {
+    const gate = fakeGate({
+      "POST /admin/secrets/bridge/prepare": () =>
+        json(503, {
+          code: "unavailable",
+          message: "Proton Bridge is not configured",
+        }),
+    })
+    vi.stubGlobal("fetch", gate.fetch)
+    expect(await sealBridgePassword(signer().signed, PIN, () => "pw")).toEqual({
+      kind: "failed",
+      reason: "Proton Bridge is not configured",
     })
   })
 })
