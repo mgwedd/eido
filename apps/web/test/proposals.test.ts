@@ -1,7 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { proposedMessage, requestProposals } from "../lib/proposals"
-import { proposedTwo, rejectedReply } from "./fixtures/proposals"
+import {
+  proposedMessage,
+  rejectionMessage,
+  requestProposals,
+} from "../lib/proposals"
+import {
+  needsConnectorReply,
+  proposedTwo,
+  rejectedReply,
+} from "./fixtures/proposals"
 
 afterEach(() => vi.unstubAllGlobals())
 const signal = () => new AbortController().signal
@@ -29,6 +37,27 @@ describe("requestProposals", () => {
         (fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].headers
       ).get("content-type")
     ).toBe("application/json")
+  })
+
+  test("sends the mail connector the owner picked with the text", async () => {
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(Response.json(proposedTwo))
+    )
+    vi.stubGlobal("fetch", fetcher)
+    await requestProposals("Email Sam", signal(), "proton-mail")
+    expect(fetcher.mock.calls[0]?.[1]?.body).toBe(
+      '{"text":"Email Sam","connector":"proton-mail"}'
+    )
+  })
+
+  test("a reply asking for a mail connector is an answer, with its choices", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(Response.json(needsConnectorReply))
+    )
+    expect(await requestProposals("Email Sam", signal())).toEqual({
+      status: "answered",
+      response: needsConnectorReply,
+    })
   })
 
   test("a rejected reply is still an answer, carrying core's reason", async () => {
@@ -126,5 +155,17 @@ describe("proposedMessage", () => {
     [2, "Proposed 2 actions."],
   ])("counts %i", (count, message) => {
     expect(proposedMessage(count)).toBe(message)
+  })
+})
+
+describe("rejectionMessage", () => {
+  test("words the ambiguous-connector reason", () => {
+    expect(rejectionMessage("ambiguous_operation")).toBe(
+      "Eido couldn't tell which mail connector to use for this email."
+    )
+  })
+
+  test.each([undefined, "policy_denied"])("has none for %s", (reason) => {
+    expect(rejectionMessage(reason)).toBeNull()
   })
 })

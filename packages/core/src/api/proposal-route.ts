@@ -6,6 +6,7 @@ import type { AppleCalendarSelection } from "../connectors/apple-calendar/config
 import type { InferenceQueue } from "../inference/queue"
 import type { ProposalLimiter } from "../propose/limiter"
 import { proposeIntents } from "../propose/propose"
+import type { EmailConnectorChoice } from "../propose/email-connectors"
 import { activityHref } from "./reply-draft-route"
 
 // POST /proposals (#957): the owner's own words in, intents proposed to the gate. The request is
@@ -37,19 +38,39 @@ export interface ProposalRouteDeps {
     >
     selection: AppleCalendarSelection
   }
+  /**
+   * The mail connectors the owner can send from (see `ProposeDeps.emailConnectors`). Unset: an
+   * email is proposed with no connector named, and the gate decides.
+   */
+  emailConnectors?: () => Promise<readonly EmailConnectorChoice[]>
   now?: () => Date
 }
 
 /** Proposes intents for the owner's request text (from a validated `CoreApiProposalRequest`). */
 export type ProposalOutcome =
-  { limited: true } | { limited: false; body: CoreApiProposalResponse }
+  | { limited: true }
+  | { limited: false; unknownConnector: true }
+  | { limited: false; unknownConnector?: false; body: CoreApiProposalResponse }
 
-export type Proposer = (text: string) => Promise<ProposalOutcome>
+/** `connector` is the mail connector the owner picked after a `needs_connector` answer. */
+export type Proposer = (
+  text: string,
+  connector?: string
+) => Promise<ProposalOutcome>
 
 export function createProposer(deps: ProposalRouteDeps): Proposer {
-  return async (text) => {
+  return async (text, connector) => {
+    if (connector !== undefined) {
+      const choices = (await deps.emailConnectors?.()) ?? []
+      if (!choices.some((choice) => choice.connector === connector))
+        return { limited: false, unknownConnector: true }
+    }
     const result = await proposeIntents(
-      { id: `proposal-${randomUUID()}`, text },
+      {
+        id: `proposal-${randomUUID()}`,
+        text,
+        ...(connector === undefined ? {} : { emailConnector: connector }),
+      },
       {
         db: deps.db,
         queue: await deps.queue(),
@@ -61,6 +82,9 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
           charsPerToken: deps.charsPerToken,
         },
         ...(deps.apple === undefined ? {} : { apple: deps.apple }),
+        ...(deps.emailConnectors === undefined
+          ? {}
+          : { emailConnectors: deps.emailConnectors }),
         ...(deps.now === undefined ? {} : { now: deps.now }),
       }
     )
@@ -77,6 +101,9 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
         ...(intent.reason === undefined ? {} : { reason: intent.reason }),
       })),
       ...(result.reason === undefined ? {} : { reason: result.reason }),
+      ...(result.connectors === undefined
+        ? {}
+        : { connectors: result.connectors }),
     }
     return { limited: false, body }
   }

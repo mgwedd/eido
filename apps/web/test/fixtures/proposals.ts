@@ -44,3 +44,26 @@ export const refusedReply: CoreApiProposalResponse = {
   intents: [],
   reason: "prompt_too_large",
 }
+
+export const needsConnectorReply: CoreApiProposalResponse = {
+  status: "needs_connector",
+  intents: [],
+  connectors: [
+    { connector: "gmail", label: "casey@example.invalid" },
+    { connector: "proton-mail", label: "casey@proton.example.invalid" },
+  ],
+}
+
+export const ambiguousReply: CoreApiProposalResponse = {
+  status: "proposed",
+  intents: [
+    {
+      intentId: "intent-ambiguous-3",
+      kind: "email.send",
+      tier: "approval",
+      state: "rejected",
+      activityHref: "/activity?intent=intent-ambiguous-3",
+      reason: "ambiguous_operation",
+    },
+  ],
+}

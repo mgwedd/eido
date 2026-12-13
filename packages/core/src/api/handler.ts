@@ -630,13 +630,22 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       let outcome: ProposalOutcome
       try {
-        outcome = await deps.proposeFromText(validation.value.text)
+        outcome = await deps.proposeFromText(
+          validation.value.text,
+          validation.value.connector
+        )
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "proposing is temporarily unavailable")
       }
       if (outcome.limited)
         return failure("busy", "too many proposals this hour")
+      if (outcome.unknownConnector)
+        return failure("invalid", "invalid input", {
+          fields: [
+            { field: "connector", message: "not an enabled mail connector" },
+          ],
+        })
       return json(outcome.body)
     }
 

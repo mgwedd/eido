@@ -14,6 +14,7 @@ import { useRefreshQueueCount } from "@/components/queue-count"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   proposedMessage,
+  rejectionMessage,
   REQUEST_MAX_LENGTH,
   requestProposals,
   type ProposeResult,
@@ -64,6 +65,11 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
             <span className="text-sm text-muted-foreground">
               {intentState(intent)}
             </span>
+            {rejectionMessage(intent.reason) === null ? null : (
+              <span className="text-sm text-muted-foreground">
+                {rejectionMessage(intent.reason)}
+              </span>
+            )}
           </div>
           <Link
             href={intent.activityHref}
@@ -105,7 +111,44 @@ export function refusedMessage(reason: string | undefined): string {
     : "Eido couldn't work on that request. Try again."
 }
 
-function Outcome({ outcome }: { outcome: RequestOutcome }) {
+function ConnectorChoice({
+  connectors,
+  onChoose,
+}: {
+  connectors: NonNullable<CoreApiProposalResponse["connectors"]>
+  onChoose: (connector: string) => void
+}) {
+  return (
+    <Card aria-label="Choose a mail connector">
+      <CardContent className="flex flex-col gap-3">
+        <p role="status" className="text-sm font-medium">
+          Which mail account should this email use?
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {connectors.map((choice) => (
+            <Button
+              key={choice.connector}
+              type="button"
+              variant="outline"
+              className="min-h-11"
+              onClick={() => onChoose(choice.connector)}
+            >
+              {choice.label}
+            </Button>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function Outcome({
+  outcome,
+  onChoose,
+}: {
+  outcome: RequestOutcome
+  onChoose: (connector: string) => void
+}) {
   if (outcome.status === "unreachable")
     return (
       <Notice role="alert">
@@ -137,6 +180,13 @@ function Outcome({ outcome }: { outcome: RequestOutcome }) {
           Nothing to do. Eido found no action in that request.
         </Notice>
       )
+    case "needs_connector":
+      return (
+        <ConnectorChoice
+          connectors={response.connectors ?? []}
+          onChoose={onChoose}
+        />
+      )
     case "rejected":
       return (
         <Notice role="alert">
@@ -158,11 +208,14 @@ export function RequestScreen({
   text,
   onText,
   onSubmit,
+  onChoose,
 }: {
   state: RequestState
   text: string
   onText: (text: string) => void
   onSubmit: () => void
+  /** Sends the request again on the mail connector the owner picked. */
+  onChoose: (connector: string) => void
 }) {
   const busy = state.status === "proposing"
   return (
@@ -219,7 +272,9 @@ export function RequestScreen({
           Proposing…
         </p>
       ) : null}
-      {state.status === "done" ? <Outcome outcome={state.outcome} /> : null}
+      {state.status === "done" ? (
+        <Outcome outcome={state.outcome} onChoose={onChoose} />
+      ) : null}
     </section>
   )
 }
@@ -231,16 +286,19 @@ export function RequestBox({ onProposed }: { onProposed: () => void }) {
   const [state, setState] = React.useState<RequestState>({ status: "idle" })
   const lock = React.useRef(false)
   const pending = React.useRef<AbortController | null>(null)
+  // The request core asked a mail connector for: the pick answers it, not what the box holds now.
+  const asked = React.useRef("")
   React.useEffect(() => () => pending.current?.abort(), [])
 
-  async function submit() {
-    const request = text.trim()
+  async function submit(connector?: string) {
+    const request = connector === undefined ? text.trim() : asked.current
     if (lock.current || request === "") return
+    asked.current = request
     lock.current = true
     const controller = new AbortController()
     pending.current = controller
     setState({ status: "proposing" })
-    const result = await requestProposals(request, controller.signal)
+    const result = await requestProposals(request, controller.signal, connector)
     lock.current = false
     if (controller.signal.aborted) return
     if (result.status === "unauthenticated") {
@@ -263,6 +321,7 @@ export function RequestBox({ onProposed }: { onProposed: () => void }) {
       text={text}
       onText={setText}
       onSubmit={() => void submit()}
+      onChoose={(connector) => void submit(connector)}
     />
   )
 }

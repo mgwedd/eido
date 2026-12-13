@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import QueuePage from "../app/(shell)/queue/page"
 import { QueueWorkspace } from "../components/queue-workspace"
 import { RequestBox, refusedMessage } from "../components/request-box"
-import { proposedTwo, rejectedReply } from "./fixtures/proposals"
+import {
+  needsConnectorReply,
+  proposedTwo,
+  rejectedReply,
+} from "./fixtures/proposals"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -136,6 +140,31 @@ describe("RequestBox", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "Eido couldn't turn that into an action. Try rewording it."
     )
+  })
+
+  test("a mail connector question resends the same text on the connector the owner picks", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(needsConnectorReply))
+      .mockResolvedValueOnce(Response.json(proposedTwo))
+    vi.stubGlobal("fetch", fetcher)
+    const onProposed = vi.fn()
+    await flush(() => root.render(<RequestBox onProposed={onProposed} />))
+    await type("Email Sam the notes")
+    await submit()
+    expect(onProposed).not.toHaveBeenCalled()
+    expect(textarea().value).toBe("Email Sam the notes")
+    const choices = [
+      ...container.querySelectorAll<HTMLButtonElement>('button[type="button"]'),
+    ].filter((button) => button.textContent?.includes("proton"))
+    expect(choices).toHaveLength(1)
+    await type("something typed meanwhile")
+    await flush(() => choices[0]?.click())
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher.mock.calls[1]?.[1]?.body).toBe(
+      '{"text":"Email Sam the notes","connector":"proton-mail"}'
+    )
+    expect(onProposed).toHaveBeenCalledTimes(1)
   })
 
   test("Ctrl+Enter submits and plain Enter does not", async () => {
