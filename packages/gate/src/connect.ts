@@ -67,7 +67,7 @@ const NO_CREDENTIAL: readonly string[] = [THINGS_CONNECTOR, APPLE_CONNECTOR]
 
 /** What to do when the gate has no Eido Helper pinned, so it cannot check Apple. */
 export const APPLE_HELPER_HINT =
-  "The gate has no Eido Helper for Calendar and Reminders. Run pnpm install:eventkit-helper, put the two lines it prints in stack.env, run the Helper with --authorize as it says, restart the stack, then run connect again. See apps/helper/README.md."
+  "The gate has no Eido Helper for Calendar and Reminders. Run pnpm install:eventkit-helper, put the two lines it prints in stack.env (the path is in its output), restart the stack, then run connect again. See apps/helper/README.md."
 type Target = (typeof TARGETS)[number]
 const USAGE = `usage: pnpm --filter @eido/gate connect <${TARGETS.join("|")}>`
 /** How long the browser sign-in may take before the command stops waiting. */
