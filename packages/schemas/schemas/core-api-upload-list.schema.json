@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiUploadList",
+  "description": "A list of upload outcomes, one per file, in the order the files were sent.",
+  "type": "object",
+  "properties": {
+    "uploads": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "$ref": "core-api-upload-result.schema.json" }
+    }
+  },
+  "required": ["uploads"],
+  "additionalProperties": false
+}

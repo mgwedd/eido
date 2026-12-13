@@ -9,6 +9,13 @@
       "minLength": 1,
       "maxLength": 2000,
       "pattern": "\\S"
+    },
+    "conversationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "\\S",
+      "description": "The Ask thread this question continues. Omitted starts a new thread."
     }
   },
   "required": ["question"],

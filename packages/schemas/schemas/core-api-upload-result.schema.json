@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiUploadResult",
+  "description": "One file's outcome from POST /uploads. indexed: the file was parsed and its document is stored and searchable. failed: the file was read but no text could be indexed; `reason` says why (ocr_unavailable: an image or scanned PDF needs an OCR binary this Mac does not have; unreadable: the parser could not read the file). `document` is the stored document, or null when the file failed.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "mime": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "state": { "const": "indexed" },
+        "reason": { "type": "null" },
+        "document": { "$ref": "core-api-document-summary.schema.json" }
+      },
+      "required": ["sha256", "name", "mime", "state", "reason", "document"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "mime": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "state": { "const": "failed" },
+        "reason": { "enum": ["ocr_unavailable", "unreadable"] },
+        "document": { "type": "null" }
+      },
+      "required": ["sha256", "name", "mime", "state", "reason", "document"],
+      "additionalProperties": false
+    }
+  ]
+}

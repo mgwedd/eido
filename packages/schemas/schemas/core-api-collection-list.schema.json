@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiCollectionList",
+  "description": "All collections, oldest first. No match is an empty list.",
+  "type": "object",
+  "properties": {
+    "collections": {
+      "type": "array",
+      "maxItems": 200,
+      "items": { "$ref": "core-api-collection.schema.json" }
+    }
+  },
+  "required": ["collections"],
+  "additionalProperties": false
+}
