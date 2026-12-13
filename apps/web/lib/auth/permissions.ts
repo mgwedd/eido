@@ -17,6 +17,7 @@ export const PERMISSIONS = [
   "draft:create", // have Eido draft a reply for the queue
   "obligation:resolve", // mark a ledger obligation done
   "document:update", // set a document's type, or file a document action
+  "document:upload", // upload a file to index, or remove an uploaded one
   "folders:update", // add, review or remove a watched folder
   "connector:update", // repin, sync or assign accounts on a connector
   "profile:update", // edit the profile, entities and their assignments

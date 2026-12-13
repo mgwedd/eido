@@ -473,6 +473,18 @@ function summary(
   }
 }
 
+/** One document's list summary by hash, or null when no document with an entity has it. */
+export function documentSummaryFor(
+  db: DatabaseSync,
+  sha256: string,
+  threshold: number = DEFAULT_CONFIDENCE_THRESHOLD
+): CoreApiDocumentSummary | null {
+  const row = db
+    .prepare(`SELECT ${SUMMARY_COLUMNS} ${SUMMARY_FROM} WHERE d.sha256 = ?`)
+    .get(sha256)
+  return row === undefined ? null : summary(db, row, threshold)
+}
+
 type Line = CoreApiDocumentView["lines"][number]
 
 function splitLines(body: string): Line[] {

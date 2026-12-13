@@ -15,8 +15,11 @@ import type { KeyObject } from "node:crypto"
 import { createCallerRole, createRoleGuard } from "./caller-role"
 import type { AppleTargetsDeps } from "./apple-targets-route"
 import type { FileFoldersDeps } from "./file-folders-route"
-import { createApiHandler } from "./handler"
+import { createApiHandler, MAX_BODY_BYTES, routePath } from "./handler"
 import type { ApiHandler } from "./handler"
+import { UPLOADS_PATH } from "./upload-route"
+import type { UploadsDeps } from "./upload-route"
+import { MAX_UPLOAD_BYTES } from "../uploads/uploads"
 import type { ConfirmCardResolver } from "./confirm-card-route"
 import type { PendingApprovals } from "./brief-route"
 import type { Proposer } from "./proposal-route"
@@ -113,6 +116,8 @@ export type CoreApiOptions = {
   documents?: DocumentsDeps
   /** The conversation store behind `/conversations/search`. */
   conversations?: ConversationStore
+  /** File uploads (#1302). Absent: no parser is configured, so `/uploads` is not served. */
+  uploads?: UploadsDeps
   /**
    * The web app's role-assertion public key. Set: state-changing requests need an assertion
    * that grants the route's permission (ADR 0010). Unset: no caller check.
@@ -134,6 +139,21 @@ export type CoreApi = {
   /** Every Host header answered: the listen address, then the configured ones. */
   allowedHosts: readonly string[]
   close: () => Promise<void>
+}
+
+/**
+ * The body cap for a request, chosen from its method and path before any of the body is read:
+ * an upload may carry up to 25 MiB, every other request 64 KiB.
+ */
+export function requestBodyLimit(
+  method: string,
+  pathname: string,
+  basePath: string
+): number {
+  const local = routePath(pathname, basePath)?.replace(/(.)\/$/, "$1")
+  return method === "POST" && local === UPLOADS_PATH
+    ? MAX_UPLOAD_BYTES
+    : MAX_BODY_BYTES
 }
 
 /** Starts core's API on a loopback address and resolves once it is listening. */
@@ -162,6 +182,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       obligations: options.obligations,
       documents: options.documents,
       conversations: options.conversations,
+      ...(options.uploads === undefined ? {} : { uploads: options.uploads }),
       allowedHosts,
       basePath: options.basePath,
       ...(options.log === undefined ? {} : { log: options.log }),
@@ -173,7 +194,12 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
           }),
     })
   let handler = handlerFor([])
-  const server = createApiServer((request) => handler(request), options.log)
+  const server = createApiServer(
+    (request) => handler(request),
+    options.log,
+    undefined,
+    (method, pathname) => requestBodyLimit(method, pathname, options.basePath)
+  )
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject)
     server.listen(options.port, options.host, () => {

@@ -89,6 +89,14 @@ import { TRANSACTIONS_PATH, listTransactionsRoute } from "./transactions-route"
 import { APPLE_TARGETS_PATH, appleTargetsRoute } from "./apple-targets-route"
 import type { AppleTargetsDeps } from "./apple-targets-route"
 import { FILE_FOLDERS_PATH, fileFoldersRoute } from "./file-folders-route"
+import {
+  UPLOAD_REMOVE_PATH,
+  UPLOADS_PATH,
+  uploadListRoute,
+  uploadRemoveRoute,
+  uploadRoute,
+} from "./upload-route"
+import type { UploadsDeps } from "./upload-route"
 import type { FileFoldersDeps } from "./file-folders-route"
 import { VOICE_TURN_PATH, voiceTurnRoute } from "./voice-turn-route"
 import type { VoiceTurner } from "./voice-turn-route"
@@ -105,6 +113,8 @@ export interface ApiDeps {
   appleTargets?: AppleTargetsDeps
   /** The folders of an approved file root, for the edit form's Folder picker (#991). Absent: no file connector, so the route is not served. */
   fileFolders?: FileFoldersDeps
+  /** File uploads (#1302). Absent: no parser is configured, so `/uploads` is not served. */
+  uploads?: UploadsDeps
   /** Accounts the configured connectors have reported. Absent: none are configured. */
   connectorAccounts?: () => readonly KnownAccount[]
   /** Each connector's last sync outcome since core started. Absent: no sync has anything to report. */
@@ -730,6 +740,29 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const result = await fileFoldersRoute(deps.fileFolders, url.searchParams)
       if (result.ok) return json(result.body)
       return failure(result.code, result.message)
+    }
+
+    if (path === UPLOADS_PATH && deps.uploads !== undefined) {
+      if (method === "GET") return json(uploadListRoute(deps.uploads))
+      if (method !== "POST") return notAllowed("GET", "POST")
+      const result = await uploadRoute(deps.uploads, request, url.searchParams)
+      if (result.ok) return json(result.body, result.status)
+      return failure(
+        result.code,
+        result.message,
+        result.fields ? { fields: result.fields } : {}
+      )
+    }
+
+    const uploadRemoveMatch = UPLOAD_REMOVE_PATH.exec(path)
+    if (uploadRemoveMatch !== null && deps.uploads !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      if (!(await uploadRemoveRoute(deps.uploads, uploadRemoveMatch)))
+        return failure("not_found", "no such upload")
+      return new Response(null, {
+        status: 204,
+        headers: { "cache-control": "no-store" },
+      })
     }
 
     if (path === TRANSACTIONS_PATH && deps.documents !== undefined) {

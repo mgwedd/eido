@@ -157,6 +157,12 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/extractions\/confirm-card$/,
     anyOf: ["document:update"],
   },
+  // Uploads a file to index, or hides an uploaded one (#1302).
+  {
+    methods: ["POST"],
+    path: /^\/uploads(\/[0-9a-f]{64}\/remove)?$/,
+    anyOf: ["document:upload"],
+  },
 ]
 
 /**

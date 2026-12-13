@@ -1,6 +1,6 @@
 import type { CoreApiEntity, CoreApiProfileResponse } from "@eido/schemas"
 import type { AddressInfo } from "node:net"
-import { afterEach, beforeEach, expect, test } from "vitest"
+import { afterEach, beforeEach, describe, expect, test } from "vitest"
 import { request as httpRequest } from "node:http"
 import type { Server } from "node:http"
 import { openIndex } from "../index/schema"
@@ -175,3 +175,70 @@ test.skipIf(process.platform === "win32")(
   },
   30_000
 )
+
+describe("per-route body limit", () => {
+  let capped: Server
+  let port = 0
+  const seen: number[] = []
+
+  beforeEach(async () => {
+    seen.length = 0
+    capped = createApiServer(
+      async (request) => {
+        seen.push((await request.arrayBuffer()).byteLength)
+        return new Response(null, { status: 204 })
+      },
+      undefined,
+      undefined,
+      (method, pathname) => (method === "POST" && pathname === "/big" ? 32 : 8)
+    )
+    await new Promise<void>((resolve) => capped.listen(0, "127.0.0.1", resolve))
+    port = (capped.address() as AddressInfo).port
+  })
+
+  afterEach(async () => {
+    capped.closeAllConnections()
+    await new Promise<void>((resolve) => capped.close(() => resolve()))
+  })
+
+  const send = (
+    path: string,
+    headers: Record<string, string>,
+    chunks: string[],
+    end = true
+  ): Promise<number | undefined> =>
+    new Promise((resolve, reject) => {
+      const req = httpRequest(
+        { host: "127.0.0.1", port, path, method: "POST", headers },
+        (res) => {
+          res.resume()
+          resolve(res.statusCode)
+        }
+      )
+      req.on("error", reject)
+      for (const chunk of chunks) req.write(chunk)
+      if (end) req.end()
+      else req.flushHeaders()
+    })
+
+  test("takes a body up to the route's own cap", async () => {
+    expect(await send("/big", {}, ["x".repeat(20)])).toBe(204)
+    expect(seen).toEqual([20])
+  })
+
+  test("refuses a declared length over the cap before any of the body arrives", async () => {
+    // The body is never sent: an answer proves the server did not wait to read it.
+    expect(await send("/big", { "content-length": "33" }, [], false)).toBe(413)
+    expect(seen).toEqual([])
+  })
+
+  test("refuses a streamed body once it runs past the cap", async () => {
+    expect(
+      await send("/small", { "transfer-encoding": "chunked" }, [
+        "x".repeat(5),
+        "y".repeat(5),
+      ])
+    ).toBe(413)
+    expect(seen).toEqual([])
+  })
+})
