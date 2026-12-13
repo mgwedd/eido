@@ -5,7 +5,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ConnectorManifest } from "@eido/schemas"
-import { connect as runConnect, openInBrowser } from "./connect"
+import {
+  APPLE_HELPER_HINT,
+  connect as runConnect,
+  openInBrowser,
+} from "./connect"
 import type { ConnectDeps, ConnectIo } from "./connect"
 import { CONTROL_SOCKET_ENV } from "./enrol-code"
 import { BRIDGE_PASSWORD_KEY } from "./internal/bridge/bridge"
@@ -1370,8 +1374,22 @@ describe("connect things and apple-eventkit", () => {
   it("says the gate could not check a connector it has no probe for, without mentioning a credential", async () => {
     probes = {}
     expect(await connect(["apple-eventkit"], env(), io())).toBe(1)
-    expect(err).toHaveLength(1)
+    expect(err).toHaveLength(2)
     expect(err[0]).toMatch(/^The gate could not check apple-eventkit: /)
+  })
+
+  it("tells the owner to install and pin the Eido Helper when the gate has no Apple probe", async () => {
+    probes = {}
+    expect(await connect(["apple-eventkit"], env(), io())).toBe(1)
+    expect(err[1]).toBe(APPLE_HELPER_HINT)
+    expect(err[1]).toContain("pnpm install:eventkit-helper")
+  })
+
+  it("gives that hint for Apple only", async () => {
+    probes = {}
+    expect(await connect(["things"], env(), io())).toBe(1)
+    expect(err).toHaveLength(1)
+    expect(err[0]).toMatch(/^The gate could not check things: /)
   })
 })
 

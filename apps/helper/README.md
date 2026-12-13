@@ -21,6 +21,11 @@ swift build --package-path apps/helper -c release
 swift test --package-path apps/helper
 ```
 
+For the dev stack, `pnpm install:eventkit-helper` does the build, the install below and the hash in one step
+([`scripts/install-eventkit-helper.ts`](../../scripts/install-eventkit-helper.ts)). It prints the two
+`stack.env` lines and the next steps: `--authorize`, restart, then `pnpm stack:gate connect apple-eventkit`.
+It takes another absolute install directory as its one argument. Run it again after a Helper change.
+
 The executable is `apps/helper/.build/release/eido-helper`. Its executable Mach-O
 contains an embedded Info.plist with the EventKit full-access privacy descriptions.
 Install it as the gate's OS user into a directory that user owns, with directory

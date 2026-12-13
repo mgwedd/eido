@@ -1,0 +1,103 @@
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { parseEnv } from "node:util"
+import { afterEach, describe, expect, test } from "vitest"
+import {
+  defaultInstallDir,
+  installEventKitHelper,
+  pinLines,
+} from "./install-eventkit-helper.ts"
+
+const dirs: string[] = []
+function temp(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "eido-install-eventkit-"))
+  dirs.push(dir)
+  return dir
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    // The installed binary is 0500; make the tree removable.
+    chmodSync(dir, 0o700)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// SHA-256 of the ASCII bytes "abc", from the FIPS 180 test vector.
+const ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+describe("install-eventkit-helper", () => {
+  test("installs eido-helper read-only for its owner in a private directory and returns its pin", () => {
+    const work = temp()
+    const source = path.join(work, "built")
+    writeFileSync(source, "abc")
+    const dir = path.join(work, "helper")
+    const install = installEventKitHelper(source, dir)
+    expect(install.path).toBe(path.join(dir, "eido-helper"))
+    expect(install.sha256).toBe(ABC)
+    expect(readFileSync(install.path, "utf8")).toBe("abc")
+    expect(statSync(install.path).mode & 0o777).toBe(0o500)
+    expect(statSync(dir).mode & 0o777).toBe(0o700)
+  })
+
+  test("replaces an earlier install and a stale read-only staged copy", () => {
+    const work = temp()
+    const dir = path.join(work, "helper")
+    const first = path.join(work, "first")
+    writeFileSync(first, "old")
+    installEventKitHelper(first, dir)
+    writeFileSync(path.join(dir, "eido-helper.new"), "stale")
+    chmodSync(path.join(dir, "eido-helper.new"), 0o500)
+    const second = path.join(work, "second")
+    writeFileSync(second, "abc")
+    const install = installEventKitHelper(second, dir)
+    expect(readFileSync(install.path, "utf8")).toBe("abc")
+    expect(install.sha256).toBe(ABC)
+  })
+
+  test("refuses a relative directory", () => {
+    const work = temp()
+    const source = path.join(work, "built")
+    writeFileSync(source, "abc")
+    expect(() => installEventKitHelper(source, "helper")).toThrow(
+      "must be an absolute path"
+    )
+  })
+
+  test("refuses a directory that group or others can write", () => {
+    const work = temp()
+    const source = path.join(work, "built")
+    writeFileSync(source, "abc")
+    const open = path.join(work, "open")
+    mkdirSync(open)
+    chmodSync(open, 0o777)
+    expect(() => installEventKitHelper(source, open)).toThrow(
+      "writable by group or others"
+    )
+  })
+
+  test("prints stack.env lines that keep a path with a space whole", () => {
+    const install = {
+      path: "/Users/o/Library/Application Support/eido-dev/helper/eido-helper",
+      sha256: ABC,
+    }
+    expect(parseEnv(pinLines(install))).toEqual({
+      EIDO_EVENTKIT_HELPER: install.path,
+      EIDO_EVENTKIT_HELPER_SHA256: ABC,
+    })
+  })
+
+  test("defaults to the dev stack's directory from the README", () => {
+    expect(defaultInstallDir("/Users/o")).toBe(
+      "/Users/o/Library/Application Support/eido-dev/helper"
+    )
+  })
+})
