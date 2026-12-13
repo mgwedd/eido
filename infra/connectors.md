@@ -9,7 +9,11 @@ pnpm stack:gate connect drive
 pnpm stack:gate connect proton-mail
 pnpm stack:gate connect proton-calendar
 pnpm stack:gate connect simplefin
+pnpm stack:gate connect things
+pnpm stack:gate connect apple-eventkit
 ```
+
+Things and Apple Calendar & Reminders take no credential. For them the command only asks the running gate to turn the connector on and check it; on a first run the gate pins it from its reviewed manifest (#1218). Until a connector is on, the remote assistant connector does not offer the tools that use it, and its `connector_health` tool shows it as off (ADR 0019).
 
 The same command connects a connector for the first time and reconnects one later. It exits 0 only when the gate reports the connector healthy.
 
@@ -306,12 +310,13 @@ A session that is signed out is different: the gate marks the connector `session
 
 ### Recovering a disabled Things connector
 
-The gate has a health probe for Things (#1021): one read of the areas list through the session bridge, which writes nothing to Things. `pnpm stack:gate connect` has no `things` target, since Things has no credential to store, so ask the running gate to run the probe over its control socket, as the gate user, after you grant Automation again (System Settings, Privacy & Security, Automation: allow the app that runs the session bridge to control Things):
+The gate has a health probe for Things (#1021): one read of the areas list through the session bridge, which writes nothing to Things. After you grant Automation again (System Settings, Privacy & Security, Automation: allow the app that runs the session bridge to control Things), ask the running gate to run the probe, as the gate user:
 
 ```bash
-curl --fail --silent --show-error --unix-socket "$EIDO_GATE_CONTROL_SOCKET" \
-  --request POST http://localhost/connectors/things/connected
+pnpm stack:gate connect things
 ```
+
+The command posts to the gate's control socket, the same as `curl --unix-socket "$EIDO_GATE_CONTROL_SOCKET" --request POST http://localhost/connectors/things/connected`. The same command turns Things on the first time.
 
 A connector disabled for `automation_denied` is enabled again for the check, and the reply is its health. It is `healthy` when the read worked, and core's next sync run (within a minute) goes ahead. It stays `open` with `auth_failed` when macOS still refuses Automation, and `degraded` or `open` with `unavailable` when Things is not running or the owner's session is signed out; fix that and run the command again. The gate writes one `connector.connected` audit row that holds only a hash of the outcome. A Things connector disabled for any other reason (manifest drift or a missing signed pin) is not enabled by this check.
 

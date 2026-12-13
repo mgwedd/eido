@@ -22,6 +22,8 @@ import { claimSimpleFin } from "./internal/connect/simplefin-claim"
 import type { ClaimResult } from "./internal/connect/simplefin-claim"
 import { GMAIL_CONNECTOR } from "./internal/gmail-writers"
 import { APNS_KEY, isApnsKey } from "./internal/push-apns"
+import { APPLE_CONNECTOR } from "./internal/apple/apple-routes"
+import { THINGS_CONNECTOR } from "./internal/things/things-routes"
 import type { Vault } from "./internal/vault/vault"
 import {
   createVault,
@@ -40,8 +42,10 @@ import {
 // no-echo prompt. SimpleFIN (#51) takes a setup token at a no-echo prompt and claims the access
 // URL from bridge.simplefin.org. The credential goes to the gate vault and nowhere else: it is
 // never printed, logged, passed in argv or env, or written to a file. Then the gate checks the
-// connector, audits the connect with hashes only, and this prints the connector's health. The
-// runbook is infra/connectors.md.
+// connector, audits the connect with hashes only, and this prints the connector's health. Things
+// and Apple Calendar & Reminders take no credential: for them the command only asks the gate to
+// turn the connector on and check it (on a first run the gate pins it from its reviewed manifest,
+// #1218). The runbook is infra/connectors.md.
 
 /** The command's name for Gmail's read client; the gate checks it as the `gmail` connector. */
 const GMAIL_READ_TARGET = "gmail-read"
@@ -55,7 +59,11 @@ const TARGETS = [
   PROTON_CONNECTOR,
   PROTON_CALENDAR_CONNECTOR,
   SIMPLEFIN_CONNECTOR,
+  THINGS_CONNECTOR,
+  APPLE_CONNECTOR,
 ] as const
+/** Connectors with no credential: the command asks the gate to turn them on and check them. */
+const NO_CREDENTIAL: readonly string[] = [THINGS_CONNECTOR, APPLE_CONNECTOR]
 type Target = (typeof TARGETS)[number]
 const USAGE = `usage: pnpm --filter @eido/gate connect <${TARGETS.join("|")}>`
 /** How long the browser sign-in may take before the command stops waiting. */
@@ -349,10 +357,13 @@ export async function connect(
   const google = googleClient(target)
   // The connector the gate pins and checks: both Gmail clients are the `gmail` connector.
   const name = google?.connector ?? target
+  const noCredential = NO_CREDENTIAL.includes(target)
   // Google credentials go to the vault through the gate; the others are sealed here.
   const vault =
-    google === undefined ? (deps.vault ?? selectVault(env, io)) : undefined
-  if (google === undefined && vault === undefined) return 2
+    google === undefined && !noCredential
+      ? (deps.vault ?? selectVault(env, io))
+      : undefined
+  if (google === undefined && !noCredential && vault === undefined) return 2
   const client = createConnectClient({ socketPath })
   // Check the gate before asking for any secret: it must be running to check the connector
   // afterwards. A connector with no pin is pinned by the gate on that check (#1218).
@@ -366,14 +377,16 @@ export async function connect(
     )
     return 1
   }
-  const stored =
+  const stored: Step =
     google !== undefined
       ? await connectGoogle(google, client, io, deps)
-      : vault === undefined
-        ? { ok: false as const, status: 2 }
-        : target === SIMPLEFIN_CONNECTOR
-          ? await connectSimpleFin(vault, io, deps)
-          : await connectBridge(vault, io)
+      : noCredential
+        ? { ok: true }
+        : vault === undefined
+          ? { ok: false as const, status: 2 }
+          : target === SIMPLEFIN_CONNECTOR
+            ? await connectSimpleFin(vault, io, deps)
+            : await connectBridge(vault, io)
   if (!stored.ok) return stored.status
   try {
     // The gate checks a Google connector itself once the grant is stored.
@@ -387,13 +400,20 @@ export async function connect(
       `${name}: ${row?.health ?? "unknown"}${row?.lastError === undefined ? "" : ` (${row.lastError})`}`
     )
     if (row?.lastError === "auth_failed")
-      io.out("The credential was refused. Run connect again.")
+      io.out(
+        noCredential
+          ? "macOS refused access. Allow it in System Settings, Privacy & Security, then run connect again."
+          : "The credential was refused. Run connect again."
+      )
     return 1
   } catch (error) {
+    const stem = noCredential
+      ? "The gate"
+      : "The credential is stored, but the gate"
     io.err(
       error instanceof GateRequestError
-        ? `The credential is stored, but the gate could not check ${name}: ${error.message}`
-        : `The credential is stored, but the gate did not answer the check of ${name}.`
+        ? `${stem} could not check ${name}: ${error.message}`
+        : `${stem} did not answer the check of ${name}.`
     )
     return 1
   }

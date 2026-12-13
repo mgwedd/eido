@@ -6,7 +6,14 @@ import { verifyChain } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
 import { openControlDb } from "../control-db"
 import { preparePolicyChange, setPolicyOverrides } from "../policy"
-import { auditRows, controlAuthorization } from "../test-fixtures"
+import {
+  auditRows,
+  CALENDAR_OPS,
+  controlAuthorization,
+  manifest,
+  signedPin,
+  THINGS_OPS,
+} from "../test-fixtures"
 import {
   ASSISTANT_ACCESS_TARGET,
   AssistantAccessInvalid,
@@ -36,6 +43,14 @@ const OTHER: GateAssistantAccess = {
 function signedSet(db: DatabaseSync, table: GateAssistantAccess): void {
   const prepared = prepareAssistantAccess(db, table)
   setAssistantAccess(db, table, controlAuthorization(db, prepared))
+}
+
+/** A control db with the Things and Apple connectors pinned and on, as after setup on the Mac. */
+function openDb(): DatabaseSync {
+  const db = openControlDb(":memory:")
+  signedPin(db, manifest("things", THINGS_OPS))
+  signedPin(db, manifest("apple-eventkit", CALENDAR_OPS))
+  return db
 }
 
 const names = (db: DatabaseSync, ceiling = ALL) =>
@@ -75,7 +90,7 @@ describe("checkedAssistantAccess", () => {
 
 describe("defaults", () => {
   it("offers every low-sensitivity tool when nothing is signed, each proposal asking for the passkey", () => {
-    const db = openControlDb(":memory:")
+    const db = openDb()
     expect(approvedAssistantAccess(db)).toEqual({ tools: [] })
     expect(names(db)).toEqual(ASSISTANT_TOOLS.map((tool) => tool.name))
     for (const grant of grantedTools(db, ALL))
@@ -84,7 +99,7 @@ describe("defaults", () => {
   })
 
   it("keeps a sensitive tool off until the owner signs it on", () => {
-    const db = openControlDb(":memory:")
+    const db = openDb()
     const base = ASSISTANT_TOOLS.find((tool) => tool.name === "things_list")
     if (base === undefined) throw new Error("no things_list")
     const mail: AssistantTool = {
@@ -108,7 +123,7 @@ describe("defaults", () => {
   })
 
   it("never offers more than the Mac-local ceiling, whatever is signed", () => {
-    const db = openControlDb(":memory:")
+    const db = openDb()
     signedSet(db, { tools: [{ name: "calendar_events", enabled: true }] })
     expect(names(db, ["status"])).toEqual([
       "approvals_waiting",
@@ -120,7 +135,7 @@ describe("defaults", () => {
 
 describe("signed access", () => {
   it("prepares a policy.set ceremony on assistant-access and changes nothing", () => {
-    const db = openControlDb(":memory:")
+    const db = openDb()
     const prepared = prepareAssistantAccess(db, WALL_OFF)
     expect(prepared).toMatchObject({
       purpose: "policy.set",
@@ -129,12 +144,15 @@ describe("signed access", () => {
       table: WALL_OFF,
     })
     expect(names(db)).toContain("calendar_events")
-    expect(auditRows(db)).toEqual([])
+    expect(auditRows(db).map((row) => row.action)).toEqual([
+      "connector.pinned",
+      "connector.pinned",
+    ])
     db.close()
   })
 
   it("walls a tool off, sets a proposal to policy, and audits hashes only", () => {
-    const db = openControlDb(":memory:")
+    const db = openDb()
     signedSet(db, WALL_OFF)
     expect(approvedAssistantAccess(db)).toEqual(WALL_OFF)
     expect(names(db)).not.toContain("calendar_events")
@@ -145,7 +163,9 @@ describe("signed access", () => {
     expect(
       grants.find((grant) => grant.tool.name === "propose_reminder")
     ).toMatchObject({ approval: "each" })
-    const rows = auditRows(db)
+    const rows = auditRows(db).filter(
+      (row) => row.action !== "connector.pinned"
+    )
     expect(rows.map((r) => [r.actor, r.action, r.target])).toEqual([
       ["approver", "assistant.access.changed", ASSISTANT_ACCESS_TARGET],
     ])
@@ -160,7 +180,7 @@ describe("signed access", () => {
   })
 
   it("refuses an unsigned change, a table other than the signed one, and a replay", () => {
-    const db = openControlDb(":memory:")
+    const db = openDb()
     signedSet(db, WALL_OFF)
     const before = auditRows(db)
     expect(() => setAssistantAccess(db, OTHER)).toThrow(
@@ -183,7 +203,7 @@ describe("signed access", () => {
   })
 
   it("refuses an approval signed for another target", () => {
-    const db = openControlDb(":memory:")
+    const db = openDb()
     const policy = preparePolicyChange(db, { version: 1, tiers: {} })
     expect(() =>
       setAssistantAccess(db, WALL_OFF, controlAuthorization(db, policy))
@@ -194,7 +214,7 @@ describe("signed access", () => {
 
 describe("an unverified table", () => {
   it("is refused when edited without a ceremony, and the connector falls back to status only", () => {
-    const db = openControlDb(":memory:")
+    const db = openDb()
     signedSet(db, WALL_OFF)
     const widened: GateAssistantAccess = {
       tools: [
@@ -211,7 +231,7 @@ describe("an unverified table", () => {
   })
 
   it("is refused when an older signed table is restored over a newer one", () => {
-    const db = openControlDb(":memory:")
+    const db = openDb()
     signedSet(db, WALL_OFF)
     const old = db
       .prepare("SELECT approval_id FROM approved_assistant_access")
@@ -229,7 +249,7 @@ describe("an unverified table", () => {
   })
 
   it("is refused when the row borrows a used approval for another target", () => {
-    const db = openControlDb(":memory:")
+    const db = openDb()
     const change = { version: 1, tiers: {} }
     const policy = preparePolicyChange(db, change)
     setPolicyOverrides(db, change, "owner", controlAuthorization(db, policy))
@@ -238,5 +258,51 @@ describe("an unverified table", () => {
     ).run(canonicalize(WALL_OFF), payloadHash(WALL_OFF), policy.id)
     expect(() => approvedAssistantAccess(db)).toThrow(AssistantAccessUnverified)
     db.close()
+  })
+})
+
+describe("a tool whose connector is off", () => {
+  const thingsTools = ASSISTANT_TOOLS.filter(
+    (tool) => tool.connector === "things"
+  ).map((tool) => tool.name)
+  const appleTools = ASSISTANT_TOOLS.filter(
+    (tool) => tool.connector === "apple-eventkit"
+  ).map((tool) => tool.name)
+
+  it("is not offered while the connector was never set up, and the view says why", () => {
+    const db = openControlDb(":memory:")
+    signedPin(db, manifest("things", THINGS_OPS))
+    const offered = names(db)
+    for (const name of thingsTools) expect(offered).toContain(name)
+    for (const name of appleTools) expect(offered).not.toContain(name)
+    const view = assistantAccessView(db, ALL)
+    expect(
+      view.tools.find((tool) => tool.name === "calendar_events")
+    ).toMatchObject({ enabled: true, connectorOff: true })
+    expect(
+      view.tools.find((tool) => tool.name === "things_list")
+    ).not.toHaveProperty("connectorOff")
+    expect(
+      view.tools.find((tool) => tool.name === "connector_health")
+    ).not.toHaveProperty("connectorOff")
+    db.close()
+  })
+
+  it("is not offered while the connector is disabled, and comes back when it is on", () => {
+    const db = openDb()
+    db.prepare("UPDATE connectors SET enabled = 0 WHERE name = 'things'").run()
+    const off = names(db)
+    for (const name of thingsTools) expect(off).not.toContain(name)
+    expect(off).toContain("calendar_events")
+    expect(off).toContain("connector_health")
+    db.prepare("UPDATE connectors SET enabled = 1 WHERE name = 'things'").run()
+    const on = names(db)
+    for (const name of thingsTools) expect(on).toContain(name)
+    db.close()
+  })
+
+  it("names a connector on every tool that reads or proposes through one", () => {
+    for (const tool of ASSISTANT_TOOLS)
+      expect(tool.connector === undefined).toBe(tool.surface === "status")
   })
 })

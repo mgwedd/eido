@@ -23,6 +23,7 @@ import {
   manifest,
   setup,
   socketAddress,
+  THINGS_OPS,
 } from "./internal/test-fixtures"
 import type { Setup } from "./internal/test-fixtures"
 import { FileVault } from "./internal/vault/file-vault"
@@ -1331,13 +1332,56 @@ describe("connect apns (#1176)", () => {
   })
 })
 
+describe("connect things and apple-eventkit", () => {
+  it("turns Things on with no credential: the gate pins it, checks it, and nothing is asked", async () => {
+    s.cleanup()
+    s = setup([gmailManifest()])
+    reviewed = { things: manifest("things", THINGS_OPS) }
+    probes = { things: () => Promise.resolve("ok") }
+    // No vault deps and no vault environment: Things has no credential to store.
+    expect(await connect(["things"], env(), io())).toBe(0)
+    expect(questions).toEqual([])
+    expect(err).toEqual([])
+    expect(out).toEqual(["things: healthy"])
+    expect(
+      auditRows(s.db)
+        .filter((r) => r.target === "things")
+        .map((r) => [r.actor, r.action])
+    ).toEqual([
+      ["gate", "connector.pinned"],
+      ["admin", "connector.connected"],
+    ])
+    const row = s.db
+      .prepare("SELECT enabled FROM connectors WHERE name = 'things'")
+      .get()
+    expect(row?.["enabled"]).toBe(1)
+  })
+
+  it("says macOS refused access when the check is denied", async () => {
+    reviewed = { things: manifest("things", THINGS_OPS) }
+    probes = { things: () => Promise.resolve("auth_failed") }
+    expect(await connect(["things"], env(), io())).toBe(1)
+    expect(out).toEqual([
+      "things: open (auth_failed)",
+      "macOS refused access. Allow it in System Settings, Privacy & Security, then run connect again.",
+    ])
+  })
+
+  it("says the gate could not check a connector it has no probe for, without mentioning a credential", async () => {
+    probes = {}
+    expect(await connect(["apple-eventkit"], env(), io())).toBe(1)
+    expect(err).toHaveLength(1)
+    expect(err[0]).toMatch(/^The gate could not check apple-eventkit: /)
+  })
+})
+
 describe("connect refusals", () => {
   it.each([[[]], [["dropbox"]], [["gmail", "extra"]]])(
     "prints usage for %j",
     async (args) => {
       expect(await connect(args, env(), io(), { vault })).toBe(2)
       expect(err).toEqual([
-        "usage: pnpm --filter @eido/gate connect <apns|gmail|gmail-read|drive|proton-mail|proton-calendar|simplefin>",
+        "usage: pnpm --filter @eido/gate connect <apns|gmail|gmail-read|drive|proton-mail|proton-calendar|simplefin|things|apple-eventkit>",
       ])
     }
   )
