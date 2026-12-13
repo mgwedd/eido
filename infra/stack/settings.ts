@@ -214,8 +214,8 @@ export function settingProblem(key: string, value: string): string | undefined {
     return `${key} must be a JSON object`
   if (key === "EIDO_SIMPLEFIN_MAX_RANGE_DAYS" && value !== "") {
     const days = /^\d+$/.test(value) ? Number(value) : Number.NaN
-    if (!(days >= 1 && days <= 3650))
-      return `${key} must be an integer from 1 to 3650`
+    if (!(days >= 1 && days <= 90))
+      return `${key} must be an integer from 1 to 90`
   }
   if (key === "EIDO_SIMPLEFIN_SYNC_TIME" && value !== "" && !TIME.test(value))
     return `${key} must be a 24-hour time, HH:MM`

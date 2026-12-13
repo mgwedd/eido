@@ -436,7 +436,7 @@ Turns on the SimpleFIN read path through the gate.
 The longest range of transactions one SimpleFIN request asks for.
 
 - Default: 90.
-- Values: an integer from 1 to 3650.
+- Values: an integer from 1 to 90.
 - Change: `stack.env` (restart).
 - Risk: low.
 
