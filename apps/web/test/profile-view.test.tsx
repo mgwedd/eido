@@ -58,6 +58,7 @@ beforeEach(() => {
         "GET /entity-assignments": {
           assignments: [gmailToPersonal, calendarToRental],
         },
+        "GET /default-entity": { entityId: null },
         "GET /connectors/accounts": { accounts: [gmailAccount] },
         "GET /connectors/send-from": { address: SEND_FROM },
         "PATCH /profile": { profile: owner },
@@ -553,4 +554,74 @@ test("no connected accounts is said so in the entity dialog", async () => {
   await render()
   await click("Edit Personal")
   expect(document.body.textContent).toContain("No connected accounts.")
+})
+
+async function chooseDefault(name: string) {
+  const trigger = document.body.querySelector<HTMLElement>(
+    '[data-slot="default-entity"] [role="combobox"]'
+  )
+  expect(trigger, "no default entity select").not.toBeNull()
+  await act(async () => {
+    trigger?.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  const option = [
+    ...document.body.querySelectorAll<HTMLElement>('[role="option"]'),
+  ].find((o) => o.textContent === name)
+  expect(option, `no option "${name}"`).toBeDefined()
+  await act(async () => {
+    option?.click()
+    await new Promise((r) => setTimeout(r, 0))
+    await new Promise((r) => setTimeout(r, 0))
+  })
+}
+
+const shownDefault = () =>
+  container.querySelector(
+    '[data-slot="default-entity"] [data-slot="select-value"]'
+  )?.textContent
+
+test("choosing a default entity saves it and the page shows it after the refresh", async () => {
+  overrides["PUT /default-entity"] = () =>
+    Response.json({ entityId: rental.id })
+  await render()
+  expect(shownDefault()).toBe("None")
+  overrides["GET /default-entity"] = () =>
+    Response.json({ entityId: rental.id })
+  await chooseDefault("Rental")
+  expect(writes()).toEqual([
+    { method: "PUT", path: "/default-entity", body: { entityId: rental.id } },
+  ])
+  expect(shownDefault()).toBe("Rental")
+})
+
+test("choosing None clears the default", async () => {
+  overrides["GET /default-entity"] = () =>
+    Response.json({ entityId: personal.id })
+  overrides["PUT /default-entity"] = () => Response.json({ entityId: null })
+  await render()
+  expect(shownDefault()).toBe("Personal")
+  overrides["GET /default-entity"] = () => Response.json({ entityId: null })
+  await chooseDefault("None")
+  expect(writes()).toEqual([
+    { method: "PUT", path: "/default-entity", body: { entityId: null } },
+  ])
+  expect(shownDefault()).toBe("None")
+})
+
+test("a refused save shows an error and keeps the old default", async () => {
+  overrides["PUT /default-entity"] = () => failing()
+  await render()
+  await chooseDefault("Rental")
+  expect(
+    container.querySelector('[data-slot="default-entity-error"]')?.textContent
+  ).toBe("Not saved. Retry.")
+  expect(shownDefault()).toBe("None")
+})
+
+test("an unreadable default is marked unavailable and offers no select", async () => {
+  overrides["GET /default-entity"] = () => failing()
+  await render()
+  expect(container.querySelector('[data-slot="default-entity"]')).toBeNull()
+  expect(container.textContent).toContain("Unavailable")
 })
