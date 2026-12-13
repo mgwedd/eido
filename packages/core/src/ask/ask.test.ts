@@ -19,7 +19,7 @@ import {
   planReply,
   scripted,
 } from "./ask.test-support"
-import type { AskDeps } from "./types"
+import type { AskDeps, SearchPlan } from "./types"
 
 let db: DatabaseSync
 let model: Scripted | undefined
@@ -720,6 +720,30 @@ describe("countSearched", () => {
         before: "2030-03-01",
       })
     ).toBe(1)
+  })
+})
+
+describe("countSearched in a collection", () => {
+  test("counts only the live members of the collection", () => {
+    ingest(db, [
+      mail({ id: "a", date: "2030-01-01T00:00:00Z", body: "one" }),
+      mail({ id: "b", date: "2030-02-01T00:00:00Z", body: "two" }),
+      mail({ id: "c", date: "2030-03-01T00:00:00Z", body: "three" }),
+    ])
+    db.exec(
+      "INSERT INTO collections (id, name, created_at) VALUES ('c1', 'One', 't')"
+    )
+    const add = db.prepare(
+      "INSERT INTO collection_members (collection_id, sha256, added_at, removed_at) VALUES ('c1', ?, 't', ?)"
+    )
+    add.run(sha("a"), null)
+    add.run(sha("b"), null)
+    add.run(sha("c"), "later")
+    const plan: SearchPlan = { terms: ["x"], wants: "find" }
+    expect(countSearched(db, plan, "c1")).toBe(2)
+    expect(countSearched(db, { ...plan, after: "2030-02-01" }, "c1")).toBe(1)
+    expect(countSearched(db, plan, "unknown")).toBe(0)
+    expect(countSearched(db, plan)).toBe(3)
   })
 })
 

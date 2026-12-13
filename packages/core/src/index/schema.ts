@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 19
+export const SCHEMA_VERSION = 20
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -379,6 +379,28 @@ WHEN NOT (
   )
 )
 BEGIN SELECT RAISE(ABORT, 'document text is immutable'); END;
+`,
+  // v20: collections of documents (#1287). A collection is a named set the owner groups documents
+  // in; a conversation bound to one searches only its members. Membership is live: a document
+  // added later is found by threads already open. Removal hides a document from the collection
+  // (`removed_at` set) and never deletes it: documents are immutable and their bytes stay. Adding
+  // a removed document again clears `removed_at`. Names are unique ignoring case; an archived
+  // collection keeps its members.
+  `
+CREATE TABLE collections (
+  id TEXT PRIMARY KEY CHECK (length(id) > 0),
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK (length(trim(name)) > 0),
+  created_at TEXT NOT NULL CHECK (length(created_at) > 0),
+  archived_at TEXT
+);
+CREATE TABLE collection_members (
+  collection_id TEXT NOT NULL REFERENCES collections(id),
+  sha256 TEXT NOT NULL REFERENCES documents(sha256),
+  added_at TEXT NOT NULL CHECK (length(added_at) > 0),
+  removed_at TEXT,
+  PRIMARY KEY (collection_id, sha256)
+);
+CREATE INDEX collection_members_sha256 ON collection_members(sha256);
 `,
 ]
 

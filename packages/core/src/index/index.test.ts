@@ -510,6 +510,134 @@ describe("ingestBatch and cursors", () => {
     migrated.close()
   })
 
+  test("migrating a v19 database adds collections and leaves its documents searchable", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "coll.db")
+    const legacy = new DatabaseSync(path)
+    legacy.exec("PRAGMA foreign_keys = ON")
+    MIGRATIONS.slice(0, 19).forEach((m, i) => {
+      legacy.exec(m)
+      legacy.exec(`PRAGMA user_version = ${i + 1}`)
+    })
+    legacy.exec(
+      `INSERT INTO documents (sha256, source, source_ref, mime, ingested_at) VALUES ('old', 'gmail', 'r', 'text/plain', 't');
+       INSERT INTO document_text (sha256, body) VALUES ('old', 'zirconium ledger');`
+    )
+    legacy.close()
+    const migrated = openIndex(path)
+    expect(
+      migrated.prepare("PRAGMA user_version").get()?.["user_version"]
+    ).toBe(SCHEMA_VERSION)
+    expect(
+      search(migrated, { text: "zirconium" }).map((h) => h.sha256)
+    ).toEqual(["old"])
+    migrated.exec(
+      `INSERT INTO collections (id, name, created_at) VALUES ('c1', 'Taxes', 't');
+       INSERT INTO collection_members (collection_id, sha256, added_at) VALUES ('c1', 'old', 't');`
+    )
+    expect(
+      search(migrated, { text: "zirconium", collectionId: "c1" }).map(
+        (h) => h.sha256
+      )
+    ).toEqual(["old"])
+    migrated.close()
+  })
+
+  test("collection names are unique ignoring case", () => {
+    db.exec(
+      "INSERT INTO collections (id, name, created_at) VALUES ('a', 'Taxes', 't')"
+    )
+    expect(() =>
+      db.exec(
+        "INSERT INTO collections (id, name, created_at) VALUES ('b', 'TAXES', 't')"
+      )
+    ).toThrow(/UNIQUE/)
+  })
+
+  test("a collection member must be an indexed document of an existing collection", () => {
+    db.exec(
+      "INSERT INTO collections (id, name, created_at) VALUES ('a', 'Taxes', 't')"
+    )
+    expect(() =>
+      db.exec(
+        "INSERT INTO collection_members (collection_id, sha256, added_at) VALUES ('a', 'nope', 't')"
+      )
+    ).toThrow(/FOREIGN KEY/)
+    ingest([doc("x", { body: "hello" })])
+    expect(() =>
+      db.exec(
+        `INSERT INTO collection_members (collection_id, sha256, added_at) VALUES ('missing', '${sha("x")}', 't')`
+      )
+    ).toThrow(/FOREIGN KEY/)
+  })
+
+  describe("collection scope", () => {
+    const member = (collection: string, id: string, removed?: string) =>
+      db
+        .prepare(
+          "INSERT INTO collection_members (collection_id, sha256, added_at, removed_at) VALUES (?, ?, 't', ?)"
+        )
+        .run(collection, sha(id), removed ?? null)
+
+    beforeEach(() => {
+      ingest([
+        doc("in", { body: "quarterly invoice", title: "In" }),
+        doc("removed", { body: "quarterly invoice", title: "Removed" }),
+        doc("other", { body: "quarterly invoice", title: "Other" }),
+        doc("outside", { body: "quarterly invoice", title: "Outside" }),
+      ])
+      db.exec(
+        `INSERT INTO collections (id, name, created_at) VALUES ('c1', 'One', 't'), ('c2', 'Two', 't')`
+      )
+      member("c1", "in")
+      member("c1", "removed", "later")
+      member("c2", "other")
+    })
+
+    test("search returns only live members of the collection", () => {
+      const hits = search(db, { text: "invoice", collectionId: "c1" })
+      expect(hits.map((h) => h.sha256)).toEqual([sha("in")])
+    })
+
+    test("countMatches counts only live members of the collection", () => {
+      expect(countMatches(db, { text: "invoice", collectionId: "c1" })).toBe(1)
+      expect(countMatches(db, { text: "invoice", collectionId: "c2" })).toBe(1)
+    })
+
+    test("a collection with no live members, or an unknown one, matches nothing", () => {
+      expect(countMatches(db, { text: "invoice", collectionId: "nope" })).toBe(
+        0
+      )
+      expect(search(db, { text: "invoice", collectionId: "nope" })).toEqual([])
+    })
+
+    test("an unscoped query still finds every document", () => {
+      expect(countMatches(db, { text: "invoice" })).toBe(4)
+    })
+
+    test("membership is live: a document added later is found by the same query", () => {
+      expect(countMatches(db, { text: "invoice", collectionId: "c1" })).toBe(1)
+      member("c1", "outside")
+      expect(countMatches(db, { text: "invoice", collectionId: "c1" })).toBe(2)
+    })
+
+    test("the scope combines with the other filters", () => {
+      expect(
+        countMatches(db, {
+          text: "invoice",
+          collectionId: "c1",
+          source: "drive",
+        })
+      ).toBe(0)
+      expect(
+        countMatches(db, {
+          text: "invoice",
+          collectionId: "c1",
+          source: "gmail",
+        })
+      ).toBe(1)
+    })
+  })
+
   test("returns null cursor when none stored", () => {
     expect(getCursor(db, "gmail", "inbox")).toBeNull()
   })
