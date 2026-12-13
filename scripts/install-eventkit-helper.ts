@@ -81,7 +81,8 @@ type Env = Readonly<Record<string, string | undefined>>
 /** The stack's directory: `EIDO_STACK_DIR`, else the dev stack's. */
 export function stackDir(home: string, env: Env): string {
   return (
-    env.EIDO_STACK_DIR ?? path.join(home, "Library/Application Support/eido-dev")
+    env.EIDO_STACK_DIR ??
+    path.join(home, "Library/Application Support/eido-dev")
   )
 }
 
@@ -124,9 +125,10 @@ export function authorizeReport(result: AuthorizeResult): string {
 }
 
 /** `[--authorize] [absolute install directory]`. */
-export function parseArgs(
-  args: readonly string[]
-): { authorize: boolean; installDir: string | undefined } {
+export function parseArgs(args: readonly string[]): {
+  authorize: boolean
+  installDir: string | undefined
+} {
   const authorize = args[0] === "--authorize"
   const rest = authorize ? args.slice(1) : args
   if (rest.length > 1 || rest[0]?.startsWith("-") === true)
@@ -156,7 +158,8 @@ function agentDeps(home: string): EventKitAgentDeps {
     exec: run,
     files: {
       exists: existsSync,
-      read: (file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined),
+      read: (file) =>
+        existsSync(file) ? readFileSync(file, "utf8") : undefined,
       write: (file, text) => writeFileSync(file, text),
       remove: (file) => rmSync(file, { force: true }),
       ensurePrivateDir: (dir) => {
@@ -183,7 +186,9 @@ async function main(): Promise<void> {
       throw new Error(
         `no Helper at ${helper}; run pnpm install:eventkit-helper first`
       )
-    console.log(authorizeReport(await authorizeEventKitHelper(agentDeps(home), helper)))
+    console.log(
+      authorizeReport(await authorizeEventKitHelper(agentDeps(home), helper))
+    )
     return
   }
   const root = path.resolve(import.meta.dirname, "..")

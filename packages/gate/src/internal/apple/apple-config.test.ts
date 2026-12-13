@@ -56,7 +56,8 @@ test.each(["AB".repeat(32), "ab".repeat(31), `${"ab".repeat(31)}zz`])(
 
 const dirs: string[] = []
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true })
 })
 /** A socket path in a new private directory; nothing listens on it. */
 function agentSocket(): string {
@@ -73,13 +74,16 @@ macTest("reads the Helper agent's socket, owned by the gate's own user", () => {
   ).toEqual({ socketPath: socket, ownerUid: process.getuid?.() })
 })
 
-macTest("ignores the Helper agent's socket when the session bridge serves EventKit", () => {
-  const config = gateConfig({
-    ...env,
-    EIDO_SESSION_BRIDGE_SOCKET: agentSocket(),
-    EIDO_SESSION_BRIDGE_UID: String(process.getuid?.()),
-    EIDO_EVENTKIT_HELPER_SOCKET: "relative/helper.sock",
-  })
-  expect(config.sessionBridge).toBeDefined()
-  expect(config.eventKitAgent).toBeUndefined()
-})
+macTest(
+  "ignores the Helper agent's socket when the session bridge serves EventKit",
+  () => {
+    const config = gateConfig({
+      ...env,
+      EIDO_SESSION_BRIDGE_SOCKET: agentSocket(),
+      EIDO_SESSION_BRIDGE_UID: String(process.getuid?.()),
+      EIDO_EVENTKIT_HELPER_SOCKET: "relative/helper.sock",
+    })
+    expect(config.sessionBridge).toBeDefined()
+    expect(config.eventKitAgent).toBeUndefined()
+  }
+)

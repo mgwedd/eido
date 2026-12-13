@@ -5,7 +5,10 @@
 import { posix, win32 } from "node:path"
 
 import { parsePort } from "../tailscale/serve-routes.ts"
-import { EVENTKIT_AGENT_DIR, eventKitHelperSocket } from "./eventkit-helper-agent.ts"
+import {
+  EVENTKIT_AGENT_DIR,
+  eventKitHelperSocket,
+} from "./eventkit-helper-agent.ts"
 
 export type Mode = "dev" | "prod"
 /** The platforms the stack tells apart; every other POSIX system is treated as linux. */

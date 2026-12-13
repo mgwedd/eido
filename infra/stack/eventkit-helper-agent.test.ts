@@ -15,12 +15,16 @@ import {
 import type { RunResult } from "./ports.ts"
 
 const HOME = "/Users/u"
-const HELPER = "/Users/u/Library/Application Support/eido-dev/helper/eido-helper"
-const SOCKET = "/Users/u/Library/Application Support/eido-dev/run/eventkit-helper/helper.sock"
-const AGENT_PLIST = "/Users/u/Library/LaunchAgents/com.eido.eventkit-helper.plist"
+const HELPER =
+  "/Users/u/Library/Application Support/eido-dev/helper/eido-helper"
+const SOCKET =
+  "/Users/u/Library/Application Support/eido-dev/run/eventkit-helper/helper.sock"
+const AGENT_PLIST =
+  "/Users/u/Library/LaunchAgents/com.eido.eventkit-helper.plist"
 const AUTH_PLIST =
   "/Users/u/Library/LaunchAgents/com.eido.eventkit-helper.authorize.plist"
-const AUTH_LOG = "/Users/u/Library/Logs/eido-dev/eventkit-helper-authorize.out.log"
+const AUTH_LOG =
+  "/Users/u/Library/Logs/eido-dev/eventkit-helper-authorize.out.log"
 
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "" })
 const fail = (stderr: string, code = 5): RunResult => ({
@@ -74,7 +78,10 @@ function fakeHost(
       const result = bootstraps.shift() ?? ok()
       if (result.code === 0) {
         loaded.add(
-          (args[2] ?? "").split("/").at(-1)?.replace(/\.plist$/, "") ?? ""
+          (args[2] ?? "")
+            .split("/")
+            .at(-1)
+            ?.replace(/\.plist$/, "") ?? ""
         )
         options.onBootstrap?.(files)
       }
@@ -148,7 +155,9 @@ describe("buildAuthorizePlist", () => {
       "<string>com.eido.eventkit-helper.authorize</string>"
     )
     expect(plist).not.toContain("KeepAlive")
-    expect(plist).toContain(`<key>StandardOutPath</key>\n  <string>${AUTH_LOG}</string>`)
+    expect(plist).toContain(
+      `<key>StandardOutPath</key>\n  <string>${AUTH_LOG}</string>`
+    )
   })
 })
 
@@ -163,13 +172,14 @@ describe("loadEventKitAgent", () => {
       `write ${AGENT_PLIST}`,
       `launchctl bootstrap gui/501 ${AGENT_PLIST}`,
     ])
-    expect(host.files.get(AGENT_PLIST)).toContain(
-      `<string>${HELPER}</string>`
-    )
+    expect(host.files.get(AGENT_PLIST)).toContain(`<string>${HELPER}</string>`)
   })
 
   it("boots a loaded agent out and waits until launchd lets it go before loading the new one", async () => {
-    const host = fakeHost({ loaded: ["com.eido.eventkit-helper"], bootoutLag: 2 })
+    const host = fakeHost({
+      loaded: ["com.eido.eventkit-helper"],
+      bootoutLag: 2,
+    })
     await loadEventKitAgent(host.deps, { helper: HELPER, socket: SOCKET })
     const launchctl = host.calls.filter((c) => c.startsWith("launchctl"))
     expect(launchctl).toEqual([
@@ -185,9 +195,7 @@ describe("loadEventKitAgent", () => {
   it("retries a refused bootstrap and names launchctl's error after the third refusal", async () => {
     const retried = fakeHost({ bootstrap: [fail("Input/output error")] })
     await loadEventKitAgent(retried.deps, { helper: HELPER, socket: SOCKET })
-    expect(
-      retried.calls.filter((c) => c.includes("bootstrap"))
-    ).toHaveLength(2)
+    expect(retried.calls.filter((c) => c.includes("bootstrap"))).toHaveLength(2)
 
     const refused = fakeHost({
       bootstrap: [fail("a"), fail("b"), fail("Input/output error")],
@@ -206,7 +214,9 @@ describe("parseAuthorize", () => {
     ).toEqual({ calendars: true, reminders: false })
     expect(parseAuthorize("")).toBeUndefined()
     expect(parseAuthorize('{"calendars":true}')).toBeUndefined()
-    expect(parseAuthorize('{"calendars":"yes","reminders":true}')).toBeUndefined()
+    expect(
+      parseAuthorize('{"calendars":"yes","reminders":true}')
+    ).toBeUndefined()
     expect(parseAuthorize("[]")).toBeUndefined()
     expect(parseAuthorize("null")).toBeUndefined()
   })
@@ -242,7 +252,9 @@ describe("authorizeEventKitHelper", () => {
     const host = fakeHost()
     const read = host.deps.files.read
     host.deps.files.read = (path) =>
-      ++reads < 4 ? undefined : (read(path) ?? '{"calendars":true,"reminders":false}')
+      ++reads < 4
+        ? undefined
+        : (read(path) ?? '{"calendars":true,"reminders":false}')
     await expect(authorizeEventKitHelper(host.deps, HELPER)).resolves.toEqual({
       calendars: true,
       reminders: false,

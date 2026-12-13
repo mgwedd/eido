@@ -7,7 +7,9 @@
 // The plist builders are pure; the flows take their effects (launchctl, files, clock) as deps.
 import { posix } from "node:path"
 import { escapeXml, parsePrint, type JobStatus } from "../llama/launchd.ts"
-import type { RunResult } from "./ports.ts"
+
+/** What one `launchctl` run returned; the same shape as `RunResult` in ports.ts, which imports config.ts. */
+export type RunResult = { code: number; stdout: string; stderr: string }
 
 export const EVENTKIT_AGENT_LABEL = "com.eido.eventkit-helper"
 export const EVENTKIT_AUTHORIZE_LABEL = "com.eido.eventkit-helper.authorize"
@@ -255,7 +257,9 @@ export async function authorizeEventKitHelper(
     await bootstrap(deps, paths.authorizePlistPath)
     const deadline = deps.now() + AUTHORIZE_WAIT_MS
     for (;;) {
-      const answer = parseAuthorize(deps.files.read(paths.authorizeOutLog) ?? "")
+      const answer = parseAuthorize(
+        deps.files.read(paths.authorizeOutLog) ?? ""
+      )
       if (answer !== undefined) return answer
       if (deps.now() >= deadline)
         throw new Error(

@@ -76,11 +76,14 @@ describe("Apple Helper runner, on-disk pin", () => {
     expect(bridge.requests).toEqual([])
   })
 
-  nativeTest("without a bridge an accepted binary is still unavailable", async () => {
-    await expect(
-      createAppleRunner(pinned(executable()), { platform: "darwin" })(request)
-    ).rejects.toMatchObject({ code: "unavailable" })
-  })
+  nativeTest(
+    "without a bridge an accepted binary is still unavailable",
+    async () => {
+      await expect(
+        createAppleRunner(pinned(executable()), { platform: "darwin" })(request)
+      ).rejects.toMatchObject({ code: "unavailable" })
+    }
+  )
 
   nativeTest("only accepts a gate-owned executable regular file", async () => {
     const path = executable()
@@ -102,24 +105,27 @@ describe("Apple Helper runner, on-disk pin", () => {
     })
   })
 
-  nativeTest("refuses a writable ancestor of an otherwise private executable", async () => {
-    const directory = dirname(executable())
-    const nested = join(directory, "private")
-    mkdirSync(nested, { mode: 0o700 })
-    const path = join(nested, "helper")
-    writeFileSync(path, "synthetic nested helper\n", { mode: 0o700 })
-    chmodSync(directory, 0o777)
-    const refused = await run(pinned(path))
-    expect(refused.outcome).toMatchObject({ code: "unavailable" })
-    expect(refused.requests).toEqual([])
-    chmodSync(directory, 0o700)
-    const accepted = await run(pinned(path))
-    expect(accepted.outcome).toEqual({ calendars: [] })
-    expect(accepted.requests).toEqual([
-      { op: "status" },
-      { op: "eventkit", request },
-    ])
-  })
+  nativeTest(
+    "refuses a writable ancestor of an otherwise private executable",
+    async () => {
+      const directory = dirname(executable())
+      const nested = join(directory, "private")
+      mkdirSync(nested, { mode: 0o700 })
+      const path = join(nested, "helper")
+      writeFileSync(path, "synthetic nested helper\n", { mode: 0o700 })
+      chmodSync(directory, 0o777)
+      const refused = await run(pinned(path))
+      expect(refused.outcome).toMatchObject({ code: "unavailable" })
+      expect(refused.requests).toEqual([])
+      chmodSync(directory, 0o700)
+      const accepted = await run(pinned(path))
+      expect(accepted.outcome).toEqual({ calendars: [] })
+      expect(accepted.requests).toEqual([
+        { op: "status" },
+        { op: "eventkit", request },
+      ])
+    }
+  )
 
   nativeTest(
     "resolves a directory alias to a protected executable and permits a trusted sticky ancestor",

@@ -44,7 +44,9 @@ function agentSocketPath(): string {
 
 /** A runner wired the way `main.ts` wires it on the login stack. */
 function runnerFor(socketPath: string, timeoutMs?: number) {
-  const config = eventKitAgentConfig({ EIDO_EVENTKIT_HELPER_SOCKET: socketPath })
+  const config = eventKitAgentConfig({
+    EIDO_EVENTKIT_HELPER_SOCKET: socketPath,
+  })
   if (config.eventKitAgent === undefined)
     throw new Error("the agent socket was not read")
   const bridge = createSessionBridge(
@@ -59,7 +61,10 @@ function runnerFor(socketPath: string, timeoutMs?: number) {
 }
 
 const isStatus = (sent: unknown): boolean =>
-  typeof sent === "object" && sent !== null && "op" in sent && sent.op === "status"
+  typeof sent === "object" &&
+  sent !== null &&
+  "op" in sent &&
+  sent.op === "status"
 
 async function agent(
   socketPath: string,
@@ -84,7 +89,10 @@ describe("EventKit through the Helper's own LaunchAgent", () => {
       json: { ok: true, result: { calendars: [] } },
     }))
     await expect(run(request)).resolves.toEqual({ calendars: [] })
-    expect(fake.requests).toEqual([{ op: "status" }, { op: "eventkit", request }])
+    expect(fake.requests).toEqual([
+      { op: "status" },
+      { op: "eventkit", request },
+    ])
   })
 
   macTest("an agent that is not running is session_unavailable", async () => {
@@ -94,16 +102,19 @@ describe("EventKit through the Helper's own LaunchAgent", () => {
     })
   })
 
-  macTest("the agent's permission_denied reaches the caller as that code", async () => {
-    const socketPath = agentSocketPath()
-    const run = runnerFor(socketPath)
-    await agent(socketPath, () => ({
-      json: { ok: false, code: "permission_denied" },
-    }))
-    await expect(run(request)).rejects.toMatchObject({
-      code: "permission_denied",
-    })
-  })
+  macTest(
+    "the agent's permission_denied reaches the caller as that code",
+    async () => {
+      const socketPath = agentSocketPath()
+      const run = runnerFor(socketPath)
+      await agent(socketPath, () => ({
+        json: { ok: false, code: "permission_denied" },
+      }))
+      await expect(run(request)).rejects.toMatchObject({
+        code: "permission_denied",
+      })
+    }
+  )
 
   macTest(
     "an agent that stops answering is unavailable at the deadline",
@@ -116,16 +127,19 @@ describe("EventKit through the Helper's own LaunchAgent", () => {
     30_000
   )
 
-  macTest("the agent's own timeout is unavailable with an unknown outcome", async () => {
-    const socketPath = agentSocketPath()
-    const run = runnerFor(socketPath)
-    await agent(socketPath, () => ({ json: { ok: false, code: "timeout" } }))
-    const refused: unknown = await run(request).catch((e: unknown) => e)
-    expect(refused).toMatchObject({
-      code: "unavailable",
-      cause: { name: "SessionBridgeOutcomeUnknownError" },
-    })
-  })
+  macTest(
+    "the agent's own timeout is unavailable with an unknown outcome",
+    async () => {
+      const socketPath = agentSocketPath()
+      const run = runnerFor(socketPath)
+      await agent(socketPath, () => ({ json: { ok: false, code: "timeout" } }))
+      const refused: unknown = await run(request).catch((e: unknown) => e)
+      expect(refused).toMatchObject({
+        code: "unavailable",
+        cause: { name: "SessionBridgeOutcomeUnknownError" },
+      })
+    }
+  )
 
   macTest(
     `refuses a call beyond ${APPLE_MAX_CONCURRENT} at once without reaching the agent`,
@@ -149,31 +163,39 @@ describe("EventKit through the Helper's own LaunchAgent", () => {
     30_000
   )
 
-  macTest("refuses an agent that reports another build than the pin", async () => {
-    const socketPath = agentSocketPath()
-    const run = runnerFor(socketPath)
-    const fake = await agent(
-      socketPath,
-      () => ({ json: { ok: true, result: { calendars: [] } } }),
-      "0".repeat(64)
-    )
-    await expect(run(request)).rejects.toMatchObject({ code: "unavailable" })
-    expect(fake.requests).toEqual([{ op: "status" }])
-  })
+  macTest(
+    "refuses an agent that reports another build than the pin",
+    async () => {
+      const socketPath = agentSocketPath()
+      const run = runnerFor(socketPath)
+      const fake = await agent(
+        socketPath,
+        () => ({ json: { ok: true, result: { calendars: [] } } }),
+        "0".repeat(64)
+      )
+      await expect(run(request)).rejects.toMatchObject({ code: "unavailable" })
+      expect(fake.requests).toEqual([{ op: "status" }])
+    }
+  )
 
-  macTest("refuses an installed Helper whose bytes miss the pin before calling the agent", async () => {
-    const socketPath = agentSocketPath()
-    const fake = await agent(socketPath, () => ({
-      json: { ok: true, result: { calendars: [] } },
-    }))
-    const config = eventKitAgentConfig({ EIDO_EVENTKIT_HELPER_SOCKET: socketPath })
-    if (config.eventKitAgent === undefined)
-      throw new Error("the agent socket was not read")
-    const run = createAppleRunner(helperFile("rebuilt bytes\n"), {
-      platform: "darwin",
-      bridge: createSessionBridge(socketPath, config.eventKitAgent.ownerUid),
-    })
-    await expect(run(request)).rejects.toMatchObject({ code: "unavailable" })
-    expect(fake.connections()).toBe(0)
-  })
+  macTest(
+    "refuses an installed Helper whose bytes miss the pin before calling the agent",
+    async () => {
+      const socketPath = agentSocketPath()
+      const fake = await agent(socketPath, () => ({
+        json: { ok: true, result: { calendars: [] } },
+      }))
+      const config = eventKitAgentConfig({
+        EIDO_EVENTKIT_HELPER_SOCKET: socketPath,
+      })
+      if (config.eventKitAgent === undefined)
+        throw new Error("the agent socket was not read")
+      const run = createAppleRunner(helperFile("rebuilt bytes\n"), {
+        platform: "darwin",
+        bridge: createSessionBridge(socketPath, config.eventKitAgent.ownerUid),
+      })
+      await expect(run(request)).rejects.toMatchObject({ code: "unavailable" })
+      expect(fake.connections()).toBe(0)
+    }
+  )
 })
