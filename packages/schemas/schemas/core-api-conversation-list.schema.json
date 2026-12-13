@@ -22,9 +22,21 @@
               { "type": "string", "minLength": 1, "maxLength": 100 },
               { "type": "null" }
             ]
+          },
+          "title": {
+            "oneOf": [
+              { "type": "string", "minLength": 1, "maxLength": 200 },
+              { "type": "null" }
+            ]
           }
         },
-        "required": ["id", "createdAt", "lastActivityAt", "collectionId"],
+        "required": [
+          "id",
+          "createdAt",
+          "lastActivityAt",
+          "collectionId",
+          "title"
+        ],
         "additionalProperties": false
       }
     },
