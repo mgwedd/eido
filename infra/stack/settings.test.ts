@@ -418,7 +418,7 @@ describe("core settings (#935)", () => {
       "EIDO_EXTRACTION_BACKFILL_CONFIG",
       '{"enabled":true,"perTick":5,"maxAgeDays":30}',
     ],
-    ["EIDO_SIMPLEFIN_MAX_RANGE_DAYS", "3650"],
+    ["EIDO_SIMPLEFIN_MAX_RANGE_DAYS", "90"],
     ["EIDO_SIMPLEFIN_MAX_RANGE_DAYS", "1"],
     ["EIDO_SIMPLEFIN_SYNC_TIME", "6:05"],
     ["EIDO_SIMPLEFIN_SYNC_TIME", "23:59"],
@@ -458,17 +458,17 @@ describe("core settings (#935)", () => {
     [
       "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",
       "0",
-      "EIDO_SIMPLEFIN_MAX_RANGE_DAYS must be an integer from 1 to 3650",
+      "EIDO_SIMPLEFIN_MAX_RANGE_DAYS must be an integer from 1 to 90",
     ],
     [
       "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",
-      "3651",
-      "EIDO_SIMPLEFIN_MAX_RANGE_DAYS must be an integer from 1 to 3650",
+      "91",
+      "EIDO_SIMPLEFIN_MAX_RANGE_DAYS must be an integer from 1 to 90",
     ],
     [
       "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",
       "7.5",
-      "EIDO_SIMPLEFIN_MAX_RANGE_DAYS must be an integer from 1 to 3650",
+      "EIDO_SIMPLEFIN_MAX_RANGE_DAYS must be an integer from 1 to 90",
     ],
     [
       "EIDO_SIMPLEFIN_SYNC_TIME",
