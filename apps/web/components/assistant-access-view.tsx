@@ -63,6 +63,11 @@ function ToolRow({
           <span className="text-xs text-muted-foreground">
             {tool.description}
           </span>
+          {tool.connectorOff === true ? (
+            <span className="text-xs text-muted-foreground">
+              Its connector is off, so Claude does not see this tool yet.
+            </span>
+          ) : null}
         </span>
         <Switch
           aria-labelledby={titleId}

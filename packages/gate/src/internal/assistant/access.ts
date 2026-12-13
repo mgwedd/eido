@@ -189,7 +189,19 @@ type Effective = {
     tool: AssistantTool
     enabled: boolean
     approval: ProposalApproval
+    /** The tool's connector is not on, so the tool is not offered whatever the table says. */
+    connectorOff: boolean
   }[]
+}
+
+/** The connectors that are on now: pinned and enabled. A never-pinned connector has no row. */
+function connectorsOn(db: DatabaseSync): ReadonlySet<string> {
+  return new Set(
+    db
+      .prepare("SELECT name FROM connectors WHERE enabled = 1")
+      .all()
+      .map((row) => String(row["name"]))
+  )
 }
 
 function effective(
@@ -205,6 +217,7 @@ function effective(
     table = { tools: [] }
     verified = false
   }
+  const on = connectorsOn(db)
   const entries = tools.map((tool) => {
     const signed = table.tools.find((entry) => entry.name === tool.name)
     const allowed = verified
@@ -216,19 +229,25 @@ function effective(
       enabled: allowed && ceiling.includes(tool.surface),
       approval:
         verified && !tool.readOnly ? (signed?.approval ?? "each") : "each",
+      connectorOff: tool.connector !== undefined && !on.has(tool.connector),
     }
   })
   return { verified, table, entries }
 }
 
-/** The tools the connector offers right now, in catalogue order, with their approval mode. */
+/**
+ * The tools the connector offers right now, in catalogue order, with their approval mode. A tool
+ * the table turns on is still left out while its own eido connector is off, so a remote client is
+ * never offered a tool whose every call would fail; it appears once the connector is on, and the
+ * agent's fingerprint check announces the change.
+ */
 export function grantedTools(
   db: DatabaseSync,
   ceiling: readonly AssistantSurface[],
   tools: readonly AssistantTool[] = ASSISTANT_TOOLS
 ): readonly ToolGrant[] {
   return effective(db, ceiling, tools)
-    .entries.filter((entry) => entry.enabled)
+    .entries.filter((entry) => entry.enabled && !entry.connectorOff)
     .map((entry) => ({ tool: entry.tool, approval: entry.approval }))
 }
 
@@ -242,7 +261,7 @@ export function assistantAccessView(
   return {
     verified,
     table,
-    tools: entries.map(({ tool, enabled, approval }) => ({
+    tools: entries.map(({ tool, enabled, approval, connectorOff }) => ({
       name: tool.name,
       title: tool.title,
       description: tool.description,
@@ -252,6 +271,7 @@ export function assistantAccessView(
       defaultEnabled: defaultEnabled(tool) && ceiling.includes(tool.surface),
       enabled,
       ...(tool.readOnly ? {} : { approval }),
+      ...(connectorOff ? { connectorOff: true } : {}),
     })),
   }
 }

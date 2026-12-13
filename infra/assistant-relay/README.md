@@ -25,7 +25,16 @@ Claude sees only the tools you leave on, and every change it asks for waits in e
 
 4. In Claude, remove the old eido connector (the one ending `:10000/mcp`) if you had one. On the Things connector, `https://<this-mac>.<tailnet>.ts.net/mcp`, disconnect and connect again, and tick eido on the sign-in page.
 
-When you sign a new access table, or the gate restarts, it tells the gateway its tool list changed within a poll, and the gateway passes that on to Claude.
+5. Turn on the connectors whose tools you want Claude to see. Things and calendar tools are offered only while eido's own Things and Apple Calendar & Reminders connectors are on; run each once, as the gate user:
+
+   ```
+   pnpm stack:gate connect things
+   pnpm stack:gate connect apple-eventkit
+   ```
+
+   Each prints the connector's health. `healthy` means it worked; `auth_failed` means macOS refused access, so allow it under System Settings, Privacy & Security (Automation for Things, Calendars and Reminders for the Helper) and run it again.
+
+When you sign a new access table, turn a connector on or off, or the gate restarts, it tells the gateway its tool list changed within a poll, and the gateway passes that on to Claude.
 
 ## Turning it off
 

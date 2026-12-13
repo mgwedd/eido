@@ -10,11 +10,13 @@ import {
   validateGateThingsTodoList,
 } from "@eido/schemas"
 import type { AssistantSurface, GateThingsTodoItem } from "@eido/schemas"
+import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import { getConnectorHealth } from "../connector-health"
 import type { Handler, Reply } from "../http"
 import { intentStatus, pendingIntents, propose } from "../intents"
 import type { Policy } from "../policy"
 import { isDeterministicSensitive } from "../sensitivity"
+import { THINGS_CONNECTOR } from "../things/things-routes"
 import {
   ArgumentError,
   isRecord,
@@ -74,7 +76,54 @@ export type AssistantTool = {
   description: string
   inputSchema: Record<string, unknown>
   readOnly: boolean
+  /**
+   * The eido connector the tool reads or writes through. While that connector is not on (never
+   * set up, or disabled), the tool is not offered: every call would fail, and a proposal could
+   * never run.
+   */
+  connector?: string
   run: (args: Args, context: AssistantContext) => Promise<ToolResult>
+}
+
+/** One connector as `connector_health` reports it: whether it is on, and its health. */
+export type ConnectorState = {
+  name: string
+  enabled: boolean
+  health: string
+}
+
+/**
+ * Every connector eido has, with whether it is on, then each connector an assistant tool uses that
+ * was never set up, as off with health `not_set_up`. Before this, a connector that was never set
+ * up was missing from the answer, and a disabled one showed only its last health.
+ */
+export function connectorStates(
+  db: DatabaseSync,
+  now: number
+): ConnectorState[] {
+  const enabled = new Set(
+    db
+      .prepare("SELECT name FROM connectors WHERE enabled = 1")
+      .all()
+      .map((row) => String(row["name"]))
+  )
+  const states: ConnectorState[] = getConnectorHealth(db, now).map(
+    (connector) => ({
+      name: connector.name,
+      enabled: enabled.has(connector.name),
+      health: connector.health,
+    })
+  )
+  const known = new Set(states.map((state) => state.name))
+  const used = new Set(
+    ASSISTANT_TOOLS.flatMap((tool) =>
+      tool.connector === undefined ? [] : [tool.connector]
+    )
+  )
+  for (const name of [...used].sort())
+    if (!known.has(name))
+      states.push({ name, enabled: false, health: "not_set_up" })
+  return states
 }
 
 /** The fixed note stored with every remote proposal, shown on its approval card. */
@@ -418,27 +467,21 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     sensitivity: "low",
     title: "Connector health",
     description:
-      "Whether each of eido's connectors (mail, calendar, Things and so on) is healthy, degraded or failing. No content.",
+      "Whether each of eido's connectors (mail, calendar, Things and so on) is on, and if so whether it is healthy, degraded or failing. A connector the owner never set up shows as off with health not_set_up; the tools that use it are not offered until it is on. No content.",
     inputSchema: NO_ARGS,
     readOnly: true,
     run: (args, context) => {
       onlyKeys(args, [])
       return Promise.resolve({
         outcome: "ok",
-        value: {
-          connectors: getConnectorHealth(context.db, context.now()).map(
-            (connector) => ({
-              name: connector.name,
-              health: connector.health,
-            })
-          ),
-        },
+        value: { connectors: connectorStates(context.db, context.now()) },
       })
     },
   },
   {
     name: "things_list",
     surface: "things",
+    connector: THINGS_CONNECTOR,
     group: "things",
     sensitivity: "low",
     title: "List Things to-dos",
@@ -461,6 +504,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "things_due",
     surface: "things",
+    connector: THINGS_CONNECTOR,
     group: "things",
     sensitivity: "low",
     title: "Things deadlines",
@@ -485,6 +529,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "calendar_busy",
     surface: "calendar_busy",
+    connector: APPLE_CONNECTOR,
     group: "calendar",
     sensitivity: "low",
     title: "Busy times",
@@ -503,6 +548,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "reminders_list",
     surface: "reminders",
+    connector: APPLE_CONNECTOR,
     group: "reminders",
     sensitivity: "low",
     title: "Open reminders",
@@ -515,6 +561,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "things_todo",
     surface: "things",
+    connector: THINGS_CONNECTOR,
     group: "things",
     sensitivity: "low",
     title: "One Things to-do",
@@ -556,6 +603,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "things_projects",
     surface: "things",
+    connector: THINGS_CONNECTOR,
     group: "things",
     sensitivity: "low",
     title: "Things projects",
@@ -597,6 +645,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "things_areas_tags",
     surface: "things",
+    connector: THINGS_CONNECTOR,
     group: "things",
     sensitivity: "low",
     title: "Things areas and tags",
@@ -631,6 +680,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "calendar_events",
     surface: "calendar",
+    connector: APPLE_CONNECTOR,
     group: "calendar",
     sensitivity: "low",
     title: "Calendar events",
@@ -649,6 +699,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "propose_things_todo",
     surface: "proposals",
+    connector: THINGS_CONNECTOR,
     group: "proposals",
     sensitivity: "low",
     title: "Propose a Things to-do",
@@ -701,6 +752,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "propose_things_schedule",
     surface: "proposals",
+    connector: THINGS_CONNECTOR,
     group: "proposals",
     sensitivity: "low",
     title: "Propose rescheduling a Things to-do",
@@ -734,6 +786,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "propose_things_complete",
     surface: "proposals",
+    connector: THINGS_CONNECTOR,
     group: "proposals",
     sensitivity: "low",
     title: "Propose completing a Things to-do",
@@ -758,6 +811,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "propose_reminder",
     surface: "proposals",
+    connector: APPLE_CONNECTOR,
     group: "proposals",
     sensitivity: "low",
     title: "Propose a reminder",
@@ -804,6 +858,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: "propose_reminder_complete",
     surface: "proposals",
+    connector: APPLE_CONNECTOR,
     group: "proposals",
     sensitivity: "low",
     title: "Propose completing a reminder",

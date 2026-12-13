@@ -139,6 +139,23 @@ describe("status tools", () => {
     const result = value(await run("connector_health", {}, ctx))
     expect(Array.isArray(result["connectors"])).toBe(true)
   })
+
+  it("shows a disabled connector as off and one never set up as not_set_up", async () => {
+    const { context: ctx } = context()
+    ctx.db
+      .prepare("UPDATE connectors SET enabled = 0 WHERE name = 'mail'")
+      .run()
+    const result = value(await run("connector_health", {}, ctx))
+    const connectors = result["connectors"]
+    expect(connectors).toEqual(
+      expect.arrayContaining([
+        { name: "mail", enabled: false, health: "healthy" },
+        { name: "things", enabled: true, health: "healthy" },
+        { name: "apple-eventkit", enabled: false, health: "not_set_up" },
+      ])
+    )
+    expect(connectors).toHaveLength(5)
+  })
 })
 
 describe("Things reads", () => {
