@@ -78,6 +78,19 @@ export const needsReminderListReply: CoreApiProposalResponse = {
   },
 }
 
+export const needsThingsListReply: CoreApiProposalResponse = {
+  status: "needs_choice",
+  intents: [],
+  choice: {
+    target: "things_list",
+    options: [
+      { value: "inbox", label: "Inbox" },
+      { value: "area:area-home", label: "Home (area)" },
+      { value: "project:proj-garden", label: "Garden shed" },
+    ],
+  },
+}
+
 /** A needs_choice answer without its choice: the schema allows it, the box shows an error. */
 export const needsChoiceWithoutChoiceReply: CoreApiProposalResponse = {
   status: "needs_choice",

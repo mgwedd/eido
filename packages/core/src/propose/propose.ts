@@ -46,6 +46,8 @@ import { draftBounds } from "./draft-recipients"
 import { isEmailKind } from "./email-connectors"
 import type { EmailConnectorChoice } from "./email-connectors"
 import { emptyContextPack } from "./empty-pack"
+import { pinThingsList, thingsListFor } from "./things-list"
+import type { ThingsListReader } from "./things-list"
 import { recordProposalFailure } from "./failure-log"
 import type { ProposalLimiter } from "./limiter"
 import {
@@ -97,6 +99,14 @@ export interface ProposalRequest {
   appleCalendar?: string
   appleReminderList?: string
   /**
+   * The Things list the owner picked for the to-dos the request proposes, from an earlier
+   * `needs_choice` answer: `inbox`, or `project:` or `area:` and an id Things listed. It is set on
+   * every proposed `things.add_todo`. Without it the to-do goes in the list the local model picks,
+   * the Inbox unless the request points to a project or area; when it is unsure the request is
+   * answered `needs_choice`. A pick outside the current lists asks again.
+   */
+  thingsList?: string
+  /**
    * A reply draft: each `email.draft` must go only to the seed's sender or a participant of the
    * seed's thread, carry no bcc, and reply only to the seed. A draft that breaks this fails the
    * check like any other bad reply.
@@ -104,9 +114,9 @@ export interface ProposalRequest {
   replyDraft?: boolean
 }
 
-/** What the owner is asked to pick when the request does not settle an Apple calendar or list. */
-export interface AppleChoiceAsk {
-  target: "apple_calendar" | "apple_reminder_list"
+/** What the owner is asked to pick when the request does not settle an Apple calendar or list, or a Things list. */
+export interface ListChoiceAsk {
+  target: "apple_calendar" | "apple_reminder_list" | "things_list"
   options: ChoiceOption[]
 }
 
@@ -146,6 +156,11 @@ export interface ProposeDeps {
    * Without it nothing is pinned and the gate decides.
    */
   emailConnectors?: () => Promise<readonly EmailConnectorChoice[]>
+  /**
+   * The Things projects and areas a new to-do may go in (#1266). Without it every to-do goes in the
+   * Inbox, and any project or area the reply named is dropped.
+   */
+  things?: ThingsListReader
   now?: () => Date
 }
 
@@ -177,7 +192,7 @@ export interface ProposalResult {
   /** With `needs_connector`: the mail connectors to pick from. Nothing was proposed. */
   connectors?: EmailConnectorChoice[]
   /** With `needs_choice`: what the owner is asked to pick, and the Helper's options. Nothing was proposed. */
-  choice?: AppleChoiceAsk
+  choice?: ListChoiceAsk
   /** The model's own words (its reason for proposing nothing). Never part of what the owner approves. */
   modelNote?: string
 }
@@ -349,7 +364,7 @@ async function appleTargetsFor(
   targets: AppleTargets,
   intents: readonly Intent[],
   queue: InferenceQueue
-): Promise<{ calendarId?: string; listId?: string } | AppleChoiceAsk> {
+): Promise<{ calendarId?: string; listId?: string } | ListChoiceAsk> {
   const pins: { calendarId?: string; listId?: string } = {}
   const wants = [
     {
@@ -639,14 +654,36 @@ export async function proposeIntents(
           status: "needs_choice",
           choice: appleTarget,
         }
+      const thingsList = await thingsListFor(
+        {
+          text: request.text,
+          ...(request.thingsList === undefined
+            ? {}
+            : { picked: request.thingsList }),
+        },
+        deps.things,
+        chosen,
+        deps.queue
+      )
+      if (thingsList !== undefined && "ask" in thingsList)
+        return {
+          intents: [...stored.values()],
+          retried,
+          limited,
+          status: "needs_choice",
+          choice: { target: "things_list", options: thingsList.ask },
+        }
       const kept: Intent[] = chosen.map((intent) =>
-        pinAppleTarget(
-          {
-            ...carryAppleDetails(intent, context.appleUpdates),
-            ...pin,
-            ...(isEmailKind(intent.kind) ? mailConnector : {}),
-          },
-          appleTarget
+        pinThingsList(
+          pinAppleTarget(
+            {
+              ...carryAppleDetails(intent, context.appleUpdates),
+              ...pin,
+              ...(isEmailKind(intent.kind) ? mailConnector : {}),
+            },
+            appleTarget
+          ),
+          thingsList
         )
       )
       limited = checked.intents.length - kept.length

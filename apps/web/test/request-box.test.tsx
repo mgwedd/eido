@@ -11,6 +11,7 @@ import {
   needsCalendarReply,
   needsConnectorReply,
   needsReminderListReply,
+  needsThingsListReply,
   proposedTwo,
   refusedReply,
   rejectedReply,
@@ -219,6 +220,21 @@ describe("RequestBox", () => {
     await flush(() => choiceButton("Groceries")?.click())
     expect(fetcher.mock.calls[2]?.[1]?.body).toBe(
       '{"text":"Lunch with Cleo, and remind me to call her","picks":{"appleCalendar":"cal-work","appleReminderList":"list-groceries"}}'
+    )
+  })
+
+  test("a picked Things list is sent again with the request", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(needsThingsListReply))
+      .mockResolvedValueOnce(Response.json(proposedTwo))
+    vi.stubGlobal("fetch", fetcher)
+    await flush(() => root.render(<RequestBox onProposed={() => {}} />))
+    await type("Add a todo to oil the shed hinges")
+    await submit()
+    await flush(() => choiceButton("Garden shed")?.click())
+    expect(fetcher.mock.calls[1]?.[1]?.body).toBe(
+      '{"text":"Add a todo to oil the shed hinges","picks":{"thingsList":"project:proj-garden"}}'
     )
   })
 

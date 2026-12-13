@@ -152,7 +152,7 @@ function ChoiceCard({
   )
 }
 
-const APPLE_CHOICES = {
+const LIST_CHOICES = {
   apple_calendar: {
     name: "Choose an Apple calendar",
     question: "Which calendar should this event go on?",
@@ -162,6 +162,11 @@ const APPLE_CHOICES = {
     name: "Choose an Apple reminders list",
     question: "Which reminders list should this reminder go in?",
     pick: (value: string): ProposalPicks => ({ appleReminderList: value }),
+  },
+  things_list: {
+    name: "Choose a Things list",
+    question: "Which Things list should this to-do go in?",
+    pick: (value: string): ProposalPicks => ({ thingsList: value }),
   },
 } as const
 
@@ -217,7 +222,7 @@ export function Outcome({
       )
     case "needs_choice": {
       const target = response.choice
-        ? APPLE_CHOICES[response.choice.target]
+        ? LIST_CHOICES[response.choice.target]
         : undefined
       return target === undefined || response.choice === undefined ? (
         <Notice role="alert" variant="destructive">
