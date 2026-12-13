@@ -14,11 +14,19 @@ export const THINGS_CONNECTOR = "things"
 export const THINGS_STREAM = "todos"
 export const THINGS_MIME = "application/x-eido-things-todo"
 
+/** The Things lists a sync reads: every open to-do is in at least one of them. */
+export const THINGS_SYNC_LISTS = [
+  "Inbox",
+  "Today",
+  "Anytime",
+  "Upcoming",
+  "Someday",
+] as const
+
 export interface ThingsSyncOptions {
   db: DatabaseSync
   client: ThingsClient
   entities: IngestEntities
-  listName?: string
 }
 
 export interface ThingsSyncResult {
@@ -95,9 +103,14 @@ export async function syncThingsTodos({
   db,
   client,
   entities,
-  listName = "",
 }: ThingsSyncOptions): Promise<ThingsSyncResult> {
-  const items = await client.listTodos(listName)
+  const byId = new Map<string, GateThingsTodoItem>()
+  for (const list of THINGS_SYNC_LISTS) {
+    for (const item of await client.listTodos(list)) {
+      if (!byId.has(item.id)) byId.set(item.id, item)
+    }
+  }
+  const items = [...byId.values()]
   const stored = getCursor(db, THINGS_CONNECTOR, THINGS_STREAM)
   let lastKnown: Record<string, string> = {}
   if (stored?.cursor) {

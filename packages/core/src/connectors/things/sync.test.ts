@@ -104,6 +104,82 @@ describe("Things sync", () => {
     })
   })
 
+  describe("lists", () => {
+    const entities: IngestEntities = {
+      entityForAccount: () => Promise.resolve(null),
+      getDefaultEntityId: () => Promise.resolve("entity-default"),
+    }
+    const inboxTodo: GateThingsTodoItem = {
+      ...sampleTodo,
+      id: "todo-inbox-1",
+      name: "Call the dentist",
+      dueDate: null,
+    }
+    const clientForLists = (
+      byList: Partial<Record<string, GateThingsTodoItem[]>>,
+      asked: string[] = []
+    ): ThingsClient => ({
+      listTodos: (list) => {
+        asked.push(list)
+        const items = byList[list]
+        return items
+          ? Promise.resolve(items)
+          : Promise.reject(new Error(`no list ${list}`))
+      },
+      getItem: () => Promise.resolve(sampleTodo),
+      listByDeadline: () => Promise.resolve([]),
+      listProjects: () => Promise.resolve([]),
+      listAreas: () => Promise.resolve([]),
+      listTags: () => Promise.resolve([]),
+    })
+    const allLists = {
+      Inbox: [inboxTodo],
+      Today: [sampleTodo],
+      Anytime: [sampleTodo],
+      Upcoming: [],
+      Someday: [],
+    }
+
+    test("reads each named list, never the empty name the gate rejects", async () => {
+      const asked: string[] = []
+      await syncThingsTodos({
+        db: setupTestDb(),
+        client: clientForLists(allLists, asked),
+        entities,
+      })
+      expect(asked).toEqual([
+        "Inbox",
+        "Today",
+        "Anytime",
+        "Upcoming",
+        "Someday",
+      ])
+    })
+
+    test("a to-do that is in two lists is fetched and ingested once", async () => {
+      const result = await syncThingsTodos({
+        db: setupTestDb(),
+        client: clientForLists(allLists),
+        entities,
+      })
+      expect(result).toMatchObject({ itemsFetched: 2, itemsIngested: 2 })
+    })
+
+    test("a list that fails fails the run and ingests nothing", async () => {
+      const db = setupTestDb()
+      await expect(
+        syncThingsTodos({
+          db,
+          client: clientForLists({ ...allLists, Someday: undefined }),
+          entities,
+        })
+      ).rejects.toThrow("no list Someday")
+      expect(db.prepare("SELECT count(*) AS n FROM documents").get()).toEqual({
+        n: 0,
+      })
+    })
+  })
+
   test("diffs on item id + modification date: second run with no changes ingests 0", async () => {
     const db = setupTestDb()
     const client: ThingsClient = {
