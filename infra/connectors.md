@@ -233,7 +233,7 @@ Gate environment:
 Core environment:
 
 - `EIDO_SIMPLEFIN_PROXY_URL=http://127.0.0.1:<EIDO_GATE_EGRESS_PORT>`, set by the stack when `EIDO_GATE_SIMPLEFIN=1`; without it core does not sync SimpleFIN;
-- `EIDO_SIMPLEFIN_MAX_RANGE_DAYS`, the longest window one read asks for (default 90).
+- `EIDO_SIMPLEFIN_MAX_RANGE_DAYS`, the longest window one read asks for (1 to 90, default 90).
 
 Assign each SimpleFIN account an entity in Settings, under SimpleFIN accounts. Until an account has one, none of its transactions are stored, and connector health says how many accounts need one. Assigning an entity to an account that has already synced reads its older transactions once (one request, back as far as `EIDO_SIMPLEFIN_MAX_RANGE_DAYS`), when the daily budget allows.
 
