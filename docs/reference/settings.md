@@ -598,7 +598,7 @@ Which Apple calendars core reads.
 The path of the Eido Helper (Swift, EventKit) the gate uses for Apple Calendar.
 
 - Default: unset.
-- Values: an absolute path; set it together with `EIDO_EVENTKIT_HELPER_SHA256`.
+- Values: an absolute path; set it together with `EIDO_EVENTKIT_HELPER_SHA256`. `pnpm install:eventkit-helper` prints both lines.
 - Change: the local setup command only (the settings API refuses it).
 - Risk: high. The gate runs this binary; the pin below is what makes that safe.
 
