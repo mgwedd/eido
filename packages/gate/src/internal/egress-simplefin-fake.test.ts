@@ -147,10 +147,10 @@ describe("when Bridge's own limit trips before the gate's", () => {
   // The gate budget is configurable and Bridge's is not, so they can drift apart. Whatever status
   // Bridge uses must reach core as an ordinary failure and must not disable the connector. Which
   // status it really is, is only known from a live account (#547); 403 is not tried here because
-  // the proxy reads any 401 or 403 as a revoked credential. A 429 also backs the connector off
-  // (`rate_limited`, honouring Retry-After); a 402 is passed through as it always was.
+  // the proxy reads any 401 or 403 as a revoked credential. A 429 backs the connector off
+  // (`rate_limited`, honouring Retry-After); a 402 (payment due) backs it off as `unavailable`.
   for (const [status, lastError] of [
-    [402, null],
+    [402, "unavailable"],
     [429, "rate_limited"],
   ] as const) {
     test(`status ${String(status)} passes through, the connector stays enabled and a later day works`, async () => {

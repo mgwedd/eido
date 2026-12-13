@@ -10,7 +10,10 @@ export type AmountParseResult =
  *   "100.5"  -> 10050
  *   "-0.05"  -> -5
  *
- * Any malformed format (e.g. "12.345", "abc", "", ".5", "12.") is rejected with an error.
+ *   "12.3400" -> 1234 (digits past the cents are accepted only when they are zeros)
+ *
+ * Any malformed format, or an amount with a fraction of a cent (e.g. "12.345", "abc", "", ".5",
+ * "12."), is rejected with an error: it is never rounded.
  */
 export function parseAmountCents(raw: unknown): AmountParseResult {
   if (typeof raw !== "string") {
@@ -22,7 +25,7 @@ export function parseAmountCents(raw: unknown): AmountParseResult {
     return { ok: false, error: "amount string cannot be empty" }
   }
 
-  const match = /^([+-])?(\d+)(?:\.(\d{1,2}))?$/.exec(trimmed)
+  const match = /^([+-])?(\d+)(?:\.(\d{1,2})0*)?$/.exec(trimmed)
   if (!match) {
     return { ok: false, error: `malformed amount string "${raw}"` }
   }

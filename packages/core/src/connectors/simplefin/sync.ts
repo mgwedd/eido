@@ -3,6 +3,7 @@ import { writeQueueFor } from "../../db/write-queue"
 import { linkPayments } from "../../ledger/payments"
 import { parseAmountCents } from "./amounts"
 import { pendingBackfillAccounts } from "./accounts"
+import { cleanText } from "./client"
 import type { SimpleFinAccount, SimpleFinClient } from "./client"
 import { resolveSimpleFinConfig, SIMPLEFIN_CONNECTOR } from "./config"
 import type { SimpleFinConfig } from "./config"
@@ -15,8 +16,17 @@ import type { SimpleFinConfig } from "./config"
 // account is stored with none, and sync stores no transactions for it until it has one.
 
 const DAY_SECONDS = 86_400
-/** Re-read this much before the cursor: a bank can post a transaction days after it happened. */
-export const CURSOR_OVERLAP_SECONDS = 3 * DAY_SECONDS
+/**
+ * Re-read this much before the cursor: a bank can post a transaction days after it happened. The
+ * SimpleFIN protocol suggests five days.
+ */
+export const CURSOR_OVERLAP_SECONDS = 5 * DAY_SECONDS
+/**
+ * How far behind now a cursor held by account errors may fall. Past it the cursor moves on, so a
+ * connection that stays broken cannot make every sync read ever more windows; and short of the
+ * protocol's 90-day range, so a held sync still fits in one request.
+ */
+export const CURSOR_HOLD_LIMIT_SECONDS = 60 * DAY_SECONDS
 /** The health schema's limits on messages. */
 const MAX_MESSAGES = 20
 const MAX_MESSAGE_LENGTH = 500
@@ -69,7 +79,7 @@ export function healthMessages(
             : `${String(unassigned)} accounts need an entity`,
         ]
   for (const error of errors) {
-    const trimmed = error.trim()
+    const trimmed = cleanText(error)
     if (trimmed !== "") messages.push(trimmed.slice(0, MAX_MESSAGE_LENGTH))
   }
   return messages.slice(0, MAX_MESSAGES)
@@ -197,7 +207,10 @@ function storeWindow(
 
 /**
  * Syncs SimpleFIN from the cursor (less a short overlap) up to now. A failed read leaves the
- * cursor at the end of the last stored window, so the next run resumes there.
+ * cursor at the end of the last stored window, so the next run resumes there. A window whose
+ * answer reports a connection or account problem is stored, but the cursor stays at its start
+ * (never more than 60 days behind now), so the next run reads it again once the
+ * bank connection recovers instead of skipping what the failed account never returned.
  */
 export async function syncSimpleFin(
   options: SimpleFinSyncOptions
@@ -220,10 +233,19 @@ export async function syncSimpleFin(
   let unassigned = new Set<string>()
   let accounts = 0
   let end = start
+  let written = cursor ?? start
+  let held = false
+  const holdFloor = now - CURSOR_HOLD_LIMIT_SECONDS
   while (end < now) {
     end = Math.min(start + range, now)
     const read = await client.getAccounts({ startDate: start, endDate: end })
-    const counts = storeWindow(db, read.accounts, end, ingestedAt)
+    if (read.incomplete && !held) {
+      held = true
+      written = Math.min(end, Math.max(written, holdFloor))
+    } else if (!held) {
+      written = end
+    }
+    const counts = storeWindow(db, read.accounts, written, ingestedAt)
     windows++
     accounts = read.accounts.length
     transactionsStored += counts.transactionsStored
@@ -240,7 +262,7 @@ export async function syncSimpleFin(
     paymentsLinked,
     unassignedAccounts: unassigned.size,
     rejectedTransactions,
-    cursor: end,
+    cursor: written,
     errors: [...errors],
     messages: healthMessages(unassigned.size, errors),
   }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import {
   createSimpleFinClient,
+  cleanText,
   parseAccountSet,
   scrubUrls,
   SimpleFinError,
@@ -42,7 +43,7 @@ describe("SimpleFIN client", () => {
         endDate: 200,
         balancesOnly: true,
       })
-    ).toEqual({ accounts: [], errors: [] })
+    ).toEqual({ accounts: [], errors: [], incomplete: false })
     const [url, init] = send.mock.calls[0] ?? []
     expect(url).toBe(PROXY)
     expect(init?.method).toBe("GET")
@@ -50,7 +51,7 @@ describe("SimpleFIN client", () => {
     expect(Object.fromEntries(headers)).toEqual({
       "x-eido-connector": "simplefin",
       "x-eido-target":
-        "https://bridge.simplefin.org/simplefin/accounts?start-date=100&end-date=200&balances-only=1",
+        "https://bridge.simplefin.org/simplefin/accounts?version=2&start-date=100&end-date=200&balances-only=1",
     })
   })
 
@@ -59,16 +60,16 @@ describe("SimpleFIN client", () => {
     await client.getAccounts({ startDate: 100, accounts: ["ACT-1", "ACT 2"] })
     const headers = new Headers(send.mock.calls[0]?.[1]?.headers)
     expect(headers.get("x-eido-target")).toBe(
-      "https://bridge.simplefin.org/simplefin/accounts?start-date=100&account=ACT-1&account=ACT+2"
+      "https://bridge.simplefin.org/simplefin/accounts?version=2&start-date=100&account=ACT-1&account=ACT+2"
     )
   })
 
-  it("sends no query when no window is given", async () => {
+  it("sends only the protocol version when no window is given", async () => {
     const { send, client } = clientAnswering(Response.json({ accounts: [] }))
     await client.getAccounts()
     expect(
       new Headers(send.mock.calls[0]?.[1]?.headers).get("x-eido-target")
-    ).toBe("https://bridge.simplefin.org/simplefin/accounts")
+    ).toBe("https://bridge.simplefin.org/simplefin/accounts?version=2")
   })
 
   it.each([
@@ -118,7 +119,37 @@ describe("SimpleFIN client", () => {
       500,
       "not json",
       "request_failed",
-      "SimpleFIN read failed with status 500",
+      "SimpleFIN read failed with status 500: not json",
+    ],
+    [
+      502,
+      "<html><body>Bad gateway</body></html>",
+      "request_failed",
+      "SimpleFIN read failed with status 502",
+    ],
+    [
+      400,
+      { errlist: [{ code: "gen.parm", msg: "start-date is after end-date" }] },
+      "request_failed",
+      "SimpleFIN read failed with status 400: start-date is after end-date",
+    ],
+    [
+      402,
+      { errors: ["Payment is due for this account."] },
+      "payment_required",
+      "SimpleFIN Bridge needs a payment before it answers again: Payment is due for this account.",
+    ],
+    [
+      402,
+      "",
+      "payment_required",
+      "SimpleFIN Bridge needs a payment before it answers again",
+    ],
+    [
+      429,
+      { errlist: [{ code: "gen.rate", msg: "Too many requests today" }] },
+      "daily_limit",
+      "the daily SimpleFIN request limit is spent",
     ],
   ])("maps a %i %j refusal to %s", async (status, body, code, message) => {
     const { client } = clientAnswering(
@@ -129,6 +160,21 @@ describe("SimpleFIN client", () => {
     const error = await failure(client.getAccounts())
     expect(error.code).toBe(code)
     expect(error.message).toBe(message)
+  })
+
+  it("keeps a refusal message free of control characters and URLs", async () => {
+    const { client } = clientAnswering(
+      new Response(
+        `line one\nline\u001b[31m two https://${USERINFO}@bridge.simplefin.org/x`,
+        {
+          status: 400,
+        }
+      )
+    )
+    const error = await failure(client.getAccounts())
+    expect(error.message).toBe(
+      "SimpleFIN read failed with status 400: line one line [31m two [url]"
+    )
   })
 
   it("reports an unreachable proxy and an invalid answer", async () => {
@@ -203,6 +249,7 @@ describe("parseAccountSet", () => {
       })
     ).toEqual({
       errors: ["see [url] now"],
+      incomplete: true,
       accounts: [
         {
           id: "a1",
@@ -247,6 +294,75 @@ describe("parseAccountSet", () => {
         },
       ],
     })
+  })
+})
+
+describe("SimpleFIN errors", () => {
+  const accounts: unknown[] = []
+
+  it("reads errlist messages, and flags a connection or account error as incomplete", () => {
+    expect(
+      parseAccountSet({
+        accounts,
+        errlist: [
+          {
+            code: "con.auth",
+            msg: "Sign in again at Lorem Bank",
+            conn_id: "c1",
+          },
+          {
+            code: "act.nodata",
+            msg: "No data for Ipsum Savings",
+            account_id: "a2",
+          },
+          { code: "gen.note", msg: "Maintenance tonight" },
+          { code: "con.x" },
+          "stray",
+        ],
+      })
+    ).toEqual({
+      accounts: [],
+      errors: [
+        "Sign in again at Lorem Bank",
+        "No data for Ipsum Savings",
+        "Maintenance tonight",
+        "con.x",
+      ],
+      incomplete: true,
+    })
+  })
+
+  it("does not flag a general error alone as incomplete", () => {
+    expect(
+      parseAccountSet({
+        accounts,
+        errlist: [{ code: "gen.note", msg: "Maintenance tonight" }],
+      })
+    ).toEqual({
+      accounts: [],
+      errors: ["Maintenance tonight"],
+      incomplete: false,
+    })
+  })
+
+  it("merges errlist with the older errors list without repeating a message", () => {
+    expect(
+      parseAccountSet({
+        accounts,
+        errlist: [{ code: "con.auth", msg: "Sign in again" }],
+        errors: ["Sign in again", "Another"],
+      }).errors
+    ).toEqual(["Sign in again", "Another"])
+  })
+
+  it("strips control characters from error text", () => {
+    expect(
+      parseAccountSet({
+        accounts,
+        errors: ["a\nb\u0007c\u202Ed"],
+      }).errors
+    ).toEqual(["a b c d"])
+    expect(cleanText("  x\t\ty \u200Bz  ")).toBe("x y z")
   })
 })
 

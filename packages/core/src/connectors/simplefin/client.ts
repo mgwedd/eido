@@ -28,8 +28,13 @@ export interface SimpleFinAccount {
 
 export interface SimpleFinAccounts {
   accounts: SimpleFinAccount[]
-  /** SimpleFIN `errors` entries, scrubbed of URLs. */
+  /** SimpleFIN's error messages (`errlist`, or the older `errors`), scrubbed of URLs and control characters. */
   errors: string[]
+  /**
+   * True when SimpleFIN reported a problem with a connection or an account, so this read may be
+   * missing transactions: a sync does not move its cursor past such a window.
+   */
+  incomplete: boolean
 }
 
 export interface GetAccountsParams {
@@ -51,6 +56,7 @@ export interface SimpleFinClientOptions {
 
 export type SimpleFinErrorCode =
   | "daily_limit"
+  | "payment_required"
   | "unauthorized"
   | "network_error"
   | "request_failed"
@@ -86,10 +92,21 @@ export function scrubUrls(text: string): string {
   return out + text.slice(from)
 }
 
+/**
+ * Text from SimpleFIN made safe to store and show: URLs replaced, control and format characters
+ * (newlines, escapes, bidirectional overrides) turned into spaces, whitespace collapsed.
+ */
+export function cleanText(value: string): string {
+  return scrubUrls(value)
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
 export class SimpleFinError extends Error {
   readonly code: SimpleFinErrorCode
   constructor(code: SimpleFinErrorCode, message: string) {
-    super(scrubUrls(message))
+    super(cleanText(message))
     this.name = "SimpleFinError"
     this.code = code
   }
@@ -168,13 +185,38 @@ export function parseAccountSet(data: unknown): SimpleFinAccounts {
     }
     accounts.push(account)
   }
-  const errors = data["errors"]
-  return {
-    accounts,
-    errors: (Array.isArray(errors) ? errors : [])
-      .filter(text)
-      .map((entry) => scrubUrls(entry)),
+  return { accounts, ...errorsOf(data) }
+}
+
+/**
+ * The messages of a response's errors. SimpleFIN 2 sends `errlist`, entries of `{code, msg, conn_id,
+ * account_id}`; the older `errors` is a list of strings. A `gen.` code is about the request as a
+ * whole; a `con.` or `act.` code, or any older string, is about one connection or account, whose
+ * transactions may then be missing.
+ */
+function errorsOf(data: Json): { errors: string[]; incomplete: boolean } {
+  const errors = new Set<string>()
+  let incomplete = false
+  const add = (message: string): void => {
+    const clean = cleanText(message)
+    if (clean !== "") errors.add(clean)
   }
+  const listed = data["errlist"]
+  for (const entry of Array.isArray(listed) ? listed : []) {
+    if (!isRecord(entry)) continue
+    const code = text(entry["code"]) ? entry["code"] : ""
+    const message = text(entry["msg"]) ? entry["msg"] : code
+    if (message === "") continue
+    add(message)
+    if (!code.startsWith("gen.")) incomplete = true
+  }
+  const legacy = data["errors"]
+  for (const entry of Array.isArray(legacy) ? legacy : []) {
+    if (!text(entry)) continue
+    add(entry)
+    incomplete = true
+  }
+  return { errors: [...errors], incomplete }
 }
 
 /** Gate refusals that only reconnecting the credential clears. */
@@ -185,13 +227,40 @@ const CREDENTIAL_REFUSALS: ReadonlySet<string> = new Set([
   "credential_invalid",
 ])
 
-async function reasonOf(response: Response): Promise<string | undefined> {
+/** The most of an error body worth reading: SimpleFIN's messages are a sentence or two. */
+const MAX_ERROR_BODY_CHARS = 4096
+const MAX_ERROR_TEXT_CHARS = 300
+
+interface Failure {
+  /** The gate's refusal reason, when the gate (not SimpleFIN) answered. */
+  reason: string | undefined
+  /** SimpleFIN's own explanation of a refusal, cleaned. */
+  detail: string
+}
+
+async function failureOf(response: Response): Promise<Failure> {
+  let body: string
   try {
-    const body: unknown = await response.json()
-    return isRecord(body) && text(body["reason"]) ? body["reason"] : undefined
+    body = (await response.text()).slice(0, MAX_ERROR_BODY_CHARS)
   } catch {
-    return undefined
+    return { reason: undefined, detail: "" }
   }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    // A plain-text message is SimpleFIN's; an HTML error page is not worth showing.
+    return {
+      reason: undefined,
+      detail: body.trimStart().startsWith("<")
+        ? ""
+        : cleanText(body).slice(0, MAX_ERROR_TEXT_CHARS),
+    }
+  }
+  if (!isRecord(parsed)) return { reason: undefined, detail: "" }
+  const reason = text(parsed["reason"]) ? parsed["reason"] : undefined
+  const detail = errorsOf(parsed).errors.join("; ")
+  return { reason, detail: detail.slice(0, MAX_ERROR_TEXT_CHARS) }
 }
 
 export function createSimpleFinClient(
@@ -205,6 +274,8 @@ export function createSimpleFinClient(
       const target = new URL(
         `https://${SIMPLEFIN_HOST}${SIMPLEFIN_ACCOUNTS_PATH}`
       )
+      // Version 2 reports problems as `errlist`, each with a code, and says which connection.
+      target.searchParams.set("version", "2")
       if (params.startDate !== undefined)
         target.searchParams.set("start-date", String(params.startDate))
       if (params.endDate !== undefined)
@@ -230,8 +301,12 @@ export function createSimpleFinClient(
         )
       }
       if (!response.ok) {
-        const reason = await reasonOf(response)
-        if (response.status === 429 && reason === "daily_limit") {
+        const { reason, detail } = await failureOf(response)
+        if (
+          response.status === 429 &&
+          (reason === undefined || reason === "daily_limit")
+        ) {
+          // The gate's own budget, or Bridge's quota: either way nothing more is read today.
           throw new SimpleFinError(
             "daily_limit",
             "the daily SimpleFIN request limit is spent"
@@ -243,9 +318,15 @@ export function createSimpleFinClient(
             `the SimpleFIN credential is not usable (${reason}); reconnect it`
           )
         }
+        if (response.status === 402) {
+          throw new SimpleFinError(
+            "payment_required",
+            `SimpleFIN Bridge needs a payment before it answers again${detail === "" ? "" : `: ${detail}`}`
+          )
+        }
         throw new SimpleFinError(
           "request_failed",
-          `SimpleFIN read failed with status ${String(response.status)}${reason === undefined ? "" : ` (${reason})`}`
+          `SimpleFIN read failed with status ${String(response.status)}${reason === undefined ? "" : ` (${reason})`}${detail === "" ? "" : `: ${detail}`}`
         )
       }
       let data: unknown

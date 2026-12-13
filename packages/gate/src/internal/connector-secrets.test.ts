@@ -430,20 +430,27 @@ describe("connector secret routes (#661)", () => {
     }
   })
 
-  it("reports a refused claim and stores nothing", async () => {
-    claimAnswer = () => new Response("", { status: 403 })
-    const cookie = await signIn()
-    const ceremony = await prepare("/admin/secrets/simplefin/prepare", cookie)
-    const reply = await call("/admin/secrets/simplefin", {
-      cookie,
-      body: {
-        approval: controlAuthorization(s.db, ceremony).request,
-        setupToken: SETUP_TOKEN,
-      },
-    })
-    expect([reply.status, code(reply)]).toEqual([502, "claim_failed"])
-    expect(await vault.get(SIMPLEFIN_KEY)).toBeUndefined()
-  })
+  it.each([
+    [403, /already claimed, possibly by someone else/],
+    [404, /did not hand over the access URL/],
+  ])(
+    "reports a claim Bridge answers %i with and stores nothing",
+    async (status, message) => {
+      claimAnswer = () => new Response("", { status })
+      const cookie = await signIn()
+      const ceremony = await prepare("/admin/secrets/simplefin/prepare", cookie)
+      const reply = await call("/admin/secrets/simplefin", {
+        cookie,
+        body: {
+          approval: controlAuthorization(s.db, ceremony).request,
+          setupToken: SETUP_TOKEN,
+        },
+      })
+      expect([reply.status, code(reply)]).toEqual([502, "claim_failed"])
+      expect(JSON.stringify(reply.body)).toMatch(message)
+      expect(await vault.get(SIMPLEFIN_KEY)).toBeUndefined()
+    }
+  )
 
   it("remove deletes only the connector's vault entries", async () => {
     await vault.set(SIMPLEFIN_KEY, ACCESS_URL)

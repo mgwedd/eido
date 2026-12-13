@@ -18,6 +18,7 @@ export type ClaimResult =
         | "host_refused"
         | "claim_unreachable"
         | "claim_refused"
+        | "claim_forbidden"
         | "invalid_access_url"
     }
 
@@ -87,7 +88,11 @@ export async function claimSimpleFin(
   }
   if (response.status !== 200) {
     void response.body?.cancel().catch(() => undefined)
-    return { ok: false, reason: "claim_refused" }
+    // The protocol answers 403 to a token that was already claimed, which may mean someone else did.
+    return {
+      ok: false,
+      reason: response.status === 403 ? "claim_forbidden" : "claim_refused",
+    }
   }
   const body = Buffer.from(await response.arrayBuffer())
   if (body.byteLength > MAX_ACCESS_URL_BYTES)

@@ -144,6 +144,22 @@ describe("SimpleFIN runtime", () => {
     }
   })
 
+  it("shows the owner Bridge's payment and failure messages, not a generic one", async () => {
+    for (const [code, message] of [
+      [
+        "payment_required",
+        "SimpleFIN Bridge needs a payment before it answers again",
+      ],
+      ["request_failed", "SimpleFIN Bridge answered 500: Lorem outage"],
+    ] as const) {
+      const { runtime } = setup({
+        answer: () => Promise.reject(new SimpleFinError(code, message)),
+      })
+      await runtime.sync()
+      expect(runtime.messages()).toEqual([message])
+    }
+  })
+
   it("does not read while the gate holds the connector open", async () => {
     const { runtime, getAccounts, log } = setup({
       health: [

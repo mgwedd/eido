@@ -128,6 +128,12 @@ export function createSimpleFinRuntime(
       if (error instanceof SimpleFinError) {
         if (error.code === "daily_limit") return deferred()
         options.log("simplefin_sync_failed", { reason: error.code })
+        // Bridge's own words (a payment is due, a bad request) are for the owner; the rest is local.
+        if (
+          error.code === "payment_required" ||
+          error.code === "request_failed"
+        )
+          localFailure = error.message
         return { status: "refused", reason: "sync_failed" }
       }
       const reason = scrubUrls(
