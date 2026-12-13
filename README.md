@@ -8,7 +8,7 @@ A private, local-first executive assistant for your Mac. It reads your mail, cal
 - **One door for writes.** Only the gate (`packages/gate`) holds credentials and executes external writes, and every write needs a signed approval.
 - **Reachable from your devices.** The web app runs on the Mac behind Tailscale, with no public surface.
 
-> Status: early build. The web app is a bootstrap page; features are tracked as GitHub issues (start with the MVP epic, #5). Host hardening (vault, service supervision, sandboxing) is built Mac-first.
+> Status: early build. The web app has the approval queue, ask, ledger, connectors, documents and admin views; features are tracked as GitHub issues (start with the MVP epic, #5). Host hardening (vault, service supervision, sandboxing) is built Mac-first.
 
 ## How approvals work
 
@@ -57,7 +57,7 @@ The steps below set up the whole stack on the Mac that will host Eido. Run them 
    pnpm stack:bootstrap
    ```
 
-   It asks for the gate keychain password, a contact address for web push (`EIDO_PUSH_VAPID_SUBJECT`, a `mailto:` value) and the Gmail client IDs (press Enter to skip them). The enrolment code expires after 10 minutes.
+   It asks for the gate keychain password, a contact address for web push (`EIDO_PUSH_VAPID_SUBJECT`, a `mailto:` value) and the Gmail and Drive client IDs (press Enter to skip them). The enrolment code expires after 10 minutes.
 
 4. Confirm web (3000), core (8789), the gate (8791) and the supervisor are running:
 
@@ -142,9 +142,9 @@ packages/ui            shadcn/ui components (presentational)
 packages/eslint-config shared ESLint config
 packages/typescript-config shared tsconfig bases
 apps/web               Next.js + shadcn/ui PWA, dark by default
-apps/helper            Eido Helper (Swift, EventKit): placeholder
+apps/helper            Eido Helper (Swift): EventKit, Messages and file helpers
 services/              Python services for later waves: placeholder
-infra/                 launchd, pf, Tailscale, llama-server: placeholder
+infra/                 stack, host, Tailscale and llama-server (@eido/infra)
 fixtures/              test fixtures, including the boundary-violation fixture
 docs/adr/              architecture decision records
 scripts/               repo checks (gate allowlist, secret scan, boundary fixture, exact versions)
