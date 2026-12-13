@@ -156,6 +156,43 @@ describe("status tools", () => {
     )
     expect(connectors).toHaveLength(5)
   })
+
+  it("says stopped and access_refused for a connector the gate turned off after macOS refused it", async () => {
+    const { context: ctx } = context()
+    ctx.db
+      .prepare(
+        "UPDATE connectors SET enabled = 0, health = 'open', last_error = 'auth_failed' WHERE name = 'things'"
+      )
+      .run()
+    const result = value(await run("connector_health", {}, ctx))
+    expect(result["connectors"]).toEqual(
+      expect.arrayContaining([
+        {
+          name: "things",
+          enabled: false,
+          health: "stopped",
+          reason: "access_refused",
+        },
+      ])
+    )
+    expect(JSON.stringify(result)).not.toContain('"open"')
+  })
+
+  it("gives a degraded connector a reason and never passes an unknown error through", async () => {
+    const { context: ctx } = context()
+    ctx.db
+      .prepare(
+        "UPDATE connectors SET health = 'degraded', last_error = 'something private happened' WHERE name = 'mail'"
+      )
+      .run()
+    const result = value(await run("connector_health", {}, ctx))
+    expect(result["connectors"]).toEqual(
+      expect.arrayContaining([
+        { name: "mail", enabled: true, health: "degraded", reason: "error" },
+      ])
+    )
+    expect(JSON.stringify(result)).not.toContain("private")
+  })
 })
 
 describe("Things reads", () => {
