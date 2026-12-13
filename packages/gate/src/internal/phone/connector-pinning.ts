@@ -4,13 +4,52 @@ import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { getConnectorHealth } from "../connector-health"
 import { getConnectorState } from "../connectors"
+import { MessagesReaderError } from "../messages/reader-client"
+import type { MessagesReader } from "../messages/reader-client"
 import { applyRepin, prepareRepin } from "../repin"
 import type { RepinRefusal } from "../repin"
 import type { Clock } from "../sessions"
 import { jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
-export function connectorSettings(state: PhoneState, now: Clock): Reply {
+/** How long the settings read waits for the Messages reader's status before calling it unreachable. */
+export const MESSAGES_STATUS_TIMEOUT_MS = 3_000
+
+/**
+ * Why Messages can or cannot be read (#1248), from the reader's `status` op (ADR 0017): its build
+ * hash and Full Disk Access flag only, never message content. A reader that does not answer in
+ * time is unreachable, so a stuck socket never holds the Connectors page for the reader's 30 s.
+ */
+type MessagesReaderState = NonNullable<GateConnectorSettings["messagesReader"]>
+
+export async function messagesReaderState(
+  reader: Pick<MessagesReader, "status"> | undefined,
+  timeoutMs = MESSAGES_STATUS_TIMEOUT_MS
+): Promise<MessagesReaderState> {
+  if (reader === undefined) return "not_configured"
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<MessagesReaderState>((resolve) => {
+    timer = setTimeout(() => resolve("unreachable"), timeoutMs)
+  })
+  const asked = reader.status().then<MessagesReaderState, MessagesReaderState>(
+    (status) => (status.fullDiskAccess ? "ready" : "no_full_disk_access"),
+    (error: unknown) =>
+      error instanceof MessagesReaderError &&
+      error.code === "no_full_disk_access"
+        ? "no_full_disk_access"
+        : "unreachable"
+  )
+  try {
+    return await Promise.race([asked, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function connectorSettings(
+  state: PhoneState,
+  now: Clock
+): Promise<Reply> {
   const health = new Map(
     getConnectorHealth(state.db).map((connector) => [connector.name, connector])
   )
@@ -91,9 +130,11 @@ export function connectorSettings(state: PhoneState, now: Clock): Reply {
             clientIdConfigured: state.google.clientIds.drive !== undefined,
           },
         }
+  const messagesReader = await messagesReaderState(state.messages)
   const body: GateConnectorSettings = {
     connectors,
     asOf: now().toISOString(),
+    messagesReader,
     ...(googleRedirectUri === undefined ? {} : { googleRedirectUri }),
     ...(googleTargets === undefined ? {} : { googleTargets }),
   }
