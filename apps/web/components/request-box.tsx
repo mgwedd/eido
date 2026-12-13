@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { TriangleAlert } from "lucide-react"
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
@@ -11,6 +12,7 @@ import { Card, CardContent } from "@eido/ui/components/card"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Textarea } from "@eido/ui/components/textarea"
 import { useRefreshQueueCount } from "@/components/queue-count"
+import { rejectionSeed, setAskSeed } from "@/lib/ask-seed"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   proposedMessage,
@@ -142,7 +144,7 @@ function ConnectorChoice({
   )
 }
 
-function Outcome({
+export function Outcome({
   outcome,
   onChoose,
 }: {
@@ -279,10 +281,13 @@ export function RequestScreen({
   )
 }
 
-/** Sends the request to core. After a proposal, `onProposed` lets the queue below reload and the nav count recounts. */
-export function RequestBox({ onProposed }: { onProposed: () => void }) {
-  const refreshQueueCount = useRefreshQueueCount()
-  const [text, setText] = React.useState("")
+/**
+ * Sends requests to core and holds the reply. `onAnswered` runs for every reply core gave, with
+ * the request it answers. A session that ended goes to unlock.
+ */
+export function useProposalRequest(
+  onAnswered: (request: string, response: CoreApiProposalResponse) => void
+): { state: RequestState; submit: (text: string, connector?: string) => void } {
   const [state, setState] = React.useState<RequestState>({ status: "idle" })
   const lock = React.useRef(false)
   const pending = React.useRef<AbortController | null>(null)
@@ -290,7 +295,7 @@ export function RequestBox({ onProposed }: { onProposed: () => void }) {
   const asked = React.useRef("")
   React.useEffect(() => () => pending.current?.abort(), [])
 
-  async function submit(connector?: string) {
+  async function send(text: string, connector?: string) {
     const request = connector === undefined ? text.trim() : asked.current
     if (lock.current || request === "") return
     asked.current = request
@@ -308,20 +313,36 @@ export function RequestBox({ onProposed }: { onProposed: () => void }) {
       return
     }
     setState({ status: "done", outcome: result })
-    if (result.status === "answered" && result.response.status === "proposed") {
-      setText("")
-      onProposed()
-      refreshQueueCount()
-    }
+    if (result.status === "answered") onAnswered(request, result.response)
   }
+
+  return { state, submit: (text, connector) => void send(text, connector) }
+}
+
+/** Sends the request to core. After a proposal, `onProposed` lets the queue below reload and the nav count recounts. */
+export function RequestBox({ onProposed }: { onProposed: () => void }) {
+  const refreshQueueCount = useRefreshQueueCount()
+  const router = useRouter()
+  const [text, setText] = React.useState("")
+  const { state, submit } = useProposalRequest((request, response) => {
+    if (response.status !== "proposed") return
+    setText("")
+    onProposed()
+    refreshQueueCount()
+    // The gate refused every intent: Ask explains why. Anything else stays here.
+    const seed = rejectionSeed(request, response)
+    if (seed === undefined) return
+    setAskSeed(seed)
+    router.push("/ask")
+  })
 
   return (
     <RequestScreen
       state={state}
       text={text}
       onText={setText}
-      onSubmit={() => void submit()}
-      onChoose={(connector) => void submit(connector)}
+      onSubmit={() => submit(text)}
+      onChoose={(connector) => submit(text, connector)}
     />
   )
 }

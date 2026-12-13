@@ -5,9 +5,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import QueuePage from "../app/(shell)/queue/page"
 import { QueueWorkspace } from "../components/queue-workspace"
 import { RequestBox, refusedMessage } from "../components/request-box"
+import { takeAskSeed } from "../lib/ask-seed"
 import {
+  ambiguousReply,
   needsConnectorReply,
   proposedTwo,
+  refusedReply,
   rejectedReply,
 } from "./fixtures/proposals"
 
@@ -21,9 +24,17 @@ vi.mock("next/link", () => ({
   ),
 }))
 
+const push = vi.fn()
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push }),
+  usePathname: () => "/queue",
+}))
+
 let container: HTMLElement
 let root: Root
 beforeEach(() => {
+  push.mockClear()
+  takeAskSeed()
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -215,6 +226,56 @@ describe("RequestBox", () => {
       "/unlock?next=%2Fqueue%3Fa%3D1&expired=1"
     )
     expect(textarea().value).toBe("Call the plumber")
+  })
+})
+
+describe("RequestBox when the gate refuses the proposal", () => {
+  test("every intent refused by policy opens Ask with a seed of the request, kind and reason only", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json(ambiguousReply)))
+    const onProposed = vi.fn()
+    await flush(() => root.render(<RequestBox onProposed={onProposed} />))
+    await type("Email Sam the notes")
+    await submit()
+    expect(push).toHaveBeenCalledTimes(1)
+    expect(push).toHaveBeenCalledWith("/ask")
+    expect(takeAskSeed()).toEqual({
+      question:
+        'Eido couldn\'t make this request: "Email Sam the notes". The gate refused email.send (ambiguous_operation). Which connector or setting is behind that, and how do I change it?',
+      request: "Email Sam the notes",
+    })
+  })
+
+  test("a refusal that is not policy stays in the box and does not open Ask", async () => {
+    for (const reply of [rejectedReply, refusedReply]) {
+      vi.stubGlobal("fetch", () => Promise.resolve(Response.json(reply)))
+      await flush(() => root.render(<RequestBox onProposed={() => {}} />))
+      await type("Do the thing")
+      await submit()
+      expect(container.querySelector('[role="alert"]')).not.toBeNull()
+      expect(textarea().value).toBe("Do the thing")
+      expect(push).not.toHaveBeenCalled()
+      expect(takeAskSeed()).toBeUndefined()
+      await flush(() => root.render(<div />))
+    }
+  })
+
+  test("the gate being unreachable or failing stays in the box and does not open Ask", async () => {
+    const failures: (() => Promise<Response>)[] = [
+      () => Promise.reject(new TypeError("network")),
+      () => Promise.resolve(new Response(null, { status: 502 })),
+      () => Promise.resolve(new Response(null, { status: 500 })),
+    ]
+    for (const failure of failures) {
+      vi.stubGlobal("fetch", failure)
+      await flush(() => root.render(<RequestBox onProposed={() => {}} />))
+      await type("Do the thing")
+      await submit()
+      expect(container.querySelector('[role="alert"]')).not.toBeNull()
+      expect(textarea().value).toBe("Do the thing")
+      expect(push).not.toHaveBeenCalled()
+      expect(takeAskSeed()).toBeUndefined()
+      await flush(() => root.render(<div />))
+    }
   })
 })
 
