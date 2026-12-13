@@ -38,3 +38,9 @@ overrides:
   baseline-browser-mapping: 2.11.29
   body-parser: 2.4.0
   fast-uri: 3.1.9
+  cross-spawn: 7.1.2
+  ws: 8.23.1
+  hono: 4.13.23
+  "@hono/node-server": 2.1.11
+  minimatch: 11.0.10
+  systeminformation: 5.33.32
