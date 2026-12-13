@@ -56,7 +56,10 @@ export interface ProfileStore {
     accountRef: string
   ): Promise<Entity | null>
   entityByTag(tag: string): Promise<Entity | null>
-  /** The entity given to a document whose connector account has no assignment, or null. */
+  /**
+   * The entity given to a document whose connector account has no assignment, or null: the
+   * default entity, else the only entity when the owner has just one, else null.
+   */
   getDefaultEntityId(): Promise<string | null>
   /** Sets (an existing entity's id) or clears (null) the default entity; returns the new value. */
   setDefaultEntityId(id: string | null): Promise<string | null>
@@ -404,6 +407,12 @@ export function createProfileStore(
     return result
   }
 
+  /** The id of the owner's only entity, or null when there are none or several. */
+  function onlyEntityId(): string | null {
+    const rows = db.prepare("SELECT id FROM entities LIMIT 2").all()
+    return rows.length === 1 ? String(rows[0]?.["id"]) : null
+  }
+
   function assignmentOf(
     connector: string,
     accountRef: string
@@ -502,7 +511,9 @@ export function createProfileStore(
       const row = one("SELECT * FROM entities WHERE tag = ?", tag)
       return row ? toEntity(row) : null
     }),
-    getDefaultEntityId: serialized(() => readDefaultEntityId(db)),
+    getDefaultEntityId: serialized(
+      () => readDefaultEntityId(db) ?? onlyEntityId()
+    ),
     setDefaultEntityId: serialized(setDefaultEntityId),
     drain: async () => {
       for (let settled = tail; ; settled = tail) {

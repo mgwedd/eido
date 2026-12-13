@@ -548,6 +548,8 @@ describe("entity at ingestion", () => {
   test("with no assignment and no default entity it fails typed, stores nothing and keeps the cursor", async () => {
     source.addFolder("INBOX", "7", five.slice(0, 2))
     await syncFolder(db, source, "INBOX", 10, account)
+    // With a second entity none is the only one, so nothing stands in for the assignment.
+    await profile.createEntity({ kind: "company", name: "Other", tag: "OT" })
     await profile.unassignAccount("proton", ACCOUNT)
     source.addFolder("INBOX", "7", five)
     source.calls.length = 0

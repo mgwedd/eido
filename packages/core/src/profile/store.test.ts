@@ -354,11 +354,25 @@ describe("default entity", () => {
       name: "Me",
       tag: "ME",
     })
+    await store.createEntity({ kind: "company", name: "Other", tag: "OT" })
     expect(await store.getDefaultEntityId()).toBeNull()
     expect(await store.setDefaultEntityId(e.id)).toBe(e.id)
     expect(await store.getDefaultEntityId()).toBe(e.id)
     expect(readDefaultEntityId(db)).toBe(e.id)
     expect(await store.setDefaultEntityId(null)).toBeNull()
+    expect(await store.getDefaultEntityId()).toBeNull()
+  })
+
+  test("with no default set, the only entity is the default; a second entity ends that", async () => {
+    expect(await store.getDefaultEntityId()).toBeNull()
+    const only = await store.createEntity({
+      kind: "personal",
+      name: "Me",
+      tag: "ME",
+    })
+    expect(await store.getDefaultEntityId()).toBe(only.id)
+    expect(readDefaultEntityId(db)).toBeNull()
+    await store.createEntity({ kind: "company", name: "Other", tag: "OT" })
     expect(await store.getDefaultEntityId()).toBeNull()
   })
 
@@ -408,7 +422,7 @@ describe("default entity", () => {
     await expect(rejecting.setDefaultEntityId(entity.id)).rejects.toThrow(
       "audit unavailable"
     )
-    expect(await rejecting.getDefaultEntityId()).toBeNull()
+    expect(readDefaultEntityId(db)).toBeNull()
     expect(
       db
         .prepare(
