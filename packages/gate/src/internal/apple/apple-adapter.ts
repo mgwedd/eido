@@ -81,9 +81,11 @@ export function appleProbe(reads: AppleReads): ConnectorProbe {
       await reads.listReminderLists()
       return "ok"
     } catch (error) {
-      return error instanceof AppleError && error.code === "permission_denied"
-        ? "auth_failed"
-        : "unavailable"
+      if (!(error instanceof AppleError)) return "unavailable"
+      if (error.code === "permission_denied") return "auth_failed"
+      // Nothing answers on the Helper's socket: its LaunchAgent is not running (#1263).
+      if (error.code === "session_unavailable") return "session_unavailable"
+      return "unavailable"
     }
   }
 }

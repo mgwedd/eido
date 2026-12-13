@@ -293,7 +293,7 @@ final class EventKitReencodeParityTests: XCTestCase {
       + Mirror(reflecting: request.args).children.map { "\($0.label ?? "?")=\($0.value)" }
   }
 
-  /// What request mode would decode from `request`, and what the bridge hands the same handler
+  /// What `Request.decode` reads from `request` directly, and what the bridge hands the same handler
   /// after parsing the envelope and re-encoding the request. Both nil means both refuse it.
   func bothPaths(_ request: [String: Any]) throws -> ([String]?, [String]?) {
     let raw = try JSONSerialization.data(withJSONObject: request)
@@ -348,12 +348,12 @@ final class EventKitReencodeParityTests: XCTestCase {
     ]
     for shape in shapes {
       let (direct, bridged) = try bothPaths(shape)
-      XCTAssertNotNil(direct, "request mode refused \(shape)")
+      XCTAssertNotNil(direct, "the decoder refused \(shape)")
       XCTAssertEqual(bridged, direct, "\(shape)")
     }
   }
 
-  func testRequestsRefusedInRequestModeAreRefusedThroughTheBridge() throws {
+  func testRequestsTheDecoderRefusesAreRefusedThroughTheBridge() throws {
     let refused: [[String: Any]] = [
       ["operation": "list_calendars", "args": ["extra": "x"]],
       ["operation": "create_event", "args": ["calendarId": "c", "title": "t", "start": "2026-02-03T10:00:00Z", "end": "2026-02-03T11:00:00Z", "allDay": 1]],
@@ -366,7 +366,7 @@ final class EventKitReencodeParityTests: XCTestCase {
     ]
     for shape in refused {
       let (direct, bridged) = try bothPaths(shape)
-      XCTAssertNil(direct, "request mode accepted \(shape)")
+      XCTAssertNil(direct, "the decoder accepted \(shape)")
       XCTAssertNil(bridged, "the bridge accepted \(shape)")
     }
   }

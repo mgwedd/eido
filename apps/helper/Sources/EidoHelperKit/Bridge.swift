@@ -39,16 +39,19 @@ public struct InferenceOptions: Equatable {
 
 /// How the executable runs, chosen from its arguments only.
 public enum HelperMode: Equatable {
-  /// One request on stdin, one response on stdout; exits when its parent (the gate) exits.
-  case request
-  /// The hand-run permission setup.
+  /// The permission setup, run as a launchd job so macOS credits the grant to the Helper.
   case authorize
+  /// The EventKit agent: the Helper's own LaunchAgent, serving EventKit ops to the gate on a
+  /// Unix socket until SIGTERM (#1263).
+  case eventKitAgent(EventKitAgentOptions)
   /// The session bridge: an agent that serves fixed ops on a Unix socket until SIGTERM.
   case bridge(BridgeOptions)
 
   public static func parse(_ arguments: [String]) -> HelperMode? {
-    if arguments.isEmpty { return .request }
     if arguments == ["--authorize"] { return .authorize }
+    if arguments.first == "--eventkit-agent" {
+      return EventKitAgentOptions.parse(Array(arguments.dropFirst())).map { .eventKitAgent($0) }
+    }
     guard arguments.first == "--bridge", arguments.count % 2 == 1 else { return nil }
     var values: [String: String] = [:]
     for index in stride(from: 1, to: arguments.count, by: 2) {
@@ -90,10 +93,6 @@ public enum HelperMode: Equatable {
         fileHelperCopyDir: values["--file-helper-copy-dir"],
         idempotencyDir: values["--idempotency-dir"], inference: inference))
   }
-
-  /// Only request mode ends with its parent. The bridge is started by launchd and lives
-  /// until SIGTERM.
-  public var watchesParent: Bool { self == .request }
 }
 
 func isSHA256(_ value: String) -> Bool {
@@ -564,7 +563,7 @@ func within<Answer: Sendable>(
   }
 }
 
-/// Runs the EventKit ops exactly as request mode does. The store is created on first use, so
+/// Runs the EventKit ops through `HelperService`. The store is created on first use, so
 /// a bridge that never serves an EventKit op never opens EventKit.
 @MainActor final class EventKitOps {
   private let make: () -> CalendarStore
@@ -575,6 +574,35 @@ func within<Answer: Sendable>(
     self.store = store
     return await HelperService(store: store).handle(request).data()
   }
+}
+
+/// The answer to send at once for a keyed write that must not run: its first outcome, or a
+/// refusal code. Nil means run it (it is not keyed, or this is the key's first request).
+func claimWrite(_ key: String?, journal: IdempotencyJournal?) -> Data? {
+  guard let key else { return nil }
+  guard let journal else { return BridgeFrame.failure(.unavailable) }
+  switch journal.claim(key) {
+  case .run: return nil
+  case .replay(let first): return first
+  case .refuse(let code): return BridgeFrame.failure(code)
+  }
+}
+
+/// One EventKit op with its keyed claim and the time limit, as the session bridge and the
+/// EventKit agent both serve it.
+func serveEventKit(
+  _ data: Data, key: String?, eventKit: EventKitOps, journal: IdempotencyJournal?,
+  operationSeconds: TimeInterval
+) async -> Data {
+  if let early = claimWrite(key, journal: journal) { return early }
+  let answer = await within(
+    operationSeconds, work: { await eventKit.handle(data) },
+    afterLimit: { late in if let key { journal?.complete(key, response: late) } })
+  // Past the limit the write may still finish, so the gate must not read this as proof that
+  // nothing ran.
+  guard let answer else { return BridgeFrame.failure(.timeout) }
+  if let key { journal?.complete(key, response: answer) }
+  return answer
 }
 
 /// Turns one request frame body into one response body. The bridge and the on-device model
@@ -631,17 +659,8 @@ public final class BridgeHandler: FrameHandler, @unchecked Sendable {
     case .status:
       return BridgeFrame.status(buildSHA256: buildSHA256)
     case .eventKit(let data, let key):
-      if let early = claim(key) { return early }
-      let eventKit = self.eventKit
-      let journal = self.journal
-      let answer = await within(
-        operationSeconds, work: { await eventKit.handle(data) },
-        afterLimit: { late in if let key { journal?.complete(key, response: late) } })
-      // Past the limit the write may still finish, so the gate must not read this as proof that
-      // nothing ran.
-      guard let answer else { return BridgeFrame.failure(.timeout) }
-      record(key, answer)
-      return answer
+      return await serveEventKit(
+        data, key: key, eventKit: eventKit, journal: journal, operationSeconds: operationSeconds)
     case .things(let id, let sha256, let argv, let key):
       guard let pin = ThingsScripts.table[id], pin.sha256 == sha256, let source = scripts[id]
       else { return BridgeFrame.failure(.unknownScript) }
@@ -660,17 +679,7 @@ public final class BridgeHandler: FrameHandler, @unchecked Sendable {
     }
   }
 
-  /// The answer to send at once for a keyed write that must not run: its first outcome, or a
-  /// refusal code. Nil means run it (it is not keyed, or this is the key's first request).
-  private func claim(_ key: String?) -> Data? {
-    guard let key else { return nil }
-    guard let journal else { return BridgeFrame.failure(.unavailable) }
-    switch journal.claim(key) {
-    case .run: return nil
-    case .replay(let first): return first
-    case .refuse(let code): return BridgeFrame.failure(code)
-    }
-  }
+  private func claim(_ key: String?) -> Data? { claimWrite(key, journal: journal) }
 
   private func record(_ key: String?, _ answer: Data) {
     if let key { journal?.complete(key, response: answer) }

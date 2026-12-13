@@ -5,6 +5,10 @@
 import { posix, win32 } from "node:path"
 
 import { parsePort } from "../tailscale/serve-routes.ts"
+import {
+  EVENTKIT_AGENT_DIR,
+  eventKitHelperSocket,
+} from "./eventkit-helper-agent.ts"
 
 export type Mode = "dev" | "prod"
 /** The platforms the stack tells apart; every other POSIX system is treated as linux. */
@@ -425,6 +429,11 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
   const url = new URL(`https://${tailnetHost}:${edgePort}/`)
 
   const watch = mode === "dev" ? ["--watch"] : []
+  // The Eido Helper runs as its own LaunchAgent on a socket in the run dir (#1263, ADR 0020); the
+  // gate connects there once the Helper is installed and pinned. `pnpm install:eventkit-helper`
+  // loads the agent on the same path.
+  const eventKitAgent =
+    platform === "darwin" && (env["EIDO_EVENTKIT_HELPER"] ?? "") !== ""
 
   const gate: ProcessSpec = {
     name: "gate",
@@ -448,6 +457,9 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
         SUPERVISOR_DIR_NAME,
         SUPERVISOR_SOCKET_NAME
       ),
+      ...(eventKitAgent
+        ? { EIDO_EVENTKIT_HELPER_SOCKET: eventKitHelperSocket(runDir) }
+        : {}),
       ...(env["EIDO_PROFILE_AUDIT_EPOCH"] === undefined
         ? {}
         : { EIDO_PROFILE_AUDIT_EPOCH: env["EIDO_PROFILE_AUDIT_EPOCH"] }),
@@ -600,6 +612,13 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
     privateDirs:
       plane === "split"
         ? [stackDir, runDir, logDir]
-        : [stackDir, runDir, gateDataDir, coreDataDir, logDir],
+        : [
+            stackDir,
+            runDir,
+            gateDataDir,
+            coreDataDir,
+            logDir,
+            ...(eventKitAgent ? [join(runDir, EVENTKIT_AGENT_DIR)] : []),
+          ],
   }
 }

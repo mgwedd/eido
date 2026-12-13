@@ -276,7 +276,7 @@ final class IdempotencyTests: XCTestCase {
   func testAKeyInsideTheRequestBodyIsStillRefused() {
     let text = #"{"op":"eventkit","request":{"operation":"list_calendars","args":{},"idempotencyKey":"k"}}"#
     let parsed = try? BridgeRequest.parse(Data(text.utf8))
-    // The body reaches request mode's decoder untouched, which accepts exactly operation and
+    // The body reaches the request decoder untouched, which accepts exactly operation and
     // args, so the service refuses it.
     guard case .eventKit(let body, _)? = parsed else { return XCTFail("not parsed") }
     XCTAssertThrowsError(try Request.decode(body))

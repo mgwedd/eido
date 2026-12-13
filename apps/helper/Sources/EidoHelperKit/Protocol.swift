@@ -388,7 +388,7 @@ public enum Response: Encodable {
 // MARK: - Session bridge frames (agent mode, #825)
 
 /// Failure codes of the session bridge. EventKit ops answer with `HelperFailure` codes instead,
-/// exactly as in request mode. Codes never echo request values, paths, or OS error text.
+/// exactly as `HelperService` gives them. Codes never echo request values, paths, or OS error text.
 public enum BridgeFailure: String, Error, Encodable {
   case invalidRequest = "invalid_request"
   case unknownOp = "unknown_op"
@@ -443,7 +443,7 @@ public enum BridgeFrame {
 
 /// A bridge request after parsing. Every case carries only values the op table allows.
 public enum BridgeRequest: Equatable {
-  /// A request-mode EventKit request, re-serialized from the parsed object, and the
+  /// An EventKit request (the `HelperService` shape), re-serialized from the parsed object, and the
   /// idempotency key the gate sent with a write. A key on a read is dropped here.
   case eventKit(Data, idempotencyKey: String? = nil)
   /// A pinned Things script by id, with the SHA-256 the caller expects and its arguments, and

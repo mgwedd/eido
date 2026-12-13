@@ -1,10 +1,9 @@
-import type * as ChildProcess from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
 import { validateGateSessionBridgeRequest } from "@eido/schemas"
 import {
   SessionBridgeOutcomeUnknownError,
@@ -28,29 +27,12 @@ import {
   createAppleRunner,
 } from "./runner"
 
-// spawn keeps its real behaviour, so the direct runner still launches the synthetic Helper,
-// but every call is recorded to prove the bridge path never spawns.
-const spawned = vi.hoisted(() => ({ calls: 0 }))
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof ChildProcess>()
-  return {
-    ...actual,
-    spawn: (...args: Parameters<typeof actual.spawn>) => {
-      spawned.calls += 1
-      return actual.spawn(...args)
-    },
-  }
-})
-beforeEach(() => {
-  spawned.calls = 0
-})
-
 const cleanups: (() => Promise<void> | void)[] = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-// A synthetic Helper that prints one fixed answer, pinned to its own bytes.
+// A synthetic Helper file, pinned to its own bytes. The gate never runs it (#1263).
 const ANSWER = {
   ok: true,
   result: {
@@ -103,25 +85,23 @@ const darwin = { platform: "darwin" } as const
 const unix = process.platform === "win32" ? describe.skip : describe
 
 unix("EventKit through the session bridge", () => {
-  test("sends the checked request as an eventkit op and returns what the Helper would", async () => {
-    const pin = helper()
-    const direct = await createAppleRunner(pin, darwin)(request)
-    expect(spawned.calls).toBe(1)
-    spawned.calls = 0
-
+  test("sends the checked request as an eventkit op and returns the Helper's result", async () => {
     const bridge = await fake(() => ({ json: ANSWER }))
-    const viaBridge = await createAppleRunner(pin, {
+    const viaBridge = await createAppleRunner(helper(), {
       ...darwin,
       bridge: createSessionBridge(bridge.socketPath, TEST_OWNER_UID),
     })(request)
 
-    expect(viaBridge).toEqual(direct)
-    expect(viaBridge).toEqual(ANSWER.result)
+    expect(viaBridge).toEqual({
+      calendars: [
+        { id: "cal-1", title: "Lorem é", writable: true },
+        { id: "cal-2", title: "Ipsum", writable: false },
+      ],
+    })
     expect(bridge.requests).toEqual([
       { op: "status" },
       { op: "eventkit", request: { operation: "list_calendars", args: {} } },
     ])
-    expect(spawned.calls).toBe(0)
   })
 
   test("a Helper whose bytes do not match the pin never reaches the bridge", async () => {
@@ -153,7 +133,7 @@ unix("EventKit through the session bridge", () => {
     expect(bridge.connections()).toBe(0)
   })
 
-  test("a missing socket is session_unavailable and nothing is spawned", async () => {
+  test("a missing socket is session_unavailable", async () => {
     const { dir, remove } = socketDir()
     cleanups.push(remove)
     const run = createAppleRunner(helper(), {
@@ -164,10 +144,9 @@ unix("EventKit through the session bridge", () => {
       name: "AppleError",
       code: "session_unavailable",
     })
-    expect(spawned.calls).toBe(0)
   })
 
-  test("a refused connection is session_unavailable and nothing is spawned", async () => {
+  test("a refused connection is session_unavailable", async () => {
     const { dir, remove } = socketDir()
     cleanups.push(remove)
     const live = join(dir, "live.sock")
@@ -183,7 +162,6 @@ unix("EventKit through the session bridge", () => {
     await expect(run(request)).rejects.toMatchObject({
       code: "session_unavailable",
     })
-    expect(spawned.calls).toBe(0)
   })
 
   test("a keyed write sends its key in the request, and a replayed answer is returned as the result", async () => {

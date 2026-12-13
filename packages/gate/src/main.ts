@@ -22,6 +22,8 @@ import { THINGS_CONNECTOR } from "./internal/things/things-routes"
 import { APPLE_CONNECTOR } from "./internal/apple/apple-routes"
 import { createAppleRunner } from "./internal/apple/runner"
 import type { AppleHelperConfig } from "./internal/apple/runner"
+import { eventKitAgentConfig } from "./internal/apple/helper-agent-config"
+import type { EventKitAgentConfig } from "./internal/apple/helper-agent-config"
 import { appleProbe, createAppleReads } from "./internal/apple/apple-adapter"
 import {
   APPLE_WRITERS,
@@ -284,6 +286,11 @@ export type GateConfig = {
    */
   sessionBridge?: SessionBridgeConfig
   /**
+   * The Eido Helper's own LaunchAgent socket (#1263, ADR 0020), read only without a session
+   * bridge: the gate reaches EventKit through it and never starts the Helper itself.
+   */
+  eventKitAgent?: EventKitAgentConfig
+  /**
    * The Messages reader's socket and the owner uid that must own it (#1147, ADR 0017). Absent
    * off macOS or with its env unset: the Messages routes answer 503 and Messages is not probed.
    */
@@ -462,6 +469,10 @@ export function gateConfig(
       ? {}
       : { supervisorSocketPath: supervisorSocket }),
     ...sessionBridge,
+    // The session bridge serves EventKit under the plane split; the agent socket is not read then.
+    ...(sessionBridge.sessionBridge === undefined
+      ? eventKitAgentConfig(env)
+      : {}),
     ...messagesReaderConfig(env),
   }
   const port = env["EIDO_GATE_PHONE_PORT"] ?? ""
@@ -967,9 +978,18 @@ export async function runGate(
     // The checks the control socket runs after the owner connects a connector (#98). Both Proton
     // connectors sign in to Bridge with the one stored password. Gmail is healthy only when each
     // of its configured clients (compose and read) can make its read.
+    // EventKit goes to the session bridge, else to the Helper's own LaunchAgent (#1263).
+    const appleBridge =
+      sessionBridge ??
+      (config.eventKitAgent === undefined
+        ? undefined
+        : createSessionBridge(
+            config.eventKitAgent.socketPath,
+            config.eventKitAgent.ownerUid
+          ))
     const appleRunner = createAppleRunner(
       config.appleHelper,
-      sessionBridge === undefined ? {} : { bridge: sessionBridge }
+      appleBridge === undefined ? {} : { bridge: appleBridge }
     )
     const apple = createAppleReads(appleRunner)
     const things = createThingsReads(thingsRunner(sessionBridge))

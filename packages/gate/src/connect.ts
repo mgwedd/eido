@@ -68,6 +68,12 @@ const NO_CREDENTIAL: readonly string[] = [THINGS_CONNECTOR, APPLE_CONNECTOR]
 /** What to do when the gate has no Eido Helper pinned, so it cannot check Apple. */
 export const APPLE_HELPER_HINT =
   "The gate has no Eido Helper for Calendar and Reminders. Run pnpm install:eventkit-helper, put the two lines it prints in stack.env (the path is in its output), restart the stack, then run connect again. See apps/helper/README.md."
+/** What to do when nothing answers on the Eido Helper's socket: its LaunchAgent is not running (#1263). */
+export const APPLE_AGENT_HINT =
+  "The Eido Helper is not running. Run pnpm install:eventkit-helper to load its LaunchAgent (com.eido.eventkit-helper), check it with launchctl print gui/$(id -u)/com.eido.eventkit-helper, then run connect again. Under the plane split, sign in to the Mac first."
+/** What to do when macOS refuses Calendar or Reminders: the grant belongs to eido-helper (#1263). */
+export const APPLE_REFUSED_HINT =
+  "macOS refused Calendar or Reminders access to eido-helper. Run pnpm install:eventkit-helper --authorize, allow eido-helper when macOS asks (or in System Settings, Privacy & Security), then run connect again."
 type Target = (typeof TARGETS)[number]
 const USAGE = `usage: pnpm --filter @eido/gate connect <${TARGETS.join("|")}>`
 /** How long the browser sign-in may take before the command stops waiting. */
@@ -396,19 +402,27 @@ export async function connect(
     // The gate checks a Google connector itself once the grant is stored.
     const checked = stored.health ?? (await client.connected(name))
     const row = checked.connectors.find((connector) => connector.name === name)
-    if (row?.health === "healthy") {
+    // A probe that reached nothing on the Mac leaves the breaker as it was (often healthy) and
+    // only sets `unavailable`, so that mark is not a pass.
+    if (row?.health === "healthy" && row.unavailable === undefined) {
       io.out(`${name}: healthy`)
       return 0
     }
     io.out(
-      `${name}: ${row?.health ?? "unknown"}${row?.lastError === undefined ? "" : ` (${row.lastError})`}`
+      row?.unavailable !== undefined
+        ? `${name}: not reached (${row.unavailable})`
+        : `${name}: ${row?.health ?? "unknown"}${row?.lastError === undefined ? "" : ` (${row.lastError})`}`
     )
     if (row?.lastError === "auth_failed")
       io.out(
-        noCredential
-          ? "macOS refused access. Allow it in System Settings, Privacy & Security, then run connect again."
-          : "The credential was refused. Run connect again."
+        name === APPLE_CONNECTOR
+          ? APPLE_REFUSED_HINT
+          : noCredential
+            ? "macOS refused access. Allow it in System Settings, Privacy & Security, then run connect again."
+            : "The credential was refused. Run connect again."
       )
+    else if (name === APPLE_CONNECTOR && row?.unavailable !== undefined)
+      io.out(APPLE_AGENT_HINT)
     return 1
   } catch (error) {
     const stem = noCredential

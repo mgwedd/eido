@@ -221,6 +221,22 @@ describe("POST /connectors/{name}/connected", () => {
     })
   })
 
+  it("marks a connector whose Mac process is not answering without counting a breaker failure", async () => {
+    const setUp = gate()
+    setRow(
+      setUp,
+      "gmail",
+      "health = 'degraded', consecutive_failures = 1, last_error = 'timeout'"
+    )
+    await connected(setUp, "gmail", { gmail: always("session_unavailable") })
+    expect(row(setUp, "gmail")).toMatchObject({
+      health: "degraded",
+      consecutive_failures: 1,
+      last_error: "session_unavailable",
+      probe_lease_id: null,
+    })
+  })
+
   it("treats a probe that throws as unavailable", async () => {
     const setUp = gate()
     await connected(setUp, "gmail", {

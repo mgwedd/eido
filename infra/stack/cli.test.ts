@@ -358,6 +358,21 @@ describe("status", () => {
     )
   })
 
+  it("reports the Helper's own LaunchAgent once the Helper is pinned (#1263)", async () => {
+    const w = world({
+      env: {
+        EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN,
+        EIDO_EVENTKIT_HELPER: "/home/u/helper/eido-helper",
+      },
+    })
+    await main(["status", "--no-serve"], w.deps)
+    expect(w.out.slice(-2)).toEqual([
+      "login agent: not installed (pnpm stack:install starts the stack at login)",
+      "eventkit helper agent: not installed (pnpm install:eventkit-helper loads it)",
+    ])
+    expect(w.launchctlCalls).toContain("print gui/501/com.eido.eventkit-helper")
+  })
+
   it("does not ask launchctl off macOS", async () => {
     const w = world()
     w.deps.platform = "linux"

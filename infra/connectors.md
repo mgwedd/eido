@@ -15,7 +15,7 @@ pnpm stack:gate connect apple-eventkit
 
 Things and Apple Calendar & Reminders take no credential. For them the command only asks the running gate to turn the connector on and check it; on a first run the gate pins it from its reviewed manifest (#1218). The Admin page's **Connect** button on their cards does the same behind a passkey signature (`POST /admin/connectors/:id/connect`, #1248), and shows the health the gate reports. Until a connector is on, the remote assistant connector does not offer the tools that use it, and its `connector_health` tool shows it as off (ADR 0019).
 
-Apple Calendar & Reminders also needs the Eido Helper pinned in the gate's settings, or the gate has nothing to check it with and `connect apple-eventkit` says so. Run `pnpm install:eventkit-helper` on the Mac: it builds the Helper, installs it under `~/Library/Application Support/eido-dev/helper`, and prints the `EIDO_EVENTKIT_HELPER` and `EIDO_EVENTKIT_HELPER_SHA256` lines for `~/Library/Application Support/eido-dev/stack.env`. Restart the stack and connect. Do not run the Helper with `--authorize` from a terminal: macOS credits that grant to the terminal app, not to the gate, and how the gate gets Calendar and Reminder access is open (#1259). See [the Helper README](../apps/helper/README.md#build-and-permission-setup).
+Apple Calendar & Reminders also needs the Eido Helper pinned in the gate's settings, or the gate has nothing to check it with and `connect apple-eventkit` says so. Run `pnpm install:eventkit-helper` on the Mac: it builds the Helper, installs it under `~/Library/Application Support/eido-dev/helper`, and prints the `EIDO_EVENTKIT_HELPER` and `EIDO_EVENTKIT_HELPER_SHA256` lines for `~/Library/Application Support/eido-dev/stack.env`. It also loads the Helper's own LaunchAgent, `com.eido.eventkit-helper`, which runs the Helper on a socket under the stack's run directory; the gate connects there and never starts the Helper (ADR 0020). Then run `pnpm install:eventkit-helper --authorize` and allow `eido-helper` in the two macOS prompts: launchd runs that step as `eido-helper`, so macOS records the grant for the Helper and not for a terminal or `node`. Restart the stack and connect. When the agent is not running, `connect apple-eventkit` says to run `pnpm install:eventkit-helper`; when access is refused, it says to run `--authorize` or allow `eido-helper` in System Settings. See [the Helper README](../apps/helper/README.md#build-and-permission-setup).
 
 The same command connects a connector for the first time and reconnects one later. It exits 0 only when the gate reports the connector healthy.
 
@@ -259,7 +259,7 @@ File every mismatch as a `bug` issue. Paste no setup token, no access URL, no ac
 
 ## Apple Calendar
 
-Core reads Apple calendars through the gate's read-only EventKit API (#749, #751); the gate runs the Eido Helper, and core never sees a credential. Nothing writes to the calendar on this path.
+Core reads Apple calendars through the gate's read-only EventKit API (#749, #751); the gate reaches the Eido Helper's own LaunchAgent over a Unix socket, and core never sees a credential. Nothing writes to the calendar on this path.
 
 Core environment:
 
@@ -281,13 +281,15 @@ Run this once on the Mac, against a synthetic calendar and a synthetic reminder 
 
    Pass: `apple-eventkit` is healthy. Record the health and its reason.
 
-3. **Find the calendar id.** Run the Helper by hand and read the output on screen. It lists every calendar on the Mac, so do not paste it. Copy the id of `Eido synthetic` only:
+3. **Find the calendar id.** Ask the Helper's agent directly, as yourself, over its socket (one length-prefixed JSON frame each way, see the Helper README's Framing), and read the output on screen. It lists every calendar on the Mac, so do not paste it. Copy the id of `Eido synthetic` only:
 
    ```bash
-   echo '{"operation":"list_calendars","args":{}}' | "$HOME/Library/Application Support/eido-dev/helper/eido-helper"
+   node -e 'const [sock, req] = process.argv.slice(1); const s = require("node:net").connect(sock); const body = Buffer.from(JSON.stringify({ op: "eventkit", request: JSON.parse(req) })); const head = Buffer.alloc(4); head.writeUInt32BE(body.length); s.write(Buffer.concat([head, body])); const out = []; s.on("data", (c) => out.push(c)); s.on("end", () => console.log(Buffer.concat(out).subarray(4).toString()))' \
+     "$HOME/Library/Application Support/eido-dev/run/eventkit-helper/helper.sock" \
+     '{"operation":"list_calendars","args":{}}'
    ```
 
-   Use the path where you installed the Helper. Do the same with `list_reminder_lists` for the reminder list's id.
+   Use your stack directory if it is not the default. Do the same with `list_reminder_lists` for the reminder list's id. Send reads only: step 7 explains why writes go through the gate.
 
 4. **Read only that calendar.** Set core's `EIDO_APPLE_CALENDARS` to that one id and restart core. Add one synthetic event inside the window, starting tomorrow. After the next sync (up to five minutes), core's log, `~/Library/Logs/eido-dev/core.log` on the default stack, has an `apple_calendar_synced` line for that calendar. Pass: `fetched` and `ingested` are both 1, and no other calendar appears in the log. Events are stored only when an entity exists (see above); with none, `ingested` is 0. Record the counts.
 5. **Overlapping events (#774).** Add a synthetic event that started 15 days ago and ends tomorrow. Run `list_events` by hand as in step 3, with `{"operation":"list_events","args":{"calendarId":"<id>","start":"<14 days ago, ISO 8601 with a timezone>","end":"<180 days ahead, same form>"}}`, and count the events without reading them. Pass: the count includes the long event. After the next sync, `ingested` includes it. Delete that event in Calendar.app and wait for the next sync. Pass: the `apple_calendar_synced` line shows `retired` 1.

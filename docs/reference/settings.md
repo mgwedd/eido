@@ -600,7 +600,7 @@ The path of the Eido Helper (Swift, EventKit) the gate uses for Apple Calendar.
 - Default: unset.
 - Values: an absolute path; set it together with `EIDO_EVENTKIT_HELPER_SHA256`. `pnpm install:eventkit-helper` prints both lines; they go in `stack.env` under the stack directory (`~/Library/Application Support/eido-dev/stack.env` by default).
 - Change: the local setup command only (the settings API refuses it).
-- Risk: high. The gate runs this binary; the pin below is what makes that safe.
+- Risk: high. launchd runs this binary as the Helper's own LaunchAgent, and the gate checks it on disk and asks the running agent for its hash before every call; the pin below is what makes that safe.
 
 ### `EIDO_EVENTKIT_HELPER_SHA256`
 
@@ -610,6 +610,15 @@ The pin of the EventKit helper binary.
 - Values: 64 lowercase hex characters.
 - Change: the local setup command only.
 - Risk: high; the gate refuses a binary that does not match.
+
+### `EIDO_EVENTKIT_HELPER_SOCKET`
+
+The Unix socket of the Eido Helper's LaunchAgent (`com.eido.eventkit-helper`), which the gate connects to for Apple Calendar and Reminders (ADR 0020).
+
+- Default: set by the stack to `<stack dir>/run/eventkit-helper/helper.sock` whenever `EIDO_EVENTKIT_HELPER` is set on macOS; unset otherwise.
+- Values: an absolute socket path of at most 103 bytes.
+- Change: set by the stack; `pnpm install:eventkit-helper` loads the agent on the same path. Not read under the plane split, where the session bridge serves EventKit.
+- Risk: high. The gate refuses to start when the socket, or any directory above it, is not its own user's or root's or others can write it, and checks again before every connect.
 
 ## Assistant connector
 

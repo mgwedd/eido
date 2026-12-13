@@ -103,6 +103,10 @@ import {
   type Signal,
   type Started,
 } from "./supervise.ts"
+import {
+  eventKitAgentStatusLine,
+  readEventKitAgentState,
+} from "./eventkit-helper-agent.ts"
 
 export type LaunchOptions = {
   logFile: string
@@ -960,6 +964,17 @@ async function status(deps: Deps, flags: Flags): Promise<number> {
     deps.out(`url: ${config.url}`)
   }
   deps.out(agentStatusLine(await readAgentState(deps)))
+  // The Helper's own LaunchAgent (#1263), once the stack points the gate at its socket.
+  const gateSpec = config.processes.find((spec) => spec.name === "gate")
+  if (
+    deps.uid !== undefined &&
+    gateSpec?.env["EIDO_EVENTKIT_HELPER_SOCKET"] !== undefined
+  )
+    deps.out(
+      eventKitAgentStatusLine(
+        await readEventKitAgentState({ ...deps, uid: deps.uid })
+      )
+    )
   return healthy === expected && serveCode === 0 ? 0 : 1
 }
 

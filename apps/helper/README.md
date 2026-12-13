@@ -4,13 +4,15 @@ The macOS 14+ native adapter for Apple Calendar and Reminders, tracked by #749
 (part of #79). It uses EventKit and contains no network client, credentials,
 delete operation, or package dependencies. It also runs Apple's on-device
 language model for core, with no network and no Private Cloud Compute (see
-[On-device model](#on-device-model)). In request mode the gate starts a fresh
-process for each operation, with private anonymous stdin/stdout pipes, and checks
-the response against the shared schemas. Read operations reach it through the
-gate's read client; writes run only after the gate verifies signed approval. In
-[session bridge mode](#session-bridge-mode) (#825) the same executable runs as an
-agent in the owner's login session and serves a fixed table of operations on a
-Unix socket to the gate's OS user only.
+[On-device model](#on-device-model)). The gate never starts it (#1263,
+[ADR 0020](../../docs/adr/0020-helper-launchagent.md)): on the login stack it runs as
+its own LaunchAgent, `com.eido.eventkit-helper` (`eido-helper --eventkit-agent`), and
+serves the EventKit operations and its build hash on a Unix socket to its own user
+only. The gate checks each request and response against the shared schemas. Read
+operations reach it through the gate's read client; writes run only after the gate
+verifies signed approval. In [session bridge mode](#session-bridge-mode) (#825), under
+the plane split, the same executable runs as an agent in the owner's login session
+and serves a wider fixed table of operations to the gate's OS user only.
 
 ## Build and permission setup
 
@@ -21,10 +23,17 @@ swift build --package-path apps/helper -c release
 swift test --package-path apps/helper
 ```
 
-For the dev stack, `pnpm install:eventkit-helper` does the build, the install below and the hash in one step
-([`scripts/install-eventkit-helper.ts`](../../scripts/install-eventkit-helper.ts)). It prints the two
-`stack.env` lines (they go in `~/Library/Application Support/eido-dev/stack.env`, or in `$EIDO_STACK_DIR/stack.env`)
-and the next steps: restart, then `pnpm stack:gate connect apple-eventkit`. It takes another absolute install directory as its one argument. Run it again after a Helper change.
+For the dev stack, `pnpm install:eventkit-helper` does the build, the install below, the hash and the
+LaunchAgent in one step ([`scripts/install-eventkit-helper.ts`](../../scripts/install-eventkit-helper.ts)). It
+writes `~/Library/LaunchAgents/com.eido.eventkit-helper.plist` and (re)loads it, so launchd runs
+`eido-helper --eventkit-agent --socket <stack dir>/run/eventkit-helper/helper.sock` now and at every
+login, restarting it ten seconds after it exits; it makes that socket's directory with mode `0700`.
+It prints the two `stack.env` lines (they go in `~/Library/Application Support/eido-dev/stack.env`, or
+in `$EIDO_STACK_DIR/stack.env`) and the next steps: `pnpm install:eventkit-helper --authorize`, restart,
+then `pnpm stack:gate connect apple-eventkit`. It takes another absolute install directory as its
+one argument. Run it again after a Helper change: it reloads the agent from the new bytes.
+`pnpm stack:status` shows whether the agent is loaded. The agent logs to
+`~/Library/Logs/eido-dev/eventkit-helper.{out,err}.log`; a start it refuses is named there by its code.
 
 The executable is `apps/helper/.build/release/eido-helper`. Its executable Mach-O
 contains an embedded Info.plist with the EventKit full-access privacy descriptions.
@@ -55,33 +64,42 @@ resolved target, then launches the resolved executable. Directory aliases such a
 Swift's `.build/release` remain usable when their containing directories are safe.
 When using stack commands, these gate-only keys can also be stored in the local
 `stack.env`; the settings API refuses changes to the executable path and its pin.
-Do not configure a Helper socket: core uses the gate's HTTP data-plane read routes
+Core never talks to the Helper: it uses the gate's HTTP data-plane read routes
 `GET /apple/calendars`, `/apple/reminder-lists`, `/apple/events`, and
-`/apple/reminders`; only the gate launches the native executable. The Apple read
-client allows 35 seconds per call, covering the native runner's 30-second limit.
-The gate runs at most four Helper processes at once and refuses a call beyond that
-with `unavailable` instead of queueing it. Each Helper runs in its own process
-group, and a timeout kills the whole group, including anything the Helper started.
-If the gate dies mid-request, the Helper notices its parent exit and quits at
-once; `--authorize` is not watched.
-(ADR 0006, #773).
+`/apple/reminders`, and only the gate connects to the agent's socket. The stack sets
+the gate's `EIDO_EVENTKIT_HELPER_SOCKET` to `<stack dir>/run/eventkit-helper/helper.sock`
+whenever `EIDO_EVENTKIT_HELPER` is set. The gate refuses a socket, or any directory
+above it, that is not its own user's or root's, or that others can write, at start
+and again before every connect; the socket may be absent at start. Before every call
+it checks the pinned binary on disk as above and asks the agent for its build hash
+(`status`), and sends nothing more unless that equals the pin: an agent still running
+an old build is refused (`unavailable`) until it reloads. The socket carries no
+credential. The Apple read client allows 35 seconds per call, covering the agent's
+30-second limit per EventKit call. The gate has at most four calls open at once and
+refuses one beyond that with `unavailable` instead of queueing it. When nothing
+answers on the socket (the agent is not loaded, or is restarting) the call is
+`session_unavailable`: the connector is marked unavailable without counting a
+failure, and `connect apple-eventkit` says to load the agent
+([ADR 0020](../../docs/adr/0020-helper-launchagent.md)).
 
 The Helper needs full Calendar and Reminder access. The owner explicitly grants
-access before enabling the connector. The setup command is `eido-helper --authorize`:
+access before enabling the connector:
 
 ```sh
-"$HOME/Library/Application Support/eido-dev/helper/eido-helper" --authorize
+pnpm install:eventkit-helper --authorize
 ```
 
-It may display the macOS privacy prompts. Its only stdout is
-`{"calendars":true,"reminders":true}` (each value reflects the actual grant).
-Do not run it from a terminal and expect the gate to be covered: macOS credits a
-terminal run to the terminal app, not to the Helper or the gate. A grant made from
-a `launchctl submit` job, which shows the real prompts, did not cover the gate either:
-the gate's LaunchAgent runs node, the gate spawns the Helper, and macOS attributed
-the access to node, so `connect apple-eventkit` still returned `auth_failed`. How the
-gate gets Calendar and Reminder access is open (#1259). Rebuilding, moving, signing,
-or changing launch context can require a fresh grant.
+It builds nothing. It loads `eido-helper --authorize` as a one-shot launchd job
+(`com.eido.eventkit-helper.authorize`), so macOS shows its privacy prompts for
+eido-helper and records the grant for eido-helper, the process the agent runs. It
+waits up to five minutes for the answer, prints each grant as allowed or refused,
+then unloads the job and removes its plist. The Helper's only stdout for
+`--authorize` is `{"calendars":true,"reminders":true}` (each value reflects the
+actual grant). Running `eido-helper --authorize` from a terminal does not cover the
+agent: macOS credits a terminal run to the terminal app. A Helper the gate spawned
+was credited to node, which is why the gate no longer starts it (#1259, #1263).
+Rebuilding, moving or signing the Helper can require a fresh grant; the agent opens
+EventKit afresh for each call, so a new grant needs no restart.
 Normal protocol requests never request permission: they return `permission_denied`
 unless the relevant full-access grant already exists. Permissions can also be
 reviewed in System Settings, Privacy & Security, Calendars and Reminders.
@@ -208,11 +226,14 @@ Only a signed Helper with the Calendar grant, reading a real calendar, can show:
 That is the accepted limit of the automated work: these six points stay with the
 owner's run, recorded in #766, and are not claimed by any test.
 
-## One-request process protocol
+## EventKit request protocol
 
-Write one UTF-8 JSON object to stdin, then close stdin. The process writes one
-JSON object and a newline to stdout and exits. There are no protocol logs or native
-error details. Requests and responses are each limited to 1 MiB. Unknown fields,
+The gate sends one EventKit request as the `request` of an `eventkit` frame on the
+agent's socket (or the session bridge's, see [Operations](#operations)), and the
+answer is one JSON object. There is no stdin mode: started without
+`--eventkit-agent`, `--bridge` or `--authorize`, the Helper prints
+`{"ok":false,"code":"invalid_request"}` and exits 1. There are no protocol logs or
+native error details. Requests and responses are each limited to 1 MiB. Unknown fields,
 unknown operations, invalid types, invalid dates, and missing required fields are
 rejected. No operation accepts a token or approval signature; approval verification
 belongs to the gate.
@@ -389,7 +410,7 @@ answers `timeout` (it may have run), the same code as a child killed at its own
 deadline; no new child starts once they have been ended. The bridge then deletes
 its private copy of the file helper and exits 0. The signals are handled on a
 queue of their own, so an EventKit call holding the main actor does not delay
-them. Request mode is unchanged and still exits when the gate exits.
+them.
 
 Each child (osascript for Things, the file helper) is started with `posix_spawn`
 as the leader of its own process group, with default signal dispositions, an
@@ -445,7 +466,7 @@ are refused with `invalid_request`, and an unknown `op` with `unknown_op`. An
 
 | `op`            | Fields                                        | What runs                                                 |
 | --------------- | --------------------------------------------- | --------------------------------------------------------- |
-| `eventkit`      | `request`: a request-mode object              | the request-mode service, in process                      |
+| `eventkit`      | `request`: an EventKit request object         | the EventKit request service, in process                  |
 | `things`        | `script`, `sha256`, `argv` (array of strings) | a pinned Things script through `osascript -`              |
 | `file`          | `request`: a file-helper request              | the pinned file helper                                    |
 | `messages_send` | `to`, `service`, `text`, `idempotencyKey`     | the one pinned Messages send script through `osascript -` |
@@ -486,10 +507,10 @@ check and the EventKit request also use two connections, so a bridge restarted
 between them is not noticed until the next request. The bridge's own `getpeereid`
 check and the socket's file-system trust remain what keeps another account out.
 
-**`eventkit`.** The response is exactly the request-mode response
+**`eventkit`.** The response is exactly the EventKit agent's response
 (`{"ok":true,"result":...}` or `{"ok":false,"code":"..."}`) for the same
 `{"operation":...,"args":...}` object, with the same validation, bounds, and
-codes as the [one-request protocol](#one-request-process-protocol). The EventKit
+codes as the [EventKit request protocol](#eventkit-request-protocol). The EventKit
 store is opened on the first `eventkit` request, so a bridge that never serves one
 never opens EventKit.
 
@@ -636,7 +657,9 @@ an unknown outcome. The gate's own execution log is the first guard against a
 repeat; the journal is the second, at the point that can no longer be undone.
 
 It is one file per key in `--idempotency-dir`, or in the user's cache directory when
-the flag is absent, in a directory named `eido-idempotency`. The name is the
+the flag is absent, in a directory named `eido-idempotency` (the bridge) or
+`eido-helper-idempotency` (the EventKit agent, whose LaunchAgent passes no
+`--idempotency-dir`). The name is the
 SHA-256 of the key, so a key never becomes a path. The directory's parent is
 checked as the file helper's copy directory is (owned by the user, no group or
 other write bit, no unsafe ancestor, no foreign ACL entry, a local volume), and the
@@ -823,7 +846,7 @@ OS messages. Bridge codes are `invalid_request`, `unknown_op`, `unknown_script`,
 `frame_too_large`, `automation_denied`, `root_not_approved`, `timeout` (the write may have run: a Things script over its time
 or output limit, an EventKit call over 30 seconds, or a repeat of a key whose first
 attempt has no recorded outcome), and `unavailable`; `eventkit` responses
-also carry the request-mode codes. A refused request ends only its own connection.
+also carry the EventKit request codes. A refused request ends only its own connection.
 
 ### What the tests do not prove
 
