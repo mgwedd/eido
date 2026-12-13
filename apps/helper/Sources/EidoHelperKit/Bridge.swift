@@ -471,7 +471,7 @@ public enum ThingsScripts {
     "add-project": .init(
       sha256: "7249f51cb0579ffbd0b0e3318a9922ee3c428c3870ed91e90d7ecdcbbb3aa5ed", argc: 7),
     "add-todo": .init(
-      sha256: "8119fc71699fd4af98cfbdbbc157913ed944a35b2b3e343e3ee1224082bfd5ea", argc: 6),
+      sha256: "e78cd5d0e9c8fd1b697799c000ea9c95d5d824784d7721a07255e3b899ab341b", argc: 8),
     "cancel-todo": .init(
       sha256: "43aee049e865ca8281dfbbe4dd9632f580aac13a507eda3619090a3fbb65225a", argc: 1),
     "complete-todo": .init(

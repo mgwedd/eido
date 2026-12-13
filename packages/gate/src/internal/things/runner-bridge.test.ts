@@ -63,7 +63,7 @@ const stdout = (bytes: Buffer): FakeAnswer => ({
 
 // The SHA-256 of each script as the bridge's table in apps/helper/README.md lists it.
 const ADD_TODO_SHA256 =
-  "8119fc71699fd4af98cfbdbbc157913ed944a35b2b3e343e3ee1224082bfd5ea"
+  "e78cd5d0e9c8fd1b697799c000ea9c95d5d824784d7721a07255e3b899ab341b"
 const LIST_AREAS_SHA256 =
   "9a55833b22dc537d9472b9f97e625d0c24f898e88bb9ce275bc47dbc193ef390"
 

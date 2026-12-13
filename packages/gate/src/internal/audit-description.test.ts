@@ -40,6 +40,19 @@ describe("describeIntent", () => {
     expect(describeIntent(json(intent))).toBe("Added a to-do in Things")
   })
 
+  it("describes a to-do placed in a project or an area without the id", () => {
+    for (const placement of [
+      { project: "Pr0jectIdAbCdEfGhIjKlM" },
+      { area: "Ar3aIdAbCdEfGhIjKlMnOp" },
+    ]) {
+      const intent = sample("things.add_todo", {
+        title: "Call the landlord",
+        ...placement,
+      })
+      expect(describeIntent(json(intent))).toBe("Added a to-do in Things")
+    }
+  })
+
   it.each([
     ["email.label", "Changed labels on 1 message"],
     ["email.untrash", "Restored 1 message from trash"],

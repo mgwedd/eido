@@ -74,10 +74,25 @@ on run argv
   if (count of argv) is greater than or equal to 6 then
     set todoUrl to item 6 of argv
   end if
+  set todoProject to ""
+  if (count of argv) is greater than or equal to 7 then
+    set todoProject to item 7 of argv
+  end if
+  set todoArea to ""
+  if (count of argv) is greater than or equal to 8 then
+    set todoArea to item 8 of argv
+  end if
 
   set opened to false
   try
     tell application "Things3"
+      -- An unknown project or area id fails here, before anything is created.
+      if todoProject is not "" then
+        if not (exists project id todoProject) then error "unknown project"
+      end if
+      if todoArea is not "" then
+        if not (exists area id todoArea) then error "unknown area"
+      end if
       if todoUrl is not "" then
         if todoUrl does not start with "things:///add?" then error "unexpected Things URL"
         set cutoff to current date
@@ -91,6 +106,8 @@ on run argv
         set newTodo to to do id createdId
       else
         set newTodo to make new to do at list "Inbox" with properties {name:todoTitle}
+        -- The to-do exists from here, so a later failure is an unknown outcome too.
+        set opened to true
       end if
       if todoNotes is not "" then
         set notes of newTodo to todoNotes
@@ -111,6 +128,11 @@ on run argv
         if parsedWhen is not missing value then
           schedule newTodo for parsedWhen
         end if
+      end if
+      if todoProject is not "" then
+        set project of newTodo to project id todoProject
+      else if todoArea is not "" then
+        set area of newTodo to area id todoArea
       end if
       return id of newTodo
     end tell
