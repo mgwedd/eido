@@ -620,6 +620,8 @@ describe("entity at ingestion", () => {
     seedInbox(gmail, 2)
     await syncGmailLabel(db, client, "INBOX", config, account)
     const before = cursor()
+    // With a second entity none is the only one, so nothing stands in for the assignment.
+    await profile.createEntity({ kind: "company", name: "Other", tag: "OT" })
     await profile.unassignAccount("gmail", ACCOUNT)
     seedInbox(gmail, 2, 3)
     gmail.requests.length = 0

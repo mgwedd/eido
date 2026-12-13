@@ -189,6 +189,8 @@ describe("default entity", () => {
       name: "Default",
       tag: "default",
     })
+    // With two entities none is the default until the owner picks one.
+    await audited.createEntity({ kind: "company", name: "Other", tag: "other" })
     expect((await call("GET", "/default-entity")).json.entityId).toBeNull()
     expect(
       await call("PUT", "/default-entity", { entityId: entity.id })
@@ -212,11 +214,12 @@ describe("default entity", () => {
     })
     expect(entries.map((entry) => entry.action)).toEqual([
       "entity.create",
+      "entity.create",
       "defaultEntity",
       "defaultEntity",
     ])
-    const setAudit = entries[1]
-    const clearAudit = entries[2]
+    const setAudit = entries[2]
+    const clearAudit = entries[3]
     expect(setAudit?.beforeHash).toBeNull()
     expect(setAudit?.subjectHash).toMatch(/^[0-9a-f]{64}$/)
     expect(setAudit?.afterHash).toMatch(/^[0-9a-f]{64}$/)
