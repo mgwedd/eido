@@ -9,7 +9,10 @@ export default defineConfig({
   // Mirror the "@/*" path alias from tsconfig.json.
   resolve: { alias: { "@": fileURLToPath(new URL(".", import.meta.url)) } },
   test: {
-    setupFiles: ["./test/no-real-fetch.ts"],
+    setupFiles: [
+      "./test/no-real-fetch.ts",
+      "./test/enrolled-credentials-stub.ts",
+    ],
     coverage: {
       provider: "v8",
       include: [

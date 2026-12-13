@@ -1,3 +1,4 @@
+import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateApiError,
@@ -25,7 +26,7 @@ export type FileRootsDevice = {
 
 export function browserFileRootsDevice(): FileRootsDevice {
   return {
-    getCredential: (options) => navigator.credentials.get(options),
+    getCredential: getEnrolledPasskey,
     rpId: window.location.hostname,
   }
 }

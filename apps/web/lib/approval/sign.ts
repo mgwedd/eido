@@ -1,3 +1,4 @@
+import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateApiError,
@@ -145,7 +146,7 @@ export async function signApproval(
   if (prepared === undefined) return failure("payload_changed", PAYLOAD_CHANGED)
   let credential: Credential | null
   try {
-    credential = await navigator.credentials.get({
+    credential = await getEnrolledPasskey({
       ...(await assertionOptions(prepared, window.location.hostname)),
       signal,
     })

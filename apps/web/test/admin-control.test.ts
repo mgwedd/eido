@@ -10,6 +10,7 @@ import {
 } from "@/lib/admin/control"
 import { anyJson } from "@/lib/admin/gate"
 import { FAKE_ASSERTION, FakeCredential, stubPasskey } from "./admin-webauthn"
+import { ENROLLED_ID, offeredIds } from "./enrolled-credentials-stub"
 
 // Hash and challenge computed with Python hashlib over the same canonical text and array.
 const prepared: GateControlPrepared = {
@@ -163,6 +164,9 @@ describe("submitControl", () => {
     const options = get.mock.calls[0] as unknown as [CredentialRequestOptions]
     expect(options[0].publicKey?.userVerification).toBe("required")
     expect(options[0].publicKey?.rpId).toBe(window.location.hostname)
+    expect(offeredIds(options[0].publicKey?.allowCredentials)).toEqual([
+      [...ENROLLED_ID],
+    ])
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(JSON.parse(typeof init.body === "string" ? init.body : "")).toEqual({
       setupToken: "typed later",

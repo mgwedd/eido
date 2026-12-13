@@ -1193,6 +1193,17 @@ describe("phone sign-in", () => {
     ).toEqual(["$.token: unknown key"])
   })
 
+  test("credential status lists the passkeys to offer, as base64url ids", () => {
+    const base = { enrolled: true, revoked: false, sessionExpiresAt: null }
+    expect(
+      validateGateCredentialStatus({ ...base, allowCredentials: ["ST9c-_Z"] })
+        .ok
+    ).toBe(true)
+    expect(
+      validateGateCredentialStatus({ ...base, allowCredentials: ["a+b/"] }).ok
+    ).toBe(false)
+  })
+
   test("credential status needs an explicit null when there is no session", () => {
     expect(
       validateGateCredentialStatus({

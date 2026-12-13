@@ -25,6 +25,7 @@ import {
   stubWebAuthnGlobals,
 } from "./push-device"
 import { stubIphone } from "./platform"
+import { ENROLLED_ID, offeredIds } from "./enrolled-credentials-stub"
 
 const subscription = { endpoint, p256dh, auth }
 const bytes = (base64url: string) => [...Buffer.from(base64url, "base64url")]
@@ -142,6 +143,12 @@ describe("browserPushDevice", () => {
     expect(await device.pushManager()).toBe(pushManager)
     await device.getCredential({ publicKey: { challenge: new ArrayBuffer(1) } })
     expect(get).toHaveBeenCalledTimes(1)
+    expect(
+      offeredIds(
+        (get.mock.calls[0] as unknown as [CredentialRequestOptions])[0]
+          .publicKey?.allowCredentials
+      )
+    ).toEqual([[...ENROLLED_ID]])
     expect(device.rpId).toBe(window.location.hostname)
   })
 

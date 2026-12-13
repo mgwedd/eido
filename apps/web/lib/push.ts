@@ -1,3 +1,4 @@
+import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateApiError,
@@ -66,7 +67,7 @@ export function browserPushDevice(): PushDevice {
     permission: () => Notification.permission,
     requestPermission: () => Notification.requestPermission(),
     pushManager: async () => (await navigator.serviceWorker.ready).pushManager,
-    getCredential: (options) => navigator.credentials.get(options),
+    getCredential: getEnrolledPasskey,
     rpId: typeof window === "undefined" ? "" : window.location.hostname,
   }
 }
