@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest"
 
 import {
+  catalogConnectorRows,
   connectorRow,
   connectorSummary,
   formatProbe,
@@ -132,5 +133,51 @@ describe("connectorSummary", () => {
     expect(connectorSummary([{ ...protonMailOpen, enabled: false }])).toBe(
       "1 manifest pinned · 0 breakers open"
     )
+  })
+})
+
+describe("catalogConnectorRows", () => {
+  test("a fresh install lists every built-in connector as Not connected, with setup where the web app has one", () => {
+    const rows = catalogConnectorRows([], NOW)
+    expect(
+      rows.map((row) => [row.name, row.status, row.connect?.href ?? null])
+    ).toEqual([
+      ["Gmail", "Not connected", "/admin/connectors#connector-gmail"],
+      ["Drive", "Not connected", "/admin/connectors#connector-drive"],
+      [
+        "Proton Mail (Bridge)",
+        "Not connected",
+        "/admin/connectors#connector-proton-mail",
+      ],
+      [
+        "Proton Calendar (invitations via Bridge)",
+        "Not connected",
+        "/admin/connectors#connector-proton-mail",
+      ],
+      ["SimpleFIN", "Not connected", "/admin/connectors#connector-simplefin"],
+      ["Local folders", "Not connected", "/admin/connectors#connector-files"],
+      ["Things", "Not connected", null],
+      ["Apple Calendar & Reminders", "Not connected", null],
+      ["Messages", "Not connected", null],
+    ])
+    expect(rows[0]).toMatchObject({
+      dot: "not-connected",
+      detail: "",
+      connect: {
+        href: "/admin/connectors#connector-gmail",
+        label: "Connect",
+      },
+    })
+  })
+  test("a reported connector keeps the gate's row and offers no connect link", () => {
+    const gmailRow = catalogConnectorRows([gmail], NOW)[0]
+    expect(gmailRow).toEqual({
+      id: "gmail",
+      name: "Gmail",
+      dot: "healthy",
+      status: "Healthy",
+      detail: "Synced 32 min ago",
+      connect: null,
+    })
   })
 })

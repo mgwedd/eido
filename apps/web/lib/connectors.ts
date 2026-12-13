@@ -9,23 +9,94 @@ export type Health = Connector["health"]
 
 export const CONNECTORS_URL = "/api/gate/connector-settings"
 
-/** Display names for the connectors the gate pins today; any other name is shown as sent. */
-const DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  gmail: "Gmail",
-  "proton-mail": "Proton Mail (Bridge)",
-  "proton-calendar": "Proton Calendar (invitations via Bridge)",
-  drive: "Drive",
-  things: "Things",
-  "apple-eventkit": "Apple Calendar & Reminders",
-  files: "Local folders",
-  messages: "Messages",
+/** Where a connector is set up: its card on the Admin connectors page. */
+export type ConnectorSetup = {
+  href: string
+  /** The action's label once the gate reports the connector: Local folders are managed, the rest reconnected. */
+  connectedLabel: "Reconnect" | "Manage"
 }
+
+export type CatalogEntry = {
+  /** The name the gate uses for the connector. */
+  id: string
+  name: string
+  /** Null for connectors the Helper on the Mac provides: nothing in the web app sets them up. */
+  setup: ConnectorSetup | null
+}
+
+/** The anchor id of a connector's card on `/admin/connectors`. */
+export function connectorAnchor(id: string): string {
+  return `connector-${id}`
+}
+
+const adminSetup = (
+  id: string,
+  connectedLabel: ConnectorSetup["connectedLabel"] = "Reconnect"
+): ConnectorSetup => ({
+  href: `/admin/connectors#${connectorAnchor(id)}`,
+  connectedLabel,
+})
+
+/**
+ * Every built-in connector, in the order the Connectors page lists them. The gate reports only the
+ * connectors already pinned, so this list is what makes the rest reachable. Proton Mail and
+ * Proton Calendar share Bridge, so they share its card.
+ */
+export const CONNECTOR_CATALOG: readonly CatalogEntry[] = [
+  { id: "gmail", name: "Gmail", setup: adminSetup("gmail") },
+  { id: "drive", name: "Drive", setup: adminSetup("drive") },
+  {
+    id: "proton-mail",
+    name: "Proton Mail (Bridge)",
+    setup: adminSetup("proton-mail"),
+  },
+  {
+    id: "proton-calendar",
+    name: "Proton Calendar (invitations via Bridge)",
+    setup: adminSetup("proton-mail"),
+  },
+  { id: "simplefin", name: "SimpleFIN", setup: adminSetup("simplefin") },
+  { id: "files", name: "Local folders", setup: adminSetup("files", "Manage") },
+  { id: "things", name: "Things", setup: null },
+  { id: "apple-eventkit", name: "Apple Calendar & Reminders", setup: null },
+  { id: "messages", name: "Messages", setup: null },
+]
+
+/** Display names for the built-in connectors; any other name is shown as sent. */
+const DISPLAY_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
+  CONNECTOR_CATALOG.map((entry) => [entry.id, entry.name])
+)
 
 /** Proton Mail and Proton Calendar both go through Proton Bridge, so they share its health. */
 const BRIDGE_CONNECTORS: readonly string[] = ["proton-mail", "proton-calendar"]
 
 export function displayName(name: string): string {
   return DISPLAY_NAMES[name] ?? name
+}
+
+/** One line of the catalog merged with what the gate reports; `connector` is absent when the gate has no row. */
+export type CatalogRow = CatalogEntry & { connector: Connector | undefined }
+
+/**
+ * Every catalog entry in catalog order, each with the gate's row for it, then any connector the
+ * gate reports that the catalog does not know, as sent.
+ */
+export function catalogRows(reported: readonly Connector[]): CatalogRow[] {
+  const known = new Set(CONNECTOR_CATALOG.map((entry) => entry.id))
+  return [
+    ...CONNECTOR_CATALOG.map((entry) => ({
+      ...entry,
+      connector: reported.find((c) => c.name === entry.id),
+    })),
+    ...reported
+      .filter((c) => !known.has(c.name))
+      .map((c) => ({
+        id: c.name,
+        name: displayName(c.name),
+        setup: null,
+        connector: c,
+      })),
+  ]
 }
 
 /** True when the gate reports a session-bound connector as unreachable while the owner is signed out on the Mac. */

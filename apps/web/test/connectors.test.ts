@@ -5,6 +5,8 @@ import {
   disabledByDrift,
   displayName,
   loadConnectors,
+  catalogRows,
+  connectorAnchor,
   healthLabel,
   invitationsWait,
   sessionNotice,
@@ -135,5 +137,64 @@ describe("loadConnectors", () => {
       status: "ready",
       connectors: [gmail],
     })
+  })
+})
+
+describe("catalogRows", () => {
+  test("lists the nine built-in connectors in catalog order when the gate reports none", () => {
+    expect(catalogRows([]).map((row) => row.name)).toEqual([
+      "Gmail",
+      "Drive",
+      "Proton Mail (Bridge)",
+      "Proton Calendar (invitations via Bridge)",
+      "SimpleFIN",
+      "Local folders",
+      "Things",
+      "Apple Calendar & Reminders",
+      "Messages",
+    ])
+  })
+  test("attaches the gate's row by name, whatever order the gate sent", () => {
+    const rows = catalogRows([protonMailOpen, gmail])
+    expect(rows.find((row) => row.id === "gmail")?.connector).toBe(gmail)
+    expect(rows.find((row) => row.id === "proton-mail")?.connector).toBe(
+      protonMailOpen
+    )
+    expect(rows.find((row) => row.id === "drive")?.connector).toBeUndefined()
+  })
+  test("a connector the catalog does not know follows the catalog, under its own name", () => {
+    const unknown = { ...gmail, name: "future-thing" }
+    const rows = catalogRows([unknown])
+    expect(rows).toHaveLength(10)
+    expect(rows.at(-1)).toMatchObject({
+      id: "future-thing",
+      name: "future-thing",
+      setup: null,
+      connector: unknown,
+    })
+  })
+  test("Admin-set-up connectors point at their card; Local folders is managed; Helper ones have no setup", () => {
+    const setups = Object.fromEntries(
+      catalogRows([]).map((row) => [row.id, row.setup])
+    )
+    expect(setups["gmail"]).toEqual({
+      href: "/admin/connectors#connector-gmail",
+      connectedLabel: "Reconnect",
+    })
+    expect(setups["proton-calendar"]).toEqual({
+      href: "/admin/connectors#connector-proton-mail",
+      connectedLabel: "Reconnect",
+    })
+    expect(setups["files"]).toEqual({
+      href: "/admin/connectors#connector-files",
+      connectedLabel: "Manage",
+    })
+    expect(setups["things"]).toBeNull()
+    expect(setups["apple-eventkit"]).toBeNull()
+    expect(setups["messages"]).toBeNull()
+  })
+  test("SimpleFIN has a display name, and the anchor is the gate name behind a prefix", () => {
+    expect(displayName("simplefin")).toBe("SimpleFIN")
+    expect(connectorAnchor("simplefin")).toBe("connector-simplefin")
   })
 })

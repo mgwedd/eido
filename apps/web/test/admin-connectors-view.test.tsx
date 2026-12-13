@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AdminConnectorsView } from "../components/admin-connectors-view"
+import { CONNECTOR_CATALOG } from "../lib/connectors"
 import { AdminProvider } from "../components/admin-step-up"
 import { FAKE_ASSERTION, FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
@@ -693,5 +694,49 @@ describe("Google client ID checklist", () => {
     })
     await click(gmailCard, "Copy")
     expect(writeText).toHaveBeenCalledWith(REDIRECT_URI)
+  })
+})
+
+describe("setup anchors", () => {
+  it("every catalog setup link lands on a card of the Admin page", async () => {
+    stubGate([])
+    await render()
+    const targets = CONNECTOR_CATALOG.flatMap((entry) =>
+      entry.setup === null ? [] : [entry.setup.href]
+    )
+    expect(targets).toHaveLength(6)
+    for (const href of targets) {
+      const [path, hash] = href.split("#")
+      expect(path).toBe("/admin/connectors")
+      expect(
+        container
+          .querySelector(`#${CSS.escape(hash ?? "")}`)
+          ?.getAttribute("role")
+      ).toBe("group")
+    }
+    expect(
+      container
+        .querySelector("#connector-proton-mail")
+        ?.getAttribute("aria-label")
+    ).toBe("Proton (Bridge)")
+    expect(
+      container.querySelector("#connector-files")?.getAttribute("aria-label")
+    ).toBe("Local folders")
+  })
+
+  it("scrolls to the card named by the address once the cards are loaded", async () => {
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    window.history.replaceState(
+      null,
+      "",
+      "/admin/connectors#connector-simplefin"
+    )
+    stubGate([])
+    await render()
+    expect(scrolled).toHaveBeenCalledTimes(1)
+    expect(scrolled.mock.contexts[0]).toBe(
+      container.querySelector("#connector-simplefin")
+    )
   })
 })
