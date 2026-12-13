@@ -6,7 +6,7 @@ Eido is a local-first executive assistant. Only the gate (`packages/gate`) holds
 
 ```
 apps/web               Next.js + shadcn/ui PWA, dark by default
-apps/helper            Eido Helper (Swift, EventKit): placeholder
+apps/helper            Eido Helper (Swift): EventKit, Messages and file helpers
 packages/schemas       JSON Schema source of truth for intents and extractions; codegen to src/generated
 packages/gate          tokens, policy, executor, audit (strict dependency allowlist)
 packages/core          connectors, sync, index, context assembly, inference queue
