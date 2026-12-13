@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiCollection",
+  "description": "A named collection of documents. A conversation can be bound to one, and search and counts can be filtered to it. documentCount counts live members; removing a document from the collection does not delete its bytes.",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "\\S"
+    },
+    "documentCount": { "type": "integer", "minimum": 0 },
+    "createdAt": { "type": "string", "minLength": 1, "maxLength": 40 }
+  },
+  "required": ["id", "name", "documentCount", "createdAt"],
+  "additionalProperties": false
+}

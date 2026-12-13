@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiConversationList",
+  "description": "Ask threads, most recently active first. collectionId is the collection the thread is bound to, or null for a thread over all documents. nextOffset is the offset of the next page, or null on the last page.",
+  "type": "object",
+  "properties": {
+    "conversations": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "createdAt": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "lastActivityAt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "collectionId": {
+            "oneOf": [
+              { "type": "string", "minLength": 1, "maxLength": 100 },
+              { "type": "null" }
+            ]
+          }
+        },
+        "required": ["id", "createdAt", "lastActivityAt", "collectionId"],
+        "additionalProperties": false
+      }
+    },
+    "nextOffset": {
+      "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }]
+    }
+  },
+  "required": ["conversations", "nextOffset"],
+  "additionalProperties": false
+}
