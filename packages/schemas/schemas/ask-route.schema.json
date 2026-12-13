@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AskRoute",
+  "description": "How Ask handled a turn: a document search, a read of one item, a proposal, or a plain conversational reply. Absent on turns stored before routing existed.",
+  "type": "string",
+  "enum": ["search", "read", "propose", "chat"]
+}
