@@ -23,8 +23,8 @@ swift test --package-path apps/helper
 
 For the dev stack, `pnpm install:eventkit-helper` does the build, the install below and the hash in one step
 ([`scripts/install-eventkit-helper.ts`](../../scripts/install-eventkit-helper.ts)). It prints the two
-`stack.env` lines and the next steps: `--authorize`, restart, then `pnpm stack:gate connect apple-eventkit`.
-It takes another absolute install directory as its one argument. Run it again after a Helper change.
+`stack.env` lines (they go in `~/Library/Application Support/eido-dev/stack.env`, or in `$EIDO_STACK_DIR/stack.env`)
+and the next steps: restart, then `pnpm stack:gate connect apple-eventkit`. It takes another absolute install directory as its one argument. Run it again after a Helper change.
 
 The executable is `apps/helper/.build/release/eido-helper`. Its executable Mach-O
 contains an embedded Info.plist with the EventKit full-access privacy descriptions.
@@ -67,17 +67,21 @@ once; `--authorize` is not watched.
 (ADR 0006, #773).
 
 The Helper needs full Calendar and Reminder access. The owner explicitly grants
-access to the **exact installed binary** before enabling the connector:
+access before enabling the connector. The setup command is `eido-helper --authorize`:
 
 ```sh
 "$HOME/Library/Application Support/eido-dev/helper/eido-helper" --authorize
 ```
 
-This setup command may display the macOS privacy prompts. Its only stdout is
+It may display the macOS privacy prompts. Its only stdout is
 `{"calendars":true,"reminders":true}` (each value reflects the actual grant).
-Run it in the same OS identity and launch context that will run the gate. macOS
-may attribute command-line access to the launching terminal or application;
-rebuilding, moving, signing, or changing launch context can require a fresh grant.
+Do not run it from a terminal and expect the gate to be covered: macOS credits a
+terminal run to the terminal app, not to the Helper or the gate. A grant made from
+a `launchctl submit` job, which shows the real prompts, did not cover the gate either:
+the gate's LaunchAgent runs node, the gate spawns the Helper, and macOS attributed
+the access to node, so `connect apple-eventkit` still returned `auth_failed`. How the
+gate gets Calendar and Reminder access is open (#1259). Rebuilding, moving, signing,
+or changing launch context can require a fresh grant.
 Normal protocol requests never request permission: they return `permission_denied`
 unless the relevant full-access grant already exists. Permissions can also be
 reviewed in System Settings, Privacy & Security, Calendars and Reminders.
