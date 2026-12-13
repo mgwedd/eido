@@ -113,13 +113,18 @@ import {
   bridgeSecretPrepare,
   bridgePinPrepare,
 } from "./phone/connector-secret-routes"
+import {
+  passkeyRevokePrepareRoute,
+  passkeyRevokeRoute,
+} from "./phone/passkey-revoke"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
 // passkey and to list, prepare, edit and decide approvals. It answers only the Host headers it
 // is given (421 otherwise) and only below its base path. Every route outside the table below is
-// 404 before any session check, so the control socket's routes (revocation, policy; #78) and the
-// data plane's routes do not exist here, signed in or not. The stack admin routes (`/admin/*`,
+// 404 before any session check, so the control socket's routes (policy; #78) and the data
+// plane's routes do not exist here, signed in or not. Revoking a passkey here (#1229) is a signed
+// control change, and never revokes the last passkey: that stays on the control socket. The stack admin routes (`/admin/*`,
 // #659) relay the stack supervisor; see admin-routes.ts. Issuing an enrolment code from the web
 // Admin page (`/admin/enrolment-codes`, #660) is a signed control change. The one
 // exception is the allowed-folder list (`GET /file-roots`, #574), served beside the signed
@@ -178,6 +183,8 @@ export const PHONE_ROUTES = [
     tier: "signed",
   },
   { method: "GET", path: "/passkeys", tier: "session" },
+  { method: "POST", path: "/passkeys/revoke/prepare", tier: "session" },
+  { method: "POST", path: "/passkeys/revoke", tier: "signed" },
   { method: "GET", path: "/permissions", tier: "session" },
   { method: "GET", path: "/approvals/:id/history", tier: "session" },
   { method: "POST", path: "/approvals/:id/nonce", tier: "session" },
@@ -353,6 +360,10 @@ function route(
       return repinDecision(state, request, matched.id)
     case "/passkeys":
       return passkeyList(state, request, now)
+    case "/passkeys/revoke/prepare":
+      return passkeyRevokePrepareRoute(state, request)
+    case "/passkeys/revoke":
+      return passkeyRevokeRoute(state, request, elevations, now)
     case "/permissions":
       return permissionList(state)
     case "/approvals/:id/history":

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GatePasskeyRevokeRequest",
-  "description": "Body of POST /passkeys/revoke on the gate's control socket (#419): the SHA-256 fingerprint of the credential id, as GET /passkeys lists it. Only the Mac-side control socket serves this route; the phone listener has none.",
+  "description": "Body of POST /passkeys/revoke on the gate's control socket (#419): the SHA-256 fingerprint of the credential id, as GET /passkeys lists it. The phone listener's POST /passkeys/revoke takes GatePasskeyRevokeSignedRequest instead (#1229).",
   "type": "object",
   "properties": {
     "fingerprint": {

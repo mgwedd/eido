@@ -12,10 +12,13 @@ import {
   reasonLabel,
   shortFingerprint,
   isRevoked,
+  revocable,
   TIER_LABELS,
 } from "../lib/settings"
 import {
   activePasskey,
+  currentPasskey,
+  deviceKey,
   backupFresh,
   chainBroken,
   chainOk,
@@ -122,6 +125,21 @@ describe("labels", () => {
     expect(shortFingerprint(activePasskey.fingerprint)).toBe("aaaaaaaa")
     expect(isRevoked(activePasskey)).toBe(false)
     expect(isRevoked(revokedPasskey)).toBe(true)
+  })
+  test("a passkey is revocable only while another passkey remains", () => {
+    const keys = [activePasskey, currentPasskey, revokedPasskey]
+    expect(revocable(keys, activePasskey)).toBe(true)
+    expect(revocable(keys, currentPasskey)).toBe(true)
+    expect(revocable(keys, revokedPasskey)).toBe(false)
+    // A device key cannot sign in to the web app, so it does not keep a passkey revocable.
+    expect(revocable([activePasskey, deviceKey], activePasskey)).toBe(false)
+    expect(revocable([activePasskey, revokedPasskey], activePasskey)).toBe(
+      false
+    )
+  })
+  test("a device key is revocable while any other key remains", () => {
+    expect(revocable([activePasskey, deviceKey], deviceKey)).toBe(true)
+    expect(revocable([deviceKey, revokedPasskey], deviceKey)).toBe(false)
   })
   test("tiers and reasons", () => {
     expect(TIER_LABELS.approval).toBe("Needs approval")

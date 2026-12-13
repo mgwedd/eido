@@ -28,6 +28,14 @@ const revokedPasskey: GatePasskeyList["passkeys"][number] = {
   current: false,
 }
 
+const deviceKey: GatePasskeyList["passkeys"][number] = {
+  fingerprint: "d3".repeat(32),
+  createdAt: "2026-10-03T09:00:00.000Z",
+  revokedAt: null,
+  current: false,
+  kind: "device",
+}
+
 const permissions: GatePermissionList = {
   tiers: [
     { kind: "reminder.create", tier: "auto", default: null },
@@ -78,6 +86,7 @@ export {
   backupStale,
   chainBroken,
   chainOk,
+  deviceKey,
   chainOneRow,
   permissions,
   permissionsNoForbidden,

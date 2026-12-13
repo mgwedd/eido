@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
+import { vi } from "vitest"
+import type { GatePasskeyRevokePrepared } from "@eido/schemas"
 import { SettingsBody, type SettingsState } from "../components/settings-view"
 import {
   activePasskey,
+  currentPasskey,
   backupFresh,
   backupNeverRun,
   chainOk,
@@ -11,6 +14,58 @@ import { NOW, recoveryFixtures } from "./fixtures/recovery"
 import { signedRoots } from "./fixtures/file-roots"
 import { fakeBrowser } from "./push-device"
 import { describeStates } from "./render-states"
+import { prepareControl, submitControl } from "../lib/admin/control"
+
+const admin = vi.hoisted(() => ({ signed: vi.fn(), sessionEnded: vi.fn() }))
+vi.mock("../components/admin-step-up", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useAdmin: () => ({
+    elevatedUntil: null,
+    elevated: vi.fn(),
+    signed: admin.signed,
+    sessionEnded: admin.sessionEnded,
+  }),
+}))
+vi.mock("../lib/admin/control", () => ({
+  prepareControl: vi.fn(),
+  submitControl: vi.fn(),
+}))
+
+const revokePrepared: GatePasskeyRevokePrepared = {
+  id: "ctl-1",
+  purpose: "policy.set",
+  target: "credential",
+  payload: `{"action":"passkey.revoke","fingerprint":"${"a".repeat(64)}"}`,
+  payloadHash: "e".repeat(64),
+  nonce: "n".repeat(43),
+  challenge: "c".repeat(43),
+}
+
+/** Clicks the first key's Revoke after the gate has been set to answer as given. */
+async function revokeFirst(
+  container: HTMLElement,
+  prepare: Awaited<ReturnType<typeof prepareControl>>,
+  submit: Awaited<ReturnType<typeof submitControl>> = {
+    kind: "invalid",
+  }
+) {
+  vi.mocked(prepareControl).mockResolvedValue(prepare)
+  vi.mocked(submitControl).mockResolvedValue(submit)
+  admin.signed.mockImplementation((_change: unknown, send: () => unknown) =>
+    send()
+  )
+  container
+    .querySelector<HTMLButtonElement>('[aria-label="Revoke passkey aaaaaaaa"]')
+    ?.click()
+  await Promise.resolve()
+}
+
+const DEVICES_STATUS = '[aria-labelledby="settings-devices"] [role="status"]'
+const DEVICES_ALERT = '[aria-labelledby="settings-devices"] [role="alert"]'
+const twoKeys = () =>
+  loaded({
+    passkeys: { status: "ready", value: [activePasskey, currentPasskey] },
+  })
 
 const loaded = (
   over: Partial<Extract<SettingsState, { status: "loaded" }>>
@@ -52,6 +107,82 @@ describeStates("Settings", [
     role: "status",
     selector: '[aria-labelledby="settings-devices"] [role="status"]',
     message: "No passkey is enrolled.",
+  },
+  {
+    state: "passkey revoked",
+    render: body(twoKeys()),
+    interact: (container) =>
+      revokeFirst(
+        container,
+        { kind: "ok", status: 200, value: revokePrepared },
+        {
+          kind: "ok",
+          status: 200,
+          value: {
+            passkeys: [
+              { ...activePasskey, revokedAt: "2026-10-20T09:00:00.000Z" },
+              currentPasskey,
+            ],
+          },
+        }
+      ),
+    role: "status",
+    selector: DEVICES_STATUS,
+    message: "Revoked aaaaaaaa.",
+  },
+  {
+    state: "revoke refused: last passkey",
+    render: body(twoKeys()),
+    interact: (container) =>
+      revokeFirst(container, {
+        kind: "refused",
+        status: 409,
+        code: "forbidden",
+        message: "the last passkey can only be revoked on the Mac",
+      }),
+    role: "alert",
+    selector: DEVICES_ALERT,
+    message: "Not revoked: the last passkey can only be revoked on the Mac.",
+  },
+  {
+    state: "revoke signature refused",
+    render: body(twoKeys()),
+    interact: (container) =>
+      revokeFirst(
+        container,
+        { kind: "ok", status: 200, value: revokePrepared },
+        {
+          kind: "refused",
+          status: 403,
+          code: "verification_failed",
+          message: "passkey revoke refused",
+        }
+      ),
+    role: "alert",
+    selector: DEVICES_ALERT,
+    message: "Not revoked: the passkey signature was refused.",
+  },
+  {
+    state: "revoke: gate unreachable",
+    render: body(twoKeys()),
+    interact: (container) => revokeFirst(container, { kind: "unreachable" }),
+    role: "alert",
+    selector: DEVICES_ALERT,
+    message: "Not revoked: can't reach the gate on the host.",
+  },
+  {
+    state: "passkeys offline",
+    render: body(loaded({ passkeys: { status: "offline" } })),
+    role: "status",
+    selector: DEVICES_STATUS,
+    message: "Offline. Passkeys is not stored on this device.",
+  },
+  {
+    state: "passkeys read failed",
+    render: body(loaded({ passkeys: { status: "error" } })),
+    role: "alert",
+    selector: DEVICES_ALERT,
+    message: "Could not read passkeys from the gate.",
   },
   {
     state: "no recovery pending",

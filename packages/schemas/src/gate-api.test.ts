@@ -14,6 +14,8 @@ import {
   validateGateDecisionResult,
   validateGateEditRequest,
   validateGateEnrolled,
+  validateGatePasskeyRevokePrepared,
+  validateGatePasskeyRevokeSignedRequest,
   validateGateRecoveryCompleted,
   validateGateRecoveryKey,
   validateGateRecoveryWindow,
@@ -1699,5 +1701,71 @@ describe("Things gate schemas", () => {
     expect(validateGateThingsTagList({ tags: ["Urgent", "Later"] }).ok).toBe(
       true
     )
+  })
+})
+
+describe("passkey revoke over the phone listener (#1229)", () => {
+  const FINGERPRINT = "ab".repeat(32)
+  const B64 = "A".repeat(43)
+  const prepared = {
+    id: "approval-1",
+    purpose: "policy.set",
+    target: "credential",
+    payload: `{"action":"passkey.revoke","fingerprint":"${FINGERPRINT}"}`,
+    payloadHash: "cd".repeat(32),
+    nonce: B64,
+    challenge: B64,
+  }
+
+  test("the prepared payload names exactly one fingerprint to revoke", () => {
+    expect(validateGatePasskeyRevokePrepared(prepared).ok).toBe(true)
+    expect(
+      validateGatePasskeyRevokePrepared({
+        ...prepared,
+        payload: '{"action":"enrolment_code.issue"}',
+      }).ok
+    ).toBe(false)
+    expect(
+      validateGatePasskeyRevokePrepared({
+        ...prepared,
+        payload: `{"action":"passkey.revoke","fingerprint":"${FINGERPRINT}","extra":1}`,
+      }).ok
+    ).toBe(false)
+    expect(
+      validateGatePasskeyRevokePrepared({
+        ...prepared,
+        target: "enrolment_code",
+      }).ok
+    ).toBe(false)
+  })
+
+  test("the signed request carries the fingerprint and the assertion", () => {
+    const approval = {
+      id: "approval-1",
+      nonce: B64,
+      assertion: {
+        credentialId: "Y3JlZA",
+        authenticatorData: "YXV0aA",
+        clientDataJSON: "Y2xpZW50",
+        signature: "c2ln",
+      },
+    }
+    expect(
+      validateGatePasskeyRevokeSignedRequest({
+        fingerprint: FINGERPRINT,
+        approval,
+      }).ok
+    ).toBe(true)
+    expect(
+      errorsOf(
+        validateGatePasskeyRevokeSignedRequest({ fingerprint: FINGERPRINT })
+      )
+    ).toEqual(["$.approval: required"])
+    expect(
+      validateGatePasskeyRevokeSignedRequest({
+        fingerprint: "AB".repeat(32),
+        approval,
+      }).ok
+    ).toBe(false)
   })
 })

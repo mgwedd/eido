@@ -33,7 +33,9 @@ import {
 } from "@/components/skeletons"
 import { Switch } from "@eido/ui/components/switch"
 import { TooltipProvider } from "@eido/ui/components/tooltip"
+import { AdminProvider } from "@/components/admin-step-up"
 import { InfoTip } from "@/components/info-tip"
+import { PasskeyManager } from "@/components/passkey-manager"
 import { expiredUnlockUrl, loadCredentialStatus } from "@/lib/auth/unlock"
 import { formatDateTime } from "@/lib/connectors"
 import { formatMaturesIn, recoveryPhase } from "@/lib/recovery"
@@ -50,14 +52,12 @@ import {
   chainReason,
   chainSummary,
   folderCount,
-  isRevoked,
   loadAuditChain,
   loadBackupStatus,
   loadFileRoots,
   loadPasskeys,
   loadPermissions,
   reasonLabel,
-  shortFingerprint,
   TIER_LABELS,
   type AboutInfo,
   type BackupStatus,
@@ -423,61 +423,9 @@ function PasskeysSection({
   now?: number
 }) {
   return (
-    <Section
-      id="devices"
-      title="Devices and passkeys"
-      tip="Passkeys are enrolled and removed from the Mac. This list is read-only here."
-    >
+    <Section id="devices" title="Devices and passkeys">
       {load.status === "ready" ? (
-        load.value.length === 0 ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            No passkey is enrolled.
-          </p>
-        ) : (
-          <ul className="flex flex-col divide-y divide-border">
-            {load.value.map((passkey) => (
-              <li
-                key={passkey.fingerprint}
-                className="flex min-h-11 items-center justify-between gap-3 py-2"
-              >
-                <div className="flex min-w-0 flex-col">
-                  <span className="font-mono text-sm">
-                    {shortFingerprint(passkey.fingerprint)}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    Created{" "}
-                    <time dateTime={passkey.createdAt}>
-                      {formatDateTime(passkey.createdAt)}
-                    </time>
-                    {passkey.revokedAt ? (
-                      <>
-                        {", revoked "}
-                        <time dateTime={passkey.revokedAt}>
-                          {formatDateTime(passkey.revokedAt)}
-                        </time>
-                      </>
-                    ) : null}
-                  </span>
-                </div>
-                <Badge
-                  variant={
-                    isRevoked(passkey)
-                      ? "destructive"
-                      : passkey.current
-                        ? "secondary"
-                        : "outline"
-                  }
-                >
-                  {isRevoked(passkey)
-                    ? "Revoked"
-                    : passkey.current
-                      ? "This device"
-                      : "Active"}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        )
+        <PasskeyManager initial={load.value} />
       ) : (
         <SectionError load={load} what="Passkeys" />
       )}
@@ -1143,14 +1091,16 @@ function SettingsBody({
 function SettingsView() {
   const { state, retry } = useSettings()
   return (
-    <TooltipProvider>
-      <header className="flex flex-col gap-0.5">
-        <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
-      </header>
-      <div className="flex max-w-2xl flex-col gap-4">
-        <SettingsBody state={state} onRetry={retry} />
-      </div>
-    </TooltipProvider>
+    <AdminProvider>
+      <TooltipProvider>
+        <header className="flex flex-col gap-0.5">
+          <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
+        </header>
+        <div className="flex max-w-2xl flex-col gap-4">
+          <SettingsBody state={state} onRetry={retry} />
+        </div>
+      </TooltipProvider>
+    </AdminProvider>
   )
 }
 

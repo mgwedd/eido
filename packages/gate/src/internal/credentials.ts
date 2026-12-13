@@ -38,9 +38,10 @@ import type {
   WebAuthnConfig,
 } from "./webauthn"
 
-// Passkey enrolment and revocation. Revocation is an admin action: the gate accepts it only from
-// its Mac-side admin surface (the control socket #78 serves), never from the phone-facing API, so
-// a stolen phone session cannot revoke the owner's key. Enrolment happens on the admin surface,
+// Passkey enrolment and revocation. The Mac-side admin surface (the control socket #78 serves)
+// revokes by fingerprint alone. The phone listener revokes only under a signed ceremony and never
+// the last passkey (`passkey-revoke.ts`, #1229), so a stolen phone session cannot revoke the
+// owner's key. Enrolment happens on the admin surface,
 // or on the phone with a single-use code the owner issued on the Mac (#202): no session can
 // enrol a key without that code. Enrolment uses attestation
 // "none": the browser's registration response (clientDataJSON, authenticatorData, and the
