@@ -1,0 +1,76 @@
+"use client"
+
+import { Button } from "@eido/ui/components/button"
+import { Card, CardContent } from "@eido/ui/components/card"
+import {
+  Outcome,
+  useProposalRequest,
+  type RequestState,
+} from "@/components/request-box"
+import { useRefreshQueueCount } from "@/components/queue-count"
+
+/** The refused request with its Propose again button, and the reply under it. */
+export function RetryScreen({
+  request,
+  state,
+  onRetry,
+  onChoose,
+}: {
+  request: string
+  state: RequestState
+  onRetry: () => void
+  /** Sends the request again on the mail connector the owner picked. */
+  onChoose: (connector: string) => void
+}) {
+  const busy = state.status === "proposing"
+  return (
+    <section aria-label="Refused request" className="flex flex-col gap-3">
+      <Card>
+        <CardContent className="flex flex-col gap-3">
+          <p
+            className="text-sm break-words whitespace-pre-wrap"
+            aria-label="Your request"
+          >
+            {request}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11 self-start"
+            disabled={busy}
+            onClick={onRetry}
+          >
+            {busy ? "Proposing…" : "Propose again"}
+          </Button>
+        </CardContent>
+      </Card>
+      {busy ? (
+        <p role="status" className="sr-only">
+          Proposing…
+        </p>
+      ) : null}
+      {state.status === "done" ? (
+        <Outcome outcome={state.outcome} onChoose={onChoose} />
+      ) : null}
+    </section>
+  )
+}
+
+/**
+ * Under a conversation about a refused request: sends the same request again, for when the owner
+ * changed a setting the answer named, and offers the mail connector choice when core asks for it.
+ */
+export function RetryRequest({ request }: { request: string }) {
+  const refreshQueueCount = useRefreshQueueCount()
+  const { state, submit } = useProposalRequest((_request, response) => {
+    if (response.status === "proposed") refreshQueueCount()
+  })
+  return (
+    <RetryScreen
+      request={request}
+      state={state}
+      onRetry={() => submit(request)}
+      onChoose={(connector) => submit(request, connector)}
+    />
+  )
+}
