@@ -293,7 +293,10 @@ describe("remove", () => {
   it("says why when the gate refuses", async () => {
     stubGate([gmail], {
       "POST /admin/connectors/gmail/remove": () =>
-        json(503, { code: "unavailable", message: "x" }),
+        json(503, {
+          code: "unavailable",
+          message: "the gate has no vault configured",
+        }),
     })
     await render()
     await click(card("Gmail"), "Remove")
@@ -301,7 +304,7 @@ describe("remove", () => {
     await settle()
     await waitFor(() => container.querySelector('[role="alert"]') !== null)
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Could not remove Gmail: the gate cannot do this right now."
+      "Could not remove Gmail: the gate has no vault configured."
     )
   })
 
@@ -389,13 +392,16 @@ describe("Google sign-in", () => {
   it("says why when the gate cannot start the sign-in", async () => {
     stubGate([], {
       "POST /admin/connectors/google/prepare": () =>
-        json(503, { code: "unavailable", message: "x" }),
+        json(503, {
+          code: "unavailable",
+          message: "Google sign-in is not configured on the gate",
+        }),
     })
     await render()
     await click(card("Drive"), "Connect with Google")
     await waitFor(() => card("Drive").querySelector('[role="alert"]') !== null)
     expect(card("Drive").querySelector('[role="alert"]')?.textContent).toBe(
-      "Could not start Drive: the gate cannot do this right now."
+      "Could not start Drive: Google sign-in is not configured on the gate."
     )
   })
 
