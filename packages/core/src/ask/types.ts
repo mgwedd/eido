@@ -8,6 +8,7 @@ import type { InferenceQueue } from "../inference/queue"
 import type { DigestService } from "../digest/service"
 import type { Turn } from "../conversation/types"
 import type { SettingsToolkit, TurnPosture } from "../mcp"
+import type { ModelClient } from "../inference/types"
 
 /** Who is asking (ADR 0010). The assistant role is offered read tools only and gets no proposal. */
 export type AskRole = "owner" | "assistant"
@@ -32,6 +33,26 @@ export interface SearchPlan {
 export type AskCitation = SchemaAskCitation
 export type AskCoverage = SchemaAskCoverage
 export type AskResult = CoreApiAskResponse
+
+/** The kind of conversation a chat route carries. */
+export type ChatTopic =
+  "greeting" | "thanks" | "capabilities" | "followup" | "general"
+
+/**
+ * Answers a turn the router sent to chat, inside the same foreground job. It never searches the
+ * index, and its result is returned with `route: "chat"`.
+ */
+export type AskChatHandler = (
+  question: string,
+  topic: ChatTopic,
+  client: ModelClient
+) => Promise<AskResult>
+
+/** Turn routing (#1286): one local `ask.route` call picks search, read, propose or chat. */
+export interface AskRoutingDeps {
+  /** Answers a chat route. Unset, a chat route is answered by search, as before routing. */
+  chat?: AskChatHandler
+}
 
 export interface AskDeps {
   /** The index (`openIndex`). */
@@ -80,4 +101,11 @@ export interface AskDeps {
    * mode) or when the answer step runs on a remote or Apple provider.
    */
   onText?: (delta: string) => void
+  /**
+   * When set, a turn that no code check claims (notes lookup, settings) is routed by one local
+   * `ask.route` call. A search route carries the plan, so it replaces the plan step; a reply that
+   * does not parse, and a read or propose route, run the search as before. Unset, every such turn
+   * is a search.
+   */
+  routing?: AskRoutingDeps
 }
