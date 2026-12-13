@@ -19,6 +19,7 @@ import {
   rejectionMessage,
   REQUEST_MAX_LENGTH,
   requestProposals,
+  type ProposalPicks,
   type ProposeResult,
 } from "@/lib/proposals"
 
@@ -113,29 +114,36 @@ export function refusedMessage(reason: string | undefined): string {
     : "Eido couldn't work on that request. Try again."
 }
 
-function ConnectorChoice({
-  connectors,
+type PickOption = { value: string; label: string }
+
+/** One tap on an option sends the request again with that pick; the options are core's own list. */
+function ChoiceCard({
+  name,
+  question,
+  options,
   onChoose,
 }: {
-  connectors: NonNullable<CoreApiProposalResponse["connectors"]>
-  onChoose: (connector: string) => void
+  name: string
+  question: string
+  options: PickOption[]
+  onChoose: (value: string) => void
 }) {
   return (
-    <Card aria-label="Choose a mail connector">
+    <Card aria-label={name}>
       <CardContent className="flex flex-col gap-3">
         <p role="status" className="text-sm font-medium">
-          Which mail account should this email use?
+          {question}
         </p>
         <div className="flex flex-wrap gap-2">
-          {connectors.map((choice) => (
+          {options.map((option) => (
             <Button
-              key={choice.connector}
+              key={option.value}
               type="button"
               variant="outline"
               className="min-h-11"
-              onClick={() => onChoose(choice.connector)}
+              onClick={() => onChoose(option.value)}
             >
-              {choice.label}
+              {option.label}
             </Button>
           ))}
         </div>
@@ -144,12 +152,25 @@ function ConnectorChoice({
   )
 }
 
+const APPLE_CHOICES = {
+  apple_calendar: {
+    name: "Choose an Apple calendar",
+    question: "Which calendar should this event go on?",
+    pick: (value: string): ProposalPicks => ({ appleCalendar: value }),
+  },
+  apple_reminder_list: {
+    name: "Choose an Apple reminders list",
+    question: "Which reminders list should this reminder go in?",
+    pick: (value: string): ProposalPicks => ({ appleReminderList: value }),
+  },
+} as const
+
 export function Outcome({
   outcome,
   onChoose,
 }: {
   outcome: RequestOutcome
-  onChoose: (connector: string) => void
+  onChoose: (pick: ProposalPicks) => void
 }) {
   if (outcome.status === "unreachable")
     return (
@@ -184,11 +205,33 @@ export function Outcome({
       )
     case "needs_connector":
       return (
-        <ConnectorChoice
-          connectors={response.connectors ?? []}
-          onChoose={onChoose}
+        <ChoiceCard
+          name="Choose a mail connector"
+          question="Which mail account should this email use?"
+          options={(response.connectors ?? []).map((choice) => ({
+            value: choice.connector,
+            label: choice.label,
+          }))}
+          onChoose={(connector) => onChoose({ connector })}
         />
       )
+    case "needs_choice": {
+      const target = response.choice
+        ? APPLE_CHOICES[response.choice.target]
+        : undefined
+      return target === undefined || response.choice === undefined ? (
+        <Notice role="alert" variant="destructive">
+          Couldn&apos;t send the request. Try again.
+        </Notice>
+      ) : (
+        <ChoiceCard
+          name={target.name}
+          question={target.question}
+          options={response.choice.options}
+          onChoose={(value) => onChoose(target.pick(value))}
+        />
+      )
+    }
     case "rejected":
       return (
         <Notice role="alert">
@@ -216,8 +259,8 @@ export function RequestScreen({
   text: string
   onText: (text: string) => void
   onSubmit: () => void
-  /** Sends the request again on the mail connector the owner picked. */
-  onChoose: (connector: string) => void
+  /** Sends the request again with the mail connector, calendar or list the owner picked. */
+  onChoose: (pick: ProposalPicks) => void
 }) {
   const busy = state.status === "proposing"
   return (
@@ -287,23 +330,33 @@ export function RequestScreen({
  */
 export function useProposalRequest(
   onAnswered: (request: string, response: CoreApiProposalResponse) => void
-): { state: RequestState; submit: (text: string, connector?: string) => void } {
+): {
+  state: RequestState
+  submit: (text: string, pick?: ProposalPicks) => void
+} {
   const [state, setState] = React.useState<RequestState>({ status: "idle" })
   const lock = React.useRef(false)
   const pending = React.useRef<AbortController | null>(null)
-  // The request core asked a mail connector for: the pick answers it, not what the box holds now.
+  // The request core asked about, and what the owner picked so far: a pick answers that request,
+  // not what the box holds now, and a request core asks about twice keeps its earlier picks.
   const asked = React.useRef("")
+  const picked = React.useRef<ProposalPicks>({})
   React.useEffect(() => () => pending.current?.abort(), [])
 
-  async function send(text: string, connector?: string) {
-    const request = connector === undefined ? text.trim() : asked.current
+  async function send(text: string, pick?: ProposalPicks) {
+    const request = pick === undefined ? text.trim() : asked.current
     if (lock.current || request === "") return
     asked.current = request
+    picked.current = pick === undefined ? {} : { ...picked.current, ...pick }
     lock.current = true
     const controller = new AbortController()
     pending.current = controller
     setState({ status: "proposing" })
-    const result = await requestProposals(request, controller.signal, connector)
+    const result = await requestProposals(
+      request,
+      controller.signal,
+      picked.current
+    )
     lock.current = false
     if (controller.signal.aborted) return
     if (result.status === "unauthenticated") {
@@ -316,7 +369,7 @@ export function useProposalRequest(
     if (result.status === "answered") onAnswered(request, result.response)
   }
 
-  return { state, submit: (text, connector) => void send(text, connector) }
+  return { state, submit: (text, pick) => void send(text, pick) }
 }
 
 /** Sends the request to core. After a proposal, `onProposed` lets the queue below reload and the nav count recounts. */
@@ -342,7 +395,7 @@ export function RequestBox({ onProposed }: { onProposed: () => void }) {
       text={text}
       onText={setText}
       onSubmit={() => submit(text)}
-      onChoose={(connector) => submit(text, connector)}
+      onChoose={(pick) => submit(text, pick)}
     />
   )
 }

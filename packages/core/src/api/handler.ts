@@ -641,10 +641,11 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       let outcome: ProposalOutcome
       try {
-        outcome = await deps.proposeFromText(
-          validation.value.text,
-          validation.value.connector
-        )
+        const { text, connector, picks } = validation.value
+        outcome = await deps.proposeFromText(text, {
+          ...(connector === undefined ? {} : { connector }),
+          ...picks,
+        })
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "proposing is temporarily unavailable")

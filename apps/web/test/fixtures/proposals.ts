@@ -54,6 +54,36 @@ export const needsConnectorReply: CoreApiProposalResponse = {
   ],
 }
 
+export const needsCalendarReply: CoreApiProposalResponse = {
+  status: "needs_choice",
+  intents: [],
+  choice: {
+    target: "apple_calendar",
+    options: [
+      { value: "cal-personal", label: "Personal" },
+      { value: "cal-work", label: "Work" },
+    ],
+  },
+}
+
+export const needsReminderListReply: CoreApiProposalResponse = {
+  status: "needs_choice",
+  intents: [],
+  choice: {
+    target: "apple_reminder_list",
+    options: [
+      { value: "list-tasks", label: "Tasks" },
+      { value: "list-groceries", label: "Groceries" },
+    ],
+  },
+}
+
+/** A needs_choice answer without its choice: the schema allows it, the box shows an error. */
+export const needsChoiceWithoutChoiceReply: CoreApiProposalResponse = {
+  status: "needs_choice",
+  intents: [],
+}
+
 export const ambiguousReply: CoreApiProposalResponse = {
   status: "proposed",
   intents: [

@@ -8,7 +8,9 @@ import { RequestBox, refusedMessage } from "../components/request-box"
 import { takeAskSeed } from "../lib/ask-seed"
 import {
   ambiguousReply,
+  needsCalendarReply,
   needsConnectorReply,
+  needsReminderListReply,
   proposedTwo,
   refusedReply,
   rejectedReply,
@@ -176,6 +178,64 @@ describe("RequestBox", () => {
       '{"text":"Email Sam the notes","connector":"proton-mail"}'
     )
     expect(onProposed).toHaveBeenCalledTimes(1)
+  })
+
+  const choiceButton = (label: string): HTMLButtonElement | undefined =>
+    [
+      ...container.querySelectorAll<HTMLButtonElement>('button[type="button"]'),
+    ].find((button) => button.textContent === label)
+
+  test("a calendar question lists the Helper's calendars and picking one resends the same text with it", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(needsCalendarReply))
+      .mockResolvedValueOnce(Response.json(proposedTwo))
+    vi.stubGlobal("fetch", fetcher)
+    const onProposed = vi.fn()
+    await flush(() => root.render(<RequestBox onProposed={onProposed} />))
+    await type("Lunch with Cleo on Friday")
+    await submit()
+    expect(choiceButton("Personal")).toBeDefined()
+    await type("something typed meanwhile")
+    await flush(() => choiceButton("Work")?.click())
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher.mock.calls[1]?.[1]?.body).toBe(
+      '{"text":"Lunch with Cleo on Friday","picks":{"appleCalendar":"cal-work"}}'
+    )
+    expect(onProposed).toHaveBeenCalledTimes(1)
+  })
+
+  test("a request asked about twice, a calendar then a list, is sent with both picks", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(needsCalendarReply))
+      .mockResolvedValueOnce(Response.json(needsReminderListReply))
+      .mockResolvedValueOnce(Response.json(proposedTwo))
+    vi.stubGlobal("fetch", fetcher)
+    await flush(() => root.render(<RequestBox onProposed={() => {}} />))
+    await type("Lunch with Cleo, and remind me to call her")
+    await submit()
+    await flush(() => choiceButton("Work")?.click())
+    await flush(() => choiceButton("Groceries")?.click())
+    expect(fetcher.mock.calls[2]?.[1]?.body).toBe(
+      '{"text":"Lunch with Cleo, and remind me to call her","picks":{"appleCalendar":"cal-work","appleReminderList":"list-groceries"}}'
+    )
+  })
+
+  test("a new request after a question starts with no picks", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(needsCalendarReply))
+      .mockResolvedValueOnce(Response.json(rejectedReply))
+      .mockResolvedValueOnce(Response.json(proposedTwo))
+    vi.stubGlobal("fetch", fetcher)
+    await flush(() => root.render(<RequestBox onProposed={() => {}} />))
+    await type("Lunch with Cleo")
+    await submit()
+    await flush(() => choiceButton("Work")?.click())
+    await type("Call the plumber")
+    await submit()
+    expect(fetcher.mock.calls[2]?.[1]?.body).toBe('{"text":"Call the plumber"}')
   })
 
   test("Ctrl+Enter submits and plain Enter does not", async () => {

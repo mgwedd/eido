@@ -9,6 +9,7 @@ import {
 import {
   ambiguousReply,
   emptyReply,
+  needsCalendarReply,
   needsConnectorReply,
   proposedOne,
   proposedTwo,
@@ -95,6 +96,7 @@ describe("rejectionSeed", () => {
     ["a refused request", refusedReply],
     ["an empty reply", emptyReply],
     ["a mail connector question", needsConnectorReply],
+    ["an Apple calendar question", needsCalendarReply],
     ["two stored actions", proposedTwo],
   ] satisfies [string, CoreApiProposalResponse][])(
     "sends nothing to Ask for %s",

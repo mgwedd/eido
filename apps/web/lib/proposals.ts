@@ -9,6 +9,17 @@ import {
 /** The longest request core accepts (CoreApiProposalRequest.text). */
 export const REQUEST_MAX_LENGTH = 2000
 
+/**
+ * What the owner picked after core asked: a mail connector, an Apple calendar or an Apple
+ * reminder list. Picks made for one request stay with it, so a request core asks about twice
+ * (a calendar, then a list) is sent with both.
+ */
+export interface ProposalPicks {
+  connector?: string
+  appleCalendar?: string
+  appleReminderList?: string
+}
+
 export type ProposeResult =
   | { status: "answered"; response: CoreApiProposalResponse }
   | { status: "unauthenticated" }
@@ -21,17 +32,20 @@ const UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([502, 504])
 /**
  * Sends the owner's request to core's POST /proposals. A throwing fetch, a 502 or 504 from the
  * proxy and core's gate_unavailable all mean nothing reached the gate (unreachable); every other
- * failure, including a reply that does not match the schema, is a plain error. `connector` is the
- * mail connector the owner picked after core answered `needs_connector`.
+ * failure, including a reply that does not match the schema, is a plain error. `picks` are the
+ * choices the owner made after core answered `needs_connector` or `needs_choice`.
  */
 export async function requestProposals(
   text: string,
   signal: AbortSignal,
-  connector?: string
+  picks: ProposalPicks = {}
 ): Promise<ProposeResult> {
-  const request = validateCoreApiProposalRequest(
-    connector === undefined ? { text } : { text, connector }
-  )
+  const { connector, ...apple } = picks
+  const request = validateCoreApiProposalRequest({
+    text,
+    ...(connector === undefined ? {} : { connector }),
+    ...(Object.keys(apple).length === 0 ? {} : { picks: apple }),
+  })
   if (!request.ok) return { status: "error" }
   let response: Response
   try {

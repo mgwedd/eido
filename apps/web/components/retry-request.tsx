@@ -8,6 +8,7 @@ import {
   type RequestState,
 } from "@/components/request-box"
 import { useRefreshQueueCount } from "@/components/queue-count"
+import type { ProposalPicks } from "@/lib/proposals"
 
 /** The refused request with its Propose again button, and the reply under it. */
 export function RetryScreen({
@@ -19,8 +20,8 @@ export function RetryScreen({
   request: string
   state: RequestState
   onRetry: () => void
-  /** Sends the request again on the mail connector the owner picked. */
-  onChoose: (connector: string) => void
+  /** Sends the request again with the mail connector, calendar or list the owner picked. */
+  onChoose: (pick: ProposalPicks) => void
 }) {
   const busy = state.status === "proposing"
   return (
@@ -58,7 +59,8 @@ export function RetryScreen({
 
 /**
  * Under a conversation about a refused request: sends the same request again, for when the owner
- * changed a setting the answer named, and offers the mail connector choice when core asks for it.
+ * changed a setting the answer named, and offers the mail connector, calendar or list choice when
+ * core asks for it.
  */
 export function RetryRequest({ request }: { request: string }) {
   const refreshQueueCount = useRefreshQueueCount()
@@ -70,7 +72,7 @@ export function RetryRequest({ request }: { request: string }) {
       request={request}
       state={state}
       onRetry={() => submit(request)}
-      onChoose={(connector) => submit(request, connector)}
+      onChoose={(pick) => submit(request, pick)}
     />
   )
 }
