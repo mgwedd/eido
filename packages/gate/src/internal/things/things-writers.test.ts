@@ -151,7 +151,112 @@ describe("Things executor writers and transport", () => {
         "2026-11-30",
         "Urgent,Work",
         "",
+        "",
+        "",
       ],
+    })
+  })
+
+  describe("add_todo into a project or an area (#1269)", () => {
+    const PROJECT_ID = "Pr0jectIdAbCdEfGhIjKlM"
+    const AREA_ID = "Ar3aIdAbCdEfGhIjKlMnOp"
+
+    async function addTodo(args: Record<string, unknown>) {
+      const calls: (readonly string[] | undefined)[] = []
+      const transport = createThingsTransport((_script, argv) => {
+        calls.push(argv)
+        return Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7")
+      })
+      const outcome = await transport({
+        connector: THINGS_CONNECTOR,
+        operation: "add_todo",
+        url: "things:add_todo",
+        method: "POST",
+        body: JSON.stringify({ kind: "things.add_todo", args }),
+        idempotencyKey: "idem-place",
+        intentKind: "things.add_todo",
+      }).then(
+        (value) => value,
+        (caught: unknown) => caught
+      )
+      return { calls, outcome }
+    }
+
+    test.each([
+      ["a project id", { project: PROJECT_ID }, PROJECT_ID, ""],
+      ["an area id", { area: AREA_ID }, "", AREA_ID],
+      ["neither", {}, "", ""],
+    ])("passes %s as argv 7 and 8", async (_name, placement, project, area) => {
+      const { calls, outcome } = await addTodo({
+        title: "File the report",
+        ...placement,
+      })
+      expect(outcome).toEqual({
+        upstreamRef: "Hf7rPQ6kxxKx5Y2gqaUJr7",
+        result: { id: "Hf7rPQ6kxxKx5Y2gqaUJr7" },
+      })
+      expect(calls).toEqual([
+        ["File the report", "", "", "", "", "", project, area],
+      ])
+    })
+
+    test("keeps the Things URL for This evening and still passes the project", async () => {
+      const { calls } = await addTodo({
+        title: "Pack",
+        when: "evening",
+        project: PROJECT_ID,
+      })
+      expect(calls).toEqual([
+        [
+          "Pack",
+          "",
+          "evening",
+          "",
+          "",
+          "things:///add?title=Pack&when=evening",
+          PROJECT_ID,
+          "",
+        ],
+      ])
+    })
+
+    test("refuses a project and an area together before the script runs", async () => {
+      const { calls, outcome } = await addTodo({
+        title: "Both",
+        project: PROJECT_ID,
+        area: AREA_ID,
+      })
+      expect(outcome).toHaveProperty(
+        "message",
+        "a to-do goes in a project or an area, not both"
+      )
+      expect(outcomeUnknown(outcome)).toBe(false)
+      expect(calls).toEqual([])
+    })
+
+    test("refuses an empty project id as an invalid intent", async () => {
+      const { calls, outcome } = await addTodo({ title: "x", project: "" })
+      expect(outcome).toHaveProperty(
+        "message",
+        expect.stringContaining("invalid intent")
+      )
+      expect(calls).toEqual([])
+    })
+
+    test("the undo of a to-do placed in a project is still cancel_todo", () => {
+      const writer = THINGS_WRITERS.find((w) => w.kind === "things.add_todo")
+      expect(
+        writer?.inverse(
+          {
+            kind: "things.add_todo",
+            args: { title: "x", project: PROJECT_ID },
+          },
+          { id: "Hf7rPQ6kxxKx5Y2gqaUJr7" }
+        )
+      ).toEqual({
+        kind: "things.cancel_todo",
+        args: { id: "Hf7rPQ6kxxKx5Y2gqaUJr7" },
+      })
     })
   })
 
@@ -483,6 +588,8 @@ describe("Things evening, someday and checklist", () => {
           "",
           "",
           "things:///add?title=Water%20the%20plants&when=evening",
+          "",
+          "",
         ],
       },
     ])
@@ -535,6 +642,8 @@ describe("Things evening, someday and checklist", () => {
       "2026-12-31",
       "",
       "things:///add?title=Trip&checklist-items=tickets",
+      "",
+      "",
     ])
   })
 
@@ -544,7 +653,7 @@ describe("Things evening, someday and checklist", () => {
       when: "someday",
     })
     await result
-    expect(calls[0]?.argv).toEqual(["Plain", "", "someday", "", "", ""])
+    expect(calls[0]?.argv).toEqual(["Plain", "", "someday", "", "", "", "", ""])
   })
 
   test("add_todo for this evening or with a checklist needs a title", async () => {

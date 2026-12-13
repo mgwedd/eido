@@ -296,3 +296,82 @@ describe.skipIf(!hasThings)(
     }, 60_000)
   }
 )
+
+describe.skipIf(!hasThings)(
+  "Live Things 3: a new to-do in a project or an area (#1269)",
+  () => {
+    const reads = createThingsReads()
+
+    afterAll(async () => {
+      await tellThings(
+        `try
+          delete (every to do whose name contains "${TITLE_PREFIX}")
+        end try
+        try
+          delete (every project whose name contains "${TITLE_PREFIX}")
+        end try
+        try
+          delete (every area whose name contains "${TITLE_PREFIX}")
+        end try`
+      )
+    }, 30_000)
+
+    test("a to-do with a project id is created in that project", async () => {
+      const projectTitle = `${TITLE_PREFIX} target project`
+      const projectId = await writeThroughGate("things.add_project", {
+        title: projectTitle,
+      })
+      const title = `${TITLE_PREFIX} to-do in a project`
+      try {
+        const id = await writeThroughGate("things.add_todo", {
+          title,
+          project: projectId,
+        })
+        const item = await reads.getItem(id)
+        expect(item?.name).toBe(title)
+        expect(item !== null && "project" in item ? item.project : null).toBe(
+          projectTitle
+        )
+      } finally {
+        await tellThings(`delete project id "${projectId}"`)
+      }
+    }, 60_000)
+
+    test("a to-do for This evening with an area id is created in that area", async () => {
+      const areaName = `${TITLE_PREFIX} target area`
+      const areaId = checkedId(
+        await tellThings(
+          `return id of (make new area with properties {name:"${areaName}"})`
+        )
+      )
+      const title = `${TITLE_PREFIX} evening to-do in an area`
+      try {
+        const id = await writeThroughGate("things.add_todo", {
+          title,
+          when: "evening",
+          area: areaId,
+        })
+        const item = await reads.getItem(id)
+        expect(item?.name).toBe(title)
+        expect(item?.area).toBe(areaName)
+      } finally {
+        await tellThings(`delete area id "${areaId}"`)
+      }
+    }, 60_000)
+
+    test("an unknown project id fails before any to-do is created", async () => {
+      const title = `${TITLE_PREFIX} to-do in a missing project`
+      await expect(
+        writeThroughGate("things.add_todo", {
+          title,
+          project: "AAAAAAAAAAAAAAAAAAAAAA",
+        })
+      ).rejects.toThrow()
+      expect(
+        await tellThings(
+          `return (count of (every to do whose name is "${title}")) as string`
+        )
+      ).toBe("0")
+    }, 60_000)
+  }
+)

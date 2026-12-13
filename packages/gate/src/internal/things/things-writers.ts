@@ -143,7 +143,12 @@ export function createThingsTransport(
     let createdOrUpdatedId: string
     switch (intent.kind) {
       case "things.add_todo": {
-        const { title, notes, when, deadline, tags, checklist } = intent.args
+        const { title, notes, when, deadline, tags, checklist, project, area } =
+          intent.args
+        // A Things to-do sits in a project or an area, not both; refuse before anything runs.
+        if (project !== undefined && area !== undefined) {
+          throw new Error("a to-do goes in a project or an area, not both")
+        }
         const evening = when === "evening"
         const viaUrl = evening || (checklist?.length ?? 0) > 0
         if (viaUrl && title === undefined) {
@@ -162,6 +167,8 @@ export function createThingsTransport(
             viaUrl
               ? thingsAddUrl("add", { title: title ?? "", evening, checklist })
               : "",
+            project ?? "",
+            area ?? "",
           ],
           keyed
         )

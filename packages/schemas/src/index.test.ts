@@ -950,6 +950,28 @@ describe("Things This evening is add-only (#1005)", () => {
   })
 })
 
+describe("things.add_todo takes a project or an area id (#1269)", () => {
+  const addTodo = (extra: Record<string, unknown>) =>
+    validateIntent(intent("things.add_todo", { title: "Buy milk", ...extra }))
+
+  test.each(["project", "area"])("accepts a %s id", (field) => {
+    expect(addTodo({ [field]: "Pr0jectIdAbCdEfGhIjKlM" }).ok).toBe(true)
+  })
+
+  test.each([
+    ["an empty id", ""],
+    ["an id over 128 characters", "a".repeat(129)],
+    ["a number", 7],
+  ])("rejects %s and names the field", (_name, value) => {
+    for (const field of ["project", "area"]) {
+      const result = addTodo({ [field]: value })
+      expect(result.ok ? [] : result.errors).toEqual([
+        expect.stringContaining(`$.args.${field}`),
+      ])
+    }
+  })
+})
+
 describe("intent result", () => {
   test("none and an empty intents list both validate; {} does not", () => {
     expect(
