@@ -1,12 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiProposalResponse",
-  "description": "Response of POST /proposals (#957). status proposed: the gate stored the intents listed. empty: the model proposed nothing. rejected: the reply failed its checks twice, or the gate refused every intent. refused: core did not get a usable reply from the model (reason says why). needs_connector: the request proposes an email and two or more mail connectors are enabled, so nothing was proposed; connectors lists them, and the same request sent again with one of them as connector proposes the email on it. The hourly proposal limit is an error, busy. intents lists every intent the gate stored, each with its intent kind (the gate's kind string for the stored intent, such as email.send) and its Activity link; reason is the gate's or core's fixed reason code, never the model's words.",
+  "description": "Response of POST /proposals (#957). status proposed: the gate stored the intents listed. empty: the model proposed nothing. rejected: the reply failed its checks twice, or the gate refused every intent. refused: core did not get a usable reply from the model (reason says why). needs_connector: the request proposes an email and two or more mail connectors are enabled, so nothing was proposed; connectors lists them, and the same request sent again with one of them as connector proposes the email on it. needs_choice: the request proposes something that goes on one of several Apple calendars or reminder lists and nothing settled which, so nothing was proposed; choice lists the Helper's options, and the same request sent again with the owner's pick under picks proposes it there. The hourly proposal limit is an error, busy. intents lists every intent the gate stored, each with its intent kind (the gate's kind string for the stored intent, such as email.send) and its Activity link; reason is the gate's or core's fixed reason code, never the model's words.",
   "type": "object",
   "properties": {
     "status": {
       "type": "string",
-      "enum": ["proposed", "empty", "rejected", "refused", "needs_connector"]
+      "enum": [
+        "proposed",
+        "empty",
+        "rejected",
+        "refused",
+        "needs_connector",
+        "needs_choice"
+      ]
     },
     "intents": {
       "type": "array",
@@ -73,6 +80,40 @@
         "required": ["connector", "label"],
         "additionalProperties": false
       }
+    },
+    "choice": {
+      "type": "object",
+      "description": "With needs_choice: what the owner is asked to pick, and the options to pick from.",
+      "properties": {
+        "target": {
+          "type": "string",
+          "enum": ["apple_calendar", "apple_reminder_list"]
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "required": ["value", "label"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["target", "options"],
+      "additionalProperties": false
     }
   },
   "required": ["status", "intents"],

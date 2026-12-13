@@ -2,6 +2,7 @@
 // (enforced by the `web-test-fixtures-are-test-only` rule in .dependency-cruiser.mts).
 import type {
   CoreApiConnectorSyncStatus,
+  CoreApiEntity,
   GateConnectorSettings,
 } from "@eido/schemas"
 
@@ -133,4 +134,20 @@ export {
   sharedBridgeOpen,
   thingsRunFailed,
   thingsUnavailable,
+}
+
+export const personalEntity: CoreApiEntity = {
+  id: "11111111-1111-4111-8111-111111111111",
+  kind: "personal",
+  name: "Personal",
+  tag: "Personal",
+  createdAt: "2026-10-01T09:00:00.000Z",
+}
+
+export const rentalEntity: CoreApiEntity = {
+  id: "22222222-2222-4222-8222-222222222222",
+  kind: "property",
+  name: "Rental",
+  tag: "Rental",
+  createdAt: "2026-10-02T09:00:00.000Z",
 }

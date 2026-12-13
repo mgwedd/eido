@@ -4,7 +4,10 @@ import type { RequestOutcome, RequestState } from "../components/request-box"
 import { RetryScreen } from "../components/retry-request"
 import {
   ambiguousReply,
+  needsCalendarReply,
+  needsChoiceWithoutChoiceReply,
   needsConnectorReply,
+  needsReminderListReply,
   proposedOne,
   rejectedReply,
 } from "./fixtures/proposals"
@@ -51,6 +54,29 @@ describeStates("Retry request designed states", [
       render(done({ status: "answered", response: needsConnectorReply })),
     role: "status",
     message: "Which mail account should this email use?",
+  },
+  {
+    state: "needs an Apple calendar",
+    render: () =>
+      render(done({ status: "answered", response: needsCalendarReply })),
+    role: "status",
+    message: "Which calendar should this event go on?",
+  },
+  {
+    state: "needs an Apple reminders list",
+    render: () =>
+      render(done({ status: "answered", response: needsReminderListReply })),
+    role: "status",
+    message: "Which reminders list should this reminder go in?",
+  },
+  {
+    state: "asked to choose with nothing to choose from",
+    render: () =>
+      render(
+        done({ status: "answered", response: needsChoiceWithoutChoiceReply })
+      ),
+    role: "alert",
+    message: "Couldn't send the request. Try again.",
   },
   {
     state: "proposed one action",

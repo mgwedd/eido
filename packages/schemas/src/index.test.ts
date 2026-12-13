@@ -1359,6 +1359,58 @@ describe("core API proposal schemas", () => {
     ).toBe(false)
   })
 
+  test("the request may carry the Apple calendar and reminder list the owner picked, each one non-empty id", () => {
+    expect(
+      validateCoreApiProposalRequest({
+        text: "lunch with Cleo",
+        picks: { appleCalendar: "cal-2", appleReminderList: "list-1" },
+      }).ok
+    ).toBe(true)
+    expect(
+      validateCoreApiProposalRequest({
+        text: "lunch with Cleo",
+        picks: { appleCalendar: "" },
+      }).ok
+    ).toBe(false)
+    expect(
+      validateCoreApiProposalRequest({
+        text: "lunch with Cleo",
+        picks: { somethingElse: "x" },
+      }).ok
+    ).toBe(false)
+  })
+
+  test("a needs_choice answer names what to pick and lists two or more options", () => {
+    const option = (value: string) => ({ value, label: `List ${value}` })
+    expect(
+      validateCoreApiProposalResponse({
+        status: "needs_choice",
+        intents: [],
+        choice: {
+          target: "apple_calendar",
+          options: [option("cal-1"), option("cal-2")],
+        },
+      }).ok
+    ).toBe(true)
+    expect(
+      validateCoreApiProposalResponse({
+        status: "needs_choice",
+        intents: [],
+        choice: { target: "apple_calendar", options: [option("cal-1")] },
+      }).ok
+    ).toBe(false)
+    expect(
+      validateCoreApiProposalResponse({
+        status: "needs_choice",
+        intents: [],
+        choice: {
+          target: "not_a_target",
+          options: [option("cal-1"), option("cal-2")],
+        },
+      }).ok
+    ).toBe(false)
+  })
+
   const intent = {
     intentId: "int_1",
     kind: "email.send",

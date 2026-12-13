@@ -44,9 +44,23 @@ describe("requestProposals", () => {
       Promise.resolve(Response.json(proposedTwo))
     )
     vi.stubGlobal("fetch", fetcher)
-    await requestProposals("Email Sam", signal(), "proton-mail")
+    await requestProposals("Email Sam", signal(), { connector: "proton-mail" })
     expect(fetcher.mock.calls[0]?.[1]?.body).toBe(
       '{"text":"Email Sam","connector":"proton-mail"}'
+    )
+  })
+
+  test("sends the Apple calendar and list the owner picked under picks", async () => {
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(Response.json(proposedTwo))
+    )
+    vi.stubGlobal("fetch", fetcher)
+    await requestProposals("Lunch with Cleo", signal(), {
+      appleCalendar: "cal-work",
+      appleReminderList: "list-tasks",
+    })
+    expect(fetcher.mock.calls[0]?.[1]?.body).toBe(
+      '{"text":"Lunch with Cleo","picks":{"appleCalendar":"cal-work","appleReminderList":"list-tasks"}}'
     )
   })
 
