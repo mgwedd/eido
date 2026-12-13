@@ -2,6 +2,7 @@ import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiAccountList,
   validateCoreApiAssignmentList,
+  validateCoreApiDefaultEntity,
   validateCoreApiEntity,
   validateCoreApiEntityList,
   validateCoreApiError,
@@ -52,6 +53,8 @@ export type ProfilePageData = {
   assignments: Assignment[]
   /** Absent when the connectors could not be read; the page then says so. */
   accounts: Account[] | null
+  /** The entity accounts fall back to; null when none is set, undefined when unreadable. */
+  defaultEntityId: string | null | undefined
   /** The assistant address; null when Proton is not configured, undefined when unreadable. */
   sendFrom: string | null | undefined
 }
@@ -103,15 +106,16 @@ async function call(
   }
 }
 
-/** Reads the profile, entities, assignments, accounts and send-from address in parallel. */
+/** Reads the profile, entities, assignments, default entity, accounts and send-from address in parallel. */
 export async function loadProfilePage(
   signal: AbortSignal
 ): Promise<ProfileLoad> {
-  const [profile, entities, assignments, accounts, sendFrom] =
+  const [profile, entities, assignments, defaultEntity, accounts, sendFrom] =
     await Promise.all([
       call("/profile", { signal }),
       call("/entities", { signal }),
       call("/entity-assignments", { signal }),
+      call("/default-entity", { signal }),
       call("/connectors/accounts", { signal }),
       call("/connectors/send-from", { signal }),
     ])
@@ -122,6 +126,9 @@ export async function loadProfilePage(
   const assignmentBody = validateCoreApiAssignmentList(assignments.body)
   if (!profileBody.ok || !entityBody.ok || !assignmentBody.ok)
     return { status: "unreachable" }
+  const defaultEntityBody = defaultEntity.ok
+    ? validateCoreApiDefaultEntity(defaultEntity.body)
+    : null
   const accountBody = accounts.ok
     ? validateCoreApiAccountList(accounts.body)
     : null
@@ -134,6 +141,9 @@ export async function loadProfilePage(
       profile: profileBody.value.profile ?? null,
       entities: entityBody.value.entities,
       assignments: assignmentBody.value.assignments,
+      defaultEntityId: defaultEntityBody?.ok
+        ? defaultEntityBody.value.entityId
+        : undefined,
       accounts: accountBody?.ok ? accountBody.value.accounts : null,
       sendFrom: sendFromBody?.ok ? sendFromBody.value.address : undefined,
     },
@@ -316,6 +326,19 @@ export async function assignAccount(
     await call("/entity-assignments", { method: "PUT", body: assignment }),
     (body) => {
       const parsed = validateProfileAccountAssignment(body)
+      return parsed.ok ? parsed.value : null
+    }
+  )
+}
+
+/** Sets the entity that accounts without an assignment fall back to, or clears it with `null`. */
+export async function saveDefaultEntity(
+  entityId: string | null
+): Promise<Mutation<{ entityId: string | null }>> {
+  return toMutation(
+    await call("/default-entity", { method: "PUT", body: { entityId } }),
+    (body) => {
+      const parsed = validateCoreApiDefaultEntity(body)
       return parsed.ok ? parsed.value : null
     }
   )
