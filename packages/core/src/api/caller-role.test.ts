@@ -152,6 +152,9 @@ describe("permissionsFor", () => {
     ["PUT", `/documents/${"a".repeat(64)}/type`, ["document:update"]],
     ["POST", "/extractions/12/confirm", ["document:update"]],
     ["POST", "/extractions/confirm-card", ["document:update"]],
+    ["POST", "/uploads", ["document:upload"]],
+    ["POST", `/uploads/${"b".repeat(64)}/remove`, ["document:upload"]],
+    ["POST", "/uploads/not-a-hash/remove", []],
   ])("%s %s needs %j", (method, path, needed) => {
     expect(permissionsFor(method, path)).toEqual(needed)
   })

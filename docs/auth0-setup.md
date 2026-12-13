@@ -313,6 +313,7 @@ To rotate the key, generate a new pair and restart the web app and core together
 | `draft:create`         | have Eido draft a reply for the queue                    | yes   | no        |
 | `obligation:resolve`   | mark a ledger obligation done                            | yes   | no        |
 | `document:update`      | set a document's type, or file a document action         | yes   | no        |
+| `document:upload`      | upload a file to index, or remove an uploaded one        | yes   | no        |
 | `folders:update`       | add, review or remove a watched folder                   | yes   | no        |
 | `connector:update`     | repin, sync or assign accounts on a connector            | yes   | no        |
 | `profile:update`       | edit the profile, entities and their assignments         | yes   | no        |

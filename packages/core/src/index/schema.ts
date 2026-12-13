@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 20
+export const SCHEMA_VERSION = 21
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -401,6 +401,25 @@ CREATE TABLE collection_members (
   PRIMARY KEY (collection_id, sha256)
 );
 CREATE INDEX collection_members_sha256 ON collection_members(sha256);
+`,
+  // v21: uploads (#1302). One row per file the owner uploaded, whatever became of it: `parsed`
+  // (a new document, source `upload`), `duplicate` (the hash was already indexed) or `failed`
+  // (the parser refused it; no document row). The filename is display text only, never a path.
+  // `entity_id` is the entity the upload asked for, kept without a foreign key so a failed upload
+  // never holds an entity in use; the document row carries the real reference.
+  `
+CREATE TABLE uploads (
+  id TEXT PRIMARY KEY CHECK (length(id) > 0),
+  sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+  filename TEXT NOT NULL CHECK (length(filename) BETWEEN 1 AND 255),
+  declared_mime TEXT NOT NULL CHECK (length(declared_mime) > 0),
+  bytes INTEGER NOT NULL CHECK (bytes > 0),
+  status TEXT NOT NULL CHECK (status IN ('parsed', 'failed', 'duplicate')),
+  failure_reason TEXT CHECK ((status = 'failed') = (failure_reason IS NOT NULL)),
+  entity_id TEXT NOT NULL CHECK (length(entity_id) > 0),
+  created_at TEXT NOT NULL CHECK (length(created_at) > 0)
+);
+CREATE INDEX uploads_created ON uploads(created_at);
 `,
 ]
 

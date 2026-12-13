@@ -10,14 +10,17 @@ import {
 import type { ApiHandler } from "./handler"
 import { MAX_BODY_BYTES } from "./handler"
 
-/** Reads at most MAX_BODY_BYTES + 1 bytes, so an oversized body is detectable without buffering it all. */
-async function readBody(req: IncomingMessage): Promise<Buffer | null> {
+/** Reads at most `limit` bytes and stops at the first chunk past it, so an oversized body is never buffered whole. */
+async function readBody(
+  req: IncomingMessage,
+  limit: number
+): Promise<Buffer | null> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
     size += buffer.length
-    if (size > MAX_BODY_BYTES) return null
+    if (size > limit) return null
     chunks.push(buffer)
   }
   return Buffer.concat(chunks)
@@ -51,6 +54,24 @@ async function pipeStream(
 /** Never logs anything: for a server started without a log. */
 const silent: Logger = () => undefined
 
+/** The largest body a request may carry, chosen from its method and path before any of it is read. */
+export type BodyLimit = (method: string, pathname: string) => number
+
+const defaultLimit: BodyLimit = () => MAX_BODY_BYTES
+
+function tooLarge(): Response {
+  // The rest of the body is never read, so the connection is closed instead of kept alive.
+  return new Response(
+    JSON.stringify({
+      error: { code: "payload_too_large", message: "request body too large" },
+    }),
+    {
+      status: 413,
+      headers: { "content-type": "application/json", connection: "close" },
+    }
+  )
+}
+
 /**
  * Node adapter for the handler. The caller picks the address and calls `listen`: core has no
  * credentials and no auth of its own, so it must listen on loopback or a private interface only,
@@ -59,11 +80,16 @@ const silent: Logger = () => undefined
  * Each request runs under the trace id its caller sent in `TRACE_HEADER` (a new one when it sent
  * none), so the gate calls it makes carry the same id; its start, end and any failure are logged
  * with route, status and duration, and the response names the trace id.
+ *
+ * Every body is capped by `bodyLimit` (64 KiB unless a route is given more): a declared
+ * Content-Length over the cap is refused before the body is read, and a body that runs past it
+ * is refused at the first chunk over.
  */
 export function createApiServer(
   handler: ApiHandler,
   log: Logger = silent,
-  clock: () => number = () => performance.now()
+  clock: () => number = () => performance.now(),
+  bodyLimit: BodyLimit = defaultLimit
 ): Server {
   return createServer((req, res) => {
     const method = req.method ?? "GET"
@@ -73,17 +99,11 @@ export function createApiServer(
     const answer = async (): Promise<Response> => {
       log("request.start", { method, route }, "debug")
       const hasBody = method !== "GET" && method !== "HEAD"
-      const body = hasBody ? await readBody(req) : undefined
-      if (body === null)
-        return new Response(
-          JSON.stringify({
-            error: {
-              code: "payload_too_large",
-              message: "request body too large",
-            },
-          }),
-          { status: 413, headers: { "content-type": "application/json" } }
-        )
+      const limit = bodyLimit(method, route)
+      const declared = Number(firstHeader(req.headers["content-length"]) ?? 0)
+      if (hasBody && declared > limit) return tooLarge()
+      const body = hasBody ? await readBody(req, limit) : undefined
+      if (body === null) return tooLarge()
       const headers = new Headers()
       for (const [name, value] of Object.entries(req.headers)) {
         if (value !== undefined) headers.set(name, [value].flat().join(", "))

@@ -45,6 +45,7 @@ import type { KeyObject } from "node:crypto"
 import { rolePublicKey } from "./api/caller-role"
 import { basePath, listenCoreApi, loopbackHost } from "./api/listen"
 import type { CoreApi, LoopbackHost } from "./api/listen"
+import type { UploadsDeps } from "./api/upload-route"
 import type { SimpleFinSyncer } from "./api/simplefin-sync-route"
 import type { SimpleFinAccountsDeps } from "./api/simplefin-accounts-route"
 import { createConfirmCardResolver } from "./api/confirm-card-route"
@@ -657,6 +658,8 @@ export type DataPlane = {
   scheduleIngestedDocuments: (documents: readonly IndexedDocument[]) => void
   /** Schedule deterministic reply lifecycle detection after a committed sync batch. */
   scheduleReplyObligations: () => void
+  /** File uploads (#1302): stored, parsed in the sandbox and indexed locally; absent with no parser. */
+  uploads?: UploadsDeps
 }
 
 type GmailSyncRuntime = {
@@ -1631,6 +1634,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     getModelContextTokens: model.getContextTokens,
     scheduleIngestedDocuments: onIngested,
     scheduleReplyObligations: onBatchCommitted,
+    ...(parser === undefined
+      ? {}
+      : { uploads: { db, parser, entities: profile, onIngested } }),
     close: async () => {
       fileTimer?.stop()
       await fileTimer?.inFlight()
@@ -1895,6 +1901,7 @@ export async function serveDataPlane(
     intentStatus: plane.gate.status,
     pendingApprovals: async () => (await plane.gate.listPending()).length,
     documents: { db: plane.db, accessAudit: plane.accessAudit },
+    ...(plane.uploads === undefined ? {} : { uploads: plane.uploads }),
     ...(plane.conversation === undefined
       ? {}
       : { conversations: plane.conversation }),

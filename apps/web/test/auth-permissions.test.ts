@@ -40,6 +40,7 @@ describe("ROLE_PERMISSIONS", () => {
       "ask:query",
       "connector:update",
       "document:update",
+      "document:upload",
       "draft:create",
       "folders:update",
       "notifications:update",

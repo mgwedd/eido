@@ -76,6 +76,10 @@ beforeEach(async () => {
     // A drive file with no head row is a superseded version: the list hides it.
     testDoc("stale", { entityId: property.id, source: "drive" }),
   ])
+  // An upload is live through its head, as `ingestUpload` writes it.
+  db.prepare(
+    "INSERT INTO document_heads (source, source_ref, sha256, updated_at) VALUES ('upload', 'ref-pdf', ?, '2030-01-03T00:00:00.000Z')"
+  ).run(pdf)
   // The pdf stays untyped on purpose.
   await setDocumentType(db, invoice, { type: "Invoice", source: "model" })
   await setDocumentType(db, quote, { type: "Quote", source: "user" })

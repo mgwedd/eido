@@ -9,6 +9,7 @@ import {
   hostHeader,
   listenCoreApi,
   loopbackHost,
+  requestBodyLimit,
   withListenHost,
 } from "./listen"
 import type { CoreApi } from "./listen"
@@ -203,6 +204,25 @@ describe("basePath", () => {
     "/api/.",
   ])("refuses %j", (path) => {
     expect(() => basePath(path)).toThrow("the base path must look like")
+  })
+})
+
+describe("requestBodyLimit", () => {
+  test.each([
+    ["POST", "/api/core/uploads", "/api/core"],
+    ["POST", "/api/core/uploads/", "/api/core"],
+    ["POST", "/uploads", ""],
+  ])("gives %s %s 25 MiB", (method, path, base) => {
+    expect(requestBodyLimit(method, path, base)).toBe(25 * 1024 * 1024)
+  })
+
+  test.each([
+    ["PUT", "/api/core/uploads", "/api/core"],
+    ["POST", "/uploads", "/api/core"],
+    ["POST", "/api/core/uploads/x", "/api/core"],
+    ["POST", "/api/core/profile", "/api/core"],
+  ])("keeps %s %s at 64 KiB", (method, path, base) => {
+    expect(requestBodyLimit(method, path, base)).toBe(64 * 1024)
   })
 })
 
