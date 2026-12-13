@@ -26,6 +26,11 @@ export interface ConversationStore {
   appendTurn(conversationId: string, turn: RawTurn): Promise<void>
   /** The raw turns of a conversation in order; empty when it does not exist. */
   getTurns(conversationId: string): RawTurn[]
+  /**
+   * The owner's own turns (role `user`) across every conversation, oldest first, strictly after
+   * `since` when given. A turn at exactly `since` is cleared with the rest of that moment's history.
+   */
+  userTurnsSince(since?: string): RawTurn[]
   /** Fingerprint of the raw turns (#48), or undefined for an unknown conversation. */
   fingerprint(conversationId: string): string | undefined
   /** Best first. */
@@ -200,6 +205,20 @@ export function createConversationStore(
 
     getTurns,
     fingerprint,
+
+    userTurnsSince(since) {
+      const cutoff = since === undefined ? undefined : Date.parse(since)
+      if (cutoff !== undefined && Number.isNaN(cutoff)) {
+        throw new RangeError("`since` must be an ISO 8601 timestamp")
+      }
+      return db
+        .prepare(
+          "SELECT id, role, text, at, sources_json FROM conversation_turns WHERE role = 'user' ORDER BY at, conversation_id, seq"
+        )
+        .all()
+        .map(toTurn)
+        .filter((t) => cutoff === undefined || Date.parse(t.at) > cutoff)
+    },
 
     searchConversations(query, opts) {
       return searchIndex(index, query, opts)
