@@ -362,8 +362,12 @@ export async function subscribePush(
       userVisibleOnly: true,
       applicationServerKey: serverKey.buffer as ArrayBuffer,
     })
-  } catch {
-    return fail(MESSAGES.browser)
+  } catch (error) {
+    return fail(
+      error instanceof Error
+        ? `${MESSAGES.browser} (${error.name}: ${error.message})`
+        : MESSAGES.browser
+    )
   }
   const undo = async (failure: PushFailure): Promise<PushFailure> => {
     await browser.unsubscribe().catch(() => false)

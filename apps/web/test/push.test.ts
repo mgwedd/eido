@@ -433,7 +433,8 @@ describe("subscribePush", () => {
       await subscribePush(fakeBrowser({ subscribeFails: true }).device)
     ).toEqual({
       ok: false,
-      message: "This browser could not create a push subscription.",
+      message:
+        "This browser could not create a push subscription. (AbortError: Registration failed - push service error)",
     })
   })
 
