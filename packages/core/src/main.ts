@@ -1901,6 +1901,7 @@ export async function serveDataPlane(
     intentStatus: plane.gate.status,
     pendingApprovals: async () => (await plane.gate.listPending()).length,
     documents: { db: plane.db, accessAudit: plane.accessAudit },
+    collections: { db: plane.db },
     ...(plane.uploads === undefined ? {} : { uploads: plane.uploads }),
     ...(plane.conversation === undefined
       ? {}

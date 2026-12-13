@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiCollectionUpdate",
+  "description": "Request body that renames a collection, archives it, or restores it (core refuses a body with neither field). Archiving hides the collection from the list; its documents and the threads bound to it stay readable.",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "\\S"
+    },
+    "archived": { "type": "boolean" }
+  },
+  "additionalProperties": false
+}

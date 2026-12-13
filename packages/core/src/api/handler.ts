@@ -19,6 +19,9 @@ import type {
 } from "@eido/schemas"
 import {
   validateCoreApiAskRequest,
+  validateCoreApiCollectionMembersRequest,
+  validateCoreApiCollectionRequest,
+  validateCoreApiCollectionUpdate,
   validateCoreApiConfirmExtractionRequest,
   validateCoreApiDefaultEntityRequest,
   validateCoreApiReplyDraftRequest,
@@ -97,6 +100,18 @@ import {
   uploadRoute,
 } from "./upload-route"
 import type { UploadsDeps } from "./upload-route"
+import {
+  COLLECTION_MEMBERS_PATH,
+  COLLECTION_PATH,
+  COLLECTIONS_PATH,
+  CONVERSATION_LIST_PATH,
+  collectionCreateRoute,
+  collectionListRoute,
+  collectionMembersRoute,
+  collectionUpdateRoute,
+  conversationListRoute,
+} from "./collections-route"
+import type { CollectionDeps } from "../collections/collections"
 import type { FileFoldersDeps } from "./file-folders-route"
 import { VOICE_TURN_PATH, voiceTurnRoute } from "./voice-turn-route"
 import type { VoiceTurner } from "./voice-turn-route"
@@ -115,6 +130,8 @@ export interface ApiDeps {
   fileFolders?: FileFoldersDeps
   /** File uploads (#1302). Absent: no parser is configured, so `/uploads` is not served. */
   uploads?: UploadsDeps
+  /** Collections of documents and the thread list (#1304), over the data plane database. Absent: neither is served. */
+  collections?: CollectionDeps
   /** Accounts the configured connectors have reported. Absent: none are configured. */
   connectorAccounts?: () => readonly KnownAccount[]
   /** Each connector's last sync outcome since core started. Absent: no sync has anything to report. */
@@ -763,6 +780,96 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         status: 204,
         headers: { "cache-control": "no-store" },
       })
+    }
+
+    if (path === COLLECTIONS_PATH && deps.collections !== undefined) {
+      if (method === "GET") return json(collectionListRoute(deps.collections))
+      if (method !== "POST") return notAllowed("GET", "POST")
+      const validation = validateCoreApiCollectionRequest(
+        await readJson(request)
+      )
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      const result = await collectionCreateRoute(
+        deps.collections,
+        validation.value
+      )
+      if (result.ok) return json(result.body, result.status)
+      return failure(
+        result.code,
+        result.message,
+        result.fields ? { fields: result.fields } : {}
+      )
+    }
+
+    const collectionMatch = COLLECTION_PATH.exec(path)
+    const collectionMembersMatch = COLLECTION_MEMBERS_PATH.exec(path)
+    if (
+      (collectionMatch !== null || collectionMembersMatch !== null) &&
+      deps.collections !== undefined
+    ) {
+      let id: string
+      try {
+        id = decodeURIComponent(
+          (collectionMatch ?? collectionMembersMatch)?.[1] ?? ""
+        )
+      } catch {
+        throw new HttpError("bad_request", "malformed collection id")
+      }
+      let result: Awaited<ReturnType<typeof collectionUpdateRoute>>
+      if (collectionMatch !== null) {
+        if (method !== "PATCH") return notAllowed("PATCH")
+        const validation = validateCoreApiCollectionUpdate(
+          await readJson(request)
+        )
+        if (!validation.ok) {
+          return failure("invalid", "invalid input", {
+            fields: toFieldErrors(validation.errors),
+          })
+        }
+        result = await collectionUpdateRoute(
+          deps.collections,
+          id,
+          validation.value
+        )
+      } else {
+        if (method !== "PUT" && method !== "DELETE")
+          return notAllowed("PUT", "DELETE")
+        const validation = validateCoreApiCollectionMembersRequest(
+          await readJson(request)
+        )
+        if (!validation.ok) {
+          return failure("invalid", "invalid input", {
+            fields: toFieldErrors(validation.errors),
+          })
+        }
+        result = await collectionMembersRoute(
+          deps.collections,
+          id,
+          method === "PUT" ? "add" : "remove",
+          validation.value
+        )
+      }
+      if (result.ok) return json(result.body, result.status)
+      return failure(
+        result.code,
+        result.message,
+        result.fields ? { fields: result.fields } : {}
+      )
+    }
+
+    if (
+      path === CONVERSATION_LIST_PATH &&
+      deps.collections !== undefined &&
+      deps.conversations !== undefined
+    ) {
+      if (method !== "GET") return notAllowed("GET")
+      const result = conversationListRoute(deps.collections, url.searchParams)
+      if (result.ok) return json(result.body)
+      return failure(result.code, result.message, { fields: result.fields })
     }
 
     if (path === TRANSACTIONS_PATH && deps.documents !== undefined) {

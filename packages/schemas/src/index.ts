@@ -206,6 +206,7 @@ export {
   validateCoreApiCollection,
   validateCoreApiCollectionList,
   validateCoreApiCollectionRequest,
+  validateCoreApiCollectionUpdate,
   validateCoreApiCollectionMembersRequest,
   validateCoreApiAppleTargets,
   validateCoreApiFileFolders,
