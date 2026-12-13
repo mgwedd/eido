@@ -255,6 +255,8 @@ const CLAIM_MESSAGES = {
   claim_unreachable: "SimpleFIN Bridge could not be reached",
   claim_refused:
     "SimpleFIN Bridge refused the setup token; it may have been claimed already",
+  claim_forbidden:
+    "SimpleFIN Bridge says the setup token was already claimed, possibly by someone else; treat it as compromised, disable it in the Bridge account and create a new one",
   invalid_access_url: "SimpleFIN Bridge did not answer with an access URL",
 } as const satisfies Record<
   Extract<ClaimResult, { ok: false }>["reason"],

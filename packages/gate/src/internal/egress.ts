@@ -658,7 +658,9 @@ export async function startEgressProxy(
         // A rate limit (429, or Google's 403 with a rate-limit reason) is a failure that waits at
         // least the upstream's Retry-After, not a success that lets the next read hit it again.
         const rateLimited = isRateLimited(upstream.status, responseBody)
-        if (upstream.status >= 500 || rateLimited) {
+        // 402 is SimpleFIN Bridge saying a payment is due: reads fail until it is made, so the
+        // connector backs off like an unavailable upstream instead of reporting healthy.
+        if (upstream.status >= 500 || upstream.status === 402 || rateLimited) {
           const at = (options.now ?? Date.now)()
           recordConnectorReadFailure(
             db,

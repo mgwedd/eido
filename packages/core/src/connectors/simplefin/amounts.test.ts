@@ -11,6 +11,9 @@ describe("parseAmountCents", () => {
     expect(parseAmountCents("0")).toEqual({ ok: true, cents: 0 })
     expect(parseAmountCents("-0")).toEqual({ ok: true, cents: 0 })
     expect(parseAmountCents("+42.99")).toEqual({ ok: true, cents: 4299 })
+    // Trailing zeros past the cent are the same amount; a third significant digit is not.
+    expect(parseAmountCents("12.3400")).toEqual({ ok: true, cents: 1234 })
+    expect(parseAmountCents("-0.050")).toEqual({ ok: true, cents: -5 })
     expect(parseAmountCents("1234567.89")).toEqual({
       ok: true,
       cents: 123456789,

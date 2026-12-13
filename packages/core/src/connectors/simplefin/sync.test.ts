@@ -109,6 +109,9 @@ const ACCOUNT_SET = {
   ],
 }
 
+/** The same answer with nothing to report, so the cursor moves to the end of the window. */
+const CLEAN_SET = { ...ACCOUNT_SET, errors: [] }
+
 function stubClient(
   answer: (params: GetAccountsParams, call: number) => unknown
 ): SimpleFinClient & { calls: GetAccountsParams[] } {
@@ -240,7 +243,8 @@ describe("syncSimpleFin", () => {
       unassignedAccounts: 2,
       // 12.345 is malformed; tx_6 has no description.
       rejectedTransactions: 2,
-      cursor: NOW,
+      // Bridge reported an error, so the cursor is held 60 days behind now, not moved to NOW.
+      cursor: NOW - 60 * DAY,
       errors: ["Bridge note: see [url]"],
       messages: ["2 accounts need an entity", "Bridge note: see [url]"],
     })
@@ -299,7 +303,7 @@ describe("syncSimpleFin", () => {
 
   it("re-reading the same window creates no duplicates and starts from the cursor less the overlap", async () => {
     const db = assigned()
-    const client = stubClient(() => ACCOUNT_SET)
+    const client = stubClient(() => CLEAN_SET)
     const options = { db, client }
     await syncSimpleFin({ ...options, now: () => NOW_MS })
     const later = NOW_MS + 3_600_000
@@ -331,7 +335,7 @@ describe("syncSimpleFin", () => {
     expect(client.calls).toEqual([{ startDate: NOW - 40 * DAY, endDate: NOW }])
     expect(result.windows).toBe(1)
 
-    // A cursor 100 days old needs three 40-day windows (less the 3-day overlap: 103 days).
+    // A cursor 100 days old needs three 40-day windows (less the 5-day overlap: 105 days).
     db.prepare("UPDATE cursors SET cursor = ?").run(String(NOW - 100 * DAY))
     client.calls.length = 0
     const caughtUp = await syncSimpleFin({
@@ -341,9 +345,9 @@ describe("syncSimpleFin", () => {
       now: () => NOW_MS,
     })
     expect(client.calls).toEqual([
-      { startDate: NOW - 103 * DAY, endDate: NOW - 63 * DAY },
-      { startDate: NOW - 63 * DAY, endDate: NOW - 23 * DAY },
-      { startDate: NOW - 23 * DAY, endDate: NOW },
+      { startDate: NOW - 105 * DAY, endDate: NOW - 65 * DAY },
+      { startDate: NOW - 65 * DAY, endDate: NOW - 25 * DAY },
+      { startDate: NOW - 25 * DAY, endDate: NOW },
     ])
     expect(caughtUp.windows).toBe(3)
   })
@@ -355,16 +359,102 @@ describe("syncSimpleFin", () => {
     ).run(String(NOW - 120 * DAY))
     const client = stubClient((_params, call) => {
       if (call === 2) throw new SimpleFinError("daily_limit", "spent")
-      return ACCOUNT_SET
+      return CLEAN_SET
     })
     await expect(
       syncSimpleFin({ db, client, now: () => NOW_MS })
     ).rejects.toThrow("spent")
     expect(cursor(db)).toEqual({
-      cursor: String(NOW - 33 * DAY),
+      cursor: String(NOW - 35 * DAY),
       updated_at: "2026-03-01T00:00:00.000Z",
     })
     expect(transactions(db)).toHaveLength(2)
+  })
+
+  it("holds the cursor when SimpleFIN reports an account error, and moves it once a later read is clean", async () => {
+    const db = assigned()
+    const answers = [
+      { ...CLEAN_SET, errlist: [{ code: "con.auth", msg: "Sign in again" }] },
+      CLEAN_SET,
+    ]
+    const client = stubClient((_params, call) => answers[call - 1])
+    const first = await syncSimpleFin({ db, client, now: () => NOW_MS })
+    // 60 days behind now, not at the end of the window.
+    expect(first.cursor).toBe(NOW - 60 * DAY)
+    expect(cursor(db)?.["cursor"]).toBe(String(NOW - 60 * DAY))
+    expect(first.messages).toContain("Sign in again")
+    expect(transactions(db)).toHaveLength(2)
+
+    const second = await syncSimpleFin({
+      db,
+      client,
+      now: () => NOW_MS + 3600_000,
+    })
+    expect(client.calls[1]).toEqual({
+      startDate: NOW - 65 * DAY,
+      endDate: NOW + 3600,
+    })
+    expect(second.cursor).toBe(NOW + 3600)
+  })
+
+  it("never moves a held cursor back, and a general error alone does not hold it", async () => {
+    const db = assigned()
+    db.prepare(
+      "INSERT INTO cursors (connector, stream, cursor, updated_at) VALUES ('simplefin', 'transactions', ?, 'x')"
+    ).run(String(NOW - 10 * DAY))
+    const held = stubClient(() => ({
+      ...CLEAN_SET,
+      errlist: [{ code: "act.nodata", msg: "No data" }],
+    }))
+    await syncSimpleFin({ db, client: held, now: () => NOW_MS })
+    expect(cursor(db)?.["cursor"]).toBe(String(NOW - 10 * DAY))
+
+    const general = stubClient(() => ({
+      ...CLEAN_SET,
+      errlist: [{ code: "gen.note", msg: "Maintenance tonight" }],
+    }))
+    const result = await syncSimpleFin({
+      db,
+      client: general,
+      now: () => NOW_MS,
+    })
+    expect(result.cursor).toBe(NOW)
+    expect(result.messages).toContain("Maintenance tonight")
+  })
+
+  it("holds the cursor from the first window that reported an error across several windows", async () => {
+    const db = assigned()
+    db.prepare(
+      "INSERT INTO cursors (connector, stream, cursor, updated_at) VALUES ('simplefin', 'transactions', ?, 'x')"
+    ).run(String(NOW - 50 * DAY))
+    const client = stubClient((_params, call) =>
+      call === 2
+        ? { ...CLEAN_SET, errlist: [{ code: "act.x", msg: "Lorem failed" }] }
+        : CLEAN_SET
+    )
+    const result = await syncSimpleFin({
+      db,
+      client,
+      config: { maxDateRangeDays: 20 },
+      now: () => NOW_MS,
+    })
+    // Windows: NOW-55..NOW-35, NOW-35..NOW-15, NOW-15..NOW. Window two reported an error and window
+    // three was clean, so the cursor stays where window two began.
+    expect(result.windows).toBe(3)
+    expect(result.cursor).toBe(NOW - 35 * DAY)
+    expect(cursor(db)?.["cursor"]).toBe(String(NOW - 35 * DAY))
+  })
+
+  it("reads at most 90 days in one request however long the configured range", async () => {
+    const db = ledger()
+    const client = stubClient(() => CLEAN_SET)
+    await syncSimpleFin({
+      db,
+      client,
+      config: { maxDateRangeDays: 365 },
+      now: () => NOW_MS,
+    })
+    expect(client.calls).toEqual([{ startDate: NOW - 90 * DAY, endDate: NOW }])
   })
 
   it("stores nothing and sets no cursor when the first read fails", async () => {
@@ -403,8 +493,8 @@ describe("syncSimpleFin", () => {
 /** Answers like SimpleFIN: only transactions posted inside the window, only the accounts asked for. */
 function windowedClient(): SimpleFinClient & { calls: GetAccountsParams[] } {
   return stubClient((params) => ({
-    ...ACCOUNT_SET,
-    accounts: ACCOUNT_SET.accounts
+    ...CLEAN_SET,
+    accounts: CLEAN_SET.accounts
       .filter(
         (account) =>
           params.accounts === undefined || params.accounts.includes(account.id)
@@ -543,5 +633,11 @@ describe("healthMessages", () => {
     expect(many[0]).toBe("3 accounts need an entity")
     expect(many[19]).toBe("e18")
     expect(healthMessages(0, ["x".repeat(600)])[0]).toHaveLength(500)
+  })
+
+  it("strips control characters and line breaks from Bridge's text", () => {
+    expect(
+      healthMessages(0, ["Lorem\u0007\u202e ipsum\r\ndolor\u2028sit"])
+    ).toEqual(["Lorem ipsum dolor sit"])
   })
 })

@@ -1206,7 +1206,7 @@ describe("connect simplefin", () => {
       "a claim Bridge refuses",
       SETUP_TOKEN,
       new Response(null, { status: 403 }),
-      "SimpleFIN Bridge refused the setup token; it may have been claimed already",
+      "SimpleFIN Bridge says the setup token was already claimed, possibly by someone else; treat it as compromised, disable it in the Bridge account and create a new one",
     ],
     [
       "an answer that is not an access URL",

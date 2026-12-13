@@ -8,6 +8,8 @@ export const SIMPLEFIN_SOURCE = "simplefin"
 // token and a 90-day range per request. Both are configuration; these are the starting values.
 export const DEFAULT_DAILY_REQUEST_LIMIT = 24
 export const DEFAULT_MAX_DATE_RANGE_DAYS = 90
+/** The longest range Bridge answers in one request; a longer configured range is read in 90-day windows. */
+export const PROTOCOL_MAX_RANGE_DAYS = 90
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
 /** Four syncs a day: well inside the daily budget, which also covers retries and probes. */
 export const SIMPLEFIN_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000
@@ -56,10 +58,13 @@ export function resolveSimpleFinConfig(
       "dailyRequestLimit",
       100_000
     ),
-    maxDateRangeDays: positive(
-      input.maxDateRangeDays ?? DEFAULT_MAX_DATE_RANGE_DAYS,
-      "maxDateRangeDays",
-      3650
+    maxDateRangeDays: Math.min(
+      positive(
+        input.maxDateRangeDays ?? DEFAULT_MAX_DATE_RANGE_DAYS,
+        "maxDateRangeDays",
+        3650
+      ),
+      PROTOCOL_MAX_RANGE_DAYS
     ),
     requestTimeoutMs: positive(
       input.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,

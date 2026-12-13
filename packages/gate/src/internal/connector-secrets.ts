@@ -410,7 +410,9 @@ export async function setSimpleFin(
       : apiError(
           502,
           "claim_failed",
-          "SimpleFIN did not hand over the access URL; the token may be spent"
+          claim.reason === "claim_forbidden"
+            ? "SimpleFIN says the token was already claimed, possibly by someone else; disable it in the Bridge account and create a new one"
+            : "SimpleFIN did not hand over the access URL; the token may be spent"
         )
   }
   await state.vault.set(

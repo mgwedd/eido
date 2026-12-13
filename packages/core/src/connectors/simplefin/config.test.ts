@@ -15,6 +15,13 @@ describe("SimpleFIN configuration", () => {
     expect(() => resolveSimpleFinConfig({ maxDateRangeDays: 3651 })).toThrow(
       "maxDateRangeDays must be an integer from 1 to 3650"
     )
+    // Bridge refuses a request wider than 90 days, so a longer setting is read as 90.
+    expect(resolveSimpleFinConfig({ maxDateRangeDays: 3650 })).toMatchObject({
+      maxDateRangeDays: 90,
+    })
+    expect(resolveSimpleFinConfig({ maxDateRangeDays: 30 })).toMatchObject({
+      maxDateRangeDays: 30,
+    })
     expect(() => resolveSimpleFinConfig({ requestTimeoutMs: 1.5 })).toThrow(
       "requestTimeoutMs must be an integer from 1 to 600000"
     )

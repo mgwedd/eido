@@ -68,7 +68,7 @@ describe("claimSimpleFin", () => {
     await claimSimpleFin(fake.setupToken, fake.fetch)
     expect(await claimSimpleFin(fake.setupToken, fake.fetch)).toEqual({
       ok: false,
-      reason: "claim_refused",
+      reason: "claim_forbidden",
     })
   })
 
@@ -98,7 +98,7 @@ describe("claimSimpleFin", () => {
     expect(result).toEqual({ ok: false, reason: "claim_unreachable" })
   })
 
-  test("a redirect, a 404 and a 5xx are claim_refused, and a redirect is not followed", async () => {
+  test("a redirect, a 404 and a 5xx are claim_refused (only a 403 is claim_forbidden), and a redirect is not followed", async () => {
     const fake = createFakeSimpleFin()
     for (const status of [302, 404, 500]) {
       const answer = vi.fn<typeof fetch>().mockResolvedValue(
