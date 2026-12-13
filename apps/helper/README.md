@@ -560,7 +560,7 @@ the table and the directory differ.
 | `get-project`   | 1         | `6bfc1420ec7ce50cf67f60ddf439eb3b36523647360952b26e38a9976958fc00` |
 | `get-todo`      | 1         | `26a7d607992e9d6a3ee854120210dcbebdb25e1dd119a04cee34e00687b6746e` |
 | `list-areas`    | 0         | `9a55833b22dc537d9472b9f97e625d0c24f898e88bb9ce275bc47dbc193ef390` |
-| `list-deadline` | 1         | `05e2d9711cc7e01060f5a90d8a6b4a88cbd2976e4d9ca9d60dfd42ff487a1d1c` |
+| `list-deadline` | 1         | `8d5a041ba9785a10a1790dabc81947999d969907a3c8d7d2fafc74fea72e4ee2` |
 | `list-projects` | 1         | `c23bc2cb30d1bcffbbbbe64313cb70a6fb2fb8b0adc4505695725986a11dfd75` |
 | `list-tags`     | 0         | `2a7a7f473f2cbfd0abcdfecd11b192a43bc438b2bc4d68ecfea2d371ceb5bcbe` |
 | `list-todos`    | 1         | `bb4515744a8f4cc4cc4494afb158e79a8a493c0085509605fdbafc044185af84` |
