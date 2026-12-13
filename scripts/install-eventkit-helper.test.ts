@@ -14,7 +14,9 @@ import { afterEach, describe, expect, test } from "vitest"
 import {
   defaultInstallDir,
   installEventKitHelper,
+  nextSteps,
   pinLines,
+  stackEnvPath,
 } from "./install-eventkit-helper.ts"
 
 const dirs: string[] = []
@@ -98,6 +100,27 @@ describe("install-eventkit-helper", () => {
   test("defaults to the dev stack's directory from the README", () => {
     expect(defaultInstallDir("/Users/o")).toBe(
       "/Users/o/Library/Application Support/eido-dev/helper"
+    )
+  })
+
+  test("puts stack.env in the dev stack's directory unless EIDO_STACK_DIR moves it", () => {
+    expect(stackEnvPath("/Users/o", {})).toBe(
+      "/Users/o/Library/Application Support/eido-dev/stack.env"
+    )
+    expect(stackEnvPath("/Users/o", { EIDO_STACK_DIR: "/var/stack" })).toBe(
+      "/var/stack/stack.env"
+    )
+  })
+
+  test("next steps name the stack.env path and warn off a terminal --authorize", () => {
+    const steps = nextSteps(
+      "/Users/o/Library/Application Support/eido-dev/stack.env"
+    )
+    expect(steps).toContain(
+      "in /Users/o/Library/Application Support/eido-dev/stack.env,"
+    )
+    expect(steps).toContain(
+      "Do not run the Helper with --authorize from a terminal"
     )
   })
 })

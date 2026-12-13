@@ -5,7 +5,7 @@
 // Usage: node scripts/install-eventkit-helper.ts [absolute install directory]
 // The directory defaults to the dev stack's, ~/Library/Application Support/eido-dev/helper.
 // Re-run it after every Helper change: the printed pin changes and the gate refuses the old one,
-// and macOS ties the Calendars and Reminders grant to the exact binary, so run --authorize again.
+// and macOS ties the Calendars and Reminders grant to the exact binary.
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
@@ -62,6 +62,29 @@ export function pinLines(install: EventKitHelperInstall): string {
   return `EIDO_EVENTKIT_HELPER="${install.path}"\nEIDO_EVENTKIT_HELPER_SHA256=${install.sha256}`
 }
 
+/** Where the stack keeps `stack.env`: `EIDO_STACK_DIR`, else the dev stack's directory. */
+export function stackEnvPath(
+  home: string,
+  env: Readonly<Record<string, string | undefined>>
+): string {
+  const dir =
+    env.EIDO_STACK_DIR ??
+    path.join(home, "Library/Application Support/eido-dev")
+  return path.join(dir, "stack.env")
+}
+
+/** The steps printed after the pin lines. */
+export function nextSteps(stackEnv: string): string {
+  return [
+    "",
+    "Next:",
+    `1. Put the two lines above in ${stackEnv}, replacing any older ones.`,
+    "2. Restart the stack, then run: pnpm stack:gate connect apple-eventkit",
+    "",
+    "Do not run the Helper with --authorize from a terminal: macOS credits that grant to the terminal app, not to the gate (#1259).",
+  ].join("\n")
+}
+
 function main(): void {
   if (process.platform !== "darwin")
     throw new Error("the Eido Helper uses EventKit and builds on macOS only")
@@ -83,15 +106,15 @@ function main(): void {
     installDir
   )
   console.log(pinLines(install))
-  console.error(
-    [
-      "",
-      "Next:",
-      "1. Put the two lines above in stack.env, replacing any older ones.",
-      `2. Grant Calendars and Reminders to this binary: "${install.path}" --authorize`,
-      "3. Restart the stack, then run: pnpm stack:gate connect apple-eventkit",
-    ].join("\n")
-  )
+  console.error(nextSteps(stackEnvPath(homedir(), process.env)))
 }
 
-if (import.meta.main) main()
+if (import.meta.main) {
+  try {
+    main()
+    process.exit(0)
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  }
+}
