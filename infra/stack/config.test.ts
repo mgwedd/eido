@@ -164,10 +164,10 @@ describe("buildStackConfig", () => {
     )
   })
 
-  it("never sets the llama, Gmail or Bridge variables", () => {
+  it("never sets the Gmail or Bridge variables", () => {
     const config = buildStackConfig(input())
     const keys = config.processes.flatMap((p) => Object.keys(p.env))
-    expect(keys.filter((k) => /LLAMA|GMAIL|BRIDGE/.test(k))).toEqual([])
+    expect(keys.filter((k) => /GMAIL|BRIDGE/.test(k))).toEqual([])
   })
 
   it("watches gate and core and runs next dev on 127.0.0.1 in dev mode", () => {
@@ -409,6 +409,12 @@ describe("settings passed through", () => {
     expect(byName(config, "web").env).not.toHaveProperty(key)
     const unset = buildStackConfig(input())
     expect(byName(unset, "gate").env).not.toHaveProperty(key)
+  })
+
+  it("points core at llama-server on loopback port 8080 when nothing overrides it", () => {
+    const core = byName(buildStackConfig(input()), "core")
+    expect(core.env["EIDO_LLAMA_HOST"]).toBe("127.0.0.1")
+    expect(core.env["EIDO_LLAMA_PORT"]).toBe("8080")
   })
 
   it("gives the gate the push, Gmail, Bridge and dev vault settings, and core the llama ones", () => {
@@ -713,7 +719,8 @@ describe("DATA_PLANE_ENV against the stack", () => {
 
   it.each(dataPlaneEnv())("%s has a stack decision", (name) => {
     const decisions = [
-      stackSetsInCore.includes(name),
+      // A default that stack.env may override (a pass-through name) is one decision, not two.
+      stackSetsInCore.includes(name) && !passedThrough.includes(name),
       passedThrough.includes(name),
       name in LEFT_OUT,
     ].filter(Boolean)

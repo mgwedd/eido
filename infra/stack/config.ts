@@ -35,6 +35,8 @@ export const DEFAULTS = {
   gatePort: 8791,
   /** The gate's read egress proxy on 127.0.0.1, started when a read connector is configured. */
   egressPort: 8792,
+  /** llama-server's own default port (`infra/llama/config.ts`); core reads the model here unless told otherwise. */
+  llamaPort: 8080,
 } as const
 
 /** Environment variables that override a default; each is read in `buildStackConfig`. */
@@ -498,6 +500,10 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
       ...(env["EIDO_FILES_SYNC"] === undefined
         ? {}
         : { EIDO_FILES_SYNC: env["EIDO_FILES_SYNC"] }),
+      // Core talks to the local model on loopback unless the owner points it elsewhere; without
+      // both settings Ask, voice and proposals stay off though llama-server runs.
+      EIDO_LLAMA_HOST: LOOPBACK,
+      EIDO_LLAMA_PORT: String(DEFAULTS.llamaPort),
       ...passThrough(env, PASS_THROUGH.core),
       // Core reads through the gate's proxy on loopback, the same one for each connector (#936).
       ...(egress?.gmail === true
