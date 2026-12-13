@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: "Eido",
+  title: { default: "Eido", template: "%s · Eido" },
   applicationName: "Eido",
   appleWebApp: {
     capable: true,

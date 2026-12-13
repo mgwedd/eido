@@ -36,7 +36,7 @@ function saveAsFile(recoveryKey: string) {
 }
 
 /**
- * The recovery key, shown once: after the first enrolment, after a recovery completes and
+ * The recovery key, shown once: after the first enrollment, after a recovery completes and
  * after a cancelled recovery. The key lives in this component's props and nowhere else; the
  * parent drops it on Continue. Continue stays disabled until the owner says they saved it.
  */

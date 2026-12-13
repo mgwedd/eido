@@ -22,7 +22,7 @@ export type Account = CoreApiAccountList["accounts"][number]
 export type EntityKind = Entity["kind"]
 
 /** Core is reached from the browser under this prefix (issue 178); the profile needs no unlock. */
-export const CORE_URL = "/api/core"
+const CORE_URL = "/api/core"
 
 export const MAX_TAG_LENGTH = 24
 
@@ -158,12 +158,12 @@ export const FIELD_MESSAGES = {
 const EMAIL =
   /^[^\s@<>()[\],;:"\\]+@[^\s@<>()[\],;:"\\]+\.[^\s@<>()[\],;:"\\]+$/
 
-export function validAddress(address: string): boolean {
+function validAddress(address: string): boolean {
   const trimmed = address.trim()
   return trimmed.length <= 254 && EMAIL.test(trimmed)
 }
 
-export function validTag(tag: string): boolean {
+function validTag(tag: string): boolean {
   const trimmed = tag.trim()
   return (
     trimmed.length >= 1 &&
@@ -209,7 +209,7 @@ export function checkAddressForm(input: {
 }
 
 /** Maps the field list of a 422 to the page's fields. */
-export function fieldErrorsFrom(
+function fieldErrorsFrom(
   fields: readonly { field: string; message: string }[] | undefined
 ): FieldErrors {
   const errors: FieldErrors = {}
@@ -347,7 +347,7 @@ const REFERENCE_LABELS: Readonly<Record<string, string>> = {
   obligations: "ledger obligations",
 }
 
-export function referenceLabel(table: string): string {
+function referenceLabel(table: string): string {
   return REFERENCE_LABELS[table] ?? table
 }
 

@@ -8,8 +8,7 @@ export type ObligationItem = CoreApiObligationList["obligations"][number]
 export type ObligationStatus = "open" | "done" | "dismissed"
 export type ObligationStatusFilter = "all" | ObligationStatus
 
-export const OBLIGATIONS_URL = "/api/core/obligations"
-export const DEFAULT_LEDGER_LIMIT = 50
+const OBLIGATIONS_URL = "/api/core/obligations"
 
 export interface LoadLedgerOptions {
   id?: number

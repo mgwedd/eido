@@ -24,7 +24,7 @@ function isDocumentTypeLabel(value: unknown): value is DocumentTypeLabel {
   return DOCUMENT_TYPE_LABELS.some((label) => label === value)
 }
 
-export function documentTypeErrorMessage(type: string | null): string {
+function documentTypeErrorMessage(type: string | null): string {
   return type
     ? `Couldn't change the type. It's still ${type}.`
     : "Couldn't change the type."

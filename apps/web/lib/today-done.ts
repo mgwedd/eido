@@ -1,7 +1,7 @@
 import type { AuditEntry } from "@/lib/activity"
 
 /** How many automatic actions the Today card shows. */
-export const DONE_LIMIT = 3
+const DONE_LIMIT = 3
 
 /**
  * The latest automatic actions that can be undone or already were. Entries come newest

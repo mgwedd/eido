@@ -3,7 +3,7 @@ import type { GatePendingIntentList } from "@eido/schemas"
 export type PendingIntent = GatePendingIntentList["intents"][number]
 
 /** The Needs you card shows at most this many intents. */
-export const NEEDS_YOU_LIMIT = 5
+const NEEDS_YOU_LIMIT = 5
 
 const KIND_LABELS: Readonly<
   Record<string, { source: string; action: string }>

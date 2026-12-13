@@ -16,7 +16,7 @@ export interface FilterEntity {
   tag?: string
 }
 
-export const DUE_SOON_URL = "/api/core/today/due-soon"
+const DUE_SOON_URL = "/api/core/today/due-soon"
 export const ENTITIES_URL = "/api/core/entities"
 export const DUE_SOON_DESKTOP_LIMIT = 5
 export const DUE_SOON_PHONE_LIMIT = 3

@@ -19,7 +19,7 @@ export const retryUrl = (intentId: string) =>
   `/api/gate/executions/${encodeURIComponent(intentId)}/retry`
 
 /** The gate's read route listing the approved writes whose latest execution did not complete. */
-export const NOT_RUN_URL = "/api/gate/executions/not-run"
+const NOT_RUN_URL = "/api/gate/executions/not-run"
 
 /** One approved write that did not run, as the gate lists it. */
 export type NotRunItem = GateNotRunList["items"][number]
@@ -49,7 +49,7 @@ export const OUTCOME_LABEL: Readonly<Record<NotRun, string>> = {
 }
 
 /** The Queue banner after approving, by what the decision reply said happened. */
-export const QUEUE_BANNER: Readonly<Record<NotRun, string>> = {
+const QUEUE_BANNER: Readonly<Record<NotRun, string>> = {
   refused: "Approved, but the gate refused it. Nothing was sent.",
   failed: "Approved, but it failed. Nothing was sent.",
   unknown: "Approved, but Eido can't tell whether it went through.",

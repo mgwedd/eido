@@ -135,6 +135,13 @@ describe("the key map", () => {
   })
 })
 
+test("the legend lists the theme key under Anywhere", () => {
+  const anywhere = legendGroups().find((group) => group.title === "Anywhere")
+  expect(
+    anywhere?.items.map((item) => `${item.keys.join(" ")}: ${item.label}`)
+  ).toEqual(["/: Focus Ask", "?: Show shortcuts", "d: Toggle theme"])
+})
+
 test("the legend lists the Replies owed keys", () => {
   const replies = legendGroups().find((group) => group.title === "Replies owed")
   expect(

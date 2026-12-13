@@ -126,7 +126,7 @@ export function getRepliesUrl(entity?: string): string {
 }
 
 /** Core's draft-reply route, reached through the web's core proxy. */
-export const DRAFT_REPLY_URL = "/api/core/replies/draft"
+const DRAFT_REPLY_URL = "/api/core/replies/draft"
 
 export type DraftReplyErrorCode = CoreApiError["error"]["code"]
 
@@ -233,7 +233,7 @@ export function draftFailureMessage(reason: DraftReplyFailure): string {
 }
 
 /** Core's local resolve route for one obligation, reached through the web's core proxy. */
-export function resolveObligationUrl(obligationId: number): string {
+function resolveObligationUrl(obligationId: number): string {
   return `/api/core/obligations/${obligationId}/resolve`
 }
 

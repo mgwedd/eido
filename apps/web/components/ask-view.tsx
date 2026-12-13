@@ -231,7 +231,7 @@ export function AskScreen({
   onSubmit,
   onRetry,
   onPropose,
-  onSign = () => {},
+  onSign,
   onOpenSearch,
   keyboardInset = 0,
 }: {
@@ -247,7 +247,7 @@ export function AskScreen({
   onSubmit: () => void
   onRetry: () => void
   onPropose: (index: number) => void
-  onSign?: (index: number) => void
+  onSign: (index: number) => void
   onOpenSearch: () => void
 }) {
   const result = state.status === "ready" ? state.result : undefined

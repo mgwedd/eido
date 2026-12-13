@@ -13,7 +13,7 @@ import { cn } from "@eido/ui/lib/utils"
  */
 
 /** `count` full-width blocks of one height. */
-export function SkeletonRows({
+function SkeletonRows({
   count,
   className,
 }: {
@@ -212,7 +212,7 @@ const SETTINGS_SECTION_HEIGHT = {
   security: "h-24",
 } as const
 
-export type SettingsSection = keyof typeof SETTINGS_SECTION_HEIGHT
+type SettingsSection = keyof typeof SETTINGS_SECTION_HEIGHT
 
 export function SettingsSectionSkeleton({
   section,

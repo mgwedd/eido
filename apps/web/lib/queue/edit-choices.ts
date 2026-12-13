@@ -5,8 +5,8 @@ import {
 } from "@eido/schemas"
 import type { EditField } from "@/lib/queue/edit"
 
-export const APPLE_TARGETS_URL = "/api/core/apple/targets"
-export const FILE_FOLDERS_URL = "/api/core/files/folders"
+const APPLE_TARGETS_URL = "/api/core/apple/targets"
+const FILE_FOLDERS_URL = "/api/core/files/folders"
 
 export type ChoiceOption = { value: string; label: string }
 
@@ -20,7 +20,7 @@ export type ChoiceLoad =
   | { status: "error" }
 
 /** The label of the file root itself in the Folder picker. */
-export const TOP_LEVEL_LABEL = "Top level"
+const TOP_LEVEL_LABEL = "Top level"
 
 async function readJson(url: string, signal: AbortSignal): Promise<unknown> {
   const response = await tracedFetch(url, { cache: "no-store", signal })

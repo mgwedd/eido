@@ -380,7 +380,7 @@ function NeedsYouCard({
                     </div>
                     {isConfirm ? (
                       <div className="flex items-center gap-2">
-                        <Badge className="border-blue-500/20 bg-blue-500/10 text-blue-500 hover:bg-blue-500/20">
+                        <Badge className="border-confirm-border bg-confirm text-confirm-foreground hover:bg-confirm/80">
                           Confirm
                         </Badge>
                         <Link

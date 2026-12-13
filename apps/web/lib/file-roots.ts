@@ -15,8 +15,8 @@ import { canonicalize, sha256 } from "@/lib/approval/canonical"
 import { toBase64url } from "@/lib/approval/challenge"
 import { toAssertion } from "@/lib/approval/sign"
 
-export const FILE_ROOTS_PREPARE_URL = "/api/gate/file-roots/prepare"
-export const FILE_ROOTS_COMPLETE_URL = "/api/gate/file-roots/complete"
+const FILE_ROOTS_PREPARE_URL = "/api/gate/file-roots/prepare"
+const FILE_ROOTS_COMPLETE_URL = "/api/gate/file-roots/complete"
 
 /** The passkey prompt, injectable so tests need no browser. */
 export type FileRootsDevice = {
@@ -68,11 +68,11 @@ export const FILE_ROOTS_MESSAGES = {
 } as const
 
 /** The folder the host could not identify, named by the id it was asked for under. */
-export const folderMissingMessage = (id: string) =>
+const folderMissingMessage = (id: string) =>
   `${id} doesn't exist on the host. Remove it or fix the path.`
 
 /** The folder the host's approved folders list does not name, by the id it was asked for under. */
-export const folderNotApprovedMessage = (id: string) =>
+const folderNotApprovedMessage = (id: string) =>
   `${id} is not on the host's approved folders list. Add it on the Mac first.`
 
 const fail = (message: string, unreachable = false): FileRootsFailure => ({

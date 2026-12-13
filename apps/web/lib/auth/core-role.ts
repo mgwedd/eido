@@ -21,7 +21,7 @@ export const CORE_ROLE_REFRESH_PATH = "/auth/core-role"
 export const CORE_ROLE_TTL_SECONDS = 10 * 60
 
 /** The private key variable: base64 of an Ed25519 PKCS#8 DER key. Read by this app only. */
-export const CORE_ROLE_KEY_ENV = "EIDO_WEB_ROLE_PRIVATE_KEY"
+const CORE_ROLE_KEY_ENV = "EIDO_WEB_ROLE_PRIVATE_KEY"
 
 export type CoreRoleClaims = {
   readonly sub: string

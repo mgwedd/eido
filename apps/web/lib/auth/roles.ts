@@ -24,7 +24,7 @@ export type AllowListEnv = Readonly<Record<string, string | undefined>>
 
 const EMAIL = /^[^\s@,]+@[^\s@,]+$/
 
-export function normalizeEmail(email: string): string {
+function normalizeEmail(email: string): string {
   return email.trim().toLowerCase()
 }
 

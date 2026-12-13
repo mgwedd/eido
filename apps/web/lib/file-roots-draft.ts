@@ -12,7 +12,7 @@ export const FOLDERS_READ_FAILED =
   "Could not read the allowed folders from the gate."
 
 /** The trash directory a new folder gets, as the review boards show it. */
-export const DEFAULT_TRASH_DIR = ".eido-trash"
+const DEFAULT_TRASH_DIR = ".eido-trash"
 
 /** One folder while the owner edits it; `key` keeps the row stable while its id changes. */
 export type DraftFolder = {

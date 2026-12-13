@@ -24,7 +24,7 @@ export const MAIL_SIGNALS_BANNER_TITLE = "This message has signs of phishing."
 export const MAIL_SIGNALS_LOADING = "Loading signals…"
 export const MAIL_SIGNALS_FAILED = "Couldn't load the signals for this message."
 
-export function mailSignalsUrl(sha256: string): string {
+function mailSignalsUrl(sha256: string): string {
   return `/api/core/mail/${encodeURIComponent(sha256)}/signals`
 }
 

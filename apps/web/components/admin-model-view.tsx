@@ -13,6 +13,7 @@ import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
+import { Progress } from "@eido/ui/components/progress"
 import { AdminModelsSkeleton } from "@/components/skeletons"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
 import { useAdmin } from "@/components/admin-step-up"
@@ -54,24 +55,15 @@ function Command({ children }: { children: React.ReactNode }) {
   return <code className="font-mono">{children}</code>
 }
 
-/** A progress bar from theme tokens: packages/ui has no Progress component. */
 function FetchProgress({ task }: { task: ModelTask }) {
   const percent = progressPercent(task)
   return (
     <div className="flex flex-col gap-1">
-      <div
-        role="progressbar"
+      <Progress
+        value={percent ?? null}
         aria-label={`Fetching ${task.profile}`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-        className="h-1.5 overflow-hidden rounded-full bg-muted"
-      >
-        <div
-          className="h-full rounded-full bg-primary"
-          style={{ width: `${percent ?? 0}%` }}
-        />
-      </div>
+        className="gap-0"
+      />
       <span
         data-slot="fetch-progress"
         className="text-xs text-muted-foreground tabular-nums"

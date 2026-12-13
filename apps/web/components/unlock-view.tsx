@@ -35,7 +35,7 @@ type UnlockState =
 
 const MESSAGES = {
   "not-enrolled": "This device has no passkey yet.",
-  revoked: "This passkey was revoked. Re-enrol this device from the Mac.",
+  revoked: "This passkey was revoked. Re-enroll this device from the Mac.",
   offline: "Can't reach Eido. Check that Tailscale is connected.",
   "wrong-origin": "Open Eido from its Tailscale address to unlock.",
   unsupported: "This browser can't use passkeys.",

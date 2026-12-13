@@ -384,7 +384,7 @@ export function DocumentsView({
                           {isPendingTrash ? (
                             <span
                               role="status"
-                              className="text-xs font-normal text-amber-600 dark:text-amber-400"
+                              className="text-xs font-normal text-status-warn"
                             >
                               Waiting for approval to move to Eido Trash.
                             </span>
@@ -427,7 +427,7 @@ export function DocumentsView({
                         {isPendingTrash ? (
                           <span
                             role="status"
-                            className="text-xs font-medium text-amber-600 dark:text-amber-400"
+                            className="text-xs font-medium text-status-warn"
                           >
                             Waiting for approval to move to Eido Trash.
                           </span>
@@ -525,7 +525,7 @@ export function DocumentsView({
                     {isPendingTrash ? (
                       <span
                         role="status"
-                        className="text-xs font-medium text-amber-600 dark:text-amber-400"
+                        className="text-xs font-medium text-status-warn"
                       >
                         Waiting for approval to move to Eido Trash.
                       </span>

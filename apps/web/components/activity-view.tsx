@@ -216,8 +216,8 @@ function ChainBanner({
 }
 
 const ACTOR_STYLE: Record<AuditEntry["displayActor"], string> = {
-  you: "border-blue-500/40 text-blue-300",
-  auto: "border-emerald-500/40 text-emerald-300",
+  you: "border-confirm-border text-confirm-foreground",
+  auto: "border-status-ok/40 text-status-ok",
   gate: "text-muted-foreground",
 }
 
@@ -239,7 +239,7 @@ function ActivityRow({
       <div className="flex min-w-0 flex-col gap-0.5 md:contents">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 md:order-3 md:min-w-0">
           {label ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/50 px-2 text-xs text-amber-300">
+            <span className="inline-flex items-center gap-1 rounded-full border border-status-warn/50 px-2 text-xs text-status-warn">
               <TriangleAlert aria-hidden className="size-3" />
               {label}
             </span>

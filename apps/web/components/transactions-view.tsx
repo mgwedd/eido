@@ -58,9 +58,7 @@ export interface TransactionsViewProps {
 }
 
 function amountClass(amountCents: number): string {
-  return amountCents > 0
-    ? "text-emerald-600 dark:text-emerald-400"
-    : "text-foreground"
+  return amountCents > 0 ? "text-status-ok" : "text-foreground"
 }
 
 function EntityChip({ name }: { name: string }) {
@@ -108,7 +106,7 @@ export function EntityFilter({
   )
 }
 
-export function AccountFilter({
+function AccountFilter({
   accounts,
   activeAccount,
   onSelectAccount,

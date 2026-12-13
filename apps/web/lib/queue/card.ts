@@ -53,7 +53,7 @@ function plain(value: unknown): string {
   return JSON.stringify(value)
 }
 
-export const LABELS: Readonly<Record<string, string>> = {
+const LABELS: Readonly<Record<string, string>> = {
   to: "To",
   cc: "Cc",
   bcc: "Bcc",
@@ -262,8 +262,8 @@ export const REJECT_REASONS: readonly {
 ]
 
 /** The swipe commits past this many pixels, and labels show past the lower one. */
-export const SWIPE_COMMIT_PX = 110
-export const SWIPE_LABEL_PX = 40
+const SWIPE_COMMIT_PX = 110
+const SWIPE_LABEL_PX = 40
 
 /**
  * The card's transform while a finger drags it. It follows the finger and tilts dx/24 degrees,
