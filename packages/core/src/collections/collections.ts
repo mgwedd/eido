@@ -208,9 +208,12 @@ export function removeMembers(
   })
 }
 
+const nullableText = (value: unknown): string | null =>
+  typeof value === "string" ? value : null
+
 /**
- * Ask threads, most recently active first. Threads carry no collection or title yet (#1303 adds
- * both), so each is listed as over all documents and untitled.
+ * Ask threads, most recently active first, each with the collection it is bound to (null: every
+ * document) and its title (null: untitled).
  */
 export function listConversations(
   db: DatabaseSync,
@@ -219,7 +222,7 @@ export function listConversations(
 ): CoreApiConversationList {
   const rows = db
     .prepare(
-      `SELECT id, created_at, last_activity_at FROM conversations
+      `SELECT id, created_at, last_activity_at, collection_id, title FROM conversations
        ORDER BY last_activity_at DESC, id
        LIMIT ? OFFSET ?`
     )
@@ -229,8 +232,8 @@ export function listConversations(
       id: String(row["id"]),
       createdAt: String(row["created_at"]),
       lastActivityAt: String(row["last_activity_at"]),
-      collectionId: null,
-      title: null,
+      collectionId: nullableText(row["collection_id"]),
+      title: nullableText(row["title"]),
     })),
     nextOffset: rows.length > limit ? offset + limit : null,
   }

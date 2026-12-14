@@ -174,6 +174,8 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/collections\/[^/]+\/members$/,
     anyOf: ["document:update", "ask:query"],
   },
+  // Starts an Ask thread, optionally bound to a collection (#1303). It writes no document.
+  { methods: ["POST"], path: /^\/conversations$/, anyOf: ["ask:query"] },
   // Uploads a file to index, or hides an uploaded one (#1302).
   {
     methods: ["POST"],

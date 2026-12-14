@@ -363,3 +363,56 @@ describe("source tags", () => {
     ).toThrow()
   })
 })
+
+describe("createConversation", () => {
+  it("stores a bound, titled conversation that keeps its binding across turns and restarts", async () => {
+    fixture = storeFixture()
+    fixture.db
+      .prepare(
+        "INSERT INTO collections (id, name, created_at) VALUES (?, ?, ?)"
+      )
+      .run("col-1", "Lease", "2025-10-01T00:00:00.000Z")
+    const created = await fixture.store.createConversation({
+      collectionId: "col-1",
+      title: "Lease questions",
+    })
+    expect(created).toEqual({
+      id: created.id,
+      createdAt: "2025-10-20T10:00:00.000Z",
+      lastActivityAt: "2025-10-20T10:00:00.000Z",
+      collectionId: "col-1",
+      title: "Lease questions",
+    })
+    fixture.clock.now = new Date("2025-10-20T11:00:00Z")
+    await fixture.store.appendTurn(created.id, rawTurn(1, "When is rent due?"))
+    fixture = fixture.reopen()
+    expect(fixture.store.getConversation(created.id)).toEqual({
+      id: created.id,
+      createdAt: "2025-10-20T10:00:00.000Z",
+      lastActivityAt: "2025-10-20T11:00:00.000Z",
+      collectionId: "col-1",
+      title: "Lease questions",
+    })
+  })
+
+  it("gives each new conversation its own id, unbound and untitled by default", async () => {
+    fixture = storeFixture()
+    const a = await fixture.store.createConversation({})
+    const b = await fixture.store.createConversation({})
+    expect(a.id).not.toBe(b.id)
+    expect(fixture.store.getConversation(a.id)).toMatchObject({
+      collectionId: null,
+      title: null,
+    })
+  })
+
+  it("knows no conversation that was never created or written to", async () => {
+    fixture = storeFixture()
+    expect(fixture.store.getConversation("ask")).toBeUndefined()
+    await fixture.store.appendTurn("ask", rawTurn(1, "hello"))
+    expect(fixture.store.getConversation("ask")).toMatchObject({
+      id: "ask",
+      collectionId: null,
+    })
+  })
+})

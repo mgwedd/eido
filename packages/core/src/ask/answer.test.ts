@@ -31,6 +31,18 @@ describe("noMatchAnswer and absenceReplacement", () => {
       "No match found in the 1,500 messages read in full."
     )
   })
+
+  test("a collection's no-match names the collection, not the index", () => {
+    expect(noMatchAnswer(["acme"], 1, "collection")).toBe(
+      'No match found for "acme" in this collection\'s 1 document.'
+    )
+    expect(noMatchAnswer(["acme", "lease"], 2400, "collection")).toBe(
+      'No match found for "acme", "lease" in this collection\'s 2,400 documents.'
+    )
+    expect(noMatchAnswer(["acme"], 0, "collection")).toBe(
+      "This collection has no indexed documents, so there is nothing to search."
+    )
+  })
 })
 
 describe("substitutePlaceholders", () => {

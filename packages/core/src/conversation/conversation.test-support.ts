@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
+import type { DatabaseSync } from "node:sqlite"
 import { plainContent } from "../inference/fence"
 import { createInferenceQueue } from "../inference/queue"
 import type { InferenceQueue } from "../inference/queue"
@@ -11,7 +11,8 @@ import type {
   ModelClient,
 } from "../inference/types"
 import { openConversationIndex } from "./search-index"
-import { CONVERSATION_SCHEMA_SQL } from "./schema"
+import { openIndex } from "../index/schema"
+import { CONVERSATION_COLLECTION_SQL, CONVERSATION_SCHEMA_SQL } from "./schema"
 import { createConversationStore } from "./store"
 import type { ConversationStore } from "./store"
 import type { RawTurn, Turn } from "./types"
@@ -104,8 +105,16 @@ export function storeFixture(
 ): StoreFixture {
   const dbPath = join(dir, "eido-data.db")
   const indexPath = join(dir, "conversation-index.db")
-  const db = new DatabaseSync(dbPath)
+  // The index schema first, as `openDataDb` does: a conversation's collection references it.
+  const db = openIndex(dbPath)
   db.exec(CONVERSATION_SCHEMA_SQL)
+  // The ledger applies this once; a reopened fixture already has the columns.
+  const bound = db
+    .prepare(
+      "SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'collection_id'"
+    )
+    .get()
+  if (bound === undefined) db.exec(CONVERSATION_COLLECTION_SQL)
   const index = openConversationIndex(indexPath)
   const store = createConversationStore({ db, index, now: () => clock.now })
   let closed = false

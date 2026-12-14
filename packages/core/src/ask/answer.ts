@@ -22,7 +22,18 @@ export function coverageLabel(
 }
 
 /** The answer for a plan with no matches, written by code. */
-export function noMatchAnswer(terms: string[], searched: number): string {
+export function noMatchAnswer(
+  terms: string[],
+  searched: number,
+  scope: "index" | "collection" = "index"
+): string {
+  if (scope === "collection") {
+    if (searched === 0)
+      return "This collection has no indexed documents, so there is nothing to search."
+    const quoted = terms.map((t) => `"${t}"`).join(", ")
+    const documents = searched === 1 ? "document" : "documents"
+    return `No match found for ${quoted} in this collection's ${formatCount(searched)} ${documents}.`
+  }
   if (searched === 0)
     return "Nothing is indexed yet, so there is nothing to search."
   const quoted = terms.map((t) => `"${t}"`).join(", ")

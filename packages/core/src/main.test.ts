@@ -96,6 +96,13 @@ afterEach(() => {
 })
 
 /** Every connector the gate has pinned and reports healthy: an absent record means unpinned and is skipped. */
+/** The local router's reply for an invoice question: a search route carrying its plan (#1286). */
+const ROUTE_INVOICE_SEARCH = JSON.stringify({
+  route: "search",
+  terms: ["invoice"],
+  wants: "find",
+})
+
 const ALL_PINNED = [
   "gmail",
   "proton-mail",
@@ -1963,10 +1970,11 @@ describe("serveDataPlane", () => {
   it("serves POST /ask through the configured data plane and local model client", async () => {
     const model = await startStubModelServer({
       contextTokens: 8192,
+      // Each turn is routed first (#1286): the search route carries the plan.
       replies: [
-        { deltas: [JSON.stringify({ terms: ["invoice"], wants: "find" })] },
+        { deltas: [ROUTE_INVOICE_SEARCH] },
         { deltas: ["The invoice was paid [M1]."] },
-        { deltas: [JSON.stringify({ terms: ["invoice"], wants: "find" })] },
+        { deltas: [ROUTE_INVOICE_SEARCH] },
         { deltas: ["It was paid on January 4 [M1]."] },
       ],
     })
@@ -2084,6 +2092,147 @@ describe("serveDataPlane", () => {
       expect(
         plane.conversation?.searchConversations("invoice", { kind: "raw" })
       ).toHaveLength(2)
+    } finally {
+      await api?.close()
+      await plane.close()
+      await model.close()
+    }
+  })
+
+  it("answers a conversation bound to a collection from its members only, and routes chat locally", async () => {
+    const model = await startStubModelServer({
+      contextTokens: 8192,
+      replies: [
+        { deltas: [ROUTE_INVOICE_SEARCH] },
+        { deltas: ["The invoice was paid [M1]. Another one is open [M2]."] },
+        {
+          deltas: [
+            JSON.stringify({
+              route: "search",
+              terms: ["receipt"],
+              wants: "find",
+            }),
+          ],
+        },
+        { deltas: [JSON.stringify({ route: "chat", topic: "thanks" })] },
+        { deltas: ["You're welcome."] },
+      ],
+    })
+    const env = servedEnv({
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: new URL(model.url).port,
+    })
+    const config = dataPlaneConfig(env)
+    const plane = runDataPlane(config, env)
+    plane.db
+      .prepare(
+        "INSERT INTO entities (id, kind, name, tag, created_at) VALUES (?, 'personal', ?, 'ME', ?)"
+      )
+      .run("entity-test", "Test Personal", "2030-01-01T00:00:00.000Z")
+    plane.db
+      .prepare("INSERT INTO default_entity (id, entity_id) VALUES (1, ?)")
+      .run("entity-test")
+    const doc = (n: string, body: string) => ({
+      sha256: n.repeat(64),
+      source: "gmail",
+      sourceRef: `gm-${n}`,
+      mime: "message/rfc822",
+      entityId: "entity-test",
+      title: "Invoice",
+      body,
+      occurredAt: "2030-01-04T00:00:00.000Z",
+    })
+    ingestBatch(plane.db, {
+      connector: "gmail",
+      stream: "INBOX",
+      documents: [
+        doc("a", "The invoice was paid on 2030-01-04."),
+        doc(
+          "b",
+          "The invoice from the other vendor is open; the receipt is attached."
+        ),
+      ],
+      nextCursor: "{}",
+    })
+    let api: CoreApi | undefined
+    try {
+      api = await serveDataPlane(plane, config.api)
+      const base = `http://127.0.0.1:${String(api.port)}`
+      const send = async (method: string, path: string, body: unknown) => {
+        const response = await fetch(`${base}${path}`, {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+        return {
+          status: response.status,
+          body: (await response.json()) as unknown,
+        }
+      }
+      const collection = await send("POST", "/collections", { name: "Paid" })
+      expect(collection.status).toBe(201)
+      const collectionId = field(collection.body, "id")
+      if (typeof collectionId !== "string") throw new Error("no collection id")
+      expect(
+        (
+          await send("PUT", `/collections/${collectionId}/members`, {
+            sha256s: ["a".repeat(64)],
+          })
+        ).status
+      ).toBe(200)
+      const created = await send("POST", "/conversations", {
+        collectionId,
+        title: "Paid invoices",
+      })
+      expect(created.status).toBe(201)
+      expect(created.body).toMatchObject({
+        collectionId,
+        title: "Paid invoices",
+      })
+      const conversationId = field(created.body, "id")
+
+      const bound = await send("POST", "/ask", {
+        question: "Which invoices were paid?",
+        conversationId,
+      })
+      expect(bound.status).toBe(200)
+      expect(bound.body).toMatchObject({
+        status: "answered",
+        route: "search",
+        // [M2] names no pack member: the non-member invoice was never read.
+        answer: "The invoice was paid [M1]. Another one is open.",
+        citations: [{ tag: "M1", sourceRef: "gm-a" }],
+        coverage: { searched: 1, matched: 1, readInFull: 1 },
+      })
+      const answerPrompt =
+        model
+          .completions()[1]
+          ?.turns.map((turn) => turn.content)
+          .join("\n") ?? ""
+      expect(answerPrompt).toContain("The invoice was paid on 2030-01-04.")
+      expect(answerPrompt).not.toContain("other vendor")
+
+      const scopedMiss = await send("POST", "/ask", {
+        question: "Where is the receipt?",
+        conversationId,
+      })
+      expect(scopedMiss.body).toMatchObject({
+        status: "no_match",
+        answer:
+          'No match found for "receipt" in this collection\'s 1 document.',
+      })
+
+      const chat = await send("POST", "/ask", { question: "Thanks!" })
+      expect(chat.body).toMatchObject({
+        status: "answered",
+        route: "chat",
+        answer: "You're welcome.",
+      })
+      expect(model.completions()).toHaveLength(5)
+      expect(plane.conversation?.getTurns(String(conversationId))).toHaveLength(
+        4
+      )
+      expect(plane.conversation?.getTurns("ask")).toHaveLength(2)
     } finally {
       await api?.close()
       await plane.close()

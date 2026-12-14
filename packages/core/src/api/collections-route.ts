@@ -1,6 +1,7 @@
 import type {
   CoreApiCollection,
   CoreApiCollectionList,
+  CoreApiConversationCreate,
   CoreApiConversationList,
   CoreApiError,
 } from "@eido/schemas"
@@ -15,6 +16,7 @@ import {
   updateCollection,
 } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
+import type { ConversationStore } from "../conversation/store"
 
 /** `GET`/`POST /collections` (#1304): the live collections, or a new one. */
 export const COLLECTIONS_PATH = "/collections"
@@ -22,7 +24,7 @@ export const COLLECTIONS_PATH = "/collections"
 export const COLLECTION_PATH = /^\/collections\/([^/]+)$/
 /** `PUT`/`DELETE /collections/:id/members`: add or remove documents by hash. */
 export const COLLECTION_MEMBERS_PATH = /^\/collections\/([^/]+)\/members$/
-/** `GET /conversations`: the Ask threads, most recently active first. */
+/** `GET /conversations`: the Ask threads, most recently active first. `POST`: start one. */
 export const CONVERSATION_LIST_PATH = "/conversations"
 
 type FieldError = { field: string; message: string }
@@ -116,6 +118,38 @@ export async function collectionMembersRoute(
       message: "no such document",
     })),
   }
+}
+
+type ConversationItem = CoreApiConversationList["conversations"][number]
+
+export type ConversationCreateResult =
+  | { ok: true; body: ConversationItem }
+  | { ok: false; code: "not_found"; message: string }
+
+/**
+ * Starts an Ask thread. With `collectionId` the thread is bound to that live collection for good;
+ * an unknown or archived collection is `not_found`, since the collection list does not offer it.
+ */
+export async function conversationCreateRoute(
+  deps: CollectionDeps & { conversations: ConversationStore },
+  request: CoreApiConversationCreate
+): Promise<ConversationCreateResult> {
+  const { collectionId, title } = request
+  if (collectionId !== undefined && !isLiveCollection(deps.db, collectionId))
+    return { ok: false, code: "not_found", message: "no such collection" }
+  const created = await deps.conversations.createConversation({
+    ...(collectionId === undefined ? {} : { collectionId }),
+    ...(title === undefined ? {} : { title: title.trim() }),
+  })
+  return { ok: true, body: created }
+}
+
+function isLiveCollection(db: CollectionDeps["db"], id: string): boolean {
+  return (
+    db
+      .prepare("SELECT 1 FROM collections WHERE id = ? AND archived_at IS NULL")
+      .get(id) !== undefined
+  )
 }
 
 const DIGITS = /^\d+$/

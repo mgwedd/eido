@@ -98,7 +98,11 @@ export type CoreApiOptions = {
   sendFrom?: string
   ask?: (
     question: string,
-    caller: { role: "owner" | "assistant" }
+    caller: {
+      role: "owner" | "assistant"
+      onText?: (delta: string) => void
+      conversationId: string
+    }
   ) => Promise<AskResult>
   /** The voice turn behind `POST /voice/turn`; unset without a local model. */
   voiceTurn?: VoiceTurner

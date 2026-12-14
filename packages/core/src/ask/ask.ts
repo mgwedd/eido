@@ -292,18 +292,24 @@ async function run(
   const { plan, truncated: truncatedPlan } = planned
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const cap = deps.budgetTokens
+  const { collectionId } = deps
   const query: SearchQuery = {
     text: plan.terms.join(" "),
     ...(plan.after === undefined ? {} : { after: plan.after }),
     ...(plan.before === undefined ? {} : { before: plan.before }),
+    ...(collectionId === undefined ? {} : { collectionId }),
   }
-  const searched = countSearched(db, plan)
+  const searched = countSearched(db, plan, collectionId)
   const matchCount = countMatches(db, query)
 
   if (matchCount === 0) {
     return {
       status: "no_match",
-      answer: noMatchAnswer(plan.terms, searched),
+      answer: noMatchAnswer(
+        plan.terms,
+        searched,
+        collectionId === undefined ? "index" : "collection"
+      ),
       citations: [],
       coverage: {
         searched,
@@ -326,7 +332,10 @@ async function run(
     limit: deps.searchLimit ?? DEFAULT_SEARCH_LIMIT,
   })
   const historyParts = conversationParts(deps.conversation)
-  const zoomable = askScope(plan) === "broad" && deps.digest !== undefined
+  // A bound thread reads only its members: the broad pack and the zoom pull in the thread and
+  // attachments around a hit, which may lie outside the collection, so it always packs focused.
+  const focused = askScope(plan) === "focused" || collectionId !== undefined
+  const zoomable = !focused && deps.digest !== undefined
   const contextHeaderParts: PromptPart[] = [
     `${factsText(
       plan,
@@ -386,7 +395,7 @@ async function run(
           ...(deps.charsPerToken === undefined
             ? {}
             : { charsPerToken: deps.charsPerToken }),
-          ...(askScope(plan) === "focused"
+          ...(focused
             ? {
                 focus: {
                   terms,
@@ -551,7 +560,8 @@ async function run(
  * it waits at most for one running job.
  */
 export function ask(question: string, deps: AskDeps): Promise<AskResult> {
-  if (isDirectNoteLookup(question)) {
+  // The notes lookup reads every note, so a thread bound to a collection searches instead.
+  if (deps.collectionId === undefined && isDirectNoteLookup(question)) {
     return directNoteLookup(question, deps)
   }
   const settings = deps.settings
@@ -567,6 +577,16 @@ export function ask(question: string, deps: AskDeps): Promise<AskResult> {
   )
 }
 
+/** Whether a signed assignment sends `ask.plan` to a bucket; a check that fails counts as not. */
+async function planAssigned(routing: AskRoutingDeps): Promise<boolean> {
+  if (routing.planAssigned === undefined) return false
+  try {
+    return await routing.planAssigned()
+  } catch {
+    return false
+  }
+}
+
 const searchRoute = (result: AskResult): AskResult => ({
   ...result,
   route: "search",
@@ -577,8 +597,9 @@ const searchRoute = (result: AskResult): AskResult => ({
  * owner's data. A search route's plan replaces the plan step, so a routed search makes as many
  * model calls as an unrouted one. A chat route goes to `routing.chat` when it is set. A reply that
  * does not parse, an overridden chat, a read or propose route (not built yet, #1295), and a chat
- * route with no handler run the search with its own plan step. A model that is unavailable throws,
- * as the plan step does.
+ * route with no handler run the search with its own plan step, and so does a search route while
+ * `ask.plan` is assigned to a bucket: the assigned model still writes the plan, and the router only
+ * picked the route. A model that is unavailable throws, as the plan step does.
  */
 async function routedTurn(
   question: string,
@@ -616,7 +637,11 @@ async function routedTurn(
       ...(await routing.chat(question, decision.topic, client)),
       route: "chat",
     }
-  if (decision?.route === "search" && decision.plan !== null)
+  if (
+    decision?.route === "search" &&
+    decision.plan !== null &&
+    !(await planAssigned(routing))
+  )
     return searchRoute(
       await run(question, deps, client, {
         plan: decision.plan,

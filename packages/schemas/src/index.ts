@@ -201,6 +201,7 @@ export {
   validateCoreApiConversationSearch,
   validateCoreApiConversationGet,
   validateCoreApiConversationList,
+  validateCoreApiConversationCreate,
   validateCoreApiUploadResult,
   validateCoreApiUploadList,
   validateCoreApiCollection,

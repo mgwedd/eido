@@ -52,6 +52,12 @@ export type AskChatHandler = (
 export interface AskRoutingDeps {
   /** Answers a chat route. Unset, a chat route is answered by search, as before routing. */
   chat?: AskChatHandler
+  /**
+   * Whether a signed assignment sends `ask.plan` to a bucket. When it does, a search route runs
+   * the plan step on the assigned model, as an unrouted turn does, and the router only picks the
+   * route. Unset or failing, the router's plan is used.
+   */
+  planAssigned?: () => Promise<boolean>
 }
 
 export interface AskDeps {
@@ -108,4 +114,9 @@ export interface AskDeps {
    * is a search.
    */
   routing?: AskRoutingDeps
+  /**
+   * The collection this conversation is bound to (#1303). Set, the search, its counts and the
+   * citations cover only the collection's live members, and the direct notes lookup is skipped.
+   */
+  collectionId?: string
 }

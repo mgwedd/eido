@@ -22,6 +22,7 @@ import {
   validateCoreApiCollectionMembersRequest,
   validateCoreApiCollectionRequest,
   validateCoreApiCollectionUpdate,
+  validateCoreApiConversationCreate,
   validateCoreApiConfirmExtractionRequest,
   validateCoreApiDefaultEntityRequest,
   validateCoreApiReplyDraftRequest,
@@ -109,6 +110,7 @@ import {
   collectionListRoute,
   collectionMembersRoute,
   collectionUpdateRoute,
+  conversationCreateRoute,
   conversationListRoute,
 } from "./collections-route"
 import type { CollectionDeps } from "../collections/collections"
@@ -160,6 +162,8 @@ export interface ApiDeps {
       role: "owner" | "assistant"
       /** Set for a streamed ask: hears the answer's provisional text as it is written. */
       onText?: (delta: string) => void
+      /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
+      conversationId: string
     }
   ) => Promise<AskResult>
   /**
@@ -389,6 +393,9 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
+/** The thread an ask continues when the request names none. */
+const DEFAULT_THREAD = "ask"
+
 function readQuestion(body: CoreApiAskRequest): string {
   return body.question.trim()
 }
@@ -606,14 +613,22 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         })
       }
       const question = readQuestion(validation.value)
+      const conversationId = validation.value.conversationId ?? DEFAULT_THREAD
+      if (
+        conversationId !== DEFAULT_THREAD &&
+        deps.conversations?.getConversation(conversationId) === undefined
+      )
+        return failure("not_found", "no such conversation")
       const role = deps.callerRole?.(request) ?? "owner"
       if (wantsStream(request)) {
         const ask = deps.ask
-        return askEventStream((onText) => ask(question, { role, onText }))
+        return askEventStream((onText) =>
+          ask(question, { role, onText, conversationId })
+        )
       }
       let result: AskResult
       try {
-        result = await deps.ask(question, { role })
+        result = await deps.ask(question, { role, conversationId })
       } catch {
         return failure("busy", "ask is temporarily unavailable")
       }
@@ -866,7 +881,23 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       deps.collections !== undefined &&
       deps.conversations !== undefined
     ) {
-      if (method !== "GET") return notAllowed("GET")
+      if (method === "POST") {
+        const validation = validateCoreApiConversationCreate(
+          await readJson(request)
+        )
+        if (!validation.ok) {
+          return failure("invalid", "invalid input", {
+            fields: toFieldErrors(validation.errors),
+          })
+        }
+        const created = await conversationCreateRoute(
+          { ...deps.collections, conversations: deps.conversations },
+          validation.value
+        )
+        if (created.ok) return json(created.body, 201)
+        return failure(created.code, created.message)
+      }
+      if (method !== "GET") return notAllowed("GET", "POST")
       const result = conversationListRoute(deps.collections, url.searchParams)
       if (result.ok) return json(result.body)
       return failure(result.code, result.message, { fields: result.fields })
