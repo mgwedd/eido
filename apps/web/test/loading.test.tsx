@@ -13,6 +13,8 @@ import AdminDevLoading from "../app/(shell)/admin/dev/loading"
 import AdminDevicesLoading from "../app/(shell)/admin/devices/loading"
 import AdminInferenceLoading from "../app/(shell)/admin/inference/loading"
 import AdminStatusLoading from "../app/(shell)/admin/loading"
+import AdminMessagesLoading from "../app/(shell)/admin/connectors/messages/loading"
+import AdminMessagesReviewLoading from "../app/(shell)/admin/connectors/messages/review/loading"
 import AdminModelLoading from "../app/(shell)/admin/model/loading"
 import AskLoading from "../app/(shell)/ask/loading"
 import ConnectorsLoading from "../app/(shell)/connectors/loading"
@@ -70,6 +72,8 @@ const ROUTES = {
   "settings/recovery": RecoveryLoading,
   admin: AdminStatusLoading,
   "admin/connectors": AdminConnectorsLoading,
+  "admin/connectors/messages": AdminMessagesLoading,
+  "admin/connectors/messages/review": AdminMessagesReviewLoading,
   "admin/dev": AdminDevLoading,
   "admin/devices": AdminDevicesLoading,
   "admin/inference": AdminInferenceLoading,

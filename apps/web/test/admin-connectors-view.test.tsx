@@ -855,4 +855,49 @@ describe("Things and Apple Calendar & Reminders (#1248)", () => {
     )
     expect(messages.querySelectorAll("button")).toHaveLength(0)
   })
+
+  it("shows Needs access and Missing when the reader lacks Full Disk Access", async () => {
+    stubGate([], {
+      "GET /connector-settings": () =>
+        json(200, { connectors: [], messagesReader: "no_full_disk_access" }),
+    })
+    await render()
+    const messages = card("Messages")
+    expect(messages.textContent).toContain("Needs access")
+    expect(
+      messages.querySelector('[data-region="messages-full-disk-access"]')
+        ?.textContent
+    ).toBe("Missing")
+  })
+
+  it("shows Ready and Granted, and links to the allowed conversations", async () => {
+    stubGate([], {
+      "GET /connector-settings": () =>
+        json(200, { connectors: [], messagesReader: "ready" }),
+    })
+    await render()
+    const messages = card("Messages")
+    expect(messages.textContent).toContain("Ready")
+    expect(
+      messages.querySelector('[data-region="messages-full-disk-access"]')
+        ?.textContent
+    ).toBe("Granted")
+    expect(
+      messages.querySelector('a[href="/admin/connectors/messages"]')
+        ?.textContent
+    ).toBe("Allowed conversations")
+  })
+
+  it("shows no Full Disk Access row when the reader is not answering", async () => {
+    stubGate([], {
+      "GET /connector-settings": () =>
+        json(200, { connectors: [], messagesReader: "unreachable" }),
+    })
+    await render()
+    expect(
+      card("Messages").querySelector(
+        '[data-region="messages-full-disk-access"]'
+      )
+    ).toBeNull()
+  })
 })

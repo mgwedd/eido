@@ -189,6 +189,23 @@ export function FolderLoading() {
   )
 }
 
+/** The Messages picker and its review: back link and title, then the rows. */
+export function MessagesLoading() {
+  return (
+    <RouteSkeleton>
+      <div className="flex flex-col gap-1">
+        <Skeleton className="h-11 w-24" />
+        <PageHeaderSkeleton />
+      </div>
+      <div className="flex flex-col gap-2">
+        {Array.from({ length: 5 }, (_, index) => (
+          <Skeleton key={index} className="h-16 w-full" />
+        ))}
+      </div>
+    </RouteSkeleton>
+  )
+}
+
 /** Claude access: back link and title, then the line the page opens with and its groups. */
 export function AssistantAccessLoading() {
   return (

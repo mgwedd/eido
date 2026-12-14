@@ -631,6 +631,31 @@ export const MESSAGES_REASONS: Readonly<
   ready: "",
 }
 
+/** The header chip: the design's Ready and Needs access where the reader answers, else the gate's word. */
+function MessagesBadge({
+  connector,
+  reader,
+}: {
+  connector: Connector | undefined
+  reader: GateConnectorSettings["messagesReader"]
+}) {
+  if (reader === "ready") return <Badge variant="secondary">Ready</Badge>
+  if (reader === "no_full_disk_access")
+    return (
+      <Badge
+        variant="outline"
+        className="border-status-warn/40 text-status-warn"
+      >
+        Needs access
+      </Badge>
+    )
+  return reader === undefined ? (
+    <StatusBadge connector={connector} />
+  ) : (
+    <Badge variant="outline">Not connected</Badge>
+  )
+}
+
 function MessagesCard({
   connector,
   reader,
@@ -638,18 +663,17 @@ function MessagesCard({
   connector: Connector | undefined
   reader: GateConnectorSettings["messagesReader"]
 }) {
-  const blocked = reader !== undefined && reader !== "ready"
+  const access =
+    reader === "ready"
+      ? "Granted"
+      : reader === "no_full_disk_access"
+        ? "Missing"
+        : null
   return (
     <ConnectorCard
       id="messages"
       title={displayName("messages")}
-      badges={
-        blocked ? (
-          <Badge variant="outline">Not connected</Badge>
-        ) : (
-          <StatusBadge connector={connector} />
-        )
-      }
+      badges={<MessagesBadge connector={connector} reader={reader} />}
     >
       <p
         role="status"
@@ -658,6 +682,28 @@ function MessagesCard({
       >
         {reader === undefined ? "" : MESSAGES_REASONS[reader]}
       </p>
+      {access === null ? null : (
+        <p className="flex items-center justify-between gap-2 text-sm">
+          <span>Full Disk Access</span>
+          <Badge
+            variant="outline"
+            data-region="messages-full-disk-access"
+            className={
+              access === "Missing"
+                ? "border-status-warn/40 text-status-warn"
+                : "border-status-ok/40 text-status-ok"
+            }
+          >
+            {access}
+          </Badge>
+        </p>
+      )}
+      <Link
+        href="/admin/connectors/messages"
+        className={`${buttonVariants({ variant: "outline" })} min-h-11 self-start`}
+      >
+        Allowed conversations
+      </Link>
     </ConnectorCard>
   )
 }
