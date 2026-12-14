@@ -1,7 +1,8 @@
 // Declared types are untrusted: a sender labels the attachment. The parser picks the format from
 // the declared type and then checks that the bytes agree before handing them to a library.
 
-export type Format = "mime" | "mbox" | "pdf" | "image" | "text"
+export type Format =
+  "mime" | "mbox" | "pdf" | "image" | "text" | "docx" | "xlsx" | "pptx"
 
 const FORMATS: Readonly<Record<string, Format>> = {
   "message/rfc822": "mime",
@@ -18,6 +19,11 @@ const FORMATS: Readonly<Record<string, Format>> = {
   "application/yaml": "text",
   "text/yaml": "text",
   "text/html": "text",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+    "docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+    "pptx",
 }
 
 /** The declared type for an extension of a text format an upload may carry; null for any other. */
@@ -97,6 +103,11 @@ export function mismatch(mime: string, bytes: Uint8Array): string | null {
     if (actual === null || actual === declared) return null
     // HTML bytes under another text label are mislabelled; a binary format is not text at all.
     return `declared ${declared} but the bytes are ${actual}`
+  }
+  if (format === "docx" || format === "xlsx" || format === "pptx") {
+    // An Office Open XML file is a ZIP package; office.ts checks which kind it is.
+    if (actual === "application/zip") return null
+    return `declared ${declared} but the bytes are ${actual ?? "not a ZIP package"}`
   }
   if (actual === declared) return null
   return `declared ${declared} but the bytes are ${actual ?? "not that format"}`

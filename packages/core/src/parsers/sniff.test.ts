@@ -33,6 +33,19 @@ describe("normalizeMime and formatOf", () => {
     ["application/yaml", "text"],
     ["text/yaml", "text"],
     ["text/html; charset=utf-8", "text"],
+    [
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "docx",
+    ],
+    [
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "xlsx",
+    ],
+    [
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "pptx",
+    ],
+    ["application/msword", null],
     ["application/octet-stream", null],
     ["", null],
   ])("%s is parsed as %s", (mime, format) => {
@@ -85,6 +98,24 @@ describe("mismatch", () => {
     )
     expect(mismatch("application/pdf", new TextEncoder().encode("hello"))).toBe(
       "declared application/pdf but the bytes are not that format"
+    )
+  })
+})
+
+describe("mismatch for Office types", () => {
+  const DOCX =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+  it("accepts a ZIP package under an Office label", () => {
+    expect(mismatch(DOCX, bytes(0x50, 0x4b, 0x03, 0x04, 0x14))).toBeNull()
+  })
+
+  it("rejects other bytes under an Office label", () => {
+    expect(mismatch(DOCX, PDF)).toBe(
+      `declared ${DOCX} but the bytes are application/pdf`
+    )
+    expect(mismatch(DOCX, new TextEncoder().encode("Lorem"))).toBe(
+      `declared ${DOCX} but the bytes are not a ZIP package`
     )
   })
 })

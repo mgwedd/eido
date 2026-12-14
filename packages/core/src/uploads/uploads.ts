@@ -33,6 +33,9 @@ const BINARY_EXTENSIONS: Readonly<Record<string, string>> = {
   jpeg: "image/jpeg",
   tif: "image/tiff",
   tiff: "image/tiff",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
 
 /** The type a file name's extension declares, or null when uploads do not take that format. */

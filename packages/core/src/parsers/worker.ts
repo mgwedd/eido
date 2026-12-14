@@ -3,6 +3,7 @@ import { readJob, writeResult } from "./child-io"
 import { parseMail } from "./mime"
 import { ocrFile } from "./ocr"
 import { buildText } from "./offsets"
+import { parseOffice } from "./office"
 import type { Section } from "./offsets"
 import { parsePdf } from "./pdf"
 import { formatOf, mismatch, normalizeMime } from "./sniff"
@@ -84,6 +85,10 @@ async function sections(
       return parsePdf(raw, limits, ocr)
     case "text":
       return { sections: parseText(raw, payload.mime), pages: null }
+    case "docx":
+    case "xlsx":
+    case "pptx":
+      return parseOffice(raw, format, limits)
     case "image": {
       const pages = await ocrFile(payload.blobPath, ocr)
       if (pages.length > limits.ocrPages) {
