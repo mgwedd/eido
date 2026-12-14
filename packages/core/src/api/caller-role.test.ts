@@ -155,6 +155,13 @@ describe("permissionsFor", () => {
     ["POST", "/uploads", ["document:upload"]],
     ["POST", `/uploads/${"b".repeat(64)}/remove`, ["document:upload"]],
     ["POST", "/uploads/not-a-hash/remove", []],
+    ["POST", "/collections", ["document:update", "ask:query"]],
+    ["PATCH", "/collections/c1", ["document:update", "ask:query"]],
+    ["PUT", "/collections/c1/members", ["document:update", "ask:query"]],
+    ["DELETE", "/collections/c1/members", ["document:update", "ask:query"]],
+    ["DELETE", "/collections/c1", []],
+    ["POST", "/collections/c1/members", []],
+    ["PATCH", "/collections/c1/members", []],
   ])("%s %s needs %j", (method, path, needed) => {
     expect(permissionsFor(method, path)).toEqual(needed)
   })
@@ -215,6 +222,21 @@ describe("createRoleGuard", () => {
   it("lets a role through the route its permission names, and no other", () => {
     expect(call("PATCH", "/profile", OWNER)).toBeNull()
     expect(call("POST", "/replies/draft", OWNER)?.status).toBe(403)
+  })
+
+  it("lets either collection permission through every collection change, and an assistant none", () => {
+    const filer = token({ role: "owner", permissions: ["document:update"] })
+    const asker = token({ role: "owner", permissions: ["ask:query"] })
+    for (const [method, path] of [
+      ["POST", "/collections"],
+      ["PATCH", "/collections/c1"],
+      ["PUT", "/collections/c1/members"],
+      ["DELETE", "/collections/c1/members"],
+    ] as const) {
+      expect(call(method, path, filer)).toBeNull()
+      expect(call(method, path, asker)).toBeNull()
+      expect(call(method, path, ASSISTANT)?.status).toBe(403)
+    }
   })
 
   it("refuses an unlisted state-changing route even for a role with every listed permission", () => {

@@ -19,6 +19,7 @@ import { createApiHandler, MAX_BODY_BYTES, routePath } from "./handler"
 import type { ApiHandler } from "./handler"
 import { UPLOADS_PATH } from "./upload-route"
 import type { UploadsDeps } from "./upload-route"
+import type { CollectionDeps } from "../collections/collections"
 import { MAX_UPLOAD_BYTES } from "../uploads/uploads"
 import type { ConfirmCardResolver } from "./confirm-card-route"
 import type { PendingApprovals } from "./brief-route"
@@ -118,6 +119,8 @@ export type CoreApiOptions = {
   conversations?: ConversationStore
   /** File uploads (#1302). Absent: no parser is configured, so `/uploads` is not served. */
   uploads?: UploadsDeps
+  /** The data DB behind `/collections` and `GET /conversations` (#1304). */
+  collections?: CollectionDeps
   /**
    * The web app's role-assertion public key. Set: state-changing requests need an assertion
    * that grants the route's permission (ADR 0010). Unset: no caller check.
@@ -183,6 +186,9 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       documents: options.documents,
       conversations: options.conversations,
       ...(options.uploads === undefined ? {} : { uploads: options.uploads }),
+      ...(options.collections === undefined
+        ? {}
+        : { collections: options.collections }),
       allowedHosts,
       basePath: options.basePath,
       ...(options.log === undefined ? {} : { log: options.log }),

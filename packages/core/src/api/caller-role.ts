@@ -157,6 +157,23 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/extractions\/confirm-card$/,
     anyOf: ["document:update"],
   },
+  // Creates, renames or archives a collection, or changes its members (#1304). A collection
+  // groups documents (document:update) and is made to start a thread over them (ask:query).
+  {
+    methods: ["POST"],
+    path: /^\/collections$/,
+    anyOf: ["document:update", "ask:query"],
+  },
+  {
+    methods: ["PATCH"],
+    path: /^\/collections\/[^/]+$/,
+    anyOf: ["document:update", "ask:query"],
+  },
+  {
+    methods: ["PUT", "DELETE"],
+    path: /^\/collections\/[^/]+\/members$/,
+    anyOf: ["document:update", "ask:query"],
+  },
   // Uploads a file to index, or hides an uploaded one (#1302).
   {
     methods: ["POST"],

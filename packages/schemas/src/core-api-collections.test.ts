@@ -4,6 +4,7 @@ import {
   validateCoreApiCollectionList,
   validateCoreApiCollectionMembersRequest,
   validateCoreApiCollectionRequest,
+  validateCoreApiCollectionUpdate,
 } from "."
 
 // Synthetic collection: an invented name and timestamp.
@@ -110,10 +111,37 @@ describe("collection members request schema", () => {
     ).toBe(false)
   })
 
-  test("a list over 100 documents is rejected", () => {
-    const many = Array.from({ length: 101 }, () => sha)
+  test("a list of exactly 200 documents is valid", () => {
+    expect(
+      validateCoreApiCollectionMembersRequest({
+        sha256s: Array.from({ length: 200 }, () => sha),
+      }).ok
+    ).toBe(true)
+  })
+
+  test("a list over 200 documents is rejected", () => {
+    const many = Array.from({ length: 201 }, () => sha)
     expect(validateCoreApiCollectionMembersRequest({ sha256s: many }).ok).toBe(
       false
     )
+  })
+})
+
+describe("collection update schema", () => {
+  test("a rename, an archive and a restore are valid", () => {
+    expect(validateCoreApiCollectionUpdate({ name: "Taxes" }).ok).toBe(true)
+    expect(validateCoreApiCollectionUpdate({ archived: true }).ok).toBe(true)
+    expect(
+      validateCoreApiCollectionUpdate({ name: "Taxes", archived: false }).ok
+    ).toBe(true)
+  })
+
+  test("a blank name and an unknown field are rejected", () => {
+    expect(validateCoreApiCollectionUpdate({ name: "   " }).ok).toBe(false)
+    expect(validateCoreApiCollectionUpdate({ id: "x" }).ok).toBe(false)
+  })
+
+  test("archived must be a boolean", () => {
+    expect(validateCoreApiCollectionUpdate({ archived: "yes" }).ok).toBe(false)
   })
 })
