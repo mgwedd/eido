@@ -12,6 +12,20 @@ struct AskAnswer: Decodable, Equatable, Sendable {
     let figures: [Figure]
     let possiblyTruncated: Bool
     let reason: String?
+    /// How core handled the turn. Absent on a turn stored before routing existed, which renders
+    /// as a search answer.
+    let route: Route?
+
+    /// Schema `ask-route`. A value this app does not know reads as `search`, so a newer core
+    /// never breaks the answer: it renders with its search details, as before routes existed.
+    enum Route: String, Decodable, Sendable {
+        case search, read, propose, chat
+
+        init(from decoder: any Decoder) throws {
+            let raw = try? decoder.singleValueContainer().decode(String.self)
+            self = raw.flatMap(Route.init(rawValue:)) ?? .search
+        }
+    }
 
     struct Citation: Decodable, Equatable, Sendable {
         let tag: String

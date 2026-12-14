@@ -32,6 +32,13 @@ enum AskPresentation {
         return parts
     }
 
+    /// Whether the answer shows what a search produced: sources, counts and the coverage line.
+    /// A chat reply searched nothing (core sends zeros labelled "nothing searched"), so it shows
+    /// its text only. Every other route, and an answer with no route, shows them.
+    static func showsSearchDetails(of result: AskAnswer) -> Bool {
+        result.route != .chat
+    }
+
     /// Figures that are search counts: the reference names the coverage field and the value is
     /// that field's value. A number the model wrote in prose never qualifies.
     static func computedFigures(of result: AskAnswer) -> [AskAnswer.Figure] {

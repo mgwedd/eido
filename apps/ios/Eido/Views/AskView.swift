@@ -145,7 +145,8 @@ private struct AnswerView: View {
             } else {
                 Text(styled)
             }
-            let figures = AskPresentation.computedFigures(of: answer)
+            let showsSearch = AskPresentation.showsSearchDetails(of: answer)
+            let figures = showsSearch ? AskPresentation.computedFigures(of: answer) : []
             if !figures.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(figures, id: \.key) { figure in
@@ -154,13 +155,15 @@ private struct AnswerView: View {
                     Text("Count from search, not the model").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Text(answer.coverage.label).font(.footnote).foregroundStyle(.secondary)
+            if showsSearch {
+                Text(answer.coverage.label).font(.footnote).foregroundStyle(.secondary)
+            }
             if answer.possiblyTruncated {
                 Text("This answer may be cut short. Ask again for the rest.")
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
-            if !answer.citations.isEmpty {
+            if showsSearch, !answer.citations.isEmpty {
                 Divider()
                 Text("Sources").font(.headline)
                 ForEach(answer.citations, id: \.tag) { citation in
