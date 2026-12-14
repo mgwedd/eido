@@ -7,6 +7,7 @@ What is in this version:
 - Enrolment with the one-time code from the Mac, and the recovery key screen for the gate's first device.
 - Unlock with Face ID. Every signature asks for a fresh Face ID match.
 - Typed Ask: send a question, watch the answer being written (`Accept: text/event-stream` on `POST /api/core/ask`), read the checked answer with its citations, search coverage and counts, and search past conversations.
+- A chat reply (`route: "chat"` on the answer, for a greeting, thanks or a general question) shows only its text: core searched nothing, so there are no sources, counts or coverage line, and none is read out. An answer with any other route, no route, or a route this app does not know shows them as before.
 - Voice Ask: tap Talk, ask out loud, hear the answer, and keep talking hands-free until you tap Stop (see Voice).
 - Today, Queue, Activity and Settings open the web app in Safari.
 - Push notifications: the app registers with APNs, tells the gate its token, and opens the matching approval in the web app when you tap a notification.

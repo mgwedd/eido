@@ -6,15 +6,16 @@ import Testing
 struct SpokenTextTests {
     private func answer(
         _ text: String, status: String = "answered", tags: [String] = ["M1"], reason: String? = nil,
-        truncated: Bool = false
+        truncated: Bool = false, route: String? = nil, label: String = "x"
     ) throws -> AskAnswer {
         let citations = tags.map {
             #"{"tag":"\#($0)","documentId":"d","source":"mail","sourceRef":"r","injectionSuspected":false}"#
         }.joined(separator: ",")
         let reasonJSON = reason.map { #","reason":"\#($0)""# } ?? ""
+        let routeJSON = route.map { #","route":"\#($0)""# } ?? ""
         let json = """
         {"status":"\(status)","answer":"\(text)","citations":[\(citations)],"coverage":{"searched":1,"matched":1,
-        "readInFull":1,"label":"x"},"figures":[],"possiblyTruncated":\(truncated)\(reasonJSON)}
+        "readInFull":1,"label":"\(label)"},"figures":[],"possiblyTruncated":\(truncated)\(reasonJSON)\(routeJSON)}
         """
         return try JSONDecoder().decode(AskAnswer.self, from: Data(json.utf8))
     }
@@ -44,5 +45,11 @@ struct SpokenTextTests {
     @Test("line breaks and runs of spaces become single spaces")
     func whitespace() throws {
         #expect(SpokenText.make(from: try answer("One.\\n\\n  Two  [M1] .")) == "One. Two.")
+    }
+
+    @Test("a chat reply is read as written, with no coverage sentence")
+    func chatReply() throws {
+        let chat = try answer("Hello, how can I help?", tags: [], route: "chat", label: "nothing searched")
+        #expect(SpokenText.make(from: chat) == "Hello, how can I help?")
     }
 }

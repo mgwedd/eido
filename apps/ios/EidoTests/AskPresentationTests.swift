@@ -4,7 +4,9 @@ import Testing
 @testable import Eido
 
 struct AskPresentationTests {
-    private func answer(text: String, tags: [String] = ["M1"], figures: [AskAnswer.Figure] = []) -> AskAnswer {
+    private func answer(
+        text: String, tags: [String] = ["M1"], figures: [AskAnswer.Figure] = [], route: AskAnswer.Route? = nil
+    ) -> AskAnswer {
         AskAnswer(
             status: .answered, answer: text,
             citations: tags.map {
@@ -13,7 +15,7 @@ struct AskPresentationTests {
                     occurredAt: nil, injectionSuspected: false)
             },
             coverage: AskAnswer.Coverage(searched: 120, matched: 4, readInFull: 2, label: "label"),
-            figures: figures, possiblyTruncated: false, reason: nil)
+            figures: figures, possiblyTruncated: false, reason: nil, route: route)
     }
 
     @Test("a cited tag becomes its own part, with prose around it")
@@ -86,5 +88,70 @@ struct AskPresentationTests {
         #expect(result.status == .noMatch)
         #expect(result.possiblyTruncated)
         #expect(result.reason == "nothing")
+    }
+
+    private func decode(_ json: String) throws -> AskAnswer {
+        try JSONDecoder().decode(AskAnswer.self, from: Data(json.utf8))
+    }
+
+    private static func body(route: String?) -> String {
+        let routeJSON = route.map { #","route":\#($0)"# } ?? ""
+        return #"""
+        {"status":"answered","answer":"Hello.","citations":[],"coverage":{"searched":0,"matched":0,"readInFull":0,"label":"nothing searched"},"figures":[],"possiblyTruncated":false\#(routeJSON)}
+        """#
+    }
+
+    @Test("a chat route decodes and hides the search details")
+    func chatRoute() throws {
+        let result = try decode(Self.body(route: #""chat""#))
+        #expect(result.route == .chat)
+        #expect(!AskPresentation.showsSearchDetails(of: result))
+    }
+
+    @Test("every other route, and no route at all, shows the search details")
+    func otherRoutes() throws {
+        #expect(try decode(Self.body(route: #""search""#)).route == .search)
+        #expect(try decode(Self.body(route: #""read""#)).route == .read)
+        #expect(try decode(Self.body(route: #""propose""#)).route == .propose)
+        for route in [#""search""#, #""read""#, #""propose""#, nil] {
+            #expect(AskPresentation.showsSearchDetails(of: try decode(Self.body(route: route))))
+        }
+        #expect(try decode(Self.body(route: nil)).route == nil)
+        #expect(try decode(Self.body(route: "null")).route == nil)
+    }
+
+    @Test("a route value this app does not know decodes as search")
+    func unknownRoute() throws {
+        let unknown = try decode(Self.body(route: #""summarise""#))
+        #expect(unknown.route == .search)
+        #expect(AskPresentation.showsSearchDetails(of: unknown))
+        #expect(try decode(Self.body(route: "7")).route == .search)
+    }
+
+    @Test("a chat route survives the stream's final event")
+    func chatFinalEvent() async throws {
+        let feed = StreamFeed()
+        let server = FakeServer(origin: try #require(ServerOrigin(parsing: "https://eido.example.invalid")), now: Date())
+        let transport = FakeTransport({ _ in (404, Data()) }, stream: { _ in feed.reply })
+        let core = CoreClient(api: APIClient(origin: server.origin, transport: transport))
+        feed.send("event: delta\ndata: {\"text\":\"Hello\"}\n\n")
+        feed.send("event: final\ndata: \(Self.body(route: #""chat""#))\n\n")
+        feed.finish()
+        let result = try await core.ask("hi") { _ in }
+        #expect(result.route == .chat)
+        #expect(result.answer == "Hello.")
+        #expect(!AskPresentation.showsSearchDetails(of: result))
+    }
+
+    @Test("a stored chat turn decodes in a conversation, route and all")
+    func chatTurn() throws {
+        let json = #"""
+        {"id":"c1","conversationId":"c1","digest":null,"turns":[
+        {"id":"t1","role":"user","text":"hi","at":"2026-12-01T09:00:00Z","sources":[],"digested":false},
+        {"id":"t2","role":"assistant","text":"Hello.","at":"2026-12-01T09:00:01Z","sources":[],"digested":false,"route":"chat"}]}
+        """#
+        let conversation = try JSONDecoder().decode(Conversation.self, from: Data(json.utf8))
+        #expect(conversation.turns.map(\.text) == ["hi", "Hello."])
+        #expect(conversation.turns.map(\.role) == [.user, .assistant])
     }
 }
