@@ -35,7 +35,20 @@ import { ZOOM_FACTS_RESERVE, buildZoomedAsk } from "./zoom-pack"
 import { routeQuestion } from "../digest/route"
 import { PLAN_SCHEMA, PLAN_SYSTEM, askScope, parsePlan } from "./plan"
 import { directNoteLookup, isDirectNoteLookup } from "./notes-lookup"
-import type { AskCitation, AskDeps, AskResult, SearchPlan } from "./types"
+import {
+  ROUTE_SCHEMA,
+  ROUTE_SYSTEM,
+  overrideRoute,
+  parseRoute,
+  routeContent,
+} from "./route"
+import type {
+  AskCitation,
+  AskDeps,
+  AskResult,
+  AskRoutingDeps,
+  SearchPlan,
+} from "./types"
 import { askSettings, isSettingsQuestion } from "./settings"
 import { createProvisionalStream } from "./stream"
 
@@ -217,30 +230,29 @@ function conversationParts(turns: AskDeps["conversation"]): PromptPart[] {
   ]
 }
 
-async function run(
+/** A search plan the router already wrote, so the search skips its own plan step. */
+interface RoutedPlan {
+  plan: SearchPlan
+  truncated: boolean
+}
+
+const tooLarge = (): AskResult =>
+  refused("the question does not fit the model's context", 0, 0, null, false)
+
+/** Step 1 of a search: the model writes a search plan; code runs it. */
+async function planStep(
   question: string,
   deps: AskDeps,
   client: ModelClient
-): Promise<AskResult> {
-  const { db } = deps
+): Promise<RoutedPlan | { refused: AskResult }> {
   const today = isoDate((deps.now ?? (() => new Date()))())
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
-  const cap = deps.budgetTokens
-
-  // Step 1: the model writes a search plan; code runs it.
   const planContent = `Today is ${today}.\nQuestion: ${question}`
   const planTokens =
     estimateTokens(PLAN_SYSTEM, charsPerToken) +
     estimateTokens(JSON.stringify(PLAN_SCHEMA), charsPerToken) +
     estimateTokens(planContent, charsPerToken)
-  if (planTokens > cap)
-    return refused(
-      "the question does not fit the model's context",
-      0,
-      0,
-      null,
-      false
-    )
+  if (planTokens > deps.budgetTokens) return { refused: tooLarge() }
   let planned
   try {
     planned = await client.complete({
@@ -251,27 +263,35 @@ async function run(
       temperature: 0,
     })
   } catch (error) {
-    if (error instanceof PromptTooLargeError)
-      return refused(
-        "the question does not fit the model's context",
+    if (error instanceof PromptTooLargeError) return { refused: tooLarge() }
+    throw error
+  }
+  const plan = parsePlan(planned.text)
+  if (plan === null)
+    return {
+      refused: refused(
+        "the model did not return a usable search plan",
         0,
         0,
         null,
-        false
-      )
-    throw error
-  }
-  const truncatedPlan = planned.truncationSuspected
-  const plan = parsePlan(planned.text)
-  if (plan === null)
-    return refused(
-      "the model did not return a usable search plan",
-      0,
-      0,
-      null,
-      truncatedPlan
-    )
+        planned.truncationSuspected
+      ),
+    }
+  return { plan, truncated: planned.truncationSuspected }
+}
 
+async function run(
+  question: string,
+  deps: AskDeps,
+  client: ModelClient,
+  routed?: RoutedPlan
+): Promise<AskResult> {
+  const { db } = deps
+  const planned = routed ?? (await planStep(question, deps, client))
+  if ("refused" in planned) return planned.refused
+  const { plan, truncated: truncatedPlan } = planned
+  const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
+  const cap = deps.budgetTokens
   const query: SearchQuery = {
     text: plan.terms.join(" "),
     ...(plan.after === undefined ? {} : { after: plan.after }),
@@ -524,7 +544,8 @@ async function run(
 
 /**
  * Answer a question from the index. Two model steps: a search plan under a JSON schema, then an
- * answer from a context pack. Code computes every count, checks every citation tag against the
+ * answer from a context pack. With `deps.routing`, a turn no code check claims is routed first
+ * (`routedTurn`). Code computes every count, checks every citation tag against the
  * pack and builds the coverage label. It returns validated proposal candidates; it never submits
  * or executes them. The whole ask is one foreground job, so background work waits behind it and
  * it waits at most for one running job.
@@ -538,5 +559,69 @@ export function ask(question: string, deps: AskDeps): Promise<AskResult> {
     return deps.queue.run("foreground", (client) =>
       askSettings(question, settings, client)
     )
-  return deps.queue.run("foreground", (client) => run(question, deps, client))
+  const routing = deps.routing
+  return deps.queue.run("foreground", (client) =>
+    routing === undefined
+      ? run(question, deps, client)
+      : routedTurn(question, deps, routing, client)
+  )
+}
+
+const searchRoute = (result: AskResult): AskResult => ({
+  ...result,
+  route: "search",
+})
+
+/**
+ * One local `ask.route` call picks the turn's route; code overrides a chat route that names the
+ * owner's data. A search route's plan replaces the plan step, so a routed search makes as many
+ * model calls as an unrouted one. A chat route goes to `routing.chat` when it is set. A reply that
+ * does not parse, an overridden chat, a read or propose route (not built yet, #1295), and a chat
+ * route with no handler run the search with its own plan step. A model that is unavailable throws,
+ * as the plan step does.
+ */
+async function routedTurn(
+  question: string,
+  deps: AskDeps,
+  routing: AskRoutingDeps,
+  client: ModelClient
+): Promise<AskResult> {
+  const today = isoDate((deps.now ?? (() => new Date()))())
+  const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
+  const content = routeContent(today, question)
+  const routeTokens =
+    estimateTokens(ROUTE_SYSTEM, charsPerToken) +
+    estimateTokens(JSON.stringify(ROUTE_SCHEMA), charsPerToken) +
+    estimateTokens(content, charsPerToken)
+  if (routeTokens > deps.budgetTokens)
+    return searchRoute(await run(question, deps, client))
+  let reply
+  try {
+    reply = await client.complete({
+      kind: "ask.route",
+      system: ROUTE_SYSTEM,
+      messages: [{ role: "user", content }],
+      jsonSchema: ROUTE_SCHEMA,
+      temperature: 0,
+    })
+  } catch (error) {
+    if (error instanceof PromptTooLargeError)
+      return searchRoute(await run(question, deps, client))
+    throw error
+  }
+  const parsed = parseRoute(reply.text)
+  const decision = parsed === null ? null : overrideRoute(parsed, question)
+  if (decision?.route === "chat" && routing.chat !== undefined)
+    return {
+      ...(await routing.chat(question, decision.topic, client)),
+      route: "chat",
+    }
+  if (decision?.route === "search" && decision.plan !== null)
+    return searchRoute(
+      await run(question, deps, client, {
+        plan: decision.plan,
+        truncated: reply.truncationSuspected,
+      })
+    )
+  return searchRoute(await run(question, deps, client))
 }

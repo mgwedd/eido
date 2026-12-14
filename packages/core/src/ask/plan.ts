@@ -51,6 +51,11 @@ export function parsePlan(text: string): SearchPlan | null {
   } catch {
     return null
   }
+  return planFrom(value)
+}
+
+/** A parsed JSON value's plan fields, checked field by field. Other keys are ignored. */
+export function planFrom(value: unknown): SearchPlan | null {
   if (!isRecord(value)) return null
   const { terms, wants } = value
   if (!Array.isArray(terms) || !isWant(wants)) return null
