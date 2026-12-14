@@ -117,6 +117,18 @@ describe("uploadMimeForFilename", () => {
     ["page.tif", "image/tiff"],
     ["notes.md", "text/markdown"],
     ["page.html", "text/html"],
+    [
+      "Report.DOCX",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ],
+    [
+      "budget.xlsx",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ],
+    [
+      "deck.pptx",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ],
   ])("%s is %s", (name, mime) => {
     expect(uploadMimeForFilename(name)).toBe(mime)
   })

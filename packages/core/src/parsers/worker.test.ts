@@ -4,12 +4,18 @@ import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { readJob, writeResult } from "./child-io"
 import {
+  ap,
+  docx,
   fakeEngine,
   htmlPage,
   invalidUtf8,
   message,
+  pptx,
   scanImage,
   textFile,
+  wp,
+  xlsx,
+  zip,
   textPdf,
 } from "./fixtures.test-support"
 import { storeOriginal } from "./store"
@@ -191,6 +197,87 @@ describe("runParse", () => {
       sha256: p.sha256,
       reason: "unsupported",
       detail,
+    })
+  })
+
+  it("parses a Word document to one line per paragraph, with null pages", async () => {
+    const p = payload(
+      docx(wp("Lorem ", "ipsum") + wp("dolor")),
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    expect(await runParse(p, dir)).toEqual({
+      ok: true,
+      sha256: p.sha256,
+      trust: "untrusted",
+      text: "Lorem ipsum\ndolor",
+      offsets: [
+        { offset: 0, line: 1 },
+        { offset: 12, line: 2 },
+      ],
+      pages: null,
+    })
+  })
+
+  it("parses a workbook to a page per sheet and a slide deck to a page per slide", async () => {
+    const book = await runParse(
+      payload(
+        xlsx(
+          [
+            {
+              name: "Lorem",
+              rows: '<row><c t="s"><v>0</v></c><c><v>7</v></c></row>',
+            },
+          ],
+          ["ipsum"]
+        ),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      ),
+      dir
+    )
+    expect(book.ok && [book.text, book.pages]).toEqual(["Lorem\nipsum\t7", 1])
+    const deck = await runParse(
+      payload(
+        pptx([ap("dolor"), ap("sit")]),
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+      ),
+      dir
+    )
+    expect(deck.ok && [deck.text, deck.offsets, deck.pages]).toEqual([
+      "dolor\nsit",
+      [
+        { offset: 0, page: 1, line: 1 },
+        { offset: 6, page: 2, line: 1 },
+      ],
+      2,
+    ])
+  })
+
+  it("refuses a zip bomb as oversize and a nested archive as unsupported", async () => {
+    const DOCX =
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    const bomb = docx(wp("x"), [
+      { name: "word/media/fill.bin", data: new Uint8Array(4 * 1024 * 1024) },
+    ])
+    const bombed = payload(bomb, DOCX)
+    expect(await runParse(bombed, dir)).toEqual({
+      ok: false,
+      sha256: bombed.sha256,
+      reason: "oversize",
+      detail:
+        "entry word/media/fill.bin expands more than 200 times (a zip bomb)",
+    })
+    const nested = payload(
+      zip([
+        { name: "[Content_Types].xml", data: zip([{ name: "a", data: "b" }]) },
+      ]),
+      DOCX
+    )
+    expect(await runParse(nested, dir)).toEqual({
+      ok: false,
+      sha256: nested.sha256,
+      reason: "unsupported",
+      detail:
+        "entry [Content_Types].xml is a nested archive, which is not opened",
     })
   })
 

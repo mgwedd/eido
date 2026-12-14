@@ -18,15 +18,21 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
+  ap,
+  docx,
   findTesseract,
   htmlPage,
   invalidUtf8,
   message,
+  pptx,
   readPgm,
   scanImage,
   scannedPdf,
   textFile,
   textPdf,
+  wp,
+  xlsx,
+  zip,
 } from "./fixtures.test-support"
 import { lookupOffset } from "./offsets"
 import { createParser, readParseResult } from "./parse-document"
@@ -187,6 +193,58 @@ describe("text and HTML", { timeout: CHILD_TIMEOUT }, () => {
     expect(failure(await parseBytes(invalidUtf8(), "text/plain")).reason).toBe(
       "malformed"
     )
+  })
+})
+
+describe("Word, Excel and PowerPoint", { timeout: CHILD_TIMEOUT }, () => {
+  const OFFICE = "application/vnd.openxmlformats-officedocument"
+
+  it("parses each Office format in the child", async () => {
+    const word = await parseBytes(
+      docx(wp("Lorem ipsum") + wp("dolor")),
+      `${OFFICE}.wordprocessingml.document`
+    )
+    expect(word.ok && [word.text, word.pages]).toEqual([
+      "Lorem ipsum\ndolor",
+      null,
+    ])
+    const book = await parseBytes(
+      xlsx(
+        [
+          {
+            name: "Sit",
+            rows: '<row><c t="s"><v>0</v></c><c t="b"><v>1</v></c></row>',
+          },
+        ],
+        ["amet"]
+      ),
+      `${OFFICE}.spreadsheetml.sheet`
+    )
+    expect(book.ok && [book.text, book.pages]).toEqual(["Sit\namet\tTRUE", 1])
+    const deck = await parseBytes(
+      pptx([ap("consectetur"), ap("adipiscing")]),
+      `${OFFICE}.presentationml.presentation`
+    )
+    expect(deck.ok && [deck.text, deck.pages]).toEqual([
+      "consectetur\nadipiscing",
+      2,
+    ])
+  })
+
+  it("refuses a zip bomb as oversize and a nested archive as unsupported", async () => {
+    const bomb = docx(wp("x"), [
+      { name: "word/media/fill.bin", data: new Uint8Array(4 * 1024 * 1024) },
+    ])
+    expect(
+      failure(await parseBytes(bomb, `${OFFICE}.wordprocessingml.document`))
+        .reason
+    ).toBe("oversize")
+    const nested = zip([
+      { name: "[Content_Types].xml", data: zip([{ name: "a", data: "b" }]) },
+    ])
+    expect(
+      failure(await parseBytes(nested, `${OFFICE}.spreadsheetml.sheet`)).reason
+    ).toBe("unsupported")
   })
 })
 

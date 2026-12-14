@@ -1,4 +1,4 @@
-// Sandboxed document parsers (#43): MIME, PDF, OCR, and text and HTML, each parse in its own short-lived child.
+// Sandboxed document parsers (#43): MIME, PDF, OCR, text and HTML, and Word, Excel and PowerPoint, each parse in its own short-lived child.
 export { createParser } from "./parse-document"
 export type { Parser, ParserConfig } from "./parse-document"
 export { lookupOffset } from "./offsets"

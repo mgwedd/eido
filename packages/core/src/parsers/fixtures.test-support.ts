@@ -2,9 +2,11 @@ import { execFileSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { crc32, deflateRawSync } from "node:zlib"
 
 // Synthetic inputs, built in the test: tiny PDFs, hand-written MIME and one committed image of
-// rendered placeholder text (fixtures/parsers/scan-lorem.pgm). No real documents or names.
+// rendered placeholder text (fixtures/parsers/scan-lorem.pgm). Office files are ZIP packages of
+// hand-written XML, built here. No real documents or names.
 
 const encoder = new TextEncoder()
 
@@ -232,4 +234,229 @@ export function findTesseract(): string | null {
   } catch {
     return null
   }
+}
+
+export type ZipEntry = {
+  name: string
+  data: Uint8Array | string
+  /** Stored instead of deflated. */
+  stored?: boolean
+  /** The uncompressed size the headers declare, when it should lie. */
+  declaredSize?: number
+  /** General-purpose flags (bit 0 marks the entry encrypted). */
+  flags?: number
+}
+
+/** A ZIP archive with a correct central directory, built with Node's zlib. */
+export function zip(entries: ZipEntry[]): Uint8Array {
+  const locals: Uint8Array[] = []
+  const centrals: Uint8Array[] = []
+  let offset = 0
+  for (const entry of entries) {
+    const data =
+      typeof entry.data === "string" ? encoder.encode(entry.data) : entry.data
+    const body = entry.stored === true ? data : deflateRawSync(data)
+    const name = encoder.encode(entry.name)
+    const size = entry.declaredSize ?? data.length
+    const fields = (header: DataView, at: number) => {
+      header.setUint16(at, 20, true) // version needed
+      header.setUint16(at + 2, entry.flags ?? 0, true)
+      header.setUint16(at + 4, entry.stored === true ? 0 : 8, true)
+      header.setUint32(at + 10, crc32(data), true)
+      header.setUint32(at + 14, body.length, true)
+      header.setUint32(at + 18, size, true)
+      header.setUint16(at + 22, name.length, true)
+    }
+    const local = new Uint8Array(30)
+    const localView = new DataView(local.buffer)
+    localView.setUint32(0, 0x04034b50, true)
+    fields(localView, 4)
+    const central = new Uint8Array(46)
+    const centralView = new DataView(central.buffer)
+    centralView.setUint32(0, 0x02014b50, true)
+    centralView.setUint16(4, 20, true) // version made by
+    fields(centralView, 6)
+    centralView.setUint32(42, offset, true)
+    locals.push(local, name, body)
+    centrals.push(central, name)
+    offset += local.length + name.length + body.length
+  }
+  const directory = concat(centrals)
+  const end = new Uint8Array(22)
+  const endView = new DataView(end.buffer)
+  endView.setUint32(0, 0x06054b50, true)
+  endView.setUint16(8, entries.length, true)
+  endView.setUint16(10, entries.length, true)
+  endView.setUint32(12, directory.length, true)
+  endView.setUint32(16, offset, true)
+  return concat([...locals, directory, end])
+}
+
+const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+const OFFICE_REL =
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+const PACKAGE_REL =
+  "http://schemas.openxmlformats.org/package/2006/relationships"
+
+function contentTypes(overrides: Array<[string, string]>): ZipEntry {
+  return {
+    name: "[Content_Types].xml",
+    data:
+      `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      overrides
+        .map(
+          ([part, type]) =>
+            `<Override PartName="/${part}" ContentType="${type}"/>`
+        )
+        .join("") +
+      "</Types>",
+  }
+}
+
+function rels(
+  name: string,
+  targets: Array<[string, string, string]>
+): ZipEntry {
+  return {
+    name,
+    data:
+      `${XML}<Relationships xmlns="${PACKAGE_REL}">` +
+      targets
+        .map(
+          ([id, type, target]) =>
+            `<Relationship Id="${id}" Type="${OFFICE_REL}/${type}" Target="${target}"/>`
+        )
+        .join("") +
+      "</Relationships>",
+  }
+}
+
+const OFFICE = "application/vnd.openxmlformats-officedocument"
+
+/** A Word document whose body XML (inside `<w:body>`) is `body`. */
+export function docx(body: string, extra: ZipEntry[] = []): Uint8Array {
+  return zip([
+    contentTypes([
+      ["word/document.xml", `${OFFICE}.wordprocessingml.document.main+xml`],
+    ]),
+    rels("_rels/.rels", [["rId1", "officeDocument", "word/document.xml"]]),
+    {
+      name: "word/document.xml",
+      data:
+        `${XML}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"` +
+        ' xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">' +
+        `<w:body>${body}</w:body></w:document>`,
+    },
+    ...extra,
+  ])
+}
+
+/** A paragraph of plain runs. */
+export function wp(...runs: string[]): string {
+  return `<w:p>${runs.map((t) => `<w:r><w:t xml:space="preserve">${t}</w:t></w:r>`).join("")}</w:p>`
+}
+
+export type Sheet = { name: string; rows: string; state?: string }
+
+/** A workbook: each sheet's `rows` is the XML inside `<sheetData>`; `strings` are the shared strings. */
+export function xlsx(sheets: Sheet[], strings: string[]): Uint8Array {
+  const parts = sheets.map((_, i) => `worksheets/sheet${String(i + 1)}.xml`)
+  return zip([
+    contentTypes([
+      ["xl/workbook.xml", `${OFFICE}.spreadsheetml.sheet.main+xml`],
+      ...parts.map((part): [string, string] => [
+        `xl/${part}`,
+        `${OFFICE}.spreadsheetml.worksheet+xml`,
+      ]),
+    ]),
+    rels("_rels/.rels", [["rId1", "officeDocument", "xl/workbook.xml"]]),
+    rels("xl/_rels/workbook.xml.rels", [
+      ...parts.map((part, i): [string, string, string] => [
+        `rId${String(i + 1)}`,
+        "worksheet",
+        part,
+      ]),
+      ["rIdS", "sharedStrings", "/xl/sharedStrings.xml"],
+    ]),
+    {
+      name: "xl/workbook.xml",
+      data:
+        `${XML}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${OFFICE_REL}"><sheets>` +
+        sheets
+          .map(
+            (sheet, i) =>
+              `<sheet name="${sheet.name}" sheetId="${String(i + 1)}" r:id="rId${String(i + 1)}"` +
+              (sheet.state === undefined ? "" : ` state="${sheet.state}"`) +
+              "/>"
+          )
+          .join("") +
+        "</sheets></workbook>",
+    },
+    {
+      name: "xl/sharedStrings.xml",
+      data:
+        `${XML}<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${String(strings.length)}">` +
+        strings.map((s) => `<si><t>${s}</t></si>`).join("") +
+        "</sst>",
+    },
+    ...sheets.map((sheet, i) => ({
+      name: `xl/${parts[i] ?? ""}`,
+      data:
+        `${XML}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+        `<sheetData>${sheet.rows}</sheetData></worksheet>`,
+    })),
+  ])
+}
+
+/** A presentation: each slide's XML inside `<p:txBody>` of one shape, in slide order. */
+export function pptx(slides: string[]): Uint8Array {
+  // The slide list is in presentation order; the part names run the other way so order shows.
+  const parts = slides.map(
+    (_, i) => `slides/slide${String(slides.length - i)}.xml`
+  )
+  return zip([
+    contentTypes([
+      [
+        "ppt/presentation.xml",
+        `${OFFICE}.presentationml.presentation.main+xml`,
+      ],
+    ]),
+    rels("_rels/.rels", [["rId1", "officeDocument", "ppt/presentation.xml"]]),
+    rels(
+      "ppt/_rels/presentation.xml.rels",
+      parts.map((part, i): [string, string, string] => [
+        `rId${String(i + 2)}`,
+        "slide",
+        part,
+      ])
+    ),
+    {
+      name: "ppt/presentation.xml",
+      data:
+        `${XML}<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"` +
+        ` xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="${OFFICE_REL}">` +
+        "<p:sldIdLst>" +
+        parts
+          .map(
+            (_, i) =>
+              `<p:sldId id="${String(256 + i)}" r:id="rId${String(i + 2)}"/>`
+          )
+          .join("") +
+        "</p:sldIdLst></p:presentation>",
+    },
+    ...slides.map((body, i) => ({
+      name: `ppt/${parts[i] ?? ""}`,
+      data:
+        `${XML}<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"` +
+        ' xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
+        `<p:cSld><p:spTree><p:sp><p:txBody>${body}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+    })),
+  ])
+}
+
+/** A slide paragraph of plain runs. */
+export function ap(...runs: string[]): string {
+  return `<a:p>${runs.map((t) => `<a:r><a:t>${t}</a:t></a:r>`).join("")}</a:p>`
 }
