@@ -3,6 +3,7 @@ import {
   absenceReplacement,
   checkTags,
   claimsAbsence,
+  claimsOwnerData,
   coverageLabel,
   formatCount,
   noMatchAnswer,
@@ -99,5 +100,47 @@ describe("claimsAbsence", () => {
     "The invoice was paid [M2].",
   ])("not: %s", (text) => {
     expect(claimsAbsence(text)).toBe(false)
+  })
+})
+
+describe("claimsOwnerData", () => {
+  test.each([
+    // a count of the owner's items
+    "You have 3 unread emails.",
+    "There are two meetings tomorrow.",
+    "I see 1,284 messages from the landlord.",
+    "There are no new messages.",
+    "Several overdue to-dos are waiting.",
+    // "you N" figures
+    "You've got 12 waiting.",
+    "You received a new email from the bank.",
+    "You have a meeting at noon.",
+    // what a store holds
+    "Your inbox is empty.",
+    "Your calendar shows a dentist visit on Friday.",
+    "Your files contain the passport scan.",
+    // a particular item
+    "Your next meeting is with the accountant.",
+    "Your last email from the landlord mentioned the lease.",
+    // a count placeholder only a search answer fills in
+    "{matches} messages mention it.",
+  ])("%s", (text) => {
+    expect(claimsOwnerData(text)).toBe(true)
+  })
+
+  test.each([
+    // the capability registry, as a chat reply would say it
+    "I can search and read your mail.",
+    "I can look up your calendar events and reminders.",
+    "I can search and read your indexed files and documents.",
+    "I can look up your Things to-dos.",
+    "For example: Which to-dos are due this week?",
+    // plain conversation
+    "Hi! How can I help today?",
+    "You're welcome.",
+    "Would you like me to search your mail for that?",
+    "I can check your calendar for Friday if you ask me to search.",
+  ])("not: %s", (text) => {
+    expect(claimsOwnerData(text)).toBe(false)
   })
 })

@@ -105,3 +105,46 @@ const ABSENCE = [
 export function claimsAbsence(text: string): boolean {
   return ABSENCE.some((re) => re.test(text))
 }
+
+// Owner data a reply could state: mail, calendar, files, to-dos and what they hold.
+const DATA_NOUN =
+  "(?:e-?mails?|mails?|messages?|texts?|threads?|replies|attachments?|meetings?|events?|appointments?|files?|documents?|docs?|to-?dos?|tasks?|reminders?|invoices?|bills?)"
+const COUNT =
+  "(?:\\d[\\d,]*|no|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a\\s+few|several|many|dozens\\s+of|hundreds\\s+of)"
+const STATE =
+  "(?:(?:new|unread|unanswered|upcoming|overdue|pending|open|recent)\\s+)*"
+const OWNER_STORE =
+  "(?:inbox|mailbox|mail|e-?mails?|calendar|schedule|files?|documents?|to-?dos?|to-?do\\s+list|reminders?|tasks?)"
+
+// A chat reply reads nothing of the owner's data, so each of these is invented.
+const OWNER_DATA = [
+  // "3 unread emails", "two meetings", "no new messages"
+  new RegExp(`\\b${COUNT}\\s+${STATE}${DATA_NOUN}\\b`, "i"),
+  // "you have 3", "you've got a new email", "you received two"
+  new RegExp(
+    `\\byou(?:['’]ve|\\s+have|\\s+had|\\s+got|\\s+received|\\s+sent|\\s+missed)\\s+(?:got\\s+)?(?:${COUNT}\\b|an?\\s+${STATE}${DATA_NOUN}\\b)`,
+    "i"
+  ),
+  // "your inbox is empty", "your calendar shows", "your files contain"
+  new RegExp(
+    `\\byour\\s+${OWNER_STORE}\\s+(?:is|are|was|were|has|have|had|shows?|showed|contains?|includes?|lists?|looks?)\\b`,
+    "i"
+  ),
+  // "your next meeting", "your last email from"
+  new RegExp(
+    `\\byour\\s+(?:next|last|latest|most\\s+recent|upcoming|earliest|first|newest|oldest)\\s+(?:\\w+\\s+)?${DATA_NOUN}\\b`,
+    "i"
+  ),
+  // A count placeholder belongs to a search answer, whose counts code computes.
+  /\{(?:matches|read|searched)\}/,
+]
+
+/**
+ * True when the text states something about the owner's mail, calendar, files or to-dos: a count
+ * ("you have 3 unread emails"), a "you N" figure, or what a store holds ("your inbox is empty",
+ * "your next meeting"). A reply that read none of that data cannot know it. Saying what Eido can
+ * do ("I can search and read your mail") is not a claim.
+ */
+export function claimsOwnerData(text: string): boolean {
+  return OWNER_DATA.some((re) => re.test(text))
+}
