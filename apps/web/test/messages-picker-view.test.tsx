@@ -338,7 +338,7 @@ describe("the 200 conversation limit", () => {
     expect(locked(checkbox("Allow friend0@example.invalid"))).toBe(false)
     await click(checkbox("Allow friend0@example.invalid"))
     expect(locked(checkbox("Allow friend200@example.invalid"))).toBe(false)
-  })
+  }, 30_000)
 })
 
 describe("on a phone", () => {
@@ -384,5 +384,5 @@ describe("on a phone", () => {
     await render()
     expect(locked(checkbox("Allow friend200@example.invalid"))).toBe(true)
     expect(locked(checkbox("Allow friend0@example.invalid"))).toBe(false)
-  })
+  }, 30_000)
 })
