@@ -417,8 +417,72 @@ describe("GET /conversations", () => {
     }
   )
 
-  test("answers 405 to POST", async () => {
-    expect((await send("POST", "/conversations", {})).status).toBe(405)
+  test("answers 405 to PATCH, listing GET and POST", async () => {
+    const response = await send("PATCH", "/conversations", {})
+    expect(response.status).toBe(405)
+    expect(response.headers.get("allow")).toBe("GET, POST")
+  })
+})
+
+describe("POST /conversations", () => {
+  test("starts a thread bound to a collection, with its title trimmed, and lists it", async () => {
+    const taxes = await create("Taxes")
+    const response = await send("POST", "/conversations", {
+      collectionId: taxes.id,
+      title: "  2030 return  ",
+    })
+    expect(response.status).toBe(201)
+    const body = (await response.json()) as Record<string, unknown>
+    expect(body).toMatchObject({ collectionId: taxes.id, title: "2030 return" })
+    const listed = validateCoreApiConversationList(
+      await (await send("GET", "/conversations")).json()
+    )
+    if (!listed.ok) throw new Error(listed.errors.join("; "))
+    expect(listed.value.conversations).toEqual([
+      expect.objectContaining({
+        id: body.id,
+        collectionId: taxes.id,
+        title: "2030 return",
+      }),
+    ])
+  })
+
+  test("starts an unbound, untitled thread from an empty body", async () => {
+    const response = await send("POST", "/conversations", {})
+    expect(response.status).toBe(201)
+    expect(await response.json()).toMatchObject({
+      collectionId: null,
+      title: null,
+    })
+  })
+
+  test("answers 404 for an unknown collection", async () => {
+    const error = await errorOf(
+      await send("POST", "/conversations", { collectionId: "missing" })
+    )
+    expect(error).toMatchObject({
+      status: 404,
+      code: "not_found",
+      message: "no such collection",
+    })
+  })
+
+  test("answers 404 for an archived collection", async () => {
+    const taxes = await create("Taxes")
+    await send("PATCH", `/collections/${taxes.id}`, { archived: true })
+    const error = await errorOf(
+      await send("POST", "/conversations", { collectionId: taxes.id })
+    )
+    expect(error.status).toBe(404)
+  })
+
+  test.each([
+    ["an unknown field", { scope: "all" }],
+    ["a blank title", { title: "   " }],
+    ["a non-string collection", { collectionId: 7 }],
+  ])("answers 422 for %s", async (_label, body) => {
+    const error = await errorOf(await send("POST", "/conversations", body))
+    expect(error).toMatchObject({ status: 422, code: "invalid" })
   })
 
   test("is not served without the conversation store", async () => {

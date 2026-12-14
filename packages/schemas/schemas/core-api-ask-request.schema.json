@@ -15,7 +15,7 @@
       "minLength": 1,
       "maxLength": 100,
       "pattern": "\\S",
-      "description": "The Ask thread this question continues. Omitted starts a new thread."
+      "description": "The Ask thread this question continues. Omitted, the question continues the default thread, \"ask\"."
     }
   },
   "required": ["question"],

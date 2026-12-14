@@ -51,3 +51,14 @@ BEGIN SELECT RAISE(ABORT, 'source tags are never reassigned'); END;
 CREATE TRIGGER IF NOT EXISTS conversation_source_tags_no_delete BEFORE DELETE ON conversation_source_tags
 BEGIN SELECT RAISE(ABORT, 'source tags are never reused'); END;
 `
+
+// A conversation may be bound to one collection when it is created (#1303); search, counts and
+// citations then cover that collection's members only. The binding never changes afterwards, so
+// a thread's earlier answers stay consistent with its later ones. The title is set at creation.
+export const CONVERSATION_COLLECTION_SQL = `
+ALTER TABLE conversations ADD COLUMN collection_id TEXT REFERENCES collections(id);
+ALTER TABLE conversations ADD COLUMN title TEXT CHECK (title IS NULL OR length(title) > 0);
+CREATE TRIGGER conversations_collection_fixed BEFORE UPDATE OF collection_id ON conversations
+WHEN NEW.collection_id IS NOT OLD.collection_id
+BEGIN SELECT RAISE(ABORT, 'a conversation keeps the collection it was created with'); END;
+`

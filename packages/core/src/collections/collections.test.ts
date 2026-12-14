@@ -250,7 +250,7 @@ describe("listConversations", () => {
     ).run(id, "2026-02-01T00:00:00.000Z", last)
   }
 
-  test("lists the most recently active first, with no collection or title yet", () => {
+  test("lists the most recently active first; an unbound thread has no collection or title", () => {
     insert("c1", "2026-02-01T00:00:00.000Z")
     insert("c2", "2026-02-03T00:00:00.000Z")
     insert("c3", "2026-02-02T00:00:00.000Z")
@@ -268,6 +268,72 @@ describe("listConversations", () => {
       })),
       nextOffset: null,
     })
+  })
+
+  test("lists a bound thread with its collection and title", async () => {
+    const collectionId = await made("Lease")
+    db.prepare(
+      "INSERT INTO conversations (id, created_at, last_activity_at, collection_id, title) VALUES (?, ?, ?, ?, ?)"
+    ).run(
+      "c1",
+      "2026-02-01T00:00:00.000Z",
+      "2026-02-04T00:00:00.000Z",
+      collectionId,
+      "Lease questions"
+    )
+    expect(listConversations(db, 50, 0).conversations).toEqual([
+      {
+        id: "c1",
+        createdAt: "2026-02-01T00:00:00.000Z",
+        lastActivityAt: "2026-02-04T00:00:00.000Z",
+        collectionId,
+        title: "Lease questions",
+      },
+    ])
+  })
+
+  test("a thread's collection cannot be changed after creation", async () => {
+    const first = await made("Lease")
+    const second = await made("Taxes")
+    db.prepare(
+      "INSERT INTO conversations (id, created_at, last_activity_at, collection_id) VALUES (?, ?, ?, ?)"
+    ).run("c1", "2026-02-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z", first)
+    insert("c2", "2026-02-01T00:00:00.000Z")
+    const rebind = db.prepare(
+      "UPDATE conversations SET collection_id = ? WHERE id = ?"
+    )
+    expect(() => rebind.run(second, "c1")).toThrow(
+      "a conversation keeps the collection it was created with"
+    )
+    expect(() => rebind.run(null, "c1")).toThrow(
+      "a conversation keeps the collection it was created with"
+    )
+    expect(() => rebind.run(first, "c2")).toThrow(
+      "a conversation keeps the collection it was created with"
+    )
+    db.prepare(
+      "UPDATE conversations SET last_activity_at = ? WHERE id = ?"
+    ).run("2026-02-05T00:00:00.000Z", "c1")
+    expect(listConversations(db, 50, 0).conversations[0]).toMatchObject({
+      id: "c1",
+      collectionId: first,
+      lastActivityAt: "2026-02-05T00:00:00.000Z",
+    })
+  })
+
+  test("a thread cannot be bound to a collection that does not exist", () => {
+    expect(() =>
+      db
+        .prepare(
+          "INSERT INTO conversations (id, created_at, last_activity_at, collection_id) VALUES (?, ?, ?, ?)"
+        )
+        .run(
+          "c1",
+          "2026-02-01T00:00:00.000Z",
+          "2026-02-01T00:00:00.000Z",
+          "missing"
+        )
+    ).toThrow("FOREIGN KEY constraint failed")
   })
 
   test("pages with nextOffset until the last page", () => {

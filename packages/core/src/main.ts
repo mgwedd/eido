@@ -29,7 +29,11 @@ import {
   withSimpleFinStatus,
 } from "./connectors/simplefin/runtime"
 import { ask } from "./ask/ask"
-import type { AskDeps } from "./ask/types"
+import { computeLeanings } from "./ask/capabilities"
+import type { Leanings } from "./ask/capabilities"
+import { runChat } from "./ask/chat"
+import type { AskDeps, AskRoutingDeps } from "./ask/types"
+import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
 import { voiceTurn as runVoiceTurn } from "./ask/voice"
 import type { VoiceTurnCaller } from "./ask/voice"
@@ -1689,7 +1693,11 @@ export async function serveDataPlane(
       ? undefined
       : async (
           question: string,
-          caller: { role: AskRole; onText?: (delta: string) => void }
+          caller: {
+            role: AskRole
+            onText?: (delta: string) => void
+            conversationId: string
+          }
         ) => {
           const onText =
             caller.onText === undefined ? {} : { onText: caller.onText }
@@ -1710,11 +1718,18 @@ export async function serveDataPlane(
             return askPipeline(question, plane.db, await getQueue(), {
               digest: await getDigestService(),
               settings,
+              routing: askRouting(plane.settingsRoutes.inference, {
+                leanings: NO_LEANINGS,
+                budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
+                ...onText,
+              }),
               ...onText,
             })
           }
           const queue = await getQueue()
-          const conversationId = "ask"
+          const { conversationId } = caller
+          const collectionId =
+            conversation.getConversation(conversationId)?.collectionId ?? null
           const askBudgetTokens = Math.max(
             1,
             Math.min(
@@ -1754,6 +1769,14 @@ export async function serveDataPlane(
             allocateSourceTag: (sourceRef) =>
               conversation.allocateSourceTag(conversationId, sourceRef),
             settings,
+            routing: askRouting(plane.settingsRoutes.inference, {
+              // The question was just stored, so the leanings count it.
+              leanings: computeLeanings(conversation),
+              conversation: compacted.turns,
+              budgetTokens: askBudgetTokens,
+              ...onText,
+            }),
+            ...(collectionId === null ? {} : { collectionId }),
             ...onText,
           })
           await conversation.appendTurn(conversationId, {
@@ -1938,6 +1961,8 @@ function askPipeline(
       | "digest"
       | "settings"
       | "onText"
+      | "routing"
+      | "collectionId"
     >
   > = {}
 ) {
@@ -1947,6 +1972,32 @@ function askPipeline(
     budgetTokens: conversation.budgetTokens ?? ASK_CONTEXT_BUDGET_TOKENS,
     ...conversation,
   })
+}
+
+const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
+
+/**
+ * Turn routing for an Ask (#1286): a chat route is answered by one local `ask.chat` call, and a
+ * search route still runs the plan step whenever a signed assignment sends `ask.plan` to a bucket,
+ * so the router never takes over a request the owner assigned. Failing to read the buckets counts
+ * as no assignment: the router's plan is local.
+ */
+function askRouting(
+  inference: InferenceRoutesReader,
+  chat: {
+    leanings: Leanings
+    conversation?: readonly Turn[]
+    budgetTokens: number
+    onText?: (delta: string) => void
+  }
+): AskRoutingDeps {
+  return {
+    chat: (question, _topic, client) => runChat(question, chat, client),
+    planAssigned: async () =>
+      (await inference.routes()).buckets.some((bucket) =>
+        bucket.kinds.includes("ask.plan")
+      ),
+  }
 }
 
 function compactAskResult(answer: string) {

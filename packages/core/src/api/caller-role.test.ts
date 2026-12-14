@@ -162,6 +162,8 @@ describe("permissionsFor", () => {
     ["DELETE", "/collections/c1", []],
     ["POST", "/collections/c1/members", []],
     ["PATCH", "/collections/c1/members", []],
+    ["POST", "/conversations", ["ask:query"]],
+    ["PATCH", "/conversations", []],
   ])("%s %s needs %j", (method, path, needed) => {
     expect(permissionsFor(method, path)).toEqual(needed)
   })

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { writeQueueFor } from "../db/write-queue"
 import { deriveDigestFingerprint, fingerprintTurns } from "./fingerprint"
@@ -10,6 +11,7 @@ import {
 } from "./search-index"
 import type {
   ConversationDigest,
+  ConversationInfo,
   RawTurn,
   SearchHit,
   SearchKind,
@@ -22,6 +24,16 @@ export type SearchOptions = { limit?: number; kind?: SearchKind | "any" }
 export type ContextHit = ConversationDigest & { score: number }
 
 export interface ConversationStore {
+  /**
+   * Start a conversation with a new id, bound to `collectionId` when given. The binding and the
+   * title never change afterwards. The caller checks that the collection exists.
+   */
+  createConversation(opts: {
+    collectionId?: string
+    title?: string
+  }): Promise<ConversationInfo>
+  /** The conversation's row, or undefined when it does not exist. */
+  getConversation(conversationId: string): ConversationInfo | undefined
   /** Add a raw turn, once. It is never edited or deleted. Creates the conversation on its first turn. */
   appendTurn(conversationId: string, turn: RawTurn): Promise<void>
   /** The raw turns of a conversation in order; empty when it does not exist. */
@@ -85,6 +97,21 @@ function toTurn(row: Record<string, unknown>): RawTurn {
     sources: readSources(String(row["sources_json"])),
   }
 }
+
+function toConversation(row: Record<string, unknown>): ConversationInfo {
+  const collectionId = row["collection_id"]
+  const title = row["title"]
+  return {
+    id: String(row["id"]),
+    createdAt: String(row["created_at"]),
+    lastActivityAt: String(row["last_activity_at"]),
+    collectionId: typeof collectionId === "string" ? collectionId : null,
+    title: typeof title === "string" ? title : null,
+  }
+}
+
+const CONVERSATION_COLUMNS =
+  "id, created_at, last_activity_at, collection_id, title"
 
 function toDigest(row: Record<string, unknown>): ConversationDigest {
   return {
@@ -162,7 +189,41 @@ export function createConversationStore(
       })),
   })
 
+  function getConversation(
+    conversationId: string
+  ): ConversationInfo | undefined {
+    const row = db
+      .prepare(`SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = ?`)
+      .get(conversationId)
+    return row === undefined ? undefined : toConversation(row)
+  }
+
   return {
+    async createConversation(opts) {
+      const stamp = now().toISOString()
+      const created: ConversationInfo = {
+        id: randomUUID(),
+        createdAt: stamp,
+        lastActivityAt: stamp,
+        collectionId: opts.collectionId ?? null,
+        title: opts.title ?? null,
+      }
+      await transaction(db, () => {
+        db.prepare(
+          "INSERT INTO conversations (id, created_at, last_activity_at, collection_id, title) VALUES (?, ?, ?, ?, ?)"
+        ).run(
+          created.id,
+          created.createdAt,
+          created.lastActivityAt,
+          created.collectionId,
+          created.title
+        )
+      })
+      return created
+    },
+
+    getConversation,
+
     async appendTurn(conversationId, turn) {
       if (Number.isNaN(Date.parse(turn.at))) {
         throw new RangeError("a turn's `at` must be an ISO 8601 timestamp")

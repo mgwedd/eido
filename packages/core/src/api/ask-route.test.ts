@@ -12,6 +12,14 @@ import {
   scripted,
 } from "../ask/ask.test-support"
 import type { AskResult } from "../ask/types"
+import {
+  createConversationStore,
+  openConversationIndex,
+} from "../conversation/index"
+import {
+  CONVERSATION_COLLECTION_SQL,
+  CONVERSATION_SCHEMA_SQL,
+} from "../conversation/schema"
 import { openIndex } from "../index/schema"
 import { createProfileStore } from "../profile/index"
 import { createApiHandler } from "./handler"
@@ -125,6 +133,34 @@ describe("POST /ask", () => {
     )
     await post({ question: "Which tools are on?" }, withRole())
     expect(roles).toEqual(["assistant", "owner"])
+  })
+
+  test("passes the conversation to the pipeline, the default thread when none is named, and 404s an unknown one", async () => {
+    db.exec(CONVERSATION_SCHEMA_SQL)
+    db.exec(CONVERSATION_COLLECTION_SQL)
+    const conversations = createConversationStore({
+      db,
+      index: openConversationIndex(":memory:"),
+    })
+    const thread = await conversations.createConversation({ title: "Taxes" })
+    const seen: string[] = []
+    const h = createApiHandler({
+      profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+      allowedHosts: ["core.test"],
+      conversations,
+      ask: (_question, caller) => {
+        seen.push(caller.conversationId)
+        return Promise.resolve(RESULT)
+      },
+    })
+    await post({ question: "Paid?" }, h)
+    await post({ question: "Paid?", conversationId: thread.id }, h)
+    const unknown = await post({ question: "Paid?", conversationId: "gone" }, h)
+    expect(unknown.status).toBe(404)
+    expect(await unknown.json()).toEqual({
+      error: { code: "not_found", message: "no such conversation" },
+    })
+    expect(seen).toEqual(["ask", thread.id])
   })
 
   test("answers only POST", async () => {

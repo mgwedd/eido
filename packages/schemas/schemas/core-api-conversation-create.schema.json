@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiConversationCreate",
+  "description": "Request body that starts an Ask thread. collectionId binds the thread to that collection for good: its search, counts and citations cover the collection's members only. Omitted, the thread searches every document. title is the thread's name; omitted, it is untitled.",
+  "type": "object",
+  "properties": {
+    "collectionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "\\S"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "\\S"
+    }
+  },
+  "additionalProperties": false
+}

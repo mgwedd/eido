@@ -18,6 +18,18 @@ export type Turn = {
   injectionReasons?: readonly InjectionReason[]
 }
 
+/** A conversation's own row: its collection (write-once) and title are set when it is created. */
+export type ConversationInfo = {
+  id: string
+  /** ISO 8601. */
+  createdAt: string
+  /** ISO 8601. */
+  lastActivityAt: string
+  /** The collection its search covers; null searches every document. */
+  collectionId: string | null
+  title: string | null
+}
+
 /** A turn as stored: only the roles a person or the model actually produced. */
 export type RawTurn = Turn & { role: "user" | "assistant" }
 

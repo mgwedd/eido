@@ -10,6 +10,9 @@ import { startFakeHelper } from "./inference/fake-on-device-helper.test-support"
 import type { FakeHelper } from "./inference/fake-on-device-helper.test-support"
 import { startStubModelServer } from "./inference/stub-server"
 import type { StubModelServer } from "./inference/stub-server"
+import { ANSWER_SYSTEM } from "./ask/ask"
+import { PLAN_SYSTEM } from "./ask/plan"
+import { ROUTE_SYSTEM } from "./ask/route"
 import {
   DATA_PLANE_ENV,
   dataPlaneConfig,
@@ -55,6 +58,12 @@ type FakeGate = {
 }
 
 const REMOTE_PLAN = JSON.stringify({ terms: ["invoice"], wants: "find" })
+/** The local router's reply: a search route carrying its own plan (#1286). */
+const ROUTE_SEARCH = JSON.stringify({
+  route: "search",
+  terms: ["invoice"],
+  wants: "find",
+})
 
 /** A gate on a Unix socket that serves the bucket list and a remote reply, and 404s the rest. */
 async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
@@ -102,7 +111,23 @@ async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
   }
 }
 
-/** The plan step's reply, then the answer step's, as the local model would send them. */
+/** Which Ask step each local completion was, read from its system turn. */
+function localSteps(model: StubModelServer): string[] {
+  const systems: [string, string][] = [
+    ["ask.route", ROUTE_SYSTEM],
+    ["ask.plan", PLAN_SYSTEM],
+    ["ask.answer", ANSWER_SYSTEM],
+  ]
+  return model.completions().map((completion) => {
+    const system = completion.turns.find((t) => t.role === "system")?.content
+    return (
+      systems.find(([, text]) => system?.includes(text) === true)?.[0] ??
+      "other"
+    )
+  })
+}
+
+/** The local model's replies in order (route, plan, answer), as llama-server would send them. */
 async function startLocalModel(
   replies: string[]
 ): Promise<{ model: StubModelServer; port: string }> {
@@ -179,7 +204,7 @@ describe("the data plane's inference queue", () => {
   it("runs Ask on the local model alone when the gate holds no buckets", async () => {
     gate = await startFakeGate([])
     const local = await startLocalModel([
-      REMOTE_PLAN,
+      ROUTE_SEARCH,
       "The invoice was paid [M1].",
     ])
     model = local.model
@@ -192,14 +217,15 @@ describe("the data plane's inference queue", () => {
 
     expect(status).toBe(200)
     expect(answer).toMatchObject(ANSWERED)
-    expect(local.model.completions()).toHaveLength(2)
+    // With no ask.plan bucket the router's plan stands: no plan step.
+    expect(localSteps(local.model)).toEqual(["ask.route", "ask.answer"])
     expect(gate.seen).toContain("GET /inference/routes")
     expect(gate.seen).not.toContain("POST /inference/remote")
   })
 
   it("runs Ask on the local model when the gate cannot be reached", async () => {
     const local = await startLocalModel([
-      REMOTE_PLAN,
+      ROUTE_SEARCH,
       "The invoice was paid [M1].",
     ])
     model = local.model
@@ -212,12 +238,15 @@ describe("the data plane's inference queue", () => {
 
     expect(status).toBe(200)
     expect(answer).toMatchObject(ANSWERED)
-    expect(local.model.completions()).toHaveLength(2)
+    expect(localSteps(local.model)).toEqual(["ask.route", "ask.answer"])
   })
 
-  it("sends the plan step through the gate under a signed ask.plan bucket and keeps the answer step local", async () => {
+  it("sends the plan step through the gate under a signed ask.plan bucket on a routed search turn, keeping the route and answer steps local", async () => {
     gate = await startFakeGate([PLAN_BUCKET])
-    const local = await startLocalModel(["The invoice was paid [M1]."])
+    const local = await startLocalModel([
+      ROUTE_SEARCH,
+      "The invoice was paid [M1].",
+    ])
     model = local.model
 
     const { status, answer } = await askPlane({
@@ -230,8 +259,9 @@ describe("the data plane's inference queue", () => {
     expect(answer).toMatchObject(ANSWERED)
     expect(gate.remoteBodies).toHaveLength(1)
     expect(gate.remoteBodies[0]).toMatchObject({ kind: "ask.plan" })
-    // The one local completion is the answer step, whose material never leaves the Mac.
-    expect(local.model.completions()).toHaveLength(1)
+    // The router only picked the route; the assigned model still wrote the plan. The answer
+    // step's material never leaves the Mac.
+    expect(localSteps(local.model)).toEqual(["ask.route", "ask.answer"])
   })
 
   it("runs the plan step locally when the gate refuses the remote call", async () => {
@@ -245,7 +275,7 @@ describe("the data plane's inference queue", () => {
     const socketPath = join(dir, "gate.sock")
     await new Promise<void>((resolve) => refusing.listen(socketPath, resolve))
     const local = await startLocalModel([
-      REMOTE_PLAN,
+      ROUTE_SEARCH,
       "The invoice was paid [M1].",
     ])
     model = local.model
@@ -257,7 +287,8 @@ describe("the data plane's inference queue", () => {
       })
       expect(status).toBe(200)
       expect(answer).toMatchObject(ANSWERED)
-      expect(local.model.completions()).toHaveLength(2)
+      // The bucket list cannot be read either, so the local router's plan is used.
+      expect(localSteps(local.model)).toEqual(["ask.route", "ask.answer"])
     } finally {
       await plane?.close()
       plane = undefined
@@ -271,6 +302,7 @@ describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {
   it("runs a bucket naming apple-on-device on the local model when no socket is set", async () => {
     gate = await startFakeGate([APPLE_BUCKET])
     const local = await startLocalModel([
+      ROUTE_SEARCH,
       REMOTE_PLAN,
       "The invoice was paid [M1].",
     ])
@@ -284,7 +316,12 @@ describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {
 
     expect(status).toBe(200)
     expect(answer).toMatchObject(ANSWERED)
-    expect(local.model.completions()).toHaveLength(2)
+    // The assigned plan step still runs, on the local model in place of the absent helper.
+    expect(localSteps(local.model)).toEqual([
+      "ask.route",
+      "ask.plan",
+      "ask.answer",
+    ])
     expect(gate.seen).not.toContain("POST /inference/remote")
   })
 
@@ -295,7 +332,10 @@ describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {
         ? { json: { ok: true, result: { available: true } } }
         : { json: { ok: true, result: { text: REMOTE_PLAN } } }
     )
-    const local = await startLocalModel(["The invoice was paid [M1]."])
+    const local = await startLocalModel([
+      ROUTE_SEARCH,
+      "The invoice was paid [M1].",
+    ])
     model = local.model
 
     const { status, answer } = await askPlane({
@@ -309,13 +349,14 @@ describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {
     expect(answer).toMatchObject(ANSWERED)
     expect(helper.responds()).toHaveLength(1)
     expect(helper.responds()[0]).toMatchObject({ kind: "ask.plan" })
-    expect(local.model.completions()).toHaveLength(1)
+    expect(localSteps(local.model)).toEqual(["ask.route", "ask.answer"])
     expect(gate.seen).not.toContain("POST /inference/remote")
   })
 
   it("falls back to the local model when the helper's socket cannot be reached", async () => {
     gate = await startFakeGate([APPLE_BUCKET])
     const local = await startLocalModel([
+      ROUTE_SEARCH,
       REMOTE_PLAN,
       "The invoice was paid [M1].",
     ])
@@ -330,7 +371,11 @@ describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {
 
     expect(status).toBe(200)
     expect(answer).toMatchObject(ANSWERED)
-    expect(local.model.completions()).toHaveLength(2)
+    expect(localSteps(local.model)).toEqual([
+      "ask.route",
+      "ask.plan",
+      "ask.answer",
+    ])
   })
 
   it.each([
