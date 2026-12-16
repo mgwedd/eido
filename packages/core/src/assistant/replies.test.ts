@@ -18,16 +18,39 @@ beforeEach(async () => {
   entityId = fixture.property.id
 })
 
+const OWNER = "owner@example.invalid"
+
+type Person = { role: "from" | "to" | "cc"; name?: string; address: string }
+
+/**
+ * An open reply obligation on a mail message, with the party the obligation index would choose:
+ * the first address of the direction's roles that is not the owner's.
+ */
 async function obligation(
   id: string,
-  doc: Partial<IndexedDocument>,
+  doc: Partial<IndexedDocument> & { people?: readonly Person[] },
   direction: ObligationDirection | undefined,
   status: "open" | "done" = "open"
 ): Promise<void> {
-  const [docId = ""] = addDocs(db, [testDoc(id, { entityId, ...doc })])
+  const { people = [], ...rest } = doc
+  const [docId = ""] = addDocs(db, [
+    testDoc(id, {
+      entityId,
+      ...rest,
+      names: people.map(({ role, name, address }) => ({
+        role,
+        name: name ?? address,
+      })),
+      addresses: people.map(({ role, address }) => ({ role, address })),
+    }),
+  ])
+  const roles = direction === "owed" ? ["cc", "from"] : ["cc", "to"]
+  const party = [...people]
+    .sort((a, b) => a.role.localeCompare(b.role))
+    .find((p) => roles.includes(p.role) && p.address !== OWNER)?.address
   await insertObligation(db, {
     entityId,
-    party: `${id}@example.invalid`,
+    ...(party === undefined ? {} : { party }),
     action: `Reply to ${id}`,
     status,
     docId,
@@ -39,12 +62,11 @@ async function obligation(
 const mail = (
   title: string | undefined,
   occurredAt: string | undefined,
-  names: IndexedDocument["names"] = []
-): Partial<IndexedDocument> => ({
+  people: readonly Person[] = []
+): Partial<IndexedDocument> & { people: readonly Person[] } => ({
   ...(title === undefined ? {} : { title }),
   ...(occurredAt === undefined ? {} : { occurredAt }),
-  names,
-  addresses: [{ role: "from", address: "sender@example.invalid" }],
+  people,
 })
 
 describe("replyTracking", () => {
@@ -52,24 +74,23 @@ describe("replyTracking", () => {
     await obligation(
       "a",
       mail("Venue options", "2026-03-18T09:00:00Z", [
-        { role: "to", name: "Morgan Lee" },
-        { role: "from", name: "Avery Quinn" },
+        { role: "from", name: "Avery Quinn", address: "avery@example.invalid" },
+        { role: "to", name: "Owner Name", address: OWNER },
       ]),
       "owed"
     )
     await obligation(
       "b",
       mail("Quarterly plan", "2026-03-11T08:00:00Z", [
-        { role: "from", name: "Owner Name" },
-        { role: "cc", name: "Casey Park" },
-        { role: "to", name: "Rowan Hale" },
+        { role: "from", name: "Owner Name", address: OWNER },
+        { role: "to", name: "Rowan Hale", address: "rowan@example.invalid" },
       ]),
       "waiting"
     )
     await obligation(
       "c",
       mail(undefined, "2026-03-15T12:00:00Z", [
-        { role: "from", name: "c@example.invalid" },
+        { role: "from", address: "c@example.invalid" },
       ]),
       "owed"
     )
@@ -128,13 +149,76 @@ describe("replyTracking", () => {
     await obligation(
       "long",
       mail(`  ${"s".repeat(250)}  `, "2026-03-19T12:00:00Z", [
-        { role: "from", name: "n".repeat(150) },
+        { role: "from", name: "n".repeat(150), address: "n@example.invalid" },
       ]),
       "owed"
     )
     const [thread] = replyTracking(db, NOW).threads
     expect(thread?.subject).toBe("s".repeat(200))
     expect(thread?.counterparty).toBe("n".repeat(100))
+  })
+
+  test("names the party the obligation chose, never the owner, whatever order the names come in", async () => {
+    await obligation(
+      "owner-first",
+      mail("Seating plan", "2026-03-17T12:00:00Z", [
+        { role: "from", name: "Owner Name", address: OWNER },
+        { role: "to", name: "Owner Name", address: OWNER },
+        { role: "to", name: "Morgan Lee", address: "morgan@example.invalid" },
+        { role: "to", name: "Casey Park", address: "casey@example.invalid" },
+      ]),
+      "waiting"
+    )
+    expect(replyTracking(db, NOW).threads).toEqual([
+      {
+        direction: "waiting",
+        counterparty: "Morgan Lee",
+        subject: "Seating plan",
+        days: 3,
+      },
+    ])
+  })
+
+  test("gives no name when names and addresses do not line up one to one", async () => {
+    const [docId = ""] = addDocs(db, [
+      testDoc("short", {
+        entityId,
+        title: "Menu",
+        occurredAt: "2026-03-19T12:00:00Z",
+        names: [{ role: "to", name: "Owner Name" }],
+        addresses: [
+          { role: "to", address: OWNER },
+          { role: "to", address: "morgan@example.invalid" },
+        ],
+      }),
+    ])
+    await insertObligation(db, {
+      entityId,
+      party: "morgan@example.invalid",
+      action: "Reply",
+      status: "open",
+      docId,
+      span: { start: 0, end: 4 },
+      direction: "waiting",
+    })
+    expect(replyTracking(db, NOW).threads[0]?.counterparty).toBeNull()
+  })
+
+  test("drops a name or subject that holds an address in a disguised form", async () => {
+    await obligation(
+      "disguised",
+      mail("Write to avery [at] example dot invalid", "2026-03-19T12:00:00Z", [
+        {
+          role: "from",
+          name: "Avery ＠ example．invalid",
+          address: "avery@example.invalid",
+        },
+      ]),
+      "owed"
+    )
+    expect(replyTracking(db, NOW).threads).toEqual([
+      { direction: "owed", counterparty: null, subject: null, days: 1 },
+    ])
   })
 
   test("lists at most the oldest threads while counting every one", async () => {

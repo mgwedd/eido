@@ -69,6 +69,20 @@ unix("createAssistantWorkClient", () => {
     await expect(asked).resolves.toEqual(TRACKING)
   }, 30_000)
 
+  test("a restarted core gets the job the old one took and never answered", async () => {
+    const work = createAssistantWork({ pollWaitMs: 50 })
+    const socketPath = await gate(work)
+    const crashed = createAssistantWorkClient({ socketPath })
+    const asked = work.ask({ kind: "reply_tracking" })
+    const taken = await crashed.next()
+    expect(taken).toHaveLength(1)
+    const restarted = createAssistantWorkClient({ socketPath })
+    const jobs = await restarted.next()
+    expect(jobs.map((job) => job.id)).toEqual(taken.map((job) => job.id))
+    await restarted.answer(jobs[0]?.id ?? "", TRACKING)
+    await expect(asked).resolves.toEqual(TRACKING)
+  }, 30_000)
+
   test("returns no jobs after an idle wait", async () => {
     const work = createAssistantWork({ pollWaitMs: 20 })
     const client = createAssistantWorkClient({ socketPath: await gate(work) })

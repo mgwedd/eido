@@ -9,6 +9,9 @@ import type { GateRequest, Reply } from "../http"
 // A job only names what to compute; the answer is checked by the tool that asked, against the
 // kind's schema, before anything reaches the remote client. Nothing here is persisted: a gate
 // restart drops every pending job, and the tool that asked reports that eido could not answer.
+// Core names itself on each poll (`?poller=<id>`, one id per core process). A job handed to one
+// poller is handed again when a different poller asks, because only a restarted core polls under
+// a new id and the old one took the job down with it. A poll whose client goes away takes nothing.
 
 export type WorkJob = GateAssistantWorkPoll["jobs"][number]["job"]
 
@@ -46,12 +49,15 @@ export const MAX_PER_POLL = 4
 /** Core's answer body is aggregates and short subjects; anything larger is refused unread. */
 export const MAX_ANSWER_BYTES = 64 * 1024
 
+const NO_JOBS: Reply = { status: 200, body: { jobs: [] } }
+
 const ANSWER_PATH =
   /^\/assistant\/work\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
 
 type Pending = {
   job: WorkJob
-  handed: boolean
+  /** The poller the job was handed to, or null while it waits for one. */
+  handedTo: string | null
   timer: ReturnType<typeof setTimeout>
   resolve: (body: unknown) => void
   reject: (error: Error) => void
@@ -68,12 +74,12 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     for (const waiter of [...waiters]) waiter()
   }
 
-  function take(): GateAssistantWorkPoll["jobs"] {
+  function take(poller: string): GateAssistantWorkPoll["jobs"] {
     const jobs: GateAssistantWorkPoll["jobs"] = []
     for (const [id, entry] of pending) {
       if (jobs.length === MAX_PER_POLL) break
-      if (entry.handed) continue
-      entry.handed = true
+      if (entry.handedTo === poller) continue
+      entry.handedTo = poller
       jobs.push({ id, job: entry.job })
     }
     return jobs
@@ -100,30 +106,36 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
       const timer = setTimeout(() => {
         settle(id)?.reject(new WorkUnavailable("eido did not answer in time"))
       }, jobOptions.timeoutMs ?? answerTimeoutMs)
-      pending.set(id, { job, handed: false, timer, resolve, reject })
+      pending.set(id, { job, handedTo: null, timer, resolve, reject })
       wake()
     })
   }
 
-  async function poll(): Promise<Reply> {
-    const ready = take()
-    if (ready.length > 0 || stopped)
-      return { status: 200, body: { jobs: ready } }
+  async function poll(poller: string, closed?: AbortSignal): Promise<Reply> {
+    // A function, so the check after the wait reads the state then, not the narrowed one.
+    const over = (): boolean => stopped || closed?.aborted === true
+    if (over()) return NO_JOBS
+    const ready = take(poller)
+    if (ready.length > 0) return { status: 200, body: { jobs: ready } }
     await new Promise<void>((resolve) => {
       const done = (): void => {
         clearTimeout(timer)
         waiters.delete(done)
+        closed?.removeEventListener("abort", done)
         resolve()
       }
       const timer = setTimeout(done, pollWaitMs)
       waiters.add(done)
+      closed?.addEventListener("abort", done, { once: true })
     })
-    return { status: 200, body: { jobs: stopped ? [] : take() } }
+    // A client that went away takes nothing: its reply would go to a dead socket.
+    if (over()) return NO_JOBS
+    return { status: 200, body: { jobs: take(poller) } }
   }
 
   async function answer(request: GateRequest, id: string): Promise<Reply> {
     const entry = pending.get(id)
-    if (entry === undefined || !entry.handed) return NOT_FOUND
+    if (entry === undefined || entry.handedTo === null) return NOT_FOUND
     const body = await request.body()
     if (!body.ok || Buffer.byteLength(body.text) > MAX_ANSWER_BYTES)
       return apiError(413, "invalid_request", "answer too large")
@@ -142,7 +154,7 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
 
   function route(request: GateRequest): Promise<Reply> | undefined {
     if (request.method === "GET" && request.path === "/assistant/work")
-      return poll()
+      return poll(request.query.get("poller") ?? "", request.closed)
     const match = ANSWER_PATH.exec(request.path)
     if (request.method === "POST" && match?.[1] !== undefined)
       return answer(request, match[1])
