@@ -264,7 +264,7 @@ export function LeaningsScreen({
       {notice === "reset" && (
         <Alert role="status">
           <Info aria-hidden />
-          <AlertDescription>
+          <AlertDescription className="font-semibold">
             Leanings reset. Counting from now.
           </AlertDescription>
         </Alert>
@@ -272,7 +272,7 @@ export function LeaningsScreen({
       {notice === "reset-failed" && (
         <Alert variant="destructive">
           <CircleAlert aria-hidden />
-          <AlertDescription>
+          <AlertDescription className="font-semibold">
             Couldn&apos;t reset leanings. They are unchanged.
           </AlertDescription>
         </Alert>
