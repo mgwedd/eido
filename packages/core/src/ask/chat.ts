@@ -2,18 +2,12 @@ import type { InferenceTaskKind } from "@eido/schemas"
 import type { Turn } from "../conversation/types"
 import { PromptTooLargeError } from "../inference/errors"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
-import {
-  ESTIMATE_BOUNDARY,
-  MATERIAL_RULES,
-  fence,
-  plainContent,
-  toMaterial,
-} from "../inference/fence"
-import type { PromptPart } from "../inference/fence"
+import { MATERIAL_RULES } from "../inference/fence"
 import type { ModelClient } from "../inference/types"
 import { checkTags, claimsAbsence, claimsOwnerData } from "./answer"
 import { orderedCapabilities } from "./capabilities"
 import type { Leanings } from "./capabilities"
+import { windowParts } from "./history"
 import { createProvisionalStream } from "./stream"
 import type { AskResult } from "./types"
 
@@ -75,41 +69,6 @@ function capabilityText(leanings: Leanings): string {
       ? []
       : [`The owner asks most about: ${asked.map((c) => c.area).join(", ")}.`]),
   ].join("\n")
-}
-
-function turnParts(turn: Turn): PromptPart[] {
-  if (turn.role === "user") return [`[user ${turn.at}] ${turn.text}\n`]
-  return [
-    `[${turn.role} ${turn.at}]\n`,
-    fence(
-      toMaterial(turn.text, {
-        source: turn.role === "summary" ? "summary" : "assistant",
-      })
-    ),
-    "\n",
-  ]
-}
-
-/** The most recent turns whose parts fit `budget` tokens, oldest first, under a header. */
-function windowParts(
-  turns: readonly Turn[],
-  budget: number,
-  charsPerToken: number
-): PromptPart[] {
-  const header = "Conversation so far:\n"
-  let used = estimateTokens(header, charsPerToken)
-  const kept: PromptPart[][] = []
-  for (const turn of [...turns].reverse()) {
-    const parts = turnParts(turn)
-    const cost = estimateTokens(
-      plainContent(parts, ESTIMATE_BOUNDARY),
-      charsPerToken
-    )
-    if (used + cost > budget) break
-    used += cost
-    kept.unshift(parts)
-  }
-  return kept.length === 0 ? [] : [header, ...kept.flat(), "\n"]
 }
 
 function chatResult(

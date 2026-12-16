@@ -147,6 +147,22 @@ describe("GET /conversations/:id", () => {
     expect(withoutDigest.turns[1]?.digest).toBe(false)
   })
 
+  it("returns the route of a turn that has one and leaves it off one that has none", async () => {
+    await fixture.store.appendTurn("c3", rawTurn(7, "hi"))
+    await fixture.store.appendTurn(
+      "c3",
+      rawTurn(8, "Hello.", { route: "chat" })
+    )
+    const conversation = await getConversation("/conversations/c3")
+    expect(conversation.turns.map((t) => t.route)).toEqual([undefined, "chat"])
+    const old = await getConversation("/conversations/c1")
+    expect(old.turns.map((t) => t.route)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ])
+  })
+
   it("returns 404 with core error shape for an unknown id", async () => {
     const response = await get("/conversations/unknown-id")
     expect(response.status).toBe(404)

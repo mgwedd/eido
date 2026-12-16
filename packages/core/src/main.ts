@@ -32,7 +32,7 @@ import { ask } from "./ask/ask"
 import { computeLeanings } from "./ask/capabilities"
 import type { Leanings } from "./ask/capabilities"
 import { runChat } from "./ask/chat"
-import type { AskDeps, AskRoutingDeps } from "./ask/types"
+import type { AskDeps, AskRoutingDeps, RouteHistory } from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
 import { voiceTurn as runVoiceTurn } from "./ask/voice"
@@ -1754,6 +1754,7 @@ export async function serveDataPlane(
             return compactAskResult(command.reply)
           }
           const priorTurns = conversation.getTurns(conversationId)
+          const digest = conversation.getConversationDigest(conversationId)
           await conversation.appendTurn(conversationId, {
             id: randomUUID(),
             role: "user",
@@ -1782,7 +1783,11 @@ export async function serveDataPlane(
                 budgetTokens: askBudgetTokens,
                 ...onText,
               },
-              proposeFromText
+              proposeFromText,
+              {
+                turns: priorTurns,
+                ...(digest === undefined ? {} : { digest: digest.text }),
+              }
             ),
             ...(collectionId === null ? {} : { collectionId }),
             ...onText,
@@ -1793,6 +1798,7 @@ export async function serveDataPlane(
             text: result.answer,
             at: new Date().toISOString(),
             sources: result.citations.map((citation) => citation.tag),
+            ...(result.route === undefined ? {} : { route: result.route }),
           })
           return result
         }
@@ -1990,6 +1996,8 @@ const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
  * so the router never takes over a request the owner assigned. Failing to read the buckets counts
  * as no assignment: the router's plan is local. An owner's propose route goes to the proposer behind
  * POST /proposals (#1295), which only queues intents for approval.
+ * `history` (recent raw turns and the stored digest) goes to the router only (#1293); the plan
+ * step never receives a prior turn.
  */
 function askRouting(
   inference: InferenceRoutesReader,
@@ -1999,9 +2007,11 @@ function askRouting(
     budgetTokens: number
     onText?: (delta: string) => void
   },
-  propose: Proposer | undefined
+  propose: Proposer | undefined,
+  history?: RouteHistory
 ): AskRoutingDeps {
   return {
+    ...(history === undefined ? {} : { history }),
     chat: (question, _topic, client) => runChat(question, chat, client),
     ...(propose === undefined ? {} : { propose: (text) => propose(text) }),
     planAssigned: async () =>

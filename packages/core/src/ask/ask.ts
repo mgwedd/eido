@@ -40,7 +40,7 @@ import {
   ROUTE_SYSTEM,
   overrideRoute,
   parseRoute,
-  routeContent,
+  routeRequestContent,
 } from "./route"
 import type {
   AskCitation,
@@ -630,13 +630,14 @@ async function routedTurn(
   const now = (deps.now ?? (() => new Date()))()
   const today = isoDate(now)
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
-  const content = routeContent(today, question)
-  const routeTokens =
-    estimateTokens(ROUTE_SYSTEM, charsPerToken) +
-    estimateTokens(JSON.stringify(ROUTE_SCHEMA), charsPerToken) +
-    estimateTokens(content, charsPerToken)
-  if (routeTokens > deps.budgetTokens)
-    return searchRoute(await run(question, deps, client))
+  const content = routeRequestContent(
+    today,
+    question,
+    routing.history,
+    deps.budgetTokens,
+    charsPerToken
+  )
+  if (content === null) return searchRoute(await run(question, deps, client))
   let reply
   try {
     reply = await client.complete({

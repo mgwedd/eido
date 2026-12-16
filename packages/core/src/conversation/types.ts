@@ -1,3 +1,4 @@
+import type { AskRoute } from "@eido/schemas"
 import type { InjectionReason } from "../inference/fence"
 
 // Conversation types. The raw transcript (user and assistant turns) is authoritative and kept;
@@ -16,6 +17,11 @@ export type Turn = {
   /** Provenance from fenced model output; summaries carry the union of replaced turns. */
   injectionSuspected?: boolean
   injectionReasons?: readonly InjectionReason[]
+  /**
+   * The route Ask took for this turn (#1293). Set on an assistant turn; absent on the owner's
+   * turns and on turns stored before routing existed.
+   */
+  route?: AskRoute
 }
 
 /** A conversation's own row: its collection (write-once) and title are set when it is created. */

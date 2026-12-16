@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { GateInferenceRemoteRequest } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { createModelClient } from "../inference/client"
+import { ESTIMATE_BOUNDARY, plainContent } from "../inference/fence"
 import { PromptTooLargeError } from "../inference/errors"
 import { createInferenceQueue } from "../inference/queue"
 import { createRemoteClient } from "../inference/remote"
@@ -122,6 +123,92 @@ describe("a routed Ask turn", () => {
     ])
     expect(requests[0]?.temperature).toBe(0)
     expect(requests[0]?.jsonSchema).toHaveProperty("oneOf")
+  })
+
+  test("a follow-up reaches the router with the prior turns and the digest ahead of the message", async () => {
+    const { client, requests } = fakeClient([
+      JSON.stringify({ route: "search", terms: ["invoice"], wants: "find" }),
+    ])
+    await ask(
+      "what about last week?",
+      deps(client, {
+        routing: {
+          history: {
+            turns: [
+              {
+                id: "t1",
+                role: "user",
+                text: "any invoices from Acme?",
+                at: "2030-05-31T09:00:00Z",
+                sources: [],
+              },
+              {
+                id: "t2",
+                role: "assistant",
+                text: "Two invoices from Acme.",
+                at: "2030-05-31T09:00:05Z",
+                sources: [],
+                route: "search",
+              },
+            ],
+            digest: "The owner is reviewing Acme invoices.",
+          },
+        },
+      })
+    )
+    const content = requests[0]?.messages[0]?.content
+    expect(typeof content).not.toBe("string")
+    expect(
+      plainContent(Array.isArray(content) ? content : [], ESTIMATE_BOUNDARY)
+    ).toBe(
+      [
+        "Earlier in this conversation (summary):",
+        '<material id="00000000000000000000000000000000" source="summary">',
+        "The owner is reviewing Acme invoices.",
+        '</material id="00000000000000000000000000000000">',
+        "",
+        "Conversation so far:",
+        "[user 2030-05-31T09:00:00Z] any invoices from Acme?",
+        "[assistant 2030-05-31T09:00:05Z route=search]",
+        '<material id="00000000000000000000000000000000" source="assistant">',
+        "Two invoices from Acme.",
+        '</material id="00000000000000000000000000000000">',
+        "",
+        "Today is 2030-06-01.",
+        "Message: what about last week?",
+      ].join("\n")
+    )
+  })
+
+  test("the plan step that follows an unparsed route still sees the question alone", async () => {
+    ingestMatching(db, 2, "invoice")
+    const { client, requests } = fakeClient(["not json", PLAN, "Paid [M1]."])
+    await ask(
+      "Was the invoice paid?",
+      deps(client, {
+        routing: {
+          history: {
+            turns: [
+              {
+                id: "t1",
+                role: "user",
+                text: "PRIORTEXT zebrafish",
+                at: "2030-05-31T09:00:00Z",
+                sources: [],
+              },
+            ],
+            digest: "PRIORDIGEST",
+          },
+        },
+      })
+    )
+    expect(requests.map((r) => r.kind)).toEqual([
+      "ask.route",
+      "ask.plan",
+      "ask.answer",
+    ])
+    expect(JSON.stringify(requests[0]?.messages)).toContain("PRIORTEXT")
+    expect(JSON.stringify(requests[1])).not.toContain("PRIOR")
   })
 
   test("a chat route goes to the chat handler, in the same job, and comes back as chat", async () => {

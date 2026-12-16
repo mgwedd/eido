@@ -52,6 +52,14 @@ export type AskChatHandler = (
 /** Proposes intents for the owner's request text (`createProposer`, with no picks). */
 export type AskProposer = (text: string) => Promise<ProposalOutcome>
 
+/** What the router sees of the conversation so far; both parts are optional context. */
+export interface RouteHistory {
+  /** Prior raw turns of this conversation, oldest first, without the current message. */
+  turns: readonly Turn[]
+  /** The conversation's stored digest, when it has one. */
+  digest?: string
+}
+
 /** Turn routing (#1286): one local `ask.route` call picks search, read, propose or chat. */
 export interface AskRoutingDeps {
   /** Answers a chat route. Unset, a chat route is answered by search, as before routing. */
@@ -68,6 +76,12 @@ export interface AskRoutingDeps {
    * since the proposer runs jobs of its own on the queue. Unset, a propose route runs the search.
    */
   propose?: AskProposer
+  /**
+   * The conversation so far, for the router only (#1293): recent raw turns and the stored digest.
+   * It goes into the local `ask.route` call and nowhere else; the plan step never sees it, so
+   * when a signed assignment sends `ask.plan` to a bucket no prior turn leaves the Mac.
+   */
+  history?: RouteHistory
 }
 
 export interface AskDeps {
