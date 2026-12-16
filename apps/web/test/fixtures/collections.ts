@@ -79,6 +79,8 @@ const startedThread = (collectionId: string, title: string) => ({
   lastActivityAt: "2026-12-01T10:00:01.000Z",
   collectionId,
   title,
+  archived: false,
+  documentCount: 0,
 })
 
 export {
