@@ -6,7 +6,12 @@ import {
   readContextTokens,
   readModelId,
 } from "../inference/client"
-import { defaultCandidate, parseCandidates, parseCliOptions } from "./config"
+import {
+  ROUTE_THRESHOLDS_KEY,
+  defaultCandidate,
+  parseCandidates,
+  parseCliOptions,
+} from "./config"
 import { startServer } from "./server"
 import type { RunningServer } from "./server"
 import { parseEvalCase, parseVerdicts } from "./validate"
@@ -281,7 +286,8 @@ async function readThresholds(file: URL): Promise<EvalThresholds> {
 export function parseThresholds(parsed: unknown): EvalThresholds {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
     throw new Error("thresholds.json must be an object")
-  const allowed = new Set<string>(THRESHOLD_KEYS)
+  // The Ask routing eval keeps its limits in the same file; its own parser reads them.
+  const allowed = new Set<string>([...THRESHOLD_KEYS, ROUTE_THRESHOLDS_KEY])
   for (const key of Object.keys(parsed)) {
     if (!allowed.has(key))
       throw new Error(`thresholds.${key} is not a supported score`)
