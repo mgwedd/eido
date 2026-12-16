@@ -444,7 +444,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     const local = routePath(url.pathname, basePath)
     if (local === null) return failure("not_found", "no such route")
     const path = local.replace(/(.)\/$/, "$1")
-    const refused = deps.roleGuard?.(request, path) ?? null
+    const refused = (await deps.roleGuard?.(request, path)) ?? null
     if (refused !== null) return refused
     const notAllowed = (...methods: string[]): Response => {
       const response = failure("method_not_allowed", "method not allowed")
@@ -619,7 +619,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         deps.conversations?.getConversation(conversationId) === undefined
       )
         return failure("not_found", "no such conversation")
-      const role = deps.callerRole?.(request) ?? "owner"
+      const role = (await deps.callerRole?.(request)) ?? "owner"
       if (wantsStream(request)) {
         const ask = deps.ask
         return askEventStream((onText) =>
@@ -641,7 +641,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const result = await voiceTurnRoute(
         deps.voiceTurn,
         await readJson(request),
-        deps.callerRole?.(request) ?? "owner",
+        (await deps.callerRole?.(request)) ?? "owner",
         deps.log ?? (() => undefined)
       )
       if (result.ok) return json(result.body)

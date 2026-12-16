@@ -41,6 +41,7 @@ import {
   validateGateThingsTagList,
   validateGateThingsTodoItem,
   validateGateThingsTodoList,
+  validateGateWebSessionKey,
 } from "@eido/schemas"
 import type {
   GateAppleCalendarList,
@@ -71,6 +72,7 @@ import type {
   GateSettingsTools,
   GateSettingsView,
   GateToolCallAuditRequest,
+  GateWebSessionKey,
   GateThingsAreaItem,
   GateThingsProjectItem,
   GateThingsTodoItem,
@@ -529,7 +531,8 @@ export function createMessagesClient(
  * port, flag, count, time or fixed word (503 when the supervisor does not answer). `models` lists the
  * local model profiles by id, size and disk check, on the same terms. `inferenceCapabilities` is what
  * the owner may route off the Mac: the remote-eligible kinds, the vendors, whether each vendor has a
- * key (never the key) and the list limits. `recordToolCall` appends one hash-only audit row per tool
+ * key (never the key) and the list limits. `webSessionKey` is the public key that verifies the owner's
+ * `eido_web_session` cookie (#1330). `recordToolCall` appends one hash-only audit row per tool
  * call and rejects when the gate does not write it, so the caller can fail the call closed. Every call
  * rejects with GateRequestError on a refusal (503 when the stored limits do not verify) and with
  * GateUnavailableError when the gate cannot be reached.
@@ -540,6 +543,7 @@ export type SettingsClient = {
   stack: () => Promise<GateSettingsStack>
   inferenceCapabilities: () => Promise<GateInferenceCapabilities>
   models: () => Promise<GateSettingsModels>
+  webSessionKey: () => Promise<GateWebSessionKey>
   recordToolCall: (
     entry: GateToolCallAuditRequest
   ) => Promise<GateAuditRecordResult>
@@ -587,6 +591,13 @@ export function createSettingsClient(
         [200],
         validateGateSettingsModels,
         "GateSettingsModels"
+      ),
+    webSessionKey: async () =>
+      expect(
+        await call(resolved, "GET", "/web-session/key"),
+        [200],
+        validateGateWebSessionKey,
+        "GateWebSessionKey"
       ),
     recordToolCall: async (entry) =>
       expect(

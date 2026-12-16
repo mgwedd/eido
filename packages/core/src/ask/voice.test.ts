@@ -75,6 +75,7 @@ function fakeGate(): Gate {
       stack: () => Promise.reject(new Error("not read")),
       inferenceCapabilities: () => Promise.reject(new Error("not read")),
       models: () => Promise.reject(new Error("not read")),
+      webSessionKey: () => Promise.reject(new Error("not read")),
       recordToolCall: (entry) => {
         audit.push(entry)
         return Promise.resolve({ seq: audit.length })

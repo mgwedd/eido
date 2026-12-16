@@ -3,6 +3,7 @@ import {
   validateGateSettingsStack,
   validateGateSettingsToolsPrepared,
   validateGateSettingsView,
+  validateGateWebSessionKey,
 } from "@eido/schemas"
 import type {
   GateSettingsTools,
@@ -26,6 +27,11 @@ import {
   settingsDataRoute,
 } from "./settings-routes"
 import { prepareSettingsTools, setSettingsTools } from "./settings-tools"
+import {
+  getOrCreateWebSessionKeys,
+  signWebSession,
+  verifyWebSession,
+} from "./web-sessions"
 import {
   SupervisorRequestError,
   SupervisorUnavailableError,
@@ -301,6 +307,30 @@ function supervisorWithModels(
     models,
   }
 }
+
+describe("GET /web-session/key", () => {
+  it("serves only the public key, and a session the gate signed verifies with it", async () => {
+    const reply = await settingsDataRoute(
+      request("GET", "/web-session/key"),
+      env
+    )
+    expect(reply?.status).toBe(200)
+    const checked = validateGateWebSessionKey(reply?.body)
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    const nowSec = Math.floor(Date.now() / 1000)
+    const token = signWebSession(
+      { sub: "owner", role: "owner", iat: nowSec, exp: nowSec + 60 },
+      getOrCreateWebSessionKeys(env.db).privateKey
+    )
+    expect(verifyWebSession(token, checked.value.publicKey).ok).toBe(true)
+  })
+
+  it("is a read: a POST to the same path is not a data-plane route", async () => {
+    expect(
+      await settingsDataRoute(request("POST", "/web-session/key"), env)
+    ).toBeUndefined()
+  })
+})
 
 describe("GET /settings/models", () => {
   it("serves each profile's id, size and disk check, names only a shipped model, and copies nothing else", async () => {

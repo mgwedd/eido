@@ -46,7 +46,7 @@ import type {
   Logger,
 } from "@eido/schemas"
 import type { KeyObject } from "node:crypto"
-import { rolePublicKey } from "./api/caller-role"
+import { createWebSessionKey, rolePublicKey } from "./api/caller-role"
 import { basePath, listenCoreApi, loopbackHost } from "./api/listen"
 import type { CoreApi, LoopbackHost } from "./api/listen"
 import type { UploadsDeps } from "./api/upload-route"
@@ -1938,6 +1938,11 @@ export async function serveDataPlane(
     ...(plane.conversation === undefined
       ? {}
       : { conversations: plane.conversation }),
+    // The native app signs in to the gate, not to Auth0: with a role key set, its web session
+    // counts as the owner, checked against the gate's key (#1330).
+    webSessionKey: createWebSessionKey(
+      async () => (await plane.settings.webSessionKey()).publicKey
+    ),
     ...config,
   })
   const closeApi = api.close.bind(api)

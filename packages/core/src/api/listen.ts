@@ -13,6 +13,7 @@ import type { DocumentsDeps } from "./documents-route"
 import type { ConversationStore } from "../conversation/store"
 import type { KeyObject } from "node:crypto"
 import { createCallerRole, createRoleGuard } from "./caller-role"
+import type { WebSessionKey } from "./caller-role"
 import type { AppleTargetsDeps } from "./apple-targets-route"
 import type { FileFoldersDeps } from "./file-folders-route"
 import { createApiHandler, MAX_BODY_BYTES, routePath } from "./handler"
@@ -130,6 +131,11 @@ export type CoreApiOptions = {
    * that grants the route's permission (ADR 0010). Unset: no caller check.
    */
   rolePublicKey?: KeyObject
+  /**
+   * The gate's web-session public key. With `rolePublicKey` set, a valid `eido_web_session` is
+   * accepted as the owner when the request has no valid role cookie (the native app, #1330).
+   */
+  webSessionKey?: WebSessionKey
   host: LoopbackHost
   /** 0 picks a free port. */
   port: number
@@ -199,8 +205,16 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       ...(options.rolePublicKey === undefined
         ? {}
         : {
-            roleGuard: createRoleGuard(options.rolePublicKey),
-            callerRole: createCallerRole(options.rolePublicKey),
+            roleGuard: createRoleGuard(
+              options.rolePublicKey,
+              undefined,
+              options.webSessionKey
+            ),
+            callerRole: createCallerRole(
+              options.rolePublicKey,
+              undefined,
+              options.webSessionKey
+            ),
           }),
     })
   let handler = handlerFor([])

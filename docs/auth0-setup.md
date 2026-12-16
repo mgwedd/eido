@@ -298,6 +298,8 @@ What the web app does with the key (`apps/web/lib/auth/core-role.ts`, `apps/web/
 
 To rotate the key, generate a new pair and restart the web app and core together; open sessions pick up a fresh assertion on the next call.
 
+The native app (`apps/ios`) has no Auth0 session. With the key set, core also accepts the gate's `eido_web_session` cookie, which the app receives when it signs in to the gate, as the owner's assertion. Core fetches the gate's session public key itself over the data-plane socket, so there is nothing to set for the app. A valid `eido_core_role` cookie always decides alone (ADR 0010).
+
 ### Actions
 
 `apps/web/lib/auth/permissions.ts` decides what a role may do on a page it can open. Permissions are named `resource:action`, and the map is default-deny: a role holds only the permissions listed for it, and a name not on the list is denied to everyone. Change the assistant's access by changing this map and this table in the same PR.

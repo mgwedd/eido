@@ -160,6 +160,7 @@ function fakeGate(
           path: "/Users/example/PLANTED-model-path",
         })
       },
+      webSessionKey: () => Promise.reject(new Error("not read")),
       recordToolCall: (entry) => {
         calls.push("recordToolCall")
         if (options.auditFails === true)
