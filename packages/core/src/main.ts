@@ -1774,7 +1774,10 @@ export async function serveDataPlane(
               plane.settingsRoutes.inference,
               {
                 // The question was just stored, so the leanings count it.
-                leanings: computeLeanings(conversation),
+                leanings: computeLeanings(
+                  conversation,
+                  conversation.leaningsResetAt()
+                ),
                 conversation: compacted.turns,
                 budgetTokens: askBudgetTokens,
                 ...onText,

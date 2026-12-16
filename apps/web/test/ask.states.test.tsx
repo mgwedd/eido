@@ -28,6 +28,7 @@ function render(
       onPropose={() => {}}
       onSign={() => {}}
       onOpenSearch={() => {}}
+      onOpenLeanings={() => {}}
     />
   )
 }

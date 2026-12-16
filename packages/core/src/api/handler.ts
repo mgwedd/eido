@@ -33,6 +33,12 @@ import {
 } from "@eido/schemas"
 import type { IntentClient, IntentProposal } from "@eido/gate"
 import type { AskResult } from "../ask/types"
+import {
+  ASK_LEANINGS_PATH,
+  ASK_LEANINGS_RESET_PATH,
+  askLeaningsResetRoute,
+  askLeaningsRoute,
+} from "./ask-leanings-route"
 import { assignableAccounts } from "../connectors/accounts"
 import type { KnownAccount } from "../connectors/accounts"
 import type { ObligationStateStore } from "../ledger/obligation-state"
@@ -634,6 +640,23 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       const body: CoreApiAskResponse = result
       return json(body)
+    }
+
+    if (
+      (path === ASK_LEANINGS_PATH || path === ASK_LEANINGS_RESET_PATH) &&
+      deps.conversations !== undefined
+    ) {
+      const reset = path === ASK_LEANINGS_RESET_PATH
+      if (method !== (reset ? "POST" : "GET"))
+        return notAllowed(reset ? "POST" : "GET")
+      const result = reset
+        ? await askLeaningsResetRoute(
+            deps.conversations,
+            deps.now?.() ?? new Date()
+          )
+        : askLeaningsRoute(deps.conversations)
+      if (result.ok) return json(result.body)
+      return failure(result.code, result.message)
     }
 
     if (path === VOICE_TURN_PATH && deps.voiceTurn !== undefined) {
