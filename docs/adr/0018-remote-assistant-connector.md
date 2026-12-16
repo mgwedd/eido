@@ -1,6 +1,6 @@
 # 0018: Claude reaches the gate through a relay the gate dials out to
 
-Status: proposed (#1186). Decisions 6 and 7 amended by ADR 0019. Related: ADR 0003 (plane split), 0004 (tailnet web app on :8443), 0015 (core's MCP toolkit), #1187.
+Status: accepted (2026-12-16, #1186). Decisions 6 and 7 amended by ADR 0019. Related: ADR 0003 (plane split), 0004 (tailnet web app on :8443), 0015 (core's MCP toolkit), #1187.
 
 ## Context
 
@@ -18,16 +18,16 @@ Tailscale Funnel only publishes ports 443, 8443 and 10000. The Things relay hold
 4. **The agent token lives in the gate's vault.** `pnpm stack:gate assistant-link` asks the running gate, over its control socket, to make a new random token; the gate stores it in its vault (`assistant-relay` / `api_key`) and answers with its SHA-256 only, which the installer writes into the relay. The token is never printed. Running it again replaces the token.
 5. **A narrow MCP subset in the gate.** As in ADR 0015, the gate answers `initialize`, `ping`, `tools/list` and `tools/call` itself (protocol 2025-06-18 and 2025-03-26). Reads go through the gate's own data-plane routes as in-process requests, so the existing checks and audit apply, and the results are then narrowed: ids, titles, dates and states, no notes, no attendees, no calendar event titles. A value that the deterministic sensitivity check flags (`policy.sensitivity`) is withheld. Every call writes one audit row (actor `gate`, action `assistant.tool_call.<outcome>`) holding only hashes of the arguments and the reply. Calls are limited to 60 a minute.
 6. **Proposals only, always behind a passkey.** The proposal tools create approval-queue intents with `propose()`, origin `reactive` and a fixed rationale that says Claude proposed it. A new `remote` flag makes the policy decision `approval` even where the policy would allow the action automatically, so nothing Claude asks for runs before the owner signs it with a passkey. No tool executes anything, moves money or deletes. _Amended (ADR 0019):_ a proposal tool the owner signs to `policy` keeps its kind's own tier, so a reversible kind their tiers set to auto runs at once; every other proposal still waits.
-7. **The owner chooses the surfaces on the Mac.** `EIDO_ASSISTANT_SURFACES` lists what Claude may see: `status` (default: approvals waiting, connector health, counts and states only), `things`, `calendar_busy` (busy intervals, no titles), `reminders` and `proposals`. This is owner-local configuration like the other gate settings in stack.env, not a signed policy target. A signed target would need a new web signing flow; the risk it would cover is someone with the owner's shell widening the surfaces, and that person can already read the gate's data directory. Revisit with #1187. _Amended (ADR 0019):_ the owner now signs an access table per tool from the phone, and this variable is a Mac-local ceiling over it.
+7. **The owner chooses the surfaces on the Mac.** `EIDO_ASSISTANT_SURFACES` lists what Claude may see: `status` (default: approvals waiting, connector health, counts and states only), `things`, `calendar_busy` (busy intervals, no titles), `reminders`, `proposals` and `replies` (counts and ages of mail owed and waited on; see "Amendment: reply tracking through a core work channel"). This is owner-local configuration like the other gate settings in stack.env, not a signed policy target. A signed target would need a new web signing flow; the risk it would cover is someone with the owner's shell widening the surfaces, and that person can already read the gate's data directory. Revisit with #1187. _Amended (ADR 0019):_ the owner now signs an access table per tool from the phone, and this variable is a Mac-local ceiling over it.
 
-Not offered: replies-owed counts and local-model answers over mail and files. Both live in core, and the gate does not read core.
+Not offered: replies-owed counts and local-model answers over mail and files. Both live in core, and the gate does not read core. _Amended:_ reply tracking is offered through the core work channel below.
 
 ## Consequences
 
 - The boundary changes: one new outbound loopback pf rule for the gate user; one new control-socket route (`POST /assistant/link-token`); a remote proposal can no longer be auto-approved. Core and the web app are unchanged.
 - The relay sees every tool call and reply in clear text, as the Things relay does. It runs on the owner's Mac, in a read-only, non-root container with no host folders.
 - Claude's own servers see what the enabled tools return. The default surface returns counts and states only.
-- Not built: a signed surfaces setting, a web view of assistant calls (they are in the audit log), and anything reading core.
+- Not built: a signed surfaces setting, a web view of assistant calls (they are in the audit log), and anything reading core (_amended:_ reply tracking reads core through the work channel below).
 
 ## Amendment: one gateway
 
@@ -39,3 +39,20 @@ Decision 1 rejected one relay with two backends for two reasons. How the gateway
 - _eido's would need Things' availability._ Each upstream has its own agent token, queue and pending requests, so Things' agent being away or slow does not hold up eido's, and an answer from one agent can never be taken as another's.
 
 What is still shared, and accepted: one relay process, container and VM, so a bug in the relay's scope checks or a compromise of the relay reaches both agents (the checks are small and tested, but they are code, not a VM boundary); one public address, Funnel port and set of registered OAuth clients; one main passphrase and lockout. The relay still sees every call and reply in clear text, as before. The boundary in eido is unchanged apart from the pf rule now naming the gateway's agent port. `infra/assistant-relay/install.sh --own-relay` restores the separate relay.
+
+## Amendment: reply tracking through a core work channel
+
+The owner decided (2026-12-16) to offer every tier, including what lives in core. The first such surface is reply tracking: how many mails the owner owes a reply to and how many they wait on, how old the oldest of each is, and for the oldest threads the other party's display name and the subject. Core holds this in its obligation index; the gate does not read core's database, and no gate→core call exists (ADR 0003: core calls the gate's data plane, never the reverse).
+
+**Core polls the gate; the gate still calls nothing.** The gate's data-plane socket gains two routes, present only while the assistant connector runs (`EIDO_ASSISTANT_RELAY_URL` set; otherwise both answer 404):
+
+- `GET /assistant/work` long-polls for jobs. A job is `{ id, job: { kind } }`; the only kind is `reply_tracking`, which carries no arguments.
+- `POST /assistant/work/<id>` takes core's answer, or `{ failed: true }`.
+
+When Claude calls `reply_tracking`, the gate queues a job and waits a bounded time for the answer; a job nobody answers in time fails the call with "eido cannot answer this right now". Core runs one loop (`packages/core/src/assistant/work-poller.ts`) that answers each job from its own index and posts the answer back. Rejected: a loopback core route the gate calls, because it would give the gate a client for core, a second direction of trust across the plane split, and a core listener the gate user must be allowed to reach; core reading the gate's queue keeps every connection core→gate.
+
+**What crosses.** Core answers with counts, the oldest age in whole days per direction, and up to 25 threads oldest first, each with its direction, the counterparty's display name (the sender for a reply owed, the first recipient for one waited on; at most 100 characters; null when the name holds an `@`), the subject (at most 200 characters) and the age in days. Never an address, a body, an attachment or a message id. The gate validates the answer against `gate-assistant-reply-tracking.schema.json` (no other fields, no `@` in a name) and refuses anything else; it then withholds a thread whose name or subject the deterministic sensitivity check flags, keeping only its direction and age.
+
+**Access.** The tool is on the new surface `replies` and is sensitive, so it is off until the owner signs it on in the access table (ADR 0019), within `EIDO_ASSISTANT_SURFACES`. Each call writes the usual audit row with hashes only.
+
+The boundary changes: two gate data-plane routes core calls, and one new category of core content (reply obligations: names and subjects) that can reach the remote assistant when the owner signs the tool on.

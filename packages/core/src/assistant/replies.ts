@@ -29,7 +29,10 @@ function ageDays(occurredAt: string | null, now: Date): number | null {
  * The counterparty's display name on the thread's last message: its sender when the owner owes the
  * reply, else its first recipient. A name that holds an address is no name.
  */
-function counterparty(names: readonly Row[], direction: Direction): string | null {
+function counterparty(
+  names: readonly Row[],
+  direction: Direction
+): string | null {
   const roles = direction === "owed" ? ["from"] : ["to", "cc"]
   for (const role of roles) {
     for (const row of names) {

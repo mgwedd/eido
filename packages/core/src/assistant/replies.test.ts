@@ -74,8 +74,17 @@ describe("replyTracking", () => {
       "owed"
     )
     await obligation("d", mail("No date", undefined), "owed")
-    await obligation("e", mail("Done already", "2026-01-01T00:00:00Z"), "owed", "done")
-    await obligation("f", mail("Not a reply", "2026-01-01T00:00:00Z"), undefined)
+    await obligation(
+      "e",
+      mail("Done already", "2026-01-01T00:00:00Z"),
+      "owed",
+      "done"
+    )
+    await obligation(
+      "f",
+      mail("Not a reply", "2026-01-01T00:00:00Z"),
+      undefined
+    )
 
     const tracking = replyTracking(db, NOW)
     expect(tracking).toEqual({
@@ -95,7 +104,12 @@ describe("replyTracking", () => {
           subject: "Venue options",
           days: 2,
         },
-        { direction: "owed", counterparty: null, subject: "No date", days: null },
+        {
+          direction: "owed",
+          counterparty: null,
+          subject: "No date",
+          days: null,
+        },
       ],
     })
     expect(validateGateAssistantReplyTracking(tracking).ok).toBe(true)
@@ -126,7 +140,11 @@ describe("replyTracking", () => {
   test("lists at most the oldest threads while counting every one", async () => {
     for (let i = 0; i <= MAX_THREADS; i++) {
       const day = String(1 + i).padStart(2, "0")
-      await obligation(`t${String(i)}`, mail(`T${String(i)}`, `2026-03-${day}T00:00:00Z`), "owed")
+      await obligation(
+        `t${String(i)}`,
+        mail(`T${String(i)}`, `2026-03-${day}T00:00:00Z`),
+        "owed"
+      )
     }
     const tracking = replyTracking(db, new Date("2026-03-31T00:00:00Z"))
     expect(tracking.owed).toEqual({ count: 26, oldestDays: 30 })

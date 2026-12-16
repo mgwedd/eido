@@ -754,7 +754,10 @@ describe("runDataPlane", () => {
       .map((line): unknown => JSON.parse(line))
       // The Things sync reports an unreachable gate on its own; this test is about start and stop.
       .filter(
-        (line) => !/^(things|messages)_/.test(String(field(line, "event")))
+        (line) =>
+          !/^(things_|messages_|assistant_work\.)/.test(
+            String(field(line, "event"))
+          )
       )
     expect(lines).toMatchObject([
       {
@@ -2570,7 +2573,9 @@ describe("holdUntilStopped", () => {
       .trim()
       .split("\n")
       .map((line) => field(JSON.parse(line), "event"))
-      .filter((event) => !/^(things|messages)_/.test(String(event)))
+      .filter(
+        (event) => !/^(things_|messages_|assistant_work\.)/.test(String(event))
+      )
     expect(events).toEqual([
       "started",
       "listening",
