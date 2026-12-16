@@ -24,8 +24,11 @@ export class WorkUnavailable extends Error {
 }
 
 export type AssistantWork = {
-  /** Queues a job for core and resolves with core's answer body, unchecked. */
-  ask: (job: WorkJob) => Promise<unknown>
+  /**
+   * Queues a job for core and resolves with core's answer body, unchecked. `timeoutMs` replaces
+   * the channel's answer timeout for this job (a local-model answer takes longer than a count).
+   */
+  ask: (job: WorkJob, options?: { timeoutMs?: number }) => Promise<unknown>
   /** The data-plane routes; `undefined` for any other path. */
   route: (request: GateRequest) => Promise<Reply> | Reply | undefined
   /** Fails every pending job and answers every waiting poll; later jobs fail at once. */
@@ -41,6 +44,11 @@ export type WorkOptions = {
 
 /** Jobs waiting at once; a remote client cannot queue more than this. */
 export const MAX_PENDING = 8
+/**
+ * Ask jobs waiting at once. Each holds the local model for up to a minute, so a remote client's
+ * questions cannot fill MAX_PENDING and starve the quicker jobs.
+ */
+export const MAX_PENDING_ASKS = 2
 /** Jobs handed to core in one poll answer (the poll schema's maxItems). */
 export const MAX_PER_POLL = 4
 /** Core's answer body is aggregates and short subjects; anything larger is refused unread. */
@@ -90,16 +98,25 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     return entry
   }
 
-  function ask(job: WorkJob): Promise<unknown> {
+  function ask(
+    job: WorkJob,
+    jobOptions: { timeoutMs?: number } = {}
+  ): Promise<unknown> {
     if (stopped)
       return Promise.reject(new WorkUnavailable("the gate is stopping"))
     if (pending.size >= MAX_PENDING)
       return Promise.reject(new WorkUnavailable("too many requests wait"))
+    if (
+      job.kind === "ask" &&
+      [...pending.values()].filter((entry) => entry.job.kind === "ask")
+        .length >= MAX_PENDING_ASKS
+    )
+      return Promise.reject(new WorkUnavailable("too many questions wait"))
     return new Promise((resolve, reject) => {
       const id = randomUUID()
       const timer = setTimeout(() => {
         settle(id)?.reject(new WorkUnavailable("eido did not answer in time"))
-      }, answerTimeoutMs)
+      }, jobOptions.timeoutMs ?? answerTimeoutMs)
       pending.set(id, { job, handedTo: null, timer, resolve, reject })
       wake()
     })

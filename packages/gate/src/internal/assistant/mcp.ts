@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
 import { append } from "../audit"
-import { allowAttempt } from "../rate-limit"
+import { allowAttempt, refundAttempt } from "../rate-limit"
 import type { RateState } from "../rate-limit"
+import { WITHHELD_MESSAGE } from "./answers"
 import { ArgumentError, isRecord } from "./args"
 import type {
   AssistantContext,
@@ -30,9 +31,13 @@ export const METHOD_NOT_FOUND = -32601
 export const INVALID_PARAMS = -32602
 export const INTERNAL_ERROR = -32603
 
-/** Calls per window across all tools; a remote client cannot drive the Mac's connectors hard. */
+/**
+ * Calls per window across all tools; a remote client cannot drive the Mac's connectors hard. The
+ * limits are in memory and global to the gate: a restart starts them afresh.
+ */
 export const CALL_LIMIT = 60
 export const CALL_WINDOW_MS = 60_000
+const HOUR_MS = 3_600_000
 
 type JsonRpcId = string | number
 
@@ -118,7 +123,8 @@ function callResult(result: ToolResult) {
       content: [{ type: "text", text: JSON.stringify(result.value) }],
       structuredContent: result.value,
     }
-  return { content: [{ type: "text", text: result.message }], isError: true }
+  const text = result.outcome === "withheld" ? WITHHELD_MESSAGE : result.message
+  return { content: [{ type: "text", text }], isError: true }
 }
 
 export function createAssistantServer(
@@ -126,6 +132,8 @@ export function createAssistantServer(
   now: () => number = Date.now
 ): AssistantServer {
   const rate: RateState = new Map()
+  // Kept apart from `rate`: the limiter drops windows older than the window it is asked about.
+  const hourly: RateState = new Map()
 
   const call = async (id: JsonRpcId, params: unknown) => {
     if (!isRecord(params) || typeof params["name"] !== "string")
@@ -150,12 +158,27 @@ export function createAssistantServer(
         message: "Too many calls; try again in a minute",
       }
       outcome = "rate_limited"
+    } else if (
+      tool.perHour !== undefined &&
+      !allowAttempt(hourly, tool.name, now(), tool.perHour, HOUR_MS)
+    ) {
+      result = {
+        outcome: "refused",
+        message: `Too many ${tool.name} calls; try again later`,
+      }
+      outcome = "rate_limited"
     } else {
       try {
         result = await tool.run(rawArgs, context)
-        outcome = result.outcome
+        outcome =
+          result.outcome === "withheld"
+            ? `withheld.${result.reason}`
+            : result.outcome
       } catch (error) {
         if (!(error instanceof ArgumentError)) throw error
+        // Only a call with valid arguments counts against the limits.
+        refundAttempt(rate, "calls")
+        if (tool.perHour !== undefined) refundAttempt(hourly, tool.name)
         result = { outcome: "refused", message: error.message }
         outcome = "invalid_arguments"
       }

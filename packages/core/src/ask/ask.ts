@@ -242,6 +242,22 @@ interface RoutedPlan {
 const tooLarge = (): AskResult =>
   refused("the question does not fit the model's context", 0, 0, null, false)
 
+/** A remote assistant's question as a material block, then `suffix` (#1338). */
+function questionTail(question: string, suffix: string): PromptPart[] {
+  return [
+    "Question:\n",
+    fence(toMaterial(question, { source: "remote_question" })),
+    ...(suffix === "" ? [] : [suffix]),
+  ]
+}
+
+/** The question and reminder that end the answer request. */
+function answerQuestion(question: string, deps: AskDeps): PromptPart[] {
+  return deps.fenceQuestion === true
+    ? ["\n\n", ...questionTail(question, `\n\n${ANSWER_REMINDER}`)]
+    : [`\n\nQuestion: ${question}\n\n${ANSWER_REMINDER}`]
+}
+
 /** Step 1 of a search: the model writes a search plan; code runs it. */
 async function planStep(
   question: string,
@@ -250,17 +266,26 @@ async function planStep(
 ): Promise<RoutedPlan | { refused: AskResult }> {
   const today = isoDate((deps.now ?? (() => new Date()))())
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
-  const planContent = `Today is ${today}.\nQuestion: ${question}`
+  const fenced = deps.fenceQuestion === true
+  const system = fenced ? `${PLAN_SYSTEM}\n${MATERIAL_RULES}` : PLAN_SYSTEM
+  const planContent: string | PromptPart[] = fenced
+    ? [`Today is ${today}.\n`, ...questionTail(question, "")]
+    : `Today is ${today}.\nQuestion: ${question}`
   const planTokens =
-    estimateTokens(PLAN_SYSTEM, charsPerToken) +
+    estimateTokens(system, charsPerToken) +
     estimateTokens(JSON.stringify(PLAN_SCHEMA), charsPerToken) +
-    estimateTokens(planContent, charsPerToken)
+    estimateTokens(
+      typeof planContent === "string"
+        ? planContent
+        : plainContent(planContent, ESTIMATE_BOUNDARY),
+      charsPerToken
+    )
   if (planTokens > deps.budgetTokens) return { refused: tooLarge() }
   let planned
   try {
     planned = await client.complete({
       kind: "ask.plan",
-      system: PLAN_SYSTEM,
+      system,
       messages: [{ role: "user", content: planContent }],
       jsonSchema: PLAN_SCHEMA,
       temperature: 0,
@@ -348,7 +373,7 @@ async function run(
       Number.MAX_SAFE_INTEGER,
       zoomable ? ZOOM_FACTS_RESERVE : []
     )}\n\nMessages:\n`,
-    `\n\nQuestion: ${question}\n\n${ANSWER_REMINDER}`,
+    ...answerQuestion(question, deps),
   ]
   // One cap for the whole answer request: the system prompt, the conversation, the facts and
   // the question, the room kept for a follow-up lookup, and what is left for the messages.
@@ -434,6 +459,10 @@ async function run(
     zoomFacts
   )
 
+  deps.onMaterial?.(
+    plainContent([...summaryParts, ...packParts(pack)], ESTIMATE_BOUNDARY)
+  )
+
   // Step 2: the model answers from the pack.
   let answered
   const onText = deps.onText
@@ -456,13 +485,13 @@ async function run(
         messages: [
           {
             role: "user",
-            // The material first; the owner's question last, unfenced.
+            // The material first; the owner's question last, unfenced (a remote one fenced).
             content: [
               ...historyParts,
               `${facts}\n\nMessages:\n`,
               ...summaryParts,
               ...packParts(pack),
-              `\n\nQuestion: ${question}\n\n${ANSWER_REMINDER}`,
+              ...answerQuestion(question, deps),
             ],
           },
         ],
@@ -564,6 +593,10 @@ async function run(
  * it waits at most for one running job.
  */
 export function ask(question: string, deps: AskDeps): Promise<AskResult> {
+  // A remote assistant's question is always a search: no notes lookup, settings or routing. It
+  // waits behind the owner's foreground work, not beside it.
+  if (deps.fenceQuestion === true)
+    return deps.queue.run("assistant", (client) => run(question, deps, client))
   // The notes lookup reads every note, so a thread bound to a collection searches instead.
   if (deps.collectionId === undefined && isDirectNoteLookup(question)) {
     return directNoteLookup(question, deps)

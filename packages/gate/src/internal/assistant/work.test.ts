@@ -4,6 +4,7 @@ import {
   createAssistantWork,
   MAX_ANSWER_BYTES,
   MAX_PENDING,
+  MAX_PENDING_ASKS,
   WorkUnavailable,
 } from "./work"
 import type { AssistantWork } from "./work"
@@ -122,6 +123,25 @@ describe("assistant work channel", () => {
     await Promise.all(asks)
   })
 
+  it("refuses a question while two wait, but still takes other jobs", async () => {
+    const work = broker()
+    const asks = Array.from({ length: MAX_PENDING_ASKS }, () =>
+      work.ask({ kind: "ask", question: "q" }).catch(() => undefined)
+    )
+    await expect(work.ask({ kind: "ask", question: "q" })).rejects.toThrow(
+      "too many questions wait"
+    )
+    const other = work.ask({ kind: "reply_tracking" }).catch(() => undefined)
+    const jobs = await poll(work)
+    expect(jobs.map((entry) => entry.job.kind)).toEqual([
+      "ask",
+      "ask",
+      "reply_tracking",
+    ])
+    work.stop()
+    await Promise.all([...asks, other])
+  })
+
   it("fails a job core does not answer in time, and refuses its late answer", async () => {
     const work = broker(20, 10)
     const asked = work
@@ -132,6 +152,16 @@ describe("assistant work channel", () => {
       new WorkUnavailable("eido did not answer in time")
     )
     expect((await answer(work, job?.id ?? "", "{}")).status).toBe(404)
+  })
+
+  it("waits for one job as long as its own timeout, past the channel's", async () => {
+    const work = broker(20, 10)
+    const asked = work.ask({ kind: "ask", question: "q" }, { timeoutMs: 1000 })
+    const [job] = await poll(work)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(job?.job).toEqual({ kind: "ask", question: "q" })
+    await answer(work, job?.id ?? "", '{"status":"answered","answer":"a"}')
+    expect(await asked).toEqual({ status: "answered", answer: "a" })
   })
 
   it("refuses an answer to a job it has not handed out", async () => {

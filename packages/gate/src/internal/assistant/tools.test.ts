@@ -90,6 +90,7 @@ async function run(
 }
 
 function value(result: ToolResult): Record<string, unknown> {
+  if (result.outcome === "withheld") throw new Error(result.reason)
   if (result.outcome !== "ok") throw new Error(result.message)
   return result.value
 }
@@ -116,6 +117,7 @@ describe("enabledTools", () => {
     expect(names(["calendar_busy"])).toEqual(["calendar_busy"])
     expect(names(["reminders"])).toEqual(["reminders_list"])
     expect(names(["replies"])).toEqual(["reply_tracking"])
+    expect(names(["answers"])).toEqual(["ask_local"])
     expect(names(["proposals"])).toEqual([
       "propose_things_todo",
       "propose_things_schedule",
@@ -127,12 +129,15 @@ describe("enabledTools", () => {
     ])
   })
 
-  it("marks every tool low sensitivity except reply tracking, which stays off until signed on", () => {
+  it("marks every tool low sensitivity except reply tracking and local answers, which stay off until signed on", () => {
     expect(
       ASSISTANT_TOOLS.filter((tool) => tool.sensitivity !== "low").map(
         (tool) => [tool.name, tool.sensitivity]
       )
-    ).toEqual([["reply_tracking", "sensitive"]])
+    ).toEqual([
+      ["reply_tracking", "sensitive"],
+      ["ask_local", "sensitive"],
+    ])
   })
 
   it("never offers a tool for money, deletes, mail or files", () => {

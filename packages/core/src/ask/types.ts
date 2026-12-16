@@ -140,6 +140,18 @@ export interface AskDeps {
    */
   routing?: AskRoutingDeps
   /**
+   * The question came from a remote assistant through the gate (#1338), not from the owner: it
+   * is fenced as material in the plan and answer prompts, and the notes lookup, settings mode and
+   * routing do not run, so the turn is always a search over the index.
+   */
+  fenceQuestion?: boolean
+  /**
+   * Called with the text of the material the answer step reads (the messages and summaries),
+   * before the model answers. The remote assistant's ask uses it to withhold an answer that
+   * repeats that material word for word.
+   */
+  onMaterial?: (text: string) => void
+  /**
    * The collection this conversation is bound to (#1303). Set, the search, its counts and the
    * citations cover only the collection's live members, and the direct notes lookup is skipped.
    */
