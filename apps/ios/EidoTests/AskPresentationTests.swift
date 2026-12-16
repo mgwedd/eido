@@ -15,7 +15,7 @@ struct AskPresentationTests {
                     occurredAt: nil, injectionSuspected: false)
             },
             coverage: AskAnswer.Coverage(searched: 120, matched: 4, readInFull: 2, label: "label"),
-            figures: figures, possiblyTruncated: false, reason: nil, route: route)
+            figures: figures, possiblyTruncated: false, reason: nil, route: route, followUps: nil)
     }
 
     @Test("a cited tag becomes its own part, with prose around it")

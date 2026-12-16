@@ -11,9 +11,10 @@ What is in this version:
 - Voice Ask: tap Talk, ask out loud, hear the answer, and keep talking hands-free until you tap Stop (see Voice).
 - Today, Queue, Activity and Settings open the web app in Safari.
 - Push notifications: the app registers with APNs, tells the gate its token, and opens the matching approval in the web app when you tap a notification.
+- Follow-up proposals: an answer that carries follow-ups lists each with its label. "Propose this change" sends the intent to core (`POST /api/core/intents`), which decides whether it needs approval; the app then shows where it went and opens that page of the web app (Queue for an approval, Activity otherwise). The app never signs or approves anything.
 - "Ask Eido" in Siri and Shortcuts: speaks Eido's answer to one question, read-only. It needs the iPhone unlocked and an enrolled device, sends `readOnly: true`, and never acts on a proposal; a request to change something is answered in words only. It does not ask for Face ID per question: the unlocked iPhone is the check.
 
-Left out on purpose: follow-up proposals and the recovery flow. None of them exist behind a control.
+Left out on purpose: the recovery flow. It does not exist behind a control.
 
 ## Build
 
@@ -55,7 +56,7 @@ The server address must be exactly the origin the web app is served from. The ga
 - Recognition is on the device only: every request sets `requiresOnDeviceRecognition`, so audio never goes to Apple's servers. A language with no on-device model gets a plain message instead of listening.
 - A pause of 1.5 seconds ends the question. It goes to the same Ask call as a typed question and shows in the thread. Core answers in one piece, so the whole answer is spoken once it arrives; citation tags, sources and figures stay on screen and are not read out.
 - After the answer the app listens again until you tap Stop. Speaking over the answer stops it at once and starts the next question. Two minutes of silence, a phone call, or leaving the app also end the loop and release the microphone.
-- Voice never approves a write. What you say is only ever a question for Ask: no spoken word signs, approves or confirms anything. The app has no proposal screen yet (see Left out), so an approval stays on the web app's passkey step.
+- Voice never approves a write. What you say is only ever a question for Ask: no spoken word signs, approves or confirms anything. The app only hands a proposal to core and opens the web app, so an approval stays on the web app's passkey step.
 - Audio and transcripts stay in memory. Nothing in the voice code writes to disk or to a log (`DeviceSpeechTests` scans it), and the transcript is dropped when the turn ends.
 - The echo canceller (voice processing) keeps the app's own voice out of what it hears; whether barge-in works well on the speaker can only be checked on an iPhone (#1181).
 
@@ -78,7 +79,7 @@ The app builds the same envelope a platform authenticator would. Binary fields a
 - The signature is DER ECDSA P-256 SHA-256 over `authenticatorData || SHA-256(clientDataJSON)`.
 - The credential id is `base64url(SHA-256(SPKI DER))`, and the public key is sent as SPKI DER.
 
-Routes used: `POST /api/gate/passkey/enroll/options`, `POST /api/gate/device/enroll`, `POST /api/gate/auth/login/options`, `POST /api/gate/auth/login`, `GET /api/gate/passkey/status`, `POST /api/core/ask`, `POST /api/core/voice/turn`, `GET /api/core/conversations/search`, `GET /api/core/conversations/:id`, `POST /api/gate/push/apns`, `POST /api/gate/push/apns/remove` and `GET /api/gate/approvals`.
+Routes used: `POST /api/gate/passkey/enroll/options`, `POST /api/gate/device/enroll`, `POST /api/gate/auth/login/options`, `POST /api/gate/auth/login`, `GET /api/gate/passkey/status`, `POST /api/core/ask`, `POST /api/core/voice/turn`, `POST /api/core/intents`, `GET /api/core/conversations/search`, `GET /api/core/conversations/:id`, `POST /api/gate/push/apns`, `POST /api/gate/push/apns/remove` and `GET /api/gate/approvals`.
 
 ## Push and approvals
 
@@ -114,7 +115,7 @@ The archive compiles without a team (checked with `CODE_SIGNING_ALLOWED=NO`). Si
 ## Limits
 
 - Streamed text is provisional. Core checks the finished answer (citations, counts) and sends it last, and it replaces the text; text the checks drop does not stay on screen. A spoken answer is read from the checked answer, never from the streamed text. If the stream breaks or core sends an error after some text, the question shows the failure and the partial text is dropped. Retry asks again. A core that answers in plain JSON still works: the answer appears at once.
-- After a lock and unlock the Ask tab reads the most recent thread back from core (`GET /api/core/conversations?limit=1`, then the thread) and later questions continue it. Restored answers show their text only: core keeps no citations or counts with a stored turn. A question with no stored answer, and digest turns, are left out. If core cannot be reached, or has no thread, the thread starts empty.
+- After a lock and unlock the Ask tab reads the most recent thread back from core (`GET /api/core/conversations?limit=1`, then the thread) and later questions continue it. Restored answers show their text only: core keeps no citations, counts or follow-ups with a stored turn. A question with no stored answer, and digest turns, are left out. If core cannot be reached, or has no thread, the thread starts empty.
 - Core asserts the owner role from the web app's role cookie (ADR 0010). The app signs in through the gate only, so Ask works when core runs in single-owner mode (no `EIDO_CORE_ROLE_PUBLIC_KEY`). With a role key set, core refuses the app's requests until the app can obtain a role assertion; the app then shows the refusal and checks the gate session.
 - Safari has its own cookies. A screen opened in the web app asks for a passkey sign-in there.
 - The Swift build is not part of `pnpm verify` or CI, which have no Xcode step. Run the `xcodebuild test` command above before changing this app.
