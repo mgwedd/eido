@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { AskView } from "../components/ask-view"
+import { withAskThreads } from "./ask-threads-stub"
 import { LeaningsView } from "../components/ask-leanings"
 import {
   questionsLabel,
@@ -43,7 +44,7 @@ function stubApi(api: Api) {
       )
     return Promise.reject(new Error(`unexpected ${url}`))
   })
-  vi.stubGlobal("fetch", fetchMock)
+  vi.stubGlobal("fetch", withAskThreads(fetchMock))
   return fetchMock
 }
 const text = () => container.textContent ?? ""
@@ -271,10 +272,14 @@ test(
     await click("Leanings")
     await loaded("212 questions")
     expect(container.querySelector("h1")?.textContent).toBe("Leanings")
-    expect(container.querySelector("input")).toBeNull()
+    expect(
+      container.querySelector<HTMLInputElement>("#ask-question")
+    ).toBeNull()
     await click("Back")
     expect(container.querySelector("h1")?.textContent).toBe("Ask Eido")
-    expect(container.querySelector("input")).not.toBeNull()
+    expect(
+      container.querySelector<HTMLInputElement>("#ask-question")
+    ).not.toBeNull()
   },
   WAITING_TEST_TIMEOUT_MS
 )

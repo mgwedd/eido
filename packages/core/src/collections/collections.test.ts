@@ -265,6 +265,8 @@ describe("listConversations", () => {
         }[id],
         collectionId: null,
         title: null,
+        archived: false,
+        documentCount: null,
       })),
       nextOffset: null,
     })
@@ -288,7 +290,42 @@ describe("listConversations", () => {
         lastActivityAt: "2026-02-04T00:00:00.000Z",
         collectionId,
         title: "Lease questions",
+        archived: false,
+        documentCount: 0,
       },
+    ])
+  })
+
+  test("a bound thread counts its collection's live members, and marks it archived once it is", async () => {
+    const collectionId = await made("Lease")
+    const [a, b] = addDocs(db, [doc("a"), doc("b")])
+    await addMembers(deps, collectionId, [a!, b!])
+    await removeMembers(deps, collectionId, [b!])
+    db.prepare(
+      "INSERT INTO conversations (id, created_at, last_activity_at, collection_id) VALUES (?, ?, ?, ?)"
+    ).run(
+      "c1",
+      "2026-02-01T00:00:00.000Z",
+      "2026-02-04T00:00:00.000Z",
+      collectionId
+    )
+    insert("c2", "2026-02-02T00:00:00.000Z")
+    expect(
+      listConversations(db, 50, 0).conversations.map(
+        ({ id, archived, documentCount }) => ({ id, archived, documentCount })
+      )
+    ).toEqual([
+      { id: "c1", archived: false, documentCount: 1 },
+      { id: "c2", archived: false, documentCount: null },
+    ])
+    await updateCollection(deps, collectionId, { archived: true })
+    expect(
+      listConversations(db, 50, 0).conversations.map(
+        ({ id, archived, documentCount }) => ({ id, archived, documentCount })
+      )
+    ).toEqual([
+      { id: "c1", archived: true, documentCount: 1 },
+      { id: "c2", archived: false, documentCount: null },
     ])
   })
 

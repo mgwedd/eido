@@ -127,9 +127,11 @@ function ChatReply({ result }: { result: CoreApiAskResponse }) {
 function SearchReply({
   result,
   signalCounts,
+  noMatch,
 }: {
   result: CoreApiAskResponse
   signalCounts: ReadonlyMap<string, number>
+  noMatch?: string
 }) {
   const figures = computedFigures(result)
   const citedDocument = new Map(
@@ -147,7 +149,7 @@ function SearchReply({
           <CardContent className="flex flex-col gap-4">
             {result.status === "refused" ? (
               <p>{result.reason || REFUSED_FALLBACK}</p>
-            ) : (
+            ) : noMatch === undefined ? (
               <p className="break-words whitespace-pre-wrap">
                 {answerParts(result).map((part, index) =>
                   part.tag ? (
@@ -169,12 +171,15 @@ function SearchReply({
                   )
                 )}
               </p>
-            )}
-            {figures.length > 0 && (
+            ) : null}
+            {(figures.length > 0 || noMatch !== undefined) && (
               <div className="flex flex-col gap-2">
                 <Badge variant="secondary" className="self-start">
                   Count from search, not the model
                 </Badge>
+                {noMatch !== undefined && (
+                  <p className="break-words">{noMatch}</p>
+                )}
                 <dl className="flex flex-wrap gap-x-6 gap-y-2">
                   {figures.map((figure) => (
                     <div key={figure.key}>
@@ -204,7 +209,9 @@ function SearchReply({
           </CardContent>
         </Card>
       </article>
-      <SourceList result={result} signalCounts={signalCounts} />
+      {noMatch === undefined && (
+        <SourceList result={result} signalCounts={signalCounts} />
+      )}
     </>
   )
 }
@@ -213,13 +220,20 @@ function SearchReply({
 export function AskReply({
   result,
   signalCounts,
+  noMatch,
 }: {
   result: CoreApiAskResponse
   signalCounts: ReadonlyMap<string, number>
+  /** The no-match sentence for a collection-bound thread: it replaces the answer line and the sources. */
+  noMatch?: string
 }) {
   return isChatReply(result) ? (
     <ChatReply result={result} />
   ) : (
-    <SearchReply result={result} signalCounts={signalCounts} />
+    <SearchReply
+      result={result}
+      signalCounts={signalCounts}
+      noMatch={noMatch}
+    />
   )
 }

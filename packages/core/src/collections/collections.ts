@@ -211,9 +211,44 @@ export function removeMembers(
 const nullableText = (value: unknown): string | null =>
   typeof value === "string" ? value : null
 
+type ConversationItem = CoreApiConversationList["conversations"][number]
+
+const CONVERSATION_COLUMNS = `v.id, v.created_at, v.last_activity_at, v.collection_id, v.title,
+         c.archived_at IS NOT NULL AS archived,
+         CASE WHEN c.id IS NULL THEN NULL ELSE
+           (SELECT COUNT(*) FROM collection_members m JOIN documents d ON d.sha256 = m.sha256
+            WHERE m.collection_id = c.id AND m.removed_at IS NULL AND ${LIVE_DOCUMENT_PREDICATE})
+         END AS document_count
+       FROM conversations v LEFT JOIN collections c ON c.id = v.collection_id`
+
+function conversationItem(row: Record<string, unknown>): ConversationItem {
+  return {
+    id: String(row["id"]),
+    createdAt: String(row["created_at"]),
+    lastActivityAt: String(row["last_activity_at"]),
+    collectionId: nullableText(row["collection_id"]),
+    title: nullableText(row["title"]),
+    archived: Number(row["archived"]) === 1,
+    documentCount:
+      row["document_count"] === null ? null : Number(row["document_count"]),
+  }
+}
+
+/** One Ask thread as the list shows it, or null when there is none with that id. */
+export function getConversationItem(
+  db: DatabaseSync,
+  id: string
+): ConversationItem | null {
+  const row = db
+    .prepare(`SELECT ${CONVERSATION_COLUMNS} WHERE v.id = ?`)
+    .get(id)
+  return row === undefined ? null : conversationItem(row)
+}
+
 /**
  * Ask threads, most recently active first, each with the collection it is bound to (null: every
- * document) and its title (null: untitled).
+ * document), whether that collection is archived, how many live documents it holds (null on an
+ * unbound thread) and the thread's title (null: untitled).
  */
 export function listConversations(
   db: DatabaseSync,
@@ -222,19 +257,13 @@ export function listConversations(
 ): CoreApiConversationList {
   const rows = db
     .prepare(
-      `SELECT id, created_at, last_activity_at, collection_id, title FROM conversations
-       ORDER BY last_activity_at DESC, id
+      `SELECT ${CONVERSATION_COLUMNS}
+       ORDER BY v.last_activity_at DESC, v.id
        LIMIT ? OFFSET ?`
     )
     .all(limit + 1, offset)
   return {
-    conversations: rows.slice(0, limit).map((row) => ({
-      id: String(row["id"]),
-      createdAt: String(row["created_at"]),
-      lastActivityAt: String(row["last_activity_at"]),
-      collectionId: nullableText(row["collection_id"]),
-      title: nullableText(row["title"]),
-    })),
+    conversations: rows.slice(0, limit).map(conversationItem),
     nextOffset: rows.length > limit ? offset + limit : null,
   }
 }

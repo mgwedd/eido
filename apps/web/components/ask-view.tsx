@@ -30,6 +30,17 @@ import { Skeleton } from "@eido/ui/components/skeleton"
 import { LeaningsView } from "@/components/ask-leanings"
 import { AskSearchView } from "@/components/ask-search"
 import { AskReply, QuestionBubble } from "@/components/ask-turn"
+import {
+  ArchivedNotice,
+  StoredTranscript,
+  ThreadBar,
+  ThreadRail,
+  ThreadScope,
+  TranscriptError,
+  TranscriptLoading,
+  type ThreadsProps,
+  type TranscriptState,
+} from "@/components/ask-threads"
 import { useMailSignalCounts } from "@/components/mail-signals"
 import { useReachability } from "@/components/reachability"
 import {
@@ -58,6 +69,16 @@ import {
   signProposal,
   type SettingsProposalState,
 } from "@/lib/ask-settings"
+import {
+  buildThreads,
+  loadThreads,
+  loadTranscript,
+  MAIN_THREAD,
+  MAIN_THREAD_ID,
+  noMatchLabel,
+  type Thread,
+  type TranscriptLoad,
+} from "@/lib/ask-threads"
 import { REVIEW_EDITED_URL, saveDraft } from "@/lib/file-roots-draft"
 
 export type { AskState }
@@ -168,6 +189,7 @@ export function AskScreen({
   onSign,
   onOpenSearch,
   onOpenLeanings,
+  threads,
   keyboardInset = 0,
   retry,
 }: {
@@ -192,6 +214,8 @@ export function AskScreen({
   onSign: (index: number) => void
   onOpenSearch: () => void
   onOpenLeanings: () => void
+  /** The threads, the open one and its stored conversation. Without it the screen has no thread controls. */
+  threads?: ThreadsProps
   /** The refused request this conversation is about, with its retry. */
   retry?: React.ReactNode
 }) {
@@ -204,253 +228,305 @@ export function AskScreen({
       turned.citations.map((citation) => citation.documentId)
     )
   )
-  const inTranscript = state.status !== "idle"
+  const stored =
+    threads?.transcript.status === "ready" ? threads.transcript.turns : []
+  const inTranscript = state.status !== "idle" || stored.length > 0
+  const archived = threads?.open.archived === true
+  const noMatchFor = (turn: AskTurn["result"], question: string) =>
+    threads === undefined
+      ? undefined
+      : noMatchLabel(turn, question, threads.open)
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5">
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">Ask Eido</h1>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            className="min-h-11 min-w-11"
-            aria-label="Leanings"
-            onClick={onOpenLeanings}
-          >
-            <SlidersHorizontal aria-hidden />
-            <span aria-hidden className="hidden md:inline">
-              Leanings
-            </span>
-          </Button>
-          <Button
-            variant="outline"
-            className="min-h-11 min-w-11"
-            aria-label="Search conversations"
-            onClick={onOpenSearch}
-          >
-            <Search aria-hidden />
-            <span aria-hidden className="hidden md:inline">
-              Search conversations
-            </span>
-            <Kbd aria-hidden className="hidden md:inline-flex">
-              ⌘K
-            </Kbd>
-          </Button>
-        </div>
-      </header>
-      {offline && (
-        <Alert>
-          <WifiOff aria-hidden />
-          <AlertDescription>
-            Ask needs a connection to the Mac.
-          </AlertDescription>
-        </Alert>
+    <div
+      className={`mx-auto flex w-full flex-1 gap-6 ${threads ? "max-w-5xl" : "max-w-3xl"}`}
+    >
+      {threads && (
+        <ThreadRail
+          list={threads.list}
+          open={threads.open}
+          now={threads.now}
+          onSelect={threads.onSelect}
+        />
       )}
-      <div className="flex min-w-0 flex-1 flex-col content-start gap-5">
-        {!inTranscript && (
-          <p role="status" className="text-muted-foreground">
-            Ask about your mail, calendar and files.
-          </p>
+      <div className="flex max-w-3xl min-w-0 flex-1 flex-col gap-5">
+        <header className="flex items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight">Ask Eido</h1>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              className="min-h-11 min-w-11"
+              aria-label="Leanings"
+              onClick={onOpenLeanings}
+            >
+              <SlidersHorizontal aria-hidden />
+              <span aria-hidden className="hidden md:inline">
+                Leanings
+              </span>
+            </Button>
+            <Button
+              variant="outline"
+              className="min-h-11 min-w-11"
+              aria-label="Search conversations"
+              onClick={onOpenSearch}
+            >
+              <Search aria-hidden />
+              <span aria-hidden className="hidden md:inline">
+                Search conversations
+              </span>
+              <Kbd aria-hidden className="hidden md:inline-flex">
+                ⌘K
+              </Kbd>
+            </Button>
+          </div>
+        </header>
+        {threads && (
+          <>
+            <ThreadBar
+              list={threads.list}
+              open={threads.open}
+              now={threads.now}
+              onSelect={threads.onSelect}
+            />
+            <ThreadScope thread={threads.open} />
+            {archived && <ArchivedNotice />}
+          </>
         )}
-        {inTranscript && (
-          <div
-            role="log"
-            aria-label="Conversation"
-            className="flex min-w-0 flex-col gap-5"
-          >
-            {history.map((turn, index) => (
-              <React.Fragment key={index}>
-                <QuestionBubble question={turn.question} />
-                <AskReply result={turn.result} signalCounts={signalCounts} />
-              </React.Fragment>
-            ))}
-            <QuestionBubble question={state.question} />
-            {state.status === "running" && (
-              <div className="flex flex-col gap-3" aria-busy="true">
-                <div className="flex items-center justify-between gap-3">
-                  <p role="status">Thinking…</p>
-                  <Button
-                    variant="ghost"
-                    className="min-h-11"
-                    onClick={onCancel}
-                  >
-                    Cancel
-                  </Button>
+        {offline && (
+          <Alert>
+            <WifiOff aria-hidden />
+            <AlertDescription>
+              Ask needs a connection to the Mac.
+            </AlertDescription>
+          </Alert>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col content-start gap-5">
+          {threads?.transcript.status === "loading" && <TranscriptLoading />}
+          {threads?.transcript.status === "error" && (
+            <TranscriptError onRetry={threads.onRetryTranscript} />
+          )}
+          {!inTranscript &&
+            (threads === undefined ||
+              threads.transcript.status === "ready") && (
+              <p role="status" className="text-muted-foreground">
+                Ask about your mail, calendar and files.
+              </p>
+            )}
+          {inTranscript && (
+            <div
+              role="log"
+              aria-label="Conversation"
+              className="flex min-w-0 flex-col gap-5"
+            >
+              <StoredTranscript turns={stored} />
+              {history.map((turn, index) => (
+                <React.Fragment key={index}>
+                  <QuestionBubble question={turn.question} />
+                  <AskReply
+                    result={turn.result}
+                    signalCounts={signalCounts}
+                    noMatch={noMatchFor(turn.result, turn.question)}
+                  />
+                </React.Fragment>
+              ))}
+              {state.status !== "idle" && (
+                <QuestionBubble question={state.question} />
+              )}
+              {state.status === "running" && (
+                <div className="flex flex-col gap-3" aria-busy="true">
+                  <div className="flex items-center justify-between gap-3">
+                    <p role="status">Thinking…</p>
+                    <Button
+                      variant="ghost"
+                      className="min-h-11"
+                      onClick={onCancel}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                  {state.text ? (
+                    <Card>
+                      <CardContent>
+                        {/* The text is provisional and is replaced by the checked answer, so it is not announced as it grows. */}
+                        <p
+                          className="break-words whitespace-pre-wrap text-muted-foreground"
+                          aria-label="Eido's answer so far"
+                          aria-live="off"
+                        >
+                          {state.text}
+                        </p>
+                      </CardContent>
+                    </Card>
+                  ) : (
+                    <Skeleton className="h-24 w-full" />
+                  )}
                 </div>
-                {state.text ? (
-                  <Card>
-                    <CardContent>
-                      {/* The text is provisional and is replaced by the checked answer, so it is not announced as it grows. */}
-                      <p
-                        className="break-words whitespace-pre-wrap text-muted-foreground"
-                        aria-label="Eido's answer so far"
-                        aria-live="off"
-                      >
-                        {state.text}
-                      </p>
+              )}
+              {state.status === "error" && (
+                <Alert variant="destructive">
+                  <AlertDescription>
+                    <p>The local model is not responding. Check the Mac.</p>
+                    <Button
+                      variant="outline"
+                      className="min-h-11 self-start"
+                      onClick={onRetry}
+                    >
+                      Retry
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
+              {result && state.status === "ready" && (
+                <AskReply
+                  result={result}
+                  signalCounts={signalCounts}
+                  noMatch={noMatchFor(result, state.question)}
+                />
+              )}
+            </div>
+          )}
+          {result?.proposals && result.proposals.length > 0 && (
+            <section
+              aria-label="Settings proposals"
+              className="flex flex-col gap-3"
+            >
+              {result.proposals.map((proposal, index) => (
+                <SettingsProposalCard
+                  key={index}
+                  proposal={proposal}
+                  state={settings[index]}
+                  busy={busy}
+                  onSign={() => onSign(index)}
+                />
+              ))}
+            </section>
+          )}
+          {result && actionableFollowUps(result).length > 0 && (
+            <section
+              aria-label="Follow-up proposals"
+              className="flex flex-col gap-3"
+            >
+              {actionableFollowUps(result).map((followUp, index) => {
+                const proposal = proposals[index]
+                return (
+                  <Card key={index}>
+                    <CardHeader>
+                      <CardTitle>{followUp.label}</CardTitle>
+                    </CardHeader>
+                    <CardContent className="flex flex-col items-start gap-3">
+                      {proposal?.status === "proposed" ? (
+                        <p
+                          role="status"
+                          className="flex flex-wrap items-center gap-2"
+                        >
+                          <Check aria-hidden className="size-4" />
+                          Proposed{" "}
+                          <Link
+                            className="inline-flex min-h-11 items-center underline underline-offset-4"
+                            href={proposal.href}
+                          >
+                            {proposal.href === "/queue"
+                              ? "Open Queue"
+                              : "Open Activity"}
+                          </Link>
+                        </p>
+                      ) : (
+                        <>
+                          <Button
+                            variant="outline"
+                            className="min-h-11 max-w-full text-left whitespace-normal"
+                            disabled={busy || proposal?.status === "error"}
+                            onClick={() => onPropose(index)}
+                          >
+                            {followUp.label}
+                          </Button>
+                          {proposal?.status === "proposing" && (
+                            <p role="status">Proposing…</p>
+                          )}
+                          {proposal?.status === "error" && (
+                            <div className="flex flex-col gap-2">
+                              <p
+                                role="alert"
+                                className="text-sm text-destructive"
+                              >
+                                Could not confirm the proposal. Check Activity
+                                before trying again.
+                              </p>
+                              <Link
+                                href="/activity"
+                                className="inline-flex min-h-11 items-center underline underline-offset-4"
+                              >
+                                Open Activity
+                              </Link>
+                            </div>
+                          )}
+                        </>
+                      )}
                     </CardContent>
                   </Card>
-                ) : (
-                  <Skeleton className="h-24 w-full" />
-                )}
-              </div>
-            )}
-            {state.status === "error" && (
-              <Alert variant="destructive">
-                <AlertDescription>
-                  <p>The local model is not responding. Check the Mac.</p>
-                  <Button
-                    variant="outline"
-                    className="min-h-11 self-start"
-                    onClick={onRetry}
-                  >
-                    Retry
-                  </Button>
-                </AlertDescription>
-              </Alert>
-            )}
-            {result && <AskReply result={result} signalCounts={signalCounts} />}
-          </div>
-        )}
-        {result?.proposals && result.proposals.length > 0 && (
-          <section
-            aria-label="Settings proposals"
-            className="flex flex-col gap-3"
-          >
-            {result.proposals.map((proposal, index) => (
-              <SettingsProposalCard
-                key={index}
-                proposal={proposal}
-                state={settings[index]}
-                busy={busy}
-                onSign={() => onSign(index)}
-              />
-            ))}
-          </section>
-        )}
-        {result && actionableFollowUps(result).length > 0 && (
-          <section
-            aria-label="Follow-up proposals"
-            className="flex flex-col gap-3"
-          >
-            {actionableFollowUps(result).map((followUp, index) => {
-              const proposal = proposals[index]
-              return (
-                <Card key={index}>
-                  <CardHeader>
-                    <CardTitle>{followUp.label}</CardTitle>
-                  </CardHeader>
-                  <CardContent className="flex flex-col items-start gap-3">
-                    {proposal?.status === "proposed" ? (
-                      <p
-                        role="status"
-                        className="flex flex-wrap items-center gap-2"
-                      >
-                        <Check aria-hidden className="size-4" />
-                        Proposed{" "}
-                        <Link
-                          className="inline-flex min-h-11 items-center underline underline-offset-4"
-                          href={proposal.href}
-                        >
-                          {proposal.href === "/queue"
-                            ? "Open Queue"
-                            : "Open Activity"}
-                        </Link>
-                      </p>
-                    ) : (
-                      <>
-                        <Button
-                          variant="outline"
-                          className="min-h-11 max-w-full text-left whitespace-normal"
-                          disabled={busy || proposal?.status === "error"}
-                          onClick={() => onPropose(index)}
-                        >
-                          {followUp.label}
-                        </Button>
-                        {proposal?.status === "proposing" && (
-                          <p role="status">Proposing…</p>
-                        )}
-                        {proposal?.status === "error" && (
-                          <div className="flex flex-col gap-2">
-                            <p
-                              role="alert"
-                              className="text-sm text-destructive"
-                            >
-                              Could not confirm the proposal. Check Activity
-                              before trying again.
-                            </p>
-                            <Link
-                              href="/activity"
-                              className="inline-flex min-h-11 items-center underline underline-offset-4"
-                            >
-                              Open Activity
-                            </Link>
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </CardContent>
-                </Card>
-              )
-            })}
-          </section>
-        )}
-        {retry}
-      </div>
-      <form
-        className="sticky bottom-[calc(52px+env(safe-area-inset-bottom)+var(--ask-keyboard-inset))] bg-background py-3 md:bottom-0"
-        style={
-          {
-            "--ask-keyboard-inset": `${String(keyboardInset)}px`,
-          } as React.CSSProperties
-        }
-        onSubmit={(event) => {
-          event.preventDefault()
-          onSubmit()
-        }}
-      >
-        <FieldGroup>
-          <Field data-disabled={busy || offline}>
-            <FieldLabel className="sr-only" htmlFor={ASK_INPUT_ID}>
-              Ask Eido
-            </FieldLabel>
-            <InputGroup className="h-auto min-h-14">
-              <InputGroupInput
-                id={ASK_INPUT_ID}
-                ref={inputRef}
-                value={input}
-                maxLength={2000}
-                disabled={busy || offline}
-                placeholder="Ask about mail, calendar, files…"
-                className="min-h-14 text-base"
-                onChange={(event) => onInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    (event.metaKey || event.ctrlKey)
-                  ) {
-                    event.preventDefault()
-                    event.currentTarget.form?.requestSubmit()
+                )
+              })}
+            </section>
+          )}
+          {retry}
+        </div>
+        <form
+          className="sticky bottom-[calc(52px+env(safe-area-inset-bottom)+var(--ask-keyboard-inset))] bg-background py-3 md:bottom-0"
+          style={
+            {
+              "--ask-keyboard-inset": `${String(keyboardInset)}px`,
+            } as React.CSSProperties
+          }
+          onSubmit={(event) => {
+            event.preventDefault()
+            onSubmit()
+          }}
+        >
+          <FieldGroup>
+            <Field data-disabled={busy || offline || archived}>
+              <FieldLabel className="sr-only" htmlFor={ASK_INPUT_ID}>
+                Ask Eido
+              </FieldLabel>
+              <InputGroup className="h-auto min-h-14">
+                <InputGroupInput
+                  id={ASK_INPUT_ID}
+                  ref={inputRef}
+                  value={input}
+                  maxLength={2000}
+                  disabled={busy || offline || archived}
+                  placeholder="Ask about mail, calendar, files…"
+                  className="min-h-14 text-base"
+                  onChange={(event) => onInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      (event.metaKey || event.ctrlKey)
+                    ) {
+                      event.preventDefault()
+                      event.currentTarget.form?.requestSubmit()
+                    }
+                  }}
+                  onFocus={(event) =>
+                    event.currentTarget.scrollIntoView({ block: "nearest" })
                   }
-                }}
-                onFocus={(event) =>
-                  event.currentTarget.scrollIntoView({ block: "nearest" })
-                }
-              />
-              <InputGroupAddon align="inline-end">
-                <Button
-                  type="submit"
-                  size="icon"
-                  className="min-h-11 min-w-11"
-                  aria-label="Send question"
-                  disabled={busy || offline || input.trim() === ""}
-                >
-                  <ArrowUp aria-hidden />
-                </Button>
-              </InputGroupAddon>
-            </InputGroup>
-          </Field>
-        </FieldGroup>
-      </form>
+                />
+                <InputGroupAddon align="inline-end">
+                  <Button
+                    type="submit"
+                    size="icon"
+                    className="min-h-11 min-w-11"
+                    aria-label="Send question"
+                    disabled={
+                      busy || offline || archived || input.trim() === ""
+                    }
+                  >
+                    <ArrowUp aria-hidden />
+                  </Button>
+                </InputGroupAddon>
+              </InputGroup>
+            </Field>
+          </FieldGroup>
+        </form>
+      </div>
     </div>
   )
 }
@@ -518,6 +594,30 @@ export function AskView() {
   )
   const searching = isSearchRoute(route)
   const [leanings, setLeanings] = React.useState(false)
+  // The thread list: undefined until core answers. A failed list leaves the Main thread alone.
+  const [threadList, setThreadList] = React.useState<readonly Thread[]>()
+  const [threadId, setThreadId] = React.useState(MAIN_THREAD_ID)
+  const boundThreadNames = React.useMemo(
+    () =>
+      new Map(
+        (threadList ?? [])
+          .filter((thread) => thread.scope !== null)
+          .map((thread) => [thread.id, thread.name])
+      ),
+    [threadList]
+  )
+  // What core stored for the open thread, with the thread and attempt it answers. Any other
+  // attempt reads as loading, so a switch or a retry shows the skeleton without a state reset.
+  const [stored, setStored] = React.useState<{
+    key: string
+    value: TranscriptLoad
+  }>()
+  const [transcriptAttempt, setTranscriptAttempt] = React.useState(0)
+  const transcriptKey = `${threadId}#${String(transcriptAttempt)}`
+  const transcript: TranscriptState =
+    threadList === undefined || stored?.key !== transcriptKey
+      ? { status: "loading" }
+      : stored.value
   const wasSearching = React.useRef(false)
   const go = React.useCallback(
     (next: AskRoute, how: "push" | "replace", opened = false) => {
@@ -586,6 +686,29 @@ export function AskView() {
     if (consumeAskFocus()) inputRef.current?.focus()
   }, [])
   React.useEffect(() => {
+    const controller = new AbortController()
+    void loadThreads(controller.signal).then((loaded) => {
+      if (controller.signal.aborted) return
+      const list = loaded.status === "ready" ? loaded.threads : buildThreads([])
+      setThreadList(list)
+      // Documents hands over `?thread=<id>`: open it when it exists, else stay on the Main thread.
+      const requested = new URLSearchParams(window.location.search).get(
+        "thread"
+      )
+      if (requested !== null && list.some((thread) => thread.id === requested))
+        setThreadId(requested)
+    })
+    return () => controller.abort()
+  }, [])
+  React.useEffect(() => {
+    if (threadList === undefined) return
+    const controller = new AbortController()
+    void loadTranscript(threadId, controller.signal).then((value) => {
+      if (!controller.signal.aborted) setStored({ key: transcriptKey, value })
+    })
+    return () => controller.abort()
+  }, [threadList, threadId, transcriptKey])
+  React.useEffect(() => {
     seed.current ??= takeAskSeed()
     if (seed.current === undefined) return
     const timer = setTimeout(() => {
@@ -615,11 +738,16 @@ export function AskView() {
     setInput("")
     setPending({ status: "running", question: asked })
     let streamed = ""
-    const loaded = await loadAnswer(question, controller.signal, (delta) => {
-      if (controller.signal.aborted) return
-      streamed += delta
-      setPending({ status: "running", question: asked, text: streamed })
-    })
+    const loaded = await loadAnswer(
+      question,
+      controller.signal,
+      (delta) => {
+        if (controller.signal.aborted) return
+        streamed += delta
+        setPending({ status: "running", question: asked, text: streamed })
+      },
+      threadId
+    )
     controllers.current.delete(controller)
     running.current = undefined
     lock.current = false
@@ -642,6 +770,21 @@ export function AskView() {
     lock.current = false
     setInput(pending.question)
     setPending(undefined)
+  }
+  /** Opens another thread: the turn in flight stops, and the session starts over on that thread. */
+  function selectThread(id: string) {
+    if (id === threadId) return
+    for (const controller of controllers.current) controller.abort()
+    controllers.current.clear()
+    running.current = undefined
+    lock.current = false
+    setTurns([])
+    setPending(undefined)
+    setProposals({})
+    setSettings({})
+    setInput("")
+    setRefused(undefined)
+    setThreadId(id)
   }
   async function propose(index: number) {
     if (
@@ -684,6 +827,7 @@ export function AskView() {
     return (
       <AskSearchView
         route={route}
+        threadNames={boundThreadNames}
         inputRef={searchInputRef}
         onRoute={handleRoute}
         onClose={() => go(ASK_ROUTE, "push")}
@@ -697,6 +841,14 @@ export function AskView() {
         }}
       />
     )
+  const shownThreads = threadList ?? [MAIN_THREAD]
+  const openThreads: ThreadsProps = {
+    list: shownThreads,
+    open: shownThreads.find((thread) => thread.id === threadId) ?? MAIN_THREAD,
+    transcript,
+    onSelect: selectThread,
+    onRetryTranscript: () => setTranscriptAttempt((n) => n + 1),
+  }
   if (leanings) return <LeaningsView onBack={() => setLeanings(false)} />
   return (
     <AskScreen
@@ -725,6 +877,7 @@ export function AskView() {
       }}
       onOpenSearch={openSearch}
       onOpenLeanings={() => setLeanings(true)}
+      threads={openThreads}
       retry={
         refused === undefined ? undefined : <RetryRequest request={refused} />
       }

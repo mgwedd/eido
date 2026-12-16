@@ -9,6 +9,7 @@ import {
   addMembers,
   DEFAULT_CONVERSATION_LIMIT,
   createCollection,
+  getConversationItem,
   listCollections,
   listConversations,
   MAX_CONVERSATION_LIMIT,
@@ -141,7 +142,9 @@ export async function conversationCreateRoute(
     ...(collectionId === undefined ? {} : { collectionId }),
     ...(title === undefined ? {} : { title: title.trim() }),
   })
-  return { ok: true, body: created }
+  const item = getConversationItem(deps.db, created.id)
+  if (item === null) throw new Error("thread missing after create")
+  return { ok: true, body: item }
 }
 
 function isLiveCollection(db: CollectionDeps["db"], id: string): boolean {

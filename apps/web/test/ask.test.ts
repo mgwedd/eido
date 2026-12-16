@@ -39,6 +39,21 @@ describe("Ask HTTP client", () => {
     // A caller that does not want the text as it is written gets the plain JSON answer.
     expect(headers.get("accept")).toBeNull()
   })
+  test("a bound thread's question names its conversation; the Main thread's does not", async () => {
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(Response.json(answered))
+    )
+    vi.stubGlobal("fetch", fetcher)
+    await loadAnswer("Find the invoice", signal(), undefined, "conv-rental")
+    await loadAnswer("Find the invoice", signal(), undefined, "ask")
+    const bodies = fetcher.mock.calls.map(
+      (call) => (call[1] as RequestInit).body
+    )
+    expect(bodies).toEqual([
+      '{"question":"Find the invoice","conversationId":"conv-rental"}',
+      '{"question":"Find the invoice"}',
+    ])
+  })
   test("asks for an event stream when it wants the text as it is written, and returns the checked final answer", async () => {
     const encoder = new TextEncoder()
     const events = [

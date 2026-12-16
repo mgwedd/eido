@@ -200,7 +200,7 @@ describe("Ask citation marks", () => {
 
   async function ask() {
     await settle(() => root.render(<AskView />))
-    const input = container.querySelector("input")
+    const input = container.querySelector<HTMLInputElement>("#ask-question")
     await settle(() => {
       if (!input) return
       Object.getOwnPropertyDescriptor(
