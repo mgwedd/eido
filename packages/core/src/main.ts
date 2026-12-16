@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { DatabaseSync } from "node:sqlite"
 import {
+  createAssistantWorkClient,
   createAuditClient,
   createInferenceClient,
   createIntentClient,
@@ -15,6 +16,8 @@ import {
   createSettingsClient,
 } from "@eido/gate"
 import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
+import { replyTracking } from "./assistant/replies"
+import { startAssistantWork } from "./assistant/work-poller"
 import { createFilesFacade } from "./connectors/files/reads"
 import { createMessagesSyncRuntime } from "./connectors/messages"
 import type { FilesFacade } from "./connectors/files/reads"
@@ -1598,6 +1601,17 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         }),
     }
   )
+  // The remote assistant's jobs (#1337): core polls the gate and answers from its own index.
+  const assistantWork = startAssistantWork({
+    client: createAssistantWorkClient({ socketPath: config.gateSocket }),
+    handle: (job) => {
+      switch (job.kind) {
+        case "reply_tracking":
+          return replyTracking(db, new Date())
+      }
+    },
+    log,
+  })
   log("started", {
     dataDir: config.dataDir,
     db: config.dbPath,
@@ -1655,6 +1669,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       clearInterval(triageTimer)
       extractionAbort.abort()
       brief.stop()
+      await assistantWork.stop()
       await brief.whenIdle()
       await gmailTimer?.inFlight()
       await protonTimer?.inFlight()

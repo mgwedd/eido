@@ -115,6 +115,7 @@ describe("enabledTools", () => {
     expect(names(["calendar"])).toEqual(["calendar_events", "calendar_list"])
     expect(names(["calendar_busy"])).toEqual(["calendar_busy"])
     expect(names(["reminders"])).toEqual(["reminders_list"])
+    expect(names(["replies"])).toEqual(["reply_tracking"])
     expect(names(["proposals"])).toEqual([
       "propose_things_todo",
       "propose_things_schedule",
@@ -126,8 +127,12 @@ describe("enabledTools", () => {
     ])
   })
 
-  it("marks every tool it ships as low sensitivity, so mail, messages and money stay out", () => {
-    for (const tool of ASSISTANT_TOOLS) expect(tool.sensitivity).toBe("low")
+  it("marks every tool low sensitivity except reply tracking, which stays off until signed on", () => {
+    expect(
+      ASSISTANT_TOOLS.filter((tool) => tool.sensitivity !== "low").map(
+        (tool) => [tool.name, tool.sensitivity]
+      )
+    ).toEqual([["reply_tracking", "sensitive"]])
   })
 
   it("never offers a tool for money, deletes, mail or files", () => {
