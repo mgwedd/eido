@@ -22,6 +22,7 @@ import {
   beginPhoneRegistration,
   enrolDeviceWithCode,
   enrolWithCode,
+  recoverDeviceWithKey,
   recoverWithKey,
 } from "../credentials"
 import {
@@ -179,14 +180,26 @@ export async function recoverCompleteRoute(
   const checked = validateGateRecoveryCompleteRequest(body.value)
   if (!checked.ok) return invalid("a recovery request", checked.errors)
   const keys = state.webSessionKeyPair ?? getOrCreateWebSessionKeys(state.db)
-  const result = recoverWithKey(
-    state.db,
-    state.webAuthn,
-    checked.value.recoveryKey,
-    checked.value.registration,
-    now,
-    keys
-  )
+  const recovery = checked.value
+  // The native app recovers with a Secure Enclave device key (ADR 0016), a browser with a passkey.
+  const result =
+    "deviceRegistration" in recovery
+      ? recoverDeviceWithKey(
+          state.db,
+          state.webAuthn,
+          recovery.recoveryKey,
+          recovery.deviceRegistration,
+          now,
+          keys
+        )
+      : recoverWithKey(
+          state.db,
+          state.webAuthn,
+          recovery.recoveryKey,
+          recovery.registration,
+          now,
+          keys
+        )
   if (!result.ok) return apiError(403, "verification_failed", RECOVERY_REFUSED)
   const completed: GateRecoveryCompleted = {
     expiresAt: result.expiresAt.toISOString(),

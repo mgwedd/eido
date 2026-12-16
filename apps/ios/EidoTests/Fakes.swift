@@ -178,6 +178,11 @@ final class FakeServer: @unchecked Sendable {
     private var _reachable = true
     private var _askStatus = 200
     private var _askBody = FakeServer.answeredBody
+    /// The owner's recovery key the gate holds now, and the pending recovery's window.
+    private var _activeRecoveryKey = "RK-OLD-0001"
+    private var _recovery: (startedAt: Date, maturesAt: Date, expiresAt: Date)?
+    /// Added to the wall clock, so a test can step over the recovery delay.
+    private var _offset: TimeInterval = 0
 
     // What the server saw.
     private var registeredSPKI: Data?
@@ -193,6 +198,14 @@ final class FakeServer: @unchecked Sendable {
     var verifiedTypes: [String] { lock.withLock { _verifiedTypes } }
     var violations: [String] { lock.withLock { _violations } }
     var askQuestions: [String] { lock.withLock { _askQuestions } }
+    var now: Date { lock.withLock { Date().addingTimeInterval(_offset) } }
+    var recoveryPending: Bool { lock.withLock { _recovery != nil } }
+    var activeRecoveryKey: String { lock.withLock { _activeRecoveryKey } }
+
+    func advance(by seconds: TimeInterval) { lock.withLock { _offset += seconds } }
+
+    /// Another enrolled device, or the web Admin page, cancels the pending recovery.
+    func cancelRecovery() { lock.withLock { _recovery = nil } }
 
     func configure(
         sessionEndsAt: Date?? = nil, revoked: Bool? = nil, rejectEnrolment: Bool? = nil,
@@ -234,6 +247,9 @@ final class FakeServer: @unchecked Sendable {
         case ("POST", "/api/gate/device/enroll"): return enrol(body)
         case ("POST", "/api/gate/auth/login/options"): return challenge()
         case ("POST", "/api/gate/auth/login"): return login(body)
+        case ("POST", "/api/gate/passkey/recover/start"): return recoverStart(body)
+        case ("POST", "/api/gate/passkey/recover/options"): return recoverOptions(body)
+        case ("POST", "/api/gate/passkey/recover/complete"): return recoverComplete(body)
         case ("POST", "/api/core/ask"): return ask(body)
         case ("POST", "/api/gate/push/apns/remove"): return body.isEmpty ? json(200, ["removed": 1]) : (400, Data())
         default: return (404, Data())
@@ -252,6 +268,9 @@ final class FakeServer: @unchecked Sendable {
         lock.withLock {
             var object: [String: Any] = ["enrolled": registeredSPKI != nil, "revoked": _revoked]
             object["sessionExpiresAt"] = _sessionEndsAt.map(Self.iso) ?? NSNull()
+            if let window = _recovery, Date().addingTimeInterval(_offset) < window.expiresAt {
+                object["recovery"] = Self.windowObject(window)
+            }
             return json(200, object)
         }
     }
@@ -288,6 +307,55 @@ final class FakeServer: @unchecked Sendable {
             var object: [String: Any] = ["expiresAt": Self.iso(sessionEnds)]
             if let key = _recoveryKey { object["recoveryKey"] = key }
             return json(200, object)
+        }
+    }
+
+    private static func windowObject(_ window: (startedAt: Date, maturesAt: Date, expiresAt: Date)) -> [String: Any] {
+        ["startedAt": iso(window.startedAt), "maturesAt": iso(window.maturesAt), "expiresAt": iso(window.expiresAt)]
+    }
+
+    /// The gate's recovery rules: the active key only, one recovery at a time, 24 hours' delay,
+    /// then 24 hours to complete. Every refusal is the same 403.
+    private func recoverStart(_ body: [String: Any]) -> (status: Int, body: Data) {
+        lock.withLock {
+            let now = Date().addingTimeInterval(_offset)
+            if let window = _recovery, now >= window.expiresAt { _recovery = nil }
+            guard body["recoveryKey"] as? String == _activeRecoveryKey, _recovery == nil else { return refuse() }
+            let window = (startedAt: now, maturesAt: now.addingTimeInterval(86_400), expiresAt: now.addingTimeInterval(172_800))
+            _recovery = window
+            return json(200, Self.windowObject(window))
+        }
+    }
+
+    private func recoveryReady(_ body: [String: Any]) -> Bool {
+        lock.withLock {
+            let now = Date().addingTimeInterval(_offset)
+            guard body["recoveryKey"] as? String == _activeRecoveryKey, let window = _recovery else { return false }
+            return now >= window.maturesAt && now < window.expiresAt
+        }
+    }
+
+    private func recoverOptions(_ body: [String: Any]) -> (status: Int, body: Data) {
+        recoveryReady(body) ? challenge() : refuse()
+    }
+
+    private func recoverComplete(_ body: [String: Any]) -> (status: Int, body: Data) {
+        guard recoveryReady(body),
+              let registration = body["deviceRegistration"] as? [String: String],
+              let publicKey = registration["publicKey"].flatMap(independentBase64URLDecode)
+        else { return refuse() }
+        guard check(type: "eido.device.create", fields: registration, spki: publicKey) else { return refuse() }
+        guard registration["credentialId"] == independentBase64URLEncode(Data(SHA256.hash(data: publicKey))) else {
+            record("credentialId is not hash SPKI")
+            return refuse()
+        }
+        return lock.withLock {
+            let sessionEnds = Date().addingTimeInterval(_offset + 12 * 3600)
+            registeredSPKI = publicKey
+            _sessionEndsAt = sessionEnds
+            _recovery = nil
+            _activeRecoveryKey = "RK-TEST-0002"
+            return json(200, ["expiresAt": Self.iso(sessionEnds), "recoveryKey": _activeRecoveryKey])
         }
     }
 

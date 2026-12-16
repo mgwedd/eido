@@ -4,6 +4,7 @@ import { payloadHash } from "./canonical"
 import {
   beginPhoneRegistration,
   enrolWithCode,
+  recoverDeviceWithKey,
   recoverWithKey,
 } from "./credentials"
 import { issueEnrolmentCode } from "./enrolment"
@@ -22,10 +23,12 @@ import {
 import {
   WEBAUTHN,
   auditRows,
+  deviceRegistration,
   loggedText,
   registration,
   setup,
   testAuthenticator,
+  testDeviceKey,
 } from "./test-fixtures"
 import type { Setup } from "./test-fixtures"
 
@@ -398,6 +401,118 @@ describe("recoverWithKey", () => {
     expect(
       control.prepare("SELECT count(*) AS n FROM credentials").get()?.["n"]
     ).toBe(1)
+  })
+})
+
+describe("recoverDeviceWithKey (#1333)", () => {
+  function matured() {
+    const control = db()
+    const { auth, recoveryKey } = firstEnrolment(control)
+    if (recoveryKey === undefined) throw new Error("no key")
+    expect(startRecovery(control, recoveryKey, at(0)).ok).toBe(true)
+    return { control, auth, recoveryKey }
+  }
+
+  function kinds(control: ReturnType<typeof db>) {
+    return control
+      .prepare("SELECT credential_id, kind FROM credentials")
+      .all()
+      .map((r) => [r["credential_id"], r["kind"]])
+      .sort()
+  }
+
+  it("enrols the device key as a device credential, consumes the key and issues a replacement", () => {
+    const { control, auth, recoveryKey } = matured()
+    const now = at(RECOVERY_DELAY_MS)
+    const key = testDeviceKey()
+    const done = recoverDeviceWithKey(
+      control,
+      WEBAUTHN,
+      recoveryKey,
+      deviceRegistration(key, beginPhoneRegistration(control, now)),
+      now
+    )
+    if (!done.ok) throw new Error(`refused: ${done.code}`)
+    expect(done.credentialId).toBe(key.credentialId)
+    expect(done.recoveryKey).toMatch(KEY_SHAPE)
+    expect(done.recoveryKey).not.toBe(recoveryKey)
+    expect(kinds(control)).toEqual(
+      [
+        [auth.credentialId, "passkey"],
+        [key.credentialId, "device"],
+      ].sort()
+    )
+    expect(
+      control
+        .prepare("SELECT credential_id FROM sessions WHERE credential_id = ?")
+        .get(key.credentialId)
+    ).toBeDefined()
+    const again = recoverDeviceWithKey(
+      control,
+      WEBAUTHN,
+      recoveryKey,
+      deviceRegistration(testDeviceKey(), beginPhoneRegistration(control, now)),
+      now
+    )
+    expect(again).toEqual({ ok: false, code: "invalid_key" })
+    expect(
+      auditRows(control).filter((r) => r.action === "recovery.completed")
+    ).toHaveLength(1)
+  })
+
+  it("refuses a registration that is not a device key enrolment and leaves the key usable", () => {
+    const { control, recoveryKey } = matured()
+    const now = at(RECOVERY_DELAY_MS)
+    const challenge = beginPhoneRegistration(control, now)
+    const refused = recoverDeviceWithKey(
+      control,
+      WEBAUTHN,
+      recoveryKey,
+      deviceRegistration(testDeviceKey(), challenge, {
+        type: "webauthn.create",
+      }),
+      now
+    )
+    expect(refused).toEqual({ ok: false, code: "wrong_type" })
+    const key = testDeviceKey()
+    const forged = recoverDeviceWithKey(
+      control,
+      WEBAUTHN,
+      recoveryKey,
+      {
+        ...deviceRegistration(key, challenge),
+        publicKey: testDeviceKey().publicKey,
+      },
+      now
+    )
+    expect(forged).toEqual({ ok: false, code: "credential_mismatch" })
+    expect(kinds(control)).toHaveLength(1)
+    const retry = recoverDeviceWithKey(
+      control,
+      WEBAUTHN,
+      recoveryKey,
+      deviceRegistration(key, challenge),
+      now
+    )
+    expect(retry.ok).toBe(true)
+  })
+
+  it("refuses before maturity and enrols nothing", () => {
+    const { control, recoveryKey } = matured()
+    const now = at(RECOVERY_DELAY_MS - 1000)
+    expect(
+      recoverDeviceWithKey(
+        control,
+        WEBAUTHN,
+        recoveryKey,
+        deviceRegistration(
+          testDeviceKey(),
+          beginPhoneRegistration(control, now)
+        ),
+        now
+      )
+    ).toEqual({ ok: false, code: "not_matured" })
+    expect(kinds(control)).toHaveLength(1)
   })
 })
 
