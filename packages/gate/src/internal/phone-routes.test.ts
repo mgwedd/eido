@@ -4825,9 +4825,9 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
         .filter((row) => row.action === "recovery.complete_refused")
         .map((row) => row.detail_hash)
     ).toEqual([payloadHash({ outcome: "wrong_type" })])
-    expect((await completeWithDevice(recoveryKey, testDeviceKey())).status).toBe(
-      200
-    )
+    expect(
+      (await completeWithDevice(recoveryKey, testDeviceKey())).status
+    ).toBe(200)
   }, 30_000)
 
   it("refuses a device completion after the recovery was cancelled (#1333)", async () => {

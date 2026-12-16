@@ -551,8 +551,7 @@ function recover(
   credentialId: string,
   kind: CredentialKind,
   check: () =>
-    | { ok: true; accepted: Accepted }
-    | { ok: false; code: RegistrationRefusal },
+    { ok: true; accepted: Accepted } | { ok: false; code: RegistrationRefusal },
   now: Clock,
   keys: WebSessionKeyPair | undefined
 ): RecoverResult {

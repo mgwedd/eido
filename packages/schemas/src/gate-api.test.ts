@@ -1327,9 +1327,9 @@ describe("passkey recovery", () => {
         deviceRegistration: { ...device, credentialId: "cred" },
       }).ok
     ).toBe(false)
-    expect(
-      validateGateRecoveryCompleteRequest({ recoveryKey: KEY }).ok
-    ).toBe(false)
+    expect(validateGateRecoveryCompleteRequest({ recoveryKey: KEY }).ok).toBe(
+      false
+    )
   })
 })
 

@@ -479,7 +479,10 @@ describe("recoverDeviceWithKey (#1333)", () => {
       control,
       WEBAUTHN,
       recoveryKey,
-      { ...deviceRegistration(key, challenge), publicKey: testDeviceKey().publicKey },
+      {
+        ...deviceRegistration(key, challenge),
+        publicKey: testDeviceKey().publicKey,
+      },
       now
     )
     expect(forged).toEqual({ ok: false, code: "credential_mismatch" })
