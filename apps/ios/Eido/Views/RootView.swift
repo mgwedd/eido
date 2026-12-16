@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     let model: AppModel
+    let queue: QueueBadge
 
     var body: some View {
         switch model.phase {
@@ -14,7 +15,7 @@ struct RootView: View {
         case .locked:
             UnlockView(model: model)
         case .ready:
-            MainTabView(model: model)
+            MainTabView(model: model, queue: queue)
         }
     }
 }
