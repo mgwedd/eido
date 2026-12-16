@@ -316,12 +316,10 @@ async function calendarEvents(
   const days = optionalInteger(args, "days", 1, 14) ?? 3
   const from = context.now()
   const to = from + days * DAY_MS
-  const calendars = await read(context, "/apple/calendars")
-  if (!calendars.ok) return failed(calendars.message)
-  const list = validateGateAppleCalendarList(calendars.body)
-  if (!list.ok) return failed("Calendar returned an unexpected list")
+  const shown = await shownCalendars(context)
+  if (!shown.ok) return shown.result
   const events: { at: number; view: Record<string, unknown> }[] = []
-  for (const calendar of list.value.calendars.slice(0, MAX_CALENDARS)) {
+  for (const calendar of shown.calendars) {
     const answer = await read(context, "/apple/events", {
       calendarId: calendar.id,
       start: new Date(from).toISOString(),
@@ -334,7 +332,7 @@ async function calendarEvents(
       const place = event.location ?? null
       events.push({
         at: Date.parse(event.start),
-        view: sensitive(context, [event.title, place ?? "", calendar.title])
+        view: sensitive(context, [event.title, place ?? ""])
           ? { start: event.start, end: event.end, withheld: true }
           : {
               id: event.id,
@@ -350,15 +348,15 @@ async function calendarEvents(
     }
   }
   events.sort((a, b) => a.at - b.at)
-  const shown = events.slice(0, MAX_LISTED)
+  const listed = events.slice(0, MAX_LISTED)
   return {
     outcome: "ok",
     value: {
       from: new Date(from).toISOString(),
       to: new Date(to).toISOString(),
-      events: shown.map((event) => event.view),
-      ...(events.length > shown.length
-        ? { truncated: events.length - shown.length }
+      events: listed.map((event) => event.view),
+      ...(events.length > listed.length
+        ? { truncated: events.length - listed.length }
         : {}),
     },
   }
@@ -366,7 +364,11 @@ async function calendarEvents(
 
 type Calendar = { id: string; title: string; writable: boolean }
 
-/** The calendars the owner's sensitivity rules do not flag; a flagged one is left out entirely. */
+/**
+ * The calendars the owner's sensitivity rules do not flag, at most MAX_CALENDARS of them. Flagged
+ * ones are left out entirely, and before the cap, so calendar_list, calendar_events and the
+ * proposals see the same calendars and a flagged one never takes the place of one that is shown.
+ */
 async function shownCalendars(
   context: AssistantContext
 ): Promise<
@@ -479,8 +481,17 @@ async function proposeEventUpdate(
       outcome: "refused",
       message: "an event with guests cannot be changed through this connector",
     }
-  // The update replaces every editable field, so what the assistant leaves out keeps its current
-  // value. The notes are never shown to the assistant and are carried over unchanged.
+  // The update replaces every editable field from this read, so it carries the event's
+  // last-modified time and the Helper refuses it (event_changed) once the owner has edited the
+  // event since. Without that time there is no way to tell, so nothing is proposed.
+  if (event.modifiedAt === null)
+    return {
+      outcome: "refused",
+      message:
+        "Calendar does not report when this event last changed, so an update could overwrite a later edit",
+    }
+  // What the assistant leaves out keeps its current value. The notes are never shown to the
+  // assistant and are carried over unchanged.
   const place = location ?? event.location ?? undefined
   const notes = event.notes ?? undefined
   return proposal(
@@ -494,6 +505,7 @@ async function proposeEventUpdate(
       allDay: allDay ?? event.allDay,
       ...(place === undefined ? {} : { location: place }),
       ...(notes === undefined ? {} : { notes }),
+      modifiedAt: event.modifiedAt,
     },
     context
   )

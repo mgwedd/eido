@@ -500,6 +500,35 @@ describe("calendar_events", () => {
     expect(JSON.stringify(result)).not.toContain("agenda notes")
   })
 
+  it("leaves flagged calendars out before capping how many are read", async () => {
+    const flagged = Array.from({ length: 50 }, (_, i) => ({
+      id: `f${String(i)}`,
+      title: "Therapy session",
+      writable: true,
+    }))
+    const { context: ctx, requests } = context({
+      "/apple/calendars": () => ({
+        status: 200,
+        body: {
+          calendars: [...flagged, { id: "c1", title: "Work", writable: true }],
+        },
+      }),
+      "/apple/events": () => ({
+        status: 200,
+        body: { events: [event(NOW + HOUR, "Planning")] },
+      }),
+    })
+    const result = value(await run("calendar_events", { days: 1 }, ctx))
+    expect(
+      requests
+        .filter((r) => r.path === "/apple/events")
+        .map((r) => r.query.get("calendarId"))
+    ).toEqual(["c1"])
+    expect(result["events"]).toMatchObject([
+      { title: "Planning", calendar: "Work" },
+    ])
+  })
+
   it("refuses more than 14 days", async () => {
     const { context: ctx } = context()
     await expect(run("calendar_events", { days: 15 }, ctx)).rejects.toThrow(
@@ -1064,9 +1093,32 @@ describe("calendar_list and event proposals", () => {
           allDay: false,
           location: "Room 4",
           notes: "agenda notes",
+          modifiedAt: new Date(NOW).toISOString(),
         },
       },
     })
+  })
+
+  it("refuses an update when Calendar does not say when the event last changed", async () => {
+    const { context: ctx } = context(
+      {
+        "/apple/calendars": calendars,
+        "/apple/events": events(event("e1", { modifiedAt: null })),
+      },
+      withApple()
+    )
+    expect(
+      await run(
+        "propose_calendar_event_update",
+        { id: "e1", calendarId: "c1", title: "Moved" },
+        ctx
+      )
+    ).toEqual({
+      outcome: "refused",
+      message:
+        "Calendar does not report when this event last changed, so an update could overwrite a later edit",
+    })
+    expect(intentCount(ctx)).toEqual({ n: 0 })
   })
 
   it("takes a new place and keeps an event without place or notes bare", async () => {

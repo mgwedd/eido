@@ -16,6 +16,7 @@ import { sample, setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import type { GateAppleRequest } from "@eido/schemas"
 import type { AppleRunner } from "./runner"
+import { AppleError } from "./runner"
 
 let state: Setup | undefined
 afterEach(() => {
@@ -211,6 +212,18 @@ describe("Apple approval-only native writes", () => {
       expect(run).not.toHaveBeenCalled()
     }
   )
+  test("an update the Helper refuses as changed since proposed fails as event_changed", async () => {
+    const { s, id, executor, run } = fixture("apple.event_update")
+    run.mockRejectedValueOnce(new AppleError("event_changed"))
+    storedApproval(s, id)
+    await expect(executor.execute(id)).resolves.toEqual({
+      ok: false,
+      code: "event_changed",
+    })
+    expect(
+      s.db.prepare("SELECT state FROM intents WHERE id=?").get(id)
+    ).toEqual({ state: "failed" })
+  })
   test("transport rejects mismatched kinds, operations and output", async () => {
     const requests: GateAppleRequest[] = []
     const transport = createAppleTransport((request) => {

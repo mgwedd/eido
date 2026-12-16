@@ -85,6 +85,13 @@ public let completedSinceLimit: TimeInterval = 366 * 86400
         // them updates, so neither is part of an approved field replacement.
         guard !existing.recurring, !existing.hasAttendees, existing.calendarId == calendarId
         else { throw HelperFailure.unsupportedEvent }
+        // The update replaces every field, so an edit made after it was proposed would be lost:
+        // refuse when the event's last-modified time is not the one the proposal read.
+        if let expected = a.modifiedAt.flatMap(Dates.parse),
+          existing.modifiedAt.flatMap(Dates.parse) != expected
+        {
+          throw HelperFailure.eventChanged
+        }
       }
       let value = EventValue(
         id: a.id ?? "", calendarId: calendarId, title: title, start: start, end: end,
