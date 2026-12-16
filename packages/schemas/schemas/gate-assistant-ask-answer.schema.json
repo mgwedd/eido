@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateAssistantAskAnswer",
-  "description": "Core's answer to an ask job (#1338): the status and answer text of core's Ask, run on the local model only. Only the answer text; no citations, sources, excerpts or coverage. The gate refuses an answer over its size limit, one its sensitivity rules flag, and one that carries an address or raw mail headers before a remote client sees it.",
+  "description": "Core's answer to an ask job (#1338): the status and answer text of core's Ask, run on the local model only. Only the answer text; no citations, sources, excerpts or coverage. `withheld` (with an empty answer) means core held back an answer that repeats its source material word for word. The gate refuses an answer over its size limit, one its sensitivity rules flag, and one that carries an address or raw mail headers before a remote client sees it.",
   "type": "object",
   "properties": {
     "status": {
       "type": "string",
-      "enum": ["answered", "no_match", "refused"]
+      "enum": ["answered", "no_match", "refused", "withheld"]
     },
     "answer": {
       "type": "string",

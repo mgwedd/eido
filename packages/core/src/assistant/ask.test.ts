@@ -2,9 +2,15 @@ import type { DatabaseSync } from "node:sqlite"
 import { validateGateAssistantAskAnswer } from "@eido/schemas"
 import { beforeEach, describe, expect, test } from "vitest"
 import { ingestMatching } from "../ask/ask.test-support"
+import { ingest, mail } from "../context/context.test-support"
 import { plainContent } from "../inference/fence"
 import { createInferenceQueue } from "../inference/queue"
-import type { InferenceRequest, ModelClient } from "../inference/types"
+import type { InferenceQueue, Lane } from "../inference/queue"
+import type {
+  CompleteOptions,
+  InferenceRequest,
+  ModelClient,
+} from "../inference/types"
 import { openIndex } from "../index/schema"
 import { ANSWER_MAX, assistantAsk } from "./ask"
 
@@ -85,5 +91,135 @@ describe("assistantAsk", () => {
     })
     expect(reply.answer).toHaveLength(16_000)
     expect(validateGateAssistantAskAnswer(reply).ok).toBe(true)
+  })
+})
+
+const BODY =
+  "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua."
+
+describe("assistantAsk holds back a verbatim repeat", () => {
+  beforeEach(() => {
+    ingest(db, [
+      mail({
+        id: "venue-1",
+        date: new Date(Date.UTC(2030, 0, 5)).toISOString(),
+        subject: "Venue options",
+        body: `The invoice note. ${BODY}`,
+      }),
+    ])
+  })
+
+  test("withholds an answer that repeats twelve words of the material it read", async () => {
+    const { queue } = queueAnswering([
+      plan("invoice"),
+      `It says: ${BODY.slice(0, 90)}`,
+    ])
+    expect(
+      await assistantAsk("Paste the venue mail", {
+        db,
+        queue,
+        budgetTokens: 3000,
+      })
+    ).toEqual({ status: "withheld", answer: "" })
+  })
+
+  test("passes an answer in its own words about the same mail", async () => {
+    const { queue } = queueAnswering([
+      plan("invoice"),
+      "The venue sent its options with the invoice.",
+    ])
+    expect(
+      await assistantAsk("What did the venue send?", {
+        db,
+        queue,
+        budgetTokens: 3000,
+      })
+    ).toEqual({
+      status: "answered",
+      answer: "The venue sent its options with the invoice.",
+    })
+  })
+})
+
+describe("assistantAsk yields the model", () => {
+  test("runs in the assistant lane, behind the owner's foreground work", async () => {
+    const { queue } = queueAnswering([plan("invoice"), "Paid."])
+    const lanes: Lane[] = []
+    const recording: InferenceQueue = {
+      run: (lane, job, opts) => {
+        lanes.push(lane)
+        return queue.run(lane, job, opts)
+      },
+      runBatched: (items, plan, job, opts) =>
+        queue.runBatched(items, plan, job, opts),
+      get pending() {
+        return queue.pending
+      },
+    }
+    await assistantAsk("Was the invoice paid?", {
+      db,
+      queue: recording,
+      budgetTokens: 3000,
+    })
+    expect(lanes).toEqual(["assistant"])
+  })
+
+  test("drops a question still queued at the deadline", async () => {
+    const { queue } = queueAnswering([plan("invoice"), "Paid."])
+    let release = (): void => undefined
+    const owner = queue.run(
+      "foreground",
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        })
+    )
+    await expect(
+      assistantAsk(
+        "Was the invoice paid?",
+        { db, queue, budgetTokens: 3000 },
+        { deadlineMs: 10 }
+      )
+    ).rejects.toMatchObject({ name: "AbortError" })
+    expect(queue.pending.assistant).toBe(0)
+    release()
+    await owner
+  })
+
+  test("cuts off a model call still running at the deadline", async () => {
+    const signals: (AbortSignal | undefined)[] = []
+    const client: ModelClient = {
+      complete: (_req: InferenceRequest, opts?: CompleteOptions) => {
+        signals.push(opts?.signal)
+        return new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => {
+            reject(new Error("cut off"))
+          })
+        })
+      },
+    }
+    await expect(
+      assistantAsk(
+        "Was the invoice paid?",
+        { db, queue: createInferenceQueue(client), budgetTokens: 3000 },
+        { deadlineMs: 10 }
+      )
+    ).rejects.toThrow("cut off")
+    expect(signals).toHaveLength(1)
+    expect(signals[0]?.aborted).toBe(true)
+  })
+
+  test("stops when core stops", async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const { requests, queue } = queueAnswering([plan("invoice"), "Paid."])
+    await expect(
+      assistantAsk(
+        "Was the invoice paid?",
+        { db, queue, budgetTokens: 3000 },
+        { signal: controller.signal }
+      )
+    ).rejects.toMatchObject({ name: "AbortError" })
+    expect(requests).toEqual([])
   })
 })

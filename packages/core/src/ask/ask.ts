@@ -456,6 +456,10 @@ async function run(
     zoomFacts
   )
 
+  deps.onMaterial?.(
+    plainContent([...summaryParts, ...packParts(pack)], ESTIMATE_BOUNDARY)
+  )
+
   // Step 2: the model answers from the pack.
   let answered
   const onText = deps.onText
@@ -585,9 +589,10 @@ async function run(
  * it waits at most for one running job.
  */
 export function ask(question: string, deps: AskDeps): Promise<AskResult> {
-  // A remote assistant's question is always a search: no notes lookup, settings or routing.
+  // A remote assistant's question is always a search: no notes lookup, settings or routing. It
+  // waits behind the owner's foreground work, not beside it.
   if (deps.fenceQuestion === true)
-    return deps.queue.run("foreground", (client) => run(question, deps, client))
+    return deps.queue.run("assistant", (client) => run(question, deps, client))
   // The notes lookup reads every note, so a thread bound to a collection searches instead.
   if (deps.collectionId === undefined && isDirectNoteLookup(question)) {
     return directNoteLookup(question, deps)

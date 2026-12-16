@@ -1622,23 +1622,28 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   // The remote assistant's jobs (#1337): core polls the gate and answers from its own index.
   const assistantWork = startAssistantWork({
     client: createAssistantWorkClient({ socketPath: config.gateSocket }),
-    handle: async (job) => {
+    handle: async (job, signal) => {
       switch (job.kind) {
         case "reply_tracking":
           return replyTracking(db, new Date())
         case "ask":
-          // Local model only (#1338): the question came from outside, and the answer leaves.
-          return assistantAsk(job.question, {
-            db,
-            queue: await model.getLocalQueue(),
-            budgetTokens: Math.max(
-              1,
-              Math.min(
-                ASK_CONTEXT_BUDGET_TOKENS,
-                Math.floor(model.getContextTokens() / 2)
-              )
-            ),
-          })
+          // Local model only (#1338): the question came from outside, and the answer leaves. It
+          // stops at the gate's deadline, or when core stops.
+          return assistantAsk(
+            job.question,
+            {
+              db,
+              queue: await model.getLocalQueue(),
+              budgetTokens: Math.max(
+                1,
+                Math.min(
+                  ASK_CONTEXT_BUDGET_TOKENS,
+                  Math.floor(model.getContextTokens() / 2)
+                )
+              ),
+            },
+            { signal }
+          )
       }
     },
     log,

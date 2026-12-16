@@ -381,9 +381,13 @@ describe("voiceQueue", () => {
     const queue: InferenceQueue = {
       run: () => Promise.reject(new Error("unused")),
       runBatched: () => Promise.reject(new Error("unused")),
-      pending: { foreground: 3, background: 2 },
+      pending: { foreground: 3, assistant: 1, background: 2 },
     }
-    expect(voiceQueue(queue).pending).toEqual({ foreground: 3, background: 2 })
+    expect(voiceQueue(queue).pending).toEqual({
+      foreground: 3,
+      assistant: 1,
+      background: 2,
+    })
   })
 })
 

@@ -4,6 +4,7 @@ import {
   createAssistantWork,
   MAX_ANSWER_BYTES,
   MAX_PENDING,
+  MAX_PENDING_ASKS,
   WorkUnavailable,
 } from "./work"
 import type { AssistantWork } from "./work"
@@ -120,6 +121,25 @@ describe("assistant work channel", () => {
     )
     work.stop()
     await Promise.all(asks)
+  })
+
+  it("refuses a question while two wait, but still takes other jobs", async () => {
+    const work = broker()
+    const asks = Array.from({ length: MAX_PENDING_ASKS }, () =>
+      work.ask({ kind: "ask", question: "q" }).catch(() => undefined)
+    )
+    await expect(work.ask({ kind: "ask", question: "q" })).rejects.toThrow(
+      "too many questions wait"
+    )
+    const other = work.ask({ kind: "reply_tracking" }).catch(() => undefined)
+    const jobs = await poll(work)
+    expect(jobs.map((entry) => entry.job.kind)).toEqual([
+      "ask",
+      "ask",
+      "reply_tracking",
+    ])
+    work.stop()
+    await Promise.all([...asks, other])
   })
 
   it("fails a job core does not answer in time, and refuses its late answer", async () => {

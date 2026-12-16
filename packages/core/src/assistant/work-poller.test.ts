@@ -221,4 +221,28 @@ describe("startAssistantWork", () => {
       ["slow", { status: "answered", answer: "Yes." }],
     ])
   })
+
+  test("hands each job a signal that aborts when the poller stops", async () => {
+    const gate = fakeGate([[job("slow")]])
+    let seen: AbortSignal | undefined
+    poller = startAssistantWork({
+      client: gate.client,
+      handle: (_work, signal) => {
+        seen = signal
+        return new Promise<AssistantWorkAnswer>((_resolve, reject) => {
+          signal.addEventListener("abort", () => {
+            reject(new Error("stopped"))
+          })
+        })
+      },
+      log: () => undefined,
+    })
+    await gate.idle
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(seen?.aborted).toBe(false)
+    await poller.stop()
+    poller = undefined
+    expect(seen?.aborted).toBe(true)
+    expect(gate.answered).toEqual([["slow", { failed: true }]])
+  })
 })

@@ -135,6 +135,12 @@ export interface AskDeps {
    */
   fenceQuestion?: boolean
   /**
+   * Called with the text of the material the answer step reads (the messages and summaries),
+   * before the model answers. The remote assistant's ask uses it to withhold an answer that
+   * repeats that material word for word.
+   */
+  onMaterial?: (text: string) => void
+  /**
    * The collection this conversation is bound to (#1303). Set, the search, its counts and the
    * citations cover only the collection's live members, and the direct notes lookup is skipped.
    */

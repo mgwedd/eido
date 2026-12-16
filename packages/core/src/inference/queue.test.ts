@@ -143,8 +143,24 @@ describe("scheduling", () => {
     void q.run("background", (c) => ask(c, "b"))
     void q.run("foreground", (c) => ask(c, "f1"))
     void q.run("foreground", (c) => ask(c, "f2"))
+    void q.run("assistant", (c) => ask(c, "a1"))
     await settle()
-    expect(q.pending).toEqual({ foreground: 2, background: 1 })
+    expect(q.pending).toEqual({ foreground: 2, assistant: 1, background: 1 })
+  })
+
+  it("runs a remote assistant's job after the owner's foreground work and before background work", async () => {
+    const stub = controllableClient()
+    const q = createInferenceQueue(stub.client)
+    const jobs = [
+      q.run("background", (c) => ask(c, "running")),
+      q.run("background", (c) => ask(c, "b")),
+      q.run("assistant", (c) => ask(c, "a")),
+      q.run("foreground", (c) => ask(c, "f")),
+    ]
+    await settle()
+    for (let i = 0; i < jobs.length; i += 1) await stub.finish()
+    await Promise.all(jobs)
+    expect(stub.started).toEqual(["running", "f", "a", "b"])
   })
 })
 
@@ -500,7 +516,7 @@ describe("localOnly", () => {
       return Promise.resolve()
     })
     await Promise.resolve()
-    expect(view.pending).toEqual({ foreground: 1, background: 0 })
+    expect(view.pending).toEqual({ foreground: 1, assistant: 0, background: 0 })
     release()
     await Promise.all([first, second])
     expect(order).toEqual(["background", "local"])

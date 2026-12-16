@@ -77,6 +77,7 @@ async function run(
 }
 
 function value(result: ToolResult): Record<string, unknown> {
+  if (result.outcome === "withheld") throw new Error(result.reason)
   if (result.outcome !== "ok") throw new Error(result.message)
   return result.value
 }

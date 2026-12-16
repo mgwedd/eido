@@ -44,6 +44,11 @@ export type WorkOptions = {
 
 /** Jobs waiting at once; a remote client cannot queue more than this. */
 export const MAX_PENDING = 8
+/**
+ * Ask jobs waiting at once. Each holds the local model for up to a minute, so a remote client's
+ * questions cannot fill MAX_PENDING and starve the quicker jobs.
+ */
+export const MAX_PENDING_ASKS = 2
 /** Jobs handed to core in one poll answer (the poll schema's maxItems). */
 export const MAX_PER_POLL = 4
 /** Core's answer body is aggregates and short subjects; anything larger is refused unread. */
@@ -101,6 +106,12 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
       return Promise.reject(new WorkUnavailable("the gate is stopping"))
     if (pending.size >= MAX_PENDING)
       return Promise.reject(new WorkUnavailable("too many requests wait"))
+    if (
+      job.kind === "ask" &&
+      [...pending.values()].filter((entry) => entry.job.kind === "ask")
+        .length >= MAX_PENDING_ASKS
+    )
+      return Promise.reject(new WorkUnavailable("too many questions wait"))
     return new Promise((resolve, reject) => {
       const id = randomUUID()
       const timer = setTimeout(() => {

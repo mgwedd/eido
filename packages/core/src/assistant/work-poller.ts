@@ -17,8 +17,10 @@ export const ABSENT_RETRY_MS = 60_000
 /** Any other failure, such as the gate restarting. */
 export const FAILED_RETRY_MS = 5_000
 
+/** Answers one job; `signal` aborts when the poller stops, so long work stops with it. */
 export type AssistantWorkHandler = (
-  job: AssistantWorkJob["job"]
+  job: AssistantWorkJob["job"],
+  signal: AbortSignal
 ) => AssistantWorkAnswer | Promise<AssistantWorkAnswer>
 
 export type AssistantWorkPoller = { stop: () => Promise<void> }
@@ -48,7 +50,7 @@ export function startAssistantWork(options: {
   const answerJob = async ({ id, job }: AssistantWorkJob): Promise<void> => {
     let answer: AssistantWorkAnswer
     try {
-      answer = await handle(job)
+      answer = await handle(job, signal)
     } catch {
       log("assistant_work.job_failed", { kind: job.kind }, "warn")
       answer = { failed: true }
