@@ -209,7 +209,9 @@ describe("opening a collection", () => {
       stubCollectionsCore({ documents: "malformed" })
       await show(<CollectionsView selectedId={TAXES_ID} />)
       await waitUntil(
-        () => textOf(container, '[role="alert"]') === "Couldn't load this collection.",
+        () =>
+          textOf(container, '[role="alert"]') ===
+          "Couldn't load this collection.",
         "no alert"
       )
     },
