@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { DatabaseSync } from "node:sqlite"
 import {
+  createAssistantWorkClient,
   createAuditClient,
   createInferenceClient,
   createIntentClient,
@@ -15,6 +16,8 @@ import {
   createSettingsClient,
 } from "@eido/gate"
 import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
+import { replyTracking } from "./assistant/replies"
+import { startAssistantWork } from "./assistant/work-poller"
 import { createFilesFacade } from "./connectors/files/reads"
 import { createMessagesSyncRuntime } from "./connectors/messages"
 import type { FilesFacade } from "./connectors/files/reads"
@@ -55,7 +58,7 @@ import type { SimpleFinAccountsDeps } from "./api/simplefin-accounts-route"
 import { createConfirmCardResolver } from "./api/confirm-card-route"
 import type { ConfirmCardResolver } from "./api/confirm-card-route"
 import { createProposer } from "./api/proposal-route"
-import type { ProposalRouteDeps } from "./api/proposal-route"
+import type { ProposalRouteDeps, Proposer } from "./api/proposal-route"
 import { createReplyDrafter } from "./api/reply-draft-route"
 import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
 import { emailConnectorChoices } from "./propose/email-connectors"
@@ -1598,6 +1601,17 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         }),
     }
   )
+  // The remote assistant's jobs (#1337): core polls the gate and answers from its own index.
+  const assistantWork = startAssistantWork({
+    client: createAssistantWorkClient({ socketPath: config.gateSocket }),
+    handle: (job) => {
+      switch (job.kind) {
+        case "reply_tracking":
+          return replyTracking(db, new Date())
+      }
+    },
+    log,
+  })
   log("started", {
     dataDir: config.dataDir,
     db: config.dbPath,
@@ -1655,6 +1669,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       clearInterval(triageTimer)
       extractionAbort.abort()
       brief.stop()
+      await assistantWork.stop()
       await brief.whenIdle()
       await gmailTimer?.inFlight()
       await protonTimer?.inFlight()
@@ -1718,11 +1733,15 @@ export async function serveDataPlane(
             return askPipeline(question, plane.db, await getQueue(), {
               digest: await getDigestService(),
               settings,
-              routing: askRouting(plane.settingsRoutes.inference, {
-                leanings: NO_LEANINGS,
-                budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
-                ...onText,
-              }),
+              routing: askRouting(
+                plane.settingsRoutes.inference,
+                {
+                  leanings: NO_LEANINGS,
+                  budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
+                  ...onText,
+                },
+                proposeFromText
+              ),
               ...onText,
             })
           }
@@ -1774,11 +1793,15 @@ export async function serveDataPlane(
               plane.settingsRoutes.inference,
               {
                 // The question was just stored, so the leanings count it.
-                leanings: computeLeanings(conversation),
+                leanings: computeLeanings(
+                  conversation,
+                  conversation.leaningsResetAt()
+                ),
                 conversation: compacted.turns,
                 budgetTokens: askBudgetTokens,
                 ...onText,
               },
+              proposeFromText,
               {
                 turns: priorTurns,
                 ...(digest === undefined ? {} : { digest: digest.text }),
@@ -1994,8 +2017,10 @@ const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
  * Turn routing for an Ask (#1286): a chat route is answered by one local `ask.chat` call, and a
  * search route still runs the plan step whenever a signed assignment sends `ask.plan` to a bucket,
  * so the router never takes over a request the owner assigned. Failing to read the buckets counts
- * as no assignment: the router's plan is local. `history` (recent raw turns and the stored digest)
- * goes to the router only (#1293); the plan step never receives a prior turn.
+ * as no assignment: the router's plan is local. An owner's propose route goes to the proposer behind
+ * POST /proposals (#1295), which only queues intents for approval.
+ * `history` (recent raw turns and the stored digest) goes to the router only (#1293); the plan
+ * step never receives a prior turn.
  */
 function askRouting(
   inference: InferenceRoutesReader,
@@ -2005,11 +2030,13 @@ function askRouting(
     budgetTokens: number
     onText?: (delta: string) => void
   },
+  propose: Proposer | undefined,
   history?: RouteHistory
 ): AskRoutingDeps {
   return {
     ...(history === undefined ? {} : { history }),
     chat: (question, _topic, client) => runChat(question, chat, client),
+    ...(propose === undefined ? {} : { propose: (text) => propose(text) }),
     planAssigned: async () =>
       (await inference.routes()).buckets.some((bucket) =>
         bucket.kinds.includes("ask.plan")

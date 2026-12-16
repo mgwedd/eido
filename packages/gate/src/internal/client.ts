@@ -149,7 +149,7 @@ export type Answer = { status: number; body: unknown }
 const DEFAULT_TIMEOUT_MS = 2000
 
 export function call(
-  options: Required<IntentClientOptions>,
+  options: Required<IntentClientOptions> & { signal?: AbortSignal },
   method: "GET" | "POST",
   path: string,
   body?: unknown
@@ -164,7 +164,13 @@ export function call(
         socketPath: options.socketPath,
         path,
         method,
-        signal: AbortSignal.timeout(options.timeoutMs),
+        signal:
+          options.signal === undefined
+            ? AbortSignal.timeout(options.timeoutMs)
+            : AbortSignal.any([
+                AbortSignal.timeout(options.timeoutMs),
+                options.signal,
+              ]),
         headers: {
           ...(trace === null ? {} : { [TRACE_HEADER]: trace }),
           ...(text === undefined

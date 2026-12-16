@@ -7,6 +7,7 @@ public enum HelperFailure: String, Error, Encodable {
   case notFound = "not_found"
   case readOnly = "read_only"
   case unsupportedEvent = "unsupported_event"
+  case eventChanged = "event_changed"
   case unavailable
 }
 
@@ -45,6 +46,7 @@ public struct Arguments: Decodable {
   public let notes: String?
   public let due: String?
   public let completedSince: String?
+  public let modifiedAt: String?
 }
 
 public enum Dates {
@@ -196,7 +198,7 @@ public struct Request: Decodable {
       optional = ["location", "notes"]
     case .updateEvent:
       required = ["id", "calendarId", "title", "start", "end", "allDay"]
-      optional = ["location", "notes"]
+      optional = ["location", "notes", "modifiedAt"]
     case .createReminder:
       required = ["listId", "title"]
       optional = ["notes", "due"]
@@ -221,7 +223,9 @@ public struct Request: Decodable {
         else { throw HelperFailure.invalidRequest }
       }
     }
-    for date in [args.start, args.end, args.due, args.completedSince].compactMap({ $0 }) {
+    for date in [args.start, args.end, args.due, args.completedSince, args.modifiedAt].compactMap({
+      $0
+    }) {
       guard Dates.parse(date) != nil else { throw HelperFailure.invalidRequest }
     }
     if args.allDay == true {

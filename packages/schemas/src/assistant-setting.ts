@@ -24,6 +24,7 @@ export const ASSISTANT_SURFACES = [
   "calendar",
   "reminders",
   "proposals",
+  "replies",
 ] as const
 export type AssistantSurface = (typeof ASSISTANT_SURFACES)[number]
 export const DEFAULT_ASSISTANT_SURFACES: readonly AssistantSurface[] =

@@ -92,7 +92,11 @@ describe("defaults", () => {
   it("offers every low-sensitivity tool when nothing is signed, each proposal asking for the passkey", () => {
     const db = openDb()
     expect(approvedAssistantAccess(db)).toEqual({ tools: [] })
-    expect(names(db)).toEqual(ASSISTANT_TOOLS.map((tool) => tool.name))
+    expect(names(db)).toEqual(
+      ASSISTANT_TOOLS.filter((tool) => tool.name !== "reply_tracking").map(
+        (tool) => tool.name
+      )
+    )
     for (const grant of grantedTools(db, ALL))
       expect(grant.approval).toBe("each")
     db.close()
@@ -302,7 +306,10 @@ describe("a tool whose connector is off", () => {
   })
 
   it("names a connector on every tool that reads or proposes through one", () => {
+    // Status tools read the gate's own tables; reply tracking reads core's index.
     for (const tool of ASSISTANT_TOOLS)
-      expect(tool.connector === undefined).toBe(tool.surface === "status")
+      expect(tool.connector === undefined).toBe(
+        tool.surface === "status" || tool.surface === "replies"
+      )
   })
 })

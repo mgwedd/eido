@@ -131,6 +131,12 @@ const ROUTE_PERMISSIONS: readonly {
     anyOf: ["connector:update"],
   },
   { methods: ["POST"], path: /^\/ask$/, anyOf: ["ask:query"] },
+  // Counts Ask's leanings again from now (#1298); no turn is deleted.
+  {
+    methods: ["POST"],
+    path: /^\/ask\/leanings\/reset$/,
+    anyOf: ["ask:query"],
+  },
   // A voice turn is an ask: it runs no write, and its proposals still need the owner's signature.
   { methods: ["POST"], path: /^\/voice\/turn$/, anyOf: ["ask:query"] },
   { methods: ["POST"], path: /^\/replies\/draft$/, anyOf: ["draft:create"] },

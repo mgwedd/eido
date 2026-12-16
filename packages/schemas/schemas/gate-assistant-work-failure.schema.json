@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantWorkFailure",
+  "description": "Core's answer to a job it could not compute (#1337). It carries no reason: the gate tells the remote client only that eido could not answer, and core logs the cause on the Mac.",
+  "type": "object",
+  "properties": {
+    "failed": { "const": true }
+  },
+  "required": ["failed"],
+  "additionalProperties": false
+}

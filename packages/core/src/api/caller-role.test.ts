@@ -176,6 +176,7 @@ describe("permissionsFor", () => {
     ["POST", "/connectors/simplefin/sync", ["connector:update"]],
     ["PUT", "/connectors/simplefin/assignments", ["connector:update"]],
     ["POST", "/ask", ["ask:query"]],
+    ["POST", "/ask/leanings/reset", ["ask:query"]],
     ["POST", "/voice/turn", ["ask:query"]],
     ["POST", "/replies/draft", ["draft:create"]],
     ["POST", "/proposals", ["ask:query"]],
