@@ -37,6 +37,12 @@ export type {
   AppleClient,
   SettingsClient,
 } from "./internal/client"
+export { createAssistantWorkClient } from "./internal/work-client"
+export type {
+  AssistantWorkAnswer,
+  AssistantWorkClient,
+  AssistantWorkJob,
+} from "./internal/work-client"
 export {
   RemoteInferenceError,
   createInferenceClient,

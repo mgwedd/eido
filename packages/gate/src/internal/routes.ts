@@ -62,6 +62,7 @@ import type { MessagesSendRefusalCode } from "./messages/refusal"
 import type { SupervisorClient } from "./supervisor-client"
 import type { Vault } from "./vault/vault"
 import type { WebAuthnConfig } from "./webauthn"
+import type { AssistantWork } from "./assistant/work"
 
 // The gate's routes. The data-plane listener serves the intent API (propose, and three
 // read-only views without payload bodies), connector health, and POST /audit, which appends one
@@ -481,10 +482,13 @@ export function dataPlaneHandler(
   mail?: MailReads,
   execute?: (id: string) => Promise<ExecutionResult>,
   things?: ThingsReads,
-  apple?: AppleReads
+  apple?: AppleReads,
+  assistantWork?: AssistantWork
 ): Handler {
   return async (request) => {
     const state = gate()
+    const workReply = assistantWork?.route(request)
+    if (workReply !== undefined) return workReply
     const fileReply = await fileReadRoute(request, state.files)
     if (fileReply !== undefined) return fileReply
     const restore = restoreTrashRoute(request, state)
