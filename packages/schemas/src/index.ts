@@ -201,6 +201,7 @@ export {
   validateCoreApiTodayEvents,
   validateCoreApiBrief,
   validateCoreApiMailSignals,
+  validateCoreApiAskLeanings,
   validateCoreApiConversationSearch,
   validateCoreApiConversationGet,
   validateCoreApiConversationList,

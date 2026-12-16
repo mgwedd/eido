@@ -4,25 +4,31 @@ import {
   type AskState,
   type ProposalState,
 } from "../components/ask-view"
+import type { AskTurn } from "../lib/ask"
 import { answered, noMatch, refused, truncated } from "./fixtures/ask"
 import { describeStates } from "./render-states"
 
 function render(
   state: AskState,
-  proposals: Record<number, ProposalState> = {}
+  proposals: Record<number, ProposalState> = {},
+  extra: { history?: readonly AskTurn[]; offline?: boolean } = {}
 ) {
   return (
     <AskScreen
       state={state}
       proposals={proposals}
+      history={extra.history}
+      offline={extra.offline ?? false}
       input=""
       busy={state.status === "running"}
       onInput={() => {}}
       onSubmit={() => {}}
       onRetry={() => {}}
+      onCancel={() => {}}
       onPropose={() => {}}
       onSign={() => {}}
       onOpenSearch={() => {}}
+      onOpenLeanings={() => {}}
     />
   )
 }
@@ -37,7 +43,7 @@ describeStates("Ask designed states", [
     state: "running",
     render: () => render({ status: "running", question: "Find invoice" }),
     role: "status",
-    message: "Reading your mail…",
+    message: "Thinking…",
   },
   {
     state: "streaming",
@@ -48,7 +54,13 @@ describeStates("Ask designed states", [
         text: "The invoice was paid",
       }),
     role: "status",
-    message: "Reading your mail…",
+    message: "Thinking…",
+  },
+  {
+    state: "offline",
+    render: () => render({ status: "idle" }, {}, { offline: true }),
+    role: "alert",
+    message: "Ask needs a connection to the Mac.",
   },
   {
     state: "answered",
@@ -83,8 +95,7 @@ describeStates("Ask designed states", [
     state: "error / core unreachable",
     render: () => render({ status: "error", question: "Find invoice" }),
     role: "alert",
-    message:
-      "Ask could not reach the local model. Check the Mac and try again.Retry",
+    message: "The local model is not responding. Check the Mac.Retry",
   },
   {
     state: "follow-up proposing",

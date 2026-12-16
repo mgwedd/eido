@@ -8,6 +8,43 @@ import {
 import type { AskFigure, AskFollowUp, CoreApiAskResponse } from "@eido/schemas"
 import { readAskStream } from "@/lib/ask-stream"
 
+/** One finished exchange in the Ask transcript. */
+export type AskTurn = { question: string; result: CoreApiAskResponse }
+
+/** The turn in flight, or the one that failed, after the finished turns. */
+export type PendingAsk =
+  | { status: "running"; question: string; text?: string }
+  | { status: "error"; question: string }
+
+/** What the screen shows for the latest turn: nothing yet, one in flight, a failure, or its answer. */
+export type AskState =
+  | { status: "idle" }
+  | { status: "running"; question: string; text?: string }
+  | { status: "error"; question: string }
+  | { status: "ready"; question: string; result: CoreApiAskResponse }
+
+/**
+ * Splits the transcript for the screen: the earlier turns, and the latest turn's state. A pending
+ * turn is the latest; otherwise the last finished turn is.
+ */
+export function screenState(
+  turns: readonly AskTurn[],
+  pending: PendingAsk | undefined
+): { history: readonly AskTurn[]; state: AskState } {
+  if (pending !== undefined) return { history: turns, state: pending }
+  const last = turns.at(-1)
+  if (last === undefined) return { history: [], state: { status: "idle" } }
+  return {
+    history: turns.slice(0, -1),
+    state: { status: "ready", ...last },
+  }
+}
+
+/** A chat turn is a plain reply: it cites nothing, counts nothing and shows no coverage. */
+export function isChatReply(result: CoreApiAskResponse): boolean {
+  return result.route === "chat"
+}
+
 export type AskLoad =
   { status: "ready"; value: CoreApiAskResponse } | { status: "error" }
 
