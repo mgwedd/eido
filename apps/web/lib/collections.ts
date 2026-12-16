@@ -3,17 +3,26 @@ import {
   validateCoreApiCollection,
   validateCoreApiCollectionList,
   validateCoreApiConversationList,
+  validateCoreApiDocumentList,
   validateCoreApiError,
   type CoreApiCollection,
+  type CoreApiDocumentSummary,
 } from "@eido/schemas"
 
 const COLLECTIONS_URL = "/api/core/collections"
+const DOCUMENTS_URL = "/api/core/documents"
 const CONVERSATIONS_URL = "/api/core/conversations"
 
 /** Core takes at most this many documents in one membership request. */
 const MEMBERS_PER_REQUEST = 200
 
 export type Collection = CoreApiCollection
+
+/** A document in a collection, as the Documents list reads it. */
+export type Member = CoreApiDocumentSummary
+
+/** Core takes at most this many documents on one page of the Documents list. */
+const MEMBERS_PAGE = 200
 
 export type CreateResult =
   | { status: "created"; collection: Collection }
@@ -67,6 +76,117 @@ export async function createCollection(name: string): Promise<CreateResult> {
       : { status: "failed" }
   } catch {
     return { status: "failed" }
+  }
+}
+
+export type RenameResult =
+  | { status: "renamed"; collection: Collection }
+  | { status: "name_taken" }
+  | { status: "failed" }
+
+/** Gives the collection a new name. Names are unique ignoring case; a clash comes back as `name_taken`. */
+export async function renameCollection(
+  collectionId: string,
+  name: string
+): Promise<RenameResult> {
+  try {
+    const response = await tracedFetch(
+      `${COLLECTIONS_URL}/${encodeURIComponent(collectionId)}`,
+      {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        cache: "no-store",
+        body: JSON.stringify({ name }),
+      }
+    )
+    const body = await readJson(response)
+    if (response.ok) {
+      const parsed = validateCoreApiCollection(body)
+      return parsed.ok
+        ? { status: "renamed", collection: parsed.value }
+        : { status: "failed" }
+    }
+    const error = validateCoreApiError(body)
+    return response.status === 409 &&
+      error.ok &&
+      error.value.error.code === "duplicate_name"
+      ? { status: "name_taken" }
+      : { status: "failed" }
+  } catch {
+    return { status: "failed" }
+  }
+}
+
+/** Archives the collection: it leaves the list, and its Ask threads stay readable. */
+export async function archiveCollection(
+  collectionId: string
+): Promise<boolean> {
+  try {
+    const response = await tracedFetch(
+      `${COLLECTIONS_URL}/${encodeURIComponent(collectionId)}`,
+      {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        cache: "no-store",
+        body: JSON.stringify({ archived: true }),
+      }
+    )
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+/** Takes the document (by sha256) out of the collection. It stays in Documents. Core treats a repeat as a no-op. */
+export async function removeDocument(
+  collectionId: string,
+  sha256: string
+): Promise<Collection | null> {
+  try {
+    const response = await tracedFetch(
+      `${COLLECTIONS_URL}/${encodeURIComponent(collectionId)}/members`,
+      {
+        method: "DELETE",
+        headers: JSON_HEADERS,
+        cache: "no-store",
+        body: JSON.stringify({ sha256s: [sha256] }),
+      }
+    )
+    if (!response.ok) return null
+    const parsed = validateCoreApiCollection(await readJson(response))
+    return parsed.ok ? parsed.value : null
+  } catch {
+    return null
+  }
+}
+
+/** Every live document in the collection, newest first, or null when core could not be read. */
+export async function loadMembers(
+  collectionId: string,
+  signal: AbortSignal
+): Promise<Member[] | null> {
+  try {
+    const members: Member[] = []
+    let offset = 0
+    for (;;) {
+      const params = new URLSearchParams({
+        collection: collectionId,
+        limit: String(MEMBERS_PAGE),
+        offset: String(offset),
+      })
+      const response = await tracedFetch(`${DOCUMENTS_URL}?${params}`, {
+        cache: "no-store",
+        signal,
+      })
+      if (!response.ok) return null
+      const parsed = validateCoreApiDocumentList(await readJson(response))
+      if (!parsed.ok) return null
+      members.push(...parsed.value.documents)
+      if (parsed.value.nextOffset === null) return members
+      offset = parsed.value.nextOffset
+    }
+  } catch {
+    return null
   }
 }
 
