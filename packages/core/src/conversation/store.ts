@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import type { AskRoute } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { deriveDigestFingerprint, fingerprintTurns } from "./fingerprint"
 import type { SummaryStart } from "./compact"
@@ -34,7 +35,10 @@ export interface ConversationStore {
   }): Promise<ConversationInfo>
   /** The conversation's row, or undefined when it does not exist. */
   getConversation(conversationId: string): ConversationInfo | undefined
-  /** Add a raw turn, once. It is never edited or deleted. Creates the conversation on its first turn. */
+  /**
+   * Add a raw turn, once. It is never edited or deleted. Creates the conversation on its first
+   * turn. An assistant turn may carry the `route` Ask took.
+   */
   appendTurn(conversationId: string, turn: RawTurn): Promise<void>
   /** The raw turns of a conversation in order; empty when it does not exist. */
   getTurns(conversationId: string): RawTurn[]
@@ -88,15 +92,26 @@ function readSources(json: string): string[] {
     : []
 }
 
+const ROUTES = [
+  "search",
+  "read",
+  "propose",
+  "chat",
+] as const satisfies readonly AskRoute[]
+
 function toTurn(row: Record<string, unknown>): RawTurn {
+  const route = ROUTES.find((r) => r === row["route"])
   return {
     id: String(row["id"]),
     role: row["role"] === "assistant" ? "assistant" : "user",
     text: String(row["text"]),
     at: String(row["at"]),
     sources: readSources(String(row["sources_json"])),
+    ...(route === undefined ? {} : { route }),
   }
 }
+
+const TURN_COLUMNS = "id, role, text, at, sources_json, route"
 
 function toConversation(row: Record<string, unknown>): ConversationInfo {
   const collectionId = row["collection_id"]
@@ -146,7 +161,7 @@ export function createConversationStore(
   function getTurns(conversationId: string): RawTurn[] {
     return db
       .prepare(
-        "SELECT id, role, text, at, sources_json FROM conversation_turns WHERE conversation_id = ? ORDER BY seq"
+        `SELECT ${TURN_COLUMNS} FROM conversation_turns WHERE conversation_id = ? ORDER BY seq`
       )
       .all(conversationId)
       .map(toTurn)
@@ -241,7 +256,7 @@ export function createConversationStore(
             .get(conversationId)?.["next"] ?? 0
         )
         db.prepare(
-          "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json) VALUES (?, ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json, route) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
         ).run(
           turn.id,
           conversationId,
@@ -249,7 +264,8 @@ export function createConversationStore(
           turn.role,
           turn.text,
           turn.at,
-          JSON.stringify(turn.sources)
+          JSON.stringify(turn.sources),
+          turn.route ?? null
         )
         db.prepare(
           "UPDATE conversations SET last_activity_at = ? WHERE id = ?"
@@ -274,7 +290,7 @@ export function createConversationStore(
       }
       return db
         .prepare(
-          "SELECT id, role, text, at, sources_json FROM conversation_turns WHERE role = 'user' ORDER BY at, conversation_id, seq"
+          `SELECT ${TURN_COLUMNS} FROM conversation_turns WHERE role = 'user' ORDER BY at, conversation_id, seq`
         )
         .all()
         .map(toTurn)

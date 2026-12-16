@@ -32,7 +32,7 @@ import { ask } from "./ask/ask"
 import { computeLeanings } from "./ask/capabilities"
 import type { Leanings } from "./ask/capabilities"
 import { runChat } from "./ask/chat"
-import type { AskDeps, AskRoutingDeps } from "./ask/types"
+import type { AskDeps, AskRoutingDeps, RouteHistory } from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
 import { voiceTurn as runVoiceTurn } from "./ask/voice"
@@ -1750,6 +1750,7 @@ export async function serveDataPlane(
             return compactAskResult(command.reply)
           }
           const priorTurns = conversation.getTurns(conversationId)
+          const digest = conversation.getConversationDigest(conversationId)
           await conversation.appendTurn(conversationId, {
             id: randomUUID(),
             role: "user",
@@ -1769,13 +1770,20 @@ export async function serveDataPlane(
             allocateSourceTag: (sourceRef) =>
               conversation.allocateSourceTag(conversationId, sourceRef),
             settings,
-            routing: askRouting(plane.settingsRoutes.inference, {
-              // The question was just stored, so the leanings count it.
-              leanings: computeLeanings(conversation),
-              conversation: compacted.turns,
-              budgetTokens: askBudgetTokens,
-              ...onText,
-            }),
+            routing: askRouting(
+              plane.settingsRoutes.inference,
+              {
+                // The question was just stored, so the leanings count it.
+                leanings: computeLeanings(conversation),
+                conversation: compacted.turns,
+                budgetTokens: askBudgetTokens,
+                ...onText,
+              },
+              {
+                turns: priorTurns,
+                ...(digest === undefined ? {} : { digest: digest.text }),
+              }
+            ),
             ...(collectionId === null ? {} : { collectionId }),
             ...onText,
           })
@@ -1785,6 +1793,7 @@ export async function serveDataPlane(
             text: result.answer,
             at: new Date().toISOString(),
             sources: result.citations.map((citation) => citation.tag),
+            ...(result.route === undefined ? {} : { route: result.route }),
           })
           return result
         }
@@ -1980,7 +1989,8 @@ const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
  * Turn routing for an Ask (#1286): a chat route is answered by one local `ask.chat` call, and a
  * search route still runs the plan step whenever a signed assignment sends `ask.plan` to a bucket,
  * so the router never takes over a request the owner assigned. Failing to read the buckets counts
- * as no assignment: the router's plan is local.
+ * as no assignment: the router's plan is local. `history` (recent raw turns and the stored digest)
+ * goes to the router only (#1293); the plan step never receives a prior turn.
  */
 function askRouting(
   inference: InferenceRoutesReader,
@@ -1989,9 +1999,11 @@ function askRouting(
     conversation?: readonly Turn[]
     budgetTokens: number
     onText?: (delta: string) => void
-  }
+  },
+  history?: RouteHistory
 ): AskRoutingDeps {
   return {
+    ...(history === undefined ? {} : { history }),
     chat: (question, _topic, client) => runChat(question, chat, client),
     planAssigned: async () =>
       (await inference.routes()).buckets.some((bucket) =>

@@ -88,6 +88,7 @@ export function conversationGetRoute(
       sources: turn.sources,
       digested: isDigested,
       digest: isDigested,
+      ...(turn.route === undefined ? {} : { route: turn.route }),
     }
   })
 
