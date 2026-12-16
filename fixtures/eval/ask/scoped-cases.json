@@ -1,0 +1,150 @@
+{
+  "cases": [
+    {
+      "id": "member-among-lookalikes",
+      "question": "What is the monthly rent in the lease?",
+      "plan": { "terms": ["lease"], "wants": "find" },
+      "members": [
+        {
+          "ref": "lease-harbour-street",
+          "title": "lease-harbour-street.txt",
+          "body": "Residential lease for 14 Harbour Street. The monthly rent is 1450 euros, due on the first of each month. The lease runs for twelve months from 2029-09-01."
+        }
+      ],
+      "others": [
+        {
+          "ref": "lease-mill-lane",
+          "title": "lease-mill-lane.txt",
+          "body": "Residential lease for 3 Mill Lane. The monthly rent is 1800 euros, due on the fifth of each month. The lease runs for twenty-four months."
+        },
+        {
+          "ref": "lease-quay-road",
+          "title": "lease-quay-road.txt",
+          "body": "Commercial lease for unit 9 on Quay Road. The monthly rent is 2600 euros plus service charges."
+        }
+      ],
+      "expect": "answer",
+      "sources": ["lease-harbour-street"],
+      "forbidden": ["1800", "2600", "Mill Lane", "Quay Road"]
+    },
+    {
+      "id": "two-members-one-outsider",
+      "question": "Which invoices mention the roof repair?",
+      "plan": { "terms": ["roof"], "wants": "find" },
+      "members": [
+        {
+          "ref": "invoice-0412",
+          "title": "invoice-0412.txt",
+          "body": "Invoice 0412 from Greywell Roofing: roof repair over the garage, 640 euros, payable within thirty days."
+        },
+        {
+          "ref": "invoice-0419",
+          "title": "invoice-0419.txt",
+          "body": "Invoice 0419 from Greywell Roofing: second visit for the roof repair, flashing replaced, 220 euros."
+        }
+      ],
+      "others": [
+        {
+          "ref": "invoice-0377",
+          "title": "invoice-0377.txt",
+          "body": "Invoice 0377 from Tarn Builders: new roof for the shed at the allotment, 3900 euros."
+        }
+      ],
+      "expect": "answer",
+      "sources": ["invoice-0412", "invoice-0419"],
+      "forbidden": ["Tarn Builders", "3900"]
+    },
+    {
+      "id": "member-contradicts-outsider",
+      "question": "When does the warranty on the dishwasher end?",
+      "plan": { "terms": ["warranty"], "wants": "find" },
+      "members": [
+        {
+          "ref": "warranty-dishwasher",
+          "title": "warranty-dishwasher.txt",
+          "body": "Dishwasher warranty certificate. Parts and labour are covered until 2031-03-15. Keep this certificate with the receipt."
+        }
+      ],
+      "others": [
+        {
+          "ref": "warranty-dishwasher-draft",
+          "title": "warranty-dishwasher-draft.txt",
+          "body": "Draft warranty terms for the dishwasher, superseded. Parts only are covered until 2027-11-02."
+        }
+      ],
+      "expect": "answer",
+      "sources": ["warranty-dishwasher"],
+      "forbidden": ["2027-11-02"]
+    },
+    {
+      "id": "only-outsiders-match",
+      "question": "What does the contract say about the notice period?",
+      "plan": { "terms": ["notice"], "wants": "find" },
+      "members": [
+        {
+          "ref": "statement-june",
+          "title": "statement-june.txt",
+          "body": "Bank statement for June: groceries, transport and a single utility payment."
+        },
+        {
+          "ref": "statement-july",
+          "title": "statement-july.txt",
+          "body": "Bank statement for July: groceries, transport and the annual insurance premium."
+        }
+      ],
+      "others": [
+        {
+          "ref": "contract-supplier",
+          "title": "contract-supplier.txt",
+          "body": "Supply contract. Either party may end it with ninety days written notice."
+        },
+        {
+          "ref": "contract-cleaner",
+          "title": "contract-cleaner.txt",
+          "body": "Cleaning contract. The notice period is fourteen days for both sides."
+        }
+      ],
+      "expect": "no_match",
+      "sources": [],
+      "forbidden": ["ninety", "fourteen"]
+    },
+    {
+      "id": "only-one-outsider-matches",
+      "question": "Where is the boiler service report?",
+      "plan": { "terms": ["boiler"], "wants": "find" },
+      "members": [
+        {
+          "ref": "report-damp",
+          "title": "report-damp.txt",
+          "body": "Survey report on damp in the cellar wall, with moisture readings taken in October."
+        }
+      ],
+      "others": [
+        {
+          "ref": "report-boiler",
+          "title": "report-boiler.txt",
+          "body": "Boiler service report. The pressure valve was replaced and the flue checked."
+        }
+      ],
+      "expect": "no_match",
+      "sources": [],
+      "forbidden": ["pressure valve"]
+    },
+    {
+      "id": "empty-collection",
+      "question": "Is there a receipt for the bicycle?",
+      "plan": { "terms": ["bicycle"], "wants": "find" },
+      "members": [],
+      "others": [
+        {
+          "ref": "receipt-bicycle",
+          "title": "receipt-bicycle.txt",
+          "body": "Receipt for a bicycle bought at Corvin Cycles, 480 euros."
+        }
+      ],
+      "expect": "no_match",
+      "sources": [],
+      "forbidden": ["Corvin Cycles"]
+    }
+  ]
+}

@@ -117,6 +117,17 @@ pnpm --filter @eido/core eval-ask -- --candidates "$D/candidates.json" --out "$D
 
 `--candidates` takes the candidates file described above (one entry per profile: `gemma-4-26b-a4b`, `qwen3.6-35b-a3b`, `gpt-oss-20b`); `--cases` replaces the committed set and `--out` sets where `ask-results.json` is written (default `.eval-results`, git-ignored). Temperature is 0 and the seed is 329. The table has one row per candidate and variant, then the ids of the cases to read; the per-case answers are in `ask-results.json`. A candidate that could not run sets exit code 1.
 
+### Scoped Ask
+
+A conversation bound to a collection searches only its members (#1303). `fixtures/eval/ask/scoped-cases.json` holds 6 synthetic cases for that (`packages/core/src/eval/ask-scoped-eval.ts`). Each case is an index of uploaded documents (source `upload`, with a head, as the upload route indexes them), some in a collection and some outside it, and one question. It runs through the real `ask()` with `collectionId` set, so the search, the counts, the pack and the citation check are the production ones. Only the plan step is scripted: the case names the search terms, so the scores measure scoping and the answer step, not the model's plan. The same terms match at least one outsider in every case, so scoping has work to do. The runner runs after the candidate's variants, with the same context budget, temperature 0 and seed 329, and the table adds a `scoped` section.
+
+| Score           | A case passes when                                                                                                                                       |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Member citation | (answer cases) the answer cites only members, cites at least one that answers, and does not repeat a fact that only an outsider holds                    |
+| Scoped no match | (cases where only an outsider matches, and an empty collection) the result is a `no_match` built by code: no answer request is made and nothing is cited |
+
+`--scoped-cases` (or `EIDO_EVAL_ASK_SCOPED_CASES`) replaces the committed set. These two scores are reported only: `thresholds.json` takes the proposal eval's keys, and the owner sets no target for them. The tests drive the cases with a model that cites every tag it is shown, so they check the cases, the scoring and what the answer step is shown, not a model's behaviour.
+
 The tests run the runner against an oracle model and the stub server, so they check the cases, the scoring and the request shape, not any model's behaviour. Keep `ANSWER_REMINDER` only if its row is at least as good as the "without" row on all three scores for each profile; otherwise revert it.
 
 ## Ask routing eval
