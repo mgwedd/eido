@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, test, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import {
   MAIN_THREAD,
   activityDate,
@@ -22,7 +22,16 @@ import {
   storedConversation,
 } from "./fixtures/ask-threads"
 
-afterEach(() => vi.unstubAllGlobals())
+// Dates are shown in the owner's time zone; pin one so the expected days do not depend on the machine.
+const machineZone = process.env.TZ
+beforeEach(() => {
+  process.env.TZ = "America/Los_Angeles"
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  if (machineZone === undefined) delete process.env.TZ
+  else process.env.TZ = machineZone
+})
 const signal = () => new AbortController().signal
 
 const rental: Thread = {
@@ -95,6 +104,12 @@ describe("labels", () => {
     expect(activityDate("2030-10-16T08:00:00Z", now)).toBe("Oct 16")
     expect(activityDate("2029-03-02T08:00:00Z", now)).toBe("Mar 2, 2029")
     expect(activityDate("not a date", now)).toBeUndefined()
+  })
+  test("activityDate names the day in the owner's time zone, not UTC", () => {
+    // 03:00 UTC on Oct 17 is 20:00 on Oct 16 in Los Angeles.
+    expect(activityDate("2030-10-17T03:00:00Z", now)).toBe("Oct 16")
+    // 03:00 UTC on Jan 1 2030 is still Dec 31 2029 in Los Angeles.
+    expect(activityDate("2030-01-01T03:00:00Z", now)).toBe("Dec 31, 2029")
   })
   test("a thread's subline names its reach and, when bound, its last use", () => {
     expect(threadSubline(MAIN_THREAD, now)).toBe("All documents")

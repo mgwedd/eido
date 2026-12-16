@@ -708,6 +708,9 @@ export function AskView() {
     })
     return () => controller.abort()
   }, [threadList, threadId, transcriptKey])
+  const submitSeed = React.useEffectEvent((question: string) => {
+    void submit(question)
+  })
   React.useEffect(() => {
     seed.current ??= takeAskSeed()
     if (seed.current === undefined) return
@@ -716,10 +719,9 @@ export function AskView() {
       seed.current = undefined
       if (sent === undefined) return
       setRefused(sent.request)
-      void submit(sent.question)
+      submitSeed(sent.question)
     }, 0)
     return () => clearTimeout(timer)
-    // Runs once on mount: `submit` reads only refs and setters.
   }, [])
   React.useEffect(() => {
     if (state.status === "ready" || state.status === "error")

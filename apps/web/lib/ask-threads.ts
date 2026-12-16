@@ -109,19 +109,18 @@ export function documentsLabel(count: number): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? "document" : "documents"}`
 }
 
-/** "Oct 16"; the year is added only when the activity was in an earlier year. */
+/** "Oct 16" in the owner's time zone; the year is added only when the activity was in an earlier year. */
 export function activityDate(
   iso: string,
   now: Date = new Date()
 ): string | undefined {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return undefined
-  const sameYear = date.getUTCFullYear() === now.getUTCFullYear()
+  const sameYear = date.getFullYear() === now.getFullYear()
   return new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     ...(sameYear ? {} : { year: "numeric" }),
-    timeZone: "UTC",
   }).format(date)
 }
 
