@@ -2,12 +2,8 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { ArrowUp, Check, Search, TriangleAlert } from "lucide-react"
-import type {
-  AskSettingsProposal,
-  CoreApiAskResponse,
-  GateFileRootsRequest,
-} from "@eido/schemas"
+import { ArrowUp, Check, Search, WifiOff } from "lucide-react"
+import type { AskSettingsProposal, GateFileRootsRequest } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
@@ -24,14 +20,11 @@ import {
   InputGroupInput,
 } from "@eido/ui/components/input-group"
 import { Kbd } from "@eido/ui/components/kbd"
-import { Separator } from "@eido/ui/components/separator"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { AskSearchView } from "@/components/ask-search"
-import { InjectionFlag } from "@/components/injection-flag"
-import {
-  CitationSignalMark,
-  useMailSignalCounts,
-} from "@/components/mail-signals"
+import { AskReply, QuestionBubble } from "@/components/ask-turn"
+import { useMailSignalCounts } from "@/components/mail-signals"
+import { useReachability } from "@/components/reachability"
 import {
   ASK_ROUTE,
   isSearchRoute,
@@ -44,11 +37,12 @@ import { takeAskSeed } from "@/lib/ask-seed"
 import { ASK_INPUT_ID, consumeAskFocus } from "@/lib/shortcuts"
 import {
   actionableFollowUps,
-  answerParts,
-  computedFigures,
-  FIGURE_LABELS,
   loadAnswer,
+  screenState,
   submitFollowUp,
+  type AskState,
+  type AskTurn,
+  type PendingAsk,
   type ProposalLoad,
 } from "@/lib/ask"
 import {
@@ -59,76 +53,8 @@ import {
 } from "@/lib/ask-settings"
 import { REVIEW_EDITED_URL, saveDraft } from "@/lib/file-roots-draft"
 
-export type AskState =
-  | { status: "idle" }
-  | { status: "running"; question: string; text?: string }
-  | { status: "error"; question: string }
-  | { status: "ready"; question: string; result: CoreApiAskResponse }
+export type { AskState }
 export type ProposalState = ProposalLoad | { status: "proposing" }
-
-function SourceList({
-  result,
-  signalCounts,
-}: {
-  result: CoreApiAskResponse
-  signalCounts: ReadonlyMap<string, number>
-}) {
-  return (
-    <Card className="min-w-0 self-start">
-      <CardHeader>
-        <CardTitle>
-          <h2>Sources</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        {result.citations.length === 0 ? (
-          <p className="text-muted-foreground">No cited sources.</p>
-        ) : (
-          <ul className="flex flex-col gap-4">
-            {result.citations.map((citation, index) => (
-              <li
-                key={`${citation.tag}-${String(index)}`}
-                className="flex flex-col gap-2 break-words"
-              >
-                {index > 0 && <Separator />}
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className="font-mono text-xs"
-                    aria-label={`Source ${citation.tag}`}
-                  >
-                    [{citation.tag}]
-                  </span>
-                  <InjectionFlag
-                    variant="button"
-                    injectionSuspected={citation.injectionSuspected}
-                    reasons={citation.injectionReasons}
-                  />
-                  <CitationMark count={signalCounts.get(citation.documentId)} />
-                </div>
-                <p>{citation.title || citation.sourceRef}</p>
-                <p className="text-xs text-muted-foreground">
-                  {citation.source}
-                  {citation.occurredAt && (
-                    <>
-                      {" "}
-                      ·{" "}
-                      <time dateTime={citation.occurredAt}>
-                        {new Date(citation.occurredAt).toLocaleDateString(
-                          undefined,
-                          { year: "numeric", month: "short", day: "numeric" }
-                        )}
-                      </time>
-                    </>
-                  )}
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
 
 /** Hands the proposed folder list to the review page, which shows what the Mac finds before signing. */
 function ReviewFoldersLink({ request }: { request: GateFileRootsRequest }) {
@@ -218,37 +144,42 @@ function SettingsProposalCard({
   )
 }
 
-function CitationMark({ count }: { count: number | undefined }) {
-  return count === undefined ? null : <CitationSignalMark count={count} />
-}
-
 export function AskScreen({
   state,
+  history = [],
   input,
   proposals,
   settings = {},
   busy,
+  offline = false,
   inputRef,
   onInput,
   onSubmit,
   onRetry,
+  onCancel,
   onPropose,
   onSign,
   onOpenSearch,
   keyboardInset = 0,
   retry,
 }: {
+  /** The latest turn: idle, in flight, failed, or answered. */
   state: AskState
+  /** The turns before the latest one, oldest first. They are read only. */
+  history?: readonly AskTurn[]
   input: string
   proposals: Readonly<Record<number, ProposalState>>
   /** The settings proposal cards' ceremonies, by index in `result.proposals`. */
   settings?: Readonly<Record<number, SettingsProposalState>>
   busy: boolean
+  /** Eido cannot be reached: the question box and Ask are off. */
+  offline?: boolean
   keyboardInset?: number
   inputRef?: React.Ref<HTMLInputElement>
   onInput: (text: string) => void
   onSubmit: () => void
   onRetry: () => void
+  onCancel: () => void
   onPropose: (index: number) => void
   onSign: (index: number) => void
   onOpenSearch: () => void
@@ -256,15 +187,17 @@ export function AskScreen({
   retry?: React.ReactNode
 }) {
   const result = state.status === "ready" ? state.result : undefined
-  const figures = result ? computedFigures(result) : []
   const signalCounts = useMailSignalCounts(
-    result?.citations.map((citation) => citation.documentId) ?? []
+    [
+      ...history.map((turn) => turn.result),
+      ...(result ? [result] : []),
+    ].flatMap((turned) =>
+      turned.citations.map((citation) => citation.documentId)
+    )
   )
-  const citedDocument = new Map(
-    result?.citations.map((citation) => [citation.tag, citation.documentId])
-  )
+  const inTranscript = state.status !== "idle"
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5">
+    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5">
       <header className="flex items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Ask Eido</h1>
         <Button
@@ -282,145 +215,84 @@ export function AskScreen({
           </Kbd>
         </Button>
       </header>
-      <div className="grid min-w-0 flex-1 content-start gap-5 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)]">
-        <div className="flex min-w-0 flex-col gap-5" aria-live="polite">
-          {state.status === "idle" && (
-            <p role="status" className="text-muted-foreground">
-              Ask about your mail, calendar and files.
-            </p>
-          )}
-          {state.status !== "idle" && (
-            <Card className="ml-auto max-w-full">
-              <CardContent>
-                <p
-                  className="break-words whitespace-pre-wrap"
-                  aria-label="Your question"
-                >
-                  {state.question}
-                </p>
-              </CardContent>
-            </Card>
-          )}
-          {state.status === "running" && (
-            <div className="flex flex-col gap-3" aria-busy="true">
-              <p role="status">Reading your mail…</p>
-              {state.text ? (
-                <Card>
-                  <CardContent>
-                    {/* The text is provisional and is replaced by the checked answer, so it is not announced as it grows. */}
-                    <p
-                      className="break-words whitespace-pre-wrap text-muted-foreground"
-                      aria-label="Eido's answer so far"
-                      aria-live="off"
-                    >
-                      {state.text}
-                    </p>
-                  </CardContent>
-                </Card>
-              ) : (
-                <Skeleton className="h-24 w-full" />
-              )}
-            </div>
-          )}
-          {state.status === "error" && (
-            <Alert variant="destructive">
-              <AlertDescription>
-                <p>
-                  Ask could not reach the local model. Check the Mac and try
-                  again.
-                </p>
-                <Button
-                  variant="outline"
-                  className="min-h-11 self-start"
-                  onClick={onRetry}
-                >
-                  Retry
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )}
-          {result && (
-            <>
-              <article aria-label="Eido's answer">
-                <Card>
-                  <CardHeader>
-                    <CardTitle>
-                      <h2>Answer</h2>
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="flex flex-col gap-4">
-                    {result.status === "refused" ? (
-                      <p>
-                        {result.reason ||
-                          "This question needs more context than fits in one pass. Narrow the question."}
+      {offline && (
+        <Alert>
+          <WifiOff aria-hidden />
+          <AlertDescription>
+            Ask needs a connection to the Mac.
+          </AlertDescription>
+        </Alert>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col content-start gap-5">
+        {!inTranscript && (
+          <p role="status" className="text-muted-foreground">
+            Ask about your mail, calendar and files.
+          </p>
+        )}
+        {inTranscript && (
+          <div
+            role="log"
+            aria-label="Conversation"
+            className="flex min-w-0 flex-col gap-5"
+          >
+            {history.map((turn, index) => (
+              <React.Fragment key={index}>
+                <QuestionBubble question={turn.question} />
+                <AskReply result={turn.result} signalCounts={signalCounts} />
+              </React.Fragment>
+            ))}
+            <QuestionBubble question={state.question} />
+            {state.status === "running" && (
+              <div className="flex flex-col gap-3" aria-busy="true">
+                <div className="flex items-center justify-between gap-3">
+                  <p role="status">Thinking…</p>
+                  <Button
+                    variant="ghost"
+                    className="min-h-11"
+                    onClick={onCancel}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+                {state.text ? (
+                  <Card>
+                    <CardContent>
+                      {/* The text is provisional and is replaced by the checked answer, so it is not announced as it grows. */}
+                      <p
+                        className="break-words whitespace-pre-wrap text-muted-foreground"
+                        aria-label="Eido's answer so far"
+                        aria-live="off"
+                      >
+                        {state.text}
                       </p>
-                    ) : (
-                      <p className="break-words whitespace-pre-wrap">
-                        {answerParts(result).map((part, index) =>
-                          part.tag ? (
-                            <React.Fragment key={index}>
-                              <span
-                                className="font-mono text-muted-foreground"
-                                aria-label={`Source ${part.tag}`}
-                              >
-                                {part.text}
-                              </span>
-                              <CitationMark
-                                count={signalCounts.get(
-                                  citedDocument.get(part.tag) ?? ""
-                                )}
-                              />
-                            </React.Fragment>
-                          ) : (
-                            <React.Fragment key={index}>
-                              {part.text}
-                            </React.Fragment>
-                          )
-                        )}
-                      </p>
-                    )}
-                    {figures.length > 0 && (
-                      <div className="flex flex-col gap-2">
-                        <Badge variant="secondary" className="self-start">
-                          Count from search, not the model
-                        </Badge>
-                        <dl className="flex flex-wrap gap-x-6 gap-y-2">
-                          {figures.map((figure) => (
-                            <div key={figure.key}>
-                              <dt className="text-xs text-muted-foreground">
-                                {FIGURE_LABELS[figure.key]}
-                              </dt>
-                              <dd className="font-mono font-semibold">
-                                {figure.value.toLocaleString()}
-                              </dd>
-                            </div>
-                          ))}
-                        </dl>
-                      </div>
-                    )}
-                    <p role="status" className="text-sm text-muted-foreground">
-                      {result.coverage.label}
-                    </p>
-                    {result.possiblyTruncated && (
-                      <Alert>
-                        <TriangleAlert aria-hidden />
-                        <AlertDescription>
-                          The model may not have read all supplied context.
-                          Treat this answer with caution.
-                        </AlertDescription>
-                      </Alert>
-                    )}
-                  </CardContent>
-                </Card>
-              </article>
-            </>
-          )}
-        </div>
-        {result && <SourceList result={result} signalCounts={signalCounts} />}
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <Skeleton className="h-24 w-full" />
+                )}
+              </div>
+            )}
+            {state.status === "error" && (
+              <Alert variant="destructive">
+                <AlertDescription>
+                  <p>The local model is not responding. Check the Mac.</p>
+                  <Button
+                    variant="outline"
+                    className="min-h-11 self-start"
+                    onClick={onRetry}
+                  >
+                    Retry
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )}
+            {result && <AskReply result={result} signalCounts={signalCounts} />}
+          </div>
+        )}
         {result?.proposals && result.proposals.length > 0 && (
           <section
             aria-label="Settings proposals"
-            className="flex flex-col gap-3 min-[1100px]:col-start-1"
+            className="flex flex-col gap-3"
           >
             {result.proposals.map((proposal, index) => (
               <SettingsProposalCard
@@ -433,76 +305,72 @@ export function AskScreen({
             ))}
           </section>
         )}
-        {result && (
-          <>
-            {actionableFollowUps(result).length > 0 && (
-              <section
-                aria-label="Follow-up proposals"
-                className="flex flex-col gap-3 min-[1100px]:col-start-1"
-              >
-                {actionableFollowUps(result).map((followUp, index) => {
-                  const proposal = proposals[index]
-                  return (
-                    <Card key={index}>
-                      <CardHeader>
-                        <CardTitle>{followUp.label}</CardTitle>
-                      </CardHeader>
-                      <CardContent className="flex flex-col items-start gap-3">
-                        {proposal?.status === "proposed" ? (
-                          <p
-                            role="status"
-                            className="flex flex-wrap items-center gap-2"
-                          >
-                            <Check aria-hidden className="size-4" />
-                            Proposed{" "}
-                            <Link
-                              className="inline-flex min-h-11 items-center underline underline-offset-4"
-                              href={proposal.href}
-                            >
-                              {proposal.href === "/queue"
-                                ? "Open Queue"
-                                : "Open Activity"}
-                            </Link>
-                          </p>
-                        ) : (
-                          <>
-                            <Button
-                              variant="outline"
-                              className="min-h-11 max-w-full text-left whitespace-normal"
-                              disabled={busy || proposal?.status === "error"}
-                              onClick={() => onPropose(index)}
-                            >
-                              {followUp.label}
-                            </Button>
-                            {proposal?.status === "proposing" && (
-                              <p role="status">Proposing…</p>
-                            )}
-                            {proposal?.status === "error" && (
-                              <div className="flex flex-col gap-2">
-                                <p
-                                  role="alert"
-                                  className="text-sm text-destructive"
-                                >
-                                  Could not confirm the proposal. Check Activity
-                                  before trying again.
-                                </p>
-                                <Link
-                                  href="/activity"
-                                  className="inline-flex min-h-11 items-center underline underline-offset-4"
-                                >
-                                  Open Activity
-                                </Link>
-                              </div>
-                            )}
-                          </>
+        {result && actionableFollowUps(result).length > 0 && (
+          <section
+            aria-label="Follow-up proposals"
+            className="flex flex-col gap-3"
+          >
+            {actionableFollowUps(result).map((followUp, index) => {
+              const proposal = proposals[index]
+              return (
+                <Card key={index}>
+                  <CardHeader>
+                    <CardTitle>{followUp.label}</CardTitle>
+                  </CardHeader>
+                  <CardContent className="flex flex-col items-start gap-3">
+                    {proposal?.status === "proposed" ? (
+                      <p
+                        role="status"
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <Check aria-hidden className="size-4" />
+                        Proposed{" "}
+                        <Link
+                          className="inline-flex min-h-11 items-center underline underline-offset-4"
+                          href={proposal.href}
+                        >
+                          {proposal.href === "/queue"
+                            ? "Open Queue"
+                            : "Open Activity"}
+                        </Link>
+                      </p>
+                    ) : (
+                      <>
+                        <Button
+                          variant="outline"
+                          className="min-h-11 max-w-full text-left whitespace-normal"
+                          disabled={busy || proposal?.status === "error"}
+                          onClick={() => onPropose(index)}
+                        >
+                          {followUp.label}
+                        </Button>
+                        {proposal?.status === "proposing" && (
+                          <p role="status">Proposing…</p>
                         )}
-                      </CardContent>
-                    </Card>
-                  )
-                })}
-              </section>
-            )}
-          </>
+                        {proposal?.status === "error" && (
+                          <div className="flex flex-col gap-2">
+                            <p
+                              role="alert"
+                              className="text-sm text-destructive"
+                            >
+                              Could not confirm the proposal. Check Activity
+                              before trying again.
+                            </p>
+                            <Link
+                              href="/activity"
+                              className="inline-flex min-h-11 items-center underline underline-offset-4"
+                            >
+                              Open Activity
+                            </Link>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+              )
+            })}
+          </section>
         )}
         {retry}
       </div>
@@ -519,7 +387,7 @@ export function AskScreen({
         }}
       >
         <FieldGroup>
-          <Field data-disabled={busy}>
+          <Field data-disabled={busy || offline}>
             <FieldLabel className="sr-only" htmlFor={ASK_INPUT_ID}>
               Ask Eido
             </FieldLabel>
@@ -529,7 +397,7 @@ export function AskScreen({
                 ref={inputRef}
                 value={input}
                 maxLength={2000}
-                disabled={busy}
+                disabled={busy || offline}
                 placeholder="Ask about mail, calendar, files…"
                 className="min-h-14 text-base"
                 onChange={(event) => onInput(event.target.value)}
@@ -552,7 +420,7 @@ export function AskScreen({
                   size="icon"
                   className="min-h-11 min-w-11"
                   aria-label="Send question"
-                  disabled={busy || input.trim() === ""}
+                  disabled={busy || offline || input.trim() === ""}
                 >
                   <ArrowUp aria-hidden />
                 </Button>
@@ -598,7 +466,11 @@ function openedFromResults(): boolean {
 export function AskView() {
   const [input, setInput] = React.useState("")
   const [keyboardInset, setKeyboardInset] = React.useState(0)
-  const [state, setState] = React.useState<AskState>({ status: "idle" })
+  const [turns, setTurns] = React.useState<readonly AskTurn[]>([])
+  const [pending, setPending] = React.useState<PendingAsk>()
+  const { history, state } = screenState(turns, pending)
+  const offline = useReachability() === "unreachable"
+  const running = React.useRef<AbortController>(undefined)
   const [proposals, setProposals] = React.useState<
     Record<number, ProposalState>
   >({})
@@ -708,31 +580,44 @@ export function AskView() {
   }, [state.status])
 
   async function submit(question: string) {
-    if (lock.current || question.trim() === "") return
+    if (lock.current || offline || question.trim() === "") return
     lock.current = true
+    const asked = question.trim()
     const controller = new AbortController()
     controllers.current.add(controller)
+    running.current = controller
     setProposals({})
     setSettings({})
-    setState({ status: "running", question: question.trim() })
+    setInput("")
+    setPending({ status: "running", question: asked })
     let streamed = ""
     const loaded = await loadAnswer(question, controller.signal, (delta) => {
       if (controller.signal.aborted) return
       streamed += delta
-      setState({
-        status: "running",
-        question: question.trim(),
-        text: streamed,
-      })
+      setPending({ status: "running", question: asked, text: streamed })
     })
     controllers.current.delete(controller)
+    running.current = undefined
     lock.current = false
     if (controller.signal.aborted) return
-    setState(
-      loaded.status === "ready"
-        ? { status: "ready", question: question.trim(), result: loaded.value }
-        : { status: "error", question: question.trim() }
-    )
+    if (loaded.status === "ready") {
+      setTurns((previous) => [
+        ...previous,
+        { question: asked, result: loaded.value },
+      ])
+      setPending(undefined)
+    } else setPending({ status: "error", question: asked })
+  }
+  /** Stops the turn in flight and puts its question back in the box, so nothing typed is lost. */
+  function cancel() {
+    if (pending?.status !== "running") return
+    running.current?.abort()
+    if (running.current !== undefined)
+      controllers.current.delete(running.current)
+    running.current = undefined
+    lock.current = false
+    setInput(pending.question)
+    setPending(undefined)
   }
   async function propose(index: number) {
     if (
@@ -791,6 +676,8 @@ export function AskView() {
   return (
     <AskScreen
       state={state}
+      history={history}
+      offline={offline}
       input={input}
       proposals={proposals}
       settings={settings}
@@ -804,6 +691,7 @@ export function AskView() {
       onRetry={() => {
         if (state.status === "error") void submit(state.question)
       }}
+      onCancel={cancel}
       onPropose={(index) => {
         void propose(index)
       }}

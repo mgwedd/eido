@@ -21,6 +21,7 @@ function render(settings: Record<number, SettingsProposalState> = {}) {
       onInput={() => {}}
       onSubmit={() => {}}
       onRetry={() => {}}
+      onCancel={() => {}}
       onPropose={() => {}}
       onSign={() => {}}
       onOpenSearch={() => {}}
