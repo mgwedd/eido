@@ -94,3 +94,33 @@ describe("createGateServer logging", () => {
     })
   })
 })
+
+describe("createGateServer request.closed", () => {
+  it("aborts when the client drops the request before the reply, not after a sent reply", async () => {
+    const signals: AbortSignal[] = []
+    let reached: () => void = () => undefined
+    const arrived = new Promise<void>((resolve) => (reached = resolve))
+    const { url } = await serve(async (request) => {
+      const closed = request.closed
+      if (closed === undefined) throw new Error("no closed signal")
+      signals.push(closed)
+      if (request.path === "/quick") return { status: 204, body: null }
+      reached()
+      await new Promise((resolve) =>
+        closed.addEventListener("abort", resolve, { once: true })
+      )
+      return { status: 204, body: null }
+    })
+    await fetch(`${url}/quick`)
+    const client = new AbortController()
+    const dropped = fetch(`${url}/slow`, { signal: client.signal }).catch(
+      () => "dropped"
+    )
+    await arrived
+    client.abort()
+    expect(await dropped).toBe("dropped")
+    await expect
+      .poll(() => signals.map((signal) => signal.aborted))
+      .toEqual([false, true])
+  })
+})

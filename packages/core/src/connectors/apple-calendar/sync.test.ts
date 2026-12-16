@@ -1024,13 +1024,13 @@ describe("syncAppleCalendars", () => {
 describe("Apple event location and notes", () => {
   const CAL = "cal-synthetic-a"
 
-  test("a synced event's location and notes are read back separately, keeping empty and absent apart", async () => {
+  test("a synced event's location, notes and last-modified time are read back separately, keeping empty and absent apart", async () => {
     const db = setupDb()
     const client = fakeClient({
       [CAL]: [
         event({ id: "both", location: "Room ipsum", notes: "Dolor sit amet" }),
         event({ id: "empty", location: "", notes: "" }),
-        event({ id: "absent", location: null, notes: null }),
+        event({ id: "absent", location: null, notes: null, modifiedAt: null }),
         event({ id: "mixed", location: null, notes: "Only notes" }),
       ],
     })
@@ -1041,21 +1041,25 @@ describe("Apple event location and notes", () => {
       known: true,
       location: "Room ipsum",
       notes: "Dolor sit amet",
+      modifiedAt: "2026-11-30T10:00:00Z",
     })
     expect(appleEventDetails(db, CAL, "empty")).toEqual({
       known: true,
       location: "",
       notes: "",
+      modifiedAt: "2026-11-30T10:00:00Z",
     })
     expect(appleEventDetails(db, CAL, "absent")).toEqual({
       known: true,
       location: null,
       notes: null,
+      modifiedAt: null,
     })
     expect(appleEventDetails(db, CAL, "mixed")).toEqual({
       known: true,
       location: null,
       notes: "Only notes",
+      modifiedAt: "2026-11-30T10:00:00Z",
     })
   })
 
@@ -1092,6 +1096,7 @@ describe("Apple event location and notes", () => {
       known: true,
       location: "Room ipsum",
       notes: "second",
+      modifiedAt: "2026-11-30T11:00:00Z",
     })
   })
 
@@ -1106,6 +1111,13 @@ describe("Apple event location and notes", () => {
     expect(() =>
       db
         .prepare("UPDATE calendar_event_facts SET start_at = '2030-01-01'")
+        .run()
+    ).toThrow("immutable")
+    expect(() =>
+      db
+        .prepare(
+          "UPDATE calendar_event_facts SET modified_at = '2030-01-01T00:00:00Z'"
+        )
         .run()
     ).toThrow("immutable")
     expect(() => db.prepare("DELETE FROM calendar_event_facts").run()).toThrow(
@@ -1238,6 +1250,7 @@ describe("Apple event location and notes", () => {
           known: true,
           location: "Room ipsum",
           notes: "",
+          modifiedAt: "2026-11-30T10:00:00Z",
         })
         expect(appleEventDetails(db, CAL, "old-out")).toEqual({ known: false })
         db.close()
@@ -1389,6 +1402,7 @@ describe("Apple event attendee and recurrence flags", () => {
       known: true,
       location: "Room ipsum",
       notes: "first",
+      modifiedAt: "2026-11-30T10:00:00Z",
     })
   })
 

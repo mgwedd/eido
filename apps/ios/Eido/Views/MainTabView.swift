@@ -4,6 +4,7 @@ import SwiftUI
 /// others open the web app, which signs approvals.
 struct MainTabView: View {
     let model: AppModel
+    let queue: QueueBadge
 
     var body: some View {
         TabView {
@@ -13,6 +14,7 @@ struct MainTabView: View {
             Tab("Queue", systemImage: "tray") {
                 HandoffView(destination: .queue, model: model)
             }
+            .badge(queue.count)
             Tab("Ask", systemImage: "bubble.left.and.text.bubble.right") {
                 if let ask = model.ask, let voice = model.voice, let core = model.coreClient() {
                     AskView(ask: ask, voice: voice, core: core, model: model)

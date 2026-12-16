@@ -1,6 +1,7 @@
 import { validateIntent, validateGateAppleItemRef } from "@eido/schemas"
 import type { GateAppleRequest, Intent } from "@eido/schemas"
 import type { UpstreamWriter, WriteTransport } from "../executor"
+import { WriteRefusedError } from "../executor"
 import type { AppleRunner } from "./runner"
 import { AppleError } from "./runner"
 import { APPLE_CONNECTOR } from "./apple-routes"
@@ -65,11 +66,17 @@ export function createAppleTransport(run: AppleRunner): WriteTransport {
     const helper = helperRequest(intent.value)
     if (request.operation !== helper.operation)
       throw new AppleError("invalid_request")
-    const result = validateGateAppleItemRef(
-      await run(helper, {
-        idempotencyKey: request.idempotencyKey,
-      })
-    )
+    let answer: unknown
+    try {
+      answer = await run(helper, { idempotencyKey: request.idempotencyKey })
+    } catch (error) {
+      // The Helper saved nothing: the event was edited after the update was proposed, and the
+      // intent fails with that reason instead of as an upstream error.
+      if (error instanceof AppleError && error.code === "event_changed")
+        throw new WriteRefusedError("event_changed")
+      throw error
+    }
+    const result = validateGateAppleItemRef(answer)
     if (!result.ok) throw new AppleError("unavailable")
     return { upstreamRef: result.value.id, result: result.value }
   }

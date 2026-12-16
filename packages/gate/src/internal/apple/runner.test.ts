@@ -181,6 +181,7 @@ describe("Apple Helper runner, on-disk pin", () => {
     "not_found",
     "read_only",
     "unsupported_event",
+    "event_changed",
     "unavailable",
   ])("a Helper answer of %s passes through as that code", async (code) => {
     const pin = pinned(executable())

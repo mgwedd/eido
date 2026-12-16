@@ -91,7 +91,7 @@ describe("listMatchingEvents", () => {
     })
   })
 
-  test("an Apple event is updatable only when the Helper writes it and its details are indexed", () => {
+  test("an Apple event is updatable only when the Helper writes it and its details and last-modified time are indexed", () => {
     const d = fresh()
     indexEvents(d, [
       {
@@ -121,9 +121,20 @@ describe("listMatchingEvents", () => {
         recurring: true,
       },
       { uid: "old", title: "Gym old", start: "2030-05-05T09:00:00Z" },
+      {
+        uid: "no-modified",
+        title: "Gym nomodified",
+        start: "2030-05-06T09:00:00Z",
+        ...WRITABLE,
+      },
     ])
     for (const uid of ["ok", "guests", "series", "old"])
       knowEventDetails(d, uid, { location: null, notes: null })
+    knowEventDetails(d, "no-modified", {
+      location: null,
+      notes: null,
+      modifiedAt: null,
+    })
     const updatable = Object.fromEntries(
       list(d, "gym").events.map((e) => [e.uid, e.appleUpdate])
     )
@@ -133,6 +144,7 @@ describe("listMatchingEvents", () => {
       guests: false,
       series: false,
       old: false,
+      "no-modified": false,
     })
   })
 

@@ -9,10 +9,15 @@ struct CoreClient: Sendable {
     /// answer (citations, counts) and sends it last, and the returned answer replaces whatever
     /// `onText` showed. A stream that ends without that answer, or with an `error` event, throws
     /// `APIError.invalidResponse`; one that breaks throws `APIError.unreachable`. A core that
-    /// answers in plain JSON instead is read the same way, without any `onText` call.
-    func ask(_ question: String, onText: @MainActor (String) -> Void) async throws -> AskAnswer {
+    /// answers in plain JSON instead is read the same way, without any `onText` call. With a
+    /// `conversationId` the question continues that thread; without one it continues core's
+    /// default thread.
+    func ask(
+        _ question: String, conversationId: String? = nil, onText: @MainActor (String) -> Void
+    ) async throws -> AskAnswer {
         let (isEventStream, pieces) = try await api.postEventStream(
-            "/api/core/ask", body: AskRequest(question: question), timeout: 180)
+            "/api/core/ask", body: AskRequest(question: question, conversationId: conversationId),
+            timeout: 180)
         var reader = ServerSentEventReader()
         var whole = Data()
         do {
@@ -53,6 +58,12 @@ struct CoreClient: Sendable {
         let path = "/api/core/conversations/search?q=\(Self.encode(query))&limit=\(limit)"
         let response: ConversationSearchResponse = try await api.get(path)
         return response.hits
+    }
+
+    /// The `limit` most recently active Ask threads, newest first (1 to 100).
+    func conversations(limit: Int) async throws -> [ConversationList.Summary] {
+        let list: ConversationList = try await api.get("/api/core/conversations?limit=\(limit)")
+        return list.conversations
     }
 
     func conversation(id: String) async throws -> Conversation {
