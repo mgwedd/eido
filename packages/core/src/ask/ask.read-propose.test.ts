@@ -15,8 +15,7 @@ import { createProposalLimiter } from "../propose/limiter"
 import { INJECTION, fakeGate } from "../propose/propose.test-support"
 import { ask } from "./ask"
 import { FULL_PROMPT, ingestMatching } from "./ask.test-support"
-import type { AskProposer } from "./propose"
-import type { AskDeps, AskRole } from "./types"
+import type { AskDeps, AskProposer, AskRole } from "./types"
 
 // Read and propose routes through `ask` (#1295): a read turn answers from the area's items with
 // code-computed figures, and an owner's propose turn only queues intents at the gate.

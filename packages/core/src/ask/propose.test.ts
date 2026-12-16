@@ -78,13 +78,11 @@ describe("proposeAnswer", () => {
   })
 
   test("an unknown mail connector refuses the turn", () => {
-    expect(proposeAnswer({ limited: false, unknownConnector: true })).toEqual(
-      {
-        status: "refused",
-        answer: "",
-        reason: "the mail connector is unknown",
-      }
-    )
+    expect(proposeAnswer({ limited: false, unknownConnector: true })).toEqual({
+      status: "refused",
+      answer: "",
+      reason: "the mail connector is unknown",
+    })
   })
 
   test("a refused proposal carries core's reason code", () => {

@@ -1,16 +1,13 @@
 import type { ProposalOutcome } from "../api/proposal-route"
 import { formatCount } from "./answer"
 import { CHAT_COVERAGE_LABEL } from "./chat"
-import type { AskResult } from "./types"
+import type { AskProposer, AskResult } from "./types"
 
 // The propose route of a routed Ask turn (#1295): the owner asked for a change. The turn hands the
 // owner's own words, and nothing else, to the proposer behind POST /proposals, which proposes
 // intents to the gate's approval queue. Nothing here runs a write: each intent waits for the
 // owner's signed approval like any other. The conversation and any material the turn read never
 // reach the proposer, so a turn that read fenced mail, message or file text gives it no write path.
-
-/** Proposes intents for the owner's request text (`createProposer`, with no picks). */
-export type AskProposer = (text: string) => Promise<ProposalOutcome>
 
 /** The answer for one proposal outcome, written by code. */
 export function proposeAnswer(outcome: ProposalOutcome): {

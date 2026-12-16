@@ -9,7 +9,7 @@ import type { DigestService } from "../digest/service"
 import type { Turn } from "../conversation/types"
 import type { SettingsToolkit, TurnPosture } from "../mcp"
 import type { ModelClient } from "../inference/types"
-import type { AskProposer } from "./propose"
+import type { ProposalOutcome } from "../api/proposal-route"
 
 /** Who is asking (ADR 0010). The assistant role is offered read tools only and gets no proposal. */
 export type AskRole = "owner" | "assistant"
@@ -48,6 +48,9 @@ export type AskChatHandler = (
   topic: ChatTopic,
   client: ModelClient
 ) => Promise<AskResult>
+
+/** Proposes intents for the owner's request text (`createProposer`, with no picks). */
+export type AskProposer = (text: string) => Promise<ProposalOutcome>
 
 /** Turn routing (#1286): one local `ask.route` call picks search, read, propose or chat. */
 export interface AskRoutingDeps {

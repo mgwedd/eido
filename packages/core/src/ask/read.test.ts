@@ -62,9 +62,7 @@ describe("readArea", () => {
       { id: "t3", title: "Pay dentist bill", status: "completed" },
       { id: "t4", title: "Water plants" },
     ])
-    expect(
-      readArea(db, "things", "Open my dentist to-do", NOW)
-    ).toEqual({
+    expect(readArea(db, "things", "Open my dentist to-do", NOW)).toEqual({
       area: "things",
       lines: ["- Book dentist appointment | due 2030-06-03"],
       matched: 1,
@@ -88,16 +86,14 @@ describe("readArea", () => {
         allDay: true,
       },
     ])
-    expect(readArea(db, "calendar", "Show me the board review", NOW)).toEqual(
-      {
-        area: "calendar",
-        lines: [
-          "- Board review | 2030-06-02T09:00:00.000Z to 2030-06-02T10:00:00.000Z",
-        ],
-        matched: 1,
-        searched: 3,
-      }
-    )
+    expect(readArea(db, "calendar", "Show me the board review", NOW)).toEqual({
+      area: "calendar",
+      lines: [
+        "- Board review | 2030-06-02T09:00:00.000Z to 2030-06-02T10:00:00.000Z",
+      ],
+      matched: 1,
+      searched: 3,
+    })
   })
 
   test("an all-day event is marked all-day", () => {
@@ -200,7 +196,12 @@ describe("readTurn", () => {
     const { client } = fakeClient("That board review never happened.")
     const result = await readTurn(
       "Open the board review",
-      { area: "calendar", lines: ["- Board review | a to b"], matched: 3, searched: 9 },
+      {
+        area: "calendar",
+        lines: ["- Board review | a to b"],
+        matched: 3,
+        searched: 9,
+      },
       { budgetTokens: 3000 },
       client
     )

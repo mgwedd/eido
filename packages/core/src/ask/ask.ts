@@ -45,13 +45,13 @@ import {
 import type {
   AskCitation,
   AskDeps,
+  AskProposer,
   AskResult,
   AskRoutingDeps,
   SearchPlan,
 } from "./types"
 import { askSettings, isSettingsQuestion } from "./settings"
 import { proposeTurn } from "./propose"
-import type { AskProposer } from "./propose"
 import { readArea, readTurn } from "./read"
 import { createProvisionalStream } from "./stream"
 
@@ -575,9 +575,7 @@ export function ask(question: string, deps: AskDeps): Promise<AskResult> {
     )
   const routing = deps.routing
   if (routing === undefined)
-    return deps.queue.run("foreground", (client) =>
-      run(question, deps, client)
-    )
+    return deps.queue.run("foreground", (client) => run(question, deps, client))
   return routedAsk(question, deps, routing)
 }
 
@@ -593,9 +591,7 @@ async function routedAsk(
   const routed = await deps.queue.run("foreground", (client) =>
     routedTurn(question, deps, routing, client)
   )
-  return "propose" in routed
-    ? proposeTurn(question, routed.propose)
-    : routed
+  return "propose" in routed ? proposeTurn(question, routed.propose) : routed
 }
 
 /** Whether a signed assignment sends `ask.plan` to a bucket; a check that fails counts as not. */
