@@ -1,10 +1,11 @@
 "use client"
 
+import { FolderOpen } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import * as React from "react"
 import { Badge } from "@eido/ui/components/badge"
-import { Button } from "@eido/ui/components/button"
+import { Button, buttonVariants } from "@eido/ui/components/button"
 import { ListSkeleton } from "@/components/skeletons"
 import {
   Table,
@@ -268,13 +269,25 @@ export function DocumentsView({
   return (
     <div className="flex flex-col gap-6">
       {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">
-          Documents
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          All ingested documents with provenance and extracted links.
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Documents
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            All ingested documents with provenance and extracted links.
+          </p>
+        </div>
+        <Link
+          href="/documents/collections"
+          className={cn(
+            buttonVariants({ variant: "outline" }),
+            "min-h-11 md:min-h-9"
+          )}
+        >
+          <FolderOpen aria-hidden />
+          Collections
+        </Link>
       </div>
 
       <DocumentsUpload

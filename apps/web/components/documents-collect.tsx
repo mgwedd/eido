@@ -9,9 +9,10 @@ import {
   Search,
   XCircle,
 } from "lucide-react"
+import Link from "next/link"
 import * as React from "react"
 import { Alert, AlertAction, AlertDescription } from "@eido/ui/components/alert"
-import { Button } from "@eido/ui/components/button"
+import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent, CardTitle } from "@eido/ui/components/card"
 import { Input } from "@eido/ui/components/input"
 import { Skeleton } from "@eido/ui/components/skeleton"
@@ -34,7 +35,7 @@ type Step =
   | { kind: "picker" }
   | { kind: "working"; message: string }
   | { kind: "stored" }
-  | { kind: "added"; collectionName: string; count: number }
+  | { kind: "added"; collection: Collection; count: number }
   | { kind: "error"; retry: () => void }
   | { kind: "closed" }
 
@@ -262,7 +263,7 @@ export function DocumentsCollect({
     if (!mounted.current) return
     setStep(
       added
-        ? { kind: "added", collectionName: collection.name, count: total }
+        ? { kind: "added", collection, count: total }
         : { kind: "error", retry: () => void addTo(collection) }
     )
   }
@@ -428,7 +429,15 @@ export function DocumentsCollect({
 
         {step.kind === "added" ? (
           <Outcome
-            message={`Added ${documentCount(step.count)} to ${step.collectionName}.`}
+            message={`Added ${documentCount(step.count)} to ${step.collection.name}.`}
+            action={
+              <Link
+                href={`/documents/collections?collection=${encodeURIComponent(step.collection.id)}`}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                Open collection
+              </Link>
+            }
           />
         ) : null}
 

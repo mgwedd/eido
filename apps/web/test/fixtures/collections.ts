@@ -1,6 +1,6 @@
 // Synthetic fixtures for the Documents collect states. Imported by tests only; never by app code
 // (enforced by the `web-test-fixtures-are-test-only` rule in .dependency-cruiser.mts).
-import type { CoreApiCollection } from "@eido/schemas"
+import type { CoreApiCollection, CoreApiDocumentSummary } from "@eido/schemas"
 
 const LEASE_SHA = "a".repeat(64)
 const RECEIPT_SHA = "b".repeat(64)
@@ -24,6 +24,45 @@ const existingCollections: CoreApiCollection[] = [
     createdAt: "2026-11-03T15:30:00.000Z",
   },
 ]
+
+const RENTAL = {
+  id: "11111111-1111-4111-8111-111111111111",
+  kind: "property",
+  name: "Rental",
+  tag: "rental",
+} as const
+
+const member = (
+  sha256: string,
+  name: string | null,
+  type: string | null
+): CoreApiDocumentSummary => ({
+  sha256,
+  name,
+  source: "upload",
+  sourceRef: `upload:${sha256.slice(0, 8)}`,
+  type,
+  entity: RENTAL,
+  ingestedAt: "2026-11-05T09:00:00.000Z",
+  occurredAt: null,
+  mime: "application/pdf",
+  typeSource: type === null ? null : "model",
+  keyFacts: [],
+})
+
+/** The documents in Rental taxes, as the Documents list answers for `?collection=`. */
+const taxesMembers: CoreApiDocumentSummary[] = [
+  member(QUOTE_SHA, "roof-quote.pdf", "Quote"),
+  member(RECEIPT_SHA, "tax-bill-2026.pdf", "Tax bill"),
+  member(LEASE_SHA, "lease-unit2.pdf", null),
+]
+
+/** A mail with no subject, which the row names by its source and short hash. */
+const untitledMember: CoreApiDocumentSummary = {
+  ...member("d".repeat(64), null, null),
+  source: "gmail",
+  sourceRef: "gmail:message-1",
+}
 
 /** What core answers when a collection is created. */
 const createdCollection = (name: string): CoreApiCollection => ({
@@ -51,5 +90,8 @@ export {
   THREAD_ID,
   createdCollection,
   existingCollections,
+  member,
   startedThread,
+  taxesMembers,
+  untitledMember,
 }

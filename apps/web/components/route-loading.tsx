@@ -114,6 +114,19 @@ export function DocumentsLoading() {
   )
 }
 
+export function CollectionsLoading() {
+  return (
+    <RouteSkeleton className="gap-6">
+      <PageHeaderSkeleton size="2xl" />
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-16 w-full" />
+      </div>
+    </RouteSkeleton>
+  )
+}
+
 export function LedgerLoading() {
   return (
     <RouteSkeleton className="gap-6">
