@@ -8,9 +8,12 @@ import {
 } from "./access"
 import {
   auditRows,
+  CALENDAR_OPS,
   controlAuthorization,
   loggedText,
+  manifest,
   setup,
+  signedPin,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import {
@@ -152,6 +155,50 @@ describe("the owner's signed access", () => {
     ).toMatchObject({
       error: { code: INVALID_PARAMS, message: "Unknown tool: things_list" },
     })
+  })
+
+  it("neither lists nor runs the calendar tools while their surface is off or the owner walled them off", async () => {
+    const calendarTools = [
+      "calendar_list",
+      "propose_calendar_event",
+      "propose_calendar_event_update",
+    ]
+    const offered = async (s: ReturnType<typeof server>["server"]) => {
+      const tools = result(await s.handle(request(1, "tools/list")))["tools"]
+      if (!Array.isArray(tools)) throw new Error("no tools")
+      return tools
+        .map((tool: { name: unknown }) => tool.name)
+        .filter((name) => calendarTools.includes(String(name)))
+    }
+    const calls = async (s: ReturnType<typeof server>["server"]) =>
+      Promise.all(
+        calendarTools.map(async (name) =>
+          s.handle(request(2, "tools/call", { name, arguments: {} }))
+        )
+      )
+    const unknown = calendarTools.map((name) => ({
+      error: { code: INVALID_PARAMS, message: `Unknown tool: ${name}` },
+    }))
+
+    const off = server(["status", "things"])
+    signedPin(off.db, manifest("apple-eventkit", CALENDAR_OPS))
+    expect(await offered(off.server)).toEqual([])
+    expect(await calls(off.server)).toMatchObject(unknown)
+    current?.cleanup()
+
+    const on = server(["status", "calendar", "proposals"])
+    signedPin(on.db, manifest("apple-eventkit", CALENDAR_OPS))
+    expect(await offered(on.server)).toEqual(calendarTools)
+    const table = {
+      tools: calendarTools.map((name) => ({ name, enabled: false })),
+    }
+    setAssistantAccess(
+      on.db,
+      table,
+      controlAuthorization(on.db, prepareAssistantAccess(on.db, table))
+    )
+    expect(await offered(on.server)).toEqual([])
+    expect(await calls(on.server)).toMatchObject(unknown)
   })
 
   it("keeps the fingerprint while nothing changes", () => {

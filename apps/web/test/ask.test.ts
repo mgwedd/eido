@@ -4,10 +4,12 @@ import {
   actionableFollowUps,
   answerParts,
   computedFigures,
+  isChatReply,
   loadAnswer,
+  screenState,
   submitFollowUp,
 } from "../lib/ask"
-import { answered, noMatch, refused } from "./fixtures/ask"
+import { answered, chatReply, noMatch, refused } from "./fixtures/ask"
 
 afterEach(() => vi.unstubAllGlobals())
 const signal = () => new AbortController().signal
@@ -217,4 +219,42 @@ test("non-answer states suppress even schema-valid stale suggestions", () => {
     actionableFollowUps({ ...refused, followUps: answered.followUps })
   ).toEqual([])
   expect(actionableFollowUps(answered)).toEqual(answered.followUps)
+})
+
+describe("Ask transcript state", () => {
+  test("no turns and nothing pending is the idle screen", () => {
+    expect(screenState([], undefined)).toEqual({
+      history: [],
+      state: { status: "idle" },
+    })
+  })
+
+  test("the last finished turn is the latest; earlier ones are history", () => {
+    const first = { question: "one", result: answered }
+    const second = { question: "two", result: noMatch }
+    expect(screenState([first, second], undefined)).toEqual({
+      history: [first],
+      state: { status: "ready", question: "two", result: noMatch },
+    })
+  })
+
+  test("a pending turn is the latest and every finished turn stays history", () => {
+    const first = { question: "one", result: answered }
+    expect(
+      screenState([first], { status: "running", question: "two", text: "So" })
+    ).toEqual({
+      history: [first],
+      state: { status: "running", question: "two", text: "So" },
+    })
+    expect(
+      screenState([first], { status: "error", question: "two" }).state
+    ).toEqual({ status: "error", question: "two" })
+  })
+
+  test("only a chat route is a chat reply; search, a missing route and the rest are not", () => {
+    expect(isChatReply(chatReply)).toBe(true)
+    expect(isChatReply(answered)).toBe(false)
+    expect(isChatReply({ ...answered, route: "search" })).toBe(false)
+    expect(isChatReply({ ...answered, route: "read" })).toBe(false)
+  })
 })

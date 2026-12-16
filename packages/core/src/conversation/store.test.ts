@@ -114,6 +114,28 @@ describe("raw transcript storage", () => {
     ).toThrow(/CHECK/)
   })
 
+  it("keeps the last leanings reset, replacing the one before, and refuses a bad date", async () => {
+    fixture = storeFixture()
+    const { store } = fixture
+    expect(store.leaningsResetAt()).toBeUndefined()
+    await store.resetLeanings("2025-10-01T00:00:00Z")
+    await store.resetLeanings("2025-10-05T00:00:00Z")
+    expect(store.leaningsResetAt()).toBe("2025-10-05T00:00:00Z")
+    await expect(store.resetLeanings("yesterday")).rejects.toThrow(RangeError)
+    expect(store.leaningsResetAt()).toBe("2025-10-05T00:00:00Z")
+  })
+
+  it("lists assistant turns after a cut-off, apart from the owner's", async () => {
+    fixture = storeFixture()
+    const { store } = fixture
+    await store.appendTurn("c1", rawTurn(1, "question"))
+    await store.appendTurn("c1", rawTurn(2, "old answer"))
+    await store.appendTurn("c1", rawTurn(4, "new answer"))
+    const turns = store.assistantTurnsSince("2025-10-12T09:00:00Z")
+    expect(turns.map((t) => t.text)).toEqual(["new answer"])
+    expect(() => store.assistantTurnsSince("later")).toThrow(RangeError)
+  })
+
   it("rejects a turn whose timestamp is not a date", async () => {
     fixture = storeFixture()
     await expect(

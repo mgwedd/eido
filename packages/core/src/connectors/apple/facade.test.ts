@@ -90,12 +90,19 @@ describe("Apple facade", () => {
       origin: "reactive",
       rationale: "Requested planning event",
     })
-    await facade.update_event({ id: "event-1", ...EVENT })
+    await facade.update_event({
+      id: "event-1",
+      ...EVENT,
+      modifiedAt: "2026-07-01T09:00:00Z",
+    })
     await facade.create_reminder({ listId: "list-1", title: "Call doctor" })
     await facade.complete_reminder({ id: "reminder-1" })
     expect(propose.mock.calls.map(([p]) => p.intent)).toEqual([
       { kind: "apple.event_create", args: EVENT },
-      { kind: "apple.event_update", args: { id: "event-1", ...EVENT } },
+      {
+        kind: "apple.event_update",
+        args: { id: "event-1", ...EVENT, modifiedAt: "2026-07-01T09:00:00Z" },
+      },
       {
         kind: "apple.reminder_create",
         args: { listId: "list-1", title: "Call doctor" },

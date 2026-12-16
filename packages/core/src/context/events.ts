@@ -87,7 +87,7 @@ function aboutThePast(request: string): boolean {
 // JavaScript: SQLite's lower() and LIKE fold ASCII only, so a word filter in SQL would miss
 // titles in other scripts.
 const LIVE_EVENTS = `SELECT f.event_id, f.source, f.calendar_id, f.start_at, f.end_at, f.all_day, f.has_attendees,
-    f.recurring, f.details_known, t.title
+    f.recurring, f.details_known, f.modified_at, t.title
   FROM document_heads h
   JOIN calendar_event_facts f ON f.sha256 = h.sha256 AND f.source = h.source
   JOIN document_text t ON t.sha256 = h.sha256
@@ -161,6 +161,10 @@ export function listMatchingEvents(
                     !flags.hasAttendees &&
                     !flags.recurring &&
                     row["details_known"] === 1 &&
+                    // The Helper refuses an update whose event changed since this time; without
+                    // one the update could overwrite a later edit, so the event stays read-only.
+                    typeof row["modified_at"] === "string" &&
+                    row["modified_at"] !== "" &&
                     shown === title &&
                     normalizeMaterial(title) === title &&
                     normalizeMaterial(calendarId) === calendarId &&

@@ -47,6 +47,12 @@ export interface ConversationStore {
    * `since` when given. A turn at exactly `since` is cleared with the rest of that moment's history.
    */
   userTurnsSince(since?: string): RawTurn[]
+  /** The assistant's turns across every conversation, with the same cut-off as `userTurnsSince`. */
+  assistantTurnsSince(since?: string): RawTurn[]
+  /** When the owner last reset Ask's leanings (#1298), or undefined when they never did. */
+  leaningsResetAt(): string | undefined
+  /** Count leanings again from `at` (ISO 8601). No turn is deleted. */
+  resetLeanings(at: string): Promise<void>
   /** Fingerprint of the raw turns (#48), or undefined for an unknown conversation. */
   fingerprint(conversationId: string): string | undefined
   /** Best first. */
@@ -213,6 +219,20 @@ export function createConversationStore(
     return row === undefined ? undefined : toConversation(row)
   }
 
+  function turnsSince(role: "user" | "assistant", since?: string): RawTurn[] {
+    const cutoff = since === undefined ? undefined : Date.parse(since)
+    if (cutoff !== undefined && Number.isNaN(cutoff)) {
+      throw new RangeError("`since` must be an ISO 8601 timestamp")
+    }
+    return db
+      .prepare(
+        `SELECT ${TURN_COLUMNS} FROM conversation_turns WHERE role = ? ORDER BY at, conversation_id, seq`
+      )
+      .all(role)
+      .map(toTurn)
+      .filter((t) => cutoff === undefined || Date.parse(t.at) > cutoff)
+  }
+
   return {
     async createConversation(opts) {
       const stamp = now().toISOString()
@@ -284,17 +304,29 @@ export function createConversationStore(
     fingerprint,
 
     userTurnsSince(since) {
-      const cutoff = since === undefined ? undefined : Date.parse(since)
-      if (cutoff !== undefined && Number.isNaN(cutoff)) {
-        throw new RangeError("`since` must be an ISO 8601 timestamp")
+      return turnsSince("user", since)
+    },
+
+    assistantTurnsSince(since) {
+      return turnsSince("assistant", since)
+    },
+
+    leaningsResetAt() {
+      const row = db
+        .prepare("SELECT reset_at FROM ask_leanings_reset WHERE id = 1")
+        .get()
+      return row === undefined ? undefined : String(row["reset_at"])
+    },
+
+    async resetLeanings(at) {
+      if (Number.isNaN(Date.parse(at))) {
+        throw new RangeError("a reset's `at` must be an ISO 8601 timestamp")
       }
-      return db
-        .prepare(
-          `SELECT ${TURN_COLUMNS} FROM conversation_turns WHERE role = 'user' ORDER BY at, conversation_id, seq`
-        )
-        .all()
-        .map(toTurn)
-        .filter((t) => cutoff === undefined || Date.parse(t.at) > cutoff)
+      await transaction(db, () => {
+        db.prepare(
+          "INSERT INTO ask_leanings_reset (id, reset_at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET reset_at = excluded.reset_at"
+        ).run(at)
+      })
     },
 
     searchConversations(query, opts) {

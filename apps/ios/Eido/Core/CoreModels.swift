@@ -63,6 +63,18 @@ struct AskAnswer: Decodable, Equatable, Sendable {
 
 struct AskRequest: Encodable, Sendable {
     let question: String
+    /// The thread the question continues. Omitted, core uses its default thread.
+    let conversationId: String?
+}
+
+/// The parts of core's `GET /api/core/conversations` response (`CoreApiConversationList`) the app
+/// reads: the threads, most recently active first.
+struct ConversationList: Decodable, Equatable, Sendable {
+    let conversations: [Summary]
+
+    struct Summary: Decodable, Equatable, Sendable {
+        let id: String
+    }
 }
 
 struct ConversationSearchResponse: Decodable, Equatable, Sendable {
