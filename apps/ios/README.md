@@ -13,7 +13,7 @@ What is in this version:
 - Push notifications: the app registers with APNs, tells the gate its token, and opens the matching approval in the web app when you tap a notification.
 - "Ask Eido" in Siri and Shortcuts: speaks Eido's answer to one question, read-only. It needs the iPhone unlocked and an enrolled device, sends `readOnly: true`, and never acts on a proposal; a request to change something is answered in words only. It does not ask for Face ID per question: the unlocked iPhone is the check.
 
-Left out on purpose: follow-up proposals, the queue badge and the recovery flow. None of them exist behind a control.
+Left out on purpose: follow-up proposals and the recovery flow. None of them exist behind a control.
 
 ## Build
 
@@ -87,6 +87,7 @@ Routes used: `POST /api/gate/passkey/enroll/options`, `POST /api/gate/device/enr
 - A payload is accepted only when it has exactly the gate's shape: top-level keys `aps`, `category`, `id` and `v` (1), a known category (`approval_waiting`, `recovery_started`, `execution_not_run`), and an `aps` dictionary with nothing beyond the category, `mutable-content` and a `loc-key` alert for the same category. Anything else is ignored: no banner, no tap handling. The payload carries no message text; the banner text comes from the app's own `Localizable.strings`.
 - Tapping a notification fetches the pending approvals from the gate (`GET /api/gate/approvals`, never the payload) and opens the web app: the card whose id matches, else the only pending approval, else the queue when several are waiting. With nothing pending the app says so in a plain message. For a waiting approval the push `id` is the newest pending approval's id, so the tap opens that approval when several wait; the single-pending and queue fallbacks cover a push whose approval is no longer pending. Approvals are signed in the web app, not here.
 - A tap that arrives while the app is locked or still launching waits for the unlock, then runs.
+- The Queue tab shows a badge with the number of waiting approvals, read from `GET /api/gate/approvals` with the device session (a push carries no count). It is read when the session opens, when the app comes to the front, and when an approval push arrives while the app is in front; a push that arrives while the app is closed or in the background is counted when the app next comes to the front, because the app has no background push mode. The number is held in memory only: locking, signing out or losing the device clears it, an answer that lands after a lock is dropped, and an unreachable gate leaves the last number. Zero shows no badge.
 - When the gate refuses the session (revoked or signed out) the app checks the session, which sends it back to enrolment; at that point it unregisters from remote notifications and clears delivered notifications. Before it forgets the key and the session cookie, the app asks the gate to remove this device's token (`POST /api/gate/push/apns/remove`, body `{}`); the local cleanup runs whether or not the gate answers. The gate also removes a device's tokens when the device is revoked, and drops a token that APNs reports as dead. A device that only locks keeps its token.
 - The `aps-environment` entitlement is `development` in `Eido/Eido.entitlements`. Automatic signing swaps in `production` for an archive distributed through TestFlight.
 
