@@ -12,7 +12,11 @@ import type {
 } from "../inference/types"
 import { openConversationIndex } from "./search-index"
 import { openIndex } from "../index/schema"
-import { CONVERSATION_COLLECTION_SQL, CONVERSATION_SCHEMA_SQL } from "./schema"
+import {
+  CONVERSATION_COLLECTION_SQL,
+  CONVERSATION_SCHEMA_SQL,
+  CONVERSATION_TURN_ROUTE_SQL,
+} from "./schema"
 import { createConversationStore } from "./store"
 import type { ConversationStore } from "./store"
 import type { RawTurn, Turn } from "./types"
@@ -115,6 +119,12 @@ export function storeFixture(
     )
     .get()
   if (bound === undefined) db.exec(CONVERSATION_COLLECTION_SQL)
+  const routed = db
+    .prepare(
+      "SELECT 1 FROM pragma_table_info('conversation_turns') WHERE name = 'route'"
+    )
+    .get()
+  if (routed === undefined) db.exec(CONVERSATION_TURN_ROUTE_SQL)
   const index = openConversationIndex(indexPath)
   const store = createConversationStore({ db, index, now: () => clock.now })
   let closed = false

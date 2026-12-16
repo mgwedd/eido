@@ -2222,6 +2222,29 @@ describe("serveDataPlane", () => {
           'No match found for "receipt" in this collection\'s 1 document.',
       })
 
+      // The second turn's router call read the first exchange; the first turn's had no history.
+      const routePrompt = (n: number): string =>
+        model
+          .completions()
+          [n]?.turns.map((turn) => turn.content)
+          .join("\n") ?? ""
+      expect(routePrompt(0)).not.toContain("Conversation so far")
+      expect(routePrompt(2)).toContain("[user ")
+      expect(routePrompt(2)).toContain("] Which invoices were paid?")
+      expect(routePrompt(2)).toContain("route=search]")
+      expect(routePrompt(2)).toContain("The invoice was paid [M1].")
+      // Each reply is stored with the route it took.
+      expect(
+        plane.conversation
+          ?.getTurns(String(conversationId))
+          .map((t) => [t.role, t.route])
+      ).toEqual([
+        ["user", undefined],
+        ["assistant", "search"],
+        ["user", undefined],
+        ["assistant", "search"],
+      ])
+
       const chat = await send("POST", "/ask", { question: "Thanks!" })
       expect(chat.body).toMatchObject({
         status: "answered",
@@ -2232,7 +2255,12 @@ describe("serveDataPlane", () => {
       expect(plane.conversation?.getTurns(String(conversationId))).toHaveLength(
         4
       )
-      expect(plane.conversation?.getTurns("ask")).toHaveLength(2)
+      expect(
+        plane.conversation?.getTurns("ask").map((t) => [t.role, t.route])
+      ).toEqual([
+        ["user", undefined],
+        ["assistant", "chat"],
+      ])
     } finally {
       await api?.close()
       await plane.close()

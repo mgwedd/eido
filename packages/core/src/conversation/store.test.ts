@@ -55,6 +55,65 @@ describe("raw transcript storage", () => {
     expect(fixture.store.getTurns("nope")).toEqual([])
   })
 
+  it("keeps the route of an assistant turn and leaves a turn without one bare", async () => {
+    fixture = storeFixture()
+    await fixture.store.appendTurn("c1", rawTurn(1, "hi"))
+    await fixture.store.appendTurn(
+      "c1",
+      rawTurn(2, "Hello.", { route: "chat" })
+    )
+    await fixture.store.appendTurn("c1", rawTurn(3, "any invoices?"))
+    await fixture.store.appendTurn(
+      "c1",
+      rawTurn(4, "Two.", { route: "search" })
+    )
+    expect(fixture.store.getTurns("c1").map((t) => t.route)).toEqual([
+      undefined,
+      "chat",
+      undefined,
+      "search",
+    ])
+  })
+
+  it("loads a turn stored before routes existed, with no route", () => {
+    fixture = storeFixture()
+    fixture.db
+      .prepare(
+        "INSERT INTO conversations (id, created_at, last_activity_at) VALUES ('old', '2025-10-01T00:00:00Z', '2025-10-01T00:00:00Z')"
+      )
+      .run()
+    fixture.db
+      .prepare(
+        "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json) VALUES ('o1', 'old', 0, 'assistant', 'An old reply.', '2025-10-01T00:00:00Z', '[]')"
+      )
+      .run()
+    expect(fixture.store.getTurns("old")).toEqual([
+      {
+        id: "o1",
+        role: "assistant",
+        text: "An old reply.",
+        at: "2025-10-01T00:00:00Z",
+        sources: [],
+      },
+    ])
+  })
+
+  it("the table refuses a route that is not one of Ask's four", () => {
+    fixture = storeFixture()
+    fixture.db
+      .prepare(
+        "INSERT INTO conversations (id, created_at, last_activity_at) VALUES ('c1', '2025-10-01T00:00:00Z', '2025-10-01T00:00:00Z')"
+      )
+      .run()
+    expect(() =>
+      fixture.db
+        .prepare(
+          "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json, route) VALUES ('t1', 'c1', 0, 'assistant', 'x', '2025-10-01T00:00:00Z', '[]', 'teleport')"
+        )
+        .run()
+    ).toThrow(/CHECK/)
+  })
+
   it("rejects a turn whose timestamp is not a date", async () => {
     fixture = storeFixture()
     await expect(

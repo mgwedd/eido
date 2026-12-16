@@ -2,6 +2,7 @@ import { BRIEF_SCHEMA_SQL } from "../brief/schema"
 import {
   CONVERSATION_COLLECTION_SQL,
   CONVERSATION_SCHEMA_SQL,
+  CONVERSATION_TURN_ROUTE_SQL,
 } from "../conversation/schema"
 import { TRIAGE_SCHEMA_SQL } from "../triage/schema"
 
@@ -290,6 +291,8 @@ BEGIN SELECT RAISE(ABORT, 'links are immutable'); END;
   `ALTER TABLE events ADD COLUMN proposal_json TEXT CHECK (proposal_json IS NULL OR json_valid(proposal_json));`,
   // A conversation's collection (write-once) and title (#1303).
   CONVERSATION_COLLECTION_SQL,
+  // The route of an assistant turn (#1293).
+  CONVERSATION_TURN_ROUTE_SQL,
 ]
 
 export const LEDGER_SCHEMA_VERSION = LEDGER_MIGRATIONS.length
