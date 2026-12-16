@@ -337,6 +337,12 @@ describe("DocumentsCollect add to a collection", () => {
     await click(button(container, "Add 3 documents"))
     await waitUntil(() => region("status") !== null, "no outcome")
     expect(region("status")).toBe("Added 3 documents to Roof repair.")
+    const open = Array.from(container.querySelectorAll("a")).find(
+      (link) => link.textContent === "Open collection"
+    )
+    expect(open?.getAttribute("href")).toBe(
+      `/documents/collections?collection=${ROOF_ID}`
+    )
     const put = core.calls.find((call) => call.method === "PUT")
     expect(put).toEqual({
       method: "PUT",

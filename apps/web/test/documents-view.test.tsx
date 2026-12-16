@@ -171,6 +171,10 @@ describe("DocumentsView", () => {
     // Header
     const heading = container.querySelector("h1")
     expect(heading?.textContent).toBe("Documents")
+    const collections = Array.from(container.querySelectorAll("a")).find(
+      (link) => link.textContent === "Collections"
+    )
+    expect(collections?.getAttribute("href")).toBe("/documents/collections")
 
     // Scoped table headers
     const ths = Array.from(container.querySelectorAll("th"))

@@ -13,6 +13,11 @@ import {
   validateCoreApiDocumentView,
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import {
+  addMembers,
+  createCollection,
+  removeMembers,
+} from "../collections/collections"
 import { setDocumentType } from "../index/document-type"
 import { confirmExtraction, insertExtraction } from "../ledger/index"
 import {
@@ -282,6 +287,31 @@ describe("GET /documents", () => {
     const error = await errorOf(await get(`/documents${query}`))
     expect(error).toMatchObject({ status: 422, code: "invalid" })
     expect(error.fields?.map((f) => f.field)).toEqual([field])
+  })
+
+  test("collection narrows the list to its live members", async () => {
+    const deps = { db }
+    const made = await createCollection(deps, "Rental taxes")
+    if (!made.ok) throw new Error("collection not created")
+    const other = await createCollection(deps, "Studio receipts")
+    if (!other.ok) throw new Error("collection not created")
+    await addMembers(deps, made.collection.id, [invoice, quote])
+    await addMembers(deps, other.collection.id, [pdf])
+    expect(shas(await list(`?collection=${made.collection.id}`))).toEqual([
+      quote,
+      invoice,
+    ])
+    await removeMembers(deps, made.collection.id, [quote])
+    expect(shas(await list(`?collection=${made.collection.id}`))).toEqual([
+      invoice,
+    ])
+    expect(
+      shas(await list(`?collection=${made.collection.id}&type=Quote`))
+    ).toEqual([])
+  })
+
+  test("an unknown collection lists nothing", async () => {
+    expect(shas(await list("?collection=missing"))).toEqual([])
   })
 
   test("ids narrows the list to those documents", async () => {
