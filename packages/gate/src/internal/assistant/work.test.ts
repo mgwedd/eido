@@ -19,11 +19,18 @@ function broker(pollWaitMs = 20, answerTimeoutMs = 1000): AssistantWork {
   return current
 }
 
-function request(method: string, path: string, text?: string): GateRequest {
+function request(
+  method: string,
+  path: string,
+  text?: string,
+  query = new URLSearchParams(),
+  closed?: AbortSignal
+): GateRequest {
   return {
     method,
     path,
-    query: new URLSearchParams(),
+    query,
+    ...(closed === undefined ? {} : { closed }),
     headers: {},
     body: () =>
       Promise.resolve(text === undefined ? { ok: false } : { ok: true, text }),
@@ -38,8 +45,16 @@ async function routed(work: AssistantWork, req: GateRequest): Promise<Reply> {
 
 type Job = { id: string; job: { kind: string } }
 
-async function poll(work: AssistantWork): Promise<Job[]> {
-  const reply = await routed(work, request("GET", "/assistant/work"))
+async function poll(
+  work: AssistantWork,
+  poller = "core-a",
+  closed?: AbortSignal
+): Promise<Job[]> {
+  const query = new URLSearchParams({ poller })
+  const reply = await routed(
+    work,
+    request("GET", "/assistant/work", undefined, query, closed)
+  )
   expect(reply.status).toBe(200)
   return (reply.body as { jobs: Job[] }).jobs
 }
@@ -163,6 +178,44 @@ describe("assistant work channel", () => {
     expect(await asked).toEqual(
       new WorkUnavailable("eido did not answer in time")
     )
+  })
+
+  it("drops a waiting poll whose client went away, so a later poll gets the job", async () => {
+    const work = broker(5_000)
+    const gone = new AbortController()
+    const dropped = poll(work, "core-a", gone.signal)
+    gone.abort()
+    expect(await dropped).toEqual([])
+    const asked = work.ask({ kind: "reply_tracking" })
+    const jobs = await poll(work, "core-a")
+    expect(jobs.map((job) => job.job.kind)).toEqual(["reply_tracking"])
+    await answer(work, jobs[0]?.id ?? "", "{}")
+    await expect(asked).resolves.toEqual({})
+  })
+
+  it("hands nothing to a poll whose client is already gone", async () => {
+    const work = broker()
+    const asked = work.ask({ kind: "reply_tracking" })
+    const gone = new AbortController()
+    gone.abort()
+    expect(await poll(work, "core-a", gone.signal)).toEqual([])
+    expect((await poll(work, "core-a")).map((job) => job.job.kind)).toEqual([
+      "reply_tracking",
+    ])
+    work.stop()
+    await expect(asked).rejects.toThrow(WorkUnavailable)
+  })
+
+  it("hands a job again to a restarted core, and takes the new core's answer", async () => {
+    const work = broker()
+    const asked = work.ask({ kind: "reply_tracking" })
+    const first = await poll(work, "core-a")
+    expect(first).toHaveLength(1)
+    const again = await poll(work, "core-b")
+    expect(again.map((job) => job.id)).toEqual(first.map((job) => job.id))
+    expect(await poll(work, "core-b")).toEqual([])
+    await answer(work, again[0]?.id ?? "", '{"owed":2}')
+    await expect(asked).resolves.toEqual({ owed: 2 })
   })
 
   it("stops: fails waiting jobs, answers waiting polls and refuses new jobs", async () => {

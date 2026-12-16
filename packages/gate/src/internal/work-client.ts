@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { validateGateAssistantWorkPoll } from "@eido/schemas"
 import type {
   GateAssistantReplyTracking,
@@ -9,6 +10,8 @@ import type { IntentClientOptions } from "./client"
 
 // Core's side of the assistant work channel (#1337, ADR 0018 amendment): core long-polls the
 // gate's data-plane socket for the jobs the remote assistant waits on, and posts each answer.
+// Each client polls under its own random id, so the gate can tell a restarted core from the one
+// it handed a job to, and hands that job again.
 
 /** The gate holds a poll for up to 25 s; this leaves room for a loaded runner. */
 const POLL_TIMEOUT_MS = 35_000
@@ -31,6 +34,7 @@ export type AssistantWorkClient = {
 export function createAssistantWorkClient(
   options: IntentClientOptions
 ): AssistantWorkClient {
+  const pollPath = `/assistant/work?poller=${randomUUID()}`
   const answerOptions = {
     socketPath: options.socketPath,
     timeoutMs: options.timeoutMs ?? ANSWER_TIMEOUT_MS,
@@ -45,7 +49,7 @@ export function createAssistantWorkClient(
             ...(signal === undefined ? {} : { signal }),
           },
           "GET",
-          "/assistant/work"
+          pollPath
         ),
         [200],
         validateGateAssistantWorkPoll,
