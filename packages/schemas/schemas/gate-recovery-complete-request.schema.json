@@ -1,18 +1,41 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateRecoveryCompleteRequest",
-  "description": "Body of POST /passkey/recover/complete on the phone listener: the recovery key and the registration over the challenge from POST /passkey/recover/options. Refused before the recovery matures and after it expires.",
-  "type": "object",
-  "properties": {
-    "recoveryKey": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 64
+  "description": "Body of POST /passkey/recover/complete on the phone listener: the recovery key and either a passkey registration or a native-app device key registration (ADR 0016) over the challenge from POST /passkey/recover/options. Refused before the recovery matures and after it expires.",
+  "oneOf": [
+    {
+      "title": "GatePasskeyRecoveryCompleteRequest",
+      "description": "Recovery that enrols a new passkey.",
+      "type": "object",
+      "properties": {
+        "recoveryKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "registration": {
+          "$ref": "gate-webauthn-registration.schema.json"
+        }
+      },
+      "required": ["recoveryKey", "registration"],
+      "additionalProperties": false
     },
-    "registration": {
-      "$ref": "gate-webauthn-registration.schema.json"
+    {
+      "title": "GateDeviceRecoveryCompleteRequest",
+      "description": "Recovery that enrols a new Secure Enclave device key, stored as a credential of kind device.",
+      "type": "object",
+      "properties": {
+        "recoveryKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "deviceRegistration": {
+          "$ref": "gate-device-registration.schema.json"
+        }
+      },
+      "required": ["recoveryKey", "deviceRegistration"],
+      "additionalProperties": false
     }
-  },
-  "required": ["recoveryKey", "registration"],
-  "additionalProperties": false
+  ]
 }

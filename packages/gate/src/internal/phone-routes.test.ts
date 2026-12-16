@@ -4762,6 +4762,102 @@ describe("phoneHandler: passkey recovery key (issue 682)", () => {
     expect(text).not.toContain(completed.value.recoveryKey.replaceAll("-", ""))
   }, 30_000)
 
+  async function completeWithDevice(
+    recoveryKey: string,
+    key: TestAuthenticator,
+    options: { type?: string } = {}
+  ) {
+    const reply = await call("POST", "/passkey/recover/options", {
+      body: { recoveryKey },
+    })
+    const parsed = validateGateEnrolOptions(reply.body)
+    if (!parsed.ok) throw new Error("no recovery options")
+    return call("POST", "/passkey/recover/complete", {
+      body: {
+        recoveryKey,
+        deviceRegistration: deviceRegistration(
+          key,
+          parsed.value.challenge,
+          options
+        ),
+      },
+    })
+  }
+
+  it("completes with a device registration: a device credential, a session and a replacement key (#1333)", async () => {
+    const { recoveryKey } = await firstEnrolment()
+    await start(recoveryKey)
+    at = new Date(START.getTime() + DAY)
+    const key = testDeviceKey()
+    const reply = await completeWithDevice(recoveryKey, key)
+    expect(reply.status).toBe(200)
+    const completed = validateGateRecoveryCompleted(reply.body)
+    if (!completed.ok) throw new Error("the reply does not match the schema")
+    expect(completed.value.recoveryKey).not.toBe(recoveryKey)
+    const session = cookiesOf(reply)[0]?.split(";")[0] ?? ""
+    expect((await call("GET", "/approvals", { cookie: session })).status).toBe(
+      200
+    )
+    expect(
+      s.db
+        .prepare("SELECT kind FROM credentials WHERE credential_id = ?")
+        .get(key.credentialId)?.["kind"]
+    ).toBe("device")
+    expect((await start(recoveryKey)).status).toBe(403)
+    expect(actions()).toContain("recovery.completed")
+  }, 30_000)
+
+  it("refuses a device registration that fails its checks with the generic reply, leaving the key usable (#1333)", async () => {
+    const { recoveryKey } = await firstEnrolment()
+    await start(recoveryKey)
+    at = new Date(START.getTime() + DAY)
+    // A passkey-typed ceremony is not a device key enrolment.
+    const refused = await completeWithDevice(recoveryKey, testDeviceKey(), {
+      type: "webauthn.create",
+    })
+    expect([refused.status, code(refused)]).toEqual([
+      403,
+      "verification_failed",
+    ])
+    expect(credentialCount()).toBe(1)
+    expect(
+      auditRows(s.db)
+        .filter((row) => row.action === "recovery.complete_refused")
+        .map((row) => row.detail_hash)
+    ).toEqual([payloadHash({ outcome: "wrong_type" })])
+    expect(
+      (await completeWithDevice(recoveryKey, testDeviceKey())).status
+    ).toBe(200)
+  }, 30_000)
+
+  it("refuses a device completion after the recovery was cancelled (#1333)", async () => {
+    const { recoveryKey, cookie } = await firstEnrolment()
+    await start(recoveryKey)
+    const ceremony = validateGateRecoveryCancelPrepared(
+      (await call("POST", "/passkey/recover/cancel/prepare", { cookie })).body
+    )
+    if (!ceremony.ok) throw new Error("no ceremony")
+    const authorization = controlAuthorization(s.db, ceremony.value)
+    expect(
+      (
+        await call("POST", "/passkey/recover/cancel", {
+          cookie,
+          body: { approval: authorization.request },
+        })
+      ).status
+    ).toBe(200)
+    at = new Date(START.getTime() + DAY)
+    const reply = await call("POST", "/passkey/recover/options", {
+      body: { recoveryKey },
+    })
+    expect(reply.status).toBe(403)
+    const kinds = s.db
+      .prepare("SELECT kind FROM credentials")
+      .all()
+      .map((row) => row["kind"])
+    expect(kinds).not.toContain("device")
+  }, 30_000)
+
   it("answers 429 busy to repeated recovery attempts in a minute", async () => {
     for (let i = 0; i < 30; i++) expect((await start("short")).status).toBe(403)
     const refused = await start("short")

@@ -53,6 +53,11 @@ struct EnrolmentView: View {
                     }
                     .disabled(model.isBusy || server.isEmpty || code.isEmpty)
                 }
+                Section {
+                    NavigationLink("Recover with your recovery key") { RecoveryView(model: model) }
+                } footer: {
+                    Text("For when no enrolled device can make a code.")
+                }
             }
             .navigationTitle("Set up this device")
             .onAppear { if server.isEmpty, let origin = model.origin { server = origin.string } }
