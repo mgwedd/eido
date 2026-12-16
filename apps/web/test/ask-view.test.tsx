@@ -21,6 +21,7 @@ import {
 } from "./fixtures/ask"
 import { routesPrepared } from "./fixtures/inference"
 import { readDraft } from "../lib/file-roots-draft"
+import { withAskThreads } from "./ask-threads-stub"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -29,6 +30,11 @@ let container: HTMLElement
 let root: Root
 let mounted = true
 beforeEach(() => {
+  // Tests that send questions replace this with their own stub; opening the page only lists threads.
+  vi.stubGlobal(
+    "fetch",
+    withAskThreads(() => Promise.reject(new Error("unexpected fetch")))
+  )
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -44,15 +50,18 @@ async function flush(action: () => void) {
 }
 /** Ask's own requests go to `fetcher`; the citation signal reads answer as clean mail. */
 function stubFetch(fetcher: typeof fetch) {
-  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
-    (typeof input === "string"
-      ? input
-      : input instanceof URL
-        ? input.href
-        : input.url
-    ).startsWith("/api/core/mail/")
-      ? Promise.resolve(Response.json({ signals: [] }))
-      : fetcher(input, init)
+  vi.stubGlobal(
+    "fetch",
+    withAskThreads((input: RequestInfo | URL, init?: RequestInit) =>
+      (typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+      ).startsWith("/api/core/mail/")
+        ? Promise.resolve(Response.json({ signals: [] }))
+        : fetcher(input, init)
+    )
   )
 }
 async function render() {
@@ -61,7 +70,7 @@ async function render() {
   })
 }
 async function fill(question = "Find invoice") {
-  const input = container.querySelector("input")
+  const input = container.querySelector<HTMLInputElement>("#ask-question")
   if (!input) throw new Error("Question input missing")
   await flush(() => {
     Object.getOwnPropertyDescriptor(
@@ -147,7 +156,7 @@ test("the mobile form follows keyboard viewport resizing and removes listeners o
 })
 
 test("checked citations are plain labels, unknown tags remain text, counts use metadata", async () => {
-  vi.stubGlobal("fetch", () =>
+  stubFetch(() =>
     Promise.resolve(
       Response.json({
         ...answered,
@@ -168,13 +177,15 @@ test("checked citations are plain labels, unknown tags remain text, counts use m
   ).toEqual(["12", "1,284", "1"])
   expect(container.textContent).toContain("Count from search, not the model")
   expect(container.textContent).not.toContain("Found verbatim")
-  expect(container.querySelector("input")).toBe(document.activeElement)
+  expect(container.querySelector<HTMLInputElement>("#ask-question")).toBe(
+    document.activeElement
+  )
 })
 
 test.each([noMatch, refused])(
   "$status suppresses stale proposals, but retains coverage",
   async (result) => {
-    vi.stubGlobal("fetch", () =>
+    stubFetch(() =>
       Promise.resolve(
         Response.json({ ...result, followUps: answered.followUps })
       )
@@ -426,12 +437,16 @@ test("pending proposals lock every control and cannot be submitted twice", async
   })
   expect(fetcher).toHaveBeenCalledTimes(2)
   expect(button.disabled).toBe(true)
-  expect(container.querySelector("input")?.disabled).toBe(true)
+  expect(
+    container.querySelector<HTMLInputElement>("#ask-question")?.disabled
+  ).toBe(true)
   expect(container.textContent).toContain("Proposing…")
   await flush(() => {
     complete(Response.json({ id: "p", tier: "approval", state: "pending" }))
   })
-  expect(container.querySelector("input")?.disabled).toBe(false)
+  expect(
+    container.querySelector<HTMLInputElement>("#ask-question")?.disabled
+  ).toBe(false)
   expect(
     container.querySelector('[aria-label="Follow-up proposals"]')?.textContent
   ).toContain("Proposed")
@@ -501,7 +516,7 @@ test("Cmd+Enter with an empty field sends nothing", async () => {
   const fetcher = vi.fn()
   stubFetch(fetcher)
   await render()
-  const input = container.querySelector("input")
+  const input = container.querySelector<HTMLInputElement>("#ask-question")
   if (!input) throw new Error("Question input missing")
   await keydown(input, { key: "Enter", metaKey: true })
   expect(fetcher).not.toHaveBeenCalled()
@@ -510,13 +525,17 @@ test("Cmd+Enter with an empty field sends nothing", async () => {
 test("a pending focus request from the / shortcut focuses the field on mount", async () => {
   requestAskFocus()
   await render()
-  expect(container.querySelector("input")).toBe(document.activeElement)
+  expect(container.querySelector<HTMLInputElement>("#ask-question")).toBe(
+    document.activeElement
+  )
   expect(consumeAskFocus()).toBe(false)
 })
 
 test("without a focus request the field is not focused on mount", async () => {
   await render()
-  expect(container.querySelector("input")).not.toBe(document.activeElement)
+  expect(container.querySelector<HTMLInputElement>("#ask-question")).not.toBe(
+    document.activeElement
+  )
 })
 
 test(
@@ -698,7 +717,9 @@ test("offline, the question box is off and nothing is sent", async () => {
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     "Ask needs a connection to the Mac."
   )
-  expect(container.querySelector("input")?.disabled).toBe(true)
+  expect(
+    container.querySelector<HTMLInputElement>("#ask-question")?.disabled
+  ).toBe(true)
   expect(
     container.querySelector<HTMLButtonElement>('button[type="submit"]')
       ?.disabled

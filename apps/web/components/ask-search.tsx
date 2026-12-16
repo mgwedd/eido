@@ -99,11 +99,13 @@ function ResultList({
   hits,
   dimmed,
   selected,
+  threadNames,
   onOpen,
 }: {
   hits: readonly SearchHit[]
   dimmed: boolean
   selected: { conversation: string | null; turn: string | null }
+  threadNames?: ReadonlyMap<string, string>
   onOpen: (hit: SearchHit) => void
 }) {
   return (
@@ -140,9 +142,18 @@ function ResultList({
                 onOpen(hit)
               }}
             >
-              <Badge variant={hit.kind === "digest" ? "outline" : "secondary"}>
-                {hit.kind === "digest" ? "Digest" : "Turn"}
-              </Badge>
+              <span className="flex flex-wrap items-center gap-1.5">
+                <Badge
+                  variant={hit.kind === "digest" ? "outline" : "secondary"}
+                >
+                  {hit.kind === "digest" ? "Digest" : "Turn"}
+                </Badge>
+                {threadNames?.get(hit.conversationId) !== undefined && (
+                  <Badge variant="outline">
+                    {threadNames.get(hit.conversationId)}
+                  </Badge>
+                )}
+              </span>
               <Snippet snippet={hit.snippet} />
             </a>
           </li>
@@ -367,6 +378,7 @@ export function AskSearchScreen({
   list,
   viewer,
   selected,
+  threadNames,
   inputRef,
   onText,
   onKind,
@@ -384,6 +396,8 @@ export function AskSearchScreen({
   list: SearchListState
   viewer: ViewerState
   selected: { conversation: string | null; turn: string | null }
+  /** Names of the bound threads, by conversation id: a hit from one carries its thread's name. */
+  threadNames?: ReadonlyMap<string, string>
   inputRef?: React.Ref<HTMLInputElement>
   onText: (text: string) => void
   onKind: (kind: KindFilter) => void
@@ -507,6 +521,7 @@ export function AskSearchScreen({
               hits={shown}
               dimmed={list.status === "searching"}
               selected={selected}
+              threadNames={threadNames}
               onOpen={onOpen}
             />
           )}
@@ -576,6 +591,7 @@ function viewerState(
 
 export function AskSearchView({
   route,
+  threadNames,
   inputRef,
   onRoute,
   onClose,
@@ -583,6 +599,7 @@ export function AskSearchView({
   onNewQuestion,
 }: {
   route: AskRoute
+  threadNames?: ReadonlyMap<string, string>
   inputRef?: React.Ref<HTMLInputElement>
   onRoute: (next: AskRoute, how: "push" | "replace") => void
   onClose: () => void
@@ -650,6 +667,7 @@ export function AskSearchView({
       list={listState(query, kind, searchAttempt, searched)}
       viewer={viewerState(conversation, viewerAttempt, opened)}
       selected={{ conversation: route.conversation, turn: route.turn }}
+      threadNames={threadNames}
       inputRef={inputRef}
       onText={setText}
       onKind={setKind}

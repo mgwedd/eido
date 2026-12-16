@@ -8,6 +8,8 @@ const thread = {
   lastActivityAt: "2030-01-02T04:00:00.000Z",
   collectionId: null,
   title: null,
+  archived: false,
+  documentCount: null,
 }
 
 describe("conversation list schema", () => {
@@ -52,6 +54,45 @@ describe("conversation list schema", () => {
     expect(
       validateCoreApiConversationList({
         conversations: [withoutBinding],
+        nextOffset: null,
+      }).ok
+    ).toBe(false)
+  })
+
+  test("a thread bound to an archived collection with its document count is valid", () => {
+    expect(
+      validateCoreApiConversationList({
+        conversations: [
+          {
+            ...thread,
+            collectionId: "col-1",
+            archived: true,
+            documentCount: 3,
+          },
+        ],
+        nextOffset: null,
+      }).ok
+    ).toBe(true)
+  })
+
+  test("a thread missing archived or documentCount is rejected", () => {
+    for (const key of ["archived", "documentCount"]) {
+      const without = Object.fromEntries(
+        Object.entries(thread).filter(([name]) => name !== key)
+      )
+      expect(
+        validateCoreApiConversationList({
+          conversations: [without],
+          nextOffset: null,
+        }).ok
+      ).toBe(false)
+    }
+  })
+
+  test("a negative document count is rejected", () => {
+    expect(
+      validateCoreApiConversationList({
+        conversations: [{ ...thread, documentCount: -1 }],
         nextOffset: null,
       }).ok
     ).toBe(false)

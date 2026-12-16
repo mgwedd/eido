@@ -7,6 +7,7 @@ import { AskView } from "../components/ask-view"
 import { setAskSeed } from "../lib/ask-seed"
 import { answered } from "./fixtures/ask"
 import { needsConnectorReply, proposedOne } from "./fixtures/proposals"
+import { withAskThreads } from "./ask-threads-stub"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -57,7 +58,7 @@ function stub(proposals: unknown[] = []) {
       return Promise.resolve(Response.json(replies.shift()))
     return Promise.resolve(Response.json({ signals: [] }))
   })
-  vi.stubGlobal("fetch", fetcher)
+  vi.stubGlobal("fetch", withAskThreads(fetcher))
   return fetcher
 }
 

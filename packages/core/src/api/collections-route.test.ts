@@ -385,6 +385,8 @@ describe("GET /conversations", () => {
         lastActivityAt: "2026-02-05T00:00:00.000Z",
         collectionId: null,
         title: null,
+        archived: false,
+        documentCount: null,
       },
       {
         id: "old",
@@ -392,6 +394,8 @@ describe("GET /conversations", () => {
         lastActivityAt: "2026-02-02T00:00:00.000Z",
         collectionId: null,
         title: null,
+        archived: false,
+        documentCount: null,
       },
     ])
   })
@@ -433,7 +437,12 @@ describe("POST /conversations", () => {
     })
     expect(response.status).toBe(201)
     const body = (await response.json()) as Record<string, unknown>
-    expect(body).toMatchObject({ collectionId: taxes.id, title: "2030 return" })
+    expect(body).toMatchObject({
+      collectionId: taxes.id,
+      title: "2030 return",
+      archived: false,
+      documentCount: 0,
+    })
     const listed = validateCoreApiConversationList(
       await (await send("GET", "/conversations")).json()
     )
@@ -453,6 +462,8 @@ describe("POST /conversations", () => {
     expect(await response.json()).toMatchObject({
       collectionId: null,
       title: null,
+      archived: false,
+      documentCount: null,
     })
   })
 

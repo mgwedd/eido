@@ -7,6 +7,7 @@ import {
 } from "@eido/schemas"
 import type { AskFigure, AskFollowUp, CoreApiAskResponse } from "@eido/schemas"
 import { readAskStream } from "@/lib/ask-stream"
+import { MAIN_THREAD_ID } from "@/lib/ask-threads"
 
 /** One finished exchange in the Ask transcript. */
 export type AskTurn = { question: string; result: CoreApiAskResponse }
@@ -52,13 +53,20 @@ export type AskLoad =
  * Asks core a question. Core answers as an event stream when asked to: `onText` then hears the
  * provisional text as it is written, and the returned value is the checked answer, which
  * replaces whatever the stream showed. A plain JSON answer is read the same way without `onText`.
+ * A question goes to the Main thread unless `conversationId` names another thread.
  */
 export async function loadAnswer(
   question: string,
   signal: AbortSignal,
-  onText?: (delta: string) => void
+  onText?: (delta: string) => void,
+  conversationId?: string
 ): Promise<AskLoad> {
-  const request = validateCoreApiAskRequest({ question: question.trim() })
+  const request = validateCoreApiAskRequest({
+    question: question.trim(),
+    ...(conversationId === undefined || conversationId === MAIN_THREAD_ID
+      ? {}
+      : { conversationId }),
+  })
   if (!request.ok) return { status: "error" }
   try {
     const response = await tracedFetch("/api/core/ask", {

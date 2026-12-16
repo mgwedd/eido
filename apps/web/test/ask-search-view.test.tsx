@@ -9,6 +9,7 @@ import {
   hostileHit,
   turnHit,
 } from "./fixtures/ask-search"
+import { withAskThreads } from "./ask-threads-stub"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -56,7 +57,7 @@ function stubApi(routes: Routes = {}) {
       )
     return Promise.reject(new Error(`unexpected ${url}`))
   })
-  vi.stubGlobal("fetch", fetchMock)
+  vi.stubGlobal("fetch", withAskThreads(fetchMock))
   return fetchMock
 }
 async function flush(action: () => void) {
