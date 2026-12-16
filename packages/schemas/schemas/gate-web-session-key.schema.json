@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateWebSessionKey",
+  "description": "Response of GET /web-session/key on the gate's data-plane socket: the public half of the Ed25519 key that signs eido_web_session, as the raw 32 bytes in base64url. Core verifies the owner's web session with it; the key can check a session and never make one.",
+  "type": "object",
+  "properties": {
+    "publicKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
+  },
+  "required": ["publicKey"],
+  "additionalProperties": false
+}

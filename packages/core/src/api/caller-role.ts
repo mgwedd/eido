@@ -1,5 +1,6 @@
 import { createPublicKey, verify } from "node:crypto"
 import type { KeyObject } from "node:crypto"
+import { WEB_SESSION_COOKIE, verifyWebSession } from "@eido/gate"
 import type { CoreApiError } from "@eido/schemas"
 
 // Core's API has no sign-in of its own, and the browser reaches it straight through `tailscale
@@ -8,6 +9,11 @@ import type { CoreApiError } from "@eido/schemas"
 // can check an assertion, never make one. Configured (EIDO_CORE_ROLE_PUBLIC_KEY), every
 // state-changing request needs an assertion that lists the permission the route requires.
 // Unconfigured (single-owner mode, no Auth0), core behaves as before. See ADR 0010.
+//
+// The native app has no Auth0 session and signs nothing of its own. It signs in to the gate with
+// its Secure Enclave key, and the gate sets `eido_web_session` (#678), an Ed25519 token that names
+// the owner. Core accepts that token as an owner assertion, checked against the gate's public key
+// (fetched over the data-plane socket, never configured by hand). See ADR 0010 and #1330.
 
 /** The cookie the web app sets with `Path=/api/core; HttpOnly; Secure; SameSite=Strict`. */
 export const ROLE_COOKIE = "eido_core_role"
@@ -207,6 +213,66 @@ export function permissionsFor(
   return row?.anyOf ?? []
 }
 
+/** Every permission a route names: what the owner holds, since the owner may do all of it. */
+const OWNER_PERMISSIONS: ReadonlySet<string> = new Set(
+  ROUTE_PERMISSIONS.flatMap((row) => row.anyOf)
+)
+
+/**
+ * The gate's web-session public key (raw Ed25519, base64url), or null when it cannot be had. A
+ * null is never cached: the next request asks again, so a gate that was down at start is picked
+ * up once it answers.
+ */
+export type WebSessionKey = () => Promise<string | null>
+
+/**
+ * Reads the gate's web-session key once and keeps it: the gate's key is stored and never rotates.
+ * Calls that arrive together share one fetch. A failed fetch gives null and is tried again.
+ */
+export function createWebSessionKey(
+  fetchKey: () => Promise<string>
+): WebSessionKey {
+  let known: string | null = null
+  let pending: Promise<string | null> | null = null
+  return () => {
+    if (known !== null) return Promise.resolve(known)
+    pending ??= fetchKey()
+      .then((key) => {
+        known = key
+        return key
+      })
+      .catch(() => null)
+      .finally(() => {
+        pending = null
+      })
+    return pending
+  }
+}
+
+/** The owner a valid `eido_web_session` names, or null for none, a bad one or no key to check. */
+async function webSessionOwner(
+  request: Request,
+  webSessionKey: WebSessionKey | undefined,
+  now: () => Date
+): Promise<RoleAssertion | null> {
+  const token = readCookie(request.headers.get("cookie"), WEB_SESSION_COOKIE)
+  if (token === null || webSessionKey === undefined) return null
+  const key = await webSessionKey()
+  if (key === null) return null
+  try {
+    const checked = verifyWebSession(token, key, now)
+    if (!checked.ok) return null
+    return {
+      sub: checked.payload.sub,
+      role: "owner",
+      permissions: [...OWNER_PERMISSIONS],
+      exp: checked.payload.exp,
+    }
+  } catch {
+    return null
+  }
+}
+
 function refusal(
   status: 401 | 403,
   code: "unauthenticated" | "forbidden",
@@ -219,24 +285,26 @@ function refusal(
   })
 }
 
-export type RoleGuard = (request: Request, path: string) => Response | null
+export type RoleGuard = (
+  request: Request,
+  path: string
+) => Response | null | Promise<Response | null>
 
 /**
  * The check run before a route. Null lets the request through; otherwise the response to send:
- * 401 with no valid assertion, 403 when the assertion lacks the permission the route needs.
+ * 401 with no valid assertion, 403 when the assertion lacks the permission the route needs. The
+ * web app's role cookie is read first; without a valid one, the gate's web session stands in
+ * as the owner when `webSessionKey` is given. A valid role cookie decides alone.
  */
 export function createRoleGuard(
   publicKey: KeyObject,
-  now: () => Date = () => new Date()
+  now: () => Date = () => new Date(),
+  webSessionKey?: WebSessionKey
 ): RoleGuard {
-  return (request, path) => {
-    const needed = permissionsFor(request.method, path)
-    if (needed === null) return null
-    const token = readCookie(request.headers.get("cookie"), ROLE_COOKIE)
-    const assertion =
-      token === null
-        ? null
-        : verifyRoleAssertion(token, publicKey, now().getTime() / 1000)
+  const decide = (
+    assertion: RoleAssertion | null,
+    needed: readonly string[]
+  ): Response | null => {
     if (assertion === null) {
       return refusal(401, "unauthenticated", "sign in again")
     }
@@ -245,19 +313,37 @@ export function createRoleGuard(
     }
     return null
   }
+  return (request, path) => {
+    const needed = permissionsFor(request.method, path)
+    if (needed === null) return null
+    const token = readCookie(request.headers.get("cookie"), ROLE_COOKIE)
+    const assertion =
+      token === null
+        ? null
+        : verifyRoleAssertion(token, publicKey, now().getTime() / 1000)
+    if (assertion !== null || webSessionKey === undefined) {
+      return decide(assertion, needed)
+    }
+    return webSessionOwner(request, webSessionKey, now).then((owner) =>
+      decide(owner, needed)
+    )
+  }
 }
 
 /** Who is calling, for routes whose answer depends on the role (the Ask panel's settings tools). */
-export type CallerRole = (request: Request) => RoleAssertion["role"]
+export type CallerRole = (
+  request: Request
+) => RoleAssertion["role"] | Promise<RoleAssertion["role"]>
 
 /**
- * The caller's role from its assertion. The guard has already refused a state-changing request
- * without a valid one, so a missing or lapsed assertion here reads as the assistant, the role
- * with less: it fails closed.
+ * The caller's role from its assertion, or from the gate's web session. The guard has already
+ * refused a state-changing request without a valid one, so a missing or lapsed assertion here
+ * reads as the assistant, the role with less: it fails closed.
  */
 export function createCallerRole(
   publicKey: KeyObject,
-  now: () => Date = () => new Date()
+  now: () => Date = () => new Date(),
+  webSessionKey?: WebSessionKey
 ): CallerRole {
   return (request) => {
     const token = readCookie(request.headers.get("cookie"), ROLE_COOKIE)
@@ -265,6 +351,11 @@ export function createCallerRole(
       token === null
         ? null
         : verifyRoleAssertion(token, publicKey, now().getTime() / 1000)
-    return assertion?.role ?? "assistant"
+    if (assertion !== null || webSessionKey === undefined) {
+      return assertion?.role ?? "assistant"
+    }
+    return webSessionOwner(request, webSessionKey, now).then(
+      (owner) => owner?.role ?? "assistant"
+    )
   }
 }

@@ -180,6 +180,7 @@ function fakeGate(options: { auditFails?: boolean } = {}): Gate {
           path: "/Users/example/PLANTED-model-path",
         })
       },
+      webSessionKey: () => Promise.reject(new Error("not read")),
       recordToolCall: (entry) => {
         if (options.auditFails === true)
           return Promise.reject(new Error("audit down"))

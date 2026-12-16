@@ -148,6 +148,7 @@ export {
   validateGateSettingsToolsCompletion,
   validateGateSettingsToolsPrepared,
   validateGateSettingsToolsSaved,
+  validateGateWebSessionKey,
   validateGateAssistantAccess,
   validateGateAssistantAccessCompletion,
   validateGateAssistantAccessPrepared,

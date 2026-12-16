@@ -183,6 +183,25 @@ unix("createSettingsClient", () => {
     ).rejects.toBeInstanceOf(GateRequestError)
   })
 
+  test("reads the web session key and rejects a reply that is not a raw Ed25519 key", async () => {
+    const key = { publicKey: "A".repeat(43) }
+    const good = await gate((_entry, res) => json(res, 200, key))
+    expect(
+      await createSettingsClient({
+        socketPath: good.socketPath,
+      }).webSessionKey()
+    ).toEqual(key)
+    expect(good.seen.map((s) => [s.method, s.path])).toEqual([
+      ["GET", "/web-session/key"],
+    ])
+    const short = await gate((_entry, res) =>
+      json(res, 200, { publicKey: "AAAA" })
+    )
+    await expect(
+      createSettingsClient({ socketPath: short.socketPath }).webSessionKey()
+    ).rejects.toBeInstanceOf(GateRequestError)
+  })
+
   test("rejects a view that carries a field outside the contract", async () => {
     const { socketPath } = await gate((_entry, res) =>
       json(res, 200, {
