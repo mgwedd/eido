@@ -48,6 +48,9 @@ export {
   createInferenceClient,
 } from "./internal/inference/client"
 export type { InferenceClient } from "./internal/inference/client"
+// The mail address detector the gate applies to what crosses to the remote assistant; core uses
+// it before it answers (ADR 0018).
+export { containsAddress, normalizeText } from "./internal/address"
 // The trace id the data plane carries per request; the clients above send it as `x-eido-trace`.
 export { currentTrace, withTrace } from "./internal/trace"
 

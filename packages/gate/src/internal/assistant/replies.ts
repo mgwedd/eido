@@ -2,6 +2,7 @@ import {
   validateGateAssistantReplyTracking,
   validateGateAssistantWorkFailure,
 } from "@eido/schemas"
+import { containsAddress } from "../address"
 import { isDeterministicSensitive } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
 import { onlyKeys, optionalInteger } from "./args"
@@ -13,7 +14,8 @@ import type { AssistantWork } from "./work"
 // obligation index through the work channel (work.ts). Core sends counts, ages in whole days and
 // the oldest threads' counterparty display names and subjects; no address, body or attachment.
 // The gate checks the answer against its schema and withholds any thread whose name or subject
-// the owner's sensitivity rules flag.
+// holds a mail address (address.ts, the detector core also applies) or the owner's sensitivity
+// rules flag.
 
 export const REPLY_TRACKING_MAX_LIMIT = 25
 const DEFAULT_LIMIT = 10
@@ -55,7 +57,9 @@ export async function replyTracking(
     .slice(0, limit)
     .map((thread) =>
       [thread.counterparty, thread.subject].some(
-        (text) => text !== null && isDeterministicSensitive(text, sensitivity)
+        (text) =>
+          text !== null &&
+          (containsAddress(text) || isDeterministicSensitive(text, sensitivity))
       )
         ? { direction: thread.direction, days: thread.days, withheld: true }
         : thread
