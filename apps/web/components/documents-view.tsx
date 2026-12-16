@@ -14,6 +14,7 @@ import {
   TableRow,
 } from "@eido/ui/components/table"
 import { cn } from "@eido/ui/lib/utils"
+import { DocumentsUpload } from "@/components/documents-upload"
 import {
   formatDocumentDate,
   formatDocumentSource,
@@ -273,6 +274,8 @@ export function DocumentsView({
           All ingested documents with provenance and extracted links.
         </p>
       </div>
+
+      <DocumentsUpload onUploaded={() => setRefreshKey((key) => key + 1)} />
 
       {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center gap-3">

@@ -1,5 +1,6 @@
 import { BRIEF_SCHEMA_SQL } from "../brief/schema"
 import {
+  ASK_LEANINGS_RESET_SQL,
   CONVERSATION_COLLECTION_SQL,
   CONVERSATION_SCHEMA_SQL,
   CONVERSATION_TURN_ROUTE_SQL,
@@ -293,6 +294,8 @@ BEGIN SELECT RAISE(ABORT, 'links are immutable'); END;
   CONVERSATION_COLLECTION_SQL,
   // The route of an assistant turn (#1293).
   CONVERSATION_TURN_ROUTE_SQL,
+  // When the owner last reset Ask's leanings (#1298).
+  ASK_LEANINGS_RESET_SQL,
 ]
 
 export const LEDGER_SCHEMA_VERSION = LEDGER_MIGRATIONS.length

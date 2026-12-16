@@ -1,0 +1,139 @@
+import { describe, expect, test } from "vitest"
+import type { CoreApiProposalResponse } from "@eido/schemas"
+import type { ProposalOutcome } from "../api/proposal-route"
+import { proposeAnswer, proposeTurn } from "./propose"
+
+// The propose route's answer, written by code from the proposer's outcome (#1295).
+
+type Stored = CoreApiProposalResponse["intents"][number]
+
+function stored(intentId: string, kind: string): Stored {
+  return {
+    intentId,
+    kind,
+    tier: "approval",
+    state: "pending",
+    activityHref: `/activity/${intentId}`,
+  }
+}
+
+function body(
+  status: CoreApiProposalResponse["status"],
+  extra: Partial<CoreApiProposalResponse> = {}
+): ProposalOutcome {
+  return { limited: false, body: { status, intents: [], ...extra } }
+}
+
+describe("proposeAnswer", () => {
+  test("one stored intent is named by its kind", () => {
+    expect(
+      proposeAnswer(
+        body("proposed", { intents: [stored("i1", "things.cancel_todo")] })
+      )
+    ).toEqual({
+      status: "answered",
+      answer: "Proposed 1 change for your approval: things.cancel_todo.",
+    })
+  })
+
+  test("several intents are counted, and each kind is named once", () => {
+    expect(
+      proposeAnswer(
+        body("proposed", {
+          intents: [
+            stored("i1", "things.create_todo"),
+            stored("i2", "calendar.event_create"),
+            stored("i3", "things.create_todo"),
+          ],
+        })
+      )
+    ).toEqual({
+      status: "answered",
+      answer:
+        "Proposed 3 changes for your approval: things.create_todo, calendar.event_create.",
+    })
+  })
+
+  test.each([
+    ["empty", "Nothing to propose from that."],
+    ["rejected", "Nothing was proposed: the proposal did not pass its checks."],
+    [
+      "needs_connector",
+      "Nothing was proposed: more than one mail connector could send it.",
+    ],
+    [
+      "needs_choice",
+      "Nothing was proposed: more than one calendar or list could hold it.",
+    ],
+  ] as const)("%s is answered in words", (status, answer) => {
+    expect(proposeAnswer(body(status))).toEqual({ status: "answered", answer })
+  })
+
+  test("the hourly limit refuses the turn", () => {
+    expect(proposeAnswer({ limited: true })).toEqual({
+      status: "refused",
+      answer: "",
+      reason: "the hourly proposal limit is reached",
+    })
+  })
+
+  test("an unknown mail connector refuses the turn", () => {
+    expect(proposeAnswer({ limited: false, unknownConnector: true })).toEqual({
+      status: "refused",
+      answer: "",
+      reason: "the mail connector is unknown",
+    })
+  })
+
+  test("a refused proposal carries core's reason code", () => {
+    expect(proposeAnswer(body("refused", { reason: "invalid_reply" }))).toEqual(
+      { status: "refused", answer: "", reason: "invalid_reply" }
+    )
+  })
+
+  test("a refused proposal with no reason says why in words", () => {
+    expect(proposeAnswer(body("refused")).reason).toBe(
+      "no usable proposal from the model"
+    )
+  })
+})
+
+describe("proposeTurn", () => {
+  test("hands the proposer the question alone and reads nothing", async () => {
+    const texts: string[] = []
+    const result = await proposeTurn("Cancel the dentist to-do", (text) => {
+      texts.push(text)
+      return Promise.resolve(
+        body("proposed", { intents: [stored("i1", "things.cancel_todo")] })
+      )
+    })
+    expect(texts).toEqual(["Cancel the dentist to-do"])
+    expect(result).toEqual({
+      status: "answered",
+      answer: "Proposed 1 change for your approval: things.cancel_todo.",
+      citations: [],
+      coverage: {
+        searched: 0,
+        matched: 0,
+        readInFull: 0,
+        readPartially: 0,
+        notRead: 0,
+        label: "nothing searched",
+      },
+      facts: { matchCount: null },
+      figures: [],
+      followUps: [],
+      droppedTags: [],
+      possiblyTruncated: false,
+      route: "propose",
+    })
+  })
+
+  test("a refused outcome carries its reason on the result", async () => {
+    const result = await proposeTurn("Cancel it", () =>
+      Promise.resolve({ limited: true })
+    )
+    expect(result.status).toBe("refused")
+    expect(result.reason).toBe("the hourly proposal limit is reached")
+  })
+})

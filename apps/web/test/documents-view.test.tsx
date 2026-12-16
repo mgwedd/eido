@@ -414,6 +414,13 @@ describe("DocumentsView", () => {
             json: () => Promise.resolve({ entities: [] }),
           })
         }
+        if (url.includes("/api/core/default-entity")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ entityId: null }),
+          })
+        }
         if (url.includes("/api/gate/approvals")) {
           return Promise.resolve({
             ok: true,

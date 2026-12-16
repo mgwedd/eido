@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantReplyTracking",
+  "description": "Core's answer to a reply_tracking job (#1337): how many open mail threads the owner owes a reply to and is waiting on, the age in whole days of the oldest of each, and the oldest open threads with their counterparty's display name, subject and age. It never holds an address, message text or an attachment. The gate withholds any thread whose name or subject its sensitivity rules flag before a remote client sees it.",
+  "type": "object",
+  "properties": {
+    "owed": {
+      "title": "GateAssistantReplyTally",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "oldestDays": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["count", "oldestDays"],
+      "additionalProperties": false
+    },
+    "waiting": {
+      "title": "GateAssistantReplyTallyWaiting",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "oldestDays": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["count", "oldestDays"],
+      "additionalProperties": false
+    },
+    "threads": {
+      "type": "array",
+      "maxItems": 25,
+      "items": {
+        "title": "GateAssistantReplyThread",
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": ["owed", "waiting"]
+          },
+          "counterparty": {
+            "description": "The other party's display name from the mail headers; null when the headers carry none. Never an address.",
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[^@]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subject": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["direction", "counterparty", "subject", "days"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["owed", "waiting", "threads"],
+  "additionalProperties": false
+}

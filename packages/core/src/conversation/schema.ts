@@ -69,3 +69,12 @@ BEGIN SELECT RAISE(ABORT, 'a conversation keeps the collection it was created wi
 export const CONVERSATION_TURN_ROUTE_SQL = `
 ALTER TABLE conversation_turns ADD COLUMN route TEXT CHECK (route IS NULL OR route IN ('search', 'read', 'propose', 'chat'));
 `
+
+// When the owner last reset Ask's leanings (#1298): one row, rewritten on each reset. Turns are
+// never deleted; counting starts again after this moment.
+export const ASK_LEANINGS_RESET_SQL = `
+CREATE TABLE ask_leanings_reset (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  reset_at TEXT NOT NULL
+);
+`

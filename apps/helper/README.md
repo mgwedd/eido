@@ -290,7 +290,11 @@ unrepresented properties remain as stored. An update keeps the event in its
 calendar: a different `calendarId` is refused with `unsupported_event`, since a
 move can change accounts. Events with attendees cannot be updated, since saving
 them may send attendees an update. Recurring and detached events cannot be
-updated; this prevents unintended series changes. Reminder completion changes
+updated; this prevents unintended series changes. An update may carry
+`modifiedAt`, the event's last-modified time from an earlier read: when it does
+and the stored event's differs (or EventKit reports none), the update is refused
+with `event_changed` and nothing is saved, so an approved replacement never
+overwrites an edit made after it was proposed. Reminder completion changes
 only its completion state.
 
 Success is `{"ok":true,"result":...}`. Results have these shapes:
@@ -318,8 +322,8 @@ oversized result returns `unavailable`, never silently truncated data. Split eve
 when the result exceeds a bound. There is no pagination claim.
 
 Failure is `{"ok":false,"code":"..."}`. Codes are `invalid_request`,
-`permission_denied`, `not_found`, `read_only`, `unsupported_event`, and
-`unavailable`. Errors never echo request values, paths, or OS error messages.
+`permission_denied`, `not_found`, `read_only`, `unsupported_event`,
+`event_changed`, and `unavailable`. Errors never echo request values, paths, or OS error messages.
 
 ## Identity and authority limits
 

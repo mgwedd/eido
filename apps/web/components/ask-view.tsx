@@ -2,7 +2,13 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { ArrowUp, Check, Search, WifiOff } from "lucide-react"
+import {
+  ArrowUp,
+  Check,
+  Search,
+  SlidersHorizontal,
+  WifiOff,
+} from "lucide-react"
 import type { AskSettingsProposal, GateFileRootsRequest } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
@@ -21,6 +27,7 @@ import {
 } from "@eido/ui/components/input-group"
 import { Kbd } from "@eido/ui/components/kbd"
 import { Skeleton } from "@eido/ui/components/skeleton"
+import { LeaningsView } from "@/components/ask-leanings"
 import { AskSearchView } from "@/components/ask-search"
 import { AskReply, QuestionBubble } from "@/components/ask-turn"
 import { useMailSignalCounts } from "@/components/mail-signals"
@@ -160,6 +167,7 @@ export function AskScreen({
   onPropose,
   onSign,
   onOpenSearch,
+  onOpenLeanings,
   keyboardInset = 0,
   retry,
 }: {
@@ -183,6 +191,7 @@ export function AskScreen({
   onPropose: (index: number) => void
   onSign: (index: number) => void
   onOpenSearch: () => void
+  onOpenLeanings: () => void
   /** The refused request this conversation is about, with its retry. */
   retry?: React.ReactNode
 }) {
@@ -200,20 +209,33 @@ export function AskScreen({
     <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5">
       <header className="flex items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Ask Eido</h1>
-        <Button
-          variant="outline"
-          className="min-h-11 min-w-11"
-          aria-label="Search conversations"
-          onClick={onOpenSearch}
-        >
-          <Search aria-hidden />
-          <span aria-hidden className="hidden md:inline">
-            Search conversations
-          </span>
-          <Kbd aria-hidden className="hidden md:inline-flex">
-            ⌘K
-          </Kbd>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            className="min-h-11 min-w-11"
+            aria-label="Leanings"
+            onClick={onOpenLeanings}
+          >
+            <SlidersHorizontal aria-hidden />
+            <span aria-hidden className="hidden md:inline">
+              Leanings
+            </span>
+          </Button>
+          <Button
+            variant="outline"
+            className="min-h-11 min-w-11"
+            aria-label="Search conversations"
+            onClick={onOpenSearch}
+          >
+            <Search aria-hidden />
+            <span aria-hidden className="hidden md:inline">
+              Search conversations
+            </span>
+            <Kbd aria-hidden className="hidden md:inline-flex">
+              ⌘K
+            </Kbd>
+          </Button>
+        </div>
       </header>
       {offline && (
         <Alert>
@@ -495,6 +517,7 @@ export function AskView() {
     [locationSearch]
   )
   const searching = isSearchRoute(route)
+  const [leanings, setLeanings] = React.useState(false)
   const wasSearching = React.useRef(false)
   const go = React.useCallback(
     (next: AskRoute, how: "push" | "replace", opened = false) => {
@@ -514,6 +537,7 @@ export function AskView() {
     [go]
   )
   const openSearch = React.useCallback(() => {
+    setLeanings(false)
     if (isSearchRoute(parseRoute(window.location.search)))
       searchInputRef.current?.focus()
     else go({ search: "", conversation: null, turn: null }, "push")
@@ -673,6 +697,7 @@ export function AskView() {
         }}
       />
     )
+  if (leanings) return <LeaningsView onBack={() => setLeanings(false)} />
   return (
     <AskScreen
       state={state}
@@ -699,6 +724,7 @@ export function AskView() {
         void sign(index)
       }}
       onOpenSearch={openSearch}
+      onOpenLeanings={() => setLeanings(true)}
       retry={
         refused === undefined ? undefined : <RetryRequest request={refused} />
       }

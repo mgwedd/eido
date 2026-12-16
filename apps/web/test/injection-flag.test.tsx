@@ -305,6 +305,7 @@ describe("Ask citation injection flag", () => {
           onPropose={() => {}}
           onSign={() => {}}
           onOpenSearch={() => {}}
+          onOpenLeanings={() => {}}
         />
       )
     })
@@ -352,6 +353,7 @@ describe("Ask citation injection flag", () => {
           onPropose={() => {}}
           onSign={() => {}}
           onOpenSearch={() => {}}
+          onOpenLeanings={() => {}}
         />
       )
     })

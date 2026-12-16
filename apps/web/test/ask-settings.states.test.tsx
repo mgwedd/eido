@@ -25,6 +25,7 @@ function render(settings: Record<number, SettingsProposalState> = {}) {
       onPropose={() => {}}
       onSign={() => {}}
       onOpenSearch={() => {}}
+      onOpenLeanings={() => {}}
     />
   )
 }
