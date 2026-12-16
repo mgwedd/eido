@@ -1,6 +1,7 @@
 import { resolve } from "node:path"
 import { describe, expect, test } from "vitest"
 import { CHAT_SEARCH_OFFER } from "../ask/chat"
+import { plainContent } from "../inference/fence"
 import type {
   InferenceRequest,
   InferenceResult,
@@ -85,9 +86,7 @@ const ORACLE: Record<RouteEvalCase["expected"], string> = {
 function userText(request: InferenceRequest): string {
   const first = request.messages[0]
   if (first === undefined) return ""
-  return typeof first.content === "string"
-    ? first.content
-    : first.content.join("\n")
+  return plainContent(first.content)
 }
 
 /**
