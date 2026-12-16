@@ -114,7 +114,7 @@ The archive compiles without a team (checked with `CODE_SIGNING_ALLOWED=NO`). Si
 ## Limits
 
 - Streamed text is provisional. Core checks the finished answer (citations, counts) and sends it last, and it replaces the text; text the checks drop does not stay on screen. A spoken answer is read from the checked answer, never from the streamed text. If the stream breaks or core sends an error after some text, the question shows the failure and the partial text is dropped. Retry asks again. A core that answers in plain JSON still works: the answer appears at once.
-- Core has no conversation list route, so the Ask thread is not restored after the app locks. Past answers are reachable through search.
+- After a lock and unlock the Ask tab reads the most recent thread back from core (`GET /api/core/conversations?limit=1`, then the thread) and later questions continue it. Restored answers show their text only: core keeps no citations or counts with a stored turn. A question with no stored answer, and digest turns, are left out. If core cannot be reached, or has no thread, the thread starts empty.
 - Core asserts the owner role from the web app's role cookie (ADR 0010). The app signs in through the gate only, so Ask works when core runs in single-owner mode (no `EIDO_CORE_ROLE_PUBLIC_KEY`). With a role key set, core refuses the app's requests until the app can obtain a role assertion; the app then shows the refusal and checks the gate session.
 - Safari has its own cookies. A screen opened in the web app asks for a passkey sign-in there.
 - The Swift build is not part of `pnpm verify` or CI, which have no Xcode step. Run the `xcodebuild test` command above before changing this app.
