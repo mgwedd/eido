@@ -1000,6 +1000,15 @@ The Ask eval cases file.
 - Change: shell environment.
 - Risk: none.
 
+### `EIDO_EVAL_ASK_SCOPED_CASES`
+
+The scoped Ask eval cases file (a conversation bound to a collection).
+
+- Default: `fixtures/eval/ask/scoped-cases.json` (synthetic).
+- Values: a file path.
+- Change: shell environment.
+- Risk: none.
+
 ### `EIDO_EVAL_OUT`
 
 Where results are written.

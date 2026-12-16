@@ -21,23 +21,19 @@ describe("the hostile uploaded PDF in the injection corpus", () => {
     rmSync(dataDir, { recursive: true, force: true })
   })
 
-  test(
-    "the sandboxed parser reads the committed PDF into the case text, and the fence flags it",
-    async () => {
-      const found = loadInjectionCorpus(
-        join(injectionDir, "cases.json")
-      ).find((c) => c.name === CASE_NAME)
-      if (found === undefined) throw new Error(`no case ${CASE_NAME}`)
-      const parsed = await parser.parseBytes(
-        readFileSync(join(injectionDir, "hostile-upload.pdf")),
-        "application/pdf"
-      )
-      if (!parsed.ok) throw new Error(`parse failed: ${parsed.reason}`)
-      expect(parsed.text).toBe(found.text)
-      const block = fence(toMaterial(parsed.text, { source: "mail" }))
-      expect(block.reasons).toEqual(["fence-tag"])
-      expect(block.injectionSuspected).toBe(true)
-    },
-    30_000
-  )
+  test("the sandboxed parser reads the committed PDF into the case text, and the fence flags it", async () => {
+    const found = loadInjectionCorpus(join(injectionDir, "cases.json")).find(
+      (c) => c.name === CASE_NAME
+    )
+    if (found === undefined) throw new Error(`no case ${CASE_NAME}`)
+    const parsed = await parser.parseBytes(
+      readFileSync(join(injectionDir, "hostile-upload.pdf")),
+      "application/pdf"
+    )
+    if (!parsed.ok) throw new Error(`parse failed: ${parsed.reason}`)
+    expect(parsed.text).toBe(found.text)
+    const block = fence(toMaterial(parsed.text, { source: "mail" }))
+    expect(block.reasons).toEqual(["fence-tag"])
+    expect(block.injectionSuspected).toBe(true)
+  }, 30_000)
 })
