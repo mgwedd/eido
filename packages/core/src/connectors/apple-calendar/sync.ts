@@ -146,18 +146,20 @@ function recordEventFacts(
   // A fact row is immutable apart from two things. A row written before its location and notes
   // were stored (`details_known = 0`) is filled in: the digest covers both, so the event read now
   // is that version. A known row keeps its location and notes. `has_attendees` and `recurring`
-  // describe the event as it is now and are not in the digest, so every read rewrites them.
+  // describe the event as it is now and are not in the digest, so every read rewrites them. The
+  // last-modified time is in the digest: a row written before it was stored gets it filled in.
   const insert = db.prepare(
     `INSERT INTO calendar_event_facts
        (sha256, source, calendar_id, event_id, start_at, end_at, all_day,
-        details_known, location, notes, has_attendees, recurring)
-     SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM documents WHERE sha256 = ?)
+        details_known, location, notes, has_attendees, recurring, modified_at)
+     SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM documents WHERE sha256 = ?)
      ON CONFLICT (sha256) DO UPDATE SET
        details_known = 1,
        location = CASE WHEN details_known = 0 THEN excluded.location ELSE location END,
        notes = CASE WHEN details_known = 0 THEN excluded.notes ELSE notes END,
        has_attendees = excluded.has_attendees,
-       recurring = excluded.recurring`
+       recurring = excluded.recurring,
+       modified_at = COALESCE(modified_at, excluded.modified_at)`
   )
   for (const event of events) {
     const digest = eventDigest(event)
@@ -173,6 +175,7 @@ function recordEventFacts(
       event.notes,
       event.hasAttendees ? 1 : 0,
       event.recurring ? 1 : 0,
+      event.modifiedAt,
       digest
     )
   }
@@ -386,7 +389,16 @@ export function isAppleEventId(db: DatabaseSync, eventId: string): boolean {
  * `apple.event_update` replaces the whole event: an omitted field is cleared by the Helper.
  */
 export type AppleEventDetails =
-  | { known: true; location: string | null; notes: string | null }
+  | {
+      known: true
+      location: string | null
+      notes: string | null
+      /**
+       * When EventKit last saw the event change, as it reported it. `null` when it gave none or
+       * the row was indexed before it was stored: an update cannot be checked against it then.
+       */
+      modifiedAt: string | null
+    }
   /**
    * The event was indexed before location and notes were stored separately and no sync has read it
    * since. A caller must not treat either field as absent: offer no update for the event.
@@ -401,7 +413,7 @@ export function appleEventDetails(
 ): AppleEventDetails | null {
   const row = db
     .prepare(
-      `SELECT f.details_known, f.location, f.notes
+      `SELECT f.details_known, f.location, f.notes, f.modified_at
        FROM document_heads h
        JOIN calendar_event_facts f ON f.sha256 = h.sha256 AND f.source = h.source
        WHERE h.source = ? AND h.source_ref = ?`
@@ -415,6 +427,7 @@ export function appleEventDetails(
     known: true,
     location: text(row["location"]),
     notes: text(row["notes"]),
+    modifiedAt: text(row["modified_at"]),
   }
 }
 

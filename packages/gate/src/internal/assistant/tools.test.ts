@@ -1,8 +1,18 @@
 import { afterEach, describe, expect, it } from "vitest"
-import type { AssistantSurface } from "@eido/schemas"
+import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
+import type { AssistantSurface, ConnectorManifest } from "@eido/schemas"
+import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import type { GateRequest, Reply } from "../http"
 import { intentStatus } from "../intents"
-import { auditRows, setup } from "../test-fixtures"
+import {
+  auditRows,
+  CALENDAR_OPS,
+  FILE_OPS,
+  MAIL_OPS,
+  manifest,
+  setup,
+  THINGS_OPS,
+} from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { ArgumentError } from "./args"
 import { ASSISTANT_TOOLS, enabledTools, REMOTE_RATIONALE } from "./tools"
@@ -36,12 +46,15 @@ function todo(id: string, name: string, extra: Record<string, unknown> = {}) {
   }
 }
 
-function context(routes: Record<string, Route> = {}): {
+function context(
+  routes: Record<string, Route> = {},
+  connectors?: readonly ConnectorManifest[]
+): {
   context: AssistantContext
   requests: GateRequest[]
   notified: () => number
 } {
-  current = setup()
+  current = setup(connectors)
   const requests: GateRequest[] = []
   let notified = 0
   const s = current
@@ -99,20 +112,27 @@ describe("enabledTools", () => {
       "things_projects",
       "things_areas_tags",
     ])
-    expect(names(["calendar"])).toEqual(["calendar_events"])
+    expect(names(["calendar"])).toEqual(["calendar_events", "calendar_list"])
     expect(names(["calendar_busy"])).toEqual(["calendar_busy"])
     expect(names(["reminders"])).toEqual(["reminders_list"])
+    expect(names(["replies"])).toEqual(["reply_tracking"])
     expect(names(["proposals"])).toEqual([
       "propose_things_todo",
       "propose_things_schedule",
       "propose_things_complete",
       "propose_reminder",
       "propose_reminder_complete",
+      "propose_calendar_event",
+      "propose_calendar_event_update",
     ])
   })
 
-  it("marks every tool it ships as low sensitivity, so mail, messages and money stay out", () => {
-    for (const tool of ASSISTANT_TOOLS) expect(tool.sensitivity).toBe("low")
+  it("marks every tool low sensitivity except reply tracking, which stays off until signed on", () => {
+    expect(
+      ASSISTANT_TOOLS.filter((tool) => tool.sensitivity !== "low").map(
+        (tool) => [tool.name, tool.sensitivity]
+      )
+    ).toEqual([["reply_tracking", "sensitive"]])
   })
 
   it("never offers a tool for money, deletes, mail or files", () => {
@@ -472,6 +492,8 @@ describe("calendar_events", () => {
         withheld: true,
       },
       {
+        id: `e${String(NOW + 3 * HOUR)}`,
+        calendarId: "c1",
         title: "Planning",
         start: new Date(NOW + 3 * HOUR).toISOString(),
         end: new Date(NOW + 4 * HOUR).toISOString(),
@@ -481,6 +503,35 @@ describe("calendar_events", () => {
       },
     ])
     expect(JSON.stringify(result)).not.toContain("agenda notes")
+  })
+
+  it("leaves flagged calendars out before capping how many are read", async () => {
+    const flagged = Array.from({ length: 50 }, (_, i) => ({
+      id: `f${String(i)}`,
+      title: "Therapy session",
+      writable: true,
+    }))
+    const { context: ctx, requests } = context({
+      "/apple/calendars": () => ({
+        status: 200,
+        body: {
+          calendars: [...flagged, { id: "c1", title: "Work", writable: true }],
+        },
+      }),
+      "/apple/events": () => ({
+        status: 200,
+        body: { events: [event(NOW + HOUR, "Planning")] },
+      }),
+    })
+    const result = value(await run("calendar_events", { days: 1 }, ctx))
+    expect(
+      requests
+        .filter((r) => r.path === "/apple/events")
+        .map((r) => r.query.get("calendarId"))
+    ).toEqual(["c1"])
+    expect(result["events"]).toMatchObject([
+      { title: "Planning", calendar: "Work" },
+    ])
   })
 
   it("refuses more than 14 days", async () => {
@@ -783,5 +834,422 @@ describe("failure paths and limits", () => {
         )
       ).outcome
     ).toBe("refused")
+  })
+})
+
+describe("calendar_list and event proposals", () => {
+  function withApple(): readonly ConnectorManifest[] {
+    const apple = validateConnectorManifest(
+      structuredClone(REVIEWED_MANIFESTS[APPLE_CONNECTOR])
+    )
+    if (!apple.ok) throw new Error(apple.errors.join("; "))
+    return [
+      manifest("mail", MAIL_OPS),
+      manifest("calendar", CALENDAR_OPS),
+      manifest("files", FILE_OPS),
+      manifest("things", THINGS_OPS),
+      apple.value,
+    ]
+  }
+
+  const calendars = () => ({
+    status: 200,
+    body: {
+      calendars: [
+        { id: "c1", title: "Work", writable: true },
+        { id: "c2", title: "Holidays", writable: false },
+        { id: "c3", title: "Therapy session", writable: true },
+      ],
+    },
+  })
+
+  const event = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    calendarId: "c1",
+    title: "Planning",
+    start: new Date(NOW + HOUR).toISOString(),
+    end: new Date(NOW + 2 * HOUR).toISOString(),
+    allDay: false,
+    location: "Room 4",
+    notes: "agenda notes",
+    hasAttendees: false,
+    recurring: false,
+    modifiedAt: new Date(NOW).toISOString(),
+    ...extra,
+  })
+
+  const events =
+    (...list: ReturnType<typeof event>[]) =>
+    () => ({
+      status: 200,
+      body: { events: list },
+    })
+
+  function payload(ctx: AssistantContext, id: unknown): unknown {
+    const row = ctx.db
+      .prepare("SELECT kind, payload_json FROM intents WHERE id = ?")
+      .get(String(id))
+    if (!isRow(row)) throw new Error("no intent row")
+    const parsed: unknown = JSON.parse(row.payload_json)
+    return { kind: row.kind, payload: parsed }
+  }
+
+  function isRow(row: unknown): row is { kind: string; payload_json: string } {
+    return (
+      typeof row === "object" &&
+      row !== null &&
+      "kind" in row &&
+      "payload_json" in row &&
+      typeof row.payload_json === "string"
+    )
+  }
+
+  function intentCount(ctx: AssistantContext): unknown {
+    return ctx.db.prepare("SELECT COUNT(*) AS n FROM intents").get()
+  }
+
+  it("lists calendars with ids and leaves a flagged calendar out", async () => {
+    const { context: ctx } = context({ "/apple/calendars": calendars })
+    expect(value(await run("calendar_list", {}, ctx))).toEqual({
+      calendars: [
+        { id: "c1", title: "Work", writable: true },
+        { id: "c2", title: "Holidays", writable: false },
+      ],
+    })
+  })
+
+  it("passes on a calendar read failure and refuses arguments", async () => {
+    const { context: ctx } = context({
+      "/apple/calendars": () => ({ status: 200, body: { nope: true } }),
+    })
+    expect(await run("calendar_list", {}, ctx)).toEqual({
+      outcome: "failed",
+      message: "Calendar returned an unexpected list",
+    })
+    await expect(run("calendar_list", { all: true }, ctx)).rejects.toThrow(
+      /unexpected argument all/
+    )
+  })
+
+  it("proposes an event that waits for the passkey even under policy approval", async () => {
+    const { context: ctx, notified } = context(
+      { "/apple/calendars": calendars },
+      withApple()
+    )
+    const ran: string[] = []
+    const result = value(
+      await run(
+        "propose_calendar_event",
+        {
+          calendarId: "c1",
+          title: "Dentist",
+          start: "2026-12-14T09:00:00-10:00",
+          end: "2026-12-14T10:00:00-10:00",
+          location: "Main St",
+        },
+        {
+          ...ctx,
+          approval: "policy",
+          execute: (id) => {
+            ran.push(id)
+            return Promise.resolve({ ok: true })
+          },
+        }
+      )
+    )
+    expect(result["state"]).toBe("pending")
+    expect(ran).toEqual([])
+    expect(notified()).toBe(1)
+    expect(
+      ctx.db
+        .prepare("SELECT origin, rationale FROM intents WHERE id = ?")
+        .get(String(result["proposalId"]))
+    ).toMatchObject({ origin: "reactive", rationale: REMOTE_RATIONALE })
+    expect(payload(ctx, result["proposalId"])).toMatchObject({
+      kind: "apple.event_create",
+      payload: {
+        args: {
+          calendarId: "c1",
+          title: "Dentist",
+          start: "2026-12-14T09:00:00-10:00",
+          end: "2026-12-14T10:00:00-10:00",
+          allDay: false,
+          location: "Main St",
+        },
+      },
+    })
+  })
+
+  it("refuses an event in a calendar that is unknown, flagged or read-only", async () => {
+    const { context: ctx } = context(
+      { "/apple/calendars": calendars },
+      withApple()
+    )
+    const attempt = (calendarId: string) =>
+      run(
+        "propose_calendar_event",
+        {
+          calendarId,
+          title: "Dentist",
+          start: "2026-12-14T09:00:00Z",
+          end: "2026-12-14T10:00:00Z",
+        },
+        ctx
+      )
+    const unknown = {
+      outcome: "refused",
+      message:
+        "eido has no calendar with that id; use an id from calendar_list",
+    }
+    expect(await attempt("c9")).toEqual(unknown)
+    expect(await attempt("c3")).toEqual(unknown)
+    expect(await attempt("c2")).toEqual({
+      outcome: "refused",
+      message: "that calendar is read-only",
+    })
+    expect(intentCount(ctx)).toEqual({ n: 0 })
+  })
+
+  it("checks event arguments before reading the calendar", async () => {
+    const { context: ctx, requests } = context()
+    const base = {
+      calendarId: "c1",
+      title: "Dentist",
+      start: "2026-12-14T09:00:00Z",
+      end: "2026-12-14T10:00:00Z",
+    }
+    await expect(
+      run("propose_calendar_event", { ...base, start: undefined }, ctx)
+    ).rejects.toThrow(/start is required/)
+    await expect(
+      run("propose_calendar_event", { ...base, end: undefined }, ctx)
+    ).rejects.toThrow(/end is required/)
+    await expect(
+      run("propose_calendar_event", { ...base, start: "tomorrow at nine" }, ctx)
+    ).rejects.toThrow(/ISO 8601/)
+    await expect(
+      run(
+        "propose_calendar_event",
+        { ...base, start: "2026-02-31T25:00:00Z" },
+        ctx
+      )
+    ).rejects.toThrow(/start is not a real date and time/)
+    await expect(
+      run("propose_calendar_event", { ...base, allDay: "yes" }, ctx)
+    ).rejects.toThrow(/allDay must be true or false/)
+    await expect(
+      run("propose_calendar_event", { ...base, guests: ["x"] }, ctx)
+    ).rejects.toThrow(/unexpected argument guests/)
+    expect(requests).toEqual([])
+  })
+
+  it("passes on a calendar read failure before proposing", async () => {
+    const { context: ctx } = context({
+      "/apple/calendars": () => ({ status: 503, body: "locked" }),
+    })
+    const result = await run(
+      "propose_calendar_event",
+      {
+        calendarId: "c1",
+        title: "Dentist",
+        start: "2026-12-14T09:00:00Z",
+        end: "2026-12-14T10:00:00Z",
+      },
+      ctx
+    )
+    expect(result.outcome).toBe("failed")
+    expect(intentCount(ctx)).toEqual({ n: 0 })
+  })
+
+  it("proposes an update that keeps what is left out, including the unseen notes", async () => {
+    const { context: ctx, requests } = context(
+      {
+        "/apple/calendars": calendars,
+        "/apple/events": events(event("e1"), event("e2", { title: "Other" })),
+      },
+      withApple()
+    )
+    const result = value(
+      await run(
+        "propose_calendar_event_update",
+        {
+          id: "e1",
+          calendarId: "c1",
+          title: "Planning (moved)",
+          start: "2026-12-12T14:00:00Z",
+          end: "2026-12-12T15:00:00Z",
+        },
+        ctx
+      )
+    )
+    expect(result["state"]).toBe("pending")
+    const eventsRead = requests.find((r) => r.path === "/apple/events")
+    expect(eventsRead?.query.get("calendarId")).toBe("c1")
+    expect(eventsRead?.query.get("end")).toBe("2026-12-26T10:00:00.000Z")
+    expect(payload(ctx, result["proposalId"])).toMatchObject({
+      kind: "apple.event_update",
+      payload: {
+        args: {
+          id: "e1",
+          calendarId: "c1",
+          title: "Planning (moved)",
+          start: "2026-12-12T14:00:00Z",
+          end: "2026-12-12T15:00:00Z",
+          allDay: false,
+          location: "Room 4",
+          notes: "agenda notes",
+          modifiedAt: new Date(NOW).toISOString(),
+        },
+      },
+    })
+  })
+
+  it("refuses an update when Calendar does not say when the event last changed", async () => {
+    const { context: ctx } = context(
+      {
+        "/apple/calendars": calendars,
+        "/apple/events": events(event("e1", { modifiedAt: null })),
+      },
+      withApple()
+    )
+    expect(
+      await run(
+        "propose_calendar_event_update",
+        { id: "e1", calendarId: "c1", title: "Moved" },
+        ctx
+      )
+    ).toEqual({
+      outcome: "refused",
+      message:
+        "Calendar does not report when this event last changed, so an update could overwrite a later edit",
+    })
+    expect(intentCount(ctx)).toEqual({ n: 0 })
+  })
+
+  it("takes a new place and keeps an event without place or notes bare", async () => {
+    const { context: ctx } = context(
+      {
+        "/apple/calendars": calendars,
+        "/apple/events": events(
+          event("e1", {
+            location: null,
+            notes: null,
+            allDay: true,
+            start: "2026-12-13T00:00:00Z",
+            end: "2026-12-14T00:00:00Z",
+          })
+        ),
+      },
+      withApple()
+    )
+    const bare = value(
+      await run(
+        "propose_calendar_event_update",
+        { id: "e1", calendarId: "c1" },
+        ctx
+      )
+    )
+    const bareArgs = payload(ctx, bare["proposalId"])
+    expect(JSON.stringify(bareArgs)).not.toMatch(/location|notes/)
+    expect(bareArgs).toMatchObject({ payload: { args: { allDay: true } } })
+    const placed = value(
+      await run(
+        "propose_calendar_event_update",
+        { id: "e1", calendarId: "c1", location: "Cafe", allDay: false },
+        ctx
+      )
+    )
+    expect(payload(ctx, placed["proposalId"])).toMatchObject({
+      payload: { args: { location: "Cafe", allDay: false, title: "Planning" } },
+    })
+  })
+
+  it("refuses to change a missing, flagged, repeating or shared event", async () => {
+    const { context: ctx } = context(
+      {
+        "/apple/calendars": calendars,
+        "/apple/events": events(
+          event("flagged", { title: "Therapy session" }),
+          event("flagged-place", { location: "Oncology clinic" }),
+          event("repeat", { recurring: true }),
+          event("shared", { hasAttendees: true })
+        ),
+      },
+      withApple()
+    )
+    const attempt = (id: string) =>
+      run("propose_calendar_event_update", { id, calendarId: "c1" }, ctx)
+    const missing = {
+      outcome: "refused",
+      message:
+        "eido found no event with that id in that calendar over the next 14 days; use an id from calendar_events",
+    }
+    expect(await attempt("gone")).toEqual(missing)
+    expect(await attempt("flagged")).toEqual(missing)
+    expect(await attempt("repeat")).toEqual({
+      outcome: "refused",
+      message: "a repeating event cannot be changed through this connector",
+    })
+    expect(await attempt("shared")).toEqual({
+      outcome: "refused",
+      message: "an event with guests cannot be changed through this connector",
+    })
+    expect(intentCount(ctx)).toEqual({ n: 0 })
+  })
+
+  it("refuses an update in a read-only calendar without reading its events", async () => {
+    const { context: ctx, requests } = context({
+      "/apple/calendars": calendars,
+    })
+    expect(
+      await run(
+        "propose_calendar_event_update",
+        { id: "e1", calendarId: "c2" },
+        ctx
+      )
+    ).toEqual({ outcome: "refused", message: "that calendar is read-only" })
+    expect(requests.map((r) => r.path)).toEqual(["/apple/calendars"])
+  })
+
+  it("passes on an event read that fails or is not a list", async () => {
+    for (const route of [
+      () => ({ status: 500, body: { message: "EventKit locked" } }),
+      () => ({ status: 200, body: { events: "no" } }),
+    ]) {
+      const { context: ctx } = context({
+        "/apple/calendars": calendars,
+        "/apple/events": route,
+      })
+      const result = await run(
+        "propose_calendar_event_update",
+        { id: "e1", calendarId: "c1" },
+        ctx
+      )
+      expect(result.outcome).toBe("failed")
+      current?.cleanup()
+      current = undefined
+    }
+  })
+
+  it("checks update arguments before reading the calendar", async () => {
+    const { context: ctx, requests } = context()
+    await expect(
+      run("propose_calendar_event_update", { calendarId: "c1" }, ctx)
+    ).rejects.toThrow(/id is required/)
+    await expect(
+      run(
+        "propose_calendar_event_update",
+        { id: "e1", calendarId: "c1", notes: "x" },
+        ctx
+      )
+    ).rejects.toThrow(/unexpected argument notes/)
+    await expect(
+      run(
+        "propose_calendar_event_update",
+        { id: "e1", calendarId: "c1", end: "soon" },
+        ctx
+      )
+    ).rejects.toThrow(/ISO 8601/)
+    expect(requests).toEqual([])
   })
 })

@@ -41,6 +41,8 @@ final class PushBridge {
         }
     }
 
+    var queue: QueueBadge?
+
     private var waitingToken: Data?
     private var waitingTap: PushEvent?
 
@@ -50,6 +52,12 @@ final class PushBridge {
             return
         }
         Task { await coordinator.tokenReceived(data) }
+    }
+
+    /// A push arrived while the app is in front: a new approval changes the queue's count.
+    func delivered(_ event: PushEvent) {
+        guard event.category == .approvalWaiting, let queue else { return }
+        Task { await queue.refresh() }
     }
 
     func tapped(_ event: PushEvent?) {
@@ -83,7 +91,9 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        PushEvent(userInfo: notification.request.content.userInfo) == nil ? [] : [.banner, .list]
+        guard let event = PushEvent(userInfo: notification.request.content.userInfo) else { return [] }
+        await MainActor.run { PushBridge.shared.delivered(event) }
+        return [.banner, .list]
     }
 
     nonisolated func userNotificationCenter(

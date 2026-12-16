@@ -255,6 +255,7 @@ describe("checkReply Apple event updates", () => {
     calendarId: "cal-1",
     location: "Lorem Street 1",
     notes: null,
+    modifiedAt: "2026-07-01T09:00:00Z",
   }
   const update = (args: Record<string, unknown>) => ({
     kind: "apple.event_update",
@@ -337,8 +338,15 @@ describe("carryAppleDetails", () => {
       calendarId: "cal-1",
       location: "Lorem Street 1",
       notes: "Ipsum dolor.",
+      modifiedAt: "2026-07-01T09:00:00Z",
     },
-    { id: "e-2", calendarId: "cal-1", location: null, notes: null },
+    {
+      id: "e-2",
+      calendarId: "cal-1",
+      location: null,
+      notes: null,
+      modifiedAt: "2026-07-02T10:30:00Z",
+    },
   ]
   const update = (id: string, extra: Record<string, unknown> = {}): Intent =>
     ({
@@ -357,8 +365,21 @@ describe("carryAppleDetails", () => {
   test("the indexed location and notes fill in what the model left out", () => {
     const carried = carryAppleDetails(update("e-1"), TARGETS)
     expect(carried).toEqual(
-      update("e-1", { location: "Lorem Street 1", notes: "Ipsum dolor." })
+      update("e-1", {
+        location: "Lorem Street 1",
+        notes: "Ipsum dolor.",
+        modifiedAt: "2026-07-01T09:00:00Z",
+      })
     )
+  })
+
+  test("the indexed last-modified time replaces one the model wrote", () => {
+    expect(
+      carryAppleDetails(
+        update("e-2", { modifiedAt: "2026-01-01T00:00:00Z" }),
+        TARGETS
+      )
+    ).toEqual(update("e-2", { modifiedAt: "2026-07-02T10:30:00Z" }))
   })
 
   test("a field the model set stays, even an empty one that clears it", () => {
@@ -367,11 +388,19 @@ describe("carryAppleDetails", () => {
         update("e-1", { location: "Dolor Road 2", notes: "" }),
         TARGETS
       )
-    ).toEqual(update("e-1", { location: "Dolor Road 2", notes: "" }))
+    ).toEqual(
+      update("e-1", {
+        location: "Dolor Road 2",
+        notes: "",
+        modifiedAt: "2026-07-01T09:00:00Z",
+      })
+    )
   })
 
   test("an event the calendar has no location or notes for gets neither", () => {
-    expect(carryAppleDetails(update("e-2"), TARGETS)).toEqual(update("e-2"))
+    expect(carryAppleDetails(update("e-2"), TARGETS)).toEqual(
+      update("e-2", { modifiedAt: "2026-07-02T10:30:00Z" })
+    )
   })
 
   test("an intent of another kind, or naming no offered event, is returned as it is", () => {

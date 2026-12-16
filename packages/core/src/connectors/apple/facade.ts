@@ -52,8 +52,12 @@ export function createAppleFacade({
       client.listReminders(args),
     create_event: (args: AppleEventCreateIntent["args"], note?: ProposalNote) =>
       propose({ kind: "apple.event_create", args }, note),
-    update_event: (args: AppleEventUpdateIntent["args"], note?: ProposalNote) =>
-      propose({ kind: "apple.event_update", args }, note),
+    // An update replaces the whole event, so it must carry the event's last-modified time: the
+    // Helper refuses it (event_changed) when the event was edited since.
+    update_event: (
+      args: AppleEventUpdateIntent["args"] & { modifiedAt: string },
+      note?: ProposalNote
+    ) => propose({ kind: "apple.event_update", args }, note),
     create_reminder: (
       args: AppleReminderCreateIntent["args"],
       note?: ProposalNote

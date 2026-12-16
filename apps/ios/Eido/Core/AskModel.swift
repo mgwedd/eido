@@ -4,7 +4,7 @@ import Observation
 /// The typed Ask thread. A question is pending until core starts to write; the text then shows as
 /// it arrives. That text is provisional: core checks the finished answer (citations, counts) and
 /// sends it last, and it replaces the text. The thread lives in memory only and is dropped when
-/// the session ends.
+/// the session ends; on the next unlock `restore()` reads the most recent thread back from core.
 @MainActor
 @Observable
 final class AskModel {
@@ -24,13 +24,16 @@ final class AskModel {
         /// The text written so far, not yet checked. Replaced by the answer, or dropped by a failure.
         case streaming(String)
         case answered(AskAnswer)
+        /// An answer read back from a stored thread: its text only. Core keeps no citations or
+        /// counts with a stored turn, so none are shown.
+        case restored(String)
         case failed(Failure)
 
         /// Waiting for the answer, with or without text to show.
         var isWorking: Bool {
             switch self {
             case .pending, .streaming: true
-            case .answered, .failed: false
+            case .answered, .restored, .failed: false
             }
         }
     }
@@ -47,6 +50,9 @@ final class AskModel {
     private let core: CoreClient
     private let onRefused: () async -> Bool
     private var task: Task<Void, Never>?
+    /// The restored thread, which later questions continue. Nil: core's default thread.
+    private var threadId: String?
+    private var restoreStarted = false
 
     /// - Parameter onRefused: called when core answers 401 or 403. It checks the gate session; when
     ///   that has ended the app goes to the unlock screen. Returns true in that case.
@@ -69,6 +75,47 @@ final class AskModel {
 
     var isOverLimit: Bool {
         trimmedDraft.count > Self.maxQuestionLength
+    }
+
+    /// Reads the most recent thread back from core, once per session. An empty list, a failed read
+    /// or a thread that has no answered turns leaves the thread empty; nothing is made up. Turns
+    /// the owner has already typed win: the restored thread is dropped when the thread is no longer
+    /// empty by the time it arrives.
+    func restore() async {
+        guard !restoreStarted else { return }
+        restoreStarted = true
+        do {
+            guard let latest = try await core.conversations(limit: 1).first else { return }
+            let thread = try await core.conversation(id: latest.id)
+            guard !Task.isCancelled, entries.isEmpty else { return }
+            threadId = latest.id
+            entries = Self.entries(from: thread.turns)
+        } catch APIError.http(let status, _) where status == 401 || status == 403 {
+            _ = await onRefused()
+        } catch {
+            // The thread stays empty. A cancelled read may start again when the screen returns.
+            if Task.isCancelled { restoreStarted = false }
+        }
+    }
+
+    /// Pairs each user turn with the assistant turn that answers it. A question with no answer, an
+    /// answer with no question and digest turns are left out.
+    static func entries(from turns: [Conversation.Turn]) -> [Entry] {
+        var restored: [Entry] = []
+        var question: String?
+        for turn in turns {
+            switch turn.role {
+            case .user:
+                question = turn.text
+            case .assistant:
+                guard let asked = question else { continue }
+                restored.append(Entry(question: asked, state: .restored(turn.text)))
+                question = nil
+            case .summary:
+                continue
+            }
+        }
+        return restored
     }
 
     func send() {
@@ -111,16 +158,17 @@ final class AskModel {
         switch entries[index].state {
         case .pending: entries[index].state = .streaming(text)
         case .streaming(let shown): entries[index].state = .streaming(shown + text)
-        case .answered, .failed: break
+        case .answered, .restored, .failed: break
         }
     }
 
     private func run(_ id: Entry.ID) {
         guard let question = entries.first(where: { $0.id == id })?.question else { return }
+        let threadId = threadId
         task = Task { [core] in
             let state: State
             do {
-                state = .answered(try await core.ask(question) { [weak self] text in
+                state = .answered(try await core.ask(question, conversationId: threadId) { [weak self] text in
                     self?.append(text, to: id)
                 })
             } catch is CancellationError {

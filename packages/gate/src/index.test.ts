@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 import * as gate from "./index"
 
-it("exports only the intent API, audit, mail/file/inference/settings clients, web session verification, and the request trace", () => {
+it("exports only the intent API, audit, mail/file/inference/settings/assistant work clients, web session verification, and the request trace", () => {
   expect(Object.keys(gate).sort()).toEqual([
     "GateRequestError",
     "GateUnavailableError",
@@ -13,7 +13,9 @@ it("exports only the intent API, audit, mail/file/inference/settings clients, we
     "WEB_SESSION_TTL_MS",
     "clearGateSessionCookie",
     "clearWebSessionCookie",
+    "containsAddress",
     "createAppleClient",
+    "createAssistantWorkClient",
     "createAuditClient",
     "createFileClient",
     "createInferenceClient",
@@ -25,6 +27,7 @@ it("exports only the intent API, audit, mail/file/inference/settings clients, we
     "currentTrace",
     "generateWebSessionKeyPair",
     "getWebSessionPublicKey",
+    "normalizeText",
     "publicKeyFromRaw",
     "verifyWebSession",
     "webSessionCookie",

@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from "vitest"
-import { knowEventDetails, WRITABLE } from "../context/apple-event.test-support"
+import {
+  knowEventDetails,
+  MODIFIED_AT,
+  WRITABLE,
+} from "../context/apple-event.test-support"
 import { indexEvents } from "../context/context.test-support"
 import { APPLE_EVENT_UPDATE_NOTE } from "./prompt"
 import { proposeIntents } from "./propose"
@@ -41,7 +45,11 @@ async function setup(
   events: Parameters<typeof indexEvents>[1],
   details: Record<
     string,
-    { location: string | null; notes: string | null }
+    {
+      location: string | null
+      notes: string | null
+      modifiedAt?: string | null
+    }
   > = {}
 ) {
   h = await harness({ replies })
@@ -93,7 +101,22 @@ describe("proposing an update to an Apple event", () => {
     await run(h, "Move the dentist appointment to the 3rd")
     expect(h.gate.proposals[0]?.intent).toEqual({
       ...MOVE,
-      args: { ...MOVE.args, ...INDEXED },
+      args: { ...MOVE.args, ...INDEXED, modifiedAt: MODIFIED_AT },
+    })
+  })
+
+  test("the update carries the indexed last-modified time, not one the model wrote", async () => {
+    const stale = {
+      ...MOVE,
+      args: { ...MOVE.args, ...INDEXED, modifiedAt: "2026-01-01T00:00:00Z" },
+    }
+    const h = await setup([reply([stale])], [{ ...DENTIST, ...WRITABLE }], {
+      "apple-dentist": { ...INDEXED, modifiedAt: "2026-07-02T10:30:00Z" },
+    })
+    await run(h, "Move the dentist appointment to the 3rd")
+    expect(h.gate.proposals[0]?.intent).toEqual({
+      ...MOVE,
+      args: { ...MOVE.args, ...INDEXED, modifiedAt: "2026-07-02T10:30:00Z" },
     })
   })
 
@@ -106,7 +129,10 @@ describe("proposing an update to an Apple event", () => {
       "apple-dentist": { location: "Lorem Street 1", notes: null },
     })
     await run(h, "Move the dentist appointment to Dolor Road")
-    expect(h.gate.proposals[0]?.intent).toEqual(changed)
+    expect(h.gate.proposals[0]?.intent).toEqual({
+      ...changed,
+      args: { ...changed.args, modifiedAt: MODIFIED_AT },
+    })
   })
 
   test("an update naming an event the block did not list is not proposed; the retry note names the id", async () => {
@@ -120,7 +146,7 @@ describe("proposing an update to an Apple event", () => {
     expect(prompt(h, 1)).toContain("unknown_reference at $.intents[0].args.id")
     expect(result.retried).toBe(true)
     expect(h.gate.proposals.map((p) => p.intent)).toEqual([
-      { ...MOVE, args: { ...MOVE.args, ...INDEXED } },
+      { ...MOVE, args: { ...MOVE.args, ...INDEXED, modifiedAt: MODIFIED_AT } },
     ])
   })
 
@@ -141,28 +167,34 @@ describe("proposing an update to an Apple event", () => {
 })
 
 describe("an Apple event the Helper would refuse", () => {
-  const cases: [string, Parameters<typeof indexEvents>[1], boolean][] = [
+  const KNOWN = { "apple-dentist": INDEXED }
+  const cases: [
+    string,
+    Parameters<typeof indexEvents>[1],
+    Parameters<typeof setup>[2],
+  ][] = [
     [
       "has attendees",
       [{ ...DENTIST, hasAttendees: true, recurring: false }],
-      true,
+      KNOWN,
     ],
     [
       "is recurring",
       [{ ...DENTIST, hasAttendees: false, recurring: true }],
-      true,
+      KNOWN,
     ],
-    ["has unknown flags", [{ ...DENTIST }], true],
-    ["has unknown details", [{ ...DENTIST, ...WRITABLE }], false],
+    ["has unknown flags", [{ ...DENTIST }], KNOWN],
+    ["has unknown details", [{ ...DENTIST, ...WRITABLE }], {}],
+    [
+      "has no last-modified time",
+      [{ ...DENTIST, ...WRITABLE }],
+      { "apple-dentist": { ...INDEXED, modifiedAt: null } },
+    ],
   ]
   test.each(cases)(
     "an event that %s is not offered an Apple write kind and is listed read-only",
-    async (_name, events, known) => {
-      const h = await setup(
-        [NONE],
-        events,
-        known ? { "apple-dentist": INDEXED } : {}
-      )
+    async (_name, events, details) => {
+      const h = await setup([NONE], events, details)
       const result = await run(h, "Move the dentist appointment to the 3rd")
       expect(appleKinds(h)).toEqual([])
       expect(offered(h).filter((k) => k.startsWith("calendar.e"))).toEqual([])

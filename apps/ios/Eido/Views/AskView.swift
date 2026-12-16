@@ -15,6 +15,7 @@ struct AskView: View {
                 VoiceStatus(voice: voice)
                 Composer(ask: ask, voice: voice)
             }
+            .task { await ask.restore() }
             .navigationTitle("Ask")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -125,6 +126,10 @@ private struct EntryView: View {
                 .accessibilityElement(children: .contain)
             case .answered(let answer):
                 AnswerView(answer: answer)
+            case .restored(let text):
+                Text(text)
+                    .padding(12)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
             case .failed(let failure):
                 VStack(alignment: .leading, spacing: 8) {
                     Text(AskPresentation.message(for: failure)).foregroundStyle(.red)

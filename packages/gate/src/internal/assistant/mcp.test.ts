@@ -8,9 +8,12 @@ import {
 } from "./access"
 import {
   auditRows,
+  CALENDAR_OPS,
   controlAuthorization,
   loggedText,
+  manifest,
   setup,
+  signedPin,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import {
@@ -22,6 +25,7 @@ import {
   negotiateVersion,
 } from "./mcp"
 import type { JsonRpcResponse } from "./mcp"
+import type { AssistantWork } from "./work"
 
 let current: Setup | undefined
 afterEach(() => {
@@ -31,7 +35,7 @@ afterEach(() => {
 
 function server(
   surfaces: AssistantSurface[] = ["status"],
-  options: { locked?: boolean } = {}
+  options: { locked?: boolean; work?: AssistantWork } = {}
 ) {
   current = setup()
   const s = current
@@ -46,6 +50,7 @@ function server(
           policy: s.policy,
           now: () => 0,
           dataPlane: () => ({ status: 404, body: {} }),
+          ...(options.work === undefined ? {} : { work: options.work }),
         }
       },
     }),
@@ -151,9 +156,128 @@ describe("the owner's signed access", () => {
     })
   })
 
+  it("neither lists nor runs the calendar tools while their surface is off or the owner walled them off", async () => {
+    const calendarTools = [
+      "calendar_list",
+      "propose_calendar_event",
+      "propose_calendar_event_update",
+    ]
+    const offered = async (s: ReturnType<typeof server>["server"]) => {
+      const tools = result(await s.handle(request(1, "tools/list")))["tools"]
+      if (!Array.isArray(tools)) throw new Error("no tools")
+      return tools
+        .map((tool: { name: unknown }) => tool.name)
+        .filter((name) => calendarTools.includes(String(name)))
+    }
+    const calls = async (s: ReturnType<typeof server>["server"]) =>
+      Promise.all(
+        calendarTools.map(async (name) =>
+          s.handle(request(2, "tools/call", { name, arguments: {} }))
+        )
+      )
+    const unknown = calendarTools.map((name) => ({
+      error: { code: INVALID_PARAMS, message: `Unknown tool: ${name}` },
+    }))
+
+    const off = server(["status", "things"])
+    signedPin(off.db, manifest("apple-eventkit", CALENDAR_OPS))
+    expect(await offered(off.server)).toEqual([])
+    expect(await calls(off.server)).toMatchObject(unknown)
+    current?.cleanup()
+
+    const on = server(["status", "calendar", "proposals"])
+    signedPin(on.db, manifest("apple-eventkit", CALENDAR_OPS))
+    expect(await offered(on.server)).toEqual(calendarTools)
+    const table = {
+      tools: calendarTools.map((name) => ({ name, enabled: false })),
+    }
+    setAssistantAccess(
+      on.db,
+      table,
+      controlAuthorization(on.db, prepareAssistantAccess(on.db, table))
+    )
+    expect(await offered(on.server)).toEqual([])
+    expect(await calls(on.server)).toMatchObject(unknown)
+  })
+
   it("keeps the fingerprint while nothing changes", () => {
     const { server: s } = server(["status"])
     expect(s.fingerprint()).toBe(s.fingerprint())
+  })
+})
+
+describe("a sensitive surface", () => {
+  const tracking = {
+    owed: { count: 2, oldestDays: 5 },
+    waiting: { count: 0, oldestDays: null },
+    threads: [
+      {
+        direction: "owed",
+        counterparty: "Avery Quinn",
+        subject: "Venue options",
+        days: 5,
+      },
+    ],
+  }
+  const asked: unknown[] = []
+  const work: AssistantWork = {
+    ask: (job) => {
+      asked.push(job)
+      return Promise.resolve(tracking)
+    },
+    route: () => undefined,
+    stop: () => undefined,
+  }
+  const signOn = (db: Setup["db"]) => {
+    const table = { tools: [{ name: "reply_tracking", enabled: true }] }
+    setAssistantAccess(
+      db,
+      table,
+      controlAuthorization(db, prepareAssistantAccess(db, table))
+    )
+  }
+  const listed = async (s: ReturnType<typeof server>["server"]) => {
+    const tools = result(await s.handle(request(1, "tools/list")))["tools"]
+    if (!Array.isArray(tools)) throw new Error("no tools")
+    return tools.map((tool: { name: unknown }) => tool.name)
+  }
+  const call = (s: ReturnType<typeof server>["server"]) =>
+    s.handle(
+      request(2, "tools/call", { name: "reply_tracking", arguments: {} })
+    )
+  const unknown = {
+    error: { code: INVALID_PARAMS, message: "Unknown tool: reply_tracking" },
+  }
+
+  afterEach(() => {
+    asked.length = 0
+  })
+
+  it("is neither listed nor callable until the owner signs it on", async () => {
+    const { server: s } = server(["status", "replies"], { work })
+    expect(await listed(s)).not.toContain("reply_tracking")
+    expect(await call(s)).toMatchObject(unknown)
+    expect(asked).toEqual([])
+  })
+
+  it("is neither listed nor callable outside the ceiling, even when signed on", async () => {
+    const { server: s, db } = server(["status"], { work })
+    signOn(db)
+    expect(await listed(s)).not.toContain("reply_tracking")
+    expect(await call(s)).toMatchObject(unknown)
+    expect(asked).toEqual([])
+  })
+
+  it("answers through the work channel once signed on within the ceiling", async () => {
+    const { server: s, db } = server(["status", "replies"], { work })
+    signOn(db)
+    expect(await listed(s)).toContain("reply_tracking")
+    const reply = result(await call(s))
+    expect(reply["isError"]).toBeUndefined()
+    expect(reply["structuredContent"]).toEqual(tracking)
+    expect(asked).toEqual([{ kind: "reply_tracking" }])
+    expect(loggedText(db)).not.toContain("Venue options")
+    expect(loggedText(db)).not.toContain("Avery Quinn")
   })
 })
 

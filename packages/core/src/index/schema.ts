@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 21
+export const SCHEMA_VERSION = 22
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -420,6 +420,29 @@ CREATE TABLE uploads (
   created_at TEXT NOT NULL CHECK (length(created_at) > 0)
 );
 CREATE INDEX uploads_created ON uploads(created_at);
+`,
+  // v22: the last-modified time of each indexed Apple event version, as EventKit reported it. An
+  // `apple.event_update` carries it, and the Helper refuses the update (event_changed) when the
+  // event was edited since, so an approved full replacement never overwrites a later edit. It is
+  // in the event's digest, so it belongs to the version; NULL is a row written before this version
+  // (unknown) or an event EventKit gave none. The sync that next reads the event fills it in; that
+  // one-way step (NULL to a value) is the only change to it the trigger allows.
+  `
+ALTER TABLE calendar_event_facts ADD COLUMN modified_at TEXT;
+DROP TRIGGER calendar_event_facts_no_update;
+CREATE TRIGGER calendar_event_facts_no_update BEFORE UPDATE ON calendar_event_facts
+WHEN NOT (
+  NEW.sha256 IS OLD.sha256 AND NEW.source IS OLD.source
+  AND NEW.calendar_id IS OLD.calendar_id AND NEW.event_id IS OLD.event_id
+  AND NEW.start_at IS OLD.start_at AND NEW.end_at IS OLD.end_at AND NEW.all_day IS OLD.all_day
+  AND (
+    (OLD.details_known = 0 AND NEW.details_known = 1)
+    OR (NEW.details_known IS OLD.details_known AND NEW.location IS OLD.location
+        AND NEW.notes IS OLD.notes)
+  )
+  AND (NEW.modified_at IS OLD.modified_at OR OLD.modified_at IS NULL)
+)
+BEGIN SELECT RAISE(ABORT, 'calendar event facts are immutable'); END;
 `,
 ]
 

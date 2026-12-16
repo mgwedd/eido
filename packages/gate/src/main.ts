@@ -94,6 +94,8 @@ import type { AssistantAgent } from "./internal/assistant/agent"
 import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
 import { grantedTools } from "./internal/assistant/access"
 import { createAssistantServer } from "./internal/assistant/mcp"
+import { createAssistantWork } from "./internal/assistant/work"
+import type { AssistantWork } from "./internal/assistant/work"
 import type { Clock } from "./internal/sessions"
 import {
   policyPending,
@@ -815,6 +817,7 @@ export async function runGate(
   let phone: RunningGate["phone"]
   let egressProxy: Awaited<ReturnType<typeof startEgressProxy>> | undefined
   let assistantAgent: AssistantAgent | undefined
+  let assistantWork: AssistantWork | undefined
   let helperCopy: FileHelperCopy | undefined
   try {
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
@@ -1144,12 +1147,16 @@ export async function runGate(
       nativeFiles
     )
     const execute = (id: string) => executor.execute(id)
+    // The work channel core polls for the assistant's core-backed tools (#1337); off with the
+    // assistant, so GET /assistant/work answers 404 and core's poller backs off.
+    if (config.assistant !== undefined) assistantWork = createAssistantWork()
     const dataPlaneRoutes = dataPlaneHandler(
       state,
       mail,
       execute,
       things,
-      apple
+      apple,
+      assistantWork
     )
     const dataPlane = createGateServer("data-plane", dataPlaneRoutes, log)
     const control = createGateServer("control", controlHandler(state, now), log)
@@ -1220,6 +1227,7 @@ export async function runGate(
               ? {}
               : { notifyPending: current.notifyPending }),
             execute,
+            ...(assistantWork === undefined ? {} : { work: assistantWork }),
             now: () => now().getTime(),
           }
         },
@@ -1247,6 +1255,7 @@ export async function runGate(
     })
   } catch (error) {
     await assistantAgent?.stop()
+    assistantWork?.stop()
     notifier?.close()
     await egressProxy?.close()
     await Promise.all(servers.filter((s) => s.listening).map(close))
@@ -1263,6 +1272,7 @@ export async function runGate(
       : { egress: { port: egressProxy.port } }),
     close: async () => {
       await assistantAgent?.stop()
+      assistantWork?.stop()
       notifier?.close()
       await egressProxy?.close()
       await Promise.all(servers.map(close))
