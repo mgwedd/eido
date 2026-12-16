@@ -22,6 +22,7 @@ import {
   isRecord,
   onlyKeys,
   oneOf,
+  optionalBoolean,
   optionalInteger,
   optionalText,
   optionalTextList,
@@ -315,12 +316,10 @@ async function calendarEvents(
   const days = optionalInteger(args, "days", 1, 14) ?? 3
   const from = context.now()
   const to = from + days * DAY_MS
-  const calendars = await read(context, "/apple/calendars")
-  if (!calendars.ok) return failed(calendars.message)
-  const list = validateGateAppleCalendarList(calendars.body)
-  if (!list.ok) return failed("Calendar returned an unexpected list")
+  const shown = await shownCalendars(context)
+  if (!shown.ok) return shown.result
   const events: { at: number; view: Record<string, unknown> }[] = []
-  for (const calendar of list.value.calendars.slice(0, MAX_CALENDARS)) {
+  for (const calendar of shown.calendars) {
     const answer = await read(context, "/apple/events", {
       calendarId: calendar.id,
       start: new Date(from).toISOString(),
@@ -333,9 +332,11 @@ async function calendarEvents(
       const place = event.location ?? null
       events.push({
         at: Date.parse(event.start),
-        view: sensitive(context, [event.title, place ?? "", calendar.title])
+        view: sensitive(context, [event.title, place ?? ""])
           ? { start: event.start, end: event.end, withheld: true }
           : {
+              id: event.id,
+              calendarId: calendar.id,
               title: event.title,
               start: event.start,
               end: event.end,
@@ -347,18 +348,206 @@ async function calendarEvents(
     }
   }
   events.sort((a, b) => a.at - b.at)
-  const shown = events.slice(0, MAX_LISTED)
+  const listed = events.slice(0, MAX_LISTED)
   return {
     outcome: "ok",
     value: {
       from: new Date(from).toISOString(),
       to: new Date(to).toISOString(),
-      events: shown.map((event) => event.view),
-      ...(events.length > shown.length
-        ? { truncated: events.length - shown.length }
+      events: listed.map((event) => event.view),
+      ...(events.length > listed.length
+        ? { truncated: events.length - listed.length }
         : {}),
     },
   }
+}
+
+type Calendar = { id: string; title: string; writable: boolean }
+
+/**
+ * The calendars the owner's sensitivity rules do not flag, at most MAX_CALENDARS of them. Flagged
+ * ones are left out entirely, and before the cap, so calendar_list, calendar_events and the
+ * proposals see the same calendars and a flagged one never takes the place of one that is shown.
+ */
+async function shownCalendars(
+  context: AssistantContext
+): Promise<
+  { ok: true; calendars: Calendar[] } | { ok: false; result: ToolResult }
+> {
+  const answer = await read(context, "/apple/calendars")
+  if (!answer.ok) return { ok: false, result: failed(answer.message) }
+  const list = validateGateAppleCalendarList(answer.body)
+  if (!list.ok)
+    return { ok: false, result: failed("Calendar returned an unexpected list") }
+  return {
+    ok: true,
+    calendars: list.value.calendars
+      .filter((calendar) => !sensitive(context, [calendar.title]))
+      .slice(0, MAX_CALENDARS),
+  }
+}
+
+/** The writable, unflagged calendar with this id, or the refusal to give the assistant. */
+async function writableCalendar(
+  context: AssistantContext,
+  calendarId: string
+): Promise<
+  { ok: true; calendar: Calendar } | { ok: false; result: ToolResult }
+> {
+  const shown = await shownCalendars(context)
+  if (!shown.ok) return shown
+  const calendar = shown.calendars.find((entry) => entry.id === calendarId)
+  if (calendar === undefined)
+    return {
+      ok: false,
+      result: {
+        outcome: "refused",
+        message:
+          "eido has no calendar with that id; use an id from calendar_list",
+      },
+    }
+  if (!calendar.writable)
+    return {
+      ok: false,
+      result: { outcome: "refused", message: "that calendar is read-only" },
+    }
+  return { ok: true, calendar }
+}
+
+const EVENT_TIME = {
+  max: 40,
+  pattern: DATE_TIME,
+  hint: "an ISO 8601 date and time with its offset",
+}
+
+function eventTime(args: Args, key: string): string | undefined {
+  const value = optionalText(args, key, EVENT_TIME)
+  if (value !== undefined && !Number.isFinite(Date.parse(value)))
+    throw new ArgumentError(`${key} is not a real date and time`)
+  return value
+}
+
+const EVENT_WINDOW_DAYS = 14
+
+async function proposeEventUpdate(
+  args: Args,
+  context: AssistantContext
+): Promise<ToolResult> {
+  onlyKeys(args, [
+    "id",
+    "calendarId",
+    "title",
+    "start",
+    "end",
+    "allDay",
+    "location",
+  ])
+  const id = requiredText(args, "id", { min: 1, max: 1024 })
+  const calendarId = requiredText(args, "calendarId", { min: 1, max: 1024 })
+  const title = optionalText(args, "title", TITLE)
+  const start = eventTime(args, "start")
+  const end = eventTime(args, "end")
+  const allDay = optionalBoolean(args, "allDay")
+  const location = optionalText(args, "location", { max: 500 })
+  const calendar = await writableCalendar(context, calendarId)
+  if (!calendar.ok) return calendar.result
+  const from = context.now()
+  const answer = await read(context, "/apple/events", {
+    calendarId,
+    start: new Date(from).toISOString(),
+    end: new Date(from + EVENT_WINDOW_DAYS * DAY_MS).toISOString(),
+  })
+  if (!answer.ok) return failed(answer.message)
+  const parsed = validateGateAppleEventList(answer.body)
+  if (!parsed.ok) return failed("Calendar returned an unexpected list")
+  const event = parsed.value.events.find((entry) => entry.id === id)
+  // A flagged event is withheld from calendar_events, so it answers as one that is not there.
+  if (
+    event === undefined ||
+    sensitive(context, [event.title, event.location ?? ""])
+  )
+    return {
+      outcome: "refused",
+      message:
+        "eido found no event with that id in that calendar over the next 14 days; use an id from calendar_events",
+    }
+  if (event.recurring)
+    return {
+      outcome: "refused",
+      message: "a repeating event cannot be changed through this connector",
+    }
+  if (event.hasAttendees)
+    return {
+      outcome: "refused",
+      message: "an event with guests cannot be changed through this connector",
+    }
+  // The update replaces every editable field from this read, so it carries the event's
+  // last-modified time and the Helper refuses it (event_changed) once the owner has edited the
+  // event since. Without that time there is no way to tell, so nothing is proposed.
+  if (event.modifiedAt === null)
+    return {
+      outcome: "refused",
+      message:
+        "Calendar does not report when this event last changed, so an update could overwrite a later edit",
+    }
+  // What the assistant leaves out keeps its current value. The notes are never shown to the
+  // assistant and are carried over unchanged.
+  const place = location ?? event.location ?? undefined
+  const notes = event.notes ?? undefined
+  return proposal(
+    "apple.event_update",
+    {
+      id,
+      calendarId,
+      title: title ?? event.title,
+      start: start ?? event.start,
+      end: end ?? event.end,
+      allDay: allDay ?? event.allDay,
+      ...(place === undefined ? {} : { location: place }),
+      ...(notes === undefined ? {} : { notes }),
+      modifiedAt: event.modifiedAt,
+    },
+    context
+  )
+}
+
+async function proposeEvent(
+  args: Args,
+  context: AssistantContext
+): Promise<ToolResult> {
+  onlyKeys(args, [
+    "calendarId",
+    "title",
+    "start",
+    "end",
+    "allDay",
+    "location",
+    "notes",
+  ])
+  const calendarId = requiredText(args, "calendarId", { min: 1, max: 1024 })
+  const title = requiredText(args, "title", TITLE)
+  const start = eventTime(args, "start")
+  const end = eventTime(args, "end")
+  if (start === undefined) throw new ArgumentError("start is required")
+  if (end === undefined) throw new ArgumentError("end is required")
+  const allDay = optionalBoolean(args, "allDay") ?? false
+  const location = optionalText(args, "location", { max: 500 })
+  const notes = optionalText(args, "notes", { max: 2000 })
+  const calendar = await writableCalendar(context, calendarId)
+  if (!calendar.ok) return calendar.result
+  return proposal(
+    "apple.event_create",
+    {
+      calendarId,
+      title,
+      start,
+      end,
+      allDay,
+      ...(location === undefined ? {} : { location }),
+      ...(notes === undefined ? {} : { notes }),
+    },
+    context
+  )
 }
 
 async function remindersList(
@@ -719,7 +908,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     sensitivity: "low",
     title: "Calendar events",
     description:
-      "The owner's events over the next days: title, start, end, all-day and place. Notes and guests are never included, and events the owner's sensitivity rules flag are withheld.",
+      "The owner's events over the next days: id, calendar id, title, start, end, all-day, place and calendar. Notes and guests are never included, and events the owner's sensitivity rules flag are withheld.",
     inputSchema: {
       type: "object",
       properties: {
@@ -729,6 +918,33 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     },
     readOnly: true,
     run: calendarEvents,
+  },
+  {
+    name: "calendar_list",
+    surface: "calendar",
+    connector: APPLE_CONNECTOR,
+    group: "calendar",
+    sensitivity: "low",
+    title: "Calendars",
+    description:
+      "The owner's calendars: id, title and whether eido can add events to it, so an event proposal can name one. Calendars whose title the owner's sensitivity rules flag are left out.",
+    inputSchema: NO_ARGS,
+    readOnly: true,
+    run: async (args, context) => {
+      onlyKeys(args, [])
+      const shown = await shownCalendars(context)
+      if (!shown.ok) return shown.result
+      return {
+        outcome: "ok",
+        value: {
+          calendars: shown.calendars.map((calendar) => ({
+            id: calendar.id,
+            title: calendar.title,
+            writable: calendar.writable,
+          })),
+        },
+      }
+    },
   },
   {
     name: "propose_things_todo",
@@ -913,6 +1129,70 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         context
       )
     },
+  },
+  {
+    name: "propose_calendar_event",
+    surface: "proposals",
+    connector: APPLE_CONNECTOR,
+    group: "proposals",
+    sensitivity: "low",
+    title: "Propose a calendar event",
+    description:
+      "Propose an Apple Calendar event in a writable calendar (calendarId from calendar_list). For an all-day event, start is midnight on the first day and end is midnight after the last day. It waits for the owner's approval with their passkey in eido.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        calendarId: { type: "string", minLength: 1, maxLength: 1024 },
+        title: { type: "string", minLength: 1, maxLength: 200 },
+        start: {
+          type: "string",
+          description: "An ISO 8601 date and time with its offset",
+        },
+        end: {
+          type: "string",
+          description: "An ISO 8601 date and time with its offset",
+        },
+        allDay: { type: "boolean", default: false },
+        location: { type: "string", maxLength: 500 },
+        notes: { type: "string", maxLength: 2000 },
+      },
+      required: ["calendarId", "title", "start", "end"],
+      additionalProperties: false,
+    },
+    readOnly: false,
+    run: proposeEvent,
+  },
+  {
+    name: "propose_calendar_event_update",
+    surface: "proposals",
+    connector: APPLE_CONNECTOR,
+    group: "proposals",
+    sensitivity: "low",
+    title: "Propose changing a calendar event",
+    description:
+      "Propose changing the title, time or place of an event in the next 14 days (id and calendarId from calendar_events). Fields left out keep their current value, and the event's notes are kept. Repeating events and events with guests cannot be changed. It waits for the owner's approval with their passkey in eido.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1, maxLength: 1024 },
+        calendarId: { type: "string", minLength: 1, maxLength: 1024 },
+        title: { type: "string", minLength: 1, maxLength: 200 },
+        start: {
+          type: "string",
+          description: "An ISO 8601 date and time with its offset",
+        },
+        end: {
+          type: "string",
+          description: "An ISO 8601 date and time with its offset",
+        },
+        allDay: { type: "boolean" },
+        location: { type: "string", maxLength: 500 },
+      },
+      required: ["id", "calendarId"],
+      additionalProperties: false,
+    },
+    readOnly: false,
+    run: proposeEventUpdate,
   },
 ]
 

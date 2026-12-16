@@ -256,7 +256,8 @@ const ID_DEPENDENT_CALENDAR_KINDS: ReadonlySet<string> = new Set([
 /**
  * The Apple events the Events block offers for `apple.event_update`, with the location and notes
  * the calendar holds for each. Only the events `listMatchingEvents` marked updatable, and only
- * while the index still has their details: an event whose details are unknown is never offered.
+ * while the index still has their details and last-modified time: an event whose details or
+ * last-modified time are unknown is never offered.
  */
 function appleUpdateTargets(
   db: DatabaseSync,
@@ -265,13 +266,14 @@ function appleUpdateTargets(
   return events.flatMap((e): AppleUpdateTarget[] => {
     if (e.appleUpdate !== true || e.calendarId === undefined) return []
     const details = appleEventDetails(db, e.calendarId, e.uid)
-    return details?.known === true
+    return details?.known === true && details.modifiedAt !== null
       ? [
           {
             id: e.uid,
             calendarId: e.calendarId,
             location: details.location,
             notes: details.notes,
+            modifiedAt: details.modifiedAt,
           },
         ]
       : []

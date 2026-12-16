@@ -50,6 +50,8 @@ export interface AppleUpdateTarget {
   /** The indexed values core carries into the intent when the model does not set them. */
   location: string | null
   notes: string | null
+  /** When the calendar last saw the event change: the Helper refuses the update if it changed since. */
+  modifiedAt: string
 }
 
 /** Args that name a message by its connector id. */
@@ -165,7 +167,9 @@ function appleCompleteFailures(
  * An `apple.event_update` replaces the whole event, so a location or notes the model left out would
  * be cleared. Fill each from the indexed event when the model did not set it; a field the model set
  * (even to an empty string) is the owner's change and stays. An event the calendar holds no such
- * field for gets none.
+ * field for gets none. The intent always carries the indexed last-modified time, whatever the model
+ * sent, so the Helper refuses the update (event_changed) if the event was edited after the index
+ * last read it.
  */
 export function carryAppleDetails(
   intent: Intent,
@@ -180,6 +184,7 @@ export function carryAppleDetails(
     ...intent,
     args: {
       ...intent.args,
+      modifiedAt: target.modifiedAt,
       ...(intent.args.location === undefined && target.location !== null
         ? { location: target.location }
         : {}),
