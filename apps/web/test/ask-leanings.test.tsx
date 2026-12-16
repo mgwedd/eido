@@ -20,7 +20,10 @@ import { counted, singleQuestion, uncounted } from "./fixtures/ask-leanings"
 
 let container: HTMLElement
 let root: Root
+// Dates are shown in the owner's time zone; pin one so the expected days do not depend on the machine.
+const machineZone = process.env.TZ
 beforeEach(() => {
+  process.env.TZ = "America/Los_Angeles"
   window.history.replaceState(null, "", "/ask")
   container = document.createElement("div")
   document.body.appendChild(container)
@@ -30,6 +33,8 @@ afterEach(() => {
   act(() => root.unmount())
   container.remove()
   vi.unstubAllGlobals()
+  if (machineZone === undefined) delete process.env.TZ
+  else process.env.TZ = machineZone
 })
 
 type Api = { get: () => Response; reset?: () => Response }
@@ -315,6 +320,14 @@ test("sinceLabel names the day, and the year only for an earlier year", () => {
   expect(sinceLabel("2029-09-14T08:00:00Z", now)).toBe("Since Sep 14, 2029")
   expect(sinceLabel(null, now)).toBeUndefined()
   expect(sinceLabel("not a date", now)).toBeUndefined()
+})
+
+test("sinceLabel names the day in the owner's time zone, not UTC", () => {
+  const now = new Date("2030-12-16T10:00:00Z")
+  // 03:00 UTC on Sep 15 is 20:00 on Sep 14 in Los Angeles.
+  expect(sinceLabel("2030-09-15T03:00:00Z", now)).toBe("Since Sep 14")
+  // 03:00 UTC on Jan 1 2030 is still Dec 31 2029 in Los Angeles.
+  expect(sinceLabel("2030-01-01T03:00:00Z", now)).toBe("Since Dec 31, 2029")
 })
 
 test("loadLeanings and resetLeanings turn a thrown fetch into an error", async () => {

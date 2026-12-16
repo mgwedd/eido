@@ -70,7 +70,7 @@ export function questionsLabel(count: number): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? "question" : "questions"}`
 }
 
-/** "Since Sep 14". The year is added only when the counting began in an earlier year. */
+/** "Since Sep 14", in the owner's time zone. The year is added only when the counting began in an earlier year. */
 export function sinceLabel(
   since: string | null,
   now: Date = new Date()
@@ -78,11 +78,10 @@ export function sinceLabel(
   if (since === null) return undefined
   const date = new Date(since)
   if (Number.isNaN(date.getTime())) return undefined
-  const sameYear = date.getUTCFullYear() === now.getUTCFullYear()
+  const sameYear = date.getFullYear() === now.getFullYear()
   return `Since ${new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     ...(sameYear ? {} : { year: "numeric" }),
-    timeZone: "UTC",
   }).format(date)}`
 }
