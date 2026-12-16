@@ -6,8 +6,16 @@ import { DocumentsUpload } from "../components/documents-upload"
 import { ReachabilityProvider } from "../components/reachability"
 import { FakeXhr } from "./fake-xhr"
 import {
+  TAXES_ID,
+  THREAD_ID,
+  createdCollection,
+  existingCollections,
+  startedThread,
+} from "./fixtures/collections"
+import {
   PERSONAL_ID,
   PROPERTY_ID,
+  SHA,
   coreError,
   failedResult,
   indexedResult,
@@ -31,6 +39,7 @@ import { waitUntil, WAITING_TEST_TIMEOUT_MS } from "./wait-until"
 let container: HTMLElement
 let root: Root
 const onUploaded = vi.fn()
+const onOpenThread = vi.fn()
 
 const lease = () => new File(["%PDF"], "lease.pdf")
 const photo = () => new File(["png"], "scan.png")
@@ -39,7 +48,7 @@ async function mount() {
   await act(async () => {
     root.render(
       <ReachabilityProvider>
-        <DocumentsUpload onUploaded={onUploaded} />
+        <DocumentsUpload onUploaded={onUploaded} onOpenThread={onOpenThread} />
       </ReachabilityProvider>
     )
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -58,6 +67,9 @@ const rowStatus = () =>
     )
   ).map((node) => node.textContent)
 
+const collectPanel = () =>
+  container.querySelector('[aria-label="What to do with these documents"]')
+
 const chips = () =>
   Array.from(
     container.querySelectorAll(
@@ -70,6 +82,7 @@ beforeEach(() => {
   document.body.appendChild(container)
   root = createRoot(container)
   onUploaded.mockClear()
+  onOpenThread.mockClear()
 })
 
 afterEach(() => {
@@ -304,6 +317,93 @@ describe("DocumentsUpload", () => {
     WAITING_TEST_TIMEOUT_MS
   )
 
+  test(
+    "the collect panel waits for the whole batch and counts each stored document once",
+    async () => {
+      stubCore({ defaultEntityId: PERSONAL_ID })
+      await mount()
+      await drop(container, [lease(), photo(), new File(["x"], "again.pdf")])
+      const [first, second, third] = FakeXhr.instances
+      await settleAfter(() => first?.respond(201, indexedResult))
+      expect(collectPanel()).toBeNull()
+
+      await settleAfter(() => {
+        second?.respond(201, { ...indexedResult, sha256: "b".repeat(64) })
+        // The same bytes again: core answers 200 with the hash it already holds.
+        third?.respond(200, indexedResult)
+      })
+      expect(collectPanel()?.textContent).toContain("2 documents ready")
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "a batch where nothing was stored offers no collect panel",
+    async () => {
+      stubCore({ defaultEntityId: PERSONAL_ID })
+      await mount()
+      await drop(container, [photo()])
+      await settleAfter(() =>
+        FakeXhr.last().respond(200, failedResult("unreadable"))
+      )
+      expect(rowStatus()).toHaveLength(1)
+      expect(collectPanel()).toBeNull()
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "starting a thread from the panel puts the stored documents in a new collection and hands the thread to the page",
+    async () => {
+      const members: unknown[] = []
+      stubCore({
+        defaultEntityId: PERSONAL_ID,
+        extra: (url, init) => {
+          if (url === "/api/core/collections" && init?.method === "POST")
+            return Response.json(createdCollection("Rental taxes"), {
+              status: 201,
+            })
+          if (url.endsWith("/members")) {
+            members.push(JSON.parse(String(init?.body)))
+            return Response.json(existingCollections[0])
+          }
+          if (url === "/api/core/conversations")
+            return Response.json(startedThread(TAXES_ID, "Rental taxes"), {
+              status: 201,
+            })
+          return undefined
+        },
+      })
+      await mount()
+      await drop(container, [lease()])
+      await settleAfter(() => FakeXhr.last().respond(201, indexedResult))
+      const card = (title: string) =>
+        Array.from(container.querySelectorAll("button")).find(
+          (candidate) => candidate.querySelector("b")?.textContent === title
+        )
+      await settleAfter(() => card("Start an Ask thread")?.click())
+      const input = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Collection name"]'
+      )
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value"
+        )?.set?.call(input, "Rental taxes")
+        input?.dispatchEvent(new Event("input", { bubbles: true }))
+        await Promise.resolve()
+      })
+      await settleAfter(() => button(container, "Start thread").click())
+      await waitUntil(
+        () => onOpenThread.mock.calls.length > 0,
+        "the thread did not open"
+      )
+      expect(members).toEqual([{ sha256s: [SHA] }])
+      expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(THREAD_ID)
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
   describe("with no default entity", () => {
     test(
       "files wait for an entity: nothing is sent, the banner asks, Upload stays off",
@@ -380,7 +480,10 @@ describe("DocumentsUpload", () => {
       await act(async () => {
         root.render(
           <ReachabilityProvider>
-            <DocumentsUpload onUploaded={onUploaded} />
+            <DocumentsUpload
+              onUploaded={onUploaded}
+              onOpenThread={onOpenThread}
+            />
           </ReachabilityProvider>
         )
         await new Promise((resolve) => setTimeout(resolve, 0))

@@ -10,6 +10,7 @@ import {
 } from "@eido/ui/components/native-select"
 import { Progress } from "@eido/ui/components/progress"
 import { cn } from "@eido/ui/lib/utils"
+import { DocumentsCollect } from "@/components/documents-collect"
 import { InfoTip } from "@/components/info-tip"
 import { useReachability } from "@/components/reachability"
 import { loadEntityChoice, type EntityChoice } from "@/lib/profile"
@@ -36,10 +37,24 @@ type Row = { id: number; file: File; phase: RowPhase }
 export interface DocumentsUploadProps {
   /** Called when a file has been stored as a new document, so the list can reload. */
   onUploaded: () => void
+  /** Called with a new Ask thread's id once the owner starts one from the uploaded documents. */
+  onOpenThread: (conversationId: string) => void
 }
 
 function isFileDrag(event: React.DragEvent): boolean {
   return Array.from(event.dataTransfer.types).includes("Files")
+}
+
+/** The unique documents of a finished batch, or none while any file is still in flight or waiting. */
+function settledHashes(rows: readonly Row[]): string[] {
+  const hashes = new Set<string>()
+  for (const row of rows) {
+    if (row.phase.kind !== "settled") return []
+    const outcome = row.phase.outcome
+    if (outcome.kind === "parsed" || outcome.kind === "duplicate")
+      hashes.add(outcome.sha256)
+  }
+  return Array.from(hashes)
 }
 
 function UploadRow({
@@ -95,7 +110,10 @@ function UploadRow({
 }
 
 /** The Documents upload card: drop or choose files, one entity for the batch, and each file's state. */
-export function DocumentsUpload({ onUploaded }: DocumentsUploadProps) {
+export function DocumentsUpload({
+  onUploaded,
+  onOpenThread,
+}: DocumentsUploadProps) {
   const reachable = useReachability() === "reachable"
   const [choice, setChoice] = React.useState<EntityChoice | null>(null)
   const [entityId, setEntityId] = React.useState<string>("")
@@ -188,6 +206,9 @@ export function DocumentsUpload({ onUploaded }: DocumentsUploadProps) {
   const queued = rows.filter((row) => row.phase.kind === "needs_entity")
 
   const cancel = (id: number) => handles.current.get(id)?.cancel()
+
+  // Once the whole batch has settled, the stored documents (new or already known) can be put to use.
+  const batchHashes = settledHashes(rows)
 
   const defaultName =
     choice?.entities.find((entity) => entity.id === choice.defaultEntityId)
@@ -305,14 +326,23 @@ export function DocumentsUpload({ onUploaded }: DocumentsUploadProps) {
       ) : null}
 
       {rows.length > 0 ? (
-        <section
-          aria-label="Uploaded files"
-          className="rounded-xl border border-border px-4"
-        >
-          {rows.map((row) => (
-            <UploadRow key={row.id} row={row} onCancel={cancel} />
-          ))}
-        </section>
+        <div className="grid items-start gap-3 lg:grid-cols-2">
+          <section
+            aria-label="Uploaded files"
+            className="rounded-xl border border-border px-4"
+          >
+            {rows.map((row) => (
+              <UploadRow key={row.id} row={row} onCancel={cancel} />
+            ))}
+          </section>
+          {batchHashes.length > 0 ? (
+            <DocumentsCollect
+              key={batchHashes.join()}
+              sha256s={batchHashes}
+              onOpenThread={onOpenThread}
+            />
+          ) : null}
+        </div>
       ) : null}
     </div>
   )
