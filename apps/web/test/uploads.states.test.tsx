@@ -17,7 +17,7 @@ const card =
     stubCore(options)
     return (
       <ReachabilityProvider>
-        <DocumentsUpload onUploaded={() => {}} />
+        <DocumentsUpload onUploaded={() => {}} onOpenThread={() => {}} />
       </ReachabilityProvider>
     )
   }

@@ -19,6 +19,7 @@ import AdminModelLoading from "../app/(shell)/admin/model/loading"
 import AskLoading from "../app/(shell)/ask/loading"
 import ConnectorsLoading from "../app/(shell)/connectors/loading"
 import DocumentLoading from "../app/(shell)/documents/[sha256]/loading"
+import CollectionsLoading from "../app/(shell)/documents/collections/loading"
 import DocumentsLoading from "../app/(shell)/documents/loading"
 import LedgerLoading from "../app/(shell)/ledger/loading"
 import RepliesLoading from "../app/(shell)/ledger/replies/loading"
@@ -61,6 +62,7 @@ const ROUTES = {
   connectors: ConnectorsLoading,
   documents: DocumentsLoading,
   "documents/[sha256]": DocumentLoading,
+  "documents/collections": CollectionsLoading,
   ledger: LedgerLoading,
   "ledger/replies": RepliesLoading,
   "ledger/transactions": TransactionsLoading,
