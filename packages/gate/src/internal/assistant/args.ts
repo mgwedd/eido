@@ -60,6 +60,14 @@ export function optionalInteger(
   return value
 }
 
+export function optionalBoolean(args: Args, key: string): boolean | undefined {
+  const value = args[key]
+  if (value === undefined) return undefined
+  if (typeof value !== "boolean")
+    throw new ArgumentError(`${key} must be true or false`)
+  return value
+}
+
 export function oneOf<T extends string>(
   args: Args,
   key: string,
