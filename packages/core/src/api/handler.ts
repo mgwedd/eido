@@ -113,6 +113,7 @@ import {
   conversationCreateRoute,
   conversationListRoute,
 } from "./collections-route"
+import { isCollectionArchived } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
 import type { FileFoldersDeps } from "./file-folders-route"
 import { VOICE_TURN_PATH, voiceTurnRoute } from "./voice-turn-route"
@@ -614,11 +615,17 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       const question = readQuestion(validation.value)
       const conversationId = validation.value.conversationId ?? DEFAULT_THREAD
-      if (
-        conversationId !== DEFAULT_THREAD &&
-        deps.conversations?.getConversation(conversationId) === undefined
-      )
-        return failure("not_found", "no such conversation")
+      if (conversationId !== DEFAULT_THREAD) {
+        const conversation = deps.conversations?.getConversation(conversationId)
+        if (conversation === undefined)
+          return failure("not_found", "no such conversation")
+        if (
+          conversation.collectionId !== null &&
+          deps.collections !== undefined &&
+          isCollectionArchived(deps.collections.db, conversation.collectionId)
+        )
+          return failure("invalid_transition", "the collection is archived")
+      }
       const role = deps.callerRole?.(request) ?? "owner"
       if (wantsStream(request)) {
         const ask = deps.ask
