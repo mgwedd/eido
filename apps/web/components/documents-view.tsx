@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import * as React from "react"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
@@ -164,6 +165,7 @@ export function DocumentsView({
   const [loadingMore, setLoadingMore] = React.useState<boolean>(false)
   const [error, setError] = React.useState<string | null>(null)
   const [refreshKey, setRefreshKey] = React.useState<number>(0)
+  const router = useRouter()
 
   // Fetch entities once on mount
   React.useEffect(() => {
@@ -275,7 +277,12 @@ export function DocumentsView({
         </p>
       </div>
 
-      <DocumentsUpload onUploaded={() => setRefreshKey((key) => key + 1)} />
+      <DocumentsUpload
+        onUploaded={() => setRefreshKey((key) => key + 1)}
+        onOpenThread={(id) =>
+          router.push(`/ask?thread=${encodeURIComponent(id)}`)
+        }
+      />
 
       {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center gap-3">

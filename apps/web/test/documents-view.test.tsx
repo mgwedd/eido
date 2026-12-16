@@ -7,6 +7,17 @@ import {
   DocumentsView,
   type DocumentsViewProps,
 } from "../components/documents-view"
+import { FakeXhr } from "./fake-xhr"
+import {
+  TAXES_ID,
+  THREAD_ID,
+  createdCollection,
+  existingCollections,
+  startedThread,
+} from "./fixtures/collections"
+import { indexedResult } from "./fixtures/uploads"
+import { button, drop, settleAfter } from "./upload-harness"
+import { waitUntil } from "./wait-until"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -14,6 +25,9 @@ import {
 
 let container: HTMLElement
 let root: Root
+
+const push = vi.fn()
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
 
 function toUrlString(url: RequestInfo | URL): string {
   if (typeof url === "string") return url
@@ -646,5 +660,61 @@ describe("DocumentsView type marker", () => {
         "Proton Mail"
       )
     }
+  })
+})
+
+describe("DocumentsView upload", () => {
+  test("a thread started from an uploaded batch opens in Ask", async () => {
+    FakeXhr.install()
+    push.mockClear()
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementation((req: RequestInfo | URL, init?: RequestInit) => {
+          const url = toUrlString(req)
+          if (url.includes("/api/core/entities"))
+            return Promise.resolve(Response.json({ entities: sampleEntities }))
+          if (url.includes("/api/core/default-entity"))
+            return Promise.resolve(Response.json({ entityId: UUID_PROP }))
+          if (url === "/api/core/collections" && init?.method === "POST")
+            return Promise.resolve(
+              Response.json(createdCollection("Rental taxes"), { status: 201 })
+            )
+          if (url.endsWith("/members"))
+            return Promise.resolve(Response.json(existingCollections[0]))
+          if (url === "/api/core/conversations")
+            return Promise.resolve(
+              Response.json(startedThread(TAXES_ID, "Rental taxes"), {
+                status: 201,
+              })
+            )
+          return Promise.resolve(
+            Response.json({ documents: [], nextOffset: null })
+          )
+        })
+    )
+    await renderDocuments()
+    await drop(container, [new File(["%PDF"], "lease.pdf")])
+    await settleAfter(() => FakeXhr.last().respond(201, indexedResult))
+    const card = Array.from(container.querySelectorAll("button")).find(
+      (candidate) =>
+        candidate.querySelector("b")?.textContent === "Start an Ask thread"
+    )
+    await click(card)
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Collection name"]'
+    )
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      )?.set?.call(input, "Rental taxes")
+      input?.dispatchEvent(new Event("input", { bubbles: true }))
+      await flush()
+    })
+    await click(button(container, "Start thread"))
+    await waitUntil(() => push.mock.calls.length > 0, "Ask did not open")
+    expect(push).toHaveBeenCalledExactlyOnceWith(`/ask?thread=${THREAD_ID}`)
   })
 })
