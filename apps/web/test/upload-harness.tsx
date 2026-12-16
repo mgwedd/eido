@@ -7,11 +7,13 @@ import { uploadEntities } from "./fixtures/uploads"
 function stubCore(options: {
   defaultEntityId: string | null
   reachable?: boolean
+  /** Answers any other request (collections, threads); return undefined to fall through to the 204 default. */
+  extra?: (url: string, init: RequestInit | undefined) => Response | undefined
 }) {
   const reachable = options.reachable ?? true
   vi.stubGlobal(
     "fetch",
-    vi.fn((input: RequestInfo | URL) => {
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url =
         typeof input === "string"
           ? input
@@ -29,6 +31,8 @@ function stubCore(options: {
         return Promise.resolve(
           Response.json({ entityId: options.defaultEntityId })
         )
+      const extra = options.extra?.(url, init)
+      if (extra !== undefined) return Promise.resolve(extra)
       return Promise.resolve(new Response(null, { status: 204 }))
     })
   )
