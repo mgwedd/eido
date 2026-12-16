@@ -3,12 +3,14 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { AskView } from "../components/ask-view"
+import { ReachabilityProvider } from "../components/reachability"
 import AskPage from "../app/(shell)/ask/page"
 import { consumeAskFocus, requestAskFocus } from "../lib/shortcuts"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 import {
   answered,
+  chatReply,
   noMatch,
   refused,
   movedRoutes,
@@ -209,7 +211,7 @@ test("a running question is locked against duplicate submits and aborts on unmou
   expect(fetcher).toHaveBeenCalledTimes(1)
   expect(input.disabled).toBe(true)
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    "Reading your mail…"
+    "Thinking…"
   )
   act(() => root.unmount())
   mounted = false
@@ -311,7 +313,7 @@ test(
       "the failed stream never showed an error"
     )
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Ask could not reach the local model. Check the Mac and try again.Retry"
+      "The local model is not responding. Check the Mac.Retry"
     )
     expect(answerSoFar()).toBeUndefined()
     expect(container.textContent).not.toContain("The invoice")
@@ -320,7 +322,7 @@ test(
   WAITING_TEST_TIMEOUT_MS
 )
 
-test("retry preserves the failed question and clears stale data during replacement", async () => {
+test("retry resends the failed question; a later failure keeps the earlier turn and drops its follow-ups", async () => {
   const fetcher = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
@@ -330,7 +332,10 @@ test("retry preserves the failed question and clears stale data during replaceme
   await render()
   const input = await fill()
   await send()
-  expect(input.value).toBe("Find invoice")
+  expect(input.value).toBe("")
+  expect(
+    container.querySelector('[aria-label="Your question"]')?.textContent
+  ).toBe("Find invoice")
   expect(input).toBe(document.activeElement)
   await click("Retry")
   expect(container.querySelector("article")?.textContent).toContain(
@@ -338,11 +343,18 @@ test("retry preserves the failed question and clears stale data during replaceme
   )
   await fill("Different question")
   await send()
-  expect(container.querySelector("article")).toBeNull()
+  expect(
+    [...container.querySelectorAll('[aria-label="Your question"]')].map(
+      (bubble) => bubble.textContent
+    )
+  ).toEqual(["Find invoice", "Different question"])
+  expect(container.querySelectorAll("article")).toHaveLength(1)
   expect(
     container.querySelector('[aria-label="Follow-up proposals"]')
   ).toBeNull()
-  expect(input.value).toBe("Different question")
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "The local model is not responding. Check the Mac.Retry"
+  )
   expect(fetcher.mock.calls.map((call) => call[1]?.body)).toEqual([
     '{"question":"Find invoice"}',
     '{"question":"Find invoice"}',
@@ -546,6 +558,7 @@ test(
       "/api/gate/permissions/tools/prepare",
       "/api/gate/permissions/tools/complete",
     ])
+    await fill("Turn off the settings_read tool")
     await send()
     expect(cards()?.querySelector('[role="status"]')).toBeNull()
     expect(
@@ -604,4 +617,121 @@ test(
     ])
   },
   WAITING_TEST_TIMEOUT_MS
+)
+
+test("a chat reply is a plain answer: no sources, no coverage, no counted figures", async () => {
+  stubFetch(() => Promise.resolve(Response.json(chatReply)))
+  await render()
+  await fill("Thanks")
+  await send()
+  const reply = container.querySelector("article")
+  expect(reply?.textContent).toBe(chatReply.answer)
+  expect(container.textContent).not.toContain("Sources")
+  expect(container.textContent).not.toContain(
+    "Count from search, not the model"
+  )
+  expect(container.textContent).not.toContain("matching messages")
+})
+
+test("each turn joins the transcript, oldest first, and the box clears for the next question", async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(answered))
+    .mockResolvedValueOnce(Response.json(chatReply))
+  stubFetch(fetcher)
+  await render()
+  const input = await fill("Find invoice")
+  await send()
+  expect(input.value).toBe("")
+  await fill("Thanks")
+  await send()
+  const log = container.querySelector('[role="log"]')
+  expect(log?.getAttribute("aria-label")).toBe("Conversation")
+  expect(
+    [...(log?.querySelectorAll('[aria-label="Your question"]') ?? [])].map(
+      (bubble) => bubble.textContent
+    )
+  ).toEqual(["Find invoice", "Thanks"])
+  expect(
+    [...(log?.querySelectorAll("article") ?? [])].map((reply) =>
+      reply.textContent?.includes(chatReply.answer)
+    )
+  ).toEqual([false, true])
+})
+
+test("Cancel stops the turn, puts the question back in the box and sends no answer", async () => {
+  let requestSignal: AbortSignal | null | undefined
+  stubFetch((_url, init) => {
+    requestSignal = init?.signal
+    return new Promise<Response>(() => {})
+  })
+  await render()
+  const input = await fill("Find invoice")
+  await send()
+  expect(input.disabled).toBe(true)
+  await click("Cancel")
+  expect(requestSignal?.aborted).toBe(true)
+  expect(input.value).toBe("Find invoice")
+  expect(input.disabled).toBe(false)
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(
+    "Ask about your mail, calendar and files."
+  )
+  expect(container.querySelector('[role="log"]')).toBeNull()
+})
+
+test("offline, the question box is off and nothing is sent", async () => {
+  const fetcher = vi.fn<typeof fetch>(() =>
+    Promise.reject(new TypeError("down"))
+  )
+  stubFetch(fetcher)
+  await flush(() => {
+    root.render(
+      <ReachabilityProvider>
+        <AskView />
+      </ReachabilityProvider>
+    )
+  })
+  await waitUntil(
+    () => container.querySelector('[role="alert"]') !== null,
+    "the offline notice never appeared"
+  )
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "Ask needs a connection to the Mac."
+  )
+  expect(container.querySelector("input")?.disabled).toBe(true)
+  expect(
+    container.querySelector<HTMLButtonElement>('button[type="submit"]')
+      ?.disabled
+  ).toBe(true)
+  expect(fetcher.mock.calls.map((call) => call[0])).toEqual(["/healthz"])
+})
+
+test.each([
+  ["chat", chatReply, "A chat reply that grew too long. Ask it in parts."],
+  ["chat", chatReply, undefined],
+  ["search", answered, "The matching message exceeds the context budget."],
+  ["search", answered, undefined],
+])(
+  "a refused %s reply shows its reason, or says to narrow the question when it has none (%s)",
+  async (_route, base, reason) => {
+    stubFetch(() =>
+      Promise.resolve(
+        Response.json({
+          ...base,
+          status: "refused",
+          answer: "",
+          ...(reason === undefined ? {} : { reason }),
+        })
+      )
+    )
+    await render()
+    await fill("Summarise everything")
+    await send()
+    const shown = container.querySelector("article")?.textContent ?? ""
+    if (reason === undefined)
+      expect(shown).toContain(
+        "This question needs more context than fits in one pass. Narrow the question."
+      )
+    else expect(shown).toContain(reason)
+  }
 )

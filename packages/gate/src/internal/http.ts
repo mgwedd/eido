@@ -31,6 +31,8 @@ export type GateRequest = {
   headers: { host?: string; cookie?: string; contentType?: string }
   /** Reads the body; `ok: false` when it is over MAX_BODY_BYTES. */
   body: () => Promise<Body>
+  /** Aborts when the client goes away before the reply is sent, such as a long poll it dropped. */
+  closed?: AbortSignal
 }
 
 export type Reply = {
@@ -114,6 +116,10 @@ export function createGateServer(
 ): Server {
   return createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://gate.invalid")
+    const closed = new AbortController()
+    response.on("close", () => {
+      if (!response.writableFinished) closed.abort()
+    })
     const method = request.method ?? "GET"
     const route = url.pathname
     const trace = traceFrom(firstHeader(request.headers[TRACE_HEADER]))
@@ -133,6 +139,7 @@ export function createGateServer(
           : { contentType: request.headers["content-type"] }),
       },
       body: () => readBody(request),
+      closed: closed.signal,
     }
     const started = clock()
     const answer = async (): Promise<Reply> => {

@@ -41,6 +41,7 @@
             "not_found",
             "read_only",
             "unsupported_event",
+            "event_changed",
             "unavailable"
           ]
         }
