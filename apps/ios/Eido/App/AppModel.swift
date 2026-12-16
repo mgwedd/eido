@@ -250,7 +250,7 @@ final class AppModel {
                 type: .create, challenge: challenge.challenge, rpId: challenge.rpId, origin: origin)
             let signature = try await signer.sign(
                 ceremony.signedMessage, reason: "Enrol this iPhone with Eido")
-            let enrolled = try await gate.enrol(
+            let result = try await gate.enrol(
                 code: code,
                 registration: DeviceRegistration(
                     credentialId: WireFormat.credentialId(spki: spki),
@@ -258,8 +258,8 @@ final class AppModel {
                     authenticatorData: Base64URL.encode(ceremony.authenticatorData),
                     publicKey: Base64URL.encode(spki),
                     signature: Base64URL.encode(signature)))
-            guard let ends = ISODate.parse(enrolled.expiresAt) else { throw APIError.invalidResponse }
-            enrolled(at: origin, until: ends, recoveryKey: enrolled.recoveryKey)
+            guard let ends = ISODate.parse(result.expiresAt) else { throw APIError.invalidResponse }
+            enrolled(at: origin, until: ends, recoveryKey: result.recoveryKey)
         } catch {
             if madeKey { signer.deleteKey() }
             enrolmentFailure = Self.enrolmentFailure(for: error)
