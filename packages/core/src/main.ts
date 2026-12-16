@@ -55,7 +55,7 @@ import type { SimpleFinAccountsDeps } from "./api/simplefin-accounts-route"
 import { createConfirmCardResolver } from "./api/confirm-card-route"
 import type { ConfirmCardResolver } from "./api/confirm-card-route"
 import { createProposer } from "./api/proposal-route"
-import type { ProposalRouteDeps } from "./api/proposal-route"
+import type { ProposalRouteDeps, Proposer } from "./api/proposal-route"
 import { createReplyDrafter } from "./api/reply-draft-route"
 import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
 import { emailConnectorChoices } from "./propose/email-connectors"
@@ -1718,11 +1718,15 @@ export async function serveDataPlane(
             return askPipeline(question, plane.db, await getQueue(), {
               digest: await getDigestService(),
               settings,
-              routing: askRouting(plane.settingsRoutes.inference, {
-                leanings: NO_LEANINGS,
-                budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
-                ...onText,
-              }),
+              routing: askRouting(
+                plane.settingsRoutes.inference,
+                {
+                  leanings: NO_LEANINGS,
+                  budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
+                  ...onText,
+                },
+                proposeFromText
+              ),
               ...onText,
             })
           }
@@ -1779,6 +1783,7 @@ export async function serveDataPlane(
                 budgetTokens: askBudgetTokens,
                 ...onText,
               },
+              proposeFromText,
               {
                 turns: priorTurns,
                 ...(digest === undefined ? {} : { digest: digest.text }),
@@ -1989,8 +1994,10 @@ const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
  * Turn routing for an Ask (#1286): a chat route is answered by one local `ask.chat` call, and a
  * search route still runs the plan step whenever a signed assignment sends `ask.plan` to a bucket,
  * so the router never takes over a request the owner assigned. Failing to read the buckets counts
- * as no assignment: the router's plan is local. `history` (recent raw turns and the stored digest)
- * goes to the router only (#1293); the plan step never receives a prior turn.
+ * as no assignment: the router's plan is local. An owner's propose route goes to the proposer behind
+ * POST /proposals (#1295), which only queues intents for approval.
+ * `history` (recent raw turns and the stored digest) goes to the router only (#1293); the plan
+ * step never receives a prior turn.
  */
 function askRouting(
   inference: InferenceRoutesReader,
@@ -2000,11 +2007,13 @@ function askRouting(
     budgetTokens: number
     onText?: (delta: string) => void
   },
+  propose: Proposer | undefined,
   history?: RouteHistory
 ): AskRoutingDeps {
   return {
     ...(history === undefined ? {} : { history }),
     chat: (question, _topic, client) => runChat(question, chat, client),
+    ...(propose === undefined ? {} : { propose: (text) => propose(text) }),
     planAssigned: async () =>
       (await inference.routes()).buckets.some((bucket) =>
         bucket.kinds.includes("ask.plan")
