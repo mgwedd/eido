@@ -1,5 +1,6 @@
 import { validateGateAssistantWorkPoll } from "@eido/schemas"
 import type {
+  GateAssistantAskAnswer,
   GateAssistantReplyTracking,
   GateAssistantWorkFailure,
   GateAssistantWorkPoll,
@@ -16,7 +17,7 @@ const ANSWER_TIMEOUT_MS = 2000
 
 export type AssistantWorkJob = GateAssistantWorkPoll["jobs"][number]
 export type AssistantWorkAnswer =
-  GateAssistantReplyTracking | GateAssistantWorkFailure
+  GateAssistantReplyTracking | GateAssistantAskAnswer | GateAssistantWorkFailure
 
 export type AssistantWorkClient = {
   /**

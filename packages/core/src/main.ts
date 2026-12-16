@@ -16,6 +16,7 @@ import {
   createSettingsClient,
 } from "@eido/gate"
 import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
+import { assistantAsk } from "./assistant/ask"
 import { replyTracking } from "./assistant/replies"
 import { startAssistantWork } from "./assistant/work-poller"
 import { createFilesFacade } from "./connectors/files/reads"
@@ -93,7 +94,9 @@ import { createProfileStore, readDefaultEntityId } from "./profile/store"
 import type { ProfileStore } from "./profile/store"
 import { createAccessAuditor } from "./access-audit/index"
 import type { AccessAuditor } from "./access-audit/index"
+import { localOnly } from "./inference/queue"
 import type { InferenceQueue } from "./inference/queue"
+import type { ModelClient } from "./inference/types"
 import { createDigestService } from "./digest/service"
 import type { DigestService } from "./digest/service"
 import { scheduleIngestedDigests } from "./digest/ingest"
@@ -1035,13 +1038,19 @@ function createModelQueueProvider(
   onDeviceSocket?: string
 ): {
   getQueue: () => Promise<InferenceQueue>
+  /** The same queue, but every job runs on the local model whatever the routes say. */
+  getLocalQueue: () => Promise<InferenceQueue>
   getModelId: () => Promise<string>
   getContextTokens: () => number
 } {
-  let queuePromise: Promise<InferenceQueue> | undefined
+  let queuePromise:
+    Promise<{ queue: InferenceQueue; local: ModelClient }> | undefined
   let modelIdPromise: Promise<string> | undefined
   let modelContextTokens = 0
-  const getQueue = async (): Promise<InferenceQueue> => {
+  const connect = async (): Promise<{
+    queue: InferenceQueue
+    local: ModelClient
+  }> => {
     if (modelBaseUrl === undefined)
       throw new Error("local model is not configured")
     if (queuePromise === undefined) {
@@ -1055,7 +1064,7 @@ function createModelQueueProvider(
             ...(chatTemplateKwargs === undefined ? {} : { chatTemplateKwargs }),
           })
           modelContextTokens = contextTokens
-          return createInferenceQueue(
+          const queue = createInferenceQueue(
             createRoutedClient({
               local: client,
               remote: createRemoteClient(inference),
@@ -1074,6 +1083,7 @@ function createModelQueueProvider(
               log,
             })
           )
+          return { queue, local: client }
         } catch (error) {
           queuePromise = undefined
           throw error
@@ -1093,7 +1103,15 @@ function createModelQueueProvider(
     }
     return modelIdPromise
   }
-  return { getQueue, getModelId, getContextTokens: () => modelContextTokens }
+  return {
+    getQueue: async () => (await connect()).queue,
+    getLocalQueue: async () => {
+      const { queue, local } = await connect()
+      return localOnly(queue, local)
+    },
+    getModelId,
+    getContextTokens: () => modelContextTokens,
+  }
 }
 
 /**
@@ -1604,10 +1622,23 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   // The remote assistant's jobs (#1337): core polls the gate and answers from its own index.
   const assistantWork = startAssistantWork({
     client: createAssistantWorkClient({ socketPath: config.gateSocket }),
-    handle: (job) => {
+    handle: async (job) => {
       switch (job.kind) {
         case "reply_tracking":
           return replyTracking(db, new Date())
+        case "ask":
+          // Local model only (#1338): the question came from outside, and the answer leaves.
+          return assistantAsk(job.question, {
+            db,
+            queue: await model.getLocalQueue(),
+            budgetTokens: Math.max(
+              1,
+              Math.min(
+                ASK_CONTEXT_BUDGET_TOKENS,
+                Math.floor(model.getContextTokens() / 2)
+              )
+            ),
+          })
       }
     },
     log,

@@ -10,6 +10,7 @@ import type { Logger } from "@eido/schemas"
 // Core's loop on the gate's assistant work channel (#1337, ADR 0018 amendment). The gate never
 // calls core: core long-polls the gate for the jobs a remote assistant waits on, answers each
 // from its own index, and posts the answer back. A job core cannot answer gets `{failed: true}`.
+// Jobs are answered concurrently with the next poll; `stop` waits for those still running.
 
 /** A gate without the remote assistant answers 404; ask again after a minute. */
 export const ABSENT_RETRY_MS = 60_000
@@ -18,7 +19,7 @@ export const FAILED_RETRY_MS = 5_000
 
 export type AssistantWorkHandler = (
   job: AssistantWorkJob["job"]
-) => AssistantWorkAnswer
+) => AssistantWorkAnswer | Promise<AssistantWorkAnswer>
 
 export type AssistantWorkPoller = { stop: () => Promise<void> }
 
@@ -47,7 +48,7 @@ export function startAssistantWork(options: {
   const answerJob = async ({ id, job }: AssistantWorkJob): Promise<void> => {
     let answer: AssistantWorkAnswer
     try {
-      answer = handle(job)
+      answer = await handle(job)
     } catch {
       log("assistant_work.job_failed", { kind: job.kind }, "warn")
       answer = { failed: true }
@@ -59,6 +60,8 @@ export function startAssistantWork(options: {
       log("assistant_work.answer_failed", { kind: job.kind, status }, "warn")
     }
   }
+
+  const inFlight = new Set<Promise<void>>()
 
   const loop = async (): Promise<void> => {
     while (!signal.aborted) {
@@ -84,7 +87,14 @@ export function startAssistantWork(options: {
         continue
       }
       enter("polling")
-      for (const job of jobs) await answerJob(job)
+      // Answered beside the next poll: a local-model ask runs for tens of seconds, and a quick
+      // job queued meanwhile must not wait behind it past its own timeout.
+      for (const job of jobs) {
+        const answering: Promise<void> = answerJob(job).finally(() =>
+          inFlight.delete(answering)
+        )
+        inFlight.add(answering)
+      }
     }
   }
 
@@ -93,6 +103,7 @@ export function startAssistantWork(options: {
     stop: async () => {
       controller.abort()
       await running
+      await Promise.all(inFlight)
     },
   }
 }

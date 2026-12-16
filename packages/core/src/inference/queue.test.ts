@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { plainContent } from "./fence"
-import { createInferenceQueue, splitIntoBatches } from "./queue"
+import { createInferenceQueue, localOnly, splitIntoBatches } from "./queue"
 import type { BatchPlan } from "./queue"
 import type { InferenceRequest, InferenceResult, ModelClient } from "./types"
 
@@ -444,5 +444,65 @@ describe("runBatched", () => {
     await expect(
       q.runBatched([], wordPlan(), () => Promise.resolve(0))
     ).resolves.toEqual({ batches: [], oversize: [] })
+  })
+})
+
+describe("localOnly", () => {
+  const named = (name: string): ModelClient => ({
+    complete: () =>
+      Promise.resolve({
+        text: name,
+        estimatedPromptTokens: 0,
+        reportedPromptTokens: 0,
+        truncationSuspected: false,
+        finishReason: "stop",
+      }),
+  })
+
+  it("hands every job the local client, never the queue's own", async () => {
+    const local = named("local")
+    const view = localOnly(createInferenceQueue(named("routed")), local)
+    const viaRun = await view.run("foreground", async (client) => {
+      return (
+        await client.complete({ kind: "ask.plan", system: "", messages: [] })
+      ).text
+    })
+    expect(viaRun).toBe("local")
+    const batched = await view.runBatched(
+      ["a", "b"],
+      { tokensOf: () => 1, maxBatchTokens: 1 },
+      async (batch, client) =>
+        `${(await client.complete({ kind: "ask.plan", system: "", messages: [] })).text}:${batch.join("")}`
+    )
+    expect(batched.batches.map((batch) => batch.output)).toEqual([
+      "local:a",
+      "local:b",
+    ])
+  })
+
+  it("waits behind the shared queue's running job and counts in its lanes", async () => {
+    const queue = createInferenceQueue(named("routed"))
+    const view = localOnly(queue, named("local"))
+    const order: string[] = []
+    let release = (): void => undefined
+    const first = queue.run(
+      "background",
+      () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            order.push("background")
+            resolve()
+          }
+        })
+    )
+    const second = view.run("foreground", () => {
+      order.push("local")
+      return Promise.resolve()
+    })
+    await Promise.resolve()
+    expect(view.pending).toEqual({ foreground: 1, background: 0 })
+    release()
+    await Promise.all([first, second])
+    expect(order).toEqual(["background", "local"])
   })
 })

@@ -77,6 +77,7 @@ export {
   validateGateEnrolOptionsRequest,
   validateGateEnrolRequest,
   validateGateEnrolled,
+  validateGateAssistantAskAnswer,
   validateGateAssistantLink,
   validateGateAssistantReplyTracking,
   validateGateAssistantWorkFailure,

@@ -16,6 +16,8 @@ export type MaterialSource =
   | "summary"
   /** A settings tool's result: it can echo user-written strings (ADR 0015). */
   | "tool"
+  /** A question a remote assistant sent through the gate (#1338): not the owner's own words. */
+  | "remote_question"
 
 export interface MaterialMeta {
   source: MaterialSource

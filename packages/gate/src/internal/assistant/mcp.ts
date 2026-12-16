@@ -33,6 +33,7 @@ export const INTERNAL_ERROR = -32603
 /** Calls per window across all tools; a remote client cannot drive the Mac's connectors hard. */
 export const CALL_LIMIT = 60
 export const CALL_WINDOW_MS = 60_000
+const HOUR_MS = 3_600_000
 
 type JsonRpcId = string | number
 
@@ -126,6 +127,8 @@ export function createAssistantServer(
   now: () => number = Date.now
 ): AssistantServer {
   const rate: RateState = new Map()
+  // Kept apart from `rate`: the limiter drops windows older than the window it is asked about.
+  const hourly: RateState = new Map()
 
   const call = async (id: JsonRpcId, params: unknown) => {
     if (!isRecord(params) || typeof params["name"] !== "string")
@@ -148,6 +151,15 @@ export function createAssistantServer(
       result = {
         outcome: "refused",
         message: "Too many calls; try again in a minute",
+      }
+      outcome = "rate_limited"
+    } else if (
+      tool.perHour !== undefined &&
+      !allowAttempt(hourly, tool.name, now(), tool.perHour, HOUR_MS)
+    ) {
+      result = {
+        outcome: "refused",
+        message: `Too many ${tool.name} calls; try again later`,
       }
       outcome = "rate_limited"
     } else {

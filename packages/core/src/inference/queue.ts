@@ -213,3 +213,22 @@ export function createInferenceQueue(client: ModelClient): InferenceQueue {
     },
   }
 }
+
+/**
+ * The queue's lanes and order, with every job handed `local` in place of the queue's own client.
+ * A caller whose content must stay on the Mac (#1338) uses this view: a signed assignment can
+ * send a task kind to a remote bucket through the routed client, never through this one.
+ */
+export function localOnly(
+  queue: InferenceQueue,
+  local: ModelClient
+): InferenceQueue {
+  return {
+    run: (lane, job, opts) => queue.run(lane, () => job(local), opts),
+    runBatched: (items, plan, job, opts) =>
+      queue.runBatched(items, plan, (batch) => job(batch, local), opts),
+    get pending() {
+      return queue.pending
+    },
+  }
+}

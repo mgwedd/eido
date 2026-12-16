@@ -119,6 +119,16 @@ describe("assistant work channel", () => {
     expect((await answer(work, job?.id ?? "", "{}")).status).toBe(404)
   })
 
+  it("waits for one job as long as its own timeout, past the channel's", async () => {
+    const work = broker(20, 10)
+    const asked = work.ask({ kind: "ask", question: "q" }, { timeoutMs: 1000 })
+    const [job] = await poll(work)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(job?.job).toEqual({ kind: "ask", question: "q" })
+    await answer(work, job?.id ?? "", '{"status":"answered","answer":"a"}')
+    expect(await asked).toEqual({ status: "answered", answer: "a" })
+  })
+
   it("refuses an answer to a job it has not handed out", async () => {
     const work = broker()
     const asked = work.ask({ kind: "reply_tracking" }).catch(() => undefined)

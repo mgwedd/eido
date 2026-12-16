@@ -21,8 +21,11 @@ export class WorkUnavailable extends Error {
 }
 
 export type AssistantWork = {
-  /** Queues a job for core and resolves with core's answer body, unchecked. */
-  ask: (job: WorkJob) => Promise<unknown>
+  /**
+   * Queues a job for core and resolves with core's answer body, unchecked. `timeoutMs` replaces
+   * the channel's answer timeout for this job (a local-model answer takes longer than a count).
+   */
+  ask: (job: WorkJob, options?: { timeoutMs?: number }) => Promise<unknown>
   /** The data-plane routes; `undefined` for any other path. */
   route: (request: GateRequest) => Promise<Reply> | Reply | undefined
   /** Fails every pending job and answers every waiting poll; later jobs fail at once. */
@@ -84,7 +87,10 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     return entry
   }
 
-  function ask(job: WorkJob): Promise<unknown> {
+  function ask(
+    job: WorkJob,
+    jobOptions: { timeoutMs?: number } = {}
+  ): Promise<unknown> {
     if (stopped)
       return Promise.reject(new WorkUnavailable("the gate is stopping"))
     if (pending.size >= MAX_PENDING)
@@ -93,7 +99,7 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
       const id = randomUUID()
       const timer = setTimeout(() => {
         settle(id)?.reject(new WorkUnavailable("eido did not answer in time"))
-      }, answerTimeoutMs)
+      }, jobOptions.timeoutMs ?? answerTimeoutMs)
       pending.set(id, { job, handed: false, timer, resolve, reject })
       wake()
     })
