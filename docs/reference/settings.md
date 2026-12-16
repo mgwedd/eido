@@ -1000,6 +1000,15 @@ The Ask eval cases file.
 - Change: shell environment.
 - Risk: none.
 
+### `EIDO_EVAL_ROUTE_CASES`
+
+The Ask routing eval cases file.
+
+- Default: `fixtures/eval/ask/route-cases.json` (synthetic).
+- Values: a file path.
+- Change: shell environment.
+- Risk: none.
+
 ### `EIDO_EVAL_OUT`
 
 Where results are written.
