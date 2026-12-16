@@ -20,6 +20,22 @@ struct CredentialStatus: Decodable, Equatable, Sendable {
     let enrolled: Bool
     let revoked: Bool
     let sessionExpiresAt: String?
+    /// Present while a recovery is pending (`GateRecoveryWindow`).
+    let recovery: RecoveryWindowBody?
+}
+
+/// A pending recovery as the gate sends it: it matures 24 hours after it starts and lapses 24
+/// hours after that.
+struct RecoveryWindowBody: Decodable, Equatable, Sendable {
+    let startedAt: String
+    let maturesAt: String
+    let expiresAt: String
+}
+
+struct GateRecoveryCompleted: Decodable, Equatable, Sendable {
+    let expiresAt: String
+    /// The replacement recovery key. The one used is consumed. Shown once.
+    let recoveryKey: String
 }
 
 struct DeviceRegistration: Encodable, Equatable, Sendable {
@@ -62,7 +78,31 @@ struct GateClient: Sendable {
         try await api.post("/api/gate/auth/login", body: LoginBody(assertion: assertion))
     }
 
+    /// Starts the recovery delay. The gate answers one generic 403 for any refusal.
+    func recoverStart(recoveryKey: String) async throws -> RecoveryWindowBody {
+        try await api.post("/api/gate/passkey/recover/start", body: RecoveryKeyBody(recoveryKey: recoveryKey))
+    }
+
+    /// A registration challenge, given only once the recovery has matured and before it lapses.
+    func recoverOptions(recoveryKey: String) async throws -> GateChallenge {
+        try await api.post("/api/gate/passkey/recover/options", body: RecoveryKeyBody(recoveryKey: recoveryKey))
+    }
+
+    /// Completes the recovery with a new device key, in one gate transaction with the session.
+    func recoverComplete(
+        recoveryKey: String, registration: DeviceRegistration
+    ) async throws -> GateRecoveryCompleted {
+        try await api.post(
+            "/api/gate/passkey/recover/complete",
+            body: RecoverCompleteBody(recoveryKey: recoveryKey, deviceRegistration: registration))
+    }
+
     private struct CodeBody: Encodable { let code: String }
+    private struct RecoveryKeyBody: Encodable { let recoveryKey: String }
+    private struct RecoverCompleteBody: Encodable {
+        let recoveryKey: String
+        let deviceRegistration: DeviceRegistration
+    }
     private struct EnrolBody: Encodable {
         let code: String
         let registration: DeviceRegistration

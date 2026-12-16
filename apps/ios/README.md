@@ -5,6 +5,7 @@ A native SwiftUI app (iOS 18 and later, no third-party dependencies). It holds a
 What is in this version:
 
 - Enrolment with the one-time code from the Mac, and the recovery key screen for the gate's first device.
+- Recovery with the recovery key, from the enrolment screen, when no enrolled device can make a code (see Recovery).
 - Unlock with Face ID. Every signature asks for a fresh Face ID match.
 - Typed Ask: send a question, watch the answer being written (`Accept: text/event-stream` on `POST /api/core/ask`), read the checked answer with its citations, search coverage and counts, and search past conversations.
 - A chat reply (`route: "chat"` on the answer, for a greeting, thanks or a general question) shows only its text: core searched nothing, so there are no sources, counts or coverage line, and none is read out. An answer with any other route, no route, or a route this app does not know shows them as before.
@@ -13,7 +14,7 @@ What is in this version:
 - Push notifications: the app registers with APNs, tells the gate its token, and opens the matching approval in the web app when you tap a notification.
 - "Ask Eido" in Siri and Shortcuts: speaks Eido's answer to one question, read-only. It needs the iPhone unlocked and an enrolled device, sends `readOnly: true`, and never acts on a proposal; a request to change something is answered in words only. It does not ask for Face ID per question: the unlocked iPhone is the check.
 
-Left out on purpose: follow-up proposals and the recovery flow. None of them exist behind a control.
+Left out on purpose: follow-up proposals. They do not exist behind a control.
 
 ## Build
 
@@ -49,6 +50,17 @@ DEVELOPMENT_TEAM = ABCDE12345
 
 The server address must be exactly the origin the web app is served from. The gate compares it, port included, in every signed message.
 
+## Recovery
+
+For a lost or replaced iPhone when no other device is enrolled. Voice and a passphrase never unlock anything; recovery only enrols a new Secure Enclave key.
+
+1. On the enrolment screen tap Recover with your recovery key, enter the server address and the recovery key, and tap Start recovery (`POST /api/gate/passkey/recover/start`). The gate starts a 24-hour delay and pushes a `recovery_started` alert to the enrolled devices.
+2. The screen shows when the recovery started, when it is ready and when it ends (`GET /api/gate/passkey/status`). If the app is closed, enter the same address and key again: a recovery already pending is picked up, not restarted.
+3. To cancel, use another enrolled device or the web Admin page. This screen cannot cancel; when it next checks the status (Check status, or on returning to the app) it says the recovery is no longer pending.
+4. After the delay and before the window ends, tap Complete recovery with Face ID. The app makes a new Secure Enclave key, signs an `eido.device.create` envelope over the challenge from `POST /api/gate/passkey/recover/options`, and posts it with the key to `POST /api/gate/passkey/recover/complete` as `deviceRegistration`. The gate consumes the recovery key, stores the device key, starts the session and returns a new recovery key in one transaction. The new key is shown once, as at first enrolment.
+
+The gate answers every refusal (wrong, used or replaced key, too early, too late, cancelled) with the same 403, and the app says so in one message. A Face ID cancel or a refusal deletes the key the app just made.
+
 ## Voice
 
 - Tap Talk in the Ask composer. The app asks for speech-recognition and microphone permission the first time. If either is denied the Ask screen says so and has an Open Settings button.
@@ -67,7 +79,7 @@ The server address must be exactly the origin the web app is served from. The ga
 - The session is the gate's cookie pair, kept by `URLSession` in the system cookie storage. The app sends no bearer token and reads no token.
 - `UserDefaults` holds the server address, whether the device is enrolled, and why it is not (revoked or key lost). None of it is secret.
 - The Ask thread lives in memory and is dropped when the session ends or the app locks. Nothing is written to disk and the app writes no logs, so no question, answer or search text is logged. The Siri intent keeps nothing: it sends the question and speaks the answer.
-- The recovery key lives in memory on its own screen, until you confirm you stored it.
+- The recovery key lives in memory on its own screen, until you confirm you stored it. The key typed for recovery stays in that screen's field; it is never stored, and the app keeps only the pending window's times.
 
 ## Wire format
 

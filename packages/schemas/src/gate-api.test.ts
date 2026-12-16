@@ -16,6 +16,7 @@ import {
   validateGateEnrolled,
   validateGatePasskeyRevokePrepared,
   validateGatePasskeyRevokeSignedRequest,
+  validateGateRecoveryCompleteRequest,
   validateGateRecoveryCompleted,
   validateGateRecoveryKey,
   validateGateRecoveryWindow,
@@ -1283,6 +1284,52 @@ describe("passkey recovery", () => {
         })
       )
     ).toEqual(["$.recovery.recoveryKey: unknown key"])
+  })
+
+  test("completion carries a passkey registration or a device registration, never both", () => {
+    const passkey = {
+      credentialId: "cred",
+      clientDataJSON: "e30",
+      authenticatorData: "AA",
+      publicKey: "AA",
+      publicKeyAlgorithm: -7,
+    }
+    const device = {
+      credentialId: "A".repeat(43),
+      clientDataJSON: "e30",
+      authenticatorData: "AA",
+      publicKey: "AA",
+      signature: "AA",
+    }
+    expect(
+      validateGateRecoveryCompleteRequest({
+        recoveryKey: KEY,
+        registration: passkey,
+      }).ok
+    ).toBe(true)
+    expect(
+      validateGateRecoveryCompleteRequest({
+        recoveryKey: KEY,
+        deviceRegistration: device,
+      }).ok
+    ).toBe(true)
+    expect(
+      validateGateRecoveryCompleteRequest({
+        recoveryKey: KEY,
+        registration: passkey,
+        deviceRegistration: device,
+      }).ok
+    ).toBe(false)
+    // A device key's id is its 43-character SPKI fingerprint.
+    expect(
+      validateGateRecoveryCompleteRequest({
+        recoveryKey: KEY,
+        deviceRegistration: { ...device, credentialId: "cred" },
+      }).ok
+    ).toBe(false)
+    expect(
+      validateGateRecoveryCompleteRequest({ recoveryKey: KEY }).ok
+    ).toBe(false)
   })
 })
 

@@ -505,32 +505,83 @@ export function recoverWithKey(
   now: Clock,
   keys?: WebSessionKeyPair
 ): RecoverResult {
+  return recover(
+    db,
+    recoveryKey,
+    registration.credentialId,
+    "passkey",
+    () => checkRegistration(db, config, registration),
+    now,
+    keys
+  )
+}
+
+/**
+ * Completes a matured recovery for the native app (ADR 0016, issue 1333): the same key, challenge,
+ * transaction and replacement-key rules as `recoverWithKey`, for a Secure Enclave device key that
+ * is stored as a credential of kind `device`.
+ */
+export function recoverDeviceWithKey(
+  db: DatabaseSync,
+  config: WebAuthnConfig,
+  recoveryKey: string,
+  registration: DeviceRegistration,
+  now: Clock,
+  keys?: WebSessionKeyPair
+): RecoverResult {
+  return recover(
+    db,
+    recoveryKey,
+    registration.credentialId,
+    "device",
+    () => checkDeviceRegistration(db, config, registration),
+    now,
+    keys
+  )
+}
+
+/**
+ * The shared recovery completion: the key must be ready before the registration is checked, and
+ * in one transaction the challenge and the key are consumed, the credential is stored with
+ * `kind`, a session starts and a replacement key is issued.
+ */
+function recover(
+  db: DatabaseSync,
+  recoveryKey: string,
+  credentialId: string,
+  kind: CredentialKind,
+  check: () =>
+    | { ok: true; accepted: Accepted }
+    | { ok: false; code: RegistrationRefusal },
+  now: Clock,
+  keys: WebSessionKeyPair | undefined
+): RecoverResult {
   const ready = checkRecoveryReady(db, recoveryKey, now)
   if (!ready.ok) return ready
   const refuse = (code: RegistrationRefusal): RecoverResult => {
     refuseRecoveryComplete(db, code)
     return { ok: false, code }
   }
-  const checked = checkRegistration(db, config, registration)
+  const checked = check()
   if (!checked.ok) return refuse(checked.code)
   const { accepted } = checked
   const at = now()
   return controlTransaction(db, "roster", (): RecoverResult => {
-    const claimed = claimChallenge(db, registration, accepted, at)
+    const claimed = claimChallenge(db, { credentialId }, accepted, at)
     if (claimed !== undefined) return refuse(claimed)
     const consumed = consumeRecovery(db, ready.keyId, at)
     if (!consumed.ok) return consumed
-    storeCredential(db, "phone", registration, accepted, at)
-    const session = startSession(db, registration.credentialId, at, keys)
+    storeCredential(db, "phone", { credentialId }, accepted, at, kind)
+    const session = startSession(db, credentialId, at, keys)
     auditRecoveryCompleted(
       db,
       ready.keyId,
       consumed.recoveryId,
-      hex(registration.credentialId)
+      hex(credentialId)
     )
     return {
       ok: true,
-      credentialId: registration.credentialId,
+      credentialId,
       ...session,
       recoveryKey: issueRecoveryKey(db, now),
     }

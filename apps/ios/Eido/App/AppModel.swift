@@ -21,6 +21,46 @@ enum EnrolmentFailure: Equatable {
     case failed
 }
 
+/// A pending recovery, parsed. It can complete from `maturesAt` until `expiresAt`.
+struct RecoveryWindow: Equatable, Sendable {
+    let startedAt: Date
+    let maturesAt: Date
+    let expiresAt: Date
+
+    enum Stage: Equatable { case waiting, ready, expired }
+
+    init?(_ body: RecoveryWindowBody) {
+        guard let started = ISODate.parse(body.startedAt),
+              let matures = ISODate.parse(body.maturesAt),
+              let expires = ISODate.parse(body.expiresAt)
+        else { return nil }
+        startedAt = started
+        maturesAt = matures
+        expiresAt = expires
+    }
+
+    func stage(at now: Date) -> Stage {
+        if now < maturesAt { return .waiting }
+        if now < expiresAt { return .ready }
+        return .expired
+    }
+}
+
+enum RecoveryNotice: Equatable {
+    case invalidServer
+    case invalidKey
+    /// The gate's one generic refusal: a wrong, used or replaced key, too early or too late.
+    case refused
+    /// The window known to this screen is gone: cancelled from another device, or it lapsed.
+    case ended
+    case notReady
+    case offline
+    case secureEnclaveUnavailable
+    case cancelled
+    case biometryFailed
+    case failed
+}
+
 enum LockNotice: Equatable {
     case sessionEnded
     case cancelled
@@ -67,6 +107,10 @@ final class AppModel {
     private(set) var loss: EnrolmentLoss?
     private(set) var enrolmentFailure: EnrolmentFailure?
     private(set) var lockNotice: LockNotice?
+    /// The pending recovery this screen started or found, and where it is.
+    private(set) var recoveryWindow: RecoveryWindow?
+    private(set) var recoveryOrigin: ServerOrigin?
+    private(set) var recoveryNotice: RecoveryNotice?
     private(set) var isBusy = false
     /// Present only while a session is open: the thread leaves memory when the session ends.
     private(set) var ask: AskModel?
@@ -215,20 +259,7 @@ final class AppModel {
                     publicKey: Base64URL.encode(spki),
                     signature: Base64URL.encode(signature)))
             guard let ends = ISODate.parse(enrolled.expiresAt) else { throw APIError.invalidResponse }
-            if let previous = dependencies.store.origin, previous != origin {
-                dependencies.forgetSession(previous)
-            }
-            dependencies.store.origin = origin
-            dependencies.store.isEnrolled = true
-            dependencies.store.loss = nil
-            self.origin = origin
-            loss = nil
-            if let recoveryKey = enrolled.recoveryKey {
-                pendingSession = ends
-                show(.recoveryKey(recoveryKey))
-            } else {
-                open(until: ends)
-            }
+            enrolled(at: origin, until: ends, recoveryKey: enrolled.recoveryKey)
         } catch {
             if madeKey { signer.deleteKey() }
             enrolmentFailure = Self.enrolmentFailure(for: error)
@@ -246,12 +277,152 @@ final class AppModel {
         }
     }
 
+    /// The device key is now the gate's credential: remember the origin, and show a new recovery
+    /// key once before the session opens.
+    private func enrolled(at origin: ServerOrigin, until ends: Date, recoveryKey: String?) {
+        if let previous = dependencies.store.origin, previous != origin {
+            dependencies.forgetSession(previous)
+        }
+        dependencies.store.origin = origin
+        dependencies.store.isEnrolled = true
+        dependencies.store.loss = nil
+        self.origin = origin
+        loss = nil
+        if let recoveryKey {
+            pendingSession = ends
+            show(.recoveryKey(recoveryKey))
+        } else {
+            open(until: ends)
+        }
+    }
+
     private var pendingSession: Date?
 
     /// The owner has saved the recovery key; it is dropped from memory.
     func recoveryKeySaved() {
         open(until: pendingSession ?? dependencies.now().addingTimeInterval(12 * 3600))
         pendingSession = nil
+    }
+
+    // MARK: Recovery
+
+    /// Starts recovery with the owner's recovery key, or picks up the one already pending on the
+    /// gate. The gate holds it for 24 hours; any enrolled device or the web Admin page can cancel
+    /// it meanwhile. The key itself stays with the screen and is never stored.
+    func startRecovery(server: String, recoveryKey: String) async {
+        guard !isBusy else { return }
+        recoveryNotice = nil
+        guard let origin = ServerOrigin(parsing: server) else {
+            recoveryNotice = .invalidServer
+            return
+        }
+        guard let key = Self.recoveryKey(recoveryKey) else {
+            recoveryNotice = .invalidKey
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
+        do {
+            let body: RecoveryWindowBody
+            if let pending = try await gate.status().recovery {
+                body = pending
+            } else {
+                body = try await gate.recoverStart(recoveryKey: key)
+            }
+            guard let window = RecoveryWindow(body) else { throw APIError.invalidResponse }
+            recoveryOrigin = origin
+            recoveryWindow = window
+        } catch {
+            recoveryNotice = Self.recoveryNotice(for: error)
+        }
+    }
+
+    /// Reads the pending window again: on return to the foreground and on request. A window that
+    /// is gone was cancelled elsewhere, completed elsewhere, or lapsed.
+    func refreshRecovery(keepingNotice: Bool = false) async {
+        guard !isBusy, let origin = recoveryOrigin, recoveryWindow != nil else { return }
+        isBusy = true
+        defer { isBusy = false }
+        let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
+        do {
+            if let body = try await gate.status().recovery, let window = RecoveryWindow(body) {
+                recoveryWindow = window
+                if !keepingNotice { recoveryNotice = nil }
+            } else {
+                recoveryWindow = nil
+                recoveryNotice = .ended
+            }
+        } catch {
+            recoveryNotice = Self.recoveryNotice(for: error)
+        }
+    }
+
+    /// After the delay: a new Secure Enclave key (Face ID), registered in the same gate
+    /// transaction that consumes the recovery key and issues its replacement.
+    func completeRecovery(recoveryKey: String) async {
+        guard !isBusy, let origin = recoveryOrigin, let window = recoveryWindow else { return }
+        recoveryNotice = nil
+        guard let key = Self.recoveryKey(recoveryKey) else {
+            recoveryNotice = .invalidKey
+            return
+        }
+        guard window.stage(at: dependencies.now()) == .ready else {
+            recoveryNotice = .notReady
+            return
+        }
+        isBusy = true
+        let signer = dependencies.signer
+        var madeKey = false
+        do {
+            let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
+            let challenge = try await gate.recoverOptions(recoveryKey: key)
+            let point = try await signer.createKey()
+            madeKey = true
+            guard let spki = WireFormat.spki(x963PublicKey: point) else {
+                throw DeviceKeyError.keyMissing
+            }
+            let ceremony = WireFormat.ceremony(
+                type: .create, challenge: challenge.challenge, rpId: challenge.rpId, origin: origin)
+            let signature = try await signer.sign(
+                ceremony.signedMessage, reason: "Recover Eido on this iPhone")
+            let completed = try await gate.recoverComplete(
+                recoveryKey: key,
+                registration: DeviceRegistration(
+                    credentialId: WireFormat.credentialId(spki: spki),
+                    clientDataJSON: Base64URL.encode(ceremony.clientDataJSON),
+                    authenticatorData: Base64URL.encode(ceremony.authenticatorData),
+                    publicKey: Base64URL.encode(spki),
+                    signature: Base64URL.encode(signature)))
+            guard let ends = ISODate.parse(completed.expiresAt) else { throw APIError.invalidResponse }
+            isBusy = false
+            recoveryWindow = nil
+            recoveryOrigin = nil
+            enrolled(at: origin, until: ends, recoveryKey: completed.recoveryKey)
+        } catch {
+            if madeKey { signer.deleteKey() }
+            isBusy = false
+            recoveryNotice = Self.recoveryNotice(for: error)
+            // A refusal may mean the window was cancelled or lapsed: show what the gate holds now.
+            if recoveryNotice == .refused { await refreshRecovery(keepingNotice: true) }
+        }
+    }
+
+    /// The key as typed, trimmed. The gate ignores case, spaces and dashes and takes up to 64.
+    private static func recoveryKey(_ typed: String) -> String? {
+        let key = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty || key.count > 64 ? nil : key
+    }
+
+    private static func recoveryNotice(for error: any Error) -> RecoveryNotice {
+        switch error {
+        case DeviceKeyError.secureEnclaveUnavailable: .secureEnclaveUnavailable
+        case DeviceKeyError.cancelled: .cancelled
+        case DeviceKeyError.biometryFailed: .biometryFailed
+        case APIError.unreachable: .offline
+        case APIError.http(status: 403, _): .refused
+        default: .failed
+        }
     }
 
     // MARK: Transitions
