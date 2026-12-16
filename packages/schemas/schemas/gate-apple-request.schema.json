@@ -197,6 +197,13 @@
               "type": "string",
               "minLength": 0,
               "maxLength": 20000
+            },
+            "modifiedAt": {
+              "type": "string",
+              "minLength": 20,
+              "maxLength": 40,
+              "format": "date-time",
+              "description": "The event's last-modified time as the Helper last reported it. The Helper refuses with event_changed when the stored event's differs."
             }
           },
           "required": ["id", "calendarId", "title", "start", "end", "allDay"],

@@ -305,6 +305,39 @@ describe("migrations", () => {
     db.close()
   })
 
+  test("a turn stored before the route column loads after the upgrade, with no route", () => {
+    const path = tempPath()
+    const old = openIndex(path)
+    const last = LEDGER_MIGRATIONS.length - 1
+    for (const [i, sql] of LEDGER_MIGRATIONS.slice(0, last).entries()) {
+      old.exec(sql)
+      old
+        .prepare(
+          `INSERT INTO ledger_schema (id, version) VALUES (1, ?)
+           ON CONFLICT (id) DO UPDATE SET version = excluded.version`
+        )
+        .run(i + 1)
+    }
+    old
+      .prepare(
+        "INSERT INTO conversations (id, created_at, last_activity_at) VALUES ('c1', '2030-01-01T00:00:00Z', '2030-01-01T00:00:00Z')"
+      )
+      .run()
+    old
+      .prepare(
+        "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json) VALUES ('t1', 'c1', 0, 'assistant', 'An old reply.', '2030-01-01T00:00:00Z', '[]')"
+      )
+      .run()
+    old.close()
+
+    const db = openDataDb(path)
+    expect(ledgerVersion(db)).toBe(LEDGER_SCHEMA_VERSION)
+    expect(
+      db.prepare("SELECT id, text, route FROM conversation_turns").all()
+    ).toEqual([{ id: "t1", text: "An old reply.", route: null }])
+    db.close()
+  })
+
   test("the backfill trigger allows only entity_id NULL -> known entity", async () => {
     const path = tempPath()
     databaseAtIssue19Schema(path)

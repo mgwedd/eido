@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiAskLeanings",
+  "description": "What Ask has counted from the owner's stored questions since the last reset (#1298). Counts only; they order the capability list and the router's examples.",
+  "type": "object",
+  "properties": {
+    "since": {
+      "oneOf": [{ "type": "string" }, { "type": "null" }],
+      "description": "ISO 8601. The last reset, or the first counted question when Ask was never reset. Null with no question counted."
+    },
+    "questions": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The owner's questions counted since `since`."
+    },
+    "routes": {
+      "type": "object",
+      "description": "Answered turns since `since`, by the route Ask took.",
+      "properties": {
+        "search": { "type": "integer", "minimum": 0 },
+        "read": { "type": "integer", "minimum": 0 },
+        "propose": { "type": "integer", "minimum": 0 },
+        "chat": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["search", "read", "propose", "chat"],
+      "additionalProperties": false
+    },
+    "areas": {
+      "type": "object",
+      "description": "Questions naming each tool area since `since`. A question naming two areas counts for both.",
+      "properties": {
+        "email": { "type": "integer", "minimum": 0 },
+        "calendar": { "type": "integer", "minimum": 0 },
+        "files": { "type": "integer", "minimum": 0 },
+        "things": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["email", "calendar", "files", "things"],
+      "additionalProperties": false
+    },
+    "order": {
+      "type": "array",
+      "description": "The tool areas in the order Ask lists its capabilities, most asked first.",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "string",
+        "enum": ["email", "calendar", "files", "things"]
+      }
+    }
+  },
+  "required": ["since", "questions", "routes", "areas", "order"],
+  "additionalProperties": false
+}

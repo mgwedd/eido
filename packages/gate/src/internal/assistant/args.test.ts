@@ -4,6 +4,7 @@ import {
   isRecord,
   oneOf,
   onlyKeys,
+  optionalBoolean,
   optionalInteger,
   optionalText,
   optionalTextList,
@@ -42,6 +43,15 @@ describe("argument checks", () => {
     expect(optionalInteger({ n: 3 }, "n", 1, 5)).toBe(3)
     for (const n of ["3", 2.5, 0, 6])
       expect(() => optionalInteger({ n }, "n", 1, 5)).toThrow(ArgumentError)
+  })
+
+  it("checks a true or false value", () => {
+    expect(optionalBoolean({}, "b")).toBeUndefined()
+    expect(optionalBoolean({ b: false }, "b")).toBe(false)
+    expect(optionalBoolean({ b: true }, "b")).toBe(true)
+    expect(() => optionalBoolean({ b: "true" }, "b")).toThrow(
+      "b must be true or false"
+    )
   })
 
   it("checks a choice and falls back when it is absent", () => {

@@ -7,7 +7,7 @@ import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 // Collections of documents (#1304): named sets the owner groups documents in, over the tables of
 // index schema v20. Membership is live and never deletes anything: removing a document sets
 // `removed_at`, adding it again clears it, and documents stay immutable. Archiving hides a
-// collection from the list and nothing else, so the threads bound to it stay readable.
+// collection from the list and takes no new Ask question on its threads, which stay readable.
 
 /** The most documents one membership request names (the request schema's limit). */
 export const MAX_MEMBERS_PER_REQUEST = 200
@@ -64,6 +64,17 @@ export function getCollection(
     .prepare(`SELECT ${COLLECTION_COLUMNS} FROM collections c WHERE c.id = ?`)
     .get(id)
   return row === undefined ? null : toCollection(row)
+}
+
+/** True when the collection exists and is archived: its threads stay readable but take no new question. */
+export function isCollectionArchived(db: DatabaseSync, id: string): boolean {
+  return (
+    db
+      .prepare(
+        "SELECT 1 FROM collections WHERE id = ? AND archived_at IS NOT NULL"
+      )
+      .get(id) !== undefined
+  )
 }
 
 /** Every collection that is not archived, oldest first. */

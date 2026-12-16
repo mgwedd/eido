@@ -40,16 +40,19 @@ import {
   ROUTE_SYSTEM,
   overrideRoute,
   parseRoute,
-  routeContent,
+  routeRequestContent,
 } from "./route"
 import type {
   AskCitation,
   AskDeps,
+  AskProposer,
   AskResult,
   AskRoutingDeps,
   SearchPlan,
 } from "./types"
 import { askSettings, isSettingsQuestion } from "./settings"
+import { proposeTurn } from "./propose"
+import { readArea, readTurn } from "./read"
 import { createProvisionalStream } from "./stream"
 
 const DEFAULT_SEARCH_LIMIT = 20
@@ -555,8 +558,9 @@ async function run(
  * Answer a question from the index. Two model steps: a search plan under a JSON schema, then an
  * answer from a context pack. With `deps.routing`, a turn no code check claims is routed first
  * (`routedTurn`). Code computes every count, checks every citation tag against the
- * pack and builds the coverage label. It returns validated proposal candidates; it never submits
- * or executes them. The whole ask is one foreground job, so background work waits behind it and
+ * pack and builds the coverage label. It returns validated proposal candidates and never executes
+ * anything; an owner's propose route only queues intents for the owner's approval through
+ * `routing.propose`. The whole ask is one foreground job, so background work waits behind it and
  * it waits at most for one running job.
  */
 export function ask(question: string, deps: AskDeps): Promise<AskResult> {
@@ -570,11 +574,24 @@ export function ask(question: string, deps: AskDeps): Promise<AskResult> {
       askSettings(question, settings, client)
     )
   const routing = deps.routing
-  return deps.queue.run("foreground", (client) =>
-    routing === undefined
-      ? run(question, deps, client)
-      : routedTurn(question, deps, routing, client)
+  if (routing === undefined)
+    return deps.queue.run("foreground", (client) => run(question, deps, client))
+  return routedAsk(question, deps, routing)
+}
+
+/**
+ * A routed turn. A propose route leaves the foreground job before the proposer runs: the proposer
+ * queues jobs of its own, which would wait forever behind the job that called it.
+ */
+async function routedAsk(
+  question: string,
+  deps: AskDeps,
+  routing: AskRoutingDeps
+): Promise<AskResult> {
+  const routed = await deps.queue.run("foreground", (client) =>
+    routedTurn(question, deps, routing, client)
   )
+  return "propose" in routed ? proposeTurn(question, routed.propose) : routed
 }
 
 /** Whether a signed assignment sends `ask.plan` to a bucket; a check that fails counts as not. */
@@ -595,27 +612,32 @@ const searchRoute = (result: AskResult): AskResult => ({
 /**
  * One local `ask.route` call picks the turn's route; code overrides a chat route that names the
  * owner's data. A search route's plan replaces the plan step, so a routed search makes as many
- * model calls as an unrouted one. A chat route goes to `routing.chat` when it is set. A reply that
- * does not parse, an overridden chat, a read or propose route (not built yet, #1295), and a chat
- * route with no handler run the search with its own plan step, and so does a search route while
- * `ask.plan` is assigned to a bucket: the assigned model still writes the plan, and the router only
- * picked the route. A model that is unavailable throws, as the plan step does.
+ * model calls as an unrouted one. A chat route goes to `routing.chat` when it is set. A read route
+ * for to-dos or the calendar answers from those items (`readTurn`), and an owner's propose route
+ * returns `routing.propose` for `ask` to run once this job ends. A reply that does not parse, an
+ * overridden chat, a read route for mail or files, a propose route from the assistant role or with
+ * no proposer, and a chat route with no handler run the search with its own plan step, and so does
+ * a search route while `ask.plan` is assigned to a bucket: the assigned model still writes the
+ * plan, and the router only picked the route. A model that is unavailable throws, as the plan step
+ * does.
  */
 async function routedTurn(
   question: string,
   deps: AskDeps,
   routing: AskRoutingDeps,
   client: ModelClient
-): Promise<AskResult> {
-  const today = isoDate((deps.now ?? (() => new Date()))())
+): Promise<AskResult | { propose: AskProposer }> {
+  const now = (deps.now ?? (() => new Date()))()
+  const today = isoDate(now)
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
-  const content = routeContent(today, question)
-  const routeTokens =
-    estimateTokens(ROUTE_SYSTEM, charsPerToken) +
-    estimateTokens(JSON.stringify(ROUTE_SCHEMA), charsPerToken) +
-    estimateTokens(content, charsPerToken)
-  if (routeTokens > deps.budgetTokens)
-    return searchRoute(await run(question, deps, client))
+  const content = routeRequestContent(
+    today,
+    question,
+    routing.history,
+    deps.budgetTokens,
+    charsPerToken
+  )
+  if (content === null) return searchRoute(await run(question, deps, client))
   let reply
   try {
     reply = await client.complete({
@@ -637,6 +659,28 @@ async function routedTurn(
       ...(await routing.chat(question, decision.topic, client)),
       route: "chat",
     }
+  if (decision?.route === "read") {
+    const read = readArea(deps.db, decision.area, question, now)
+    if (read !== null)
+      return readTurn(
+        question,
+        read,
+        {
+          budgetTokens: deps.budgetTokens,
+          ...(deps.charsPerToken === undefined
+            ? {}
+            : { charsPerToken: deps.charsPerToken }),
+        },
+        client
+      )
+  }
+  // Only the owner proposes: the assistant role gets no proposal (ADR 0010).
+  if (
+    decision?.route === "propose" &&
+    routing.propose !== undefined &&
+    deps.settings?.role === "owner"
+  )
+    return { propose: routing.propose }
   if (
     decision?.route === "search" &&
     decision.plan !== null &&

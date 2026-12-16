@@ -349,6 +349,15 @@ describe("thresholds", () => {
     })
   })
 
+  test("the askRoute entry is the routing eval's, so parseThresholds leaves it out", () => {
+    expect(
+      parseThresholds({ schemaValid: 0.9, askRoute: { falseChatRate: 0.05 } })
+    ).toEqual({ schemaValid: 0.9 })
+    expect(() =>
+      parseThresholds({ askRoute: { falseChatRate: 0.05 } })
+    ).toThrow("thresholds.json must set at least one score")
+  })
+
   test("a score without a threshold is never enforced", () => {
     const only = { schemaValid: 0.9, parameterExactMatch: 0.8 }
     const bad: EvalScores = {

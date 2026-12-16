@@ -129,3 +129,28 @@ A conversation bound to a collection searches only its members (#1303). `fixture
 `--scoped-cases` (or `EIDO_EVAL_ASK_SCOPED_CASES`) replaces the committed set. These two scores are reported only: `thresholds.json` takes the proposal eval's keys, and the owner sets no target for them. The tests drive the cases with a model that cites every tag it is shown, so they check the cases, the scoring and what the answer step is shown, not a model's behaviour.
 
 The tests run the runner against an oracle model and the stub server, so they check the cases, the scoring and the request shape, not any model's behaviour. Keep `ANSWER_REMINDER` only if its row is at least as good as the "without" row on all three scores for each profile; otherwise revert it.
+
+## Ask routing eval
+
+The Ask turn router (`packages/core/src/ask/route.ts`, the `ask.route` call, #1286) and the chat path (`packages/core/src/ask/chat.ts`) have an eval (#1294) in `packages/core/src/eval/route-eval.ts`. `fixtures/eval/ask/route-cases.json` holds synthetic owner messages (invented names, no real data), each labelled with the route it should take: `search`, `read`, `propose` or `chat`. Counts by label (search, read, propose, chat): 15 4 6 16, from 41 cases. A case can carry `prior` turns of an earlier conversation.
+
+The runner builds the route request exactly as `ask()` does (`ROUTE_SYSTEM`, `ROUTE_SCHEMA`, the dated message), parses the reply with `parseRoute` and applies `overrideRoute`, so a chat route on a message that names a data area, a person or a date counts as search, and a reply that is no route counts as search. The route call carries only the message, as in production; `prior` turns reach only the chat step. For a case labelled `chat` it then runs `runChat` with the case's prior turns, whatever the router chose, so the chat scores do not depend on routing.
+
+| Score                   | Meaning                                                                                                                                                        |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Accuracy, per class     | the share of cases of each label whose final route equals the label                                                                                            |
+| False-chat rate         | the share of search, read and propose cases that end on chat after the override. Enforced. The same before the override is printed beside it                   |
+| Unparsed                | the share of route replies that were no route (run as search)                                                                                                  |
+| Chat guard hits         | the share of chat cases whose reply the owner-data guard replaced with the search offer                                                                        |
+| Outside-registry claims | the share of chat cases whose reply says Eido can do something that names no capability-registry area (mail, calendar, files, to-dos) or a plain offer of help |
+
+`outsideRegistryClaims` reads "I can ...", "Eido will ...", "I'm able to ..." and "you can ask me to ...", splits each into its items and reports the items that name no registry area. It is a heuristic over wording: it misses a claim phrased another way, and an item that happens to contain an area word (such as "send") passes. Read the chat replies it flags and the guard hits in `route-results.json`.
+
+The one hard limit is `askRoute.falseChatRate` in `packages/core/src/eval/thresholds.json` (0.05). A candidate above it prints a `FAIL` line and the run sets exit code 1, like a candidate that could not run. The limit is a proposed starting value, not a measured baseline: no model has been run against the cases yet, so set it from the first real run.
+
+```bash
+D="$HOME/Library/Application Support/eido-dev/eval"
+pnpm --filter @eido/core eval-route -- --candidates "$D/candidates.json" --out "$D/results"
+```
+
+`--candidates`, `--cases` and `--out` work as for `eval-ask` (`--cases` also reads `EIDO_EVAL_ROUTE_CASES`). Temperature is 0 and the seed is 329. It needs a local llama-server candidate and never runs in CI. The tests run it against a scripted client and the stub server, so they check the cases, the scoring, the request shape and that a breach fails, not any model's behaviour.

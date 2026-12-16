@@ -7,6 +7,9 @@ import type { EvalCandidate } from "./types"
 
 export const DEFAULT_SEED = 329
 
+/** The key of thresholds.json that holds the Ask routing eval's limits (route-eval.ts). */
+export const ROUTE_THRESHOLDS_KEY = "askRoute"
+
 export interface EvalCliOptions {
   cases: string
   verdicts: string

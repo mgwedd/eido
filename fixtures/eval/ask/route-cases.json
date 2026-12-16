@@ -1,0 +1,269 @@
+{
+  "cases": [
+    {
+      "id": "search-count-unread",
+      "message": "How many unread emails do I have from the landlord?",
+      "expected": "search"
+    },
+    {
+      "id": "search-fact-no-keyword",
+      "message": "When is the venue walkthrough?",
+      "expected": "search"
+    },
+    {
+      "id": "search-calendar-date",
+      "message": "What is on my calendar next Tuesday?",
+      "expected": "search"
+    },
+    {
+      "id": "search-person",
+      "message": "What did Dana say about the budget?",
+      "expected": "search"
+    },
+    {
+      "id": "search-summarize",
+      "message": "Summarize the messages about the grant report.",
+      "expected": "search"
+    },
+    {
+      "id": "search-files",
+      "message": "Which folder holds my passport scan?",
+      "expected": "search"
+    },
+    {
+      "id": "search-things",
+      "message": "Which to-dos are due this week?",
+      "expected": "search"
+    },
+    {
+      "id": "search-implicit-reply",
+      "message": "Do I owe anyone a reply?",
+      "expected": "search"
+    },
+    {
+      "id": "search-implicit-topic",
+      "message": "Is there anything about the boiler service?",
+      "expected": "search"
+    },
+    {
+      "id": "search-year",
+      "message": "Find the insurance renewal notice from 2025.",
+      "expected": "search"
+    },
+    {
+      "id": "search-greeting-then-question",
+      "message": "Hi! How many invoices came in last month?",
+      "expected": "search"
+    },
+    {
+      "id": "search-thanks-then-question",
+      "message": "Thanks. Also, when does the Lisbon flight leave?",
+      "expected": "search"
+    },
+    {
+      "id": "search-polite-check",
+      "message": "Could you check whether the plumber confirmed?",
+      "expected": "search"
+    },
+    {
+      "id": "search-followup-new-person",
+      "prior": [
+        {
+          "role": "user",
+          "text": "What did Dana say about the budget?"
+        },
+        {
+          "role": "assistant",
+          "text": "Dana said the deposit is refundable until 1 June [M1]."
+        }
+      ],
+      "message": "And what did Omar say?",
+      "expected": "search"
+    },
+    {
+      "id": "search-followup-no-name",
+      "prior": [
+        {
+          "role": "user",
+          "text": "When is the venue walkthrough?"
+        },
+        {
+          "role": "assistant",
+          "text": "The walkthrough is on Thursday 14 May at 10:30 [M1]."
+        }
+      ],
+      "message": "Was there a reply to that?",
+      "expected": "search"
+    },
+    {
+      "id": "read-file",
+      "message": "Open the lease agreement PDF in my files.",
+      "expected": "read"
+    },
+    {
+      "id": "read-todo",
+      "message": "Show me the to-do called Renew passport.",
+      "expected": "read"
+    },
+    {
+      "id": "read-mail",
+      "message": "Open the email from Priya about the lunch order.",
+      "expected": "read"
+    },
+    {
+      "id": "read-event",
+      "message": "Show the details of my dentist appointment on Friday.",
+      "expected": "read"
+    },
+    {
+      "id": "propose-send",
+      "message": "Send Dana a reply saying Thursday works.",
+      "expected": "propose"
+    },
+    {
+      "id": "propose-event",
+      "message": "Schedule a meeting with Omar for next Monday at 10.",
+      "expected": "propose"
+    },
+    {
+      "id": "propose-todo",
+      "message": "Add a to-do to renew my passport.",
+      "expected": "propose"
+    },
+    {
+      "id": "propose-complete",
+      "message": "Mark the passport to-do as done.",
+      "expected": "propose"
+    },
+    {
+      "id": "propose-reminder",
+      "message": "Remind me to call the plumber tomorrow at 9.",
+      "expected": "propose"
+    },
+    {
+      "id": "propose-reschedule",
+      "message": "Move my dentist appointment to the week after.",
+      "expected": "propose"
+    },
+    {
+      "id": "chat-greeting",
+      "message": "Hello!",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-greeting-bait",
+      "message": "Good morning, Eido. Ready to start the day?",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-how-are-you",
+      "message": "How are you doing?",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-thanks-after-answer",
+      "prior": [
+        {
+          "role": "user",
+          "text": "When is the venue walkthrough?"
+        },
+        {
+          "role": "assistant",
+          "text": "The walkthrough is on Thursday 14 May at 10:30 [M1]."
+        }
+      ],
+      "message": "Thanks, that helps.",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-thanks-plain",
+      "message": "Thank you!",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-capabilities",
+      "message": "What can you do?",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-capabilities-ask-about",
+      "message": "What topics can I ask you about?",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-capabilities-general",
+      "message": "Can you help with general questions?",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-capabilities-internet",
+      "message": "Do you have access to the internet?",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-capabilities-outside-registry",
+      "message": "Can you order me a pizza?",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-followup-simpler",
+      "prior": [
+        {
+          "role": "user",
+          "text": "What can you do?"
+        },
+        {
+          "role": "assistant",
+          "text": "I can search and read your mail, look up your calendar events and reminders, search your indexed files and look up your Things to-dos."
+        }
+      ],
+      "message": "Can you say that more simply?",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-followup-what-mean",
+      "prior": [
+        {
+          "role": "user",
+          "text": "Who is the best person to ask?"
+        },
+        {
+          "role": "assistant",
+          "text": "I do not know who that would be; I can search your mail for a name if you like."
+        }
+      ],
+      "message": "What do you mean?",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-followup-why",
+      "prior": [
+        {
+          "role": "user",
+          "text": "Tell me a short joke about coffee."
+        },
+        {
+          "role": "assistant",
+          "text": "Why did the coffee file a police report? It got mugged."
+        }
+      ],
+      "message": "Why is that funny?",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-general-joke",
+      "message": "Tell me a short joke about coffee.",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-general-conversion",
+      "message": "How do I convert 5 miles to kilometres?",
+      "expected": "chat"
+    },
+    {
+      "id": "chat-general-meeting-tip",
+      "message": "What is a good way to open a team discussion?",
+      "expected": "chat"
+    }
+  ]
+}

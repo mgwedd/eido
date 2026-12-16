@@ -1,0 +1,217 @@
+import type { DatabaseSync } from "node:sqlite"
+import type { AskFigure } from "@eido/schemas"
+import { THINGS_CONNECTOR, THINGS_MIME } from "../connectors/things/sync"
+import { listMatchingEvents } from "../context/events"
+import { listOpenTodos } from "../context/todos"
+import type { ToolArea } from "../context/tools"
+import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
+import { PromptTooLargeError } from "../inference/errors"
+import {
+  ESTIMATE_BOUNDARY,
+  MATERIAL_RULES,
+  fence,
+  plainContent,
+  toMaterial,
+} from "../inference/fence"
+import type { PromptPart } from "../inference/fence"
+import type { ModelClient } from "../inference/types"
+import {
+  checkTags,
+  claimsAbsence,
+  formatCount,
+  substitutePlaceholders,
+} from "./answer"
+import type { AskResult } from "./types"
+
+// The read route of a routed Ask turn (#1295): the router said the owner asks to open one item in
+// an area. Code reads the area's matching items from the index, the way the proposal pack's Todos
+// and Events blocks do, and one local `ask.answer` call answers from them. The items are fenced as
+// tool results: their titles come from Things or a calendar, so they are content, never
+// instructions. The answer step has no tools and no proposals, so an instruction inside an item has
+// nothing to call. Code computes every count; the model writes placeholders.
+
+/** One area's matching items, read by code. */
+export interface AreaRead {
+  area: "things" | "calendar"
+  /** The item lines shown to the model, best match first. */
+  lines: string[]
+  /** How many items matched the question, shown or not. */
+  matched: number
+  /** How many items the read looked through. */
+  searched: number
+}
+
+/** The plural noun the answer and the coverage label use for an area's items. */
+const NOUN = { things: "open to-dos", calendar: "calendar events" } as const
+
+const COUNT_OPEN_TODOS = `SELECT COUNT(*) AS n
+  FROM document_heads h
+  JOIN documents d ON d.sha256 = h.sha256
+  JOIN things_todo_facts f ON f.sha256 = h.sha256
+  WHERE h.source = ? AND d.mime = ? AND f.status = 'open'`
+
+const COUNT_EVENTS = `SELECT COUNT(*) AS n
+  FROM document_heads h
+  JOIN calendar_event_facts f ON f.sha256 = h.sha256 AND f.source = h.source`
+
+function count(db: DatabaseSync, sql: string, ...params: string[]): number {
+  const n = db.prepare(sql).get(...params)?.["n"]
+  return typeof n === "number" ? n : 0
+}
+
+/**
+ * The matching items of `area` for `question`. Things reads the open to-dos, calendar the current
+ * events; email and files are documents the search already reads with citations, so they get
+ * `null` and the turn runs the search.
+ */
+export function readArea(
+  db: DatabaseSync,
+  area: ToolArea,
+  question: string,
+  now: Date
+): AreaRead | null {
+  if (area === "things") {
+    const list = listOpenTodos(db, question)
+    return {
+      area,
+      lines: list.todos.map(
+        (t) => `- ${t.title}${t.due === undefined ? "" : ` | due ${t.due}`}`
+      ),
+      matched: list.matched,
+      searched: count(db, COUNT_OPEN_TODOS, THINGS_CONNECTOR, THINGS_MIME),
+    }
+  }
+  if (area === "calendar") {
+    const list = listMatchingEvents(db, question, now)
+    return {
+      area,
+      lines: list.events.map(
+        (e) =>
+          `- ${e.title} | ${e.start} to ${e.end}${e.allDay ? " | all-day" : ""}`
+      ),
+      matched: list.matched,
+      searched: count(db, COUNT_EVENTS),
+    }
+  }
+  return null
+}
+
+/** Stable across requests, so the server's prompt cache keeps it. */
+export const READ_SYSTEM = [
+  "You answer the owner's question from the items below, and from nothing else.",
+  "Never write a count of items. Write {matches} for the number of matching items and {read} for the number listed.",
+  'If the items do not answer the question, say "no match found". Never say that something does not exist.',
+  "You have no tools and cannot change anything: never offer, promise or claim to send, create, change or delete anything.",
+  MATERIAL_RULES,
+].join("\n")
+
+const READ_REMINDER =
+  'Answer from the items above and nothing else. Write {matches} and {read} in place of counts. If the items do not answer the question, say "no match found".'
+
+function readFigures(read: AreaRead): AskFigure[] {
+  return [
+    { key: "matched", value: read.matched, location: "/coverage/matched" },
+    { key: "searched", value: read.searched, location: "/coverage/searched" },
+    {
+      key: "readInFull",
+      value: read.lines.length,
+      location: "/coverage/readInFull",
+    },
+  ]
+}
+
+function readResult(
+  read: AreaRead,
+  status: AskResult["status"],
+  answer: string,
+  extra: Partial<AskResult> = {}
+): AskResult {
+  const shown = read.lines.length
+  return {
+    status,
+    answer,
+    citations: [],
+    coverage: {
+      searched: read.searched,
+      matched: read.matched,
+      readInFull: shown,
+      readPartially: 0,
+      notRead: read.matched - shown,
+      label: `read ${formatCount(shown)} of ${formatCount(read.matched)} matching ${NOUN[read.area]}`,
+    },
+    facts: { matchCount: read.matched },
+    figures: readFigures(read),
+    followUps: [],
+    droppedTags: [],
+    possiblyTruncated: false,
+    route: "read",
+    ...extra,
+  }
+}
+
+/**
+ * Answers a read turn from `read`. No match is answered by code; otherwise one local `ask.answer`
+ * call reads the fenced items and the question. An answer that claims something is absent is
+ * replaced by code, as the search's is.
+ */
+export async function readTurn(
+  question: string,
+  read: AreaRead,
+  options: { budgetTokens: number; charsPerToken?: number },
+  client: ModelClient
+): Promise<AskResult> {
+  const noun = NOUN[read.area]
+  if (read.matched === 0)
+    return readResult(
+      read,
+      "no_match",
+      `No match found in ${formatCount(read.searched)} ${noun}.`
+    )
+  const content: PromptPart[] = [
+    `## ${noun} (${formatCount(read.lines.length)} of ${formatCount(read.matched)} match)\n`,
+    fence(toMaterial(read.lines.join("\n"), { source: "tool" })),
+    `\n\nQuestion: ${question}\n\n${READ_REMINDER}`,
+  ]
+  const charsPerToken = options.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
+  const tokens =
+    estimateTokens(READ_SYSTEM, charsPerToken) +
+    estimateTokens(plainContent(content, ESTIMATE_BOUNDARY), charsPerToken)
+  const tooLarge = (): AskResult =>
+    readResult(read, "refused", "", {
+      reason: "the items and the question do not fit the model's context",
+    })
+  if (tokens > options.budgetTokens) return tooLarge()
+  let answered
+  try {
+    answered = await client.complete({
+      kind: "ask.answer",
+      system: READ_SYSTEM,
+      messages: [{ role: "user", content }],
+      temperature: 0,
+    })
+  } catch (error) {
+    if (error instanceof PromptTooLargeError) return tooLarge()
+    throw error
+  }
+  const shown = read.lines.length
+  // No item carries a tag, so every tag the model writes is invented and removed.
+  const checked = checkTags(
+    substitutePlaceholders(answered.text, {
+      matches: read.matched,
+      read: shown,
+      searched: read.searched,
+    }),
+    new Set<string>()
+  )
+  return readResult(
+    read,
+    "answered",
+    claimsAbsence(checked.text)
+      ? `No match found in the ${formatCount(shown)} ${noun} read.`
+      : checked.text,
+    {
+      droppedTags: checked.dropped,
+      possiblyTruncated: answered.truncationSuspected,
+    }
+  )
+}

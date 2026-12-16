@@ -1,0 +1,166 @@
+import { randomUUID } from "node:crypto"
+import type { GateAssistantWorkPoll } from "@eido/schemas"
+import { apiError, NOT_FOUND } from "../http"
+import type { GateRequest, Reply } from "../http"
+
+// The work channel between the remote assistant connector and core (#1337, ADR 0018 amendment).
+// The gate never dials core (ADR 0003): core long-polls GET /assistant/work on the data-plane
+// socket, computes each job from its own index, and answers it with POST /assistant/work/<id>.
+// A job only names what to compute; the answer is checked by the tool that asked, against the
+// kind's schema, before anything reaches the remote client. Nothing here is persisted: a gate
+// restart drops every pending job, and the tool that asked reports that eido could not answer.
+// Core names itself on each poll (`?poller=<id>`, one id per core process). A job handed to one
+// poller is handed again when a different poller asks, because only a restarted core polls under
+// a new id and the old one took the job down with it. A poll whose client goes away takes nothing.
+
+export type WorkJob = GateAssistantWorkPoll["jobs"][number]["job"]
+
+/** The job could not be answered: no core is polling, too many jobs wait, or the gate stopped. */
+export class WorkUnavailable extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "WorkUnavailable"
+  }
+}
+
+export type AssistantWork = {
+  /** Queues a job for core and resolves with core's answer body, unchecked. */
+  ask: (job: WorkJob) => Promise<unknown>
+  /** The data-plane routes; `undefined` for any other path. */
+  route: (request: GateRequest) => Promise<Reply> | Reply | undefined
+  /** Fails every pending job and answers every waiting poll; later jobs fail at once. */
+  stop: () => void
+}
+
+export type WorkOptions = {
+  /** How long a poll waits for a job before it answers with none. */
+  pollWaitMs?: number
+  /** How long a job waits for core's answer. */
+  answerTimeoutMs?: number
+}
+
+/** Jobs waiting at once; a remote client cannot queue more than this. */
+export const MAX_PENDING = 8
+/** Jobs handed to core in one poll answer (the poll schema's maxItems). */
+export const MAX_PER_POLL = 4
+/** Core's answer body is aggregates and short subjects; anything larger is refused unread. */
+export const MAX_ANSWER_BYTES = 64 * 1024
+
+const NO_JOBS: Reply = { status: 200, body: { jobs: [] } }
+
+const ANSWER_PATH =
+  /^\/assistant\/work\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
+
+type Pending = {
+  job: WorkJob
+  /** The poller the job was handed to, or null while it waits for one. */
+  handedTo: string | null
+  timer: ReturnType<typeof setTimeout>
+  resolve: (body: unknown) => void
+  reject: (error: Error) => void
+}
+
+export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
+  const pollWaitMs = options.pollWaitMs ?? 25_000
+  const answerTimeoutMs = options.answerTimeoutMs ?? 10_000
+  const pending = new Map<string, Pending>()
+  const waiters = new Set<() => void>()
+  let stopped = false
+
+  function wake(): void {
+    for (const waiter of [...waiters]) waiter()
+  }
+
+  function take(poller: string): GateAssistantWorkPoll["jobs"] {
+    const jobs: GateAssistantWorkPoll["jobs"] = []
+    for (const [id, entry] of pending) {
+      if (jobs.length === MAX_PER_POLL) break
+      if (entry.handedTo === poller) continue
+      entry.handedTo = poller
+      jobs.push({ id, job: entry.job })
+    }
+    return jobs
+  }
+
+  function settle(id: string): Pending | undefined {
+    const entry = pending.get(id)
+    if (entry === undefined) return undefined
+    clearTimeout(entry.timer)
+    pending.delete(id)
+    return entry
+  }
+
+  function ask(job: WorkJob): Promise<unknown> {
+    if (stopped)
+      return Promise.reject(new WorkUnavailable("the gate is stopping"))
+    if (pending.size >= MAX_PENDING)
+      return Promise.reject(new WorkUnavailable("too many requests wait"))
+    return new Promise((resolve, reject) => {
+      const id = randomUUID()
+      const timer = setTimeout(() => {
+        settle(id)?.reject(new WorkUnavailable("eido did not answer in time"))
+      }, answerTimeoutMs)
+      pending.set(id, { job, handedTo: null, timer, resolve, reject })
+      wake()
+    })
+  }
+
+  async function poll(poller: string, closed?: AbortSignal): Promise<Reply> {
+    // A function, so the check after the wait reads the state then, not the narrowed one.
+    const over = (): boolean => stopped || closed?.aborted === true
+    if (over()) return NO_JOBS
+    const ready = take(poller)
+    if (ready.length > 0) return { status: 200, body: { jobs: ready } }
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer)
+        waiters.delete(done)
+        closed?.removeEventListener("abort", done)
+        resolve()
+      }
+      const timer = setTimeout(done, pollWaitMs)
+      waiters.add(done)
+      closed?.addEventListener("abort", done, { once: true })
+    })
+    // A client that went away takes nothing: its reply would go to a dead socket.
+    if (over()) return NO_JOBS
+    return { status: 200, body: { jobs: take(poller) } }
+  }
+
+  async function answer(request: GateRequest, id: string): Promise<Reply> {
+    const entry = pending.get(id)
+    if (entry === undefined || entry.handedTo === null) return NOT_FOUND
+    const body = await request.body()
+    if (!body.ok || Buffer.byteLength(body.text) > MAX_ANSWER_BYTES)
+      return apiError(413, "invalid_request", "answer too large")
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(body.text)
+    } catch {
+      return apiError(400, "invalid_request", "answer is not JSON")
+    }
+    // The job may have timed out while the body was read.
+    const settled = settle(id)
+    if (settled === undefined) return NOT_FOUND
+    settled.resolve(parsed)
+    return { status: 200, body: {} }
+  }
+
+  function route(request: GateRequest): Promise<Reply> | undefined {
+    if (request.method === "GET" && request.path === "/assistant/work")
+      return poll(request.query.get("poller") ?? "", request.closed)
+    const match = ANSWER_PATH.exec(request.path)
+    if (request.method === "POST" && match?.[1] !== undefined)
+      return answer(request, match[1])
+    return undefined
+  }
+
+  function stop(): void {
+    stopped = true
+    for (const id of [...pending.keys()])
+      settle(id)?.reject(new WorkUnavailable("the gate is stopping"))
+    wake()
+  }
+
+  return { ask, route, stop }
+}

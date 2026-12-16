@@ -48,6 +48,23 @@ export const answered: CoreApiAskResponse = {
   possiblyTruncated: false,
 }
 
+/** A chat turn: a plain reply, no sources, nothing counted from the owner's data. */
+export const chatReply: CoreApiAskResponse = {
+  ...answered,
+  route: "chat",
+  answer: "Happy to help. What would you like to look at first?",
+  citations: [],
+  followUps: [],
+  figures: [],
+  coverage: {
+    searched: 0,
+    matched: 0,
+    readInFull: 0,
+    label: "nothing searched",
+  },
+  facts: { matchCount: null },
+}
+
 export const noMatch: CoreApiAskResponse = {
   ...answered,
   status: "no_match",

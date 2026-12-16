@@ -301,9 +301,11 @@ describe("Ask citation injection flag", () => {
           onInput={() => {}}
           onSubmit={() => {}}
           onRetry={() => {}}
+          onCancel={() => {}}
           onPropose={() => {}}
           onSign={() => {}}
           onOpenSearch={() => {}}
+          onOpenLeanings={() => {}}
         />
       )
     })
@@ -347,9 +349,11 @@ describe("Ask citation injection flag", () => {
           onInput={() => {}}
           onSubmit={() => {}}
           onRetry={() => {}}
+          onCancel={() => {}}
           onPropose={() => {}}
           onSign={() => {}}
           onOpenSearch={() => {}}
+          onOpenLeanings={() => {}}
         />
       )
     })

@@ -332,6 +332,29 @@ final class HelperTests: XCTestCase {
     XCTAssertEqual(store.eventRows["event-1"]?.title, "Original")
   }
 
+  @MainActor func testUpdateRefusesAnEventModifiedSinceItWasProposed() async throws {
+    let store = FakeStore()
+    let service = HelperService(store: store)
+    var edited = event()
+    edited.modifiedAt = "2026-11-14T09:30:00.000Z"
+    store.eventRows["event-1"] = edited
+    var args = eventArgs()
+    args["id"] = "event-1"
+    args["modifiedAt"] = "2026-11-14T09:00:00.000Z"
+    try assertFailure(await service.handle(try request("update_event", args)), "event_changed")
+    var unknown = event()
+    unknown.modifiedAt = nil
+    store.eventRows["event-1"] = unknown
+    try assertFailure(await service.handle(try request("update_event", args)), "event_changed")
+    XCTAssertEqual(store.writes, 0)
+    XCTAssertEqual(store.eventRows["event-1"]?.title, "Original")
+    edited.modifiedAt = "2026-11-14T09:00:00Z"
+    store.eventRows["event-1"] = edited
+    let updated = try object(await service.handle(try request("update_event", args)))
+    XCTAssertEqual(updated["ok"] as? Bool, true)
+    XCTAssertEqual(store.eventRows["event-1"]?.title, "Changed")
+  }
+
   func testSingleEventWithOccurrenceDateIsNotRecurring() {
     // Needs no EventKit grant: an unsaved event in a fresh store.
     let event = EKEvent(eventStore: EKEventStore())

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import type { AskRoute } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { deriveDigestFingerprint, fingerprintTurns } from "./fingerprint"
 import type { SummaryStart } from "./compact"
@@ -34,7 +35,10 @@ export interface ConversationStore {
   }): Promise<ConversationInfo>
   /** The conversation's row, or undefined when it does not exist. */
   getConversation(conversationId: string): ConversationInfo | undefined
-  /** Add a raw turn, once. It is never edited or deleted. Creates the conversation on its first turn. */
+  /**
+   * Add a raw turn, once. It is never edited or deleted. Creates the conversation on its first
+   * turn. An assistant turn may carry the `route` Ask took.
+   */
   appendTurn(conversationId: string, turn: RawTurn): Promise<void>
   /** The raw turns of a conversation in order; empty when it does not exist. */
   getTurns(conversationId: string): RawTurn[]
@@ -43,6 +47,12 @@ export interface ConversationStore {
    * `since` when given. A turn at exactly `since` is cleared with the rest of that moment's history.
    */
   userTurnsSince(since?: string): RawTurn[]
+  /** The assistant's turns across every conversation, with the same cut-off as `userTurnsSince`. */
+  assistantTurnsSince(since?: string): RawTurn[]
+  /** When the owner last reset Ask's leanings (#1298), or undefined when they never did. */
+  leaningsResetAt(): string | undefined
+  /** Count leanings again from `at` (ISO 8601). No turn is deleted. */
+  resetLeanings(at: string): Promise<void>
   /** Fingerprint of the raw turns (#48), or undefined for an unknown conversation. */
   fingerprint(conversationId: string): string | undefined
   /** Best first. */
@@ -88,15 +98,26 @@ function readSources(json: string): string[] {
     : []
 }
 
+const ROUTES = [
+  "search",
+  "read",
+  "propose",
+  "chat",
+] as const satisfies readonly AskRoute[]
+
 function toTurn(row: Record<string, unknown>): RawTurn {
+  const route = ROUTES.find((r) => r === row["route"])
   return {
     id: String(row["id"]),
     role: row["role"] === "assistant" ? "assistant" : "user",
     text: String(row["text"]),
     at: String(row["at"]),
     sources: readSources(String(row["sources_json"])),
+    ...(route === undefined ? {} : { route }),
   }
 }
+
+const TURN_COLUMNS = "id, role, text, at, sources_json, route"
 
 function toConversation(row: Record<string, unknown>): ConversationInfo {
   const collectionId = row["collection_id"]
@@ -146,7 +167,7 @@ export function createConversationStore(
   function getTurns(conversationId: string): RawTurn[] {
     return db
       .prepare(
-        "SELECT id, role, text, at, sources_json FROM conversation_turns WHERE conversation_id = ? ORDER BY seq"
+        `SELECT ${TURN_COLUMNS} FROM conversation_turns WHERE conversation_id = ? ORDER BY seq`
       )
       .all(conversationId)
       .map(toTurn)
@@ -198,6 +219,20 @@ export function createConversationStore(
     return row === undefined ? undefined : toConversation(row)
   }
 
+  function turnsSince(role: "user" | "assistant", since?: string): RawTurn[] {
+    const cutoff = since === undefined ? undefined : Date.parse(since)
+    if (cutoff !== undefined && Number.isNaN(cutoff)) {
+      throw new RangeError("`since` must be an ISO 8601 timestamp")
+    }
+    return db
+      .prepare(
+        `SELECT ${TURN_COLUMNS} FROM conversation_turns WHERE role = ? ORDER BY at, conversation_id, seq`
+      )
+      .all(role)
+      .map(toTurn)
+      .filter((t) => cutoff === undefined || Date.parse(t.at) > cutoff)
+  }
+
   return {
     async createConversation(opts) {
       const stamp = now().toISOString()
@@ -241,7 +276,7 @@ export function createConversationStore(
             .get(conversationId)?.["next"] ?? 0
         )
         db.prepare(
-          "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json) VALUES (?, ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json, route) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
         ).run(
           turn.id,
           conversationId,
@@ -249,7 +284,8 @@ export function createConversationStore(
           turn.role,
           turn.text,
           turn.at,
-          JSON.stringify(turn.sources)
+          JSON.stringify(turn.sources),
+          turn.route ?? null
         )
         db.prepare(
           "UPDATE conversations SET last_activity_at = ? WHERE id = ?"
@@ -268,17 +304,29 @@ export function createConversationStore(
     fingerprint,
 
     userTurnsSince(since) {
-      const cutoff = since === undefined ? undefined : Date.parse(since)
-      if (cutoff !== undefined && Number.isNaN(cutoff)) {
-        throw new RangeError("`since` must be an ISO 8601 timestamp")
+      return turnsSince("user", since)
+    },
+
+    assistantTurnsSince(since) {
+      return turnsSince("assistant", since)
+    },
+
+    leaningsResetAt() {
+      const row = db
+        .prepare("SELECT reset_at FROM ask_leanings_reset WHERE id = 1")
+        .get()
+      return row === undefined ? undefined : String(row["reset_at"])
+    },
+
+    async resetLeanings(at) {
+      if (Number.isNaN(Date.parse(at))) {
+        throw new RangeError("a reset's `at` must be an ISO 8601 timestamp")
       }
-      return db
-        .prepare(
-          "SELECT id, role, text, at, sources_json FROM conversation_turns WHERE role = 'user' ORDER BY at, conversation_id, seq"
-        )
-        .all()
-        .map(toTurn)
-        .filter((t) => cutoff === undefined || Date.parse(t.at) > cutoff)
+      await transaction(db, () => {
+        db.prepare(
+          "INSERT INTO ask_leanings_reset (id, reset_at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET reset_at = excluded.reset_at"
+        ).run(at)
+      })
     },
 
     searchConversations(query, opts) {

@@ -9,6 +9,7 @@ import type { DigestService } from "../digest/service"
 import type { Turn } from "../conversation/types"
 import type { SettingsToolkit, TurnPosture } from "../mcp"
 import type { ModelClient } from "../inference/types"
+import type { ProposalOutcome } from "../api/proposal-route"
 
 /** Who is asking (ADR 0010). The assistant role is offered read tools only and gets no proposal. */
 export type AskRole = "owner" | "assistant"
@@ -48,6 +49,17 @@ export type AskChatHandler = (
   client: ModelClient
 ) => Promise<AskResult>
 
+/** Proposes intents for the owner's request text (`createProposer`, with no picks). */
+export type AskProposer = (text: string) => Promise<ProposalOutcome>
+
+/** What the router sees of the conversation so far; both parts are optional context. */
+export interface RouteHistory {
+  /** Prior raw turns of this conversation, oldest first, without the current message. */
+  turns: readonly Turn[]
+  /** The conversation's stored digest, when it has one. */
+  digest?: string
+}
+
 /** Turn routing (#1286): one local `ask.route` call picks search, read, propose or chat. */
 export interface AskRoutingDeps {
   /** Answers a chat route. Unset, a chat route is answered by search, as before routing. */
@@ -58,6 +70,18 @@ export interface AskRoutingDeps {
    * route. Unset or failing, the router's plan is used.
    */
   planAssigned?: () => Promise<boolean>
+  /**
+   * Proposes intents for a propose route (#1295): the owner's question goes to the gate's approval
+   * queue and nothing runs. Called only for an owner turn (`settings.role`), after the routing job,
+   * since the proposer runs jobs of its own on the queue. Unset, a propose route runs the search.
+   */
+  propose?: AskProposer
+  /**
+   * The conversation so far, for the router only (#1293): recent raw turns and the stored digest.
+   * It goes into the local `ask.route` call and nowhere else; the plan step never sees it, so
+   * when a signed assignment sends `ask.plan` to a bucket no prior turn leaves the Mac.
+   */
+  history?: RouteHistory
 }
 
 export interface AskDeps {
@@ -109,9 +133,10 @@ export interface AskDeps {
   onText?: (delta: string) => void
   /**
    * When set, a turn that no code check claims (notes lookup, settings) is routed by one local
-   * `ask.route` call. A search route carries the plan, so it replaces the plan step; a reply that
-   * does not parse, and a read or propose route, run the search as before. Unset, every such turn
-   * is a search.
+   * `ask.route` call. A search route carries the plan, so it replaces the plan step; a read route
+   * for to-dos or the calendar answers from those items, an owner's propose route goes to
+   * `routing.propose`, and anything else runs the search as before. Unset, every such turn is a
+   * search.
    */
   routing?: AskRoutingDeps
   /**

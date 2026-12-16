@@ -12,7 +12,7 @@ import {
   createServer as createHttpServer,
   request as httpRequest,
 } from "node:http"
-import type { ServerResponse } from "node:http"
+import type { Server, ServerResponse } from "node:http"
 import { EventEmitter } from "node:events"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -78,6 +78,16 @@ import {
   derivedRepliesConfig,
 } from "./main"
 import type { DataPlaneConfig } from "./main"
+
+/**
+ * Closes a stub gate without waiting out keep-alive: the data plane's assistant work poll is
+ * aborted at close, and on Node 24 the aborted connection holds `close` for the 5 s timeout.
+ */
+async function closeStubGate(gate: Server): Promise<void> {
+  const closed = new Promise<void>((resolve) => gate.close(() => resolve()))
+  gate.closeAllConnections()
+  await closed
+}
 
 function field(value: unknown, name: string): unknown {
   return typeof value === "object" && value !== null && name in value
@@ -695,7 +705,7 @@ describe("runDataPlane", () => {
     } finally {
       await api.close()
       await plane.close()
-      await new Promise<void>((resolve) => gate.close(() => resolve()))
+      await closeStubGate(gate)
     }
   })
 
@@ -754,7 +764,10 @@ describe("runDataPlane", () => {
       .map((line): unknown => JSON.parse(line))
       // The Things sync reports an unreachable gate on its own; this test is about start and stop.
       .filter(
-        (line) => !/^(things|messages)_/.test(String(field(line, "event")))
+        (line) =>
+          !/^(things_|messages_|assistant_work\.)/.test(
+            String(field(line, "event"))
+          )
       )
     expect(lines).toMatchObject([
       {
@@ -2222,6 +2235,29 @@ describe("serveDataPlane", () => {
           'No match found for "receipt" in this collection\'s 1 document.',
       })
 
+      // The second turn's router call read the first exchange; the first turn's had no history.
+      const routePrompt = (n: number): string =>
+        model
+          .completions()
+          [n]?.turns.map((turn) => turn.content)
+          .join("\n") ?? ""
+      expect(routePrompt(0)).not.toContain("Conversation so far")
+      expect(routePrompt(2)).toContain("[user ")
+      expect(routePrompt(2)).toContain("] Which invoices were paid?")
+      expect(routePrompt(2)).toContain("route=search]")
+      expect(routePrompt(2)).toContain("The invoice was paid [M1].")
+      // Each reply is stored with the route it took.
+      expect(
+        plane.conversation
+          ?.getTurns(String(conversationId))
+          .map((t) => [t.role, t.route])
+      ).toEqual([
+        ["user", undefined],
+        ["assistant", "search"],
+        ["user", undefined],
+        ["assistant", "search"],
+      ])
+
       const chat = await send("POST", "/ask", { question: "Thanks!" })
       expect(chat.body).toMatchObject({
         status: "answered",
@@ -2232,7 +2268,12 @@ describe("serveDataPlane", () => {
       expect(plane.conversation?.getTurns(String(conversationId))).toHaveLength(
         4
       )
-      expect(plane.conversation?.getTurns("ask")).toHaveLength(2)
+      expect(
+        plane.conversation?.getTurns("ask").map((t) => [t.role, t.route])
+      ).toEqual([
+        ["user", undefined],
+        ["assistant", "chat"],
+      ])
     } finally {
       await api?.close()
       await plane.close()
@@ -2542,7 +2583,9 @@ describe("holdUntilStopped", () => {
       .trim()
       .split("\n")
       .map((line) => field(JSON.parse(line), "event"))
-      .filter((event) => !/^(things|messages)_/.test(String(event)))
+      .filter(
+        (event) => !/^(things_|messages_|assistant_work\.)/.test(String(event))
+      )
     expect(events).toEqual([
       "started",
       "listening",
@@ -2600,7 +2643,7 @@ describe("holdUntilStopped", () => {
       reopened.close()
     } finally {
       gate.closeAllConnections()
-      await new Promise<void>((resolve) => gate.close(() => resolve()))
+      await closeStubGate(gate)
     }
   })
 
@@ -2941,7 +2984,7 @@ describe("runDataPlane Apple calendar sync", () => {
     try {
       await run(socketPath, requests)
     } finally {
-      await new Promise<void>((resolve) => gate.close(() => resolve()))
+      await closeStubGate(gate)
     }
   }
 
@@ -3338,7 +3381,7 @@ describe("runDataPlane Things sync", () => {
     try {
       await run(env, requests)
     } finally {
-      await new Promise<void>((resolve) => gate.close(() => resolve()))
+      await closeStubGate(gate)
     }
   }
 
@@ -3737,7 +3780,7 @@ describe("runDataPlane Drive sync", () => {
     try {
       await run({ env, fake, proxied })
     } finally {
-      await new Promise<void>((resolve) => gate.close(() => resolve()))
+      await closeStubGate(gate)
       await new Promise<void>((resolve) => proxy.close(() => resolve()))
       await fake.close()
     }
@@ -3967,7 +4010,7 @@ describe("runDataPlane reply tracking", () => {
     try {
       await run(env)
     } finally {
-      await new Promise<void>((resolve) => gate.close(() => resolve()))
+      await closeStubGate(gate)
     }
   }
 

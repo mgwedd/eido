@@ -18,8 +18,10 @@ import {
 } from "../conversation/index"
 import {
   CONVERSATION_COLLECTION_SQL,
+  CONVERSATION_TURN_ROUTE_SQL,
   CONVERSATION_SCHEMA_SQL,
 } from "../conversation/schema"
+import { createCollection, updateCollection } from "../collections/collections"
 import { openIndex } from "../index/schema"
 import { createProfileStore } from "../profile/index"
 import { createApiHandler } from "./handler"
@@ -138,6 +140,7 @@ describe("POST /ask", () => {
   test("passes the conversation to the pipeline, the default thread when none is named, and 404s an unknown one", async () => {
     db.exec(CONVERSATION_SCHEMA_SQL)
     db.exec(CONVERSATION_COLLECTION_SQL)
+    db.exec(CONVERSATION_TURN_ROUTE_SQL)
     const conversations = createConversationStore({
       db,
       index: openConversationIndex(":memory:"),
@@ -161,6 +164,77 @@ describe("POST /ask", () => {
       error: { code: "not_found", message: "no such conversation" },
     })
     expect(seen).toEqual(["ask", thread.id])
+  })
+
+  describe("a thread whose collection is archived", () => {
+    async function archivedThread() {
+      db.exec(CONVERSATION_SCHEMA_SQL)
+      db.exec(CONVERSATION_COLLECTION_SQL)
+      db.exec(CONVERSATION_TURN_ROUTE_SQL)
+      const conversations = createConversationStore({
+        db,
+        index: openConversationIndex(":memory:"),
+      })
+      const created = await createCollection({ db }, "Taxes")
+      if (!created.ok) throw new Error(created.reason)
+      const taxes = created.collection
+      const bound = await conversations.createConversation({
+        collectionId: taxes.id,
+      })
+      const unbound = await conversations.createConversation({})
+      const seen: string[] = []
+      const h = createApiHandler({
+        profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+        allowedHosts: ["core.test"],
+        conversations,
+        collections: { db },
+        ask: (_question, caller) => {
+          seen.push(caller.conversationId)
+          return Promise.resolve(RESULT)
+        },
+      })
+      return { taxes, bound, unbound, seen, h }
+    }
+
+    const REFUSAL = {
+      error: {
+        code: "invalid_transition",
+        message: "the collection is archived",
+      },
+    }
+
+    test("is refused with 409 and never reaches the pipeline, as JSON and as a stream", async () => {
+      const { taxes, bound, seen, h } = await archivedThread()
+      await updateCollection({ db }, taxes.id, { archived: true })
+      const plain = await post(
+        { question: "Paid?", conversationId: bound.id },
+        h
+      )
+      expect(plain.status).toBe(409)
+      expect(await plain.json()).toEqual(REFUSAL)
+      const streamed = await postStream(
+        { question: "Paid?", conversationId: bound.id },
+        h
+      )
+      expect(streamed.status).toBe(409)
+      expect(streamed.headers.get("content-type")).toBe("application/json")
+      expect(await streamed.json()).toEqual(REFUSAL)
+      expect(seen).toEqual([])
+    })
+
+    test("answers again once the collection is restored, and a thread with no collection is never refused", async () => {
+      const { taxes, bound, unbound, seen, h } = await archivedThread()
+      await updateCollection({ db }, taxes.id, { archived: true })
+      expect(
+        (await post({ question: "Paid?", conversationId: unbound.id }, h))
+          .status
+      ).toBe(200)
+      await updateCollection({ db }, taxes.id, { archived: false })
+      expect(
+        (await post({ question: "Paid?", conversationId: bound.id }, h)).status
+      ).toBe(200)
+      expect(seen).toEqual([unbound.id, bound.id])
+    })
   })
 
   test("answers only POST", async () => {

@@ -62,3 +62,19 @@ CREATE TRIGGER conversations_collection_fixed BEFORE UPDATE OF collection_id ON 
 WHEN NEW.collection_id IS NOT OLD.collection_id
 BEGIN SELECT RAISE(ABORT, 'a conversation keeps the collection it was created with'); END;
 `
+
+// The route Ask took for an assistant turn (#1293), so a reloaded transcript can tell a chat reply
+// from a search answer and the router can see what it chose before. Turns stored earlier, and the
+// owner's own turns, have none. The values are the schema's `AskRoute`.
+export const CONVERSATION_TURN_ROUTE_SQL = `
+ALTER TABLE conversation_turns ADD COLUMN route TEXT CHECK (route IS NULL OR route IN ('search', 'read', 'propose', 'chat'));
+`
+
+// When the owner last reset Ask's leanings (#1298): one row, rewritten on each reset. Turns are
+// never deleted; counting starts again after this moment.
+export const ASK_LEANINGS_RESET_SQL = `
+CREATE TABLE ask_leanings_reset (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  reset_at TEXT NOT NULL
+);
+`
