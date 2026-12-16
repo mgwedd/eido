@@ -364,7 +364,9 @@ describe("DocumentsUpload", () => {
               status: 201,
             })
           if (url.endsWith("/members")) {
-            members.push(JSON.parse(String(init?.body)))
+            members.push(
+              JSON.parse(typeof init?.body === "string" ? init.body : "null")
+            )
             return Response.json(existingCollections[0])
           }
           if (url === "/api/core/conversations")
