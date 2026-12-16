@@ -38,10 +38,22 @@ final class AskModel {
         }
     }
 
+    /// Where one follow-up proposal stands. The app only proposes: the owner signs in the web app.
+    enum Proposal: Equatable {
+        case proposing
+        /// The gate stored the intent. `destination` is the web screen that shows it.
+        case proposed(WebDestination)
+        /// The proposal could not be confirmed. It may still have reached the gate, so the owner
+        /// checks Activity; there is no retry that could propose it twice.
+        case failed
+    }
+
     struct Entry: Identifiable, Equatable {
         let id = UUID()
         let question: String
         var state: State
+        /// The state of each follow-up of an answered turn, by its position in the answer.
+        var proposals: [Int: Proposal] = [:]
     }
 
     private(set) var entries: [Entry] = []
@@ -136,6 +148,31 @@ final class AskModel {
         run(entry.id)
         await task?.value
         return entries.first { $0.id == entry.id }?.state
+    }
+
+    /// Proposes follow-up `index` of an answered turn to core, once. The intent waits in the gate's
+    /// approval queue; opening it in the web app and signing there is the owner's step.
+    func propose(_ id: Entry.ID, followUp index: Int) async {
+        guard let position = entries.firstIndex(where: { $0.id == id }),
+              case .answered(let answer) = entries[position].state,
+              AskPresentation.followUps(of: answer).indices.contains(index),
+              entries[position].proposals[index] == nil
+        else { return }
+        let followUp = AskPresentation.followUps(of: answer)[index]
+        entries[position].proposals[index] = .proposing
+        let outcome: Proposal
+        do {
+            let result = try await core.propose(followUp.intent)
+            outcome = AskPresentation.destination(for: result).map(Proposal.proposed) ?? .failed
+        } catch APIError.http(let status, _) where status == 401 || status == 403 {
+            _ = await onRefused()
+            outcome = .failed
+        } catch {
+            outcome = .failed
+        }
+        // The thread may have been dropped while the request ran.
+        guard let current = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[current].proposals[index] = outcome
     }
 
     func retry(_ id: Entry.ID) {

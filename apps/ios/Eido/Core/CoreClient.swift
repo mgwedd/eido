@@ -54,6 +54,13 @@ struct CoreClient: Sendable {
 
     private struct Delta: Decodable { let text: String }
 
+    /// Proposes one follow-up intent: core hands it to the gate, which stores it for the owner's
+    /// signed approval (tier `approval`) or runs it on its own policy (`auto`). Nothing here signs
+    /// or approves. A `forbidden` intent was not stored.
+    func propose(_ intent: JSONValue) async throws -> IntentProposalResult {
+        try await api.post("/api/core/intents", body: IntentProposalRequest(intent: intent))
+    }
+
     func search(_ query: String, limit: Int) async throws -> [ConversationSearchResponse.Hit] {
         let path = "/api/core/conversations/search?q=\(Self.encode(query))&limit=\(limit)"
         let response: ConversationSearchResponse = try await api.get(path)

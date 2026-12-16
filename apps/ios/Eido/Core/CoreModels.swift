@@ -1,7 +1,7 @@
 import Foundation
 
 /// The parts of core's `POST /api/core/ask` response (`CoreApiAskResponse`) the app shows.
-/// Fields the app does not show (follow-up proposals, citation excerpts) are not decoded.
+/// Fields the app does not show (citation excerpts, settings proposals) are not decoded.
 struct AskAnswer: Decodable, Equatable, Sendable {
     enum Status: String, Decodable, Sendable { case answered, noMatch = "no_match", refused }
 
@@ -15,6 +15,15 @@ struct AskAnswer: Decodable, Equatable, Sendable {
     /// How core handled the turn. Absent on a turn stored before routing existed, which renders
     /// as a search answer.
     let route: Route?
+    /// Changes core offers to propose, each a validated intent. Absent from a core that sends none.
+    /// Nothing runs when one is shown: proposing queues it for the owner's signed approval.
+    let followUps: [FollowUp]?
+
+    /// Schema `ask-follow-up`. The intent is passed back to core untouched.
+    struct FollowUp: Decodable, Equatable, Sendable {
+        let label: String
+        let intent: JSONValue
+    }
 
     /// Schema `ask-route`. A value this app does not know reads as `search`, so a newer core
     /// never breaks the answer: it renders with its search details, as before routes existed.
@@ -65,6 +74,21 @@ struct AskRequest: Encodable, Sendable {
     let question: String
     /// The thread the question continues. Omitted, core uses its default thread.
     let conversationId: String?
+}
+
+/// Body of core's `POST /api/core/intents` (`GateIntentProposal`): one proposed write. Core takes
+/// only `reactive` proposals from this route and the gate tiers the intent itself.
+struct IntentProposalRequest: Encodable, Sendable {
+    let intent: JSONValue
+    let origin = "reactive"
+}
+
+/// Core's answer to `POST /api/core/intents` (`GateProposeResult`): where the intent landed.
+struct IntentProposalResult: Decodable, Equatable, Sendable {
+    enum Tier: String, Decodable, Sendable { case auto, approval, forbidden }
+
+    let id: String
+    let tier: Tier
 }
 
 /// The parts of core's `GET /api/core/conversations` response (`CoreApiConversationList`) the app

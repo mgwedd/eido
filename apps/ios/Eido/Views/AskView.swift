@@ -43,7 +43,7 @@ struct AskView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
                         ForEach(ask.entries) { entry in
-                            EntryView(entry: entry, ask: ask).id(entry.id)
+                            EntryView(entry: entry, ask: ask, model: model).id(entry.id)
                         }
                     }
                     .padding()
@@ -96,6 +96,7 @@ private struct Composer: View {
 private struct EntryView: View {
     let entry: AskModel.Entry
     let ask: AskModel
+    let model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -126,6 +127,7 @@ private struct EntryView: View {
                 .accessibilityElement(children: .contain)
             case .answered(let answer):
                 AnswerView(answer: answer)
+                FollowUpsView(entry: entry, answer: answer, ask: ask, model: model)
             case .restored(let text):
                 Text(text)
                     .padding(12)
@@ -191,6 +193,73 @@ private struct AnswerView: View {
             text.append(piece)
         }
         return text
+    }
+}
+
+/// The changes an answer offers to propose. Tapping one queues it for approval; the owner opens
+/// the web app to review and sign, because the app never signs.
+private struct FollowUpsView: View {
+    let entry: AskModel.Entry
+    let answer: AskAnswer
+    let ask: AskModel
+    let model: AppModel
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        let followUps = AskPresentation.followUps(of: answer)
+        if !followUps.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(followUps.indices, id: \.self) { index in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(followUps[index].label).font(.subheadline)
+                        control(for: entry.proposals[index], index: index)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityElement(children: .contain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func control(for proposal: AskModel.Proposal?, index: Int) -> some View {
+        switch proposal {
+        case nil:
+            Button("Propose this change") {
+                Task { await ask.propose(entry.id, followUp: index) }
+            }
+            .buttonStyle(.bordered)
+        case .proposing:
+            HStack {
+                ProgressView()
+                Text("Proposing…")
+            }
+            .accessibilityElement(children: .combine)
+        case .proposed(let destination):
+            VStack(alignment: .leading, spacing: 6) {
+                Label(destination == .queue ? "Waiting for your approval." : "Proposed.", systemImage: "checkmark.circle")
+                    .font(.footnote)
+                open(destination)
+            }
+        case .failed:
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Could not confirm the proposal. Check Activity before trying again.")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                open(.activity)
+            }
+        }
+    }
+
+    private func open(_ destination: WebDestination) -> some View {
+        Button {
+            if let url = model.origin?.url(destination.path) { openURL(url) }
+        } label: {
+            Label("Open \(destination.title) in Eido", systemImage: "safari")
+        }
+        .buttonStyle(.borderedProminent)
     }
 }
 

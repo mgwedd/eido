@@ -47,6 +47,22 @@ enum AskPresentation {
         }
     }
 
+    /// The follow-ups worth showing: only an answered reply offers them.
+    static func followUps(of result: AskAnswer) -> [AskAnswer.FollowUp] {
+        result.status == .answered ? result.followUps ?? [] : []
+    }
+
+    /// The web screen that shows a proposed intent: the approval queue when the owner must sign
+    /// it, Activity when the gate ran it on its own policy. Nil for a forbidden intent, which was
+    /// not stored and has nothing to open.
+    static func destination(for result: IntentProposalResult) -> WebDestination? {
+        switch result.tier {
+        case .approval: .queue
+        case .auto: .activity
+        case .forbidden: nil
+        }
+    }
+
     /// The plain sentence for a failed question, shown and spoken.
     static func message(for failure: AskModel.Failure) -> String {
         switch failure {
