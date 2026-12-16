@@ -46,7 +46,14 @@ async function gate(work: AssistantWork | undefined): Promise<string> {
 const TRACKING = {
   owed: { count: 1, oldestDays: 3 },
   waiting: { count: 0, oldestDays: null },
-  threads: [{ direction: "owed" as const, subject: "Venue options", days: 3 }],
+  threads: [
+    {
+      direction: "owed" as const,
+      counterparty: "Avery Quinn",
+      subject: "Venue options",
+      days: 3,
+    },
+  ],
 }
 
 const unix = process.platform === "win32" ? describe.skip : describe

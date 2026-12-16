@@ -11,8 +11,9 @@ import type { AssistantWork } from "./work"
 
 // reply_tracking (#1337): how much mail the owner owes a reply to or waits on, from core's
 // obligation index through the work channel (work.ts). Core sends counts, ages in whole days and
-// the oldest threads' subjects; no address, name, body or attachment. The gate checks the answer
-// against its schema and withholds any subject the owner's sensitivity rules flag.
+// the oldest threads' counterparty display names and subjects; no address, body or attachment.
+// The gate checks the answer against its schema and withholds any thread whose name or subject
+// the owner's sensitivity rules flag.
 
 export const REPLY_TRACKING_MAX_LIMIT = 25
 const DEFAULT_LIMIT = 10
@@ -53,8 +54,9 @@ export async function replyTracking(
   const threads = answer.value.threads
     .slice(0, limit)
     .map((thread) =>
-      thread.subject !== null &&
-      isDeterministicSensitive(thread.subject, sensitivity)
+      [thread.counterparty, thread.subject].some(
+        (text) => text !== null && isDeterministicSensitive(text, sensitivity)
+      )
         ? { direction: thread.direction, days: thread.days, withheld: true }
         : thread
     )

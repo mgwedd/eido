@@ -163,7 +163,14 @@ describe("a sensitive surface", () => {
   const tracking = {
     owed: { count: 2, oldestDays: 5 },
     waiting: { count: 0, oldestDays: null },
-    threads: [{ direction: "owed", subject: "Venue options", days: 5 }],
+    threads: [
+      {
+        direction: "owed",
+        counterparty: "Avery Quinn",
+        subject: "Venue options",
+        days: 5,
+      },
+    ],
   }
   const asked: unknown[] = []
   const work: AssistantWork = {
@@ -223,6 +230,7 @@ describe("a sensitive surface", () => {
     expect(reply["structuredContent"]).toEqual(tracking)
     expect(asked).toEqual([{ kind: "reply_tracking" }])
     expect(loggedText(db)).not.toContain("Venue options")
+    expect(loggedText(db)).not.toContain("Avery Quinn")
   })
 })
 
