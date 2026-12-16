@@ -7,10 +7,16 @@ import type { StubModelServer, StubReply } from "../inference/stub-server"
 import { formatAskTable, main, parseAskCliOptions } from "./ask-cli"
 import type { AskCandidateResult } from "./ask-cli"
 import { loadAskCases } from "./ask-eval"
+import { loadScopedCases } from "./ask-scoped-eval"
 import { freePort } from "./eval.test-support"
 
 const casesFile = resolve(process.cwd(), "../../fixtures/eval/ask/cases.json")
+const scopedCasesFile = resolve(
+  process.cwd(),
+  "../../fixtures/eval/ask/scoped-cases.json"
+)
 const cases = loadAskCases(casesFile)
+const scopedCases = loadScopedCases(scopedCasesFile)
 const servers: StubModelServer[] = []
 const dirs: string[] = []
 let output = ""
@@ -41,26 +47,52 @@ describe("parseAskCliOptions", () => {
   test("defaults to the committed fixture and .eval-results", () => {
     const options = parseAskCliOptions([], {})
     expect(options.cases).toBe(casesFile)
+    expect(options.scopedCases).toBe(scopedCasesFile)
     expect(options.out).toBe(".eval-results")
     expect(options.candidates).toBeUndefined()
   })
 
   test("flags win over the environment, and a leading -- is skipped", () => {
     const options = parseAskCliOptions(
-      ["--", "--cases", "a.json", "--out", "o", "--candidates", "c.json"],
-      { EIDO_EVAL_OUT: "env", EIDO_EVAL_CANDIDATES: "env.json" }
+      [
+        "--",
+        "--cases",
+        "a.json",
+        "--scoped-cases",
+        "s.json",
+        "--out",
+        "o",
+        "--candidates",
+        "c.json",
+      ],
+      {
+        EIDO_EVAL_OUT: "env",
+        EIDO_EVAL_CANDIDATES: "env.json",
+        EIDO_EVAL_ASK_SCOPED_CASES: "env-scoped.json",
+      }
     )
-    expect(options).toEqual({ cases: "a.json", out: "o", candidates: "c.json" })
+    expect(options).toEqual({
+      cases: "a.json",
+      scopedCases: "s.json",
+      out: "o",
+      candidates: "c.json",
+    })
   })
 
   test("reads the environment", () => {
     expect(
       parseAskCliOptions([], {
         EIDO_EVAL_ASK_CASES: "x.json",
+        EIDO_EVAL_ASK_SCOPED_CASES: "xs.json",
         EIDO_EVAL_OUT: "o",
         EIDO_EVAL_CANDIDATES: "c.json",
       })
-    ).toEqual({ cases: "x.json", out: "o", candidates: "c.json" })
+    ).toEqual({
+      cases: "x.json",
+      scopedCases: "xs.json",
+      out: "o",
+      candidates: "c.json",
+    })
   })
 
   test("rejects an unknown flag and a missing value", () => {
@@ -106,6 +138,29 @@ describe("formatAskTable", () => {
             ],
           },
         ],
+        scoped: {
+          scores: { memberCitation: 0.5, scopedNoMatch: 1 },
+          cases: [
+            {
+              id: "leaky",
+              expect: "answer",
+              status: "answered",
+              citedRefs: ["outsider"],
+              answerCalls: 1,
+              passed: false,
+              answer: "",
+            },
+            {
+              id: "scoped-fine",
+              expect: "no_match",
+              status: "no_match",
+              citedRefs: [],
+              answerCalls: 0,
+              passed: true,
+              answer: "",
+            },
+          ],
+        },
       },
       { name: "gone", status: "failed", error: "no server" },
     ]
@@ -113,6 +168,8 @@ describe("formatAskTable", () => {
     expect(table).toContain("m | with-reminder | 100.0% | 50.0% | 0.0%")
     expect(table).toContain("gone | could not run: no server")
     expect(table).toContain("m with-reminder: cases to read: bad")
+    expect(table).toContain("m | 50.0% | 100.0%")
+    expect(table).toContain("m scoped: cases to read: leaky")
   })
 })
 
@@ -127,7 +184,11 @@ describe("main against the stub model server", () => {
       ],
     }))
     const bad = cases.map((): StubReply => ({ deltas: ["Nothing to say."] }))
-    return [...good, ...bad]
+    // Then the scoped cases: only an answer case reaches the model, the rest end in code.
+    const scoped = scopedCases
+      .filter((c) => c.expect === "answer")
+      .map((): StubReply => ({ deltas: ["Found [M1]."] }))
+    return [...good, ...bad, ...scoped]
   }
 
   test("runs both variants, writes ask-results.json and prints the table", async () => {
@@ -154,7 +215,11 @@ describe("main against the stub model server", () => {
       noMatchPhrasing: 1,
     })
     expect(candidate.reports[1]?.scores.noMatchPhrasing).toBe(0)
-    expect(server.completions()).toHaveLength(24)
+    expect(candidate.scoped.scores).toEqual({
+      memberCitation: 1,
+      scopedNoMatch: 1,
+    })
+    expect(server.completions()).toHaveLength(27)
     for (const view of server.completions()) {
       expect(view.body["temperature"]).toBe(0)
       expect(view.body["seed"]).toBe(329)
@@ -164,6 +229,7 @@ describe("main against the stub model server", () => {
     )
     expect(written).toMatchObject({ seed: 329, temperature: 0 })
     expect(output).toContain("default | with-reminder | 100.0%")
+    expect(output).toContain("default | 100.0% | 100.0%")
     expect(output).toContain("default | without-reminder")
     expect(output).toContain("default without-reminder: cases to read:")
   }, 30_000)

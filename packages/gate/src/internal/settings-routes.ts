@@ -8,12 +8,14 @@ import type {
   GateSettingsTools,
   GateSettingsToolsPrepared,
   GateSettingsView,
+  GateWebSessionKey,
 } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { getConnectorHealth } from "./connector-health"
 import { getConnectorState } from "./connectors"
 import { listPasskeys } from "./credentials"
+import { getWebSessionPublicKey } from "./web-sessions"
 import { supervisorFailure } from "./admin-routes"
 import { apiError } from "./http"
 import type { GateRequest, Reply } from "./http"
@@ -186,6 +188,16 @@ export async function toolCallAuditRoute(
   return { status: 201, body: result }
 }
 
+/**
+ * `GET /web-session/key`: the public key that verifies `eido_web_session` (#1330). Core uses it to
+ * accept the owner's gate session as its role assertion. It is the same key `GET /auth/jwt-key`
+ * serves on the phone listener, and a public key only: it can check a session, never make one.
+ */
+export function getWebSessionKey(db: DatabaseSync): Reply {
+  const body: GateWebSessionKey = { publicKey: getWebSessionPublicKey(db) }
+  return { status: 200, body }
+}
+
 /** The data plane's settings routes, or undefined when the request is not one of them. */
 export async function settingsDataRoute(
   request: GateRequest,
@@ -199,6 +211,8 @@ export async function settingsDataRoute(
     return getSettingsStack(state.supervisor)
   if (request.method === "GET" && request.path === "/settings/models")
     return getSettingsModels(state.supervisor)
+  if (request.method === "GET" && request.path === "/web-session/key")
+    return getWebSessionKey(state.db)
   if (request.method === "POST" && request.path === "/audit/tool-call")
     return toolCallAuditRoute(request, state.db)
   return undefined

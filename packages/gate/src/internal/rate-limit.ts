@@ -27,3 +27,9 @@ export function allowAttempt(
   window.count += 1
   return window.count <= limit
 }
+
+/** Takes back the attempt `allowAttempt` last counted for `key`, as if it had not been made. */
+export function refundAttempt(state: RateState, key: string): void {
+  const window = state.get(key)
+  if (window !== undefined && window.count > 0) window.count -= 1
+}

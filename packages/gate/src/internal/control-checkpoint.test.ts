@@ -56,6 +56,10 @@ import {
 import type { TestAuthenticator } from "./test-fixtures"
 import { InMemoryVault } from "./vault/vault"
 
+// Each test opens SQLite control databases and signs approvals; a loaded Windows or macOS runner
+// can pass Vitest's 5 s default (seen on #1356).
+vi.setConfig({ testTimeout: 30_000 })
+
 // ADR 0005 / #200: the control database is authority only while it matches the checkpoint held
 // outside it. Every scenario here is a write to the database file that the gate did not make, or a
 // crash, and the expectation is that authority reads refuse.

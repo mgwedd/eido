@@ -2,11 +2,12 @@ import type { ModelClient } from "./types"
 
 // One local llama-server serves everything, so every caller of the model client goes through
 // this queue: at most one job runs at a time, and foreground work (asks, approvals) is picked
-// before background work (sync, extraction, digests). A running job is never aborted, so the
-// longest a foreground job waits is the one job already running. The queue is in memory only;
+// before a remote assistant's questions (#1338), and those before background work (sync,
+// extraction, digests). A running job is never aborted, so the longest a foreground job waits is
+// the one job already running. The queue is in memory only;
 // durable backlog state lives in the sync cursors.
 
-export type Lane = "foreground" | "background"
+export type Lane = "foreground" | "assistant" | "background"
 
 export interface RunOptions {
   /** Aborting removes a still-queued job, which rejects with `AbortError`. A running job is not interrupted. */
@@ -43,7 +44,7 @@ export interface InferenceQueue {
     job: (batch: I[], client: ModelClient) => Promise<O>,
     opts?: RunOptions
   ): Promise<BatchedResult<I, O>>
-  readonly pending: { foreground: number; background: number }
+  readonly pending: Record<Lane, number>
 }
 
 function abortError(): Error {
@@ -106,11 +107,19 @@ interface Entry {
 }
 
 export function createInferenceQueue(client: ModelClient): InferenceQueue {
-  const lanes: Record<Lane, Entry[]> = { foreground: [], background: [] }
+  const lanes: Record<Lane, Entry[]> = {
+    foreground: [],
+    assistant: [],
+    background: [],
+  }
   let running = false
 
   function next(): Entry | undefined {
-    return lanes.foreground.shift() ?? lanes.background.shift()
+    return (
+      lanes.foreground.shift() ??
+      lanes.assistant.shift() ??
+      lanes.background.shift()
+    )
   }
 
   function pump(): void {
@@ -208,8 +217,28 @@ export function createInferenceQueue(client: ModelClient): InferenceQueue {
     get pending() {
       return {
         foreground: lanes.foreground.length,
+        assistant: lanes.assistant.length,
         background: lanes.background.length,
       }
+    },
+  }
+}
+
+/**
+ * The queue's lanes and order, with every job handed `local` in place of the queue's own client.
+ * A caller whose content must stay on the Mac (#1338) uses this view: a signed assignment can
+ * send a task kind to a remote bucket through the routed client, never through this one.
+ */
+export function localOnly(
+  queue: InferenceQueue,
+  local: ModelClient
+): InferenceQueue {
+  return {
+    run: (lane, job, opts) => queue.run(lane, () => job(local), opts),
+    runBatched: (items, plan, job, opts) =>
+      queue.runBatched(items, plan, (batch) => job(batch, local), opts),
+    get pending() {
+      return queue.pending
     },
   }
 }

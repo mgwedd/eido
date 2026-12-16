@@ -75,6 +75,7 @@ function fakeGate(): Gate {
       stack: () => Promise.reject(new Error("not read")),
       inferenceCapabilities: () => Promise.reject(new Error("not read")),
       models: () => Promise.reject(new Error("not read")),
+      webSessionKey: () => Promise.reject(new Error("not read")),
       recordToolCall: (entry) => {
         audit.push(entry)
         return Promise.resolve({ seq: audit.length })
@@ -381,9 +382,13 @@ describe("voiceQueue", () => {
     const queue: InferenceQueue = {
       run: () => Promise.reject(new Error("unused")),
       runBatched: () => Promise.reject(new Error("unused")),
-      pending: { foreground: 3, background: 2 },
+      pending: { foreground: 3, assistant: 1, background: 2 },
     }
-    expect(voiceQueue(queue).pending).toEqual({ foreground: 3, background: 2 })
+    expect(voiceQueue(queue).pending).toEqual({
+      foreground: 3,
+      assistant: 1,
+      background: 2,
+    })
   })
 })
 

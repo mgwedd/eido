@@ -26,6 +26,7 @@ describe("parseAssistantSetting", () => {
         "reminders",
         "proposals",
         "replies",
+        "answers",
       ],
     })
   })

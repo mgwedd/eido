@@ -62,6 +62,13 @@ afterEach(async () => {
   poller = undefined
 })
 
+/** Waits until the gate is drained, then stops, which waits for answers still being posted. */
+async function drained(gate: { idle: Promise<void> }): Promise<void> {
+  await gate.idle
+  await poller?.stop()
+  poller = undefined
+}
+
 function logged() {
   const lines: [string, LogFields | undefined, LogLevel | undefined][] = []
   return {
@@ -81,7 +88,7 @@ describe("startAssistantWork", () => {
       handle: () => TRACKING,
       log,
     })
-    await gate.idle
+    await drained(gate)
     expect(gate.answered).toEqual([
       ["one", TRACKING],
       ["two", TRACKING],
@@ -102,7 +109,7 @@ describe("startAssistantWork", () => {
       },
       log,
     })
-    await gate.idle
+    await drained(gate)
     expect(gate.answered).toEqual([
       ["bad", { failed: true }],
       ["good", TRACKING],
@@ -123,7 +130,7 @@ describe("startAssistantWork", () => {
       handle: () => TRACKING,
       log,
     })
-    await gate.idle
+    await drained(gate)
     expect(lines).toEqual([
       [
         "assistant_work.answer_failed",
@@ -146,7 +153,7 @@ describe("startAssistantWork", () => {
       absentRetryMs: 1,
       failedRetryMs: 1,
     })
-    await gate.idle
+    await drained(gate)
     expect(gate.answered).toEqual([["back", TRACKING]])
     expect(lines).toEqual([
       ["assistant_work.absent", { status: 404 }, "warn"],
@@ -183,5 +190,59 @@ describe("startAssistantWork", () => {
     await poller.stop()
     poller = undefined
     expect(lines).toEqual([])
+  })
+
+  test("answers a slow job beside the next poll's quick one, and stop waits for it", async () => {
+    const ask: AssistantWorkJob = {
+      id: "slow",
+      job: { kind: "ask", question: "Was the invoice paid?" },
+    }
+    const gate = fakeGate([[ask], [job("quick")]])
+    let release: () => void = () => undefined
+    const slow = new Promise<AssistantWorkAnswer>((resolve) => {
+      release = () => {
+        resolve({ status: "answered", answer: "Yes." })
+      }
+    })
+    poller = startAssistantWork({
+      client: gate.client,
+      handle: (work) => (work.kind === "ask" ? slow : TRACKING),
+      log: () => undefined,
+    })
+    await gate.idle
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(gate.answered).toEqual([["quick", TRACKING]])
+    const stopping = poller.stop()
+    poller = undefined
+    release()
+    await stopping
+    expect(gate.answered).toEqual([
+      ["quick", TRACKING],
+      ["slow", { status: "answered", answer: "Yes." }],
+    ])
+  })
+
+  test("hands each job a signal that aborts when the poller stops", async () => {
+    const gate = fakeGate([[job("slow")]])
+    let seen: AbortSignal | undefined
+    poller = startAssistantWork({
+      client: gate.client,
+      handle: (_work, signal) => {
+        seen = signal
+        return new Promise<AssistantWorkAnswer>((_resolve, reject) => {
+          signal.addEventListener("abort", () => {
+            reject(new Error("stopped"))
+          })
+        })
+      },
+      log: () => undefined,
+    })
+    await gate.idle
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(seen?.aborted).toBe(false)
+    await poller.stop()
+    poller = undefined
+    expect(seen?.aborted).toBe(true)
+    expect(gate.answered).toEqual([["slow", { failed: true }]])
   })
 })

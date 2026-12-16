@@ -47,6 +47,10 @@ import type { TestAuthenticator } from "./test-fixtures"
 import { InMemoryVault } from "./vault/vault"
 import type { Vault, VaultKey } from "./vault/vault"
 
+// Each test opens SQLite control databases and signs approvals; a loaded Windows or macOS runner
+// can pass Vitest's 5 s default (seen on #1356).
+vi.setConfig({ testTimeout: 30_000 })
+
 // #822: a keychain that is locked when the gate starts, or locks later, denies every authority
 // read as `keychain_locked` and is loaded again on a back-off timer. Only a store that reports
 // itself locked is retried; every other failure keeps its denial until supervised recovery.

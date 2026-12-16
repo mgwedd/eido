@@ -16,6 +16,7 @@ import { writeQueueFor } from "../db/write-queue"
 import { DEFAULT_CONFIDENCE_THRESHOLD } from "../extraction/pipeline"
 import { setDocumentType } from "../index/document-type"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
+import { COLLECTION_MEMBER_CONDITION } from "../index/search"
 import { tokenize } from "../index/text"
 
 export interface DocumentsDeps {
@@ -77,7 +78,7 @@ const SUMMARY_FROM_WITH_FALLBACK = `FROM documents d
   LEFT JOIN document_types dt ON dt.sha256 = d.sha256`
 
 /**
- * Serves `GET /documents` (list, filters, text search) and `GET /documents/:sha256` (viewer).
+ * Serves `GET /documents` (list, filters incl. `collection`, text search) and `GET /documents/:sha256` (viewer).
  * Returns null when the path is not a documents route.
  */
 export function documentsRoute(
@@ -187,6 +188,13 @@ function listDocuments(
     if (value === undefined) continue
     conditions.push(`${column} = ?`)
     values.push(value)
+  }
+
+  // Only the live members of one collection; a removed document is not listed.
+  const collection = param(params, "collection")
+  if (collection !== undefined) {
+    conditions.push(COLLECTION_MEMBER_CONDITION)
+    values.push(collection)
   }
 
   const q = param(params, "q")

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateAssistantWorkPoll",
-  "description": "Response of GET /assistant/work on the gate's data-plane socket (#1337, ADR 0018 amendment): the jobs the remote assistant connector is waiting on core for. Core long-polls this route; the gate answers as soon as a job is queued, or with an empty list after its wait. Core answers each job by id with POST /assistant/work/<id>. A job names what to compute and never carries mail, file or calendar content.",
+  "description": "Response of GET /assistant/work on the gate's data-plane socket (#1337, ADR 0018 amendment): the jobs the remote assistant connector is waiting on core for. Core long-polls this route; the gate answers as soon as a job is queued, or with an empty list after its wait. Core answers each job by id with POST /assistant/work/<id>. A job names what to compute and never carries mail, file or calendar content; an ask job carries the remote assistant's question (#1338), which core treats as untrusted material.",
   "type": "object",
   "properties": {
     "jobs": {
@@ -17,12 +17,36 @@
           },
           "job": {
             "title": "GateAssistantWorkJob",
-            "type": "object",
-            "properties": {
-              "kind": { "type": "string", "enum": ["reply_tracking"] }
-            },
-            "required": ["kind"],
-            "additionalProperties": false
+            "oneOf": [
+              {
+                "title": "GateAssistantReplyTrackingJob",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "reply_tracking"
+                  }
+                },
+                "required": ["kind"],
+                "additionalProperties": false
+              },
+              {
+                "title": "GateAssistantAskJob",
+                "description": "A question for core's Ask on the local model only (#1338). The question is the remote assistant's text: core fences it as untrusted material in every prompt.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "ask"
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  }
+                },
+                "required": ["kind", "question"],
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "required": ["id", "job"],

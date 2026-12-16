@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiConversationList",
-  "description": "Ask threads, most recently active first. collectionId is the collection the thread is bound to, or null for a thread over all documents. nextOffset is the offset of the next page, or null on the last page.",
+  "description": "Ask threads, most recently active first. collectionId is the collection the thread is bound to, or null for a thread over all documents. archived is true when that collection is archived: the thread stays readable. documentCount is the collection's live documents, or null for a thread over all documents. nextOffset is the offset of the next page, or null on the last page.",
   "type": "object",
   "properties": {
     "conversations": {
@@ -28,6 +28,10 @@
               { "type": "string", "minLength": 1, "maxLength": 200 },
               { "type": "null" }
             ]
+          },
+          "archived": { "type": "boolean" },
+          "documentCount": {
+            "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }]
           }
         },
         "required": [
@@ -35,7 +39,9 @@
           "createdAt",
           "lastActivityAt",
           "collectionId",
-          "title"
+          "title",
+          "archived",
+          "documentCount"
         ],
         "additionalProperties": false
       }

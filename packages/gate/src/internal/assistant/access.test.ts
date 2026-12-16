@@ -93,9 +93,9 @@ describe("defaults", () => {
     const db = openDb()
     expect(approvedAssistantAccess(db)).toEqual({ tools: [] })
     expect(names(db)).toEqual(
-      ASSISTANT_TOOLS.filter((tool) => tool.name !== "reply_tracking").map(
-        (tool) => tool.name
-      )
+      ASSISTANT_TOOLS.filter(
+        (tool) => !["reply_tracking", "ask_local"].includes(tool.name)
+      ).map((tool) => tool.name)
     )
     for (const grant of grantedTools(db, ALL))
       expect(grant.approval).toBe("each")
@@ -306,10 +306,10 @@ describe("a tool whose connector is off", () => {
   })
 
   it("names a connector on every tool that reads or proposes through one", () => {
-    // Status tools read the gate's own tables; reply tracking reads core's index.
+    // Status tools read the gate's own tables; reply tracking and answers ask core.
     for (const tool of ASSISTANT_TOOLS)
       expect(tool.connector === undefined).toBe(
-        tool.surface === "status" || tool.surface === "replies"
+        ["status", "replies", "answers"].includes(tool.surface)
       )
   })
 })

@@ -58,6 +58,7 @@ describe("the settings toolkit's default table", () => {
     stack: unused,
     inferenceCapabilities: unused,
     models: unused,
+    webSessionKey: unused,
     recordToolCall: unused,
   }
   const { registry } = createGateSettingsToolkit({
