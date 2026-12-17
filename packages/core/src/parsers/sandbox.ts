@@ -8,14 +8,25 @@ import {
   preparePrivateScratchRoot,
   recordPrivateWorkChild,
 } from "./private-scratch"
+import { watchArgs } from "./watchdog"
+import type { Watch } from "./watchdog"
 
 // Runs one parse in a short-lived child process and reaps it. The portable fences are here: an
 // empty environment (no tokens, no proxy variables, no credential paths), the no-network preload,
-// a V8 heap cap and a wall-clock kill. OS-level rlimits and the network sandbox are #70.
+// a V8 heap cap and a wall-clock kill, enforced by the parent's timer and, should the parent die
+// first, by the child's own watchdog thread (watchdog.ts). OS-level rlimits and the network
+// sandbox are #70.
 
 const PARSERS = dirname(fileURLToPath(import.meta.url))
 const TS_HOOKS = join(PARSERS, "..", "ts-hooks.ts")
 const NO_NETWORK = join(PARSERS, "no-network.ts")
+const WATCHDOG = join(PARSERS, "watchdog.ts")
+
+/**
+ * How long after the parent's wall-clock limit the child's watchdog kills it. The parent's timer
+ * normally fires first and reports the timeout; the watchdog is for a parent that is gone.
+ */
+export const WATCHDOG_GRACE_MS = 2000
 
 /** The child's whole environment. Nothing from the parent is inherited. */
 export const CHILD_ENV: Readonly<Record<string, string>> = Object.freeze({})
@@ -43,22 +54,29 @@ export type ChildRun = {
   tmpRoot: string
 }
 
-/** The Node arguments for a parse child: heap cap, no eval, the TypeScript and no-network preloads. */
+/**
+ * The Node arguments for a parse child: heap cap, no eval, the watchdog, TypeScript and no-network
+ * preloads, then the entry, its job and the watchdog's parent and deadline.
+ */
 export function childArgs(
   entry: string,
   jobPath: string,
-  heapMiB: number
+  heapMiB: number,
+  watch: Watch
 ): string[] {
   return [
     `--max-old-space-size=${String(heapMiB)}`,
     "--disallow-code-generation-from-strings",
     "--disable-warning=ExperimentalWarning",
     "--import",
+    WATCHDOG,
+    "--import",
     TS_HOOKS,
     "--import",
     NO_NETWORK,
     entry,
     jobPath,
+    ...watchArgs(watch),
   ]
 }
 
@@ -117,9 +135,13 @@ export async function runInChild(run: ChildRun): Promise<ChildOutcome> {
         mode: 0o600,
       }
     )
+    const limitAt = Date.now() + run.limits.timeoutMs
     const child = spawn(
       process.execPath,
-      childArgs(run.entry, jobPath, run.limits.heapMiB),
+      childArgs(run.entry, jobPath, run.limits.heapMiB, {
+        parent: process.pid,
+        deadline: limitAt + WATCHDOG_GRACE_MS,
+      }),
       {
         cwd: workDir,
         env: CHILD_ENV,
@@ -154,6 +176,9 @@ export async function runInChild(run: ChildRun): Promise<ChildOutcome> {
       child.once("close", (code, signal) => resolve({ code, signal }))
     })
     clearTimeout(timer)
+    // On a loaded machine the timer can fire after the watchdog did; a kill past the limit is
+    // still the timeout.
+    if (exit.signal === "SIGKILL" && Date.now() >= limitAt) timedOut = true
     // Whatever it started (an OCR engine) goes too.
     killTree(child.pid)
     if (timedOut) {
