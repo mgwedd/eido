@@ -254,6 +254,142 @@ describe("startAssistantAgent", () => {
     expect(JSON.stringify(events)).not.toContain("secret body text")
   })
 
+  const delivered = (calls: Call[]): unknown[] =>
+    calls
+      .filter(
+        (call) =>
+          call.url.endsWith("/agent/deliver") &&
+          !call.body?.includes("list_changed")
+      )
+      .map((call): unknown => JSON.parse(call.body ?? "null"))
+
+  it("delivers a fast reply while a slow call in the same batch still runs", async () => {
+    const fake = relay([
+      () =>
+        Response.json([
+          { jsonrpc: "2.0", id: "slow", method: "tools/call" },
+          { jsonrpc: "2.0", id: "fast", method: "ping" },
+        ]),
+    ])
+    let finish = () => {}
+    const slow = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: 23927 },
+      token: () => Promise.resolve("t"),
+      handle: async (message) => {
+        const id = JSON.stringify(message).includes('"slow"') ? "slow" : "fast"
+        if (id === "slow") await slow
+        return { jsonrpc: "2.0", id, result: {} }
+      },
+      log: () => undefined,
+      fetch: fake.fetchImpl,
+      sleep: noSleep,
+    })
+    await settle()
+    expect(delivered(fake.calls)).toEqual([
+      [{ jsonrpc: "2.0", id: "fast", result: {} }],
+    ])
+    finish()
+    await settle()
+    await agent.stop()
+    expect(delivered(fake.calls)[1]).toEqual([
+      { jsonrpc: "2.0", id: "slow", result: {} },
+    ])
+  })
+
+  it("answers a thrown handler with an error for that id only", async () => {
+    const fake = relay([
+      () =>
+        Response.json([
+          { jsonrpc: "2.0", id: 7, method: "boom" },
+          { jsonrpc: "2.0", method: "boom" },
+          { jsonrpc: "2.0", id: 8, method: "ping" },
+        ]),
+    ])
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: 23927 },
+      token: () => Promise.resolve("t"),
+      handle: (message) =>
+        JSON.stringify(message).includes("boom")
+          ? Promise.reject(new TypeError("secret body text"))
+          : Promise.resolve({ jsonrpc: "2.0", id: 8, result: {} }),
+      log: () => undefined,
+      fetch: fake.fetchImpl,
+      sleep: noSleep,
+    })
+    await settle()
+    await agent.stop()
+    const replies = delivered(fake.calls)
+    expect(replies).toHaveLength(2)
+    expect(replies).toEqual(
+      expect.arrayContaining([
+        [
+          {
+            jsonrpc: "2.0",
+            id: 7,
+            error: { code: -32603, message: "eido could not answer that call" },
+          },
+        ],
+        [{ jsonrpc: "2.0", id: 8, result: {} }],
+      ])
+    )
+  })
+
+  it("caps the wait for an unreachable relay below the gateway's grace", async () => {
+    const down = () => {
+      throw new TypeError("fetch failed")
+    }
+    const waits: number[] = []
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: 23927 },
+      token: () => Promise.resolve("t"),
+      handle: () => Promise.resolve(undefined),
+      log: () => undefined,
+      fetch: relay([down, down, down, down, down]).fetchImpl,
+      sleep: (ms) => {
+        waits.push(ms)
+        return Promise.resolve()
+      },
+    })
+    await settle()
+    await agent.stop()
+    expect(waits).toEqual([1000, 2000, 4000, 5000, 5000])
+  })
+
+  it("retries the tool list announcement until the relay accepts one", async () => {
+    const empty = () => new Response(null, { status: 204 })
+    const fake = relay([empty, empty, empty, empty, empty])
+    let announcements = 0
+    const fetchImpl = async (
+      input: string | URL | Request,
+      init?: RequestInit
+    ) => {
+      const url = typeof input === "string" ? input : ""
+      if (url.endsWith("/agent/deliver")) {
+        announcements += 1
+        if (announcements === 1) throw new TypeError("fetch failed")
+        return new Response(null, { status: announcements === 2 ? 503 : 204 })
+      }
+      // A real poll takes time: the delivery settles before the next one.
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      return fake.fetchImpl(input, init)
+    }
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: 23927 },
+      token: () => Promise.resolve("t"),
+      handle: () => Promise.resolve(undefined),
+      log: () => undefined,
+      fetch: fetchImpl,
+      sleep: noSleep,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    await agent.stop()
+    expect(fake.polls()).toBeGreaterThan(5)
+    expect(announcements).toBe(3)
+  })
+
   it("tells the relay once per connection that its tool list may have changed", async () => {
     const fake = relay([
       () => new Response(null, { status: 204 }),

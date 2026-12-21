@@ -1,6 +1,6 @@
 # 0019: The owner signs what a remote assistant sees, by sensitivity, and how its proposals are approved
 
-Status: proposed. Related: ADR 0018 (remote assistant connector), ADR 0015 (signed settings toolkit limits).
+Status: accepted (2026-12-12, #1231). Related: ADR 0018 (remote assistant connector), ADR 0015 (signed settings toolkit limits).
 
 ## Context
 

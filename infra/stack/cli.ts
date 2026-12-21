@@ -21,7 +21,8 @@
 // `pnpm stack:update`: after a git pull, `pnpm install --frozen-lockfile` (which regenerates the
 //   schema validators), then `restart`: stop the stack and start it on the new code. With the login
 //   agent installed it loads the agent again, so the supervisor runs the new code too and its boot
-//   starts prod; without it, prod starts in the background. Split mode's daemons are left alone.
+//   starts prod; without it, prod starts in the background. Split mode's daemons are left alone, so
+//   there it restarts web, says how to update the plane and exits 1.
 // `pnpm stack:bootstrap` (#648): the whole first run as one command, safe to rerun. It installs the
 //   dependencies, installs the pinned llama-server build (no model: that is the Admin page's job),
 //   runs setup, starts the prod stack, registers the login agent (macOS) and ends by printing the
@@ -835,24 +836,29 @@ async function boot(deps: Deps): Promise<number> {
   return await start(deps, "prod", { serve: true, background: true })
 }
 
+/** What split mode's `stack:update` ends with: the plane is updated only by its own plan. */
+const PLANE_NOT_UPDATED =
+  "NOT updated: the plane's gate and core (com.eido.plane.*) still run their installed code. Update them from this checkout: node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan > ~/eido-plane.sh, read it, then sudo sh ~/eido-plane.sh (infra/plane-split.md, Update)."
+
 /**
  * `stack:update`'s last step, once `pnpm install` has run: stop the stack, then start it on the
  * new code. With the login agent's plist in place, the agent is loaded again (installAgent), so
  * the supervisor itself runs the new code and its boot starts prod. Otherwise prod starts in the
- * background. In split mode the plane's daemons keep running the code they were installed with.
+ * background. In split mode the plane's daemons keep running the code they were installed with,
+ * which this command cannot change (it takes sudo), so it ends by saying so and exits 1.
  */
 async function restart(deps: Deps): Promise<number> {
   const stopped = await stop(deps)
   if (stopped !== 0) return stopped
-  if (isSplit(deps))
-    deps.out(
-      "Split mode: the plane's gate and core keep their installed code; update them with the plane plan (infra/plane-split.md)."
-    )
   const agentInstalled =
     deps.platform === "darwin" &&
     deps.files.exists(agentLayout(deps.home).plistPath)
-  if (agentInstalled) return await installAgent(deps)
-  return await start(deps, "prod", { serve: true, background: true })
+  const started = agentInstalled
+    ? await installAgent(deps)
+    : await start(deps, "prod", { serve: true, background: true })
+  if (!isSplit(deps)) return started
+  deps.err(PLANE_NOT_UPDATED)
+  return started === 0 ? 1 : started
 }
 
 /** How long `heal` waits before it looks again, so a `stack:stop` under way is not taken for a crash. */
