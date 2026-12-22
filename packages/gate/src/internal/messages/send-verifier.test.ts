@@ -349,7 +349,9 @@ describe("the send path, step by step", () => {
 
 // The same path on the login stack: no session bridge, a real child process in place of
 // `osascript`, which records what it was given. The reader is still the only proof of delivery.
-describe("the send path on the login stack, with no session bridge", () => {
+// Sends are macOS only, and Windows cannot spawn the fake's shell script.
+const unix = process.platform === "win32" ? describe.skip : describe
+unix("the send path on the login stack, with no session bridge", () => {
   function loginWorld(delivery: Delivery = "sent") {
     const dir = mkdtempSync(join(tmpdir(), "eido-send-"))
     const log = join(dir, "runs")

@@ -50,6 +50,9 @@ function fake(body: string): string {
 }
 const ran = () => existsSync(join(dir, "ran"))
 
+// Sends are macOS only, and Windows cannot spawn the fake's shell script.
+const spawned = test.skipIf(process.platform === "win32")
+
 describe("the pinned send script", () => {
   test("is the bytes apps/helper pins for the bridge", () => {
     const swift = readFileSync(
@@ -86,22 +89,26 @@ describe("the pinned send script", () => {
 })
 
 describe("directMessagesSender", () => {
-  test("passes recipient, service and text as arguments and the script on stdin", async () => {
-    const command = fake(
-      `printf '%s\\0' "$@" > '${dir}/argv'\ncat > '${dir}/stdin'\necho sent`
-    )
-    await directMessagesSender({ command })(SEND)
-    expect(readFileSync(join(dir, "argv"), "utf8").split("\0")).toEqual([
-      "-",
-      SEND.to,
-      SEND.service,
-      SEND.text,
-      "",
-    ])
-    expect(readFileSync(join(dir, "stdin"))).toEqual(
-      readFileSync(MESSAGES_SEND_SCRIPT_PATH)
-    )
-  }, 30_000)
+  spawned(
+    "passes recipient, service and text as arguments and the script on stdin",
+    async () => {
+      const command = fake(
+        `printf '%s\\0' "$@" > '${dir}/argv'\ncat > '${dir}/stdin'\necho sent`
+      )
+      await directMessagesSender({ command })(SEND)
+      expect(readFileSync(join(dir, "argv"), "utf8").split("\0")).toEqual([
+        "-",
+        SEND.to,
+        SEND.service,
+        SEND.text,
+        "",
+      ])
+      expect(readFileSync(join(dir, "stdin"))).toEqual(
+        readFileSync(MESSAGES_SEND_SCRIPT_PATH)
+      )
+    },
+    30_000
+  )
 
   test("a text holding a NUL is refused before anything runs", async () => {
     const send = directMessagesSender({ command: fake("exit 0") })
@@ -111,7 +118,7 @@ describe("directMessagesSender", () => {
     expect(ran()).toBe(false)
   })
 
-  test.each([
+  spawned.each([
     "execution error: Not authorized to send Apple events to Messages. (-1743)",
     "Not authorized to send Apple events",
   ])(
@@ -125,7 +132,7 @@ describe("directMessagesSender", () => {
     30_000
   )
 
-  test.each([
+  spawned.each([
     ["any other failure", "cat >/dev/null\necho 'error -1728' >&2\nexit 1"],
     ["a script over its time limit", "exec sleep 20"],
     [
