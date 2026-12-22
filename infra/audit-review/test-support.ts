@@ -239,7 +239,7 @@ export function createFixture(dir: string): Fixture {
           id,
           payloadHashOf(id),
           decision,
-          signed ? "sig" : null,
+          signed ? `sig-${id}` : null,
           signed ? "cred" : null,
           signed ? 1 : null,
           signed ? `nonce-${id}` : null,
