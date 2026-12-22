@@ -1,4 +1,5 @@
 import type { IntentProposal } from "@eido/gate"
+import { putObligation } from "../brief/brief.test-support"
 import { fakeGate } from "../propose/propose.test-support"
 import { createCardBuilders } from "../triage/cards"
 import { triageConfigFrom } from "../triage/config"
@@ -436,6 +437,39 @@ describe("per-field confidence", () => {
     )
     expect(gate.proposals).toHaveLength(1)
     expect(h.counts()["obligations"]).toBe(0)
+  })
+
+  test("a due date already queued when a document is read gets its card on the owner's calendar", async () => {
+    const gate = fakeGate()
+    const cfg = triageConfigFrom({}, "Etc/UTC")
+    h = await harness(
+      INVOICE,
+      [
+        items({
+          action: { quote: "Payment of $4,800.00 is due" },
+          amount: { quote: "$4,800.00" },
+        }),
+      ],
+      {
+        deps: {
+          gate,
+          triage: cfg,
+          fieldConfidence: ({ field }) => (field === "amount" ? 0.6 : 1),
+          eventCalendar: () => Promise.resolve("cal-home"),
+        },
+      }
+    )
+    await putObligation(h.db, h.entityId, h.docId, {
+      action: "Renew the permit",
+      dueAt: "2030-01-03",
+    })
+    await scanLedgerEvents(h.db, new Date("2030-01-02T03:00:00.000Z"), cfg)
+    await h.extractor.extractDocument(h.docId)
+    expect(
+      gate.proposals
+        .map(({ intent }) => JSON.stringify(intent))
+        .find((intent) => intent.includes("Renew the permit"))
+    ).toContain('"calendarId":"cal-home"')
   })
 
   test("maps an escaped quote string by its field and item position", async () => {

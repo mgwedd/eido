@@ -83,7 +83,12 @@ export function proposedMessage(count: number): string {
 
 /** Shown on a rejected intent whose reason has words of its own; any other reason shows none. */
 export function rejectionMessage(reason: string | undefined): string | null {
-  return reason === "ambiguous_operation"
-    ? "Eido couldn't tell which mail connector to use for this email."
-    : null
+  switch (reason) {
+    case "ambiguous_operation":
+      return "Eido couldn't tell which mail connector to use for this email."
+    case "no_writer":
+      return "Eido isn't set up to do this."
+    default:
+      return null
+  }
 }

@@ -37,6 +37,7 @@
               "manifest_forbidden",
               "root_not_allowed",
               "connector_disabled",
+              "no_writer",
               "event_not_found",
               "conversation_not_allowed",
               "conversation_not_found",

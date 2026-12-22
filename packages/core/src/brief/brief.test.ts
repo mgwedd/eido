@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { beforeEach, describe, expect, test } from "vitest"
+import { addDocs, testDoc } from "../ledger/ledger.test-support"
 import { decideEvent, emitEvent } from "../triage/store"
 import type { NewEvent } from "../triage/store"
 import { writeDigest } from "../digest/cache"
@@ -65,7 +66,7 @@ describe("generateBrief lines", () => {
     const brief = await generateBrief(db, NOW, CONFIG)
     expect(brief.lines.map((line) => [line.kind, line.text])).toEqual([
       ["overdue", "Reply to the landlord (Landlord Example): 3 days overdue"],
-      ["due", "Pay the estimated tax: due 2026-11-15"],
+      ["due", "Pay the estimated tax: due Nov 15"],
       ["changed", "New: Book the dentist"],
       ["needs-you", 'Confirm amount: "CHF 120.00"'],
     ])
@@ -84,25 +85,23 @@ describe("generateBrief lines", () => {
     }
   })
 
-  test("ordering within a kind is by due date, then id", async () => {
+  test("the date nearest today comes first, overdue before upcoming at the same distance, then id", async () => {
     const doc = putDoc(db, f.entityId, "d", BEFORE_WINDOW)
-    await putObligation(db, f.entityId, doc, {
-      action: "B",
-      dueAt: "2026-10-31",
-    })
-    await putObligation(db, f.entityId, doc, {
-      action: "A",
-      dueAt: "2026-10-29",
-    })
-    await putObligation(db, f.entityId, doc, {
-      action: "C",
-      dueAt: "2026-10-31",
-    })
+    for (const [action, dueAt] of [
+      ["Long overdue", "2026-09-01"],
+      ["Upcoming", "2026-11-04"],
+      ["Just overdue", "2026-10-31"],
+      ["Today", "2026-11-02"],
+      ["Also just overdue", "2026-10-31"],
+    ] as const)
+      await putObligation(db, f.entityId, doc, { action, dueAt })
     const brief = await generateBrief(db, NOW, CONFIG)
     expect(brief.lines.map((line) => line.text.split(":")[0])).toEqual([
-      "A",
-      "B",
-      "C",
+      "Today",
+      "Just overdue",
+      "Also just overdue",
+      "Upcoming",
+      "Long overdue",
     ])
   })
 
@@ -138,7 +137,7 @@ describe("generateBrief lines", () => {
     const brief = await generateBrief(db, NOW, CONFIG)
     expect(brief.lines.map((line) => line.text)).toEqual([
       "Today: due today",
-      "Edge: due 2026-11-16",
+      "Edge: due Nov 16",
     ])
   })
 
@@ -205,8 +204,8 @@ describe("generateBrief cap", () => {
     await overdueItems(5)
     const brief = await generateBrief(db, NOW, { ...CONFIG, maxLines: 3 })
     expect(brief.lines.map((line) => line.text)).toEqual([
-      "Item 1: 32 days overdue",
-      "Item 2: 31 days overdue",
+      "Item 5: 28 days overdue",
+      "Item 4: 29 days overdue",
       "3 more due soon",
     ])
     expect(brief.lines[2]).toMatchObject({
@@ -229,7 +228,7 @@ describe("generateBrief cap", () => {
     await putObligation(db, f.entityId, doc, { action: "New one" })
     const brief = await generateBrief(db, NOW, { ...CONFIG, maxLines: 2 })
     expect(brief.lines.map((line) => line.text)).toEqual([
-      "Item 1: 32 days overdue",
+      "Item 2: 31 days overdue",
       "2 more",
     ])
   })
@@ -416,6 +415,9 @@ describe("generateBrief storage", () => {
   test("refuses a configuration that cannot work", async () => {
     await expect(
       generateBrief(db, NOW, { ...CONFIG, maxLines: 0 })
+    ).rejects.toThrow(RangeError)
+    await expect(
+      generateBrief(db, NOW, { ...CONFIG, maxDeferred: 0 })
     ).rejects.toThrow(RangeError)
     await expect(
       generateBrief(db, NOW, { ...CONFIG, dueWithinDays: -1 })
@@ -721,6 +723,10 @@ describe("generateBrief deferred lines", () => {
       dueAt: "2026-12-01",
     })
     const extraction = await unconfirmedAmount(db, doc, 0.4)
+    await putObligation(db, f.entityId, doc, {
+      action: "Pay rent",
+      dueAt: "2026-11-01",
+    })
     digestEvent({ ref: `obl:${String(obligation)}`, triggerKey: "t:obl" })
     digestEvent({ ref: `ext:${String(extraction)}`, triggerKey: "t:ext" })
     const brief = await generateBrief(db, NOW, { ...CONFIG, maxLines: 1 })
@@ -736,7 +742,7 @@ describe("generateBrief deferred lines", () => {
       },
       {
         kind: "deferred",
-        text: "Renew the lease (Landlord Example), due 2026-12-01",
+        text: "Renew the lease (Landlord Example), due Dec 1",
         ledger: { type: "obligation", id: String(obligation) },
       },
     ])
@@ -746,9 +752,10 @@ describe("generateBrief deferred lines", () => {
   })
 
   test("the next brief leaves out events the previous one listed, and the stored brief round-trips", async () => {
-    const doc = putDoc(db, f.entityId, "once", IN_WINDOW)
+    const doc = putDoc(db, f.entityId, "once", BEFORE_WINDOW)
     const obligation = await putObligation(db, f.entityId, doc, {
       action: "Send the form",
+      dueAt: "2027-03-01",
     })
     digestEvent({ ref: `obl:${String(obligation)}`, triggerKey: "t:once" })
     const first = await generateBrief(db, NOW, CONFIG)
@@ -764,9 +771,10 @@ describe("generateBrief deferred lines", () => {
   })
 
   test("two events for one ref give one line; an event whose row is gone is counted as skipped and not repeated", async () => {
-    const doc = putDoc(db, f.entityId, "dup", IN_WINDOW)
+    const doc = putDoc(db, f.entityId, "dup", BEFORE_WINDOW)
     const obligation = await putObligation(db, f.entityId, doc, {
       action: "Call the plumber",
+      dueAt: "2027-03-01",
     })
     digestEvent({ ref: `obl:${String(obligation)}`, triggerKey: "t:a" })
     digestEvent({ ref: `obl:${String(obligation)}`, triggerKey: "t:b" })
@@ -782,6 +790,73 @@ describe("generateBrief deferred lines", () => {
       )
       .get()
     expect(unshown?.["n"]).toBe(0)
+  })
+
+  async function deferredObligation(
+    action: string,
+    over: { dueAt?: string; status?: "done" } = {}
+  ): Promise<number> {
+    const doc = putDoc(db, f.entityId, action, BEFORE_WINDOW)
+    const id = await putObligation(db, f.entityId, doc, {
+      action,
+      dueAt: "2027-03-01",
+      ...over,
+    })
+    digestEvent({ ref: `obl:${String(id)}`, triggerKey: `t:${action}` })
+    return id
+  }
+
+  test("the list stops at maxDeferred: highest score, then newest mail, and a line counting the rest", async () => {
+    for (let n = 1; n <= 6; n++) await deferredObligation(`Item ${n}`)
+    db.prepare(
+      `UPDATE events SET score = CASE trigger_key WHEN 't:Item 1' THEN 0.9 ELSE 0.1 END`
+    ).run()
+    const at = db.prepare(
+      `INSERT INTO document_text (sha256, occurred_at, body)
+       SELECT doc_id, ?, 'b' FROM obligations WHERE action = ?`
+    )
+    for (let n = 1; n <= 6; n++)
+      at.run(`2026-10-0${String(n)}T09:00:00.000Z`, `Item ${n}`)
+    const brief = await generateBrief(db, NOW, { ...CONFIG, maxDeferred: 3 })
+    expect(brief.lines.map((line) => line.text)).toEqual([
+      "Item 1, due Mar 1, 2027",
+      "Item 6, due Mar 1, 2027",
+      "4 more",
+    ])
+    expect(brief.lines[2]).toEqual({
+      kind: "more",
+      text: "4 more",
+      count: 4,
+      ledger: { type: "ledger" },
+      deferred: true,
+    })
+    // All six are spent: none comes back tomorrow.
+    const tomorrow = new Date(NOW.getTime() + 24 * 60 * 60 * 1000)
+    const second = await generateBrief(db, tomorrow, CONFIG)
+    expect(second.lines).toEqual([])
+    expect(getBrief(db, "2026-11-02")?.lines).toEqual(brief.lines)
+  })
+
+  test("a row the brief already shows is not listed again under deferred", async () => {
+    await deferredObligation("Pay rent", { dueAt: "2026-11-01" })
+    const brief = await generateBrief(db, NOW, CONFIG)
+    expect(brief.lines.map((line) => [line.kind, line.text])).toEqual([
+      ["overdue", "Pay rent: 1 day overdue"],
+    ])
+  })
+
+  test("a closed obligation or a confirmed field is neither listed nor counted as skipped", async () => {
+    await deferredObligation("Closed", { status: "done" })
+    const doc = putDoc(db, f.entityId, "confirmed", BEFORE_WINDOW)
+    const extraction = await unconfirmedAmount(db, doc, 0.4)
+    db.prepare("UPDATE extractions SET confirmed_at = ? WHERE id = ?").run(
+      FIRED,
+      extraction
+    )
+    digestEvent({ ref: `ext:${String(extraction)}`, triggerKey: "t:conf" })
+    const brief = await generateBrief(db, NOW, CONFIG)
+    expect(brief.lines).toEqual([])
+    expect(brief.coverage.skipped).toBe(0)
   })
 
   test("an event decided to the ledger or a card is not listed", async () => {
@@ -801,5 +876,146 @@ describe("generateBrief deferred lines", () => {
     decideEvent(db, id, { disposition: "card", decidedAt: FIRED })
     const brief = await generateBrief(db, NOW, CONFIG)
     expect(brief.lines.some((line) => line.kind === "deferred")).toBe(false)
+  })
+})
+
+describe("generateBrief readable lines (#1412)", () => {
+  const OWNER = "owner@example.invalid"
+
+  /** Mail from `name` (or to them, for `waiting`), and the open reply it left. */
+  async function replyRow(
+    id: string,
+    over: {
+      name?: string
+      address: string
+      title: string
+      sent: string
+      direction?: "owed" | "waiting"
+    }
+  ): Promise<number> {
+    const direction = over.direction ?? "owed"
+    const them = direction === "owed" ? "from" : "to"
+    const us = direction === "owed" ? "to" : "from"
+    const [docId = ""] = addDocs(db, [
+      testDoc(id, {
+        entityId: f.entityId,
+        title: over.title,
+        occurredAt: over.sent,
+        names: [
+          { role: them, name: over.name ?? over.address },
+          { role: us, name: "Owner Name" },
+        ],
+        addresses: [
+          { role: them, address: over.address },
+          { role: us, address: OWNER },
+        ],
+      }),
+    ])
+    return await putObligation(db, f.entityId, docId, {
+      action: `Reply to ${over.address}`,
+      party: over.address,
+      direction,
+      // obligations/replies.ts stores the day, one day after the mail for a direct question.
+      dueAt: new Date(Date.parse(over.sent) + 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10),
+    })
+  }
+
+  test("an obligation due soon is the first line, above any number of old replies", async () => {
+    for (let n = 1; n <= 12; n++)
+      await replyRow(`old-${n}`, {
+        address: `news-${n}@example.invalid`,
+        title: `Offer ${n}`,
+        sent: `2026-09-${String(n).padStart(2, "0")}T09:00:00.000Z`,
+      })
+    const doc = putDoc(db, f.entityId, "vat", BEFORE_WINDOW)
+    await putObligation(db, f.entityId, doc, {
+      action: "File the VAT return",
+      party: "Tax Office Example",
+      dueAt: "2026-11-09",
+    })
+    const brief = await generateBrief(db, NOW, { ...CONFIG, maxLines: 4 })
+    expect(brief.lines.map((line) => line.text)).toEqual([
+      "File the VAT return (Tax Office Example): due Nov 9",
+      "Reply to news-12@example.invalid: Offer 12, waiting 51 days",
+      "Reply to news-11@example.invalid: Offer 11, waiting 52 days",
+      "10 more replies",
+    ])
+    expect(brief.lines[3]).toMatchObject({
+      count: 10,
+      ledger: { type: "replies" },
+    })
+  })
+
+  test("each line names its party once, by display name when the mail has one, with no ISO date", async () => {
+    await replyRow("venue", {
+      name: "Avery Quinn",
+      address: "avery@example.invalid",
+      title: "Venue options",
+      sent: "2026-10-30T09:00:00.000Z",
+    })
+    await replyRow("quote", {
+      name: "Blair Stone",
+      address: "blair@example.invalid",
+      title: "Roof quote",
+      sent: "2026-10-28T09:00:00.000Z",
+      direction: "waiting",
+    })
+    await replyRow("today", {
+      address: "sam@example.invalid",
+      title: "Invoice",
+      sent: "2026-11-02T08:00:00.000Z",
+    })
+    const [named = ""] = addDocs(db, [
+      testDoc("deposit", {
+        entityId: f.entityId,
+        names: [{ role: "from", name: "Casey Reed" }],
+        addresses: [{ role: "from", address: "casey@example.invalid" }],
+      }),
+    ])
+    await putObligation(db, f.entityId, named, {
+      action: "Pay the deposit",
+      party: "casey@example.invalid",
+      dueAt: "2026-11-14",
+    })
+    const brief = await generateBrief(db, NOW, CONFIG)
+    expect(brief.lines.map((line) => line.text)).toEqual([
+      "Pay the deposit (Casey Reed): due Nov 14",
+      "Reply to sam@example.invalid: Invoice, since today",
+      "Reply to Avery Quinn: Venue options, waiting 3 days",
+      "Waiting on Blair Stone: Roof quote, for 5 days",
+    ])
+    expect(items(brief.lines).map((line) => line.reply === true)).toEqual([
+      false,
+      true,
+      true,
+      true,
+    ])
+  })
+
+  test("a brief stored before this format still reads as it was written", async () => {
+    await generateBrief(db, NOW, CONFIG)
+    const old = [
+      {
+        text: "Reply to avery@example.invalid (avery@example.invalid): 3 days overdue",
+        kind: "overdue",
+        ledger: { type: "obligation", id: "1" },
+        source: { docSha256: "a".repeat(64), start: 0, end: 4 },
+      },
+      {
+        text: "4 more due soon",
+        kind: "more",
+        count: 4,
+        ledger: { type: "ledger" },
+      },
+      {
+        text: "Send the form, due 2026-12-01",
+        kind: "deferred",
+        ledger: { type: "obligation", id: "2" },
+      },
+    ]
+    db.prepare("UPDATE briefs SET lines_json = ?").run(JSON.stringify(old))
+    expect(getBrief(db, "2026-11-02")?.lines).toEqual(old)
   })
 })

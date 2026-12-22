@@ -116,6 +116,15 @@ export const BRIDGE_DESTINATIONS = {
 /** The connector that owns file writes; the file helper runs in the owner's session. */
 const FILES_CONNECTOR = "files"
 
+/** Whether `writers`, or the file helper for the files connector, runs a connector's kind. */
+export function writerLookup(
+  writers: readonly UpstreamWriter[]
+): (kind: string, connector: string) => boolean {
+  const known = new Set(writers.map((w) => `${w.connector}:${w.kind}`))
+  return (kind, connector) =>
+    connector === FILES_CONNECTOR || known.has(`${connector}:${kind}`)
+}
+
 /** The Bridge destination for `kind`, or undefined when Bridge does not run that kind. */
 export function bridgeDestinationFor(kind: string): string | undefined {
   return Object.entries(BRIDGE_DESTINATIONS).find(

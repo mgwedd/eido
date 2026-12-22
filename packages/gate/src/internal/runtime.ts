@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { ControlStateError, requireControlState } from "./control-checkpoint"
+import { rejectWithoutWriter } from "./intents"
 import { loadPolicy, setPolicyOverrides } from "./policy"
 import type { Policy, PolicyOptions } from "./policy"
 import { checkWebAuthnConfig } from "./webauthn"
@@ -42,6 +43,7 @@ export function startGate(
   checkWebAuthnConfig(webAuthn)
   try {
     const { policy, errors } = loadPolicy(db, options)
+    rejectWithoutWriter(db, policy)
     running = { db, options, policy, webAuthn, pending: undefined }
     return errors
   } catch (error) {
@@ -66,6 +68,7 @@ export function resumeGate(): string[] {
     throw new Error("the gate already has its policy")
   try {
     const { policy, errors } = loadPolicy(gate.db, gate.options)
+    rejectWithoutWriter(gate.db, policy)
     running = { ...gate, policy, pending: undefined }
     return errors
   } catch (error) {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
 import {
+  briefLineHref,
   deferredExtractionId,
   filterRenderableBriefLines,
   formatBriefDate,
@@ -166,5 +167,43 @@ describe("isBriefFromEarlierDay and formatBriefHeaderMeta", () => {
       now
     )
     expect(meta).toContain("Oct 17 ·")
+  })
+})
+
+describe("briefLineHref", () => {
+  const obligation = { type: "obligation", id: "7" } as const
+
+  test("a reply leads to the replies list, any other obligation to its Ledger row", () => {
+    expect(
+      briefLineHref({
+        kind: "deferred",
+        text: "a",
+        reply: true,
+        ledger: obligation,
+      })
+    ).toBe("/ledger/replies")
+    expect(
+      briefLineHref({ kind: "deferred", text: "a", ledger: obligation })
+    ).toBe("/ledger?obligation=7")
+  })
+
+  test("the counted rest leads to the list it came from", () => {
+    const more = { kind: "more", text: "2 more", count: 2 } as const
+    expect(briefLineHref({ ...more, ledger: { type: "replies" } })).toBe(
+      "/ledger/replies"
+    )
+    expect(briefLineHref({ ...more, ledger: { type: "ledger" } })).toBe(
+      "/ledger"
+    )
+  })
+
+  test("a field to confirm has no page of its own", () => {
+    expect(
+      briefLineHref({
+        kind: "deferred",
+        text: "a",
+        ledger: { type: "extraction", id: "3" },
+      })
+    ).toBeNull()
   })
 })

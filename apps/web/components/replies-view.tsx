@@ -195,21 +195,34 @@ export function RepliesView({
     void (async () => {
       setLoading(true)
       setError(null)
-      const res = await loadLedgerObligations(controller.signal, {
-        entity: activeEntity,
-        status: "open",
-        limit: 100,
-        offset: 0,
-      })
+      // Reply rows only, asked per direction, so other obligations never fill the page.
+      const [owedRes, waitingRes] = await Promise.all(
+        (["owed", "waiting"] as const).map((direction) =>
+          loadLedgerObligations(controller.signal, {
+            entity: activeEntity,
+            status: "open",
+            direction,
+            order: "newest",
+            limit: 100,
+          })
+        )
+      )
 
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || !owedRes || !waitingRes) return
 
-      if (res.status === "ok") {
-        setObligations(res.data.obligations)
-      } else if (res.status === "unauthenticated") {
-        setError("Sign in required to view replies.")
+      if (owedRes.status === "ok" && waitingRes.status === "ok") {
+        setObligations([
+          ...owedRes.data.obligations,
+          ...waitingRes.data.obligations,
+        ])
       } else {
-        setError(res.message || "Failed to load replies.")
+        const failed = owedRes.status === "ok" ? waitingRes : owedRes
+        setError(
+          failed.status === "unauthenticated"
+            ? "Sign in required to view replies."
+            : (failed.status === "error" && failed.message) ||
+                "Failed to load replies."
+        )
       }
       setLoading(false)
     })()
@@ -289,10 +302,10 @@ export function RepliesView({
   const { owed, waiting } = React.useMemo(() => {
     const partitioned = partitionReplies(obligations)
     return {
-      owed: sortReplies(partitioned.owed, now),
-      waiting: sortReplies(partitioned.waiting, now),
+      owed: sortReplies(partitioned.owed),
+      waiting: sortReplies(partitioned.waiting),
     }
-  }, [obligations, now])
+  }, [obligations])
 
   // The focused row only counts while it is still listed (the entity filter can remove it).
   const focusedRow = owed.find((row) => row.id === focusedId) ?? null

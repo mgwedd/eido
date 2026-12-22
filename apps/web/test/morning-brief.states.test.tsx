@@ -66,4 +66,47 @@ describeStates("Today: morning brief", [
     selector: "section[aria-labelledby='morning-brief-deferred-heading'] h3",
     message: "Deferred",
   },
+  {
+    state: "populated: one row per line",
+    render: card({ status: "ready", brief: briefWith([]) }),
+    role: "status",
+    selector: "[aria-label='Brief items'] [role='listitem'] a",
+    message: "Lorem ipsum dolor sit amet.",
+  },
+  {
+    state: "more: the lines over the cap are counted",
+    render: card({
+      status: "ready",
+      brief: briefWith([
+        {
+          kind: "more",
+          text: "3 more replies",
+          count: 3,
+          ledger: { type: "replies" },
+        },
+      ]),
+    }),
+    role: "status",
+    selector: "[aria-label='Brief items'] a[href='/ledger/replies']",
+    message: "3 more replies",
+  },
+  {
+    state: "more deferred: the rest of the Deferred list is counted in it",
+    render: card({
+      status: "ready",
+      brief: briefWith([
+        {
+          kind: "more",
+          text: "7 more",
+          count: 7,
+          ledger: { type: "ledger" },
+          deferred: true,
+        },
+      ]),
+    }),
+    role: "status",
+    selector:
+      "section[aria-labelledby='morning-brief-deferred-heading'] a[href='/ledger']",
+    message: "7 more",
+  },
 ])

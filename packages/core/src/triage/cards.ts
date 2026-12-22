@@ -10,6 +10,9 @@ import type { TriageConfig } from "./config"
 import type { TriageEvent } from "./store"
 import type { TriageDeps } from "./tick"
 
+/** The calendar a due-date card proposes its event on; undefined when the owner has none to write to. */
+export type EventCalendar = () => Promise<string | undefined>
+
 type Proposal = Omit<IntentProposal, "origin" | "intent"> & { intent: Intent }
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -143,17 +146,30 @@ export function confirmFieldProposal(
   )
 }
 
-function dueCard(
+/** The day after `date` (yyyy-mm-dd). */
+function nextDay(date: string): string {
+  const day = new Date(`${date}T00:00:00Z`)
+  day.setUTCDate(day.getUTCDate() + 1)
+  return day.toISOString().slice(0, 10)
+}
+
+/**
+ * An all-day event on the due date, on the owner's own Apple calendar: it invites nobody and needs
+ * no mail account. With no calendar to write to there is no card, and the item goes to the digest.
+ */
+async function dueCard(
   db: DatabaseSync,
   event: TriageEvent,
   now: Date,
-  cfg: TriageConfig
-): Proposal | undefined {
+  cfg: TriageConfig,
+  eventCalendar: EventCalendar | undefined
+): Promise<Proposal | undefined> {
   if (!/^obl:[1-9]\d*$/.test(event.ref)) return undefined
   const row = db
     .prepare(
-      `SELECT entity_id, action, due_at, doc_id, source_span FROM obligations
-     WHERE id = ? AND status = 'open' AND direction IS NULL`
+      `SELECT o.action, o.due_at, t.title FROM obligations o
+     LEFT JOIN document_text t ON t.sha256 = o.doc_id
+     WHERE o.id = ? AND o.status = 'open' AND o.direction IS NULL`
     )
     .get(event.ref.slice(4))
   if (row === undefined || typeof row["due_at"] !== "string") return undefined
@@ -171,19 +187,21 @@ function dueCard(
       .get(event.ref) !== undefined
   )
     return undefined
-  // The calendar writer treats all-day RFC3339 values as UTC date markers and its end date is
-  // inclusive. Keep both markers on the due date; timezone is used only for today's eligibility.
+  const calendarId = await eventCalendar?.()
+  if (calendarId === undefined) return undefined
+  const title = typeof row["title"] === "string" ? row["title"].trim() : ""
+  // An all-day Apple event is read by its written dates, and its end date is exclusive. The
+  // timezone is used only for today's eligibility.
   return checked({
     intent: {
-      kind: "calendar.create",
+      kind: "apple.event_create",
       args: {
-        entity: row["entity_id"],
+        calendarId,
         title: String(row["action"]).slice(0, 200),
-        start: `${date}T00:00:00.000Z`,
-        end: `${date}T23:59:59.999Z`,
+        start: `${date}T00:00:00Z`,
+        end: `${nextDay(date)}T00:00:00Z`,
         allDay: true,
-        guests: [],
-        description: `Source document: ${String(row["doc_id"])}\nPassage: ${String(row["source_span"])}`,
+        ...(title === "" ? {} : { notes: `From: ${title.slice(0, 300)}` }),
       },
     },
   })
@@ -193,11 +211,12 @@ function dueCard(
 export function createCardBuilders(
   db: DatabaseSync,
   now: Date,
-  cfg: TriageConfig
+  cfg: TriageConfig,
+  eventCalendar?: EventCalendar
 ): TriageDeps["cards"] {
   return {
     "confirm-field": (event) => confirmation(db, event, cfg),
-    "due-soon": (event) => dueCard(db, event, now, cfg),
-    "due-today": (event) => dueCard(db, event, now, cfg),
+    "due-soon": (event) => dueCard(db, event, now, cfg, eventCalendar),
+    "due-today": (event) => dueCard(db, event, now, cfg, eventCalendar),
   }
 }

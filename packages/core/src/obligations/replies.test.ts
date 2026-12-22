@@ -598,7 +598,7 @@ describe("sent mail that is still being read", () => {
     expect((await run(5)).created).toBe(2)
   })
 
-  test("dismisses nothing until then, though a reply already stored still resolves", async () => {
+  test("until then retires only mail that is too old, though a reply already stored still resolves", async () => {
     ask()
     mail({
       id: "second",
@@ -618,8 +618,11 @@ describe("sent mail that is still being read", () => {
       replyTo: "<ask@example.com>",
       refs: ["<ask@example.com>"],
     })
-    // Long past the recency limit, so both rows would otherwise be retired or resolved.
-    expect(await run(60)).toEqual({ created: 0, resolved: 1, dismissed: 0 })
+    // Today's rules would no longer create the second row, but they wait for the sent mail.
+    cfg = { ...cfg, excludeSenders: ["^partner@"] }
+    expect(await run(6)).toEqual({ created: 0, resolved: 1, dismissed: 0 })
+    // Its age needs no sent mail to judge.
+    expect(await run(60)).toEqual({ created: 0, resolved: 0, dismissed: 1 })
   })
 })
 

@@ -54,7 +54,7 @@ import {
 import { verifyChain } from "./internal/audit"
 import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
 import { openControlDb } from "./internal/control-db"
-import { createExecutor } from "./internal/executor"
+import { createExecutor, writerLookup } from "./internal/executor"
 import {
   basePath,
   close,
@@ -844,6 +844,16 @@ export async function runGate(
     const tracker = config.calendarTracker ?? globalCalendarTracker
     const storedAttendees =
       config.storedAttendees ?? createStoredAttendeesReader(tracker)
+    // A calendar invitation needs an address to go to: without one no Proton Calendar writer is
+    // registered, and policy refuses its kinds.
+    const calendarOwner = config.calendarOwnerAddress ?? ""
+    const writers = [
+      ...bridgeWriters(calendarOwner),
+      ...GMAIL_WRITERS,
+      ...THINGS_WRITERS,
+      ...APPLE_WRITERS,
+      MESSAGES_WRITER,
+    ]
     const overlayErrors = startGate(
       db,
       {
@@ -852,6 +862,7 @@ export async function runGate(
         allowedRoots: [],
         ownerConfigPath: join(config.dataDir, OWNER_CONFIG_FILE),
         storedAttendees,
+        hasWriter: writerLookup(writers),
       },
       config.webAuthn
     )
@@ -1164,7 +1175,6 @@ export async function runGate(
     })
     // Register only gate-owned adapters. A missing Bridge still takes a Proton intent through
     // the executor, where the attempted write is claimed and its failure is recorded.
-    const calendarOwner = config.calendarOwnerAddress ?? ""
     const protonTransport =
       mail === undefined
         ? () => Promise.reject(new Error("Bridge is not configured"))
@@ -1179,13 +1189,7 @@ export async function runGate(
     })
     const executor = createExecutor(
       db,
-      [
-        ...bridgeWriters(calendarOwner),
-        ...GMAIL_WRITERS,
-        ...THINGS_WRITERS,
-        ...APPLE_WRITERS,
-        MESSAGES_WRITER,
-      ],
+      writers,
       (request) =>
         request.connector === GMAIL_CONNECTOR
           ? gmail === undefined

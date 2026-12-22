@@ -309,6 +309,9 @@ type Expectation = {
   asks: boolean
 }
 
+const tooOld = (message: Message, now: Date): boolean =>
+  now.getTime() - message.occurred > REPLY_RECENCY_DAYS * dayMs
+
 function expectation(
   message: Message,
   now: Date,
@@ -318,7 +321,7 @@ function expectation(
 ): Expectation | null {
   const sender = fromOf(message)
   if (sender === undefined) return null
-  if (now.getTime() - message.occurred > REPLY_RECENCY_DAYS * dayMs) return null
+  if (tooOld(message, now)) return null
   const isMine = own.has(lower(sender))
   const direction: ObligationDirection = isMine ? "waiting" : "owed"
   let asks = isMine
@@ -477,7 +480,8 @@ export async function syncReplyObligations(
   const own = ownerAddresses(cfg.db, cfg.me)
   const written = writtenTo([...threads.values()].flat(), own)
   // Until sent mail has been read through, an answered thread looks unanswered: nothing is
-  // created or retired. What a reply already stored settles is still settled.
+  // created, and only a row whose mail is too old is retired. What a reply already stored
+  // settles is still settled.
   const pending = sentPassPending(cfg.db)
   const found = pending
     ? []
@@ -546,26 +550,26 @@ export async function syncReplyObligations(
   }
   // Retires rows that today's rules would not create: the mail is too old, or nobody is waiting.
   let dismissed = 0
-  if (!pending) {
-    const judged = unanswered.map((row) => ({
+  const judged = unanswered
+    .filter(({ anchor }) => !pending || tooOld(anchor, now))
+    .map((row) => ({
       ...row,
       expected: expectation(row.anchor, now, cfg, own, written),
     }))
-    const texts = textsOf(
-      cfg.db,
-      judged.map(({ anchor }) => anchor.sha)
+  const texts = textsOf(
+    cfg.db,
+    judged.map(({ anchor }) => anchor.sha)
+  )
+  const dismiss = cfg.db.prepare(
+    "UPDATE obligations SET status = 'dismissed' WHERE id = ? AND status = 'open'"
+  )
+  for (const { id, direction, anchor, expected } of judged) {
+    if (
+      expected?.direction === direction &&
+      (!expected.asks || asksSomething(texts.get(anchor.sha)?.body ?? ""))
     )
-    const dismiss = cfg.db.prepare(
-      "UPDATE obligations SET status = 'dismissed' WHERE id = ? AND status = 'open'"
-    )
-    for (const { id, direction, anchor, expected } of judged) {
-      if (
-        expected?.direction === direction &&
-        (!expected.asks || asksSomething(texts.get(anchor.sha)?.body ?? ""))
-      )
-        continue
-      dismissed += Number(dismiss.run(id).changes)
-    }
+      continue
+    dismissed += Number(dismiss.run(id).changes)
   }
   let created = 0
   for (const candidate of found) {

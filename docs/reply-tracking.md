@@ -2,7 +2,7 @@
 
 ## What counts as a reply owed
 
-Core indexes sent mail (Gmail `SENT`, Proton `Sent`) as well as the inbox. No row is created or retired until every mail account that has synced has read its sent mail through once; for Gmail that is the newest 500 messages.
+Core indexes sent mail (Gmail `SENT`, Proton `Sent`) as well as the inbox. Until every mail account that has synced has read its sent mail through once (for Gmail, the newest 500 messages), no row is created, and the only rows dismissed are those whose mail is older than 30 days.
 
 A row is made only from mail that is 30 days old or newer, and only when the last message of the thread is from someone else, names the owner in To or Cc, and is not bulk, automatic or no-reply mail. A sender the owner has written to then counts as a person. Any other sender must not look like a role or service mailbox, and the message must ask something. Waiting-on rows use the same 30 days.
 

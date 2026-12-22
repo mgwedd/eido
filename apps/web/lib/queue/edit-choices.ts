@@ -30,7 +30,7 @@ async function readJson(url: string, signal: AbortSignal): Promise<unknown> {
 
 /** The options the field's source lists; "error" when core is unreachable or answers badly. */
 export async function loadChoices(
-  field: EditField,
+  field: Pick<EditField, "source" | "root">,
   signal: AbortSignal
 ): Promise<ChoiceLoad> {
   try {

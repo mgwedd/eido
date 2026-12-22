@@ -21,27 +21,34 @@ export type BriefItemLine = {
   kind: "overdue" | "due" | "changed" | "needs-you"
   ledger: BriefLedgerRef
   source: BriefSource
+  /** A reply owed or waited on; the row links the replies list. */
+  reply?: boolean
   /** The first line of a cached digest of the same document or thread, with its cites. */
   detail?: { text: string; cites: Cite[] }
 }
 
-/** Replaces the items beyond `maxLines`; it points at the ledger, which lists every one of them. */
+/**
+ * Replaces the items beyond a limit and links the full list: the replies page when every one of
+ * them is a reply, else the ledger.
+ */
 export type BriefMoreLine = {
   text: string
   kind: "more"
   count: number
-  ledger: { type: "ledger" }
+  ledger: { type: "ledger" | "replies" }
+  /** Set on the line that closes the deferred list. */
+  deferred?: boolean
 }
 
 /**
  * An item triage deferred to the brief instead of showing it as a card. It links the ledger entry
- * the event's `ref` names; the entry carries the source. Always listed, never counted against
- * `maxLines`.
+ * the event's `ref` names; the entry carries the source. Limited by `maxDeferred`, not `maxLines`.
  */
 export type BriefDeferredLine = {
   text: string
   kind: "deferred"
   ledger: BriefLedgerRef
+  reply?: boolean
 }
 
 export type BriefLine = BriefItemLine | BriefMoreLine | BriefDeferredLine
@@ -79,6 +86,8 @@ export type BriefConfig = {
   dueWithinDays: number
   /** Most lines a brief holds from the ledger, including the "more" line; deferred lines come on top. */
   maxLines: number
+  /** Most lines in the deferred list, including its "more" line. */
+  maxDeferred: number
   /** An unconfirmed extraction field scoring below this is listed as "needs you". */
   confirmThreshold: number
 }
@@ -87,5 +96,6 @@ export const DEFAULT_BRIEF_CONFIG: Omit<BriefConfig, "timezone"> = {
   time: "07:00",
   dueWithinDays: 14,
   maxLines: 8,
+  maxDeferred: 5,
   confirmThreshold: 0.8,
 }

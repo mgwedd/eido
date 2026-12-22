@@ -122,7 +122,8 @@ function toObligationEntry(
 }
 
 /**
- * Serves GET /obligations?id=&entity=&status=&direction=&limit=&offset= from the ledger. An owed
+ * Serves GET /obligations?id=&entity=&status=&direction=&order=&limit=&offset= from the ledger,
+ * earliest due first, or newest source mail first with `order=newest`. An owed
  * reply has `hasDraftIntent` when its thread has a live stored draft (#548); without the gate's
  * `status`, no row has one.
  */
@@ -171,6 +172,15 @@ export async function listObligationsRoute(
       })
     }
   }
+
+  const order = param(params, "order")
+  if (order !== undefined && order !== "newest") {
+    errors.push({ field: "order", message: "must be: newest" })
+  }
+  const orderBy =
+    order === "newest"
+      ? "dt.occurred_at DESC NULLS LAST, o.id DESC"
+      : "o.due_at ASC NULLS LAST, o.id ASC"
 
   const rawId = param(params, "id")
   let id: number | undefined
@@ -228,7 +238,7 @@ export async function listObligationsRoute(
        JOIN documents d ON d.sha256 = o.doc_id
        LEFT JOIN document_text dt ON dt.sha256 = d.sha256
        ${where}
-       ORDER BY o.due_at ASC NULLS LAST, o.id ASC
+       ORDER BY ${orderBy}
        LIMIT ? OFFSET ?`
     )
     .all(...values, limit + 1, offset) as Record<string, unknown>[]

@@ -42,39 +42,19 @@ export function getReplySubject(row: ObligationItem): string {
 }
 
 /**
- * Formats a Date object to YYYY-MM-DD in UTC (or local date) for comparison.
- */
-function toDateStr(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, "0")
-  const day = String(d.getDate()).padStart(2, "0")
-  return `${y}-${m}-${day}`
-}
-
-/**
- * Sorts reply obligations: overdue first, then due date ascending (nulls last), then id ascending.
+ * Sorts reply obligations newest first. A reply's due date is its mail's date plus a fixed delay
+ * per direction, so a later due date is a newer mail; rows without one go last.
  */
 export function sortReplies(
-  items: readonly ObligationItem[],
-  now: Date
+  items: readonly ObligationItem[]
 ): ObligationItem[] {
-  const todayStr = toDateStr(now)
-
   return [...items].sort((a, b) => {
-    const aOverdue = Boolean(a.dueAt && a.dueAt < todayStr)
-    const bOverdue = Boolean(b.dueAt && b.dueAt < todayStr)
-
-    if (aOverdue !== bOverdue) {
-      return aOverdue ? -1 : 1
-    }
-
     if (a.dueAt !== b.dueAt) {
       if (!a.dueAt) return 1
       if (!b.dueAt) return -1
-      return a.dueAt.localeCompare(b.dueAt)
+      return b.dueAt.localeCompare(a.dueAt)
     }
-
-    return a.id - b.id
+    return b.id - a.id
   })
 }
 

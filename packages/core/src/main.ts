@@ -130,6 +130,7 @@ import {
 } from "./connectors/health-log"
 import type { ConnectorHealthReader } from "./connectors/health-aware-sync"
 import { MAX_ACCOUNTS, createAccountRegistry } from "./connectors/accounts"
+import { defaultEventCalendar } from "./connectors/apple/default-calendar"
 import { parseAppleCalendarSelection } from "./connectors/apple-calendar/config"
 import type { AppleCalendarSelection } from "./connectors/apple-calendar/config"
 import {
@@ -1317,6 +1318,15 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   }
   // Only ledger-backed confirmation and due-date cards are proposed; other kinds reach the brief.
   let triageScheduling = Promise.resolve()
+  const { appleCalendars } = config
+  const eventCalendar =
+    appleCalendars === undefined
+      ? () => Promise.resolve(undefined)
+      : () =>
+          defaultEventCalendar(db, {
+            client: createAppleClient({ socketPath: config.gateSocket }),
+            selection: appleCalendars,
+          })
   // A file still at the index schema (`ledger_pending`) has no events table to read or write.
   const hasEvents =
     db
@@ -1337,7 +1347,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         const now = new Date()
         const { emitted } = await scanLedgerEvents(db, now, cfg)
         const result = await triageTick(
-          { db, gate, cards: createCardBuilders(db, now, cfg) },
+          { db, gate, cards: createCardBuilders(db, now, cfg, eventCalendar) },
           now,
           cfg
         )
@@ -1384,6 +1394,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         profileRow?.timezone ?? "Etc/UTC"
       ),
       isOutgoing: (docId) => isOutgoingMail(db, docId, ownAccounts()),
+      eventCalendar,
       log: (event) => log(event.event, { docId: event.docId }),
     })
   }

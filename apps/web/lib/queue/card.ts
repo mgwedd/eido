@@ -1,4 +1,5 @@
 import type { GateIntentHistory, GateRejectReason } from "@eido/schemas"
+import type { ChoiceSource } from "@/lib/queue/edit"
 import { describeKind } from "@/lib/today"
 
 export type CardField = {
@@ -6,6 +7,8 @@ export type CardField = {
   value: string
   /** A long text block (an email body) shown apart from the short fields. */
   block?: boolean
+  /** `value` is an id in this list: the card shows the name core gives it. */
+  source?: ChoiceSource
 }
 
 export type CardView = {
@@ -47,10 +50,49 @@ export function mailMessageSha256(
 /** Text from an unknown payload value, never markup: arrays are comma joined. */
 function plain(value: unknown): string {
   if (typeof value === "string") return value
-  if (typeof value === "number" || typeof value === "boolean")
-    return String(value)
+  if (typeof value === "number") return String(value)
+  if (typeof value === "boolean") return value ? "Yes" : "No"
   if (Array.isArray(value)) return value.map(plain).join(", ")
   return JSON.stringify(value)
+}
+
+const TIME_FIELDS = new Set(["start", "end", "due", "modifiedAt"])
+
+const DATE: Intl.DateTimeFormatOptions = {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+}
+
+/**
+ * A time in the device's zone, with the zone named. An all-day event's start and end are dates, read
+ * as written; an Apple event's end date is the day after its last, so the last day is shown.
+ */
+function timeText(kind: string, key: string, text: string, args: Args): string {
+  const allDay = args["allDay"] === true && (key === "start" || key === "end")
+  const at = new Date(allDay ? `${text.slice(0, 10)}T00:00:00Z` : text)
+  if (Number.isNaN(at.getTime())) return text
+  if (!allDay)
+    return new Intl.DateTimeFormat("en-US", {
+      ...DATE,
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+    }).format(at)
+  if (key === "end" && kind.startsWith("apple."))
+    at.setUTCDate(at.getUTCDate() - 1)
+  return new Intl.DateTimeFormat("en-US", { ...DATE, timeZone: "UTC" }).format(
+    at
+  )
+}
+
+function fieldText(kind: string, key: string, args: Args): string {
+  const value = args[key]
+  if (typeof value === "string" && TIME_FIELDS.has(key))
+    return timeText(kind, key, value, args)
+  if (Array.isArray(value) && value.length === 0) return "None"
+  return plain(value)
 }
 
 const LABELS: Readonly<Record<string, string>> = {
@@ -64,6 +106,9 @@ const LABELS: Readonly<Record<string, string>> = {
   end: "Ends",
   allDay: "All day",
   entity: "Calendar",
+  calendarId: "Calendar",
+  listId: "List",
+  modifiedAt: "Last changed",
   category: "Category",
   location: "Where",
   description: "Notes",
@@ -92,6 +137,12 @@ const LABELS: Readonly<Record<string, string>> = {
 /** Fields never shown: a hash of the target message says nothing to the reader. */
 const HIDDEN = new Set(["messageSha256"])
 
+/** Fields that hold an id, and the list that names it. */
+const SOURCES: Readonly<Record<string, ChoiceSource>> = {
+  calendarId: "calendars",
+  listId: "reminderLists",
+}
+
 const BLOCK_FIELDS = new Set([
   "body",
   "content",
@@ -112,6 +163,7 @@ const ORDER = [
   "end",
   "allDay",
   "entity",
+  "calendarId",
   "location",
   "guests",
 ]
@@ -136,12 +188,15 @@ function titleFor(kind: string, args: Args): string {
     case "email.trash":
       return `${describeKind(kind).split(" · ")[1] ?? kind} ${plain(args["messageIds"] ?? "").split(", ").length} message(s)`
     case "calendar.create":
+    case "apple.event_create":
       return title ? `Create event: ${title}` : "Create event"
     case "calendar.edit":
+    case "apple.event_update":
       return title ? `Change event: ${title}` : "Change event"
     case "calendar.delete":
       return "Cancel event"
     case "reminder.create":
+    case "apple.reminder_create":
       return title ? `Create reminder: ${title}` : "Create reminder"
     case "confirm.field": {
       const field =
@@ -185,11 +240,15 @@ export function buildCard(kind: string, payload: string): CardView | undefined {
   return {
     heading: describeKind(kind),
     title: titleFor(kind, args),
-    fields: keys.map((key) => ({
-      label: LABELS[key] ?? key,
-      value: plain(args[key]),
-      ...(BLOCK_FIELDS.has(key) ? { block: true } : {}),
-    })),
+    fields: keys.map((key) => {
+      const source = SOURCES[key]
+      return {
+        label: LABELS[key] ?? key,
+        value: fieldText(kind, key, args),
+        ...(BLOCK_FIELDS.has(key) ? { block: true } : {}),
+        ...(source ? { source } : {}),
+      }
+    }),
   }
 }
 

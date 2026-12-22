@@ -25,6 +25,19 @@ export function ledgerObligationUrl(obligationId: string): string {
   return `/ledger?obligation=${encodeURIComponent(obligationId)}`
 }
 
+/** Where a brief row leads: the replies list, the Ledger row, or the whole Ledger. */
+export function briefLineHref(
+  line: BriefMoreLine | BriefDeferredLine | BriefItemLine
+): string | null {
+  if (line.kind === "more") {
+    return line.ledger.type === "replies" ? "/ledger/replies" : "/ledger"
+  }
+  if (line.reply) return "/ledger/replies"
+  return line.ledger.type === "obligation"
+    ? ledgerObligationUrl(line.ledger.id)
+    : null
+}
+
 const BRIEF_URL = "/api/core/brief/latest"
 
 /**

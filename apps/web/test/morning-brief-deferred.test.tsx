@@ -95,12 +95,14 @@ test("lists every deferred obligation line as a Ledger link, in order", () => {
   ])
 })
 
-test("deferred rows carry no citation chip and stay out of the brief paragraph", () => {
+test("deferred rows carry no citation chip and stay out of the brief items", () => {
   show(briefWith(deferredLines))
 
   // Only the one cited body line has a document link.
   expect(container.querySelectorAll("a[href^='/documents/']")).toHaveLength(1)
-  expect(container.querySelector("p")?.textContent).not.toContain("Sed do")
+  const items = container.querySelector("[aria-label='Brief items']")
+  expect(items?.textContent).toContain("Lorem ipsum dolor sit amet.")
+  expect(items?.textContent).not.toContain("Sed do")
 })
 
 test("an extraction deferred line is a button in the Deferred list, after the obligation links", () => {
@@ -108,9 +110,9 @@ test("an extraction deferred line is a button in the Deferred list, after the ob
 
   const rows = [
     ...container.querySelectorAll(
-      "section[aria-labelledby='morning-brief-deferred-heading'] li"
+      "section[aria-labelledby='morning-brief-deferred-heading'] [role='listitem']"
     ),
-  ].map((li) => li.querySelector("a, button")?.tagName)
+  ].map((row) => row.querySelector("a, button")?.tagName)
   expect(rows).toEqual(["A", "A", "BUTTON"])
   expect(extractionRow()?.getAttribute("aria-label")).toBe(
     'Open confirm card: Confirm total: "$12.00"'
@@ -221,4 +223,52 @@ test("deferred section sits above the coverage line", () => {
   expect(text.indexOf("Deferred")).toBeLessThan(
     text.indexOf("Read 4 new messages")
   )
+})
+
+test("gives each line its own row, linking replies and the counted rest to the replies list", () => {
+  show(
+    briefWith([
+      {
+        kind: "overdue",
+        text: "Reply to Avery Quinn: Venue options, waiting 3 days",
+        reply: true,
+        ledger: { type: "obligation", id: "11" },
+        source: { documentId: "b".repeat(64), span: { start: 0, end: 4 } },
+      },
+      {
+        kind: "more",
+        text: "12 more replies",
+        count: 12,
+        ledger: { type: "replies" },
+      },
+      {
+        kind: "deferred",
+        text: "Waiting on Blair Stone: Roof quote, for 5 days",
+        reply: true,
+        ledger: { type: "obligation", id: "12" },
+      },
+      {
+        kind: "more",
+        text: "4 more",
+        count: 4,
+        ledger: { type: "ledger" },
+        deferred: true,
+      },
+    ])
+  )
+
+  const rows = (list: string) =>
+    [...container.querySelectorAll(`${list} [role='listitem']`)].map((row) => [
+      row.querySelector("a:not([href^='/documents/'])")?.getAttribute("href"),
+      row.textContent?.replace(/\d+$/, ""),
+    ])
+  expect(rows("[aria-label='Brief items']")).toEqual([
+    ["/ledger?obligation=10", "Lorem ipsum dolor sit amet."],
+    ["/ledger/replies", "Reply to Avery Quinn: Venue options, waiting 3 days"],
+    ["/ledger/replies", "12 more replies"],
+  ])
+  expect(rows("section")).toEqual([
+    ["/ledger/replies", "Waiting on Blair Stone: Roof quote, for 5 days"],
+    ["/ledger", "4 more"],
+  ])
 })

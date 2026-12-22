@@ -11,6 +11,7 @@ import {
   pendingIntents,
   propose,
   recordUndo,
+  rejectWithoutWriter,
   transition,
 } from "./intents"
 import type { IntentState, ProposeResult } from "./intents"
@@ -30,6 +31,7 @@ import {
   signedFileRoots,
 } from "./test-fixtures"
 import type { Setup } from "./test-fixtures"
+import { permissionTiers } from "./policy"
 
 // Asymmetric matchers are typed any; holding one as unknown keeps the literals typed.
 const anyString: unknown = expect.any(String)
@@ -1204,5 +1206,52 @@ describe("the audit trail", () => {
         "reason"
       ]
     ).toBe("not now")
+  })
+})
+
+describe("a kind with no writer (#1409)", () => {
+  const noCalendar = (s: Setup) => ({
+    ...s.policy,
+    hasWriter: (_kind: string, connector: string) => connector !== "calendar",
+  })
+
+  it("is rejected when proposed, and other connectors' kinds still wait for approval", () => {
+    const s = fresh()
+    const policy = noCalendar(s)
+    const at = (kind: "calendar.create" | "email.send") =>
+      propose(s.db, policy, { intent: sample(kind), origin: "proactive" })
+    const refused = at("calendar.create")
+    if (refused.ok || refused.code !== "forbidden")
+      throw new Error("expected forbidden")
+    expect(intentHistory(s.db, refused.intentId)?.at(-1)).toMatchObject({
+      to: "rejected",
+      reason: "no_writer",
+    })
+    expect(ok(at("email.send")).state).toBe("pending")
+  })
+
+  it("clears only the pending intents that cannot run, with an audited reason", () => {
+    const s = fresh()
+    const stuck = ok(
+      proposeKind(
+        s,
+        sample("calendar.create", { guests: ["guest@example.invalid"] })
+      )
+    ).intentId
+    const runnable = ok(proposeKind(s, sample("email.send"))).intentId
+    rejectWithoutWriter(s.db, noCalendar(s))
+    expect(pendingIntents(s.db).map((row) => row.id)).toEqual([runnable])
+    expect(intentHistory(s.db, stuck)?.at(-1)).toMatchObject({
+      from: "pending",
+      to: "rejected",
+      actor: "system",
+      reason: "no_writer",
+    })
+  })
+
+  it("is listed as forbidden in the permission table", () => {
+    const s = fresh()
+    const row = JSON.stringify(permissionTiers(s.db, noCalendar(s)))
+    expect(row).toContain('"no_writer"')
   })
 })
