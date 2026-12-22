@@ -53,6 +53,7 @@ describe("egressTargets", () => {
         "api.push.apple.com",
         "api.sandbox.push.apple.com",
         "beta-bridge.simplefin.org",
+        "drive-api.proton.me",
         "generativelanguage.googleapis.com",
         "gmail.googleapis.com",
         "lumo-api.proton.me",

@@ -32,6 +32,9 @@ strictDepBuilds: true
 # and raw image pixels, so the native module is never installed.
 ignoredOptionalDependencies:
   - "@napi-rs/canvas"
+  # The Proton Drive SDK reads photo metadata with these when it uploads; eido only reads (ADR 0022).
+  - exifreader
+  - "@xmldom/xmldom"
 # Patched versions of transitive dependencies with security advisories (#286, #292).
 overrides:
   brace-expansion: 5.0.12

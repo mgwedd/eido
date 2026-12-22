@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateProtonDriveSettings",
+  "description": "The Proton Drive folders the owner signed (ADR 0022), the whole replacement each time. Empty means nothing is read from Proton Drive.",
+  "type": "object",
+  "properties": {
+    "folders": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "proton-drive-folder.schema.json"
+      }
+    }
+  },
+  "required": ["folders"],
+  "additionalProperties": false
+}

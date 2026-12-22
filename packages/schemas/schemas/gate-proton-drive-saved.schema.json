@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateProtonDriveSaved",
+  "description": "Response of POST /proton-drive/complete once the signed folders are stored.",
+  "type": "object",
+  "properties": {
+    "saved": {
+      "const": true
+    }
+  },
+  "required": ["saved"],
+  "additionalProperties": false
+}

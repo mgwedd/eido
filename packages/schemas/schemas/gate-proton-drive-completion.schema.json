@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateProtonDriveCompletion",
+  "description": "Body of POST /proton-drive/complete: the folders exactly as prepared, the signed approval, and the secret half of each link the gate does not hold yet. The secrets go to the gate vault and are never returned, logged or hashed into an audit row.",
+  "type": "object",
+  "properties": {
+    "settings": {
+      "$ref": "gate-proton-drive-settings.schema.json"
+    },
+    "secrets": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "proton-drive-link-secret.schema.json"
+      }
+    },
+    "authorization": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "assertion": {
+          "$ref": "gate-webauthn-assertion.schema.json"
+        }
+      },
+      "required": ["id", "nonce", "assertion"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["settings", "secrets", "authorization"],
+  "additionalProperties": false
+}

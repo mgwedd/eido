@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateProtonDriveFolders",
+  "description": "Response of GET /proton-drive/folders on the data-plane socket: the signed folders core may ask for, without their links.",
+  "type": "object",
+  "properties": {
+    "folders": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "title": "GateProtonDriveFolderName",
+        "description": "A signed folder's id and the name the owner gave it.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          }
+        },
+        "required": ["id", "name"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["folders"],
+  "additionalProperties": false
+}

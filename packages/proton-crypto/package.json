@@ -1,0 +1,32 @@
+{
+  "name": "@eido/proton-crypto",
+  "version": "2.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./reader": "./src/reader.ts",
+    "./srp": "./src/srp.ts",
+    "./subtle/hash.ts": "./src/subtle/hash.ts",
+    "./subtle/hmac.ts": "./src/subtle/hmac.ts"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc -b",
+    "test": "vitest run --coverage",
+    "test:watch": "vitest --watch"
+  },
+  "dependencies": {
+    "bcryptjs": "3.0.3",
+    "openpgp": "6.3.2"
+  },
+  "devDependencies": {
+    "@eido/eslint-config": "workspace:*",
+    "@eido/typescript-config": "workspace:*",
+    "@types/node": "24.19.2",
+    "@vitest/coverage-v8": "5.0.5",
+    "eslint": "10.12.0",
+    "typescript": "5.9.3",
+    "vitest": "5.0.5"
+  }
+}

@@ -4,6 +4,8 @@
   "references": [
     { "path": "./packages/schemas" },
     { "path": "./packages/gate" },
+    { "path": "./packages/proton-crypto" },
+    { "path": "./packages/proton-drive" },
     { "path": "./packages/core" },
     { "path": "./packages/ui" },
     { "path": "./apps/web" }

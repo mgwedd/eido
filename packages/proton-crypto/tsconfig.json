@@ -1,0 +1,12 @@
+{
+  "extends": "@eido/typescript-config/base.json",
+  "compilerOptions": {
+    "composite": true,
+    "emitDeclarationOnly": true,
+    "outDir": "dist/types",
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "types": ["node"]
+  },
+  "include": ["src", "vitest.config.ts"]
+}

@@ -56,6 +56,14 @@ export const BASE_HOSTS: ReadonlyArray<{ host: string; reason: string }> = [
     reason:
       "Proton Pass, through pass-cli (packages/gate/src/internal/pass/pass-cli.ts)",
   },
+  // The owner's view-only folder links (ADR 0022). A file's content comes from storage hosts that
+  // Proton names in its answers and does not publish; the gate logs `proton_drive_unreachable`
+  // with the name when this list keeps one out.
+  {
+    host: "drive-api.proton.me",
+    reason:
+      "Proton Drive, through the folder reader (packages/proton-drive/src/http.ts)",
+  },
   // One host per vendor, from the list the gate refuses a bucket against (ADR 0012, decision 9).
   ...Object.values(INFERENCE_VENDOR_HOSTS).map((host) => ({
     host,

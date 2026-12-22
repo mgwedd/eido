@@ -11,6 +11,8 @@ packages/schemas       JSON Schema source of truth for intents and extractions; 
 packages/gate          tokens, policy, executor, audit (strict dependency allowlist)
 packages/core          connectors, sync, index, context assembly, inference queue
 packages/ui            shadcn/ui components (presentational)
+packages/proton-drive  reads a shared Proton Drive folder, in a process the gate starts (ADR 0022)
+packages/proton-crypto the reading half of @protontech/crypto, for the Proton Drive SDK
 packages/eslint-config shared ESLint config
 packages/typescript-config shared tsconfig bases
 services/              Python services for later waves: placeholder

@@ -9,6 +9,7 @@ import {
   createInferenceClient,
   createIntentClient,
   createFileClient,
+  createProtonDriveClient,
   createProtonMailClient,
   createAppleClient,
   createThingsClient,
@@ -20,6 +21,7 @@ import { assistantAsk } from "./assistant/ask"
 import { replyTracking } from "./assistant/replies"
 import { startAssistantWork } from "./assistant/work-poller"
 import { createFilesFacade } from "./connectors/files/reads"
+import { createProtonDriveSync } from "./connectors/proton-drive/sync"
 import { createMessagesSyncRuntime } from "./connectors/messages"
 import type { FilesFacade } from "./connectors/files/reads"
 import { createSimpleFinClient } from "./connectors/simplefin/client"
@@ -972,6 +974,9 @@ export function createDriveSyncRuntime(
 /** How long core waits to try again when the first entity could not be created. */
 export const FIRST_ENTITY_RETRY_INTERVAL_MS = 60_000
 
+/** How often core asks which Proton Drive folders are signed; each is listed far less often. */
+const PROTON_DRIVE_TICK_INTERVAL_MS = 5 * 60_000
+
 /** Runs `sync` now and every `intervalMs`, unref'd, and tracks the run in flight. */
 function startSyncTimer(
   sync: () => Promise<void>,
@@ -1614,6 +1619,19 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         return fileSyncRunning
       }, 60_000)
     : undefined
+  // Asks the gate for the signed folders each time; with none signed it does nothing more.
+  const protonDrive = createProtonDriveSync({
+    db,
+    drive: createProtonDriveClient({ socketPath: config.gateSocket }),
+    parser,
+    entityId: async () => (await profile.getDefaultEntityId()) ?? undefined,
+    onIngested,
+    log,
+  })
+  const protonDriveTimer = startSyncTimer(
+    protonDrive.tick,
+    PROTON_DRIVE_TICK_INTERVAL_MS
+  )
   const stopGmailSync = (): void => gmailTimer?.stop()
   const stopProtonSync = (): void => protonTimer?.stop()
   const confirmCard = createConfirmCardResolver({
@@ -1717,6 +1735,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       : { uploads: { db, parser, entities: profile, onIngested } }),
     close: async () => {
       fileTimer?.stop()
+      // Not waited for: a folder's first listing can take minutes.
+      protonDriveTimer.stop()
+      protonDrive.stop()
       await fileTimer?.inFlight()
       firstEntityTimer.stop()
       stopGmailSync()

@@ -62,6 +62,9 @@ export function formatDocumentSource(
   if (source === "google-drive" || source === "drive") {
     return "Drive"
   }
+  if (source === "proton-drive") {
+    return "Proton Drive"
+  }
   return formatSourceLabel(source)
 }
 

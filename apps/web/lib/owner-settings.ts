@@ -105,14 +105,19 @@ function reason(
 /** Calls an elevated route, asking for the passkey once when the session is not stepped up. */
 export async function callElevated<T>(
   path: string,
-  validate: (value: unknown) => ValidationResult<T>
+  validate: (value: unknown) => ValidationResult<T>,
+  body?: unknown
 ): Promise<ElevatedResult<T>> {
-  let outcome = await callGate(path, validate, { method: "POST" })
+  const request = {
+    method: "POST",
+    ...(body === undefined ? {} : { body }),
+  } as const
+  let outcome = await callGate(path, validate, request)
   if (outcome.kind === "step-up") {
     const elevated = await stepUp()
     if (elevated.kind !== "ok")
       return { status: "failed", message: reason(elevated) }
-    outcome = await callGate(path, validate, { method: "POST" })
+    outcome = await callGate(path, validate, request)
   }
   return outcome.kind === "ok"
     ? { status: "ok", value: outcome.value }

@@ -1,5 +1,8 @@
 import type {
   GateFileRoots,
+  GateProtonDriveContent,
+  GateProtonDriveFolders,
+  GateProtonDriveListing,
   GateLocalFileRequest,
   GateFileHelperResponse,
 } from "@eido/schemas"
@@ -12,6 +15,9 @@ import {
   validateGateAppleEventList,
   validateGateAppleReminderList,
   validateGateFileRoots,
+  validateGateProtonDriveContent,
+  validateGateProtonDriveFolders,
+  validateGateProtonDriveListing,
   validateGateFileHelperResponse,
   validateGateAuditRecordResult,
   validateGateConnectorHealth,
@@ -781,6 +787,49 @@ export function createFileClient(options: IntentClientOptions): FileClient {
         [200],
         validateGateFileHelperResponse,
         "GateFileHelperResponse"
+      ),
+  }
+}
+
+/** Read-only access to the owner's signed Proton Drive folders (ADR 0022). */
+export interface ProtonDriveClient {
+  folders(): Promise<GateProtonDriveFolders>
+  list(folder: string): Promise<GateProtonDriveListing>
+  read(folder: string, file: string): Promise<GateProtonDriveContent>
+}
+
+/**
+ * The default call limit is above the gate's own for a folder it has to open and list first
+ * (`internal/proton-drive/reader.ts`), so a listing the gate still waits for is not given up on.
+ */
+export function createProtonDriveClient(
+  options: IntentClientOptions
+): ProtonDriveClient {
+  const config = {
+    socketPath: options.socketPath,
+    timeoutMs: options.timeoutMs ?? 9 * 60_000,
+  }
+  return {
+    folders: async () =>
+      expect(
+        await call(config, "GET", "/proton-drive/folders"),
+        [200],
+        validateGateProtonDriveFolders,
+        "GateProtonDriveFolders"
+      ),
+    list: async (folder) =>
+      expect(
+        await call(config, "POST", "/proton-drive/list", { folder }),
+        [200],
+        validateGateProtonDriveListing,
+        "GateProtonDriveListing"
+      ),
+    read: async (folder, file) =>
+      expect(
+        await call(config, "POST", "/proton-drive/read", { folder, file }),
+        [200],
+        validateGateProtonDriveContent,
+        "GateProtonDriveContent"
       ),
   }
 }

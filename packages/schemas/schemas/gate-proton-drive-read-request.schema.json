@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateProtonDriveReadRequest",
+  "description": "Body of POST /proton-drive/read: one file the folder's last listing met.",
+  "type": "object",
+  "properties": {
+    "folder": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "file": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400,
+      "pattern": "^[A-Za-z0-9_=~-]+$"
+    }
+  },
+  "required": ["folder", "file"],
+  "additionalProperties": false
+}

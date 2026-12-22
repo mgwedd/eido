@@ -30,6 +30,8 @@ var SENSITIVE_SEGMENTS = [
   "assistant",
   // The Proton Pass settings and item titles (ADR 0021).
   "pass",
+  // The Proton Drive folders and file names (ADR 0022).
+  "proton-drive",
   "push",
   "approve",
   "sign",

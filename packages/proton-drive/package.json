@@ -1,0 +1,27 @@
+{
+  "name": "@eido/proton-drive",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc -b",
+    "test": "vitest run --coverage",
+    "test:watch": "vitest --watch"
+  },
+  "dependencies": {
+    "@protontech/crypto": "workspace:@eido/proton-crypto@*",
+    "@protontech/drive-sdk": "0.25.0"
+  },
+  "devDependencies": {
+    "@eido/eslint-config": "workspace:*",
+    "@eido/typescript-config": "workspace:*",
+    "@types/node": "24.19.2",
+    "@vitest/coverage-v8": "5.0.5",
+    "bcryptjs": "3.0.3",
+    "eslint": "10.12.0",
+    "openpgp": "6.3.2",
+    "typescript": "5.9.3",
+    "vitest": "5.0.5"
+  }
+}

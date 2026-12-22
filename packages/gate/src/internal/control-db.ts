@@ -368,6 +368,15 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      payload_hash TEXT NOT NULL,
      approval_id TEXT NOT NULL REFERENCES control_approvals(id)
    ) STRICT;`,
+  // The owner-signed Proton Drive folders (ADR 0022). Read only after their policy.set approval on
+  // target proton-drive, its audit row and the chain verify, and only if it is the latest. Holds
+  // the public half of each share link and no secret.
+  `CREATE TABLE approved_proton_drive (
+     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+     payload_json TEXT NOT NULL,
+     payload_hash TEXT NOT NULL,
+     approval_id TEXT NOT NULL REFERENCES control_approvals(id)
+   ) STRICT;`,
 ]
 
 function userVersion(db: DatabaseSync): number {

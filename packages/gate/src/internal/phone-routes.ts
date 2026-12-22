@@ -129,6 +129,12 @@ import {
   passItemsRoute,
   preparePassRoute,
 } from "./pass/routes"
+import {
+  completeDriveRoute,
+  getDrive,
+  lookDriveRoute,
+  prepareDriveRoute,
+} from "./proton-drive/routes"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -244,6 +250,10 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/pass/complete", tier: "signed" },
   { method: "POST", path: "/pass/items", tier: "elevated" },
   { method: "POST", path: "/pass/check", tier: "elevated" },
+  { method: "GET", path: "/proton-drive", tier: "session" },
+  { method: "POST", path: "/proton-drive/prepare", tier: "session" },
+  { method: "POST", path: "/proton-drive/complete", tier: "signed" },
+  { method: "POST", path: "/proton-drive/look", tier: "elevated" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
@@ -523,6 +533,14 @@ function route(
       return passItemsRoute(state)
     case "/pass/check":
       return passCheckRoute(state)
+    case "/proton-drive":
+      return getDrive(state)
+    case "/proton-drive/prepare":
+      return prepareDriveRoute(request, state)
+    case "/proton-drive/complete":
+      return completeDriveRoute(request, state)
+    case "/proton-drive/look":
+      return lookDriveRoute(request, state)
     // Vendor API keys (#1075, ADR 0012): the control listener's handlers, shared. The key is in
     // the request body only; it goes to the vault and is never returned or logged.
     case "/inference/keys/prepare":

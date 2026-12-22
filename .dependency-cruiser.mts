@@ -122,6 +122,27 @@ const config: IConfiguration = {
       to: { path: "(^|/)(packages|apps)/", pathNot: "(^|/)packages/ui/" },
     },
     {
+      name: "proton-drive-stays-in-its-process",
+      comment:
+        "Proton's SDK and the OpenPGP code under it run only in the process the gate starts (ADR 0022). Nothing imports packages/proton-drive, and only it imports packages/proton-crypto.",
+      severity: "error",
+      from: { pathNot: "(^|/)packages/proton-(drive|crypto)/" },
+      to: {
+        path: "(^|/)(packages/proton-(drive|crypto)|@protontech/[^/]+)/",
+      },
+    },
+    {
+      name: "proton-packages-import-no-other",
+      comment:
+        "packages/proton-drive and packages/proton-crypto import no other workspace package.",
+      severity: "error",
+      from: { path: "(^|/)packages/proton-(drive|crypto)/" },
+      to: {
+        path: "(^|/)(packages|apps)/",
+        pathNot: "(^|/)packages/proton-(drive|crypto)/",
+      },
+    },
+    {
       name: "no-circular",
       comment: "No circular dependencies.",
       severity: "error",

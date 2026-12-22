@@ -12,6 +12,7 @@ import type { NotRunOutcome } from "./execution-outcome"
 import type { MessagesReader } from "../messages/reader-client"
 import type { AssistantSurface } from "@eido/schemas"
 import type { PassCli } from "../pass/pass-cli"
+import type { DriveReader } from "../proton-drive/reader"
 
 export type PhoneState = {
   db: DatabaseSync
@@ -56,4 +57,6 @@ export type PhoneState = {
   pass?: PassCli
   /** Whether the Mac names a Proton Pass CLI at all. */
   passConfigured?: boolean
+  /** Reads the owner's signed Proton Drive folders (ADR 0022). */
+  drive?: DriveReader
 }
