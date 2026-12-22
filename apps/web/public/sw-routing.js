@@ -28,6 +28,8 @@ var SENSITIVE_SEGMENTS = [
   "permissions",
   // The assistant connector's signed access table (ADR 0019).
   "assistant",
+  // The Proton Pass settings and item titles (ADR 0021).
+  "pass",
   "push",
   "approve",
   "sign",
