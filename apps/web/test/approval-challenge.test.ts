@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import {
+  buildBatchChallenge,
   buildChallenge,
   shortHash,
   toBase64url,
@@ -37,6 +38,30 @@ describe("buildChallenge against the gate's shared vectors", () => {
     if (first === undefined) throw new Error("no vectors")
     const other = await buildChallenge({ ...first, nonce: "m".repeat(43) })
     expect(Buffer.from(other).toString("hex")).not.toBe(first.challengeHex)
+  })
+})
+
+const batch = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../packages/schemas/vectors/approval-batch-challenge-vectors.json",
+      import.meta.url
+    ),
+    "utf8"
+  )
+) as {
+  vectors: {
+    id: string
+    items: { payloadHash: string; intentId: string; nonce: string }[]
+    challenge: string
+  }[]
+} // test fixture owned by this repo, not external input
+
+describe("buildBatchChallenge against the gate's shared vectors", () => {
+  it.each(batch.vectors)("matches $id", async (vector) => {
+    expect(toBase64url(await buildBatchChallenge(vector.items))).toBe(
+      vector.challenge
+    )
   })
 })
 

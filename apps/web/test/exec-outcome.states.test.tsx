@@ -65,6 +65,13 @@ const clickRetry = (container: HTMLElement) => {
 
 describeStates("Did not run section", [
   {
+    state: "approved in a batch but never run",
+    render: section([{ ...refusedRow, code: "not_started" }]),
+    role: "status",
+    selector: "[data-outcome-text]",
+    message: "Approved, but it never ran. Nothing was sent.",
+  },
+  {
     state: "refused",
     render: section([refusedRow]),
     role: "status",

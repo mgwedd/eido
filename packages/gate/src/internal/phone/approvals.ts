@@ -91,15 +91,53 @@ function executionOutcome(
  */
 const executionInFlight = new WeakMap<DatabaseSync, Set<string>>()
 
+function runningIn(db: DatabaseSync): Set<string> {
+  const active = executionInFlight.get(db)
+  if (active !== undefined) return active
+  const running = new Set<string>()
+  executionInFlight.set(db, running)
+  return running
+}
+
+/** Whether an approved write is running, or waiting its turn in a batch. */
+export function isExecuting(db: DatabaseSync, id: string): boolean {
+  return executionInFlight.get(db)?.has(id) ?? false
+}
+
+/**
+ * Runs several approved writes one after another. All of them count as running from this call, so
+ * neither a retry nor the not-run list touches one that is waiting its turn. A write that fails,
+ * or throws, does not stop the rest. `done` never rejects; `outcomes` fills as they finish.
+ */
+export function runInOrder(
+  state: PhoneState,
+  ids: readonly string[],
+  execute: (id: string) => Promise<ExecutionResult>
+): { done: Promise<void>; outcomes: ReadonlyMap<string, ExecutionOutcome> } {
+  const running = runningIn(state.db)
+  for (const id of ids) running.add(id)
+  const outcomes = new Map<string, ExecutionOutcome>()
+  const run = async () => {
+    for (const id of ids) {
+      try {
+        outcomes.set(id, await runApproved(state, id, execute))
+      } catch {
+        // What the write did is not known, which is what the owner is told.
+        outcomes.set(id, "unknown")
+        void state.push?.notifyExecution("unknown").catch(() => undefined)
+      }
+    }
+  }
+  return { done: run(), outcomes }
+}
+
 /** Runs the approved write and maps the executor's answer; the intent counts as running until it answers. */
 async function runApproved(
   state: PhoneState,
   id: string,
   execute: (id: string) => Promise<ExecutionResult>
 ): Promise<ExecutionOutcome> {
-  const active = executionInFlight.get(state.db)
-  const running = active ?? new Set<string>()
-  if (active === undefined) executionInFlight.set(state.db, running)
+  const running = runningIn(state.db)
   running.add(id)
   try {
     const outcome = executionOutcome(state, id, await execute(id))
@@ -387,7 +425,7 @@ export async function retry(
       "this intent is not an approved write waiting to run"
     )
   }
-  if (executionInFlight.get(state.db)?.has(id)) {
+  if (isExecuting(state.db, id)) {
     return apiError(409, "already_decided", "this write is already running")
   }
   try {

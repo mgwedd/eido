@@ -1,0 +1,143 @@
+// @vitest-environment happy-dom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import type { GatePrepareApproval } from "@eido/schemas"
+import { QueueView } from "../components/queue-view"
+import { hashOf, press, ready, stubBatchGate, tick } from "./batch-gate-stub"
+import { batchQueue } from "./fixtures/queue-batch"
+import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
+
+;(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+  }: {
+    href: string
+    children: React.ReactNode
+  }) => <a href={href}>{children}</a>,
+}))
+
+const signBatch = vi.hoisted(() => vi.fn())
+vi.mock(
+  "../lib/approval/batch",
+  async (importOriginal: () => Promise<object>) => ({
+    ...(await importOriginal()),
+    signBatch,
+  })
+)
+
+let container: HTMLElement
+let root: Root
+let fetchMock: ReturnType<typeof stubBatchGate>
+
+beforeEach(async () => {
+  container = document.createElement("div")
+  document.body.appendChild(container)
+  root = createRoot(container)
+  fetchMock = stubBatchGate()
+  signBatch.mockReturnValue(new Promise(() => {}))
+  act(() => root.render(<QueueView />))
+  await until("Approve several")
+  await step(() => press(container, "Approve several"))
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  signBatch.mockReset()
+  vi.unstubAllGlobals()
+})
+
+async function step(action: () => void) {
+  await act(async () => {
+    action()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+const until = (text: string) =>
+  waitUntil(() => ready(container, text), `"${text}" never became ready`)
+
+const prepareCalls = () =>
+  fetchMock.mock.calls
+    .map(([url]) => url)
+    .filter((url) => url.endsWith("/nonce"))
+
+async function review() {
+  // Ticked newest first: the batch must still go in queue order.
+  await step(() => tick(container, "reminder-2"))
+  await step(() => tick(container, "todo-1"))
+  await step(() => press(container, "Review 2"))
+  await until("Approve 2 with passkey")
+}
+
+describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
+  test("is not offered when only one waiting proposal may be batched", async () => {
+    stubBatchGate({ intents: batchQueue.slice(1) })
+    act(() => root.render(<QueueView key="one-eligible" />))
+    await waitUntil(
+      () => container.querySelector("article h2") !== null,
+      "the queue never loaded"
+    )
+    expect(container.textContent).not.toContain("Approve several")
+  })
+
+  test("a proposal the gate did not mark cannot be ticked", async () => {
+    await step(() => tick(container, "mail-3"))
+    await step(() => tick(container, "todo-1"))
+    expect(ready(container, "Review 1 selected")).toBe(false)
+    expect(container.textContent).toContain("one at a time")
+  })
+
+  test("the review shows every field of every proposal before signing", async () => {
+    await review()
+    const cards = [...container.querySelectorAll("ol article")].map((card) =>
+      [...card.querySelectorAll("dt, dd")].map((node) => node.textContent)
+    )
+    expect(cards).toEqual([
+      [
+        "Title",
+        "Call the plumber",
+        "Notes",
+        "Ask about the deposit.",
+        "tags",
+        "home",
+      ],
+      ["Title", "Buy stamps", "List", "Errands"],
+    ])
+    expect(signBatch).not.toHaveBeenCalled()
+  })
+
+  test("signs exactly what was reviewed, in queue order", async () => {
+    await review()
+    await step(() => press(container, "Approve 2 with passkey"))
+    const [items] = signBatch.mock.calls[0] as [GatePrepareApproval[]]
+    expect(
+      items.map(({ intentId, payloadHash, nonce }) => [
+        intentId,
+        payloadHash,
+        nonce,
+      ])
+    ).toEqual([
+      ["todo-1", hashOf("todo-1"), "a".repeat(43)],
+      ["reminder-2", hashOf("reminder-2"), "b".repeat(43)],
+    ])
+  })
+
+  test("Back keeps the selection and reviewing again prepares fresh nonces", async () => {
+    await review()
+    const before = prepareCalls().length
+    await step(() => press(container, "Back"))
+    await step(() => press(container, "Review 2"))
+    await until("Approve 2 with passkey")
+    expect(prepareCalls().slice(before)).toEqual([
+      "/api/gate/approvals/todo-1/nonce",
+      "/api/gate/approvals/reminder-2/nonce",
+    ])
+  })
+})
