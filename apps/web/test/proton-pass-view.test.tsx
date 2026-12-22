@@ -1,0 +1,268 @@
+// @vitest-environment happy-dom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import type { GatePassView } from "@eido/schemas"
+import { ProtonPassView } from "../components/proton-pass-view"
+import { FakeCredential, stubPasskey } from "./admin-webauthn"
+import {
+  json,
+  preparedSettings,
+  stubOwnerGate,
+  type GateCall,
+} from "./owner-gate"
+
+;(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true
+
+const TOKEN = "pst_synthetic::key-0123456789"
+const EMPTY: GatePassView = {
+  cli: "ready",
+  tokenSet: false,
+  verified: true,
+  settings: { token: "keep", keys: [] },
+}
+const WITH_TOKEN: GatePassView = {
+  ...EMPTY,
+  tokenSet: true,
+  settings: { token: "set", tokenExpiresOn: "2099-01-01", keys: [] },
+}
+const LUMO = {
+  vendor: "lumo" as const,
+  shareId: "share-1",
+  itemId: "item-1",
+  field: "password",
+  title: "Lumo API",
+}
+const ITEMS = {
+  items: [
+    {
+      shareId: "share-1",
+      itemId: "item-1",
+      vault: "eido",
+      title: "Lumo API",
+    },
+  ],
+}
+
+let container: HTMLElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
+afterEach(() => {
+  act(() => {
+    root.unmount()
+  })
+  container.remove()
+  vi.unstubAllGlobals()
+})
+
+/** Renders the page against a gate that shows `view` and saves what is signed. */
+async function open(
+  view: GatePassView,
+  answers: Parameters<typeof stubOwnerGate>[0] = {}
+): Promise<GateCall[]> {
+  stubPasskey(() => Promise.resolve(new FakeCredential()))
+  const calls = stubOwnerGate({
+    "/pass": json(200, view),
+    "/pass/prepare": (call) =>
+      json(200, preparedSettings("proton-pass", call.body)),
+    "/pass/complete": json(200, { saved: true }),
+    ...answers,
+  })
+  await act(async () => {
+    root.render(<ProtonPassView />)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  return calls
+}
+
+const text = () => container.textContent ?? ""
+const button = (name: string) => {
+  const found = [...container.querySelectorAll("button")].find(
+    (candidate) => candidate.textContent === name
+  )
+  if (found === undefined) throw new Error(`no button named ${name}`)
+  return found
+}
+async function press(name: string) {
+  await act(async () => {
+    button(name).click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+}
+function type(input: Element | null, value: string) {
+  if (
+    !(input instanceof HTMLInputElement) &&
+    !(input instanceof HTMLSelectElement)
+  )
+    throw new Error("no such field")
+  const proto =
+    input instanceof HTMLInputElement
+      ? HTMLInputElement.prototype
+      : HTMLSelectElement.prototype
+  act(() => {
+    Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(input, value)
+    input.dispatchEvent(
+      new Event(input instanceof HTMLInputElement ? "input" : "change", {
+        bubbles: true,
+      })
+    )
+  })
+}
+const tokenField = () =>
+  container.querySelector<HTMLInputElement>("input[type=password]")
+const sent = (calls: GateCall[], path: string) =>
+  calls.filter((call) => call.path === path).map((call) => call.body)
+
+describe("the access token", () => {
+  test("is signed with its date, sent once and cleared from the field", async () => {
+    const calls = await open(EMPTY)
+    expect(text()).toContain("None")
+    type(tokenField(), `PROTON_PASS_PERSONAL_ACCESS_TOKEN=${TOKEN}`)
+    type(container.querySelector("input[type=date]"), "2027-03-01")
+    await press("Sign and save token")
+    const settings = { token: "set", tokenExpiresOn: "2027-03-01", keys: [] }
+    expect(sent(calls, "/pass/prepare")).toEqual([settings])
+    expect(sent(calls, "/pass/complete")).toMatchObject([
+      { settings, token: TOKEN },
+    ])
+    expect(tokenField()?.value).toBe("")
+    expect(text()).toContain("Signed and saved.")
+    expect(container.innerHTML).not.toContain(TOKEN)
+  })
+
+  test("is not sent when it is something else, or has no date", async () => {
+    const calls = await open(EMPTY)
+    type(tokenField(), "hunter2-hunter2")
+    await press("Sign and save token")
+    expect(text()).toContain("It starts with pst_.")
+    type(tokenField(), TOKEN)
+    await press("Sign and save token")
+    expect(text()).toContain("Give the expiry date")
+    expect(sent(calls, "/pass/prepare")).toEqual([])
+  })
+
+  test("can be removed, which also stops every read from Pass", async () => {
+    const calls = await open(WITH_TOKEN)
+    expect(text()).toContain("Expires on 2099-01-01.")
+    await press("Remove the token")
+    expect(sent(calls, "/pass/complete")).toMatchObject([
+      { settings: { token: "remove", keys: [] } },
+    ])
+  })
+})
+
+describe("the vendor keys", () => {
+  test("are picked from the token's items by title and signed by id", async () => {
+    const calls = await open(WITH_TOKEN, { "/pass/items": json(200, ITEMS) })
+    expect(button("Sign and save").disabled).toBe(true)
+    await press("Choose from Proton Pass")
+    const select = container.querySelector(
+      "select[aria-label='Item with the Lumo key']"
+    )
+    expect(select?.textContent).toContain("Lumo API (eido)")
+    type(select, "share-1/item-1")
+    await press("Sign and save")
+    expect(sent(calls, "/pass/prepare")).toEqual([
+      { token: "keep", tokenExpiresOn: "2099-01-01", keys: [LUMO] },
+    ])
+  })
+
+  test("name another field, never an empty one, and can go back to not from Pass", async () => {
+    const calls = await open({
+      ...WITH_TOKEN,
+      settings: { ...WITH_TOKEN.settings, keys: [LUMO] },
+    })
+    const field = () =>
+      [...container.querySelectorAll("input")].find(
+        (input) => input.type === "text" || input.getAttribute("type") === null
+      ) ?? null
+    type(field(), "")
+    expect(button("Sign and save").disabled).toBe(true)
+    type(field(), "API key")
+    expect(button("Test").disabled).toBe(true)
+    await press("Sign and save")
+    expect(sent(calls, "/pass/prepare")).toMatchObject([
+      { keys: [{ ...LUMO, field: "API key" }] },
+    ])
+    type(
+      container.querySelector("select[aria-label='Item with the Lumo key']"),
+      ""
+    )
+    await press("Sign and save")
+    expect(sent(calls, "/pass/prepare")[1]).toMatchObject({ keys: [] })
+  })
+
+  test("are tested with a word for each", async () => {
+    await open(
+      {
+        ...WITH_TOKEN,
+        settings: { ...WITH_TOKEN.settings, keys: [LUMO] },
+      },
+      {
+        "/pass/check": json(200, {
+          results: [{ vendor: "lumo", status: "not_readable" }],
+        }),
+      }
+    )
+    await press("Test")
+    expect(text()).toContain("Lumo: the item or field could not be read")
+  })
+
+  test("say why the list could not be read, or that it is empty", async () => {
+    const answers = [
+      json(503, {
+        code: "unavailable",
+        message: "Proton Pass refused the access token",
+      }),
+      json(200, { items: [] }),
+    ]
+    await open(WITH_TOKEN, {
+      "/pass/items": () => answers.shift() ?? json(500, {}),
+    })
+    await press("Choose from Proton Pass")
+    expect(text()).toContain("Not done: Proton Pass refused the access token.")
+    await press("Choose from Proton Pass")
+    expect(text()).toContain("The token sees no items.")
+  })
+})
+
+describe("what stops it", () => {
+  test.each([
+    [{ ...WITH_TOKEN, cli: "not_set_up" as const }, "is not set up on the Mac"],
+    [{ ...WITH_TOKEN, cli: "refused" as const }, "The gate refused pass-cli"],
+    [EMPTY, "None"],
+  ])("offers no list to choose from: %#", async (view, line) => {
+    await open(view)
+    expect(text()).toContain(line)
+    expect(button("Choose from Proton Pass").disabled).toBe(true)
+  })
+
+  test("says when the stored settings do not verify", async () => {
+    await open({ ...EMPTY, verified: false })
+    expect(text()).toContain("nothing is read from Proton Pass")
+  })
+
+  test("offers another try when the gate does not answer", async () => {
+    const answers = [json(500, {}), json(200, EMPTY)]
+    await open(EMPTY, { "/pass": () => answers.shift() ?? json(500, {}) })
+    expect(text()).toContain("could not be read")
+    await press("Retry")
+    expect(text()).toContain("Access token")
+  })
+
+  test("says the gate is unreachable", async () => {
+    stubOwnerGate({})
+    await act(async () => {
+      root.render(<ProtonPassView />)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(text()).toContain("Check that Tailscale is connected.")
+  })
+})

@@ -5,7 +5,7 @@ import {
 } from "@eido/schemas"
 import type { GatePassSettings } from "@eido/schemas"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { canonicalize, payloadHash } from "../canonical"
 import type { GateRequest, Reply } from "../http"
 import { getInferenceCapabilities } from "../inference/routes"
@@ -32,8 +32,8 @@ import type { PassRouteState } from "./routes"
 import { passSettings } from "./settings"
 import { passVendors, vendorKey } from "./vendor-keys"
 
-const SECRET = "sk-from-pass-0123456789"
-const OLD_KEY = "sk-from-the-vault-0123456789"
+const SECRET = "key-from-pass-0123456789"
+const OLD_KEY = "key-from-the-vault-0123456789"
 
 const KEYS: GatePassSettings["keys"] = [
   {
@@ -249,6 +249,20 @@ describe("the settings ceremony", () => {
     expect(status(await sign(SET, FAKE_TOKEN))).toBe(503)
     delete state.vault
     expect(status(await sign(SET, FAKE_TOKEN))).toBe(503)
+  })
+
+  it("says so when the vault does not take the token", async () => {
+    vi.spyOn(vault, "set").mockRejectedValue(new Error(FAKE_TOKEN))
+    const reply = await sign(SET, FAKE_TOKEN)
+    expect(reply).toEqual({
+      status: 503,
+      body: {
+        code: "unavailable",
+        message: "the vault did not take the change",
+      },
+    })
+    vi.spyOn(vault, "get").mockRejectedValue(new Error("locked"))
+    expect(status(await getPass(state))).toBe(503)
   })
 
   it("removes the token and its session, after which nothing is read", async () => {

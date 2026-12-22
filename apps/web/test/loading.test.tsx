@@ -30,6 +30,7 @@ import QueueLoading from "../app/(shell)/queue/loading"
 import AssistantAccessLoading from "../app/(shell)/settings/assistant/loading"
 import FolderLoading from "../app/(shell)/settings/folders/loading"
 import SettingsLoading from "../app/(shell)/settings/loading"
+import PassLoading from "../app/(shell)/settings/pass/loading"
 import RecoveryLoading from "../app/(shell)/settings/recovery/loading"
 
 ;(
@@ -71,6 +72,7 @@ const ROUTES = {
   settings: SettingsLoading,
   "settings/assistant": AssistantAccessLoading,
   "settings/folders": FolderLoading,
+  "settings/pass": PassLoading,
   "settings/recovery": RecoveryLoading,
   admin: AdminStatusLoading,
   "admin/connectors": AdminConnectorsLoading,

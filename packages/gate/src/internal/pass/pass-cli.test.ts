@@ -7,7 +7,7 @@ import type { FakePass } from "./fake-pass-cli.test-support"
 import { createPassCli, PASS_TOKEN_KEY, PassError } from "./pass-cli"
 import type { PassCli } from "./pass-cli"
 
-const SECRET = "sk-secret-value-0123456789"
+const SECRET = "key-secret-value-0123456789"
 const REFERENCE = { shareId: "share-1", itemId: "item-1", field: "password" }
 
 let fake: FakePass

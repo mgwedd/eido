@@ -128,10 +128,15 @@ export async function completePassRoute(
       return apiError(400, "invalid_request", error.message)
     return apiError(409, "already_decided", "the change was refused")
   }
-  if (token !== undefined) await state.vault.set(PASS_TOKEN_KEY, token)
-  if (settings.token === "remove") await state.vault.delete(PASS_TOKEN_KEY)
-  // The next read signs in with the new token, and a removed one leaves no session behind.
-  if (settings.token !== "keep") await state.pass?.forget()
+  try {
+    if (token !== undefined) await state.vault.set(PASS_TOKEN_KEY, token)
+    if (settings.token === "remove") await state.vault.delete(PASS_TOKEN_KEY)
+    // The next read signs in with the new token, and a removed one leaves no session behind.
+    if (settings.token !== "keep") await state.pass?.forget()
+  } catch {
+    // The page reads `tokenSet` again, so the owner sees what the vault holds now.
+    return apiError(503, "unavailable", "the vault did not take the change")
+  }
   const body: GatePassSaved = { saved: true }
   return { status: 200, body }
 }
