@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AdminConnectorsView } from "../components/admin-connectors-view"
+import { repinConnector } from "../lib/connector-repin"
 import { CONNECTOR_CATALOG } from "../lib/connectors"
 import { AdminProvider } from "../components/admin-step-up"
 import { FAKE_ASSERTION, FakeCredential, stubPasskey } from "./admin-webauthn"
@@ -20,11 +21,18 @@ import {
   googlePrepared,
   json,
   protonMail,
+  protonRemoved,
   protonWithPassword,
   sealedHealth,
+  simplefin,
+  simplefinDegraded,
+  simplefinDrifted,
   things,
   type Call,
 } from "./fixtures/admin-connectors"
+
+vi.mock("../lib/connector-repin", () => ({ repinConnector: vi.fn() }))
+const repin = vi.mocked(repinConnector)
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -52,6 +60,7 @@ beforeEach(() => {
   document.body.appendChild(container)
   root = createRoot(container)
   navigate.mockReset()
+  repin.mockReset()
 })
 
 afterEach(() => {
@@ -184,24 +193,18 @@ describe("reading", () => {
     expect(button(card("Drive"), "Connect with Google")).toBeTruthy()
     expect(() => button(card("Drive"), "Remove")).toThrow()
     expect(card("Proton (Bridge)").textContent).toContain("Connected")
-    expect(card("Proton (Bridge)").textContent).toContain(
-      "Changing the pin deletes the stored Bridge password."
-    )
-    expect(card("SimpleFIN").textContent).toContain("Wave 1")
     expect(card("SimpleFIN").textContent).toContain("Not connected")
     expect(card("Local folders").textContent).toContain("3 folders")
     expect(card("Local folders").querySelector("a")?.getAttribute("href")).toBe(
       "/settings/folders/edit"
     )
     expect(card("Gmail").textContent).not.toContain("owner@example.invalid")
-    expect(card("Proton (Bridge)").textContent).not.toContain("Password stored")
   })
 
-  it("shows Bridge Password stored and Gmail account email when reported (#672)", async () => {
-    stubGate([gmailWithAccount, protonWithPassword])
+  it("shows the Gmail account email when reported (#672)", async () => {
+    stubGate([gmailWithAccount])
     await render()
     expect(card("Gmail").textContent).toContain("owner@example.invalid")
-    expect(card("Proton (Bridge)").textContent).toContain("Password stored")
   })
 
   it("leaves the folder count out when it cannot be read", async () => {
@@ -548,6 +551,115 @@ describe("Gmail read-only client", () => {
   })
 })
 
+describe("connected or not (#1393)", () => {
+  const passwords = (scope: ParentNode) =>
+    scope.querySelectorAll('input[type="password"]').length
+
+  it.each([
+    ["Proton (Bridge)", "Replace password or pin", protonWithPassword],
+    ["SimpleFIN", "Replace setup token", simplefin],
+  ])(
+    "%s says Connected and keeps its field away until %s, and Cancel hides it again",
+    async (title, replace, connector) => {
+      stubGate([connector])
+      await render()
+      expect(card(title).textContent).toContain("Connected")
+      expect(card(title).querySelectorAll("input")).toHaveLength(0)
+      await click(card(title), replace)
+      expect(passwords(card(title))).toBe(1)
+      expect(card(title).textContent).toContain(
+        "This replaces the stored credential."
+      )
+      await click(card(title), "Cancel")
+      expect(card(title).querySelectorAll("input")).toHaveLength(0)
+    }
+  )
+
+  it("keeps the field away for a stored credential whose reads fail", async () => {
+    stubGate([simplefinDegraded])
+    await render()
+    expect(card("SimpleFIN").textContent).toContain("Degraded")
+    expect(passwords(card("SimpleFIN"))).toBe(0)
+  })
+
+  it("reads Not connected and asks for the credential when the vault holds none, whatever the row says", async () => {
+    stubGate([protonRemoved])
+    await render()
+    const bridge = card("Proton (Bridge)")
+    expect(bridge.textContent).toContain("Not connected")
+    expect(passwords(bridge)).toBe(1)
+    expect(() => button(bridge, "Remove")).toThrow()
+    expect(bridge.textContent).not.toContain("This replaces")
+  })
+
+  it("offers the re-pin, not the token field, on a connector waiting for one", async () => {
+    stubGate([simplefinDrifted])
+    await render()
+    const simplefinCard = card("SimpleFIN")
+    expect(simplefinCard.textContent).toContain("Needs review")
+    expect(simplefinCard.textContent).toContain("simplefin.listAccounts")
+    expect(button(simplefinCard, "Review and re-pin")).toBeTruthy()
+    expect(passwords(simplefinCard)).toBe(0)
+  })
+
+  it("reads the list again after the re-pin, so the card turns Connected", async () => {
+    repin.mockResolvedValueOnce({ ok: true })
+    let pinned = false
+    stubGate([], {
+      "GET /connector-settings": () => {
+        const connectors = [pinned ? simplefin : simplefinDrifted]
+        pinned = true
+        return json(200, { connectors })
+      },
+    })
+    await render()
+    await click(card("SimpleFIN"), "Review and re-pin")
+    await settle()
+    expect(repin).toHaveBeenCalledWith("simplefin", simplefinDrifted.drift)
+    expect(card("SimpleFIN").textContent).toContain("Connected")
+    expect(() => button(card("SimpleFIN"), "Review and re-pin")).toThrow()
+  })
+
+  it("offers Proton Calendar's re-pin on the Bridge card", async () => {
+    stubGate([
+      protonWithPassword,
+      { ...simplefinDrifted, name: "proton-calendar" },
+    ])
+    await render()
+    expect(
+      card("Proton (Bridge)").querySelector(
+        '[aria-label="Manifest drift, Proton Calendar (invitations via Bridge)"]'
+      )
+    ).not.toBeNull()
+  })
+
+  it("hides Connect on a drifted Things, which the gate would refuse", async () => {
+    stubGate([
+      { ...things, enabled: false, drift: { added: ["x.y"], removed: [] } },
+    ])
+    await render()
+    expect(button(card("Things"), "Review and re-pin")).toBeTruthy()
+    expect(() => button(card("Things"), "Connect")).toThrow()
+  })
+
+  it("names each Gmail client by its own grant", async () => {
+    stubGate([gmail], {
+      "GET /connector-settings": () =>
+        json(200, {
+          connectors: [{ ...gmail, credentialStored: true }],
+          googleTargets: {
+            gmail: { clientIdConfigured: true, credentialStored: false },
+            "gmail-read": { clientIdConfigured: true, credentialStored: true },
+            drive: { clientIdConfigured: true, credentialStored: false },
+          },
+        }),
+    })
+    await render()
+    expect(button(card("Gmail"), "Connect with Google")).toBeTruthy()
+    expect(button(card("Gmail"), "Reconnect read-only client")).toBeTruthy()
+  })
+})
+
 describe("Proton Bridge", () => {
   const routes = {
     "POST /admin/secrets/bridge/prepare": () => json(200, bridgePrepared(PIN)),
@@ -555,7 +667,18 @@ describe("Proton Bridge", () => {
   }
 
   it("seals the password under the pin, clears the field and reads the list again", async () => {
-    const gate = stubGate([protonMail], routes)
+    let sealed = false
+    const gate = stubGate([], {
+      ...routes,
+      "GET /connector-settings": () =>
+        json(200, {
+          connectors: [sealed ? protonWithPassword : protonRemoved],
+        }),
+      "POST /admin/secrets/bridge": () => {
+        sealed = true
+        return json(201, sealedHealth)
+      },
+    })
     await render()
     const bridge = card("Proton (Bridge)")
     const pin = input(bridge, "Certificate pin (SHA-256)")
@@ -575,6 +698,7 @@ describe("Proton Bridge", () => {
     })
     expect(password.value).toBe("")
     expect(document.body.innerHTML).not.toContain(SECRET)
+    expect(bridge.querySelectorAll("input")).toHaveLength(0)
     expect(bridge.querySelector('[role="status"]')?.textContent).toBe(
       "Sealed in the gate's vault. The field is cleared."
     )

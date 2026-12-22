@@ -1,6 +1,13 @@
 "use client"
 
-import { ArrowDown, ArrowUp, KeyRound, Plus, X } from "lucide-react"
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  KeyRound,
+  Plus,
+  X,
+} from "lucide-react"
 import * as React from "react"
 
 import type {
@@ -17,11 +24,14 @@ import {
   FieldError,
   FieldLabel,
 } from "@eido/ui/components/field"
-import { Input } from "@eido/ui/components/input"
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@eido/ui/components/native-select"
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@eido/ui/components/dropdown-menu"
+import { Input } from "@eido/ui/components/input"
 import { Switch } from "@eido/ui/components/switch"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import {
@@ -75,7 +85,7 @@ function ProviderEditor({
 }) {
   const id = React.useId()
   const vendors = vendorsFor(kinds, capabilities)
-  // The vendor in use stays listed when the kinds change under it, so the select never lies.
+  // The vendor in use stays listed when the kinds change under it, so the menu never lies.
   const offered =
     typeof value === "string" || vendors.includes(value.vendor)
       ? vendors
@@ -118,28 +128,48 @@ function ProviderEditor({
           <CardContent className="flex flex-col gap-3">
             <Field>
               <FieldLabel htmlFor={`${id}-vendor`}>Vendor</FieldLabel>
-              <NativeSelect
-                id={`${id}-vendor`}
-                value={value.vendor}
-                className="w-full"
-                onChange={(event) => {
-                  const vendor = capabilities.vendors.find(
-                    (known) => known === event.target.value
-                  )
-                  if (vendor !== undefined)
-                    onChange({
-                      ...value,
-                      vendor,
-                      headroomProxy: vendor !== "lumo" && value.headroomProxy,
-                    })
-                }}
-              >
-                {offered.map((vendor) => (
-                  <NativeSelectOption key={vendor} value={vendor}>
-                    {VENDOR_LABELS[vendor]}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  id={`${id}-vendor`}
+                  render={
+                    <Button
+                      variant="outline"
+                      className="min-h-11 w-full justify-between"
+                    />
+                  }
+                >
+                  {VENDOR_LABELS[value.vendor]}
+                  <ChevronDown aria-hidden />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuRadioGroup
+                    value={value.vendor}
+                    onValueChange={(next) => {
+                      const vendor = capabilities.vendors.find(
+                        (known) => known === next
+                      )
+                      if (vendor !== undefined)
+                        onChange({
+                          ...value,
+                          vendor,
+                          headroomProxy:
+                            vendor !== "lumo" && value.headroomProxy,
+                        })
+                    }}
+                  >
+                    {offered.map((vendor) => (
+                      <DropdownMenuRadioItem
+                        key={vendor}
+                        value={vendor}
+                        closeOnClick
+                        className="min-h-11"
+                      >
+                        {VENDOR_LABELS[vendor]}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <FieldDescription className="font-mono">
                 {vendorHost(value.vendor)}
               </FieldDescription>

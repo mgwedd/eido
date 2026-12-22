@@ -1496,7 +1496,7 @@ describe("connector settings", () => {
     manifestHash: HASH,
   }
 
-  test("accepts bridgePasswordStored and accountEmail on connectors", () => {
+  test("accepts credentialStored and accountEmail on connectors", () => {
     expect(
       validateGateConnectorSettings({
         connectors: [
@@ -1505,13 +1505,13 @@ describe("connector settings", () => {
             ...connector,
             name: "proton-mail",
             scopes: [],
-            bridgePasswordStored: true,
+            credentialStored: true,
           },
           {
             ...connector,
             name: "proton-calendar",
             scopes: [],
-            bridgePasswordStored: false,
+            credentialStored: false,
           },
         ],
         asOf: AT,
@@ -1519,14 +1519,14 @@ describe("connector settings", () => {
     ).toBe(true)
   })
 
-  test("refuses a string in bridgePasswordStored, a malformed accountEmail or an unknown secret key", () => {
+  test("refuses a string in credentialStored, a malformed accountEmail or an unknown secret key", () => {
     expect(
       validateGateConnectorSettings({
         connectors: [
           {
             ...connector,
             name: "proton-mail",
-            bridgePasswordStored: "secret-password",
+            credentialStored: "secret-password",
           },
         ],
       }).ok
