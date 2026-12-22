@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateProtonDriveView",
+  "description": "Response of GET /proton-drive on the phone listener: the signed folders, whether they still match their signature, and the ids of folders whose link secret the vault does not hold. Never a secret.",
+  "type": "object",
+  "properties": {
+    "verified": {
+      "type": "boolean"
+    },
+    "settings": {
+      "$ref": "gate-proton-drive-settings.schema.json"
+    },
+    "locked": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      }
+    }
+  },
+  "required": ["verified", "settings", "locked"],
+  "additionalProperties": false
+}

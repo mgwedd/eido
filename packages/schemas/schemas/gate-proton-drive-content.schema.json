@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateProtonDriveContent",
+  "description": "One file's content, at most 8 MiB before encoding. Untrusted: whoever can write to the folder wrote it.",
+  "type": "object",
+  "properties": {
+    "contentBase64": {
+      "type": "string",
+      "maxLength": 11184812
+    }
+  },
+  "required": ["contentBase64"],
+  "additionalProperties": false
+}

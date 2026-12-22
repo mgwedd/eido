@@ -51,6 +51,8 @@ import type { ProfileAudit } from "./profile-audit"
 import type { FileHelper } from "./files/file-helper"
 import type { FileReads } from "./files/file-reads"
 import { fileReadRoute } from "./files/file-reads"
+import { driveDataRoute } from "./proton-drive/routes"
+import type { DriveReader } from "./proton-drive/reader"
 import { controlStatusRoute } from "./control-status-route"
 import { fileRootRoute } from "./file-root-routes"
 import { inferenceRoute } from "./inference/routes"
@@ -79,6 +81,8 @@ export type GateState = {
   profileAudit?: ProfileAudit
   fileHelper?: FileHelper
   files?: FileReads
+  /** Reads the owner's signed Proton Drive folders (ADR 0022); absent, a read answers 503. */
+  drive?: DriveReader
   webAuthn?: WebAuthnConfig
   /** Health probes by connector name, run after the owner connects one (#98). */
   probes?: ConnectorProbes
@@ -491,6 +495,8 @@ export function dataPlaneHandler(
     if (workReply !== undefined) return workReply
     const fileReply = await fileReadRoute(request, state.files)
     if (fileReply !== undefined) return fileReply
+    const driveReply = await driveDataRoute(request, state)
+    if (driveReply !== undefined) return driveReply
     const restore = restoreTrashRoute(request, state)
     if (restore !== undefined) return restore
     const routesReply = await inferenceRoute(request, state, "data")

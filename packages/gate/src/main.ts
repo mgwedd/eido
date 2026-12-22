@@ -126,6 +126,8 @@ import {
 } from "./internal/pass/install"
 import { createPassCli } from "./internal/pass/pass-cli"
 import { vendorKey } from "./internal/pass/vendor-keys"
+import { createDriveReader } from "./internal/proton-drive/reader"
+import type { DriveReader } from "./internal/proton-drive/reader"
 import type { FileHelperCopy } from "./internal/files/file-helper-copy"
 import { devFlagFromEnv, FileVault } from "./internal/vault/file-vault"
 import { reportingLocks } from "./internal/vault/vault"
@@ -835,6 +837,7 @@ export async function runGate(
   let assistantWork: AssistantWork | undefined
   let helperCopy: FileHelperCopy | undefined
   let passCopy: FileHelperCopy | undefined
+  let drive: DriveReader | undefined
   try {
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
     // Stored attendees are read from the calendar connector's sent record (#21, #290).
@@ -1091,6 +1094,9 @@ export async function runGate(
             vault: secretVault,
             sessionDir: join(config.dataDir, PASS_DIR, "session"),
           })
+    // Starts no process until a signed folder is read (ADR 0022).
+    drive = secretVault === undefined ? undefined : createDriveReader()
+    const driveReader = drive
     const inference = createRemoteInference({
       db: gate.db,
       vendorKey: (vendor) =>
@@ -1116,6 +1122,7 @@ export async function runGate(
       ...(bridge === undefined ? {} : { bridge }),
       ...(pass === undefined ? {} : { pass }),
       passConfigured: config.passCli !== undefined,
+      ...(driveReader === undefined ? {} : { drive: driveReader }),
       fileHelper: nativeFiles,
       files: fileReads,
       assistantSurfaces: config.assistant?.surfaces ?? [],
@@ -1310,6 +1317,7 @@ export async function runGate(
     db.close()
     await helperCopy?.remove()
     await passCopy?.remove()
+    drive?.close()
     throw error
   }
   return {
@@ -1328,6 +1336,7 @@ export async function runGate(
       db.close()
       await helperCopy?.remove()
       await passCopy?.remove()
+      drive?.close()
       log("stopped")
     },
   }

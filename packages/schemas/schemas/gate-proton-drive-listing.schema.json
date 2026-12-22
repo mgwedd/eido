@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateProtonDriveListing",
+  "description": "What one signed folder holds now. unreadable counts items passed over because their name or place could not be read; truncated says the folder holds more than one listing visits.",
+  "type": "object",
+  "properties": {
+    "files": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "$ref": "proton-drive-file.schema.json"
+      }
+    },
+    "unreadable": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": ["files", "unreadable", "truncated"],
+  "additionalProperties": false
+}
