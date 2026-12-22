@@ -125,6 +125,23 @@ final class ServerTests: XCTestCase {
     XCTAssertEqual(exchange(socketServer(fixture, peer: nil), status), Data())
   }
 
+  /// The login stack: the gate and the owner are one uid, so that uid reads and every other is
+  /// still closed unread.
+  func testAGateThatRunsAsTheOwnerReadsAndOtherUidsAreStillRefused() throws {
+    let fixture = try standardFixture()
+    func shared(_ peer: uid_t) -> ReaderServer {
+      ReaderServer(
+        path: "/unused", gateUID: ownerUID, ownerUID: ownerUID,
+        credentials: FixedCredentials(value: peer),
+        handler: ReaderHandler(databasePath: fixture.path, buildSHA256: "a"), ioTimeout: 5)
+    }
+    let conversations = ReaderFrame.encode(try requestBody(["op": "conversations"]))
+    let reply = exchange(shared(ownerUID), conversations)
+    XCTAssertEqual(try object(try replyBody(reply))["ok"] as? Bool, true)
+    XCTAssertEqual(exchange(shared(gateUID), conversations), Data())
+    XCTAssertEqual(exchange(shared(0), conversations), Data())
+  }
+
   func testARequestOverOneMebibyteIsFrameTooLargeAndAnEmptyOneInvalid() throws {
     let fixture = try standardFixture()
     let server = socketServer(fixture, peer: gateUID)

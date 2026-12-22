@@ -1,28 +1,39 @@
 import CryptoKit
 import Foundation
 
-/// `eido-messages-reader --socket <abs> --gate-uid <uid> [--db <abs>]`.
+/// `eido-messages-reader --socket <abs> --gate-uid <uid> [--gate-is-owner] [--db <abs>]`.
 public struct ReaderOptions: Equatable {
   public var socket: String
   public var gateUID: uid_t
   public var database: String
 
-  /// Parses the arguments after the program name. Each flag may appear once, paths must be
-  /// absolute, and the gate's uid may not be the owner's: the owner would then reach every
-  /// operation. Nil for anything else.
+  /// The flag, with no value, that says the gate runs as the owner (the login stack, ADR 0017,
+  /// "Amendment: the login stack").
+  public static let gateIsOwnerFlag = "--gate-is-owner"
+
+  /// Parses the arguments after the program name. Each flag may appear once and paths must be
+  /// absolute. The gate's uid may be the owner's only with `--gate-is-owner`, and the flag is
+  /// refused when the two differ: every process of the owner then reaches every operation, so
+  /// that is never the result of one wrong number. Nil for anything else.
   public static func parse(_ arguments: [String], home: String, owner: uid_t) -> ReaderOptions? {
-    guard arguments.count % 2 == 0 else { return nil }
+    var rest = arguments
+    var shared = false
+    if let index = rest.firstIndex(of: gateIsOwnerFlag) {
+      rest.remove(at: index)
+      shared = true
+    }
+    guard rest.count % 2 == 0 else { return nil }
     var values: [String: String] = [:]
-    for index in stride(from: 0, to: arguments.count, by: 2) {
-      let flag = arguments[index]
+    for index in stride(from: 0, to: rest.count, by: 2) {
+      let flag = rest[index]
       guard ["--socket", "--gate-uid", "--db"].contains(flag), values[flag] == nil else {
         return nil
       }
-      values[flag] = arguments[index + 1]
+      values[flag] = rest[index + 1]
     }
     guard let socket = values["--socket"], socket.hasPrefix("/"),
       let uidText = values["--gate-uid"], uidText.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }),
-      let gateUID = uid_t(uidText), gateUID != owner
+      let gateUID = uid_t(uidText), (gateUID == owner) == shared
     else { return nil }
     let database = values["--db"] ?? home + "/Library/Messages/chat.db"
     guard database.hasPrefix("/") else { return nil }

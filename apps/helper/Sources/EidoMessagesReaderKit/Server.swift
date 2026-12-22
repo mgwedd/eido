@@ -17,7 +17,7 @@ public struct SocketPeerCredentials: PeerCredentials {
 
 /// Why the reader would not start. Written to standard error as the code.
 public enum ReaderStartError: String, Error {
-  /// The command line is not `--socket <abs> --gate-uid <uid> [--db <abs>]`.
+  /// The command line is not `--socket <abs> --gate-uid <uid> [--gate-is-owner] [--db <abs>]`.
   case invalidArguments = "invalid_arguments"
   /// The reader could not hash its own executable.
   case buildHashUnavailable = "build_hash_unavailable"
@@ -36,7 +36,8 @@ public enum ReaderServerLimits {
 
 /// Listens on a Unix socket and answers one request per connection. The peer's uid is read
 /// before any byte: the gate may use every operation, the owner `status` and `doctor`, and any
-/// other uid is closed unread.
+/// other uid is closed unread. When the gate runs as the owner (the login stack) the owner's uid
+/// is the gate's, so it may use every operation.
 public final class ReaderServer: @unchecked Sendable {
   let path: String
   let gateUID: uid_t

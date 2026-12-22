@@ -1,4 +1,12 @@
-import { readFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { validateConnectorManifest } from "@eido/schemas"
 import type {
@@ -46,7 +54,9 @@ import {
   CONVERSATIONS,
   fakeMessagesReader,
 } from "./fake-messages-reader.test-support"
+import { MESSAGES_SEND_SCRIPT_PATH, directMessagesSender } from "./direct-send"
 import { MESSAGES_WRITER, createMessagesTransport } from "./send"
+import type { MessagesScriptSender } from "./send"
 
 // The dry-run verifier for sending a message (#1148): propose, approve and execute driven through
 // the real gate (the propose route, the approval ceremony with a real WebAuthn signature, the
@@ -106,7 +116,9 @@ function enrol(db: DatabaseSync): TestAuthenticator {
 
 function world(
   allowed: readonly string[] = [CHAT_A, CHAT_B, CHAT_C],
-  manifest: ConnectorManifest = MANIFEST
+  manifest: ConnectorManifest = MANIFEST,
+  // The login stack: no bridge, the gate runs the script itself. `sent` records each run.
+  login?: (sent: (text: string) => void) => MessagesScriptSender
 ): World {
   s = setup([manifest])
   const db = s.db
@@ -155,7 +167,11 @@ function world(
     },
   })
   const transport = createMessagesTransport({
-    bridge,
+    bridge: login === undefined ? bridge : undefined,
+    direct: login?.((text) => {
+      sentRowid = 200
+      sentText = text
+    }),
     reader,
     allowlist: () => approvedMessagesAllowlist(db).conversations,
     confirmTimeoutMs: 100,
@@ -329,6 +345,70 @@ describe("the send path, step by step", () => {
     expect(await w.execute(id)).toEqual(first)
     expect(sends(w)).toHaveLength(1)
   })
+})
+
+// The same path on the login stack: no session bridge, a real child process in place of
+// `osascript`, which records what it was given. The reader is still the only proof of delivery.
+// Sends are macOS only, and Windows cannot spawn the fake's shell script.
+const unix = process.platform === "win32" ? describe.skip : describe
+unix("the send path on the login stack, with no session bridge", () => {
+  function loginWorld(delivery: Delivery = "sent") {
+    const dir = mkdtempSync(join(tmpdir(), "eido-send-"))
+    const log = join(dir, "runs")
+    const command = join(dir, "osascript")
+    writeFileSync(
+      command,
+      `#!/bin/sh\nprintf '%s\\0' "$@" >> '${log}'\ncat > '${log}.script'\necho sent\n`,
+      { mode: 0o700 }
+    )
+    const real = directMessagesSender({ command })
+    const w = world([CHAT_A], MANIFEST, (sent) => async (send) => {
+      await real(send)
+      sent(send.text)
+    })
+    w.delivery.value = delivery
+    const runs = () =>
+      existsSync(log) ? readFileSync(log, "utf8").split("\0").slice(0, -1) : []
+    return {
+      w,
+      runs,
+      script: () => readFileSync(`${log}.script`, "utf8"),
+      remove: () => {
+        rmSync(dir, { recursive: true, force: true })
+      },
+    }
+  }
+
+  test("nothing runs before the approval, and then the pinned script runs once", async () => {
+    const { w, runs, script, remove } = loginWorld()
+    const proposed = await propose(w)
+    expect(await w.execute(proposed.body.id)).toEqual({
+      ok: false,
+      code: "invalid_state",
+    })
+    expect(runs()).toEqual([])
+    verifyApproval(w.db, WEBAUTHN, approvalFor(w, proposed.body.id))
+    const first = await w.execute(proposed.body.id)
+    expect(first).toEqual({
+      ok: true,
+      upstreamRef: "own-200",
+      result: { delivered: true, service: "iMessage" },
+    })
+    expect(await w.execute(proposed.body.id)).toEqual(first)
+    expect(runs()).toEqual(["-", ADA, "iMessage", TEXT])
+    expect(script()).toBe(readFileSync(MESSAGES_SEND_SCRIPT_PATH, "utf8"))
+    expect(w.bridged).toEqual([])
+    remove()
+  }, 30_000)
+
+  test("a clean exit is not proof: a message chat.db never shows is not sent", async () => {
+    const { w, runs, remove } = loginWorld("never_appears")
+    const id = await approvedSend(w)
+    expect(await w.execute(id)).toMatchObject({ ok: false })
+    expect(intentStatus(w.db, id)?.state).not.toBe("executed")
+    expect(runs()).toHaveLength(4)
+    remove()
+  }, 30_000)
 })
 
 describe("a change to the recipient or the text invalidates the approval", () => {

@@ -694,7 +694,12 @@ describe("messagesProbe", () => {
       readerFails("no_full_disk_access"),
       "auth_failed",
     ],
-    ["any other failure", readerFails("session_unavailable"), "unavailable"],
+    [
+      "a reader that is not running",
+      readerFails("session_unavailable"),
+      "session_unavailable",
+    ],
+    ["any other failure", readerFails("unavailable"), "unavailable"],
     [
       "an error that is not the reader's",
       () => {

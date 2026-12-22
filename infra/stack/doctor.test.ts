@@ -24,6 +24,8 @@ const MODEL_SHA =
 const LLAMA_BIN =
   "/home/u/Library/Application Support/eido-dev/llama.cpp/b11149/llama-server"
 const RUN = "/home/u/Library/Application Support/eido-dev/run"
+const NO_READER =
+  "messages reader: not installed (optional); run pnpm install:messages-reader to read Messages"
 const SECRET = "client-secret-value-never-printed"
 
 const lockText = readFileSync(new URL("../model.lock", import.meta.url), "utf8")
@@ -169,7 +171,10 @@ describe("runDoctor", () => {
   it("passes every check on a ready Mac, hashing the model", async () => {
     const m = machine()
     const checks = await runDoctor(m.deps, full)
-    expect(checks.filter((c) => c.status !== "ok")).toEqual([])
+    // The one optional piece this Mac lacks is the Messages reader.
+    expect(
+      checks.filter((c) => c.status !== "ok").map((c) => c.summary)
+    ).toEqual([NO_READER])
     expect(checks.map((c) => c.id)).toEqual([
       "node",
       "dependencies",
@@ -180,6 +185,7 @@ describe("runDoctor", () => {
       "llama-pin",
       "llama-health",
       "gmail",
+      "ports",
       "ports",
       "ports",
       "ports",
@@ -529,11 +535,12 @@ describe("runDoctor", () => {
     m.listeners.set(3000, "p5695\ncnode\n")
     m.groups.set(5695, 5695)
     expect((await only(m, "ports")).map((c) => [c.status, c.summary])).toEqual([
+      ["warn", NO_READER],
       ["ok", "8791 (gate) is held by the running stack (pid 700)"],
       ["ok", "8789 (core) is free"],
       ["fail", "3000 (web) is in use by pid 5695 (node)"],
     ])
-    expect((await only(m, "ports"))[2]?.fix).toEqual({
+    expect((await only(m, "ports"))[3]?.fix).toEqual({
       action: "free-port",
       text: "kill 5695, or set EIDO_WEB_PORT in stack.env",
     })
@@ -1051,12 +1058,34 @@ describe("the messages reader (#1147)", () => {
     expect(check?.summary).not.toContain("synthetic")
   })
 
-  it("is not asked off the split plane or off macOS", async () => {
-    const plain = await readerCheck(answer({ fullDiskAccess: true, counts }), {
+  it.each([
+    ["never installed", { kind: "absent" }, false, "warn"],
+    ["stopped", { kind: "absent" }, true, "fail"],
+    ["refusing this account", { kind: "denied" }, true, "fail"],
+    ["without access", refusal("no_full_disk_access"), true, "fail"],
+  ] as const)(
+    "names the install command on the login stack when the reader is %s",
+    async (_name, reply, installed, status) => {
+      const { check } = await readerCheck(reply, {
+        plane: "single",
+        installed,
+      })
+      expect(check?.status).toBe(status)
+      expect(check?.summary).toContain("pnpm install:messages-reader")
+      expect(check?.summary).not.toContain("plane plan")
+    }
+  )
+
+  it("names the login stack's own copy of the binary for the grant", async () => {
+    const { check } = await readerCheck(refusal("no_full_disk_access"), {
       plane: "single",
     })
-    expect(plain.checks).toEqual([])
-    expect(plain.m.readerAsked).toEqual([])
+    expect(check?.summary).toContain(
+      "(/home/u/Library/Application Support/eido-dev/messages-reader/eido-messages-reader)"
+    )
+  })
+
+  it("is not asked off macOS", async () => {
     const linux = await readerCheck(answer({ fullDiskAccess: true, counts }), {
       platform: "linux",
     })

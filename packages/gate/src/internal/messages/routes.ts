@@ -403,9 +403,11 @@ export function messagesProbe(
     try {
       return (await reader.status()).fullDiskAccess ? "ok" : "auth_failed"
     } catch (error) {
-      return error instanceof MessagesReaderError &&
-        error.code === "no_full_disk_access"
-        ? "auth_failed"
+      if (!(error instanceof MessagesReaderError)) return "unavailable"
+      if (error.code === "no_full_disk_access") return "auth_failed"
+      // Nothing answered on the socket: the breaker is left as it was (connector-connect.ts).
+      return error.code === "session_unavailable"
+        ? "session_unavailable"
         : "unavailable"
     }
   }

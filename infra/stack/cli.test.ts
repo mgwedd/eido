@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { ServeConfig } from "../tailscale/serve-routes.ts"
-import { gateScriptArgs, main, parseArgs } from "./cli.ts"
+import { configFor, gateScriptArgs, main, parseArgs } from "./cli.ts"
 
 import {
   HOST,
@@ -371,6 +371,21 @@ describe("status", () => {
       "eventkit helper agent: not installed (pnpm install:eventkit-helper loads it)",
     ])
     expect(w.launchctlCalls).toContain("print gui/501/com.eido.eventkit-helper")
+  })
+
+  it("hands the gate the Messages reader only once its binary is installed (#1381)", () => {
+    const stackDir = "/home/u/Library/Application Support/eido-dev"
+    const w = world({ uid: 501 })
+    const gateEnv = () =>
+      configFor(w.deps, "prod", "localhost").processes.find(
+        (p) => p.name === "gate"
+      )?.env
+    expect(gateEnv()).not.toHaveProperty("EIDO_MESSAGES_READER_SOCKET")
+    w.files.set(`${stackDir}/messages-reader/eido-messages-reader`, "")
+    expect(gateEnv()).toMatchObject({
+      EIDO_MESSAGES_READER_SOCKET: `${stackDir}/run/messages-reader/reader.sock`,
+      EIDO_MESSAGES_READER_UID: "501",
+    })
   })
 
   it("does not ask launchctl off macOS", async () => {

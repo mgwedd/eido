@@ -167,7 +167,10 @@ const failure = (step: string, run: RunResult) =>
   new Error(`launchctl ${step}: ${run.stderr.trim() || `exit ${run.code}`}`)
 
 /** Boots `label` out when it is loaded and waits until launchd has let it go. */
-async function unload(deps: EventKitAgentDeps, label: string): Promise<void> {
+export async function unload(
+  deps: EventKitAgentDeps,
+  label: string
+): Promise<void> {
   const loaded = async () =>
     (await deps.exec("launchctl", printArgs(deps.uid, label))).code === 0
   if (!(await loaded())) return
@@ -176,7 +179,7 @@ async function unload(deps: EventKitAgentDeps, label: string): Promise<void> {
   while ((await loaded()) && deps.now() < deadline) await deps.sleep(POLL_MS)
 }
 
-async function bootstrap(
+export async function bootstrap(
   deps: EventKitAgentDeps,
   plistPath: string
 ): Promise<void> {

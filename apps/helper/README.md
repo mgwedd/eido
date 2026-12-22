@@ -879,13 +879,20 @@ identifier `com.eido.messages-reader`.
 
 ```sh
 swift build --package-path apps/helper -c release --product eido-messages-reader
-apps/helper/.build/release/eido-messages-reader --socket <absolute path> --gate-uid <uid> [--db <absolute path>]
+apps/helper/.build/release/eido-messages-reader --socket <absolute path> --gate-uid <uid> [--gate-is-owner] [--db <absolute path>]
 ```
+
+On the login stack, install it with `pnpm install:messages-reader` instead of
+running it by hand (`infra/connectors.md`, "Messages"). The command keeps the
+installed binary when the build is unchanged, so its Full Disk Access grant
+survives.
 
 - `--socket`: the Unix socket to serve. Its directory must be owned by the
   reader's user with mode `0700` (created with that mode when missing); the
   socket is `0600`. A live socket at the path is refused and a stale one replaced.
-- `--gate-uid`: the gate's OS user. It must differ from the reader's own uid.
+- `--gate-uid`: the gate's OS user.
+- `--gate-is-owner`: says the gate runs as the reader's own user (the login
+  stack). Required when the two uids are equal and refused when they differ.
 - `--db`: the database, `~/Library/Messages/chat.db` by default.
 
 The owner is the uid the reader runs as. A failed start writes one code to
@@ -897,7 +904,9 @@ accepted requests finish, remove the socket and exit.
 
 Each connection's peer uid comes from `getpeereid`. The gate's uid may call every
 operation. The owner may call `status` and `doctor` only; anything else answers
-`not_permitted`. Any other uid is disconnected without a reply.
+`not_permitted`. Any other uid is disconnected without a reply. With
+`--gate-is-owner` the owner is the gate, so every process the owner runs may call
+every operation (ADR 0017, "Amendment: the login stack").
 
 Frames are a 4-byte big-endian length followed by that many bytes of JSON, one
 request and one reply per connection. A request over 1 MiB answers

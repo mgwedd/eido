@@ -4,11 +4,26 @@
 // 127.0.0.1: the stack never binds any other interface.
 import { posix, win32 } from "node:path"
 
+import {
+  MESSAGES_READER_DIR_NAME,
+  MESSAGES_READER_PRODUCT,
+  MESSAGES_READER_SOCKET_NAME,
+  MESSAGES_READER_SOCKET_ENV,
+  MESSAGES_READER_UID_ENV,
+} from "../host/messages-reader.ts"
 import { parsePort } from "../tailscale/serve-routes.ts"
 import {
   EVENTKIT_AGENT_DIR,
   eventKitHelperSocket,
 } from "./eventkit-helper-agent.ts"
+
+/** The Messages reader's socket under the stack's run directory, where the gate is told to look. */
+export const loginReaderSocket = (runDir: string): string =>
+  posix.join(runDir, MESSAGES_READER_DIR_NAME, MESSAGES_READER_SOCKET_NAME)
+
+/** The login stack's installed reader: its presence is what turns the reader on for the stack. */
+export const loginReaderBinary = (stackDir: string): string =>
+  posix.join(stackDir, MESSAGES_READER_DIR_NAME, MESSAGES_READER_PRODUCT)
 
 export type Mode = "dev" | "prod"
 /** The platforms the stack tells apart; every other POSIX system is treated as linux. */
@@ -263,6 +278,11 @@ export type StackConfig = {
 export type ConfigInput = {
   mode: Mode
   /**
+   * The owner's uid, given when `pnpm install:messages-reader` has installed the reader on this
+   * Mac: the gate is then told where it is (#1381). Unused on the split plane.
+   */
+  messagesReaderUid?: number
+  /**
    * Defaults to `single`. Callers that build the stack for the stack's own commands pass
    * `planeOf(env)`; the plane generator builds the gate and core specs it installs and leaves
    * this out, so `EIDO_STACK_PLANE` in stack.env never removes them.
@@ -434,6 +454,10 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
   // loads the agent on the same path.
   const eventKitAgent =
     platform === "darwin" && (env["EIDO_EVENTKIT_HELPER"] ?? "") !== ""
+  const messagesReaderUid =
+    platform === "darwin" && plane === "single"
+      ? input.messagesReaderUid
+      : undefined
 
   const gate: ProcessSpec = {
     name: "gate",
@@ -460,6 +484,12 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
       ...(eventKitAgent
         ? { EIDO_EVENTKIT_HELPER_SOCKET: eventKitHelperSocket(runDir) }
         : {}),
+      ...(messagesReaderUid === undefined
+        ? {}
+        : {
+            [MESSAGES_READER_SOCKET_ENV]: loginReaderSocket(runDir),
+            [MESSAGES_READER_UID_ENV]: String(messagesReaderUid),
+          }),
       ...(env["EIDO_PROFILE_AUDIT_EPOCH"] === undefined
         ? {}
         : { EIDO_PROFILE_AUDIT_EPOCH: env["EIDO_PROFILE_AUDIT_EPOCH"] }),
@@ -619,6 +649,9 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
             coreDataDir,
             logDir,
             ...(eventKitAgent ? [join(runDir, EVENTKIT_AGENT_DIR)] : []),
+            ...(messagesReaderUid === undefined
+              ? []
+              : [join(runDir, MESSAGES_READER_DIR_NAME)]),
           ],
   }
 }

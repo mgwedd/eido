@@ -67,6 +67,8 @@ import {
   type ProcessName,
   type ProcessSpec,
   type StackConfig,
+  stackDirOf,
+  loginReaderBinary,
 } from "./config.ts"
 import { failed, formatCheck, runDoctor, type DoctorDeps } from "./doctor.ts"
 import {
@@ -289,6 +291,9 @@ export function configFor(
   mode: Mode,
   tailnetHost: string
 ): StackConfig {
+  const reader = loginReaderBinary(
+    stackDirOf(deps.platform, deps.env, deps.home)
+  )
   return buildStackConfig({
     mode,
     platform: deps.platform,
@@ -298,6 +303,9 @@ export function configFor(
     nodePath: deps.nodePath,
     tailnetHost,
     plane: planeOf(deps.env),
+    ...(deps.uid !== undefined && deps.files.exists(reader)
+      ? { messagesReaderUid: deps.uid }
+      : {}),
   })
 }
 

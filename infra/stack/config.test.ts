@@ -434,6 +434,31 @@ describe("settings passed through", () => {
     }
   })
 
+  it("tells the gate where the installed Messages reader is, and only on the macOS login stack (#1381)", () => {
+    const stackDir = "/home/u/Library/Application Support/eido-dev"
+    const config = buildStackConfig({ ...input(), messagesReaderUid: 501 })
+    expect(byName(config, "gate").env).toMatchObject({
+      EIDO_MESSAGES_READER_SOCKET: `${stackDir}/run/messages-reader/reader.sock`,
+      EIDO_MESSAGES_READER_UID: "501",
+    })
+    expect(byName(config, "core").env).not.toHaveProperty(
+      "EIDO_MESSAGES_READER_SOCKET"
+    )
+    expect(config.privateDirs).toContain(`${stackDir}/run/messages-reader`)
+    for (const other of [
+      input(),
+      { ...input({ platform: "linux" }), messagesReaderUid: 501 },
+    ]) {
+      const built = buildStackConfig(other)
+      expect(byName(built, "gate").env).not.toHaveProperty(
+        "EIDO_MESSAGES_READER_SOCKET"
+      )
+      expect(byName(built, "gate").env).not.toHaveProperty(
+        "EIDO_MESSAGES_READER_UID"
+      )
+    }
+  })
+
   it("points core at llama-server on loopback port 8080 when nothing overrides it", () => {
     const core = byName(buildStackConfig(input()), "core")
     expect(core.env["EIDO_LLAMA_HOST"]).toBe("127.0.0.1")
