@@ -175,7 +175,7 @@ describeStates("Queue", [
     settle: waitForApprove,
     interact: sign,
     role: "status",
-    selector: "article > p[role=status]",
+    selector: "article [data-slot=trace-line][role=status]",
     message: "Waiting for your passkey",
   },
   {
@@ -184,7 +184,7 @@ describeStates("Queue", [
     settle: waitForApprove,
     interact: sign,
     role: "status",
-    selector: "article > p[role=status]",
+    selector: "article [data-slot=trace-line][role=status]",
     message: "Signing cancelled · nothing was sent",
   },
   {
@@ -193,7 +193,7 @@ describeStates("Queue", [
     settle: waitForApprove,
     interact: sign,
     role: "alert",
-    selector: "article > [data-slot=alert]",
+    selector: "article [data-slot=trace-line][role=alert]",
     message: "Signature refused. The gate logged this. Nothing was sent.",
   },
   {
@@ -202,7 +202,7 @@ describeStates("Queue", [
     settle: waitForApprove,
     interact: sign,
     role: "status",
-    selector: "header + p[role=status]",
+    selector: "header + [role=status]",
     message: "Approved",
   },
   {
@@ -211,7 +211,7 @@ describeStates("Queue", [
     settle: waitForApprove,
     interact: sign,
     role: "status",
-    selector: "header + p[role=status]",
+    selector: "header + [role=status]",
     message: "Already decided",
   },
   {

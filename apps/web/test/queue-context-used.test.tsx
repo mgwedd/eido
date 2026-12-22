@@ -67,7 +67,7 @@ describe("QueueContextUsed", () => {
       `/api/core/documents?ids=${invoice},${quote}&limit=200`
     )
     expect(container.textContent).toBe(
-      "Context used · 2 sourcesWater invoice, Untitled"
+      "Context used · 2 sourcesWater invoiceUntitled"
     )
   })
 

@@ -1,11 +1,21 @@
 "use client"
 
 import * as React from "react"
+import { Library } from "lucide-react"
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "@eido/ui/components/trace"
 
 import { loadSourceNames } from "@/lib/queue/api"
 
 /**
- * The "Context used" line of an approval card: the names of the documents the intent was built from.
+ * The "Context used" list of an approval card: the names of the documents the intent was built from.
  * While the names load, and when core cannot answer or knows none of them, it shows the count.
  */
 export function QueueContextUsed({
@@ -27,18 +37,36 @@ export function QueueContextUsed({
   }, [key])
 
   if (documentIds.length === 0) return null
+  const line = (text: string) => (
+    <TraceLine>
+      <TraceIcon>
+        <Library />
+      </TraceIcon>
+      <TraceTitle>{text}</TraceTitle>
+    </TraceLine>
+  )
   if (names.length === 0)
     return (
-      <p className="text-xs text-muted-foreground">
-        Context used · {documentIds.length} linked sources
-      </p>
+      <Trace>
+        {line(`Context used · ${documentIds.length} linked sources`)}
+      </Trace>
     )
   return (
-    <div className="flex flex-col gap-0.5">
-      <p className="text-xs text-muted-foreground">
-        Context used · {names.length} sources
-      </p>
-      <p className="text-sm break-words">{names.join(", ")}</p>
-    </div>
+    <Trace>
+      <TraceCollapsible defaultOpen>
+        <TraceCollapsibleTrigger className="min-h-11 md:min-h-0">
+          {line(`Context used · ${names.length} sources`)}
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          <ul className="flex flex-col gap-1 text-sm text-foreground">
+            {names.map((name, index) => (
+              <li key={`${name}-${String(index)}`} className="break-words">
+                {name}
+              </li>
+            ))}
+          </ul>
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
   )
 }

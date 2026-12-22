@@ -96,7 +96,7 @@ describeStates("Queue phishing signals", [
     render: render("clean"),
     settle: settled,
     role: "status",
-    selector: 'article [data-slot="card-content"] > [role="status"]',
+    selector: 'article [data-slot="item"] > [role="status"]',
     message: null,
   },
 ])
