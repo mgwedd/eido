@@ -51,11 +51,13 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 | Job                                | Interval   |
 | ---------------------------------- | ---------- |
 | Gmail, Proton Mail, Apple Calendar | 5 minutes  |
-| Things, Messages, Drive            | 60 seconds |
+| Things, Messages                   | 60 seconds |
+| Drive                              | 24 hours   |
 | Conversation digest sweep          | 60 seconds |
 | Triage tick                        | 15 minutes |
 | Extraction backfill tick           | 5 minutes  |
 
+- Drive is asked what changed once a day (`EIDO_DRIVE_CHECK_HOURS`), and when you put a question to Ask and the last check is over 15 minutes old. Files whose content changed are then downloaded, newest first, at most 20 a minute and never with the last fifth of the daily request budget, so a first read of a large Drive takes days. A file waiting its turn is not in the index yet (ADR 0014 Google).
 - SimpleFIN syncs on the same 5-minute timer, or once a day at `EIDO_SIMPLEFIN_SYNC_TIME` when that is set, within SimpleFIN's 24 requests a day.
 - Reply drafts and proposals are each limited to 30 per hour, and at most 5 proposal intents are kept per request.
 - A failed read backs off; the gate opens the connector after repeated failures and closes it again by itself (`connector_open`).

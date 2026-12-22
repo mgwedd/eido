@@ -111,6 +111,7 @@ const isJsonObject = (value: string): boolean => {
 const POSITIVE_INTEGER_KEYS: ReadonlySet<string> = new Set([
   "EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES",
   "EIDO_DIGEST_SECTION_TOKENS",
+  "EIDO_DRIVE_CHECK_HOURS",
 ])
 
 /** The 24-hour `HH:MM` core's SimpleFIN daily sync takes (`parseSyncTime`). */

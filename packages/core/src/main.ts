@@ -122,7 +122,7 @@ import {
 import type { GmailClient } from "./connectors/gmail/client"
 import type { GmailConfig } from "./connectors/gmail/config"
 import {
-  dailyBudgetSpent,
+  dailyRequests,
   healthAwareSyncRunner,
 } from "./connectors/health-aware-sync"
 import {
@@ -152,7 +152,11 @@ import {
   DriveError,
 } from "./connectors/drive/client"
 import type { DriveClient } from "./connectors/drive/client"
-import { DRIVE_CONNECTOR, syncDrive } from "./connectors/drive/sync"
+import {
+  DRIVE_CONNECTOR,
+  driveCheckDue,
+  syncDrive,
+} from "./connectors/drive/sync"
 import type { KnownAccount } from "./connectors/accounts"
 import { GMAIL_CONNECTOR } from "./connectors/gmail/routes"
 import { CONNECTOR_NAME as PROTON_HEALTH_NAME } from "./connectors/proton/manifest"
@@ -219,6 +223,7 @@ export const DATA_PLANE_ENV = [
   "EIDO_PROTON_USERNAME",
   "EIDO_FILES_SYNC",
   "EIDO_DRIVE_PROXY_URL",
+  "EIDO_DRIVE_CHECK_HOURS",
   "EIDO_SIMPLEFIN_PROXY_URL",
   "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",
   "EIDO_SIMPLEFIN_SYNC_TIME",
@@ -263,10 +268,25 @@ export const APPLE_CALENDAR_SYNC_INTERVAL_MS = 5 * 60_000
 /** The Things manifest's poll trigger (`intervalSeconds: 60`). */
 export const THINGS_SYNC_INTERVAL_MS = 60_000
 export const MESSAGES_SYNC_INTERVAL_MS = 60_000
-/** The Drive manifest's poll trigger (`intervalSeconds: 60`). */
 /** How long a background sync waits for the gate's connector health before the run fails. */
 const SYNC_HEALTH_TIMEOUT_MS = 30_000
-export const DRIVE_SYNC_INTERVAL_MS = 60_000
+/**
+ * How often core looks for Drive work: a check that is due, or files waiting to be read. With neither,
+ * nothing is sent to Drive (ADR 0014, "Amendment: a quiet Drive").
+ */
+export const DRIVE_TICK_INTERVAL_MS = 60_000
+/** How often Drive is asked what changed, unless `EIDO_DRIVE_CHECK_HOURS` says otherwise. */
+export const DEFAULT_DRIVE_CHECK_HOURS = 24
+/** A question to Ask checks Drive when the last check is older than this. */
+export const DRIVE_ASK_CHECK_MS = 15 * 60_000
+/** How long a question waits for that check. It goes on after the answer has started. */
+export const DRIVE_ASK_WAIT_MS = 3000
+/** After a check Drive refused, how long until the next one. */
+export const DRIVE_RETRY_MS = 15 * 60_000
+/** The most files one tick downloads, which spreads a first read of a large Drive out. */
+export const DRIVE_READS_PER_TICK = 20
+/** The share of the daily request budget that downloads never use, so checks always can. */
+const DRIVE_BUDGET_RESERVE = 0.2
 /** Drive is one Google account behind the gate's read client; its assignments name it by this ref. */
 export const DRIVE_ACCOUNT_REF = "drive"
 export const CONVERSATION_DIGEST_SWEEP_INTERVAL_MS = 60_000
@@ -351,7 +371,7 @@ export type DataPlaneConfig = {
   /** SimpleFIN sync settings (#51); sync is off when `EIDO_SIMPLEFIN_PROXY_URL` is unset. */
   simplefin?: SimpleFinPlaneConfig
   /** Drive sync through the gate's egress proxy (#945); sync is off when `EIDO_DRIVE_PROXY_URL` is unset. */
-  drive?: { proxyUrl: string }
+  drive?: { proxyUrl: string; checkEveryMs: number }
   /** Apple calendars core reads through the gate (#751); sync is off when `EIDO_APPLE_CALENDARS` is unset. */
   appleCalendars?: AppleCalendarSelection
   /**
@@ -585,11 +605,20 @@ function positiveInteger(value: string, name: string): number {
   return parsed
 }
 
-function drivePlaneConfig(env: Env): { proxyUrl: string } | undefined {
+function drivePlaneConfig(
+  env: Env
+): { proxyUrl: string; checkEveryMs: number } | undefined {
+  const hours = positiveInteger(
+    env["EIDO_DRIVE_CHECK_HOURS"] || String(DEFAULT_DRIVE_CHECK_HOURS),
+    "EIDO_DRIVE_CHECK_HOURS"
+  )
   const proxy = env["EIDO_DRIVE_PROXY_URL"] ?? ""
   if (proxy === "") return undefined
   try {
-    return { proxyUrl: loopbackBaseUrl(proxy) }
+    return {
+      proxyUrl: loopbackBaseUrl(proxy),
+      checkEveryMs: hours * 60 * 60_000,
+    }
   } catch {
     throw new Error("EIDO_DRIVE_PROXY_URL must be a loopback HTTP URL")
   }
@@ -654,6 +683,8 @@ export type DataPlane = {
   close: () => Promise<void>
   stopGmailSync: () => void
   stopProtonSync: () => void
+  /** Checks Drive before a question is answered, for a bounded time; absent when Drive sync is off. */
+  freshenDrive?: () => Promise<void>
   /** Opens the confirm card for a deferred extraction line (#852), proposing it through the gate. */
   confirmCard: ConfirmCardResolver
   /** The gate's connector health, with core's SimpleFIN messages (accounts needing an entity) and next sync. */
@@ -930,65 +961,131 @@ export function createThingsSyncRuntime(
   }
 }
 
-type DriveSyncRuntime = {
+type DriveSyncOptions = {
   db: DatabaseSync
   gate: ConnectorHealthReader
   client: DriveClient
   entities: IngestEntities
+  /** How old the last check may be before Drive is asked again. */
+  checkEveryMs: number
   onIngested?: (documents: readonly IndexedDocument[]) => void
   syncStatus?: SyncStatusRecorder
   log: DataPlane["log"]
+  now?: () => number
+}
+
+export type DriveSyncRuntime = {
+  /** One tick: a check when it is due, and a few of the files that wait to be read. */
+  tick: () => Promise<void>
+  /**
+   * A check now when the last is older than `DRIVE_ASK_CHECK_MS`. Resolves when it ends or after
+   * `waitMs`, whichever is first; the check itself goes on.
+   */
+  freshen: (waitMs: number) => Promise<void>
+  /** Resolves once no run is in progress. */
+  idle: () => Promise<void>
+}
+
+/** The files a tick may download: none once downloads have used their share of the day's requests. */
+function driveReadsAllowed(
+  today: { used: number; limit: number } | undefined
+): number {
+  if (today === undefined) return DRIVE_READS_PER_TICK
+  const reserve = Math.ceil(today.limit * DRIVE_BUDGET_RESERVE)
+  return Math.min(
+    DRIVE_READS_PER_TICK,
+    Math.max(0, today.limit - reserve - today.used)
+  )
 }
 
 /**
  * One Drive sync run at a time. The gate's connector health decides whether a run may read Drive:
  * while the connector is open (a revoked grant, an unreachable proxy) the run is skipped until
- * its retry deadline. While the gate's daily request budget for Drive is spent (ADR 0014) a run is
- * deferred without a request, and logged once. A failure logs a fixed reason, never the error
- * text, and the next tick tries again.
+ * its retry deadline. Downloads stop at their share of the gate's daily request budget (ADR 0014),
+ * so checks go on; if the budget is spent all the same, a run is deferred without a request. Both
+ * are logged once a day. A failure logs a fixed reason, never the error text, and Drive is left
+ * alone for `DRIVE_RETRY_MS`.
  */
 export function createDriveSyncRuntime(
-  input: DriveSyncRuntime
-): () => Promise<void> {
-  const { gate, log, entities, syncStatus, ...options } = input
+  input: DriveSyncOptions
+): DriveSyncRuntime {
+  const { gate, log, entities, syncStatus, checkEveryMs, ...options } = input
+  const now = input.now ?? Date.now
   let running: Promise<void> | undefined
   let deferred = false
-  const defer = (): void => {
-    if (!deferred) log("drive_sync_deferred", { reason: "daily_limit" })
+  let retryAt = 0
+  const defer = (fields: Record<string, string>): void => {
+    if (!deferred) log("drive_sync_deferred", fields)
     deferred = true
   }
-  return async () => {
-    if (running !== undefined) return running
-    running = (async () => {
-      try {
-        if (await dailyBudgetSpent(gate, DRIVE_CONNECTOR)) return defer()
-        deferred = false
-        const run = await healthAwareSyncRunner(gate)(DRIVE_CONNECTOR, () =>
-          syncDrive({
-            ...options,
-            account: { accountRef: DRIVE_ACCOUNT_REF, entities },
-          })
-        )
-        if (run.status === "skipped") return
-        syncStatus?.synced(DRIVE_CONNECTOR)
-        if (run.result.inserted === 0) return
+  const run = async (everyMs: number): Promise<void> => {
+    if (now() < retryAt) return
+    try {
+      const today = await dailyRequests(gate, DRIVE_CONNECTOR)
+      if (today !== undefined && today.used >= today.limit)
+        return defer({ reason: "daily_limit" })
+      const maxReads = driveReadsAllowed(today)
+      const outcome = await healthAwareSyncRunner(gate)(DRIVE_CONNECTOR, () =>
+        syncDrive({
+          ...options,
+          account: { accountRef: DRIVE_ACCOUNT_REF, entities },
+          checkEveryMs: everyMs,
+          maxReads,
+        })
+      )
+      if (outcome.status === "skipped") return
+      const { checked, inserted, failed, waiting } = outcome.result
+      if (checked || inserted > 0) syncStatus?.synced(DRIVE_CONNECTOR)
+      if (inserted > 0 || failed > 0)
         log("drive_synced", {
-          inserted: String(run.result.inserted),
-          skipped: String(run.result.skipped),
+          inserted: String(inserted),
+          failed: String(failed),
+          waiting: String(waiting),
         })
-      } catch (error) {
-        if (error instanceof DriveError && error.code === "daily_limit")
-          return defer()
-        syncStatus?.failed(DRIVE_CONNECTOR, error)
-        log("drive_sync_failed", {
-          reason:
-            error instanceof DriveError ? error.code : syncFailureReason(error),
-        })
-      } finally {
-        running = undefined
-      }
-    })()
+      if (maxReads === 0 && waiting > 0)
+        defer({ reason: "daily_share", waiting: String(waiting) })
+      else if (maxReads > 0) deferred = false
+    } catch (error) {
+      if (error instanceof DriveError && error.code === "daily_limit")
+        return defer({ reason: "daily_limit" })
+      // The gate starting up or a missing entity sent nothing to Drive, so the next tick may try.
+      if (error instanceof DriveError && error.code !== "gate_unavailable")
+        retryAt = now() + DRIVE_RETRY_MS
+      syncStatus?.failed(DRIVE_CONNECTOR, error)
+      log("drive_sync_failed", {
+        reason:
+          error instanceof DriveError ? error.code : syncFailureReason(error),
+      })
+    }
+  }
+  const start = (everyMs: number): Promise<void> => {
+    running ??= run(everyMs).finally(() => {
+      running = undefined
+    })
     return running
+  }
+  return {
+    tick: () => start(checkEveryMs),
+    freshen: async (waitMs) => {
+      const everyMs = Math.min(checkEveryMs, DRIVE_ASK_CHECK_MS)
+      try {
+        if (!driveCheckDue(input.db, everyMs, now())) return
+      } catch {
+        // An unreadable cursor is the next tick's to report; the question goes on.
+        return
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        start(everyMs),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, waitMs)
+        }),
+      ])
+      clearTimeout(timer)
+    },
+    idle: async () => {
+      await running
+    },
   }
 }
 
@@ -1602,6 +1699,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     })
     appleCalendarTimer = startSyncTimer(sync, APPLE_CALENDAR_SYNC_INTERVAL_MS)
   }
+  let drive: DriveSyncRuntime | undefined
   let driveTimer: ReturnType<typeof startSyncTimer> | undefined
   if (config.drive !== undefined) {
     addAccount({
@@ -1610,20 +1708,19 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       accountRef: DRIVE_ACCOUNT_REF,
       label: "Google Drive",
     })
-    driveTimer = startSyncTimer(
-      createDriveSyncRuntime({
-        db,
-        gate: syncGate,
-        client: createDriveClient(
-          createDriveTransport({ proxyUrl: config.drive.proxyUrl })
-        ),
-        entities: profile,
-        onIngested,
-        syncStatus: syncStatus.recorder,
-        log,
-      }),
-      DRIVE_SYNC_INTERVAL_MS
-    )
+    drive = createDriveSyncRuntime({
+      db,
+      gate: syncGate,
+      client: createDriveClient(
+        createDriveTransport({ proxyUrl: config.drive.proxyUrl })
+      ),
+      entities: profile,
+      checkEveryMs: config.drive.checkEveryMs,
+      onIngested,
+      syncStatus: syncStatus.recorder,
+      log,
+    })
+    driveTimer = startSyncTimer(drive.tick, DRIVE_TICK_INTERVAL_MS)
   }
   const thingsClient = createThingsClient({ socketPath: config.gateSocket })
   const thingsTimer = startSyncTimer(
@@ -1761,6 +1858,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     },
     log,
   })
+  const freshen = drive?.freshen
   log("started", {
     dataDir: config.dataDir,
     db: config.dbPath,
@@ -1784,6 +1882,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     log,
     stopGmailSync,
     stopProtonSync,
+    ...(freshen === undefined
+      ? {}
+      : { freshenDrive: () => freshen(DRIVE_ASK_WAIT_MS) }),
     connectorHealth:
       simplefin === undefined
         ? gate.getConnectorHealth
@@ -1831,7 +1932,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       await appleCalendarTimer?.inFlight()
       await thingsTimer.inFlight()
       await messagesTimer?.inFlight()
-      await driveTimer?.inFlight()
+      await drive?.idle()
       await simplefinTimer?.inFlight()
       await backfillTimer?.inFlight()
       await simplefin?.idle()
@@ -1885,6 +1986,7 @@ export async function serveDataPlane(
             if (question.trim() === "/compact") {
               return compactAskResult("Nothing to compact yet")
             }
+            await plane.freshenDrive?.()
             return askPipeline(question, plane.db, await getQueue(), {
               digest: await getDigestService(),
               settings,
@@ -1923,6 +2025,7 @@ export async function serveDataPlane(
           if (command.handled) {
             return compactAskResult(command.reply)
           }
+          await plane.freshenDrive?.()
           const priorTurns = conversation.getTurns(conversationId)
           const digest = conversation.getConversationDigest(conversationId)
           await conversation.appendTurn(conversationId, {
@@ -1979,8 +2082,9 @@ export async function serveDataPlane(
   const voiceTurn =
     modelBaseUrl === undefined
       ? undefined
-      : async (transcript: string, caller: VoiceTurnCaller) =>
-          runVoiceTurn(transcript, caller, {
+      : async (transcript: string, caller: VoiceTurnCaller) => {
+          await plane.freshenDrive?.()
+          return runVoiceTurn(transcript, caller, {
             db: plane.db,
             queue: await getQueue(),
             budgetTokens: Math.max(
@@ -2002,6 +2106,7 @@ export async function serveDataPlane(
                 }),
             },
           })
+        }
   const draftReply =
     modelBaseUrl === undefined
       ? undefined

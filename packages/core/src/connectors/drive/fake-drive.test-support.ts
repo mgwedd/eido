@@ -1,8 +1,15 @@
+import { createHash } from "node:crypto"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import type { DriveFile, DriveTransport } from "./client"
 
-export type FakeFile = DriveFile & { text?: string; bytes?: Uint8Array }
+export type FakeFile = DriveFile & {
+  text?: string
+  bytes?: Uint8Array
+  /** Drive gives a Google Doc no checksum, so an edit to one shows only here. */
+  modifiedTime?: string
+}
+const GOOGLE_FORMAT = "application/vnd.google-apps."
 export async function fakeDrive() {
   const files = new Map<string, FakeFile>()
   const changes = new Map<
@@ -17,6 +24,25 @@ export async function fakeDrive() {
   const requests: { path: string; query: URLSearchParams; method: string }[] =
     []
   const failures = new Set<string>()
+  /** What Drive says of a file: its metadata, never its content. */
+  const metadata = ({ id, name, mimeType }: DriveFile) => {
+    const held = files.get(id)
+    return {
+      id,
+      name,
+      mimeType,
+      modifiedTime: held?.modifiedTime ?? "2026-01-01T00:00:00.000Z",
+      ...(mimeType.startsWith(GOOGLE_FORMAT)
+        ? {}
+        : {
+            md5Checksum: createHash("md5")
+              .update(held?.bytes ?? held?.text ?? "")
+              .digest("hex"),
+          }),
+    }
+  }
+  /** Listing page tokens that answer 400, as Drive does once one is a few hours old. */
+  const stalePages = new Set<string>()
   /** Changes page tokens that answer 410, as Drive does for an expired token. */
   const expired = new Set<string>()
   const server = createServer((request, response) => {
@@ -47,11 +73,26 @@ export async function fakeDrive() {
       return
     }
     if (url.pathname === "/drive/v3/files") {
-      const index = Number(url.searchParams.get("pageToken") ?? 0)
-      const file = [...files.values()][index]
+      const token = url.searchParams.get("pageToken") ?? "0"
+      if (stalePages.has(token)) {
+        json({ error: { errors: [{ reason: "invalid" }] } }, 400)
+        return
+      }
+      const typed = (url.searchParams.get("q") ?? "").includes("mimeType")
+      const listed = [...files.values()].filter(
+        ({ mimeType }) =>
+          !typed ||
+          mimeType === `${GOOGLE_FORMAT}document` ||
+          mimeType === "application/pdf" ||
+          mimeType.startsWith("text/")
+      )
+      const index = Number(token)
+      const file = listed[index]
       json({
-        files: file === undefined ? [] : [file],
-        ...(index + 1 < files.size ? { nextPageToken: String(index + 1) } : {}),
+        files: file === undefined ? [] : [metadata(file)],
+        ...(index + 1 < listed.length
+          ? { nextPageToken: String(index + 1) }
+          : {}),
       })
       return
     }
@@ -68,7 +109,7 @@ export async function fakeDrive() {
           ...(page.files ?? []).map((file) => ({
             fileId: file.id,
             removed: false,
-            file,
+            file: metadata(file),
           })),
           ...(page.removed ?? []).map((fileId) => ({ fileId, removed: true })),
         ],
@@ -95,7 +136,7 @@ export async function fakeDrive() {
       response.end(file.bytes ?? file.text ?? "")
       return
     }
-    json(file)
+    json(metadata(file))
   })
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const address = server.address()
@@ -115,7 +156,15 @@ export async function fakeDrive() {
     requests,
     failures,
     expired,
+    stalePages,
     transport,
+    /** How many times each file's content was downloaded. */
+    downloads: (id: string) =>
+      requests.filter(
+        ({ path, query }) =>
+          (path === `/drive/v3/files/${id}` && query.get("alt") === "media") ||
+          path === `/drive/v3/files/${id}/export`
+      ).length,
     close: () =>
       new Promise<void>((resolve, reject) =>
         server.close((error) =>

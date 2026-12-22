@@ -7,19 +7,27 @@ export type ConnectorHealthReader = {
   getConnectorHealth: () => Promise<GateConnectorHealth["connectors"]>
 }
 
+/** Today's requests and the daily limit the gate reports for `name`; undefined when it reports none. */
+export async function dailyRequests(
+  gate: ConnectorHealthReader,
+  name: string
+): Promise<{ used: number; limit: number } | undefined> {
+  const record = (await gate.getConnectorHealth()).find(
+    (connector) => connector.name === name
+  )
+  return record?.requestsToday === undefined ||
+    record.requestLimit === undefined
+    ? undefined
+    : { used: record.requestsToday, limit: record.requestLimit }
+}
+
 /** Whether the gate has sent every request it allows `name` today; it refuses the rest until midnight. */
 export async function dailyBudgetSpent(
   gate: ConnectorHealthReader,
   name: string
 ): Promise<boolean> {
-  const record = (await gate.getConnectorHealth()).find(
-    (connector) => connector.name === name
-  )
-  return (
-    record?.requestsToday !== undefined &&
-    record.requestLimit !== undefined &&
-    record.requestsToday >= record.requestLimit
-  )
+  const today = await dailyRequests(gate, name)
+  return today !== undefined && today.used >= today.limit
 }
 
 export type HealthAwareSyncResult<T> =

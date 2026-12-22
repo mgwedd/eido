@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 22
+export const SCHEMA_VERSION = 23
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -443,6 +443,28 @@ WHEN NOT (
   AND (NEW.modified_at IS OLD.modified_at OR OLD.modified_at IS NULL)
 )
 BEGIN SELECT RAISE(ABORT, 'calendar event facts are immutable'); END;
+`,
+  // v23: what Drive last said about each file that has text to read, and which revision of it the
+  // index holds, so a file is downloaded only when its content changed. `revision` is the content's
+  // checksum, or the modified time of a Google Doc, which has none. `listed` is cleared when a full
+  // listing starts and set as it names each file; what stays 0 at the end is gone from Drive. A
+  // listing in progress starts over: its page token belongs to the old query.
+  `
+CREATE TABLE drive_files (
+  file_id TEXT PRIMARY KEY CHECK (length(file_id) > 0),
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  modified_at TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  read_revision TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  retry_at TEXT,
+  listed INTEGER NOT NULL DEFAULT 1 CHECK (listed IN (0, 1))
+);
+CREATE INDEX drive_files_unread ON drive_files(modified_at) WHERE read_revision IS NOT revision;
+UPDATE cursors SET cursor = json_object('phase', 'list', 'token', json_extract(cursor, '$.token'))
+WHERE connector = 'drive' AND stream = 'files'
+  AND CASE WHEN json_valid(cursor) THEN json_extract(cursor, '$.phase') = 'list' ELSE 0 END;
 `,
 ]
 

@@ -30,6 +30,20 @@ The facts that decide it:
 - **Where it shows.** Used and limit appear in the connector health the gate already serves (`requestsToday`, `requestLimit`) and nowhere else.
 - **Revisit trigger.** Reopen this decision if Google applies the MCP requirement to personal-account projects, or if REST quota falls below Eido's need after 2027-02-01. A move would then need its own ADR that answers the feature losses above.
 
+## Amendment: a quiet Drive
+
+Drive ran out of its budget because core downloaded every file to index it, and asked for changes every minute. With about 19,000 files (#1407) a first read took the whole budget for days, a change to a file's name or sharing downloaded it again, and one failed read threw away its page. Google's pages now also say plainly that the 5,000 a day is for its MCP servers; Drive's REST quota is per minute, with no daily request limit. The budget stays as Eido's own guard, and core now stays well inside it:
+
+- **Asking what changed is apart from downloading.** A listing or a changes page names up to 1,000 files for one request, and only files with text are listed. Core keeps each file's checksum (for a Google Doc, its modified time) and downloads a file only when that differs from what it holds. A renamed file is stored again with the text already held.
+- **Once a day.** Core asks Drive what changed every 24 hours; `EIDO_DRIVE_CHECK_HOURS` changes that. It also asks when the owner puts a question to Ask and the last check is over 15 minutes old. The question waits up to 3 seconds for it. A check that Drive refused is not repeated for 15 minutes.
+- **Downloads are spread out.** Newest edits first, at most 20 a minute, and they stop at 80% of the day's budget, so checks always have requests left. A first read of a large Drive takes several days, once; the connector stays healthy meanwhile.
+- **One file fails alone.** Each file is stored on its own. One that cannot be read is indexed by name and tried again after 1 hour, 6 hours, 36 hours and 9 days, then left until it changes. A rate limit or the gate's back-off ends the run and is not held against the file.
+- **An old page token starts the listing over.** Drive's page tokens last a few hours, less than a first read used to take.
+
+The gate, the 5,000 default and the pinned manifest do not change. The manifest's `intervalSeconds: 60` is how often core looks for Drive work, which with nothing due sends nothing. Until a file's turn comes in a first read, it is not in the index.
+
+Rejected: raising the limit. It would hide the repeated downloads, not end them. Also rejected: searching Drive when a question is asked instead of keeping an index, which would send the owner's questions to Google.
+
 ## Consequences
 
 - If Google applies the requirement to personal accounts, Gmail and Drive could be refused after 2027-02-01. The owner accepts that risk. Mail and Drive sync would stop and approved sends would fail with an upstream error; nothing else in the gate is affected.

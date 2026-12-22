@@ -528,6 +528,7 @@ describe("core settings passed through (#935)", () => {
     EIDO_SIMPLEFIN_SYNC_TIME: "06:30",
     EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES: "90",
     EIDO_DIGEST_SECTION_TOKENS: "400",
+    EIDO_DRIVE_CHECK_HOURS: "6",
   } as const
 
   it.each(Object.entries(CORE_SETTINGS))(
