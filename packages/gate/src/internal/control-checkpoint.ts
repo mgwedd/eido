@@ -578,7 +578,7 @@ type State = {
   record: ControlRecord | undefined
   raw: string | undefined
   /**
-   * The last record this gate held, kept through a denial. A locked-store retry may only take
+   * The last record this gate held, kept through a denial. A store retry may only take
    * this record back, or a later one of the same installation and epoch.
    */
   held: Held | undefined
@@ -613,13 +613,13 @@ export type AttachOptions = {
   store: ControlStore
   /** The single-instance lock file; a second live gate on the same store is denied. */
   lockPath?: string
-  /** Schedules the next checkpoint load while the store is locked. Defaults to an unref'd timer. */
+  /** Schedules the next checkpoint load while the denial is retryable. Defaults to an unref'd timer. */
   schedule?: RetrySchedule
-  /** Told each time a locked-store retry or a control change moves the denial after attach. */
+  /** Told each time a retry or a control change moves the denial after attach. */
   onChange?: (denied: DenyReason | undefined) => void
 }
 
-/** Locked-store retries: the first after 5 s, doubling, then every 5 min until the load succeeds. */
+/** Store retries: the first after 5 s, doubling, then every 5 min until the load succeeds. */
 export const LOCKED_RETRY_FIRST_MS = 5_000
 export const LOCKED_RETRY_MAX_MS = 300_000
 
@@ -707,7 +707,7 @@ function notify(retry: Retry, denied: DenyReason | undefined): void {
 
 /**
  * Loads the stored record and verifies it against the database: the one check that admits
- * authority, at startup and on every locked-store retry. A store that reports itself locked
+ * authority, at startup and on every retry. A store that reports itself locked
  * denies as `keychain_locked`; any other load failure is `store_unreadable`.
  */
 function loadAndVerify(db: DatabaseSync, state: State): void {
@@ -759,27 +759,42 @@ function loadAndVerify(db: DatabaseSync, state: State): void {
   }
 }
 
-/** While the store is locked, schedules the next load. Only `keychain_locked` is ever retried. */
+/**
+ * Whether a later load may clear this denial: a locked store always, and an unreadable one only
+ * after this gate held a verified record, so the retried load must bring that record or a later
+ * one back. A start that never verified, and every other reason, is left to the owner.
+ */
+function retryable(state: State): boolean {
+  return (
+    state.denied === "keychain_locked" ||
+    (state.denied === "store_unreadable" && state.held !== undefined)
+  )
+}
+
+/** While the denial is retryable, schedules the next load. */
 function scheduleRetry(db: DatabaseSync, state: State): void {
   const retry = state.retry
   if (retry.closed || retry.cancel !== undefined) return
-  if (state.denied !== "keychain_locked") return
+  if (!retryable(state)) return
   const delay = lockedRetryDelay(retry.attempt)
   retry.attempt++
   retry.cancel = retry.schedule(() => {
     retry.cancel = undefined
-    if (retry.closed || state.denied !== "keychain_locked") return
+    const before = state.denied
+    if (retry.closed || before === undefined || !retryable(state)) return
     try {
       loadAndVerify(db, state)
     } catch {
       // A database error mid-load proves nothing: stay denied and try again later.
-      deny(state, "keychain_locked")
+      deny(state, before)
     }
-    if (state.denied === undefined) retry.attempt = 0
+    const after = state.denied
+    if (after === undefined) retry.attempt = 0
     scheduleRetry(db, state)
-    if (state.denied !== "keychain_locked") {
-      auditLockMove(db, state.denied)
-      notify(retry, state.denied)
+    if (after !== before) {
+      if (before === "keychain_locked" || after === "keychain_locked")
+        auditLockMove(db, after)
+      notify(retry, after)
     }
   }, delay)
 }
@@ -800,7 +815,8 @@ function initialRecord(snapshot: Snapshot): ControlRecord {
  * Attaches the checkpoint to this database. Startup fails closed: a missing, unreadable,
  * malformed, unverifiable or mismatched record denies every authority read until supervised
  * recovery. A store that reports itself locked denies as `keychain_locked` and is loaded again on
- * a back-off timer, with the same verification, until it verifies or fails another way. A store
+ * a back-off timer, with the same verification, until it verifies or fails another way; a store
+ * that is unreadable after a record was held is retried the same way. A store
  * that was never initialised is initialised only when the database holds no control state at all;
  * otherwise it stays denied until `establishControlEpoch` runs.
  */
