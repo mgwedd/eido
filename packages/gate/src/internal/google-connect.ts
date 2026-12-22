@@ -74,8 +74,9 @@ type Pending = {
   flow: string
   target: GoogleTarget
   verifier: string
-  /** Only when the vault has none: sealed with the refresh token, after Google's answer. */
-  clientSecret?: string
+  clientSecret: string
+  /** The secret came with the request: sealed with the refresh token, after Google's answer. */
+  newSecret: boolean
   expiresAt: number
 }
 
@@ -96,7 +97,7 @@ export class GoogleFlows {
 
   begin(
     target: GoogleTarget,
-    clientSecret: string | undefined,
+    secret: { clientSecret: string; newSecret: boolean },
     now: number
   ): { state: string; flow: string; challenge: string } {
     this.#sweep(now)
@@ -113,7 +114,7 @@ export class GoogleFlows {
       flow,
       target,
       verifier: pkce.verifier,
-      ...(clientSecret === undefined ? {} : { clientSecret }),
+      ...secret,
       expiresAt,
     })
     this.#outcomes.set(flow, { status: "pending", expiresAt })
@@ -211,7 +212,7 @@ const SECRET_REQUIRED = () =>
   apiError(
     400,
     "client_secret_required",
-    "the gate vault has no OAuth client secret for this client; give it with the request"
+    "the gate vault has no OAuth client secret that Google accepts for this client; give it with the request"
   )
 
 function audit(
@@ -234,31 +235,62 @@ export const SHARED_GOOGLE_SECRET_KEY: VaultKey = {
   client: "none",
 }
 
+/** Not a code Google issued: the exchange can only fail, and never spends a real grant. */
+const CHECK_CODE = "eido-client-secret-check"
+/** How long Google may take to answer a client secret check. */
+const CHECK_TIMEOUT_MS = 5000
+
+/**
+ * Whether Google refuses this secret for this client id. Google checks the client before the
+ * code, so a made-up code answers `invalid_client` for a wrong secret and `invalid_grant` for the
+ * right one. Any other answer, or none, says nothing about the secret.
+ */
+async function secretRefused(
+  google: GoogleConnect,
+  target: GoogleTarget,
+  clientId: string,
+  clientSecret: string
+): Promise<boolean> {
+  const send = google.fetch ?? fetch
+  const checked = await exchangeCode({
+    fetch: (input, init) =>
+      send(input, { ...init, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) }),
+    clientId,
+    clientSecret,
+    code: CHECK_CODE,
+    verifier: pkcePair().verifier,
+    redirectUri: google.redirectUri,
+    scope: GOOGLE_TARGETS[target].scope,
+  })
+  return !checked.ok && checked.error === "invalid_client"
+}
+
+/**
+ * The stored client secret for a target: its own, then that of a target with the same client id,
+ * then the shared one. A secret Google refuses is passed over, so one left from an earlier client
+ * id, or rotated at Google, counts as absent and the owner is asked for the new one.
+ */
 export async function getClientSecret(
   google: GoogleConnect,
   target: GoogleTarget
 ): Promise<string | undefined> {
-  const specific = await google.vault.get(vaultKey(target, "api_key"))
-  if (specific !== undefined) return specific
-  const targetClientId = google.clientIds[target]
-  if (targetClientId === undefined) return undefined
-  for (const other of Object.keys(GOOGLE_TARGETS) as GoogleTarget[]) {
-    if (other === target) continue
-    if (google.clientIds[other] === targetClientId) {
-      const secret = await google.vault.get(vaultKey(other, "api_key"))
-      if (secret !== undefined) return secret
-    }
+  const clientId = google.clientIds[target]
+  if (clientId === undefined) return undefined
+  const sameClient = (Object.keys(GOOGLE_TARGETS) as GoogleTarget[]).filter(
+    (other) => other !== target && google.clientIds[other] === clientId
+  )
+  const refused = new Set<string>()
+  for (const key of [
+    vaultKey(target, "api_key"),
+    ...sameClient.map((other) => vaultKey(other, "api_key")),
+    SHARED_GOOGLE_SECRET_KEY,
+  ]) {
+    const secret = await google.vault.get(key)
+    if (secret === undefined || refused.has(secret)) continue
+    if (!(await secretRefused(google, target, clientId, secret))) return secret
+    refused.add(secret)
   }
-  const shared = await google.vault.get(SHARED_GOOGLE_SECRET_KEY)
-  if (shared !== undefined) return shared
   return undefined
-}
-
-async function secretStored(
-  google: GoogleConnect,
-  target: GoogleTarget
-): Promise<boolean> {
-  return (await getClientSecret(google, target)) !== undefined
 }
 
 /** POST /admin/connectors/google/prepare: the ceremony to sign, and whether a secret is needed. */
@@ -280,7 +312,7 @@ export async function prepareGoogleConnect(
       purpose: "policy.set",
       challenge: controlApprovalChallenge(prepared),
     },
-    clientSecretStored: await secretStored(google, target),
+    clientSecretStored: (await getClientSecret(google, target)) !== undefined,
   }
   return { status: 200, body }
 }
@@ -295,11 +327,10 @@ async function begin(
 ): Promise<Reply> {
   const clientId = google.clientIds[target]
   if (clientId === undefined) return NO_CLIENT()
-  // A stored secret wins: the request's copy is used only when the vault has none.
-  const targetStored =
-    (await google.vault.get(vaultKey(target, "api_key"))) !== undefined
-  const stored = targetStored || (await secretStored(google, target))
-  if (!stored && clientSecret === undefined) return SECRET_REQUIRED()
+  // A stored secret wins: the request's copy is used only when the vault has none Google accepts.
+  const stored = await getClientSecret(google, target)
+  const secret = stored ?? clientSecret
+  if (secret === undefined) return SECRET_REQUIRED()
   try {
     authorize(clientId)
   } catch {
@@ -311,7 +342,7 @@ async function begin(
   }
   const started = google.flows.begin(
     target,
-    targetStored ? undefined : clientSecret,
+    { clientSecret: secret, newSecret: stored === undefined },
     now
   )
   const body: GateGoogleConnectStarted = {
@@ -420,14 +451,12 @@ export async function googleCallback(
   if (!CODE.test(code))
     return failed(google, pending, "invalid_callback", now())
   const clientId = google.clientIds[pending.target]
-  const secret =
-    pending.clientSecret ?? (await getClientSecret(google, pending.target))
-  if (clientId === undefined || secret === undefined)
+  if (clientId === undefined)
     return failed(google, pending, "token_endpoint_refused", now())
   const exchanged = await exchangeCode({
     fetch: google.fetch ?? fetch,
     clientId,
-    clientSecret: secret,
+    clientSecret: pending.clientSecret,
     code,
     verifier: pending.verifier,
     redirectUri: google.redirectUri,
@@ -438,21 +467,16 @@ export async function googleCallback(
     vaultKey(pending.target, "refresh_token"),
     exchanged.refreshToken
   )
-  if (pending.clientSecret !== undefined) {
-    await google.vault.set(
-      vaultKey(pending.target, "api_key"),
-      pending.clientSecret
-    )
+  await google.vault.set(
+    vaultKey(pending.target, "api_key"),
+    pending.clientSecret
+  )
+  if (pending.newSecret)
     await google.vault.set(SHARED_GOOGLE_SECRET_KEY, pending.clientSecret)
-  } else if (
-    (await google.vault.get(vaultKey(pending.target, "api_key"))) === undefined
-  ) {
-    await google.vault.set(vaultKey(pending.target, "api_key"), secret)
-  }
   // A cached access token belongs to the old grant; the next call refreshes from the new one.
   await google.vault.delete(vaultKey(pending.target, "access_token"))
   audit(google.db, "connector.oauth.connected", pending.target, {
-    secret: pending.clientSecret === undefined ? "kept" : "sealed",
+    secret: pending.newSecret ? "sealed" : "kept",
   })
   const connector = GOOGLE_TARGETS[pending.target].connector
   recordConnectorAccountEmail(google.db, connector, null)
