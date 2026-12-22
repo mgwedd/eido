@@ -63,8 +63,10 @@ async function failureCode(response: Response): Promise<DriveErrorCode> {
   } catch {
     return "read_failed"
   }
-  // The gate's egress proxy answers `{ reason: "body_limit" }` for a response over its size limit.
-  if (asObject(body)?.["reason"] === "body_limit") return "too_large"
+  // The gate's egress proxy names its own refusals: a response over its size limit, a spent budget.
+  const refusal = asObject(body)?.["reason"]
+  if (refusal === "body_limit") return "too_large"
+  if (refusal === "daily_limit") return "daily_limit"
   const errors = asObject(asObject(body)?.["error"])?.["errors"]
   const reason: unknown = Array.isArray(errors)
     ? asObject(errors[0])?.["reason"]
@@ -123,29 +125,33 @@ export function createDriveClient(transport: DriveTransport) {
       nextPageToken: optionalString(body, "nextPageToken"),
     }
   }
+  /** The text of a file a listing or the changes feed just described: one request. */
+  async function readText({ id, mimeType }: DriveFile): Promise<string> {
+    const path = `files/${encodeURIComponent(id)}`
+    if (mimeType === "application/vnd.google-apps.document")
+      return (await get(`${path}/export`, { mimeType: "text/plain" })).text()
+    if (mimeType === "application/pdf")
+      return pdfText(
+        new Uint8Array(await (await get(path, { alt: "media" })).arrayBuffer())
+      )
+    if (mimeType.startsWith("text/"))
+      return (await get(path, { alt: "media" })).text()
+    throw new DriveError("unsupported_type")
+  }
   return {
     listFiles,
+    readText,
     searchFiles: (query: string, options: { pageToken?: string } = {}) =>
       listFiles({ ...options, query }),
     async getFileText(fileId: string) {
       const path = `files/${encodeURIComponent(fileId)}`
       const metadata = file(await json(path, { fields: "id,name,mimeType" }))
       if (metadata.id !== fileId) throw new DriveError("invalid_response")
-      let text: string
-      if (metadata.mimeType === "application/vnd.google-apps.document")
-        text = await (
-          await get(`${path}/export`, { mimeType: "text/plain" })
-        ).text()
-      else if (metadata.mimeType === "application/pdf")
-        text = await pdfText(
-          new Uint8Array(
-            await (await get(path, { alt: "media" })).arrayBuffer()
-          )
-        )
-      else if (metadata.mimeType.startsWith("text/"))
-        text = await (await get(path, { alt: "media" })).text()
-      else throw new DriveError("unsupported_type")
-      return { ...metadata, text, untrusted: true as const }
+      return {
+        ...metadata,
+        text: await readText(metadata),
+        untrusted: true as const,
+      }
     },
     async startPageToken() {
       return required(await json("changes/startPageToken"), "startPageToken")

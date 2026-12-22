@@ -41,12 +41,14 @@ export function createConnectorHealthLogger(log: Logger) {
   }
 }
 
-/** `getConnectorHealth` that reports each health change to `log` as the projection is read. */
+/**
+ * `getConnectorHealth` that shows each projection it reads to `observe`. Readers that share one
+ * `createConnectorHealthLogger` log a change once between them.
+ */
 export function withHealthChangeLog(
   getConnectorHealth: () => Promise<GateConnectorHealth["connectors"]>,
-  log: Logger
+  observe: (connectors: GateConnectorHealth["connectors"]) => void
 ): () => Promise<GateConnectorHealth["connectors"]> {
-  const observe = createConnectorHealthLogger(log)
   return async () => {
     const connectors = await getConnectorHealth()
     observe(connectors)

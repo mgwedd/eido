@@ -3354,6 +3354,8 @@ describe("runDataPlane Things sync", () => {
       health: Health[]
       /** A new install: no entity stored, and the gate answers audit writes with this status. */
       fresh?: { auditStatus: number }
+      /** How long the gate takes to answer a connector health read. */
+      healthDelayMs?: number
     },
     run: (env: Record<string, string>, requests: string[]) => Promise<void>
   ): Promise<void> {
@@ -3377,12 +3379,17 @@ describe("runDataPlane Things sync", () => {
         : url.startsWith("/things/lists/")
           ? { items: state.todos }
           : undefined
-      response.writeHead(body === undefined ? 404 : 200, {
-        "content-type": "application/json",
-      })
-      response.end(
-        JSON.stringify(body ?? { code: "not_found", message: "not found" })
-      )
+      const answer = () => {
+        response.writeHead(body === undefined ? 404 : 200, {
+          "content-type": "application/json",
+        })
+        response.end(
+          JSON.stringify(body ?? { code: "not_found", message: "not found" })
+        )
+      }
+      if (url.startsWith("/connector-health") && state.healthDelayMs)
+        setTimeout(answer, state.healthDelayMs)
+      else answer()
     })
     const socketPath = join(thingsDir, "gate.sock")
     await new Promise<void>((resolve) => gate.listen(socketPath, resolve))
@@ -3435,6 +3442,26 @@ describe("runDataPlane Things sync", () => {
         vi.advanceTimersByTime(THINGS_SYNC_INTERVAL_MS)
         await vi.waitFor(() => expect(todoIds(plane)).toEqual(["t-1", "t-2"]), {
           timeout: 5000,
+        })
+      } finally {
+        await plane.close()
+      }
+    })
+  }, 30_000)
+
+  it("syncs when a busy gate takes longer than an app request may wait", async () => {
+    // No timer fires, so only the sync that runs at start can store the to-do.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const state = {
+      todos: [thingsTodo("t-1")],
+      health: ALL_PINNED as Health[],
+      healthDelayMs: 2500,
+    }
+    await withGate(state, async (env) => {
+      const plane = runDataPlane(dataPlaneConfig(env), env)
+      try {
+        await vi.waitFor(() => expect(todoIds(plane)).toEqual(["t-1"]), {
+          timeout: 10_000,
         })
       } finally {
         await plane.close()
@@ -3648,6 +3675,64 @@ describe("createDriveSyncRuntime", () => {
     expect(fake.requests).toEqual([])
     expect(stored(db)).toEqual([])
     expect(logged).toEqual([])
+  })
+
+  it("defers without a request while the daily budget is spent, logs it once, and resumes", async () => {
+    const { db, client, log, logged, fake } = await setup()
+    let requestsToday = 5000
+    const status = createSyncStatusBoard()
+    const sync = createDriveSyncRuntime({
+      db,
+      gate: {
+        getConnectorHealth: () =>
+          Promise.resolve([
+            {
+              name: "drive",
+              health: "healthy",
+              consecutiveFailures: 0,
+              requestsToday,
+              requestLimit: 5000,
+            },
+          ]),
+      },
+      client,
+      entities,
+      syncStatus: status.recorder,
+      log,
+    })
+    await sync()
+    await sync()
+    expect(fake.requests).toEqual([])
+    expect(logged).toEqual([["drive_sync_deferred", { reason: "daily_limit" }]])
+    expect(status.list()).toEqual([])
+
+    requestsToday = 0
+    await sync()
+    expect(stored(db)).toEqual([
+      { source_ref: "f-1", entity_id: "entity-default" },
+    ])
+    requestsToday = 5000
+    await sync()
+    expect(logged.at(-1)).toEqual([
+      "drive_sync_deferred",
+      { reason: "daily_limit" },
+    ])
+  })
+
+  it("defers a run the gate cuts short at the daily budget", async () => {
+    const { db, log, logged } = await setup()
+    await createDriveSyncRuntime({
+      db,
+      gate: healthy,
+      client: createDriveClient(() =>
+        Promise.resolve(
+          Response.json({ reason: "daily_limit" }, { status: 429 })
+        )
+      ),
+      entities,
+      log,
+    })()
+    expect(logged).toEqual([["drive_sync_deferred", { reason: "daily_limit" }]])
   })
 
   it("logs a fixed reason when Drive fails, not the error text", async () => {

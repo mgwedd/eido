@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, test } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { ingestBatch } from "../index/ingest"
 import { listObligations } from "../ledger/store"
 import { ledgerFixture, sha } from "../ledger/ledger.test-support"
@@ -104,6 +104,31 @@ const run = (day: number) =>
   syncReplyObligations(new Date(Date.UTC(2026, 0, day)), cfg)
 
 describe("reply obligations", () => {
+  // Core runs this over the whole mailbox on its only thread: work per mail blocks every sync.
+  test("runs the same statements for a tracked mailbox of any size", async () => {
+    const statements = async (): Promise<number> => {
+      const prepare = vi.spyOn(fixture.db, "prepare")
+      await run(20)
+      const count = prepare.mock.calls.length
+      prepare.mockRestore()
+      return count
+    }
+    const receive = (id: string) =>
+      mail({
+        id,
+        at: at(1),
+        from: other,
+        to: [own],
+        body: "Please send the quote.",
+      })
+    receive("first")
+    expect((await run(20)).created).toBe(1)
+    const one = await statements()
+    for (let index = 0; index < 5; index++) receive(`later-${String(index)}`)
+    expect((await run(20)).created).toBe(5)
+    expect(await statements()).toBe(one)
+  })
+
   test("creates one sourced owed obligation at N days and deduplicates the same message across mailboxes and runs", async () => {
     const sha = mail({
       id: "incoming",

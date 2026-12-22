@@ -119,8 +119,14 @@ import {
 } from "./connectors/gmail/index"
 import type { GmailClient } from "./connectors/gmail/client"
 import type { GmailConfig } from "./connectors/gmail/config"
-import { healthAwareSyncRunner } from "./connectors/health-aware-sync"
-import { withHealthChangeLog } from "./connectors/health-log"
+import {
+  dailyBudgetSpent,
+  healthAwareSyncRunner,
+} from "./connectors/health-aware-sync"
+import {
+  createConnectorHealthLogger,
+  withHealthChangeLog,
+} from "./connectors/health-log"
 import type { ConnectorHealthReader } from "./connectors/health-aware-sync"
 import { MAX_ACCOUNTS, createAccountRegistry } from "./connectors/accounts"
 import { parseAppleCalendarSelection } from "./connectors/apple-calendar/config"
@@ -255,6 +261,8 @@ export const APPLE_CALENDAR_SYNC_INTERVAL_MS = 5 * 60_000
 export const THINGS_SYNC_INTERVAL_MS = 60_000
 export const MESSAGES_SYNC_INTERVAL_MS = 60_000
 /** The Drive manifest's poll trigger (`intervalSeconds: 60`). */
+/** How long a background sync waits for the gate's connector health before the run fails. */
+const SYNC_HEALTH_TIMEOUT_MS = 30_000
 export const DRIVE_SYNC_INTERVAL_MS = 60_000
 /** Drive is one Google account behind the gate's read client; its assignments name it by this ref. */
 export const DRIVE_ACCOUNT_REF = "drive"
@@ -932,18 +940,26 @@ type DriveSyncRuntime = {
 /**
  * One Drive sync run at a time. The gate's connector health decides whether a run may read Drive:
  * while the connector is open (a revoked grant, an unreachable proxy) the run is skipped until
- * its retry deadline. A failure logs a fixed reason, never the error text, and the next tick
- * tries again.
+ * its retry deadline. While the gate's daily request budget for Drive is spent (ADR 0014) a run is
+ * deferred without a request, and logged once. A failure logs a fixed reason, never the error
+ * text, and the next tick tries again.
  */
 export function createDriveSyncRuntime(
   input: DriveSyncRuntime
 ): () => Promise<void> {
   const { gate, log, entities, syncStatus, ...options } = input
   let running: Promise<void> | undefined
+  let deferred = false
+  const defer = (): void => {
+    if (!deferred) log("drive_sync_deferred", { reason: "daily_limit" })
+    deferred = true
+  }
   return async () => {
     if (running !== undefined) return running
     running = (async () => {
       try {
+        if (await dailyBudgetSpent(gate, DRIVE_CONNECTOR)) return defer()
+        deferred = false
         const run = await healthAwareSyncRunner(gate)(DRIVE_CONNECTOR, () =>
           syncDrive({
             ...options,
@@ -958,6 +974,8 @@ export function createDriveSyncRuntime(
           skipped: String(run.result.skipped),
         })
       } catch (error) {
+        if (error instanceof DriveError && error.code === "daily_limit")
+          return defer()
         syncStatus?.failed(DRIVE_CONNECTOR, error)
         log("drive_sync_failed", {
           reason:
@@ -1201,11 +1219,22 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       : createConversationStore({ db, index: conversationIndex })
   const intentClient = createIntentClient({ socketPath: config.gateSocket })
   // Every read of the gate's connector health, by a sync or the API, reports a change to the log.
+  const observeHealth = createConnectorHealthLogger(log)
   const gate = {
     ...intentClient,
     getConnectorHealth: withHealthChangeLog(
       intentClient.getConnectorHealth,
-      log
+      observeHealth
+    ),
+  }
+  // Nobody waits on a background sync, so its health read outlasts a slow answer from a busy Mac.
+  const syncGate: ConnectorHealthReader = {
+    getConnectorHealth: withHealthChangeLog(
+      createIntentClient({
+        socketPath: config.gateSocket,
+        timeoutMs: SYNC_HEALTH_TIMEOUT_MS,
+      }).getConnectorHealth,
+      observeHealth
     ),
   }
   const audit = createAuditClient({ socketPath: config.gateSocket })
@@ -1464,7 +1493,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   if (config.api.gmailProxyUrl !== undefined) {
     const sync = createGmailSyncRuntime({
       db,
-      gate,
+      gate: syncGate,
       profile,
       client: createGmailClient(
         createGmailEgressTransport({ proxyUrl: config.api.gmailProxyUrl })
@@ -1494,7 +1523,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     })
     const sync = createProtonSyncRuntime({
       db,
-      gate,
+      gate: syncGate,
       profile,
       source: createProtonMailClient({ socketPath: config.gateSocket }),
       username: config.api.protonUsername,
@@ -1513,7 +1542,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     apple = { client: appleClient, selection: config.appleCalendars }
     const sync = createAppleCalendarSyncRuntime({
       db,
-      gate,
+      gate: syncGate,
       client: appleClient,
       entities: profile,
       selection: config.appleCalendars,
@@ -1542,7 +1571,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     driveTimer = startSyncTimer(
       createDriveSyncRuntime({
         db,
-        gate,
+        gate: syncGate,
         client: createDriveClient(
           createDriveTransport({ proxyUrl: config.drive.proxyUrl })
         ),
@@ -1558,7 +1587,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   const thingsTimer = startSyncTimer(
     createThingsSyncRuntime({
       db,
-      gate,
+      gate: syncGate,
       client: thingsClient,
       entities: profile,
       onBatchCommitted,
@@ -1572,7 +1601,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       ? startSyncTimer(
           createMessagesSyncRuntime({
             db,
-            gate,
+            gate: syncGate,
             client: createMessagesClient({ socketPath: config.gateSocket }),
             entities: profile,
             onBatchCommitted,
@@ -1586,7 +1615,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       ? undefined
       : createSimpleFinRuntime({
           db,
-          gate,
+          gate: syncGate,
           client: createSimpleFinClient({
             proxyUrl: config.simplefin.proxyUrl,
           }),
