@@ -196,7 +196,10 @@ const controlPayload = (target: GoogleTarget, clientId: string) => ({
   clientId,
 })
 
-const vaultKey = (target: GoogleTarget, kind: VaultKey["kind"]): VaultKey => ({
+export const vaultKey = (
+  target: GoogleTarget,
+  kind: VaultKey["kind"]
+): VaultKey => ({
   connector: GOOGLE_TARGETS[target].connector,
   kind,
   client: GOOGLE_TARGETS[target].client,

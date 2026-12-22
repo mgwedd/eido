@@ -9,6 +9,7 @@ import type { MessagesReader } from "../messages/reader-client"
 import { applyRepin, prepareRepin } from "../repin"
 import type { RepinRefusal } from "../repin"
 import type { Clock } from "../sessions"
+import { storedCredentials } from "../stored-credentials"
 import { jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
@@ -53,10 +54,7 @@ export async function connectorSettings(
   const health = new Map(
     getConnectorHealth(state.db).map((connector) => [connector.name, connector])
   )
-  const bridgePasswordStored =
-    state.db
-      .prepare("SELECT certificate_sha256 FROM bridge_password_pin")
-      .get() !== undefined
+  const stored = await storedCredentials(state.vault)
   const connectors: GateConnectorSettings["connectors"] = state.db
     .prepare(
       "SELECT name, pinned_at, manifest_hash, last_success_at, account_email FROM connectors ORDER BY name"
@@ -64,17 +62,17 @@ export async function connectorSettings(
     .all()
     .map((row) => {
       const name = String(row["name"])
-      const stored = getConnectorState(state.db, name)
+      const pinned = getConnectorState(state.db, name)
       const current = health.get(name)
-      if (stored === undefined || current === undefined) {
+      if (pinned === undefined || current === undefined) {
         throw new Error("stored connector state is incomplete")
       }
-      const isProton = name === "proton-mail" || name === "proton-calendar"
+      const credentialStored = stored.connectors.get(name)
       return {
         name,
-        enabled: stored.enabled,
+        enabled: pinned.enabled,
         pinnedAt: String(row["pinned_at"]),
-        scopes: [...stored.manifest.auth.scopes],
+        scopes: [...pinned.manifest.auth.scopes],
         health: current.health,
         consecutiveFailures: current.consecutiveFailures,
         ...(current.unavailable === undefined
@@ -90,7 +88,7 @@ export async function connectorSettings(
           ? { lastSuccessAt: row["last_success_at"] }
           : {}),
         manifestHash: String(row["manifest_hash"]),
-        ...(isProton ? { bridgePasswordStored } : {}),
+        ...(credentialStored === undefined ? {} : { credentialStored }),
         ...(typeof row["account_email"] === "string" &&
         row["account_email"].length > 0
           ? { accountEmail: row["account_email"] }
@@ -104,12 +102,12 @@ export async function connectorSettings(
                 clientIdConfigured: state.google?.clientIds.drive !== undefined,
               }
             : {}),
-        ...(stored.drift === null || stored.enabled
+        ...(pinned.drift === null || pinned.enabled
           ? {}
           : {
               drift: {
-                added: [...stored.drift.added],
-                removed: [...stored.drift.removed],
+                added: [...pinned.drift.added],
+                removed: [...pinned.drift.removed],
               },
             }),
       }
@@ -121,13 +119,16 @@ export async function connectorSettings(
       : {
           gmail: {
             clientIdConfigured: state.google.clientIds.gmail !== undefined,
+            ...stored.google("gmail"),
           },
           "gmail-read": {
             clientIdConfigured:
               state.google.clientIds["gmail-read"] !== undefined,
+            ...stored.google("gmail-read"),
           },
           drive: {
             clientIdConfigured: state.google.clientIds.drive !== undefined,
+            ...stored.google("drive"),
           },
         }
   const messagesReader = await messagesReaderState(state.messages)

@@ -59,6 +59,7 @@ export function AdminSecretField({
   submitLabel,
   busyLabel,
   onSeal,
+  onSealed,
   secondary,
   children,
 }: {
@@ -66,6 +67,8 @@ export function AdminSecretField({
   submitLabel: string
   busyLabel: string
   onSeal: (read: () => string) => Promise<SecretResult>
+  /** Takes over the success line, for a parent that hides the field once it is sealed. */
+  onSealed?: (message: string) => void
   secondary?: SecretSecondary
   /** Other fields of the same form, shown above the secret. */
   children?: React.ReactNode
@@ -97,8 +100,10 @@ export function AdminSecretField({
       input.current
     )
       input.current.value = ""
-    setResult(outcome)
     setBusy("none")
+    if (outcome.kind === "sealed" && onSealed !== undefined)
+      onSealed(secretMessage(outcome).text)
+    else setResult(outcome)
   }
 
   function submit(event: React.FormEvent) {

@@ -2,7 +2,14 @@
 
 import Link from "next/link"
 import * as React from "react"
-import { Copy, ExternalLink, Lock, PenLine } from "lucide-react"
+import {
+  CircleCheck,
+  Copy,
+  ExternalLink,
+  Lock,
+  PenLine,
+  TriangleAlert,
+} from "lucide-react"
 
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
@@ -35,6 +42,7 @@ import { AdminConnectorsSkeleton } from "@/components/skeletons"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import { AdminSecretField } from "@/components/admin-secret-field"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
+import { DriftReview } from "@/components/connector-drift-review"
 import { TierChip, useAdmin } from "@/components/admin-step-up"
 import {
   APPLE,
@@ -61,9 +69,11 @@ import {
   type SecretResult,
 } from "@/lib/admin/connectors"
 import {
+  connectionStatus,
   connectorAnchor,
+  disabledByDrift,
   displayName,
-  healthLabel,
+  isSetUp,
   loadConnectors,
   type Connector,
 } from "@/lib/connectors"
@@ -100,6 +110,8 @@ export type ConnectorActions = {
   ) => Promise<SecretResult>
   connect: (id: NoCredentialConnector) => Promise<ConnectResult>
   remove: (id: string) => void
+  /** Reads the connectors again after a re-pin. */
+  repinned: () => void
 }
 
 /** "gmail.modify" for a scope address, the part after its last slash. */
@@ -107,18 +119,91 @@ export function scopeName(scope: string): string {
   return scope.slice(scope.lastIndexOf("/") + 1)
 }
 
-/** Connected, or the gate's word when the connector is degraded, open or disabled. */
-function statusLabel(connector: Connector | undefined): string {
-  if (connector === undefined) return "Not connected"
-  const label = healthLabel(connector)
-  return label === "Healthy" ? "Connected" : label
+const TONES = {
+  ok: "border-status-ok/40 text-status-ok",
+  warn: "border-status-warn/40 text-status-warn",
+  off: "text-muted-foreground",
+} as const
+
+/** The header chip: a check and green when it works, a warning when it needs the owner. */
+function StatusChip({
+  tone,
+  label,
+}: {
+  tone: keyof typeof TONES
+  label: string
+}) {
+  return (
+    <Badge variant="outline" className={TONES[tone]}>
+      {tone === "ok" ? <CircleCheck aria-hidden /> : null}
+      {tone === "warn" ? <TriangleAlert aria-hidden /> : null}
+      {label}
+    </Badge>
+  )
 }
 
 function StatusBadge({ connector }: { connector: Connector | undefined }) {
+  return <StatusChip {...connectionStatus(connector)} />
+}
+
+/**
+ * The secret field of a connector. Once a credential is stored the field stays away until the
+ * owner asks to replace it, so an empty input never reads as "not connected".
+ */
+function CredentialField({
+  setUp,
+  replaceLabel,
+  ...field
+}: Omit<React.ComponentProps<typeof AdminSecretField>, "onSealed"> & {
+  setUp: boolean
+  replaceLabel: string
+}) {
+  const [replacing, setReplacing] = React.useState(false)
+  const [sealed, setSealed] = React.useState("")
   return (
-    <Badge variant={connector === undefined ? "outline" : "secondary"}>
-      {statusLabel(connector)}
-    </Badge>
+    <div className="flex flex-col gap-3">
+      <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        {sealed}
+      </p>
+      {setUp && !replacing ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11 self-start"
+          onClick={() => {
+            setSealed("")
+            setReplacing(true)
+          }}
+        >
+          {replaceLabel}
+        </Button>
+      ) : (
+        <>
+          {setUp ? (
+            <p className="text-sm text-status-warn">
+              This replaces the stored credential.
+            </p>
+          ) : null}
+          <AdminSecretField
+            {...field}
+            onSealed={(message) => {
+              setSealed(message)
+              setReplacing(false)
+            }}
+          />
+          {setUp ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="min-h-11 self-start"
+              onClick={() => setReplacing(false)}
+            >
+              Cancel
+            </Button>
+          ) : null}
+        </>
+      )}
+    </div>
   )
 }
 
@@ -152,6 +237,24 @@ function ConnectorCard({
       <CardContent className="flex flex-col gap-3">{children}</CardContent>
     </Card>
   )
+}
+
+/** The re-pin a card's connector waits for, one at a time where a card covers several. */
+function Drift({
+  connectors,
+  onRepinned,
+}: {
+  connectors: readonly (Connector | undefined)[]
+  onRepinned: () => void
+}) {
+  const drifted = connectors.find((c) => c !== undefined && disabledByDrift(c))
+  return drifted !== undefined && disabledByDrift(drifted) ? (
+    <DriftReview
+      key={drifted.name}
+      connector={drifted}
+      onRepinned={onRepinned}
+    />
+  ) : null
 }
 
 function RemoveButton({
@@ -391,7 +494,9 @@ function GoogleCard({
   onRemove,
   redirectUri,
   clientIdConfigured = true,
+  stored = isSetUp(connector),
   readClientConfigured = false,
+  readStored = isSetUp(connector),
 }: {
   target: GoogleTarget
   id: string
@@ -400,11 +505,15 @@ function GoogleCard({
   onRemove: (id: string) => void
   redirectUri?: string
   clientIdConfigured?: boolean
+  /** Whether the vault holds this target's own Google grant; the connector's state when unsaid. */
+  stored?: boolean
   /** Gmail only: the gate has the separate read-only client's ID, so it can be signed in. */
   readClientConfigured?: boolean
+  readStored?: boolean
 }) {
   const scopes = connector?.scopes.map(scopeName).join(", ")
   const isConfigured = clientIdConfigured !== false
+  const setUp = isSetUp(connector)
   const effectiveUri =
     redirectUri ?? "https://<host>.ts.net:8443/api/gate/connect/google/callback"
 
@@ -414,15 +523,14 @@ function GoogleCard({
       title={displayName(id)}
       description={scopes === "" ? undefined : scopes}
       badges={
-        <Badge
-          variant={
-            !isConfigured || connector === undefined ? "outline" : "secondary"
-          }
-        >
-          {!isConfigured ? "Not configured" : statusLabel(connector)}
-        </Badge>
+        isConfigured ? (
+          <StatusBadge connector={connector} />
+        ) : (
+          <StatusChip tone="off" label="Not configured" />
+        )
       }
     >
+      <Drift connectors={[connector]} onRepinned={actions.repinned} />
       {connector?.accountEmail !== undefined ? (
         <p className="font-mono text-sm break-all text-muted-foreground">
           {connector.accountEmail}
@@ -432,14 +540,10 @@ function GoogleCard({
         <div className="flex flex-wrap gap-2">
           <GoogleAction
             target={target}
-            label={
-              connector === undefined ? "Connect with Google" : "Reconnect"
-            }
+            label={stored ? "Reconnect" : "Connect with Google"}
             actions={actions}
           />
-          {connector === undefined ? null : (
-            <RemoveButton id={id} onRemove={onRemove} />
-          )}
+          {setUp ? <RemoveButton id={id} onRemove={onRemove} /> : null}
         </div>
       ) : (
         <GoogleChecklist target={target} redirectUri={effectiveUri} />
@@ -448,9 +552,9 @@ function GoogleCard({
         <GoogleAction
           target="gmail-read"
           label={
-            connector === undefined
-              ? "Connect read-only client"
-              : "Reconnect read-only client"
+            readStored
+              ? "Reconnect read-only client"
+              : "Connect read-only client"
           }
           actions={actions}
         />
@@ -461,10 +565,13 @@ function GoogleCard({
 
 function BridgeCard({
   connector,
+  calendar,
   actions,
   onRemove,
 }: {
   connector: Connector | undefined
+  /** Proton Calendar signs in with the same Bridge password, so it has no card of its own. */
+  calendar: Connector | undefined
   actions: ConnectorActions
   onRemove: (id: string) => void
 }) {
@@ -477,10 +584,10 @@ function BridgeCard({
       description="Proton Mail and Proton Calendar invitations · via Bridge on the Mac"
       badges={<StatusBadge connector={connector} />}
     >
-      {connector?.bridgePasswordStored === true ? (
-        <p className="text-sm text-muted-foreground">Password stored</p>
-      ) : null}
-      <AdminSecretField
+      <Drift connectors={[connector, calendar]} onRepinned={actions.repinned} />
+      <CredentialField
+        setUp={isSetUp(connector)}
+        replaceLabel="Replace password or pin"
         label="Bridge password"
         submitLabel="Seal and connect"
         busyLabel="Sealing…"
@@ -505,10 +612,10 @@ function BridgeCard({
             Changing the pin deletes the stored Bridge password.
           </FieldDescription>
         </Field>
-      </AdminSecretField>
-      {connector === undefined ? null : (
+      </CredentialField>
+      {isSetUp(connector) ? (
         <RemoveButton id={PROTON} onRemove={onRemove} />
-      )}
+      ) : null}
     </ConnectorCard>
   )
 }
@@ -524,14 +631,12 @@ function SimpleFinCard({
     <ConnectorCard
       id={SIMPLEFIN}
       title="SimpleFIN"
-      badges={
-        <>
-          <Badge variant="outline">Wave 1</Badge>
-          <StatusBadge connector={connector} />
-        </>
-      }
+      badges={<StatusBadge connector={connector} />}
     >
-      <AdminSecretField
+      <Drift connectors={[connector]} onRepinned={actions.repinned} />
+      <CredentialField
+        setUp={isSetUp(connector)}
+        replaceLabel="Replace setup token"
         label="Setup token"
         submitLabel="Seal and connect"
         busyLabel="Sealing…"
@@ -588,20 +693,23 @@ function NoCredentialCard({
       title={displayName(id)}
       badges={<StatusBadge connector={connector} />}
     >
-      <Button
-        type="button"
-        variant="outline"
-        disabled={busy}
-        className="min-h-11 self-start"
-        onClick={() => void connect()}
-      >
-        <PenLine aria-hidden />
-        {busy
-          ? "Connecting…"
-          : connector?.enabled === true
-            ? "Reconnect"
-            : "Connect"}
-      </Button>
+      <Drift connectors={[connector]} onRepinned={actions.repinned} />
+      {connector !== undefined && disabledByDrift(connector) ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          className="min-h-11 self-start"
+          onClick={() => void connect()}
+        >
+          <PenLine aria-hidden />
+          {busy
+            ? "Connecting…"
+            : connector?.enabled === true
+              ? "Reconnect"
+              : "Connect"}
+        </Button>
+      )}
       {notice === null ? null : (
         <p
           role={notice.role}
@@ -639,20 +747,13 @@ function MessagesBadge({
   connector: Connector | undefined
   reader: GateConnectorSettings["messagesReader"]
 }) {
-  if (reader === "ready") return <Badge variant="secondary">Ready</Badge>
+  if (reader === "ready") return <StatusChip tone="ok" label="Ready" />
   if (reader === "no_full_disk_access")
-    return (
-      <Badge
-        variant="outline"
-        className="border-status-warn/40 text-status-warn"
-      >
-        Needs access
-      </Badge>
-    )
+    return <StatusChip tone="warn" label="Needs access" />
   return reader === undefined ? (
     <StatusBadge connector={connector} />
   ) : (
-    <Badge variant="outline">Not connected</Badge>
+    <StatusChip tone="off" label="Not connected" />
   )
 }
 
@@ -688,11 +789,7 @@ function MessagesCard({
           <Badge
             variant="outline"
             data-region="messages-full-disk-access"
-            className={
-              access === "Missing"
-                ? "border-status-warn/40 text-status-warn"
-                : "border-status-ok/40 text-status-ok"
-            }
+            className={access === "Missing" ? TONES.warn : TONES.ok}
           >
             {access}
           </Badge>
@@ -850,9 +947,11 @@ export function AdminConnectorsBody({
           state.googleTargets?.["gmail"]?.clientIdConfigured ??
           find("gmail")?.clientIdConfigured
         }
+        stored={state.googleTargets?.["gmail"]?.credentialStored}
         readClientConfigured={
           state.googleTargets?.["gmail-read"]?.clientIdConfigured === true
         }
+        readStored={state.googleTargets?.["gmail-read"]?.credentialStored}
       />
       <GoogleCard
         target="drive"
@@ -865,9 +964,11 @@ export function AdminConnectorsBody({
           state.googleTargets?.["drive"]?.clientIdConfigured ??
           find("drive")?.clientIdConfigured
         }
+        stored={state.googleTargets?.["drive"]?.credentialStored}
       />
       <BridgeCard
         connector={find(PROTON)}
+        calendar={find("proton-calendar")}
         actions={actions}
         onRemove={setRemoving}
       />
@@ -982,6 +1083,7 @@ export function AdminConnectorsView({
       return outcome
     }
     return {
+      repinned: reload,
       sealBridge: (pin, read) =>
         reloaded(sealBridgePassword(admin.signed, pin, read)),
       changePin: (pin) => reloaded(changeBridgePin(admin.signed, pin)),
