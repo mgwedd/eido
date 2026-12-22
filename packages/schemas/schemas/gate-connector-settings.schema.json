@@ -55,7 +55,10 @@
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
           },
-          "bridgePasswordStored": { "type": "boolean" },
+          "credentialStored": {
+            "description": "Whether the gate's vault holds this connector's credential; never the credential. Absent for a connector that takes none, and when the vault cannot be read.",
+            "type": "boolean"
+          },
           "accountEmail": {
             "type": "string",
             "minLength": 3,
@@ -109,7 +112,8 @@
         "gmail": {
           "type": "object",
           "properties": {
-            "clientIdConfigured": { "type": "boolean" }
+            "clientIdConfigured": { "type": "boolean" },
+            "credentialStored": { "type": "boolean" }
           },
           "required": ["clientIdConfigured"],
           "additionalProperties": false
@@ -117,7 +121,8 @@
         "gmail-read": {
           "type": "object",
           "properties": {
-            "clientIdConfigured": { "type": "boolean" }
+            "clientIdConfigured": { "type": "boolean" },
+            "credentialStored": { "type": "boolean" }
           },
           "required": ["clientIdConfigured"],
           "additionalProperties": false
@@ -125,7 +130,8 @@
         "drive": {
           "type": "object",
           "properties": {
-            "clientIdConfigured": { "type": "boolean" }
+            "clientIdConfigured": { "type": "boolean" },
+            "credentialStored": { "type": "boolean" }
           },
           "required": ["clientIdConfigured"],
           "additionalProperties": false

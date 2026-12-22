@@ -11,6 +11,7 @@ import {
   gmailWithAccount,
   protonMail,
   protonWithPassword,
+  simplefinDrifted,
 } from "./fixtures/admin-connectors"
 import { describeStates } from "./render-states"
 
@@ -34,6 +35,7 @@ const actions: ConnectorActions = {
   startGoogle: never,
   connect: never,
   remove: () => undefined,
+  repinned: () => undefined,
 }
 const ready = (
   connectors: Props["state"] extends infer S
@@ -105,6 +107,13 @@ describeStates("Admin connectors", [
   {
     state: "degraded and disabled connectors",
     render: body(ready([gmailDegraded, driveDisabled])),
+    role: "status",
+    selector: NOTICE,
+    message: "",
+  },
+  {
+    state: "a connector waiting for a re-pin",
+    render: body(ready([simplefinDrifted])),
     role: "status",
     selector: NOTICE,
     message: "",
