@@ -29,10 +29,12 @@ export interface FakeModelOptions {
   gate?: (call: RecordedCall) => Promise<void>
   /** Merge calls return their input lines unchanged, so merging never shrinks. */
   echoMerge?: boolean
+  /** Cuts the replies it picks: at the reply limit, or with the prompt seen only in part. */
+  cut?: (call: RecordedCall) => "reply" | "prompt" | undefined
 }
 
 /** The refs of the material blocks in the order they appear. */
-function refsOf(content: string): string[] {
+export function refsOf(content: string): string[] {
   return [...content.matchAll(/^<material [^>\n]*\bref="([^"\n]+)"/gm)].map(
     (m) => m[1] ?? ""
   )
@@ -98,8 +100,11 @@ export function fakeModel(options: FakeModelOptions = {}): {
         text: options.rawText ?? JSON.stringify({ lines }),
         estimatedPromptTokens: 0,
         reportedPromptTokens: 0,
-        truncationSuspected: false,
-        finishReason: options.finishReason ?? "stop",
+        truncationSuspected: options.cut?.(call) === "prompt",
+        finishReason:
+          options.cut?.(call) === "reply"
+            ? "length"
+            : (options.finishReason ?? "stop"),
       }
     },
   }

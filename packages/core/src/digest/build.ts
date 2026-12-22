@@ -14,6 +14,7 @@ import type {
   PromptPart,
 } from "../inference/index"
 import { planSections } from "./sections"
+import type { Section } from "./sections"
 import { DigestBuildError } from "./types"
 import type {
   Cite,
@@ -93,12 +94,46 @@ const LINES_SCHEMA = {
 
 const MAX_MERGE_ROUNDS = 8
 
+// How often one build may try again after a cut reply: a floor, plus some for every section.
+const CUT_RETRIES_BASE = 16
+const CUT_RETRIES_PER_SECTION = 4
+
+/** For a section too small to split: ask for less, and hold the reply to it. */
+const FEWER_LINES = 3
+const FEWER_LINES_SYSTEM = `${SECTION_SYSTEM}\nReply with at most ${String(FEWER_LINES)} lines, each one short sentence.`
+const FEWER_LINES_SCHEMA = {
+  ...LINES_SCHEMA,
+  properties: {
+    lines: { ...LINES_SCHEMA.properties.lines, maxItems: FEWER_LINES },
+  },
+} as const
+
+/**
+ * The model did not see or finish everything. A cut reply (`finishReason`) hit `replyTokens`; a
+ * cut prompt (`truncationSuspected`) means the server counted far fewer prompt tokens than the
+ * estimate. A smaller input helps both; asking for fewer lines helps only the first.
+ */
+class CutShortError extends DigestBuildError {
+  readonly cut: "reply" | "prompt"
+
+  constructor(cut: "reply" | "prompt") {
+    super(
+      cut === "reply"
+        ? "the model reply was cut short"
+        : "the model prompt was cut short"
+    )
+    this.cut = cut
+  }
+}
+
+interface Summary {
+  lines: RefLine[]
+  dropped: number
+}
+
 export interface SectionResume {
-  load(identity: string): { lines: RefLine[]; dropped: number } | undefined
-  save(
-    identity: string,
-    result: { lines: RefLine[]; dropped: number }
-  ): Promise<void>
+  load(identity: string): Summary | undefined
+  save(identity: string, result: Summary): Promise<void>
 }
 
 interface RefLine {
@@ -114,10 +149,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function parseReply(
   result: InferenceResult,
   validRefs: ReadonlySet<string>
-): { lines: RefLine[]; dropped: number } {
-  if (result.finishReason === "length" || result.truncationSuspected) {
-    throw new DigestBuildError("the model reply or prompt was cut short")
-  }
+): Summary {
+  if (result.truncationSuspected) throw new CutShortError("prompt")
+  if (result.finishReason === "length") throw new CutShortError("reply")
   let parsed: unknown
   try {
     parsed = JSON.parse(result.text)
@@ -193,13 +227,26 @@ export async function buildDigestLines(
   const plan = planSections(subject, config.sectionTokens)
   let dropped = 0
 
-  const summarize = async (
+  const maxRetries =
+    CUT_RETRIES_BASE + CUT_RETRIES_PER_SECTION * plan.sections.length
+  let retries = 0
+  const retryAfter = (error: CutShortError): void => {
+    retries += 1
+    if (retries > maxRetries) {
+      throw new DigestBuildError(
+        `${error.message} after ${String(maxRetries)} retries`
+      )
+    }
+  }
+
+  const ask = async (
     system: string,
-    inputs: PromptPart[][],
+    input: PromptPart[],
+    schema: Record<string, unknown>,
     from?: MaterialOrigin
-  ): Promise<{ lines: RefLine[]; dropped: number }[]> => {
+  ): Promise<Summary> => {
     const done = await queue.runBatched(
-      inputs,
+      [input],
       {
         tokensOf,
         maxBatchTokens: config.sectionTokens,
@@ -211,24 +258,80 @@ export async function buildDigestLines(
           system,
           messages: [{ role: "user", content: batch.flat() }],
           ...(from === undefined ? {} : { origin: from }),
-          jsonSchema: LINES_SCHEMA,
+          jsonSchema: schema,
           maxTokens: config.replyTokens,
           temperature: 0,
         })
         return parseReply(result, validRefs)
       }
     )
-    if (done.oversize.length > 0) {
+    const [batch] = done.batches
+    if (batch === undefined) {
       throw new DigestBuildError("a model input exceeds the section budget")
     }
-    return done.batches.map((b) => b.output)
+    return batch.output
+  }
+
+  const summarizeSection = async (section: Section): Promise<Summary> => {
+    let cut: CutShortError
+    try {
+      return await ask(SECTION_SYSTEM, section.content, LINES_SCHEMA, origin)
+    } catch (error) {
+      if (!(error instanceof CutShortError)) throw error
+      cut = error
+    }
+    const halves = section.halve()
+    if (halves === undefined) {
+      if (cut.cut === "prompt") throw cut
+      retryAfter(cut)
+      return ask(
+        FEWER_LINES_SYSTEM,
+        section.content,
+        FEWER_LINES_SCHEMA,
+        origin
+      )
+    }
+    retryAfter(cut)
+    const first = await summarizeSection(halves[0])
+    const second = await summarizeSection(halves[1])
+    return {
+      lines: [...first.lines, ...second.lines],
+      dropped: first.dropped + second.dropped,
+    }
+  }
+
+  // Merges one group of lines. What cannot be merged smaller is kept as it is, so no line is lost.
+  const mergeGroup = async (
+    group: RefLine[]
+  ): Promise<Summary & { cut: boolean }> => {
+    const content = mergeContent(group.map(renderLine))
+    const unmerged = { lines: group, dropped: 0, cut: true }
+    // Only a line on its own can be over the budget: groups are filled up to it.
+    if (group.length === 1 && tokensOf(content) > config.sectionTokens) {
+      return unmerged
+    }
+    try {
+      return { ...(await ask(MERGE_SYSTEM, content, LINES_SCHEMA)), cut: false }
+    } catch (error) {
+      if (!(error instanceof CutShortError)) throw error
+      if (group.length === 1) return unmerged
+      retryAfter(error)
+    }
+    const middle = Math.ceil(group.length / 2)
+    const first = await mergeGroup(group.slice(0, middle))
+    const second = await mergeGroup(group.slice(middle))
+    return {
+      lines: [...first.lines, ...second.lines],
+      dropped: first.dropped + second.dropped,
+      cut: true,
+    }
   }
 
   let lines: RefLine[] = []
   for (const [index, section] of plan.sections.entries()) {
     const identity = JSON.stringify([
       index,
-      plainContent(section, ESTIMATE_BOUNDARY),
+      plainContent(section.content, ESTIMATE_BOUNDARY),
     ])
     const cached = resume?.load(identity)
     if (cached !== undefined) {
@@ -236,9 +339,7 @@ export async function buildDigestLines(
       lines.push(...cached.lines)
       continue
     }
-    const [result] = await summarize(SECTION_SYSTEM, [section], origin)
-    if (result === undefined)
-      throw new DigestBuildError("a section produced no result")
+    const result = await summarizeSection(section)
     dropped += result.dropped
     await resume?.save(identity, result)
     lines.push(...result.lines)
@@ -252,24 +353,33 @@ export async function buildDigestLines(
         )
       }
       // Group lines into inputs that fit the budget, then merge each group.
-      const groups: PromptPart[][] = []
-      let group: string[] = []
+      const groups: RefLine[][] = []
+      let group: RefLine[] = []
       for (const line of lines) {
-        const rendered = renderLine(line)
         if (
           group.length > 0 &&
-          tokensOf(mergeContent([...group, rendered])) > config.sectionTokens
+          tokensOf(mergeContent([...group, line].map(renderLine))) >
+            config.sectionTokens
         ) {
-          groups.push(mergeContent(group))
+          groups.push(group)
           group = []
         }
-        group.push(rendered)
+        group.push(line)
       }
-      if (group.length > 0) groups.push(mergeContent(group))
-      const merged = await summarize(MERGE_SYSTEM, groups)
-      dropped += merged.reduce((total, result) => total + result.dropped, 0)
-      lines = merged.flatMap((result) => result.lines)
-      if (groups.length <= 1) break
+      if (group.length > 0) groups.push(group)
+      const merged: RefLine[] = []
+      let cut = false
+      for (const next of groups) {
+        const result = await mergeGroup(next)
+        dropped += result.dropped
+        cut ||= result.cut
+        merged.push(...result.lines)
+      }
+      // After a cut, a round that shrinks nothing would only repeat itself: keep the lines.
+      const stalled =
+        cut && (merged.length >= lines.length || round + 1 >= MAX_MERGE_ROUNDS)
+      lines = merged
+      if (groups.length <= 1 || stalled) break
     }
   }
 
