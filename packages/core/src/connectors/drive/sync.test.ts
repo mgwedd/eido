@@ -431,3 +431,75 @@ describe("Drive sync cursor", () => {
     expect(f.fake.requests).toEqual([])
   })
 })
+
+describe("Drive files that cannot be read", () => {
+  /** The fixture with every content read of file "bad" answered by `answer`. */
+  async function withRefusal(status: number, body: unknown) {
+    const f = await fixture()
+    f.fake.files.set("bad", { ...one, id: "bad", name: "Zebra ledger" })
+    f.fake.files.set("two", two)
+    return {
+      ...f,
+      client: createDriveClient((request) => {
+        const url = new URL(request.url)
+        return url.pathname.endsWith("/files/bad") &&
+          url.searchParams.get("alt") === "media"
+          ? Promise.resolve(new Response(JSON.stringify(body), { status }))
+          : f.fake.transport(request)
+      }),
+    }
+  }
+  const forbidden = (reason: string) => ({
+    error: { code: 403, errors: [{ reason }] },
+  })
+
+  it("indexes a PDF it cannot parse by name and carries on", async () => {
+    const f = await fixture()
+    f.fake.files.set("bad", {
+      id: "bad",
+      name: "Zebra ledger",
+      mimeType: "application/pdf",
+      bytes: new TextEncoder().encode("not a pdf"),
+    })
+    f.fake.files.set("two", two)
+    await syncDrive(f)
+    expect(documents(f.db).map((row) => row["source_ref"])).toEqual([
+      "bad",
+      "two",
+    ])
+    expect(search(f.db, { text: "zebra" }).map((hit) => hit.title)).toEqual([
+      "Zebra ledger",
+    ])
+    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
+      '{"phase":"changes","token":"end"}'
+    )
+  })
+  it.each([
+    ["over the gate's size limit", 502, { reason: "body_limit" }],
+    ["its owner made not downloadable", 403, forbidden("cannotDownloadFile")],
+    ["too large to export", 403, forbidden("exportSizeLimitExceeded")],
+  ])("indexes a file %s by name", async (_what, status, body) => {
+    const f = await withRefusal(status, body)
+    await syncDrive(f)
+    expect(search(f.db, { text: "zebra" })).toHaveLength(1)
+    expect(search(f.db, { text: "second" })).toHaveLength(1)
+  })
+  it("leaves out a file deleted since it was listed", async () => {
+    const f = await withRefusal(404, {})
+    await syncDrive(f)
+    expect(documents(f.db).map((row) => row["source_ref"])).toEqual(["two"])
+  })
+  it.each([
+    ["an upstream failure", 502, { reason: "upstream_failure" }],
+    ["a rate limit", 403, forbidden("userRateLimitExceeded")],
+  ])(
+    "stops the run on %s and keeps the cursor",
+    async (_what, status, body) => {
+      const f = await withRefusal(status, body)
+      await expect(syncDrive(f)).rejects.toMatchObject({ code: "read_failed" })
+      expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
+        '{"phase":"list","token":"start"}'
+      )
+    }
+  )
+})

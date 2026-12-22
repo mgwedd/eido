@@ -172,7 +172,8 @@ type LabelRun = {
  * transaction. Indexed messages are skipped unless a PDF attachment lacks stored parser pages;
  * that bounded full-sync reparse can add provenance, and fill a PDF's empty body, without replacing
  * the immutable document.
- * A message deleted since it was listed is skipped too.
+ * A message deleted since it was listed is skipped too, and so is one over the gate's size limit:
+ * neither can be read on a later run, and failing on it would hold back every other message.
  */
 async function commitBatch(
   {
@@ -223,7 +224,11 @@ async function commitBatch(
     try {
       message = await client.getMessage(id)
     } catch (error) {
-      if (error instanceof GmailError && error.code === "not_found") continue
+      if (
+        error instanceof GmailError &&
+        (error.code === "not_found" || error.code === "too_large")
+      )
+        continue
       throw error
     }
     documents.push(...(await toDocuments(message, entityId, parser, mailboxId)))

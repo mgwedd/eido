@@ -46,6 +46,13 @@ describe("createThingsClient", () => {
     socketPath = socketAddress(tmpDir, "gate.sock")
     server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://localhost")
+      if (url.pathname === "/things/lists/Anytime") {
+        setTimeout(() => {
+          res.writeHead(200, { "Content-Type": "application/json" })
+          res.end(JSON.stringify({ items: [sampleTodo] }))
+        }, 2500)
+        return
+      }
       if (req.method === "GET" && url.pathname === "/things/lists/Inbox") {
         res.writeHead(200, { "Content-Type": "application/json" })
         res.end(JSON.stringify({ items: [sampleTodo] }))
@@ -96,6 +103,10 @@ describe("createThingsClient", () => {
     expect(items).toHaveLength(1)
     expect(items[0]?.name).toBe("Task One")
   })
+
+  test("waits for a long list the gate takes over two seconds to read", async () => {
+    await expect(client.listTodos("Anytime")).resolves.toEqual([sampleTodo])
+  }, 30_000)
 
   test("listByDeadline returns items", async () => {
     const items = await client.listByDeadline(7)

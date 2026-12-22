@@ -420,6 +420,34 @@ describe("read egress proxy", () => {
     const { request } = await setup({ maxBodyBytes: 3 })
     expect(await (await request()).json()).toEqual({ reason: "body_limit" })
   })
+  test("reads a Gmail message over the general limit, and keeps the limit for its other routes", async () => {
+    const manifest = fixture()
+    const read = manifest.operations[0]
+    if (!read) throw new Error("missing fixture")
+    manifest.egress.hosts.push({
+      host: "gmail.googleapis.com",
+      methods: ["GET"],
+      pathPrefixes: ["/gmail/v1/users/me"],
+    })
+    read.routes = [
+      "/gmail/v1/users/me/messages/{id}",
+      "/gmail/v1/users/me/messages",
+    ].map((pathPattern) => ({
+      host: "gmail.googleapis.com",
+      method: "GET" as const,
+      pathPattern,
+    }))
+    const { request, upstream } = await setup({}, manifest)
+    const size = 8 * 1024 * 1024 + 1
+    upstream.mockImplementation(() =>
+      Promise.resolve(new Response(new Uint8Array(size)))
+    )
+    const base = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+    const message = await request(`${base}/m1?format=raw`)
+    expect(message.status).toBe(200)
+    expect((await message.arrayBuffer()).byteLength).toBe(size)
+    expect(await (await request(base)).json()).toEqual({ reason: "body_limit" })
+  }, 30_000)
   test("missing credential never contacts upstream", async () => {
     const { vault, request, upstream } = await setup()
     await vault.delete({
