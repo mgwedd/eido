@@ -54,16 +54,23 @@ describe("installPassCli", () => {
     expect(readdirSync(join(fake.dir, "data", "bin"))).toEqual([])
   })
 
-  it("leaves Pass off when the file changed, is missing or others can write it", async () => {
-    const directory = join(fake.dir, "data")
-    expect(
-      await installPassCli({ ...fake, path: join(fake.dir, "none") }, directory)
-    ).toBeUndefined()
-    chmodSync(fake.path, 0o777)
-    expect(await installPassCli(fake, directory)).toBeUndefined()
-    expect(existsSync(directory)).toBe(false)
-    chmodSync(fake.path, 0o700)
-    writeFileSync(fake.path, "an update")
-    expect(await installPassCli(fake, directory)).toBeUndefined()
-  })
+  // Windows has no permission bits for "others can write it".
+  it.skipIf(process.platform === "win32")(
+    "leaves Pass off when the file changed, is missing or others can write it",
+    async () => {
+      const directory = join(fake.dir, "data")
+      expect(
+        await installPassCli(
+          { ...fake, path: join(fake.dir, "none") },
+          directory
+        )
+      ).toBeUndefined()
+      chmodSync(fake.path, 0o777)
+      expect(await installPassCli(fake, directory)).toBeUndefined()
+      expect(existsSync(directory)).toBe(false)
+      chmodSync(fake.path, 0o700)
+      writeFileSync(fake.path, "an update")
+      expect(await installPassCli(fake, directory)).toBeUndefined()
+    }
+  )
 })

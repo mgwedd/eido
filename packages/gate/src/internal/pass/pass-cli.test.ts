@@ -10,6 +10,10 @@ import type { PassCli } from "./pass-cli"
 const SECRET = "key-secret-value-0123456789"
 const REFERENCE = { shareId: "share-1", itemId: "item-1", field: "password" }
 
+// The stand-in for the CLI is a script with a shebang, which Windows cannot start. The gate runs
+// the real one on a Mac only.
+const unix = process.platform === "win32" ? describe.skip : describe
+
 let fake: FakePass
 let vault: InMemoryVault
 let sessionDir: string
@@ -45,7 +49,7 @@ async function failure(work: Promise<unknown>): Promise<string> {
   throw new Error("nothing failed")
 }
 
-describe("reading a field", () => {
+unix("reading a field", () => {
   it("signs in once, reads by id and keeps the session for the next read", async () => {
     expect(await pass.read(REFERENCE, "why")).toBe(SECRET)
     expect(await pass.read(REFERENCE, "why")).toBe(SECRET)
@@ -161,7 +165,7 @@ describe("reading a field", () => {
   })
 })
 
-describe("listing items", () => {
+unix("listing items", () => {
   it("returns titles and ids, reads no field, and skips what has no id", async () => {
     expect(await pass.items()).toEqual({
       items: [
@@ -196,7 +200,7 @@ describe("listing items", () => {
   })
 })
 
-describe("forgetting", () => {
+unix("forgetting", () => {
   it("leaves no session behind", async () => {
     await pass.read(REFERENCE, "why")
     expect(readdirSync(sessionDir)).toEqual(["session"])

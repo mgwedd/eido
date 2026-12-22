@@ -62,6 +62,21 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** Waits until nothing the page started is still under way, however slow the machine is. */
+async function settle() {
+  await vi.waitFor(
+    async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      expect(container.textContent).not.toMatch(
+        /Signing…|Asking Proton Pass…|Loading Proton Pass…/
+      )
+    },
+    { timeout: 4000, interval: 5 }
+  )
+}
+
 /** Renders the page against a gate that shows `view` and saves what is signed. */
 async function open(
   view: GatePassView,
@@ -75,10 +90,10 @@ async function open(
     "/pass/complete": json(200, { saved: true }),
     ...answers,
   })
-  await act(async () => {
+  act(() => {
     root.render(<ProtonPassView />)
-    await new Promise((resolve) => setTimeout(resolve, 0))
   })
+  await settle()
   return calls
 }
 
@@ -91,10 +106,10 @@ const button = (name: string) => {
   return found
 }
 async function press(name: string) {
-  await act(async () => {
+  act(() => {
     button(name).click()
-    await new Promise((resolve) => setTimeout(resolve, 20))
   })
+  await settle()
 }
 function type(input: Element | null, value: string) {
   if (
@@ -259,10 +274,10 @@ describe("what stops it", () => {
 
   test("says the gate is unreachable", async () => {
     stubOwnerGate({})
-    await act(async () => {
+    act(() => {
       root.render(<ProtonPassView />)
-      await new Promise((resolve) => setTimeout(resolve, 0))
     })
+    await settle()
     expect(text()).toContain("Check that Tailscale is connected.")
   })
 })

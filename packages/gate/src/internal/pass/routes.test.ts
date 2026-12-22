@@ -64,6 +64,10 @@ function request(value: unknown): GateRequest {
   }
 }
 
+// The stand-in for the CLI is a script with a shebang, which Windows cannot start. The gate runs
+// the real one on a Mac only.
+const unixIt = it.skipIf(process.platform === "win32")
+
 let env: Setup
 let fake: FakePass
 let vault: InMemoryVault
@@ -169,26 +173,29 @@ describe("the settings ceremony", () => {
     expect(JSON.stringify(shown)).not.toContain(FAKE_TOKEN)
   })
 
-  it("writes neither the token nor a key to the control database", async () => {
-    await sign(SET, FAKE_TOKEN)
-    expect(await vendorKey(state, "lumo")).toBe(SECRET)
-    const dump = env.db
-      .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
-      .all()
-      .map((row) =>
-        JSON.stringify(
-          env.db.prepare(`SELECT * FROM "${String(row["name"])}"`).all(),
-          (_key, value: unknown) =>
-            typeof value === "bigint" ? String(value) : value
+  unixIt(
+    "writes neither the token nor a key to the control database",
+    async () => {
+      await sign(SET, FAKE_TOKEN)
+      expect(await vendorKey(state, "lumo")).toBe(SECRET)
+      const dump = env.db
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        .all()
+        .map((row) =>
+          JSON.stringify(
+            env.db.prepare(`SELECT * FROM "${String(row["name"])}"`).all(),
+            (_key, value: unknown) =>
+              typeof value === "bigint" ? String(value) : value
+          )
         )
-      )
-      .join("\n")
-    expect(dump).toContain("item-1")
-    expect(dump).not.toContain(SECRET)
-    expect(dump).not.toContain(FAKE_TOKEN)
-    expect(dump).not.toContain(payloadHash(SECRET))
-    expect(dump).not.toContain(payloadHash(FAKE_TOKEN))
-  })
+        .join("\n")
+      expect(dump).toContain("item-1")
+      expect(dump).not.toContain(SECRET)
+      expect(dump).not.toContain(FAKE_TOKEN)
+      expect(dump).not.toContain(payloadHash(SECRET))
+      expect(dump).not.toContain(payloadHash(FAKE_TOKEN))
+    }
+  )
 
   it("stores no token without a signature, twice, or for settings that do not set one", async () => {
     const unsigned = {
@@ -283,15 +290,18 @@ describe("a vendor read from Pass", () => {
     await sign(SET, FAKE_TOKEN)
   })
 
-  it("gets its key from the item, with a reason in Proton's log and one audit row", async () => {
-    expect(await vendorKey(state, "lumo")).toBe(SECRET)
-    expect(fake.calls().at(-1)?.env["PROTON_PASS_AGENT_REASON"]).toBe(
-      "eido gate: the lumo API key, for a model call"
-    )
-    const rows = auditRows(env.db).filter((row) => row.action === "pass.read")
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ actor: "gate", target: "lumo" })
-  })
+  unixIt(
+    "gets its key from the item, with a reason in Proton's log and one audit row",
+    async () => {
+      expect(await vendorKey(state, "lumo")).toBe(SECRET)
+      expect(fake.calls().at(-1)?.env["PROTON_PASS_AGENT_REASON"]).toBe(
+        "eido gate: the lumo API key, for a model call"
+      )
+      const rows = auditRows(env.db).filter((row) => row.action === "pass.read")
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({ actor: "gate", target: "lumo" })
+    }
+  )
 
   it("never falls back to the key in the vault", async () => {
     fake.setFields({})
@@ -324,20 +334,23 @@ describe("a vendor read from Pass", () => {
     ).toEqual(["lumo"])
   })
 
-  it("can be tested, with a word for the answer and never the value", async () => {
-    const good = await passCheckRoute(state)
-    expect(good.body).toEqual({ results: [{ vendor: "lumo", status: "ok" }] })
-    fake.setFields({ "share-1/item-1/password": "two words" })
-    expect((await passCheckRoute(state)).body).toEqual({
-      results: [{ vendor: "lumo", status: "not_a_key" }],
-    })
-    delete state.pass
-    expect((await passCheckRoute(state)).body).toEqual({
-      results: [{ vendor: "lumo", status: "cli_unavailable" }],
-    })
-  })
+  unixIt(
+    "can be tested, with a word for the answer and never the value",
+    async () => {
+      const good = await passCheckRoute(state)
+      expect(good.body).toEqual({ results: [{ vendor: "lumo", status: "ok" }] })
+      fake.setFields({ "share-1/item-1/password": "two words" })
+      expect((await passCheckRoute(state)).body).toEqual({
+        results: [{ vendor: "lumo", status: "not_a_key" }],
+      })
+      delete state.pass
+      expect((await passCheckRoute(state)).body).toEqual({
+        results: [{ vendor: "lumo", status: "cli_unavailable" }],
+      })
+    }
+  )
 
-  it("lists titles to pick from, or says why it cannot", async () => {
+  unixIt("lists titles to pick from, or says why it cannot", async () => {
     const listed = await passItemsRoute(state)
     expect(listed.status).toBe(200)
     expect(JSON.stringify(listed.body)).not.toContain(SECRET)
