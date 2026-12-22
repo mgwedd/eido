@@ -48,7 +48,7 @@ deploy/macos/update.sh --eido ~/dev/eido
 
 It pulls both checkouts, rebuilds and restarts the gateway, runs `pnpm stack:update` in the eido checkout and checks the relay's status. `--eido` may be left out when the eido checkout is `../eido`, next to mac-mcp-relay.
 
-In split mode `pnpm stack:update` restarts web only and exits non-zero, so `update.sh` reports that eido did not update. Update the gate and core with the plane plan ([plane-split.md](../plane-split.md#update), "Update").
+In split mode `pnpm stack:update` restarts web only. Unless the gate and core were already applied from the checkout's commit, it exits non-zero, so `update.sh` reports that eido did not update. Update them with the plane plan ([plane-split.md](../plane-split.md#update), "Update").
 
 ## Turning it off
 

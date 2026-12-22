@@ -49,6 +49,7 @@ const reader: MessagesReaderInput = {
 const input = (over: Partial<PlaneInput> = {}): PlaneInput => ({
   layout,
   checkout: `${HOME}/dev/eido`,
+  commit: "abc123",
   node: "/opt/homebrew/bin/node",
   tailnetHost: "mac.example.ts.net",
   settings: {},

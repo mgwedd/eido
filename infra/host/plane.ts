@@ -131,6 +131,9 @@ export const DEFAULT_FIRST_ID = 451
 export const PF_RELOAD_SECONDS = 300
 export const SERVICE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
+/** In the app copy: the checkout's commit at the last apply, which `stack:update` compares (#1363). */
+export const COMMIT_FILE = ".plane-commit"
+
 export type PlaneLayout = {
   owner: string
   ownerHome: string
@@ -146,6 +149,7 @@ export type PlaneLayout = {
   root: string
   app: string
   /** The gate daemon's root launch step (#823), root-owned and read-only in the app copy. */
+  commitFile: string
   gateLauncher: string
   gateDir: string
   dataDir: string
@@ -234,6 +238,7 @@ export function planeLayout(input: {
     root,
     app: `${root}/app`,
     gateLauncher: `${root}/app/${LAUNCHER_FILE}`,
+    commitFile: `${root}/app/${COMMIT_FILE}`,
     gateDir: `${root}/gate`,
     dataDir: `${root}/data`,
     runDir,
@@ -442,6 +447,8 @@ export type PlaneInput = {
   layout: PlaneLayout
   /** The owner's checkout; the plan copies it to the root-owned app dir. */
   checkout: string
+  /** The checkout's HEAD when the plan was made. */
+  commit: string
   /** The node binary both services run; it must be readable by them, so not under /Users. */
   node: string
   tailnetHost: string
@@ -894,6 +901,17 @@ function legacyRunDirAce(layout: PlaneLayout): { path: string; ace: string } {
  */
 const DAEMONS = ["pf", "egress", "gate", "parser", "core"] as const
 
+/** Records the applied commit, root-owned and readable by the owner's `stack:update`. */
+function commitSteps(path: string, commit: string): Step[] {
+  return [
+    // tee, chown and chmod follow a symlink; removing the path first means they write a new file.
+    { argv: ["/bin/rm", "-f", path] },
+    { argv: ["/usr/bin/tee", path], stdin: `${commit}\n` },
+    { argv: [CHOWN, "root:wheel", path] },
+    { argv: [CHMOD, "0444", path] },
+  ]
+}
+
 /** Every command that creates or updates the plane. Running it twice gives the same host. */
 export function applySteps(input: PlaneInput): Step[] {
   const { layout } = input
@@ -917,6 +935,7 @@ export function applySteps(input: PlaneInput): Step[] {
     "--exclude=*.db-shm",
     // Written below, never copied from the checkout or deleted by --delete (#823).
     `--exclude=/${LAUNCHER_FILE}`,
+    `--exclude=/${COMMIT_FILE}`,
   ]
   return [
     ...group(gate, ids.gateGid, "Eido gate"),
@@ -1069,6 +1088,9 @@ export function applySteps(input: PlaneInput): Step[] {
       waitUnloaded(LABELS[name]),
       { argv: [LAUNCHCTL, "bootstrap", "system", layout.plists[name]] },
     ]),
+    // Only once the daemons run the new copy, so a script that failed earlier is not taken for
+    // applied; before the agents below, whose failed start leaves the daemons updated.
+    ...commitSteps(layout.commitFile, input.commit),
     // Last: the daemons and the ACL are in place when the bridge starts, and a failed start of
     // the agent (the owner is not logged in) leaves everything else applied.
     ...(input.bridge === undefined

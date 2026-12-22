@@ -14,6 +14,7 @@ const HOST: Record<string, RunResult> = {
   ),
   "/usr/bin/dscl . -list /Users UniqueID": ok("owner 501\n_www 70\n"),
   "/usr/bin/dscl . -list /Groups PrimaryGroupID": ok("staff 20\n"),
+  "git -C /Users/owner/dev/eido rev-parse HEAD": ok("abc123\n"),
   "tailscale status --json": ok('{"Self":{"DNSName":"mac.example.ts.net."}}'),
 }
 
@@ -65,11 +66,12 @@ describe("host plane plan", () => {
       "/usr/bin/dscl . -list /Users UniqueID",
       "/usr/bin/dscl . -list /Groups PrimaryGroupID",
       "tailscale status --json",
+      "git -C /Users/owner/dev/eido rev-parse HEAD",
     ])
     const script = h.out.join("\n")
     expect(script.startsWith("#!/bin/sh\n")).toBe(true)
     expect(script).toContain(
-      "/usr/bin/rsync -a --delete --exclude=/.git --exclude=.turbo --exclude=/apps/web/.next --exclude=coverage --exclude=/infra/secrets --include=.env.example '--exclude=.env*' --exclude=/eval-local '--exclude=*.db' '--exclude=*.db-wal' '--exclude=*.db-shm' --exclude=/gate-launcher.zsh /Users/owner/dev/eido/ '/Library/Application Support/Eido/app/'"
+      "/usr/bin/rsync -a --delete --exclude=/.git --exclude=.turbo --exclude=/apps/web/.next --exclude=coverage --exclude=/infra/secrets --include=.env.example '--exclude=.env*' --exclude=/eval-local '--exclude=*.db' '--exclude=*.db-wal' '--exclude=*.db-shm' --exclude=/gate-launcher.zsh --exclude=/.plane-commit /Users/owner/dev/eido/ '/Library/Application Support/Eido/app/'"
     )
     expect(script).toContain("<string>https://mac.example.ts.net:8443</string>")
     expect(script).toContain(

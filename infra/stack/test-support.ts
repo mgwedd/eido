@@ -73,6 +73,8 @@ export function world(
     /** After bootout, launchd still shows the job as loaded for this many prints, and refuses
      *  a bootstrap meanwhile, as it does while the old job is being torn down. */
     bootoutLag?: number
+    /** What `git rev-parse HEAD` answers; without it git does not run. */
+    head?: string
     uid?: number
     /** The gate reports a passkey on /passkey/status. */
     enrolled?: boolean
@@ -244,6 +246,8 @@ export function world(
     uid: "uid" in options ? options.uid : 501,
     exec: (command, args) => {
       if (command === "launchctl") return Promise.resolve(launchctl(args))
+      if (command === "git" && options.head !== undefined)
+        return Promise.resolve(ok(`${options.head}\n`))
       if (command === "lsof") {
         const port = Number(args[1]?.replace("-iTCP:", ""))
         const stdout = listening(port)

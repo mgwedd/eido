@@ -22,7 +22,8 @@
 //   schema validators), then `restart`: stop the stack and start it on the new code. With the login
 //   agent installed it loads the agent again, so the supervisor runs the new code too and its boot
 //   starts prod; without it, prod starts in the background. Split mode's daemons are left alone, so
-//   there it restarts web, says how to update the plane and exits 1.
+//   there it restarts web and, unless the plane was applied from this commit, says how to update
+//   it and exits 1.
 // `pnpm stack:bootstrap` (#648): the whole first run as one command, safe to rerun. It installs the
 //   dependencies, installs the pinned llama-server build (no model: that is the Admin page's job),
 //   runs setup, starts the prod stack, registers the login agent (macOS) and ends by printing the
@@ -453,6 +454,15 @@ export function gateScriptArgs(
   return words.slice(1)
 }
 
+/** The plane's paths as this owner's plan lays them out. */
+const ownerPlaneLayout = (deps: Deps) =>
+  planeLayout({
+    owner: deps.env["USER"] ?? "",
+    ownerHome: deps.home,
+    firstId: DEFAULT_FIRST_ID,
+    env: deps.env,
+  })
+
 /**
  * A gate tool in split mode (#795): the plane's gate holds the control socket and the keychain
  * under `_eidogate`, so the tool runs as that user through sudo, which asks for the owner's
@@ -464,12 +474,7 @@ async function splitGate(
   script: GateScript,
   args: readonly string[]
 ): Promise<number> {
-  const layout = planeLayout({
-    owner: deps.env["USER"] ?? "",
-    ownerHome: deps.home,
-    firstId: DEFAULT_FIRST_ID,
-    env: deps.env,
-  })
+  const layout = ownerPlaneLayout(deps)
   const packageJson = deps.files.read(
     pathsFor(deps.platform).join(layout.app, "packages", "gate", "package.json")
   )
@@ -840,12 +845,25 @@ async function boot(deps: Deps): Promise<number> {
 const PLANE_NOT_UPDATED =
   "NOT updated: the plane's gate and core (com.eido.plane.*) still run their installed code. Update them from this checkout: node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan > ~/eido-plane.sh, read it, then sudo sh ~/eido-plane.sh (infra/plane-split.md, Update)."
 
+/** Whether the plane was last applied from the commit this checkout is at (`.plane-commit`). */
+async function planeIsCurrent(deps: Deps): Promise<boolean> {
+  const applied = deps.files.read(ownerPlaneLayout(deps).commitFile)?.trim()
+  const head = await deps.exec("git", [
+    "-C",
+    deps.repoRoot,
+    "rev-parse",
+    "HEAD",
+  ])
+  return head.code === 0 && applied === head.stdout.trim()
+}
+
 /**
  * `stack:update`'s last step, once `pnpm install` has run: stop the stack, then start it on the
  * new code. With the login agent's plist in place, the agent is loaded again (installAgent), so
  * the supervisor itself runs the new code and its boot starts prod. Otherwise prod starts in the
  * background. In split mode the plane's daemons keep running the code they were installed with,
- * which this command cannot change (it takes sudo), so it ends by saying so and exits 1.
+ * which this command cannot change (it takes sudo), so unless they were applied from this commit it
+ * says so and exits 1.
  */
 async function restart(deps: Deps): Promise<number> {
   const stopped = await stop(deps)
@@ -857,6 +875,7 @@ async function restart(deps: Deps): Promise<number> {
     ? await installAgent(deps)
     : await start(deps, "prod", { serve: true, background: true })
   if (!isSplit(deps)) return started
+  if (await planeIsCurrent(deps)) return started
   deps.err(PLANE_NOT_UPDATED)
   return started === 0 ? 1 : started
 }

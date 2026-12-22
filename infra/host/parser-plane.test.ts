@@ -23,6 +23,7 @@ const layout = planeLayout({
 const input: PlaneInput = {
   layout,
   checkout: "/Users/owner/dev/eido",
+  commit: "abc123",
   node: "/opt/homebrew/bin/node",
   tailnetHost: "mac.example.ts.net",
   settings: {},
