@@ -347,7 +347,7 @@ function QueueBatch({
           </Button>
           <Button
             size="lg"
-            className="min-h-[60px] min-w-32 flex-1"
+            className="min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
             disabled={busy || offline}
             onClick={() => void approve(phase.items)}
           >

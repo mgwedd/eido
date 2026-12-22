@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import * as React from "react"
+import { KeyRound, Pencil } from "lucide-react"
 
 import type {
   GateDecisionResult,
@@ -279,7 +280,7 @@ function RejectSheet({
 /** One approval card: the payload as labelled fields, the model's note apart, then actions. */
 /** Wraps on a phone so no button is cut off; stays above the fixed tab bar while the card scrolls. */
 const ACTION_BAR =
-  "flex flex-wrap items-center justify-center gap-3 max-md:sticky max-md:bottom-[calc(53px+env(safe-area-inset-bottom))] max-md:z-10 max-md:bg-background max-md:py-2"
+  "flex flex-wrap items-center gap-3 max-md:flex-row-reverse max-md:justify-center max-md:sticky max-md:bottom-[calc(53px+env(safe-area-inset-bottom))] max-md:z-10 max-md:bg-background max-md:py-2 max-md:[&_[data-slot=kbd-group]]:hidden"
 
 function ApprovalCard({
   intent,
@@ -826,7 +827,7 @@ function ApprovalCard({
           <AlertDescription>{action.message}</AlertDescription>
         </Alert>
       ) : null}
-      <p className="text-center text-xs text-muted-foreground">
+      <p className="text-center text-xs text-muted-foreground md:hidden">
         {isConfirm
           ? "Swipe right to confirm · left to skip"
           : "Swipe right to approve · left to reject"}
@@ -834,15 +835,16 @@ function ApprovalCard({
       {isConfirm ? (
         <div className={ACTION_BAR}>
           <Button
-            variant="outline"
             size="lg"
-            className="min-h-11"
-            disabled={busy}
-            aria-keyshortcuts="s"
-            onClick={onSkip}
+            className="min-h-11 bg-confirm-foreground text-confirm hover:bg-confirm-foreground/90 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
+            disabled={!canConfirm}
+            aria-keyshortcuts="c"
+            onClick={() =>
+              void handleConfirm(isEditing ? editValue : undefined)
+            }
           >
-            Skip
-            <ShortcutKeys keys={["s"]} />
+            Confirm
+            <ShortcutKeys keys={["c"]} />
           </Button>
           <Button
             variant="outline"
@@ -856,31 +858,41 @@ function ApprovalCard({
             <ShortcutKeys keys={["e"]} />
           </Button>
           <Button
+            variant="outline"
             size="lg"
-            className="min-h-[60px] min-w-32 flex-1 bg-confirm-foreground text-confirm hover:bg-confirm-foreground/90"
-            disabled={!canConfirm}
-            aria-keyshortcuts="c"
-            onClick={() =>
-              void handleConfirm(isEditing ? editValue : undefined)
-            }
+            className="min-h-11"
+            disabled={busy}
+            aria-keyshortcuts="s"
+            onClick={onSkip}
           >
-            Confirm
-            <ShortcutKeys keys={["c"]} />
+            Skip
+            <ShortcutKeys keys={["s"]} />
           </Button>
         </div>
       ) : (
         <div className={ACTION_BAR}>
-          <Button
-            variant="outline"
-            size="lg"
-            className="min-h-11"
-            disabled={!canReject}
-            aria-keyshortcuts="r"
-            onClick={() => setRejectOpen(true)}
-          >
-            Reject
-            <ShortcutKeys keys={["r"]} />
-          </Button>
+          {passkeyEnrolled ? (
+            <Button
+              size="lg"
+              className="min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
+              disabled={!canApprove}
+              aria-keyshortcuts="a"
+              onClick={() => void approve()}
+            >
+              <KeyRound aria-hidden />
+              <span>
+                Approve<span className="hidden md:inline"> with passkey</span>
+              </span>
+              <ShortcutKeys keys={["a"]} />
+            </Button>
+          ) : (
+            <Link
+              href={enrolUrl("/queue")}
+              className={`${buttonVariants({ size: "lg" })} min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1`}
+            >
+              Enroll this device
+            </Link>
+          )}
           {hasEditForm(intent.kind) ? (
             <Button
               variant="outline"
@@ -895,30 +907,24 @@ function ApprovalCard({
                 setEditOpen(true)
               }}
             >
-              Edit and approve
+              <Pencil aria-hidden />
+              <span>
+                Edit<span className="hidden md:inline"> and approve</span>
+              </span>
               <ShortcutKeys keys={["e"]} />
             </Button>
           ) : null}
-          {passkeyEnrolled ? (
-            <Button
-              size="lg"
-              className="min-h-[60px] min-w-32 flex-1"
-              disabled={!canApprove}
-              aria-keyshortcuts="a"
-              onClick={() => void approve()}
-            >
-              Approve
-              <span className="hidden md:inline"> with passkey</span>
-              <ShortcutKeys keys={["a"]} />
-            </Button>
-          ) : (
-            <Link
-              href={enrolUrl("/queue")}
-              className={`${buttonVariants({ size: "lg" })} min-h-[60px] min-w-32 flex-1`}
-            >
-              Enroll this device
-            </Link>
-          )}
+          <Button
+            variant="destructive"
+            size="lg"
+            className="min-h-11"
+            disabled={!canReject}
+            aria-keyshortcuts="r"
+            onClick={() => setRejectOpen(true)}
+          >
+            Reject
+            <ShortcutKeys keys={["r"]} />
+          </Button>
         </div>
       )}
       {offline && !isConfirm ? (

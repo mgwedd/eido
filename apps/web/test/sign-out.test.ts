@@ -36,6 +36,11 @@ describe("performSignOut", () => {
       "/api/gate/auth/logout",
       expect.objectContaining({ method: "POST", cache: "no-store" })
     )
+    // The gate answers 415 to a POST that is not JSON, and the session would live on.
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    expect(new Headers(init.headers).get("content-type")).toBe(
+      "application/json"
+    )
     expect(window.location.href).toBe("/unlock")
   })
 
