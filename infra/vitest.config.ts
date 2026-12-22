@@ -22,6 +22,7 @@ export default defineConfig({
       exclude: [
         "**/*.test.ts", // test files are not product code
         "tailscale/bin.ts", // entry point: hands process.argv and the real tailscale CLI to main()
+        "tailscale/shortcut-bin.ts", // entry point: hands process.argv, real processes, files and fetch to main()
         "bridge/bin.ts", // entry point: hands process.argv, real launchctl, files and TCP to main()
         "stack/bin.ts", // entry point: hands process.argv and real processes, signals and files to main()
         "stack/supervisor-main.ts", // entry point: hands the real effects and the socket to the supervisor

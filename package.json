@@ -37,6 +37,7 @@
     "stack:supervisor": "pnpm --filter @eido/infra supervisor",
     "stack:stop": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts stop",
     "stack:status": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts status",
+    "stack:shortcut": "node --disable-warning=ExperimentalWarning infra/tailscale/shortcut-bin.ts",
     "stack:update": "pnpm install --frozen-lockfile && node --disable-warning=ExperimentalWarning infra/stack/bin.ts restart",
     "postinstall": "node packages/schemas/scripts/codegen.ts"
   },
