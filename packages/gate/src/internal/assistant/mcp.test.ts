@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import type { AssistantSurface } from "@eido/schemas"
+import type { AssistantSurface, GateAssistantAccess } from "@eido/schemas"
 import { verifyChain } from "../audit"
 import {
   grantedTools,
@@ -138,6 +138,32 @@ describe("tools/list", () => {
 })
 
 describe("the owner's signed access", () => {
+  it("advertises the approval wording of the granted mode, and changes the fingerprint with it", async () => {
+    const { server: s, db } = server(["proposals"])
+    const described = async () => {
+      const tools = result(await s.handle(request(1, "tools/list")))["tools"]
+      if (!Array.isArray(tools)) throw new Error("no tools")
+      const found: unknown = tools.find(
+        (tool: { name: unknown }) => tool.name === "propose_things_todo"
+      )
+      return JSON.stringify(found)
+    }
+    expect(await described()).toContain("It waits for the owner's approval")
+    const before = s.fingerprint()
+    const table: GateAssistantAccess = {
+      tools: [
+        { name: "propose_things_todo", enabled: true, approval: "policy" },
+      ],
+    }
+    setAssistantAccess(
+      db,
+      table,
+      controlAuthorization(db, prepareAssistantAccess(db, table))
+    )
+    expect(await described()).toContain("runs at once without their passkey")
+    expect(s.fingerprint()).not.toBe(before)
+  })
+
   it("follows a signed wall-off on the next list and call, and changes the fingerprint", async () => {
     const { server: s, db } = server(["status", "things"])
     const listed = async () => {

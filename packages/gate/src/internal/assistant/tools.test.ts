@@ -7,12 +7,14 @@ import {
   decidePending,
   editIntent,
   intentStatus,
+  pendingIntents,
   propose,
   transition,
 } from "../intents"
 import {
   auditRows,
   CALENDAR_OPS,
+  controlAuthorization,
   FILE_OPS,
   MAIL_OPS,
   manifest,
@@ -20,8 +22,13 @@ import {
   THINGS_OPS,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
+import { createExecutor } from "../executor"
+import { loadPolicy, preparePolicyChange, setPolicyOverrides } from "../policy"
+import { createThingsTransport, THINGS_WRITERS } from "../things/things-writers"
+import { grantedTools } from "./access"
 import { ArgumentError } from "./args"
 import {
+  advertisedDescription,
   ASSISTANT_TOOLS,
   enabledTools,
   POLICY_WAIT_MS,
@@ -134,6 +141,9 @@ describe("enabledTools", () => {
       "propose_things_todo",
       "propose_things_schedule",
       "propose_things_complete",
+      "propose_things_update",
+      "propose_things_cancel",
+      "propose_things_project",
       "propose_reminder",
       "propose_reminder_complete",
       "propose_calendar_event",
@@ -1472,5 +1482,381 @@ describe("reminder lists", () => {
       lists: [{ id: "l1", title: "Groceries" }],
       reminders: [],
     })
+  })
+})
+
+/** The shipped Things manifest: its writes are reversible, so the owner's tiers can make them auto. */
+function shippedThings(): readonly ConnectorManifest[] {
+  const things = validateConnectorManifest(
+    structuredClone(REVIEWED_MANIFESTS["things"])
+  )
+  if (!things.ok) throw new Error(things.errors.join("; "))
+  return [things.value]
+}
+
+const THINGS_ROUTES: Record<string, Route> = {
+  "/things/items/t1": () => ({ status: 200, body: todo("t1", "Buy stamps") }),
+  "/things/projects": () => ({
+    status: 200,
+    body: {
+      projects: [
+        project("p1", "Garden", "open"),
+        project("p2", "Old shed", "completed"),
+        project("p3", "Therapy session", "open"),
+      ],
+    },
+  }),
+  "/things/areas": () => ({
+    status: 200,
+    body: { areas: [{ id: "a1", name: "Home" }] },
+  }),
+}
+
+function project(id: string, name: string, status: string) {
+  return {
+    id,
+    name,
+    area: null,
+    status,
+    headings: [],
+    todoCount: 0,
+    notes: "",
+    dueDate: null,
+    activationDate: null,
+    tags: [],
+  }
+}
+
+const NEW_KINDS = [
+  ["propose_things_update", { id: "t1", when: "today" }, "things.update_todo"],
+  ["propose_things_cancel", { id: "t1" }, "things.cancel_todo"],
+  ["propose_things_project", { title: "Fix the fence" }, "things.add_project"],
+] as const
+
+/** A Things context whose owner signed every new kind to the auto tier. */
+function autoThings(routes: Record<string, Route> = THINGS_ROUTES) {
+  const made = context(routes, shippedThings())
+  const s = current
+  if (s === undefined) throw new Error("no setup")
+  const override = {
+    version: 1,
+    tiers: Object.fromEntries(NEW_KINDS.map(([, , kind]) => [kind, "auto"])),
+  }
+  setPolicyOverrides(
+    s.db,
+    override,
+    "owner",
+    controlAuthorization(s.db, preparePolicyChange(s.db, override))
+  )
+  return {
+    ...made,
+    context: { ...made.context, policy: loadPolicy(s.db, s.options).policy },
+  }
+}
+
+function payload(ctx: AssistantContext, result: ToolResult): unknown {
+  const row = ctx.db
+    .prepare("SELECT payload_json FROM intents WHERE id = ?")
+    .get(String(value(result)["proposalId"]))
+  return JSON.parse(String(row?.["payload_json"]))
+}
+
+function queued(ctx: AssistantContext): unknown {
+  return ctx.db.prepare("SELECT COUNT(*) AS n FROM intents").get()?.["n"]
+}
+
+describe("the Things update, cancel and project proposals", () => {
+  it.each(NEW_KINDS)(
+    "%s waits for the passkey under each approval even with an auto tier",
+    async (name, args, kind) => {
+      const { context: ctx } = autoThings()
+      const ran: string[] = []
+      const result = value(
+        await run(name, args, {
+          ...ctx,
+          execute: (id) => Promise.resolve(ran.push(id)),
+        })
+      )
+      expect(result["state"]).toBe("pending")
+      expect(ran).toEqual([])
+      expect(pendingIntents(ctx.db).map((i) => i.kind)).toEqual([kind])
+    }
+  )
+
+  it.each(NEW_KINDS)(
+    "%s runs under policy approval with an auto tier, and does not offer an undo there is not",
+    async (name, args) => {
+      const { context: ctx } = autoThings()
+      const executor = createExecutor(
+        ctx.db,
+        THINGS_WRITERS,
+        createThingsTransport(() => Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7"))
+      )
+      const result = value(
+        await run(name, args, {
+          ...ctx,
+          approval: "policy",
+          execute: (id) => executor.execute(id),
+        })
+      )
+      expect(result["state"]).toBe("executed")
+      expect(result["next"]).toBe(
+        "Done under the owner's policy for this kind; eido cannot undo it."
+      )
+      expect(await executor.undo(String(result["proposalId"]))).toEqual({
+        ok: false,
+        code: "no_inverse",
+      })
+    }
+  )
+
+  it("says a to-do added under policy can be undone, and it can", async () => {
+    const { context: ctx } = autoThings()
+    const executor = createExecutor(
+      ctx.db,
+      THINGS_WRITERS,
+      createThingsTransport(() => Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7"))
+    )
+    const result = value(
+      await run(
+        "propose_things_todo",
+        { title: "Book flights" },
+        { ...ctx, approval: "policy", execute: (id) => executor.execute(id) }
+      )
+    )
+    expect(result["next"]).toBe(
+      "Done under the owner's policy for this kind; it can be undone in eido."
+    )
+    expect(await executor.undo(String(result["proposalId"]))).toMatchObject({
+      ok: true,
+    })
+  })
+
+  it("lists the three only while the Things connector is on", () => {
+    context({}, shippedThings())
+    const s = current
+    if (s === undefined) throw new Error("no setup")
+    const offered = () =>
+      grantedTools(s.db, ["proposals"])
+        .map((grant) => grant.tool.name)
+        .filter((name) => NEW_KINDS.some(([tool]) => tool === name))
+    expect(offered()).toEqual(NEW_KINDS.map(([tool]) => tool))
+    s.db
+      .prepare("UPDATE connectors SET enabled = 0 WHERE name = 'things'")
+      .run()
+    expect(offered()).toEqual([])
+  })
+
+  it("carries every field of an update and of a project into the intent", async () => {
+    const { context: ctx } = context(THINGS_ROUTES)
+    const fields = {
+      title: "Buy more stamps",
+      notes: "the blue ones",
+      when: "2026-12-20",
+      deadline: "2026-12-31",
+      tags: ["errand"],
+    }
+    expect(
+      payload(
+        ctx,
+        await run(
+          "propose_things_update",
+          { id: "t1", ...fields, project: "p1" },
+          ctx
+        )
+      )
+    ).toMatchObject({
+      kind: "things.update_todo",
+      args: { id: "t1", ...fields, project: "p1" },
+    })
+    expect(
+      payload(
+        ctx,
+        await run("propose_things_update", { id: "t1", area: "a1" }, ctx)
+      )
+    ).toMatchObject({ args: { id: "t1", area: "a1" } })
+    expect(
+      payload(
+        ctx,
+        await run("propose_things_project", { ...fields, area: "a1" }, ctx)
+      )
+    ).toMatchObject({
+      kind: "things.add_project",
+      args: { ...fields, area: "a1" },
+    })
+    expect(
+      payload(ctx, await run("propose_things_cancel", { id: "t1" }, ctx))
+    ).toMatchObject({ kind: "things.cancel_todo", args: { id: "t1" } })
+  })
+
+  it.each([
+    ["no change", { id: "t1" }, /at least one change/],
+    ["empty notes", { id: "t1", notes: "" }, /notes cannot be empty/],
+    ["project and area", { id: "t1", project: "p1", area: "a1" }, /not both/],
+    ["this evening", { id: "t1", when: "evening" }, /today, tomorrow/],
+    ["a list", { id: "t1", list: "Today" }, /unexpected argument list/],
+  ])("refuses an update with %s", async (_name, args, message) => {
+    const { context: ctx } = context(THINGS_ROUTES)
+    await expect(run("propose_things_update", args, ctx)).rejects.toThrow(
+      message
+    )
+    expect(queued(ctx)).toBe(0)
+  })
+
+  it.each([
+    ["a completed project", { project: "p2" }],
+    ["a flagged project", { project: "p3" }],
+    ["a project name", { project: "Garden" }],
+    ["an unknown area", { area: "a9" }],
+  ])(
+    "refuses a move to %s, which Things would skip silently",
+    async (_name, move) => {
+      const { context: ctx } = context(THINGS_ROUTES)
+      expect(
+        (await run("propose_things_update", { id: "t1", ...move }, ctx)).outcome
+      ).toBe("refused")
+      expect(queued(ctx)).toBe(0)
+    }
+  )
+
+  it("refuses a project in an unknown area, which Things would create outside it", async () => {
+    const { context: ctx } = context(THINGS_ROUTES)
+    expect(
+      (
+        await run(
+          "propose_things_project",
+          { title: "Fix the fence", area: "a9" },
+          ctx
+        )
+      ).outcome
+    ).toBe("refused")
+    expect(queued(ctx)).toBe(0)
+  })
+
+  it("answers a flagged to-do exactly as one that is not there, or is a project", async () => {
+    const { context: ctx } = context({
+      "/things/items/flagged": () => ({
+        status: 200,
+        body: todo("flagged", "Call the doctor about results"),
+      }),
+      "/things/items/p1": () => ({
+        status: 200,
+        body: project("p1", "Garden", "open"),
+      }),
+      "/things/items/gone": () => ({
+        status: 404,
+        body: { code: "not_found", message: "no such item" },
+      }),
+    })
+    const answers = []
+    for (const id of ["flagged", "p1", "gone"])
+      answers.push(
+        await run("propose_things_update", { id, title: "Renamed" }, ctx)
+      )
+    expect(answers[0]).toEqual({
+      outcome: "refused",
+      message:
+        "eido found no to-do it can change with that id; use an id from things_list",
+    })
+    expect(answers[1]).toEqual(answers[0])
+    expect(answers[2]).toEqual(answers[0])
+    expect(queued(ctx)).toBe(0)
+  })
+
+  it.each([
+    ["longer than things_todo shows", "stamp ".repeat(700)],
+    ["flagged", "ask the doctor"],
+  ])(
+    "will not replace notes that are %s, but changes other fields",
+    async (_name, notes) => {
+      const { context: ctx } = context({
+        "/things/items/t1": () => ({
+          status: 200,
+          body: todo("t1", "Buy stamps", { notes }),
+        }),
+      })
+      const refused = await run(
+        "propose_things_update",
+        { id: "t1", notes: "replacement" },
+        ctx
+      )
+      expect(refused).toEqual({
+        outcome: "refused",
+        message:
+          "things_todo does not show this to-do's notes in full, so they cannot be replaced; leave notes out",
+      })
+      expect(queued(ctx)).toBe(0)
+      expect(
+        payload(
+          ctx,
+          await run("propose_things_update", { id: "t1", tags: [] }, ctx)
+        )
+      ).toEqual({ kind: "things.update_todo", args: { id: "t1", tags: [] } })
+    }
+  )
+
+  it("passes on a Things read failure rather than calling the to-do missing", async () => {
+    const down: Route = () => ({
+      status: 502,
+      body: { code: "things_unavailable", message: "Things is unavailable" },
+    })
+    const { context: ctx } = context({
+      ...THINGS_ROUTES,
+      "/things/items/t2": down,
+      "/things/projects": down,
+    })
+    for (const args of [
+      { id: "t2", title: "x" },
+      { id: "t1", project: "p1" },
+    ])
+      expect(await run("propose_things_update", args, ctx)).toEqual({
+        outcome: "failed",
+        message: "Things is unavailable",
+      })
+  })
+})
+
+describe("what a proposal tool says about approval", () => {
+  const described = (name: string, approval: "each" | "policy") => {
+    const tool = ASSISTANT_TOOLS.find((candidate) => candidate.name === name)
+    if (tool === undefined) throw new Error(`no tool ${name}`)
+    return advertisedDescription(tool, approval)
+  }
+
+  it.each([
+    "propose_things_todo",
+    "propose_things_schedule",
+    "propose_things_complete",
+    "propose_things_update",
+    "propose_things_cancel",
+    "propose_things_project",
+  ])("%s promises a passkey wait only under each approval", (name) => {
+    expect(described(name, "each")).toContain(
+      "It waits for the owner's approval with their passkey"
+    )
+    expect(described(name, "policy")).not.toContain(
+      "It waits for the owner's approval"
+    )
+    expect(described(name, "policy")).toContain(
+      "runs at once without their passkey"
+    )
+  })
+
+  it.each([
+    "propose_reminder",
+    "propose_reminder_complete",
+    "propose_calendar_event",
+    "propose_calendar_event_update",
+  ])("%s still says it waits under policy, as Apple writes do", (name) => {
+    expect(described(name, "policy")).toContain(
+      "waits for the owner's approval"
+    )
+    expect(described(name, "policy")).not.toContain("without their passkey")
+  })
+
+  it("says in the update tool that notes and tags replace", () => {
+    expect(described("propose_things_update", "each")).toMatch(
+      /notes replace all of its notes and tags replace all of its tags/
+    )
   })
 })

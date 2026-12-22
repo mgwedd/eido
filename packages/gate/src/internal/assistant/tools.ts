@@ -101,6 +101,12 @@ export type AssistantTool = {
   perHour?: number
   /** Calls of this tool that may run at once; one more is refused as busy. */
   maxParallel?: number
+  /**
+   * The tool proposes a kind the owner's permission tiers may set to auto, so what happens to a
+   * proposal depends on its approval mode. `advertisedDescription` adds the sentence saying so;
+   * `description` leaves it out. Apple writes always wait, and say so themselves.
+   */
+  followsPolicy?: true
   run: (args: Args, context: AssistantContext) => Promise<ToolResult>
 }
 
@@ -179,6 +185,20 @@ export function connectorStates(
   return states
 }
 
+const EACH_SENTENCE =
+  "It waits for the owner's approval with their passkey in eido."
+const POLICY_SENTENCE =
+  "The owner let this tool follow their permission tiers: a change of a kind they set to automatic runs at once without their passkey, and any other waits for their approval with it in eido. The answer says which happened."
+
+/** The description a client is shown: true for the approval mode the owner granted the tool. */
+export function advertisedDescription(
+  tool: AssistantTool,
+  approval: ProposalApproval
+): string {
+  if (tool.followsPolicy !== true) return tool.description
+  return `${tool.description} ${approval === "policy" ? POLICY_SENTENCE : EACH_SENTENCE}`
+}
+
 /** The fixed note stored with every remote proposal, shown on its approval card. */
 export const REMOTE_RATIONALE =
   "Proposed by Claude through the eido connector. Approve only if you asked for it."
@@ -211,7 +231,9 @@ async function read(
   context: AssistantContext,
   path: string,
   query: Readonly<Record<string, string>> = {}
-): Promise<{ ok: true; body: unknown } | { ok: false; message: string }> {
+): Promise<
+  { ok: true; body: unknown } | { ok: false; status: number; message: string }
+> {
   const reply: Reply = await context.dataPlane({
     method: "GET",
     path,
@@ -224,7 +246,7 @@ async function read(
     isRecord(reply.body) && typeof reply.body["message"] === "string"
       ? reply.body["message"]
       : `the gate answered ${String(reply.status)}`
-  return { ok: false, message }
+  return { ok: false, status: reply.status, message }
 }
 
 function failed(message: string): ToolResult {
@@ -681,10 +703,18 @@ async function proposal(
       next: !finished
         ? "Approved under the owner's policy and still running. Check proposal_status with this proposalId; do not propose it again."
         : state === "executed"
-          ? "Done under the owner's policy for this kind; it can be undone in eido."
+          ? `Done under the owner's policy for this kind; ${undoable(context.db, result.intentId) ? "it can be undone in eido" : "eido cannot undo it"}.`
           : "The owner's policy let this run without a passkey, but it has not finished; check proposal_status, and eido shows why.",
     },
   }
+}
+
+/** Whether the executor recorded an inverse for this execution, which is what undo runs. */
+function undoable(db: DatabaseSync, intentId: string): boolean {
+  const inverse = db
+    .prepare("SELECT inverse_op FROM executions WHERE intent_id = ?")
+    .get(intentId)?.["inverse_op"]
+  return typeof inverse === "string" && inverse !== "null"
 }
 
 /**
@@ -710,6 +740,154 @@ const WHEN = {
   max: 10,
   pattern: THINGS_WHEN,
   hint: "today, tomorrow, someday or YYYY-MM-DD",
+}
+const DEADLINE = {
+  min: 10,
+  max: 10,
+  pattern: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
+  hint: "YYYY-MM-DD",
+}
+const NOTES = { max: 2000 }
+
+const TITLE_SCHEMA = { type: "string", minLength: 1, maxLength: 200 }
+const ID_SCHEMA = { type: "string", minLength: 1, maxLength: 128 }
+const WHEN_SCHEMA = {
+  type: "string",
+  description: "today, tomorrow, someday or YYYY-MM-DD",
+}
+const DEADLINE_SCHEMA = { type: "string", description: "YYYY-MM-DD" }
+const TAGS_SCHEMA = {
+  type: "array",
+  maxItems: 10,
+  items: { type: "string", minLength: 1, maxLength: 100 },
+}
+
+/** The optional fields a to-do and a project share, each only when it was given. */
+function thingsFields(args: Args) {
+  const notes = optionalText(args, "notes", NOTES)
+  const when = optionalText(args, "when", WHEN)
+  const deadline = optionalText(args, "deadline", DEADLINE)
+  const tags = optionalTextList(args, "tags", 10, 100)
+  return {
+    ...(notes === undefined ? {} : { notes }),
+    ...(when === undefined ? {} : { when }),
+    ...(deadline === undefined ? {} : { deadline }),
+    ...(tags === undefined ? {} : { tags }),
+  }
+}
+
+/**
+ * The one answer for an id `propose_things_update` will not touch: no such item, a project's id,
+ * or a to-do the sensitivity rules flag, which must read the same as one that is not there.
+ */
+const NO_SUCH_TODO: ToolResult = {
+  outcome: "refused",
+  message:
+    "eido found no to-do it can change with that id; use an id from things_list",
+}
+
+/** Refuses a project id that is not an open, unflagged one: the script would skip it silently. */
+async function unknownProject(
+  context: AssistantContext,
+  id: string
+): Promise<ToolResult | undefined> {
+  const answer = await read(context, "/things/projects")
+  if (!answer.ok) return failed(answer.message)
+  const list = validateGateThingsProjectList(answer.body)
+  if (!list.ok) return failed("Things returned an unexpected list")
+  const found = list.value.projects.some(
+    (project) =>
+      project.id === id &&
+      project.status === "open" &&
+      !sensitive(context, [project.name, project.area ?? ""])
+  )
+  return found
+    ? undefined
+    : {
+        outcome: "refused",
+        message:
+          "eido has no open project with that id; use an id from things_projects",
+      }
+}
+
+/** Refuses an area id that is not an unflagged one: the script would skip it silently. */
+async function unknownArea(
+  context: AssistantContext,
+  id: string
+): Promise<ToolResult | undefined> {
+  const answer = await read(context, "/things/areas")
+  if (!answer.ok) return failed(answer.message)
+  const list = validateGateThingsAreaList(answer.body)
+  if (!list.ok) return failed("Things returned an unexpected list")
+  const found = list.value.areas.some(
+    (area) => area.id === id && !sensitive(context, [area.name])
+  )
+  return found
+    ? undefined
+    : {
+        outcome: "refused",
+        message:
+          "eido has no area with that id; use an id from things_areas_tags",
+      }
+}
+
+async function proposeThingsUpdate(
+  args: Args,
+  context: AssistantContext
+): Promise<ToolResult> {
+  onlyKeys(args, [
+    "id",
+    "title",
+    "notes",
+    "when",
+    "deadline",
+    "tags",
+    "project",
+    "area",
+  ])
+  const id = requiredText(args, "id", ID)
+  const title = optionalText(args, "title", TITLE)
+  const project = optionalText(args, "project", ID)
+  const area = optionalText(args, "area", ID)
+  if (project !== undefined && area !== undefined)
+    throw new ArgumentError("a to-do goes in a project or an area, not both")
+  const changes = {
+    ...(title === undefined ? {} : { title }),
+    ...thingsFields(args),
+    ...(project === undefined ? {} : { project }),
+    ...(area === undefined ? {} : { area }),
+  }
+  // Notes replace what is there, so an empty string would erase them.
+  if (changes.notes === "")
+    throw new ArgumentError("notes cannot be empty: they replace the notes")
+  if (Object.keys(changes).length === 0)
+    throw new ArgumentError("give at least one change besides the id")
+
+  const answer = await read(context, `/things/items/${encodeURIComponent(id)}`)
+  if (!answer.ok)
+    return answer.status === 404 ? NO_SUCH_TODO : failed(answer.message)
+  const item = validateGateThingsTodoItem(answer.body)
+  if (!item.ok || "withheld" in todoView(context, item.value))
+    return NO_SUCH_TODO
+  // New notes replace the old ones, so only notes things_todo shows in full may be replaced.
+  const current = item.value.notes ?? ""
+  if (
+    changes.notes !== undefined &&
+    (current.length > MAX_NOTES || sensitive(context, [current]))
+  )
+    return {
+      outcome: "refused",
+      message:
+        "things_todo does not show this to-do's notes in full, so they cannot be replaced; leave notes out",
+    }
+  const unknown =
+    project !== undefined
+      ? await unknownProject(context, project)
+      : area !== undefined
+        ? await unknownArea(context, area)
+        : undefined
+  if (unknown !== undefined) return unknown
+  return proposal("things.update_todo", { id, ...changes }, context)
 }
 
 export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
@@ -1094,23 +1272,16 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     group: "proposals",
     sensitivity: "low",
     title: "Propose a Things to-do",
-    description:
-      "Propose adding a to-do to Things. It is not added until the owner approves it with their passkey in eido.",
+    description: "Propose adding a to-do to Things.",
+    followsPolicy: true,
     inputSchema: {
       type: "object",
       properties: {
-        title: { type: "string", minLength: 1, maxLength: 200 },
-        notes: { type: "string", maxLength: 2000 },
-        when: {
-          type: "string",
-          description: "today, tomorrow, someday or YYYY-MM-DD",
-        },
-        deadline: { type: "string", description: "YYYY-MM-DD" },
-        tags: {
-          type: "array",
-          maxItems: 10,
-          items: { type: "string", minLength: 1, maxLength: 100 },
-        },
+        title: TITLE_SCHEMA,
+        notes: { type: "string", maxLength: NOTES.max },
+        when: WHEN_SCHEMA,
+        deadline: DEADLINE_SCHEMA,
+        tags: TAGS_SCHEMA,
         project: {
           type: "string",
           minLength: 1,
@@ -1152,23 +1323,12 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
           "a to-do goes in a project or an area, not both"
         )
       const checklist = optionalTextList(args, "checklist", MAX_CHECKLIST, 200)
-      const notes = optionalText(args, "notes", { max: 2000 })
-      const when = optionalText(args, "when", WHEN)
-      const deadline = optionalText(args, "deadline", {
-        min: 10,
-        max: 10,
-        pattern: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
-        hint: "YYYY-MM-DD",
-      })
-      const tags = optionalTextList(args, "tags", 10, 100)
+      const fields = thingsFields(args)
       return proposal(
         "things.add_todo",
         {
           title: requiredText(args, "title", TITLE),
-          ...(notes === undefined ? {} : { notes }),
-          ...(when === undefined ? {} : { when }),
-          ...(deadline === undefined ? {} : { deadline }),
-          ...(tags === undefined ? {} : { tags }),
+          ...fields,
           ...(project === undefined ? {} : { project }),
           ...(area === undefined ? {} : { area }),
           ...(checklist === undefined ? {} : { checklist }),
@@ -1185,7 +1345,8 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     sensitivity: "low",
     title: "Propose rescheduling a Things to-do",
     description:
-      "Propose moving a Things to-do (by the id from things_list) to another day. It waits for the owner's approval in eido.",
+      "Propose moving a Things to-do (by the id from things_list) to another day.",
+    followsPolicy: true,
     inputSchema: {
       type: "object",
       properties: {
@@ -1219,7 +1380,8 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     sensitivity: "low",
     title: "Propose completing a Things to-do",
     description:
-      "Propose marking a Things to-do (by the id from things_list) done. It waits for the owner's approval in eido.",
+      "Propose marking a Things to-do (by the id from things_list) done.",
+    followsPolicy: true,
     inputSchema: {
       type: "object",
       properties: { id: { type: "string", minLength: 1, maxLength: 128 } },
@@ -1232,6 +1394,112 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       return proposal(
         "things.complete_todo",
         { id: requiredText(args, "id", ID) },
+        context
+      )
+    },
+  },
+  {
+    name: "propose_things_update",
+    surface: "proposals",
+    connector: THINGS_CONNECTOR,
+    group: "proposals",
+    sensitivity: "low",
+    title: "Propose changing a Things to-do",
+    description:
+      "Propose changing a Things to-do (id from things_list): title, notes, day, deadline, tags, project or area; at least one. Fields left out keep their value. notes replace all of its notes and tags replace all of its tags (an empty list removes them), so read things_todo first and keep what should stay. Notes that things_todo does not show in full cannot be replaced.",
+    followsPolicy: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: ID_SCHEMA,
+        title: TITLE_SCHEMA,
+        notes: { type: "string", minLength: 1, maxLength: NOTES.max },
+        when: WHEN_SCHEMA,
+        deadline: DEADLINE_SCHEMA,
+        tags: TAGS_SCHEMA,
+        project: {
+          ...ID_SCHEMA,
+          description: "A project id from things_projects; not with area",
+        },
+        area: {
+          ...ID_SCHEMA,
+          description: "An area id from things_areas_tags; not with project",
+        },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    readOnly: false,
+    run: proposeThingsUpdate,
+  },
+  {
+    name: "propose_things_cancel",
+    surface: "proposals",
+    connector: THINGS_CONNECTOR,
+    group: "proposals",
+    sensitivity: "low",
+    title: "Propose canceling a Things to-do",
+    description:
+      "Propose marking a Things to-do (by the id from things_list) canceled.",
+    followsPolicy: true,
+    inputSchema: {
+      type: "object",
+      properties: { id: ID_SCHEMA },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    readOnly: false,
+    run: (args, context) => {
+      onlyKeys(args, ["id"])
+      return proposal(
+        "things.cancel_todo",
+        { id: requiredText(args, "id", ID) },
+        context
+      )
+    },
+  },
+  {
+    name: "propose_things_project",
+    surface: "proposals",
+    connector: THINGS_CONNECTOR,
+    group: "proposals",
+    sensitivity: "low",
+    title: "Propose a Things project",
+    description: "Propose adding a project to Things.",
+    followsPolicy: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: TITLE_SCHEMA,
+        notes: { type: "string", maxLength: NOTES.max },
+        when: WHEN_SCHEMA,
+        deadline: DEADLINE_SCHEMA,
+        tags: TAGS_SCHEMA,
+        area: {
+          ...ID_SCHEMA,
+          description: "An area id from things_areas_tags",
+        },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+    readOnly: false,
+    run: async (args, context) => {
+      onlyKeys(args, ["title", "notes", "when", "deadline", "tags", "area"])
+      const area = optionalText(args, "area", ID)
+      const title = requiredText(args, "title", TITLE)
+      const fields = thingsFields(args)
+      // add-project creates the project outside any area when the id is unknown.
+      const unknown =
+        area === undefined ? undefined : await unknownArea(context, area)
+      if (unknown !== undefined) return unknown
+      return proposal(
+        "things.add_project",
+        {
+          title,
+          ...fields,
+          ...(area === undefined ? {} : { area }),
+        },
         context
       )
     },
