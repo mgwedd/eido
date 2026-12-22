@@ -244,6 +244,10 @@
           "type": "string",
           "maxLength": 4096
         },
+        "EIDO_DRIVE_CHECK_HOURS": {
+          "type": "string",
+          "maxLength": 4096
+        },
         "EIDO_EVENTKIT_HELPER_SHA256": {
           "type": "string",
           "maxLength": 4096

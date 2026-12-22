@@ -31,7 +31,7 @@ import { openDataDb } from "./ledger/db"
 import { insertExtraction, listObligations } from "./ledger/store"
 import { createProfileStore } from "./profile/store"
 import { createGmailClient } from "./connectors/gmail/client"
-import { createDriveClient } from "./connectors/drive/client"
+import { createDriveClient, DriveError } from "./connectors/drive/client"
 import { createSyncStatusBoard } from "./connectors/sync-status"
 import { fakeDrive } from "./connectors/drive/fake-drive.test-support"
 import {
@@ -73,7 +73,7 @@ import {
   startConversationDigestTimer,
   CONVERSATION_DIGEST_SWEEP_INTERVAL_MS,
   DEFAULT_CORE_PORT,
-  DRIVE_SYNC_INTERVAL_MS,
+  DRIVE_TICK_INTERVAL_MS,
   THINGS_SYNC_INTERVAL_MS,
   TRIAGE_TICK_INTERVAL_MS,
   FIRST_ENTITY_RETRY_INTERVAL_MS,
@@ -203,6 +203,7 @@ describe("dataPlaneConfig", () => {
     expect(dataPlaneConfig(base).drive).toBeUndefined()
     const env = { ...base, EIDO_DRIVE_PROXY_URL: "http://127.0.0.1:7802" }
     expect(dataPlaneConfig(env).drive).toEqual({
+      checkEveryMs: 24 * 60 * 60_000,
       proxyUrl: "http://127.0.0.1:7802",
     })
     expect(outsideAllowlist(env)).toEqual([])
@@ -215,6 +216,13 @@ describe("dataPlaneConfig", () => {
         EIDO_DRIVE_PROXY_URL: "https://www.googleapis.com",
       })
     ).toThrow("EIDO_DRIVE_PROXY_URL must be a loopback HTTP URL")
+    expect(
+      dataPlaneConfig({ ...env, EIDO_DRIVE_CHECK_HOURS: "6" }).drive
+        ?.checkEveryMs
+    ).toBe(6 * 60 * 60_000)
+    expect(() =>
+      dataPlaneConfig({ ...env, EIDO_DRIVE_CHECK_HOURS: "0" })
+    ).toThrow("EIDO_DRIVE_CHECK_HOURS must be a positive integer")
   })
 
   it("opts in to local file indexing with a scrubbed nonsecret flag", () => {
@@ -3659,6 +3667,9 @@ describe("createDriveSyncRuntime", () => {
       log: (event: string, fields?: LogFields) => logged.push([event, fields]),
     }
   }
+  const driveRuntime = (
+    input: Omit<Parameters<typeof createDriveSyncRuntime>[0], "checkEveryMs">
+  ) => createDriveSyncRuntime({ checkEveryMs: 24 * 60 * 60_000, ...input })
   const stored = (db: DatabaseSync): unknown[] =>
     db
       .prepare(
@@ -3669,7 +3680,7 @@ describe("createDriveSyncRuntime", () => {
   it("stores the files, logs counts only and hands the new documents to onIngested", async () => {
     const { db, client, log, logged } = await setup()
     const ingested: string[][] = []
-    await createDriveSyncRuntime({
+    await driveRuntime({
       db,
       gate: healthy,
       client,
@@ -3677,18 +3688,20 @@ describe("createDriveSyncRuntime", () => {
       onIngested: (documents) =>
         ingested.push(documents.map((document) => document.sourceRef)),
       log,
-    })()
+    }).tick()
     expect(stored(db)).toEqual([
       { source_ref: "f-1", entity_id: "entity-default" },
     ])
     expect(ingested).toEqual([["f-1"]])
-    expect(logged).toEqual([["drive_synced", { inserted: "1", skipped: "0" }]])
+    expect(logged).toEqual([
+      ["drive_synced", { inserted: "1", failed: "0", waiting: "0" }],
+    ])
   })
 
   it("stays quiet and ingests nothing again when no file changed", async () => {
     const { db, client, log, logged } = await setup()
     let ingested = 0
-    const sync = createDriveSyncRuntime({
+    const sync = driveRuntime({
       db,
       gate: healthy,
       client,
@@ -3696,16 +3709,16 @@ describe("createDriveSyncRuntime", () => {
       onIngested: () => (ingested += 1),
       log,
     })
-    await sync()
+    await sync.tick()
     logged.length = 0
-    await sync()
+    await sync.tick()
     expect(logged).toEqual([])
     expect(ingested).toBe(1)
   })
 
   it("reads nothing from Drive while the gate reports the connector open", async () => {
     const { db, client, log, logged, fake } = await setup()
-    await createDriveSyncRuntime({
+    await driveRuntime({
       db,
       gate: {
         getConnectorHealth: () =>
@@ -3721,7 +3734,7 @@ describe("createDriveSyncRuntime", () => {
       client,
       entities,
       log,
-    })()
+    }).tick()
     expect(fake.requests).toEqual([])
     expect(stored(db)).toEqual([])
     expect(logged).toEqual([])
@@ -3731,7 +3744,7 @@ describe("createDriveSyncRuntime", () => {
     const { db, client, log, logged, fake } = await setup()
     let requestsToday = 5000
     const status = createSyncStatusBoard()
-    const sync = createDriveSyncRuntime({
+    const sync = driveRuntime({
       db,
       gate: {
         getConnectorHealth: () =>
@@ -3750,28 +3763,196 @@ describe("createDriveSyncRuntime", () => {
       syncStatus: status.recorder,
       log,
     })
-    await sync()
-    await sync()
+    await sync.tick()
+    await sync.tick()
     expect(fake.requests).toEqual([])
     expect(logged).toEqual([["drive_sync_deferred", { reason: "daily_limit" }]])
     expect(status.list()).toEqual([])
 
     requestsToday = 0
-    await sync()
+    await sync.tick()
     expect(stored(db)).toEqual([
       { source_ref: "f-1", entity_id: "entity-default" },
     ])
     requestsToday = 5000
-    await sync()
+    await sync.tick()
     expect(logged.at(-1)).toEqual([
       "drive_sync_deferred",
       { reason: "daily_limit" },
     ])
   })
 
+  /** The gate's health record for Drive with `requestsToday` of 100 requests sent. */
+  const budget = (requestsToday: () => number) => ({
+    getConnectorHealth: () =>
+      Promise.resolve([
+        {
+          name: "drive",
+          health: "healthy" as const,
+          consecutiveFailures: 0,
+          requestsToday: requestsToday(),
+          requestLimit: 100,
+        },
+      ]),
+  })
+
+  it("keeps a fifth of the day's requests for checks, and says once that files wait", async () => {
+    const { db, client, log, logged, fake } = await setup()
+    let requestsToday = 80
+    const sync = driveRuntime({
+      db,
+      gate: budget(() => requestsToday),
+      client,
+      entities,
+      log,
+    })
+    await sync.tick()
+    await sync.tick()
+    expect(fake.requests.map(({ path }) => path)).toEqual([
+      "/drive/v3/changes/startPageToken",
+      "/drive/v3/files",
+      "/drive/v3/changes",
+    ])
+    expect(logged).toEqual([
+      ["drive_sync_deferred", { reason: "daily_share", waiting: "1" }],
+    ])
+    requestsToday = 0
+    await sync.tick()
+    expect(fake.downloads("f-1")).toBe(1)
+  })
+
+  it("downloads at most 20 files a tick, and no more than the day's share allows", async () => {
+    const { db, client, log, fake } = await setup()
+    for (let n = 2; n <= 30; n++)
+      fake.files.set(`f-${String(n)}`, {
+        id: `f-${String(n)}`,
+        name: `Synthetic ${String(n)}`,
+        mimeType: "text/plain",
+        text: `Lorem ${String(n)}`,
+      })
+    let requestsToday = 0
+    const sync = driveRuntime({
+      db,
+      gate: budget(() => requestsToday),
+      client,
+      entities,
+      log,
+    })
+    await sync.tick()
+    expect(stored(db)).toHaveLength(20)
+    requestsToday = 77
+    await sync.tick()
+    expect(stored(db)).toHaveLength(23)
+  })
+
+  it("leaves Drive alone for 15 minutes after a check it refused", async () => {
+    const { db, client, log, fake } = await setup()
+    fake.failures.add("/drive/v3/changes/startPageToken?")
+    let at = Date.parse("2026-12-01T08:00:00Z")
+    const sync = driveRuntime({
+      db,
+      gate: healthy,
+      client,
+      entities,
+      log,
+      now: () => at,
+    })
+    await sync.tick()
+    at += 15 * 60_000 - 1
+    await sync.tick()
+    await sync.freshen(1000)
+    expect(fake.requests).toHaveLength(1)
+    at += 1
+    await sync.tick()
+    expect(stored(db)).toHaveLength(1)
+  })
+
+  it("tries again on the next tick when it was the gate that was down", async () => {
+    const { db, client, log, logged } = await setup()
+    let down = true
+    const sync = driveRuntime({
+      db,
+      gate: healthy,
+      client: {
+        ...client,
+        startPageToken: () =>
+          down
+            ? Promise.reject(new DriveError("gate_unavailable"))
+            : client.startPageToken(),
+      },
+      entities,
+      log,
+    })
+    await sync.tick()
+    expect(logged).toEqual([
+      ["drive_sync_failed", { reason: "gate_unavailable" }],
+    ])
+    down = false
+    await sync.tick()
+    expect(stored(db)).toHaveLength(1)
+  })
+
+  describe("before a question", () => {
+    async function checked() {
+      const s = await setup()
+      const clock = { at: Date.parse("2026-12-01T08:00:00Z") }
+      const input = {
+        db: s.db,
+        gate: healthy,
+        client: s.client,
+        entities,
+        log: s.log,
+        now: () => clock.at,
+      }
+      await driveRuntime(input).tick()
+      s.fake.requests.length = 0
+      return { ...s, clock, input }
+    }
+    it("checks Drive when the last check is over 15 minutes old, and reads what changed", async () => {
+      const { db, fake, clock, input } = await checked()
+      const file = { id: "f-2", name: "Later file", mimeType: "text/plain" }
+      fake.files.set("f-2", { ...file, text: "Dolor sit amet" })
+      fake.changes.set("end", { files: [file], newStartPageToken: "next" })
+      const sync = driveRuntime(input)
+      clock.at += 15 * 60_000 - 1
+      await sync.freshen(5000)
+      expect(fake.requests).toEqual([])
+      clock.at += 1
+      await sync.freshen(5000)
+      expect(stored(db)).toHaveLength(2)
+    })
+    it("does not hold the question longer than its wait, and finishes the check after", async () => {
+      const { db, fake, clock, input } = await checked()
+      const file = { id: "f-2", name: "Later file", mimeType: "text/plain" }
+      fake.files.set("f-2", { ...file, text: "Dolor sit amet" })
+      fake.changes.set("end", { files: [file], newStartPageToken: "next" })
+      let answer: (() => void) | undefined
+      const held = new Promise<void>((resolve) => (answer = resolve))
+      const sync = driveRuntime({
+        ...input,
+        client: {
+          ...input.client,
+          changes: (token) => held.then(() => input.client.changes(token)),
+        },
+      })
+      clock.at += 60 * 60_000
+      await sync.freshen(10)
+      expect(stored(db)).toHaveLength(1)
+      answer?.()
+      await sync.idle()
+      expect(stored(db)).toHaveLength(2)
+    })
+    it("lets the question go on when the stored cursor cannot be read", async () => {
+      const { db, fake, input } = await checked()
+      db.exec("UPDATE cursors SET cursor = '{}' WHERE connector = 'drive'")
+      await driveRuntime(input).freshen(5000)
+      expect(fake.requests).toEqual([])
+    })
+  })
+
   it("defers a run the gate cuts short at the daily budget", async () => {
     const { db, log, logged } = await setup()
-    await createDriveSyncRuntime({
+    await driveRuntime({
       db,
       gate: healthy,
       client: createDriveClient(() =>
@@ -3781,20 +3962,20 @@ describe("createDriveSyncRuntime", () => {
       ),
       entities,
       log,
-    })()
+    }).tick()
     expect(logged).toEqual([["drive_sync_deferred", { reason: "daily_limit" }]])
   })
 
   it("logs a fixed reason when Drive fails, not the error text", async () => {
     const { db, client, log, logged, fake } = await setup()
     fake.failures.add("/drive/v3/changes/startPageToken?")
-    await createDriveSyncRuntime({ db, gate: healthy, client, entities, log })()
+    await driveRuntime({ db, gate: healthy, client, entities, log }).tick()
     expect(logged).toEqual([["drive_sync_failed", { reason: "read_failed" }]])
   })
 
   it("names the missing default entity instead of a generic failure", async () => {
     const { db, client, log, logged } = await setup(false)
-    await createDriveSyncRuntime({
+    await driveRuntime({
       db,
       gate: healthy,
       client,
@@ -3803,7 +3984,7 @@ describe("createDriveSyncRuntime", () => {
         getDefaultEntityId: () => Promise.resolve(null),
       },
       log,
-    })()
+    }).tick()
     expect(logged).toEqual([
       ["drive_sync_failed", { reason: "entity_required" }],
     ])
@@ -3816,14 +3997,14 @@ describe("createDriveSyncRuntime", () => {
   it("records a finished sync", async () => {
     const { db, client, log } = await setup()
     const status = board()
-    await createDriveSyncRuntime({
+    await driveRuntime({
       db,
       gate: healthy,
       client,
       entities,
       syncStatus: status.recorder,
       log,
-    })()
+    }).tick()
     expect(status.list()).toEqual([
       { name: "drive", outcome: "synced", at: "2030-01-01T10:00:00.000Z" },
     ])
@@ -3832,7 +4013,7 @@ describe("createDriveSyncRuntime", () => {
   it("records the missing entity as a failure with its fixed reason", async () => {
     const { db, client, log } = await setup(false)
     const status = board()
-    await createDriveSyncRuntime({
+    await driveRuntime({
       db,
       gate: healthy,
       client,
@@ -3842,7 +4023,7 @@ describe("createDriveSyncRuntime", () => {
       },
       syncStatus: status.recorder,
       log,
-    })()
+    }).tick()
     expect(status.list()).toEqual([
       {
         name: "drive",
@@ -3857,14 +4038,14 @@ describe("createDriveSyncRuntime", () => {
     const { db, client, log, fake } = await setup()
     fake.failures.add("/drive/v3/changes/startPageToken?")
     const status = board()
-    await createDriveSyncRuntime({
+    await driveRuntime({
       db,
       gate: healthy,
       client,
       entities,
       syncStatus: status.recorder,
       log,
-    })()
+    }).tick()
     expect(status.list()).toEqual([
       {
         name: "drive",
@@ -3878,7 +4059,7 @@ describe("createDriveSyncRuntime", () => {
   it("records nothing while the gate reports the connector open", async () => {
     const { db, client, log } = await setup()
     const status = board()
-    await createDriveSyncRuntime({
+    await driveRuntime({
       db,
       gate: {
         getConnectorHealth: () =>
@@ -3895,20 +4076,20 @@ describe("createDriveSyncRuntime", () => {
       entities,
       syncStatus: status.recorder,
       log,
-    })()
+    }).tick()
     expect(status.list()).toEqual([])
   })
 
   it("runs one sync at a time when a tick arrives mid-run", async () => {
     const { db, client, log, fake } = await setup()
-    const sync = createDriveSyncRuntime({
+    const sync = driveRuntime({
       db,
       gate: healthy,
       client,
       entities,
       log,
     })
-    await Promise.all([sync(), sync()])
+    await Promise.all([sync.tick(), sync.tick()])
     expect(
       fake.requests.filter((r) => r.path === "/drive/v3/changes/startPageToken")
     ).toHaveLength(1)
@@ -4015,7 +4196,7 @@ describe("runDataPlane Drive sync", () => {
       .all()
       .map((row) => String(row["source_ref"]))
 
-  it("reads Drive through the egress proxy when the plane starts and again on every timer tick", async () => {
+  it("reads Drive through the egress proxy at start, asks nothing on later ticks, and checks again before a question", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
     await withPlane({ proxy: true }, async ({ env, fake, proxied }) => {
       const plane = runDataPlane(dataPlaneConfig(env), env)
@@ -4031,18 +4212,22 @@ describe("runDataPlane Drive sync", () => {
             entry.target.startsWith("https://www.googleapis.com/drive/v3/")
           )
         ).toBe(true)
+        proxied.length = 0
+        for (let tick = 0; tick < 5; tick++) {
+          vi.advanceTimersByTime(DRIVE_TICK_INTERVAL_MS)
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        expect(proxied).toEqual([])
+
         const file = { id: "f-2", name: "Later file", mimeType: "text/plain" }
         fake.files.set("f-2", { ...file, text: "Dolor sit amet" })
         fake.changes.set("end", { files: [file], newStartPageToken: "next" })
-        // A tick that lands while the first run is still finishing joins that run, so keep
-        // ticking until a fresh run has read the change.
-        await vi.waitFor(
-          () => {
-            vi.advanceTimersByTime(DRIVE_SYNC_INTERVAL_MS)
-            expect(driveRefs(plane)).toEqual(["f-1", "f-2"])
-          },
-          { timeout: 5000 }
+        plane.db.exec(
+          `UPDATE cursors SET cursor = json_set(cursor, '$.checkedAt', '2026-01-01T00:00:00.000Z')
+           WHERE connector = 'drive'`
         )
+        await plane.freshenDrive?.()
+        expect(driveRefs(plane)).toEqual(["f-1", "f-2"])
       } finally {
         await plane.close()
       }

@@ -413,6 +413,15 @@ Where core reaches the Drive read proxy.
 - Change: set by the stack.
 - Risk: none.
 
+### `EIDO_DRIVE_CHECK_HOURS`
+
+How many hours apart core asks Google Drive what changed. A question to Ask also checks when the last check is over 15 minutes old.
+
+- Default: 24.
+- Values: a positive integer.
+- Change: `stack.env` (restart).
+- Risk: low. One check is one request for up to 1,000 changes.
+
 ### `EIDO_SIMPLEFIN_PROXY_URL`
 
 Where core reaches the SimpleFIN read proxy. SimpleFIN sync and its settings act only once this is set.
