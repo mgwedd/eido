@@ -78,7 +78,13 @@ export async function prepareApproval(
   try {
     response = await tracedFetch(
       `${APPROVALS_URL}/${encodeURIComponent(intentId)}/nonce`,
-      { method: "POST", cache: "no-store", signal }
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        cache: "no-store",
+        body: "{}",
+        signal,
+      }
     )
   } catch {
     return failure("network", "The gate could not be reached.")

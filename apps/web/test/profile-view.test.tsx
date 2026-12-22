@@ -183,7 +183,7 @@ test("Sign out ends the gate session in passkey mode, not just the web cookie", 
   expect(event.defaultPrevented).toBe(true)
   await vi.waitFor(() => expect(location.href).toBe("/unlock"))
   expect(calls.filter((c) => c.path === "/api/gate/auth/logout")).toEqual([
-    { method: "POST", path: "/api/gate/auth/logout", body: undefined },
+    { method: "POST", path: "/api/gate/auth/logout", body: {} },
   ])
 })
 

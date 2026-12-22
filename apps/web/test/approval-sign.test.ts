@@ -76,6 +76,10 @@ describe("prepareApproval", () => {
     const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(call[0]).toBe("/api/gate/approvals/intent%2F1/nonce")
     expect(call[1].method).toBe("POST")
+    // The gate answers 415 to a POST that is not JSON.
+    expect(new Headers(call[1].headers).get("content-type")).toBe(
+      "application/json"
+    )
   })
 
   it("reports the gate's error code", async () => {

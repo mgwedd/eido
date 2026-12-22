@@ -146,9 +146,14 @@ export async function syncDrive(options: {
         heads.push({ source: "drive", sourceRef: file.id, sha256: null })
         continue
       }
-      const content = await options.client.getFileText(file.id)
+      const text = await fileText(options.client, file.id)
+      if (text === undefined) {
+        skipped += 1
+        heads.push({ source: "drive", sourceRef: file.id, sha256: null })
+        continue
+      }
       const sha256 = createHash("sha256")
-        .update(`${file.id}\0${file.name}\0${file.mimeType}\0${content.text}`)
+        .update(`${file.id}\0${file.name}\0${file.mimeType}\0${text}`)
         .digest("hex")
       documents.push({
         sha256,
@@ -156,7 +161,7 @@ export async function syncDrive(options: {
         sourceRef: file.id,
         mime: file.mimeType,
         title: file.name,
-        body: content.text,
+        body: text,
         entityId,
       })
       heads.push({ source: "drive", sourceRef: file.id, sha256 })
@@ -185,6 +190,33 @@ export async function syncDrive(options: {
     const done = current.phase === "changes" && nextPageToken === undefined
     current = next
     if (done) return { inserted, skipped }
+  }
+}
+/**
+ * The text of one file. A file whose content cannot be read on any run (a PDF the parser refuses, one
+ * over the size limit, one its owner made not downloadable) has empty text, so it is still found by
+ * name, as a mail attachment is. Undefined when the file is gone or changed to an unsupported type
+ * since it was listed. Any other failure throws and stops the run with the cursor unmoved.
+ */
+async function fileText(
+  client: DriveClient,
+  id: string
+): Promise<string | undefined> {
+  try {
+    return (await client.getFileText(id)).text
+  } catch (error) {
+    if (!(error instanceof DriveError)) throw error
+    switch (error.code) {
+      case "invalid_pdf":
+      case "too_large":
+      case "not_downloadable":
+        return ""
+      case "not_found":
+      case "unsupported_type":
+        return undefined
+      default:
+        throw error
+    }
   }
 }
 /** Indexed Drive files no listing page has touched since `since`, other than those on the page being committed. */
