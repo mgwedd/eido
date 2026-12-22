@@ -75,7 +75,7 @@ describe("host plane plan", () => {
     )
     expect(script).toContain("<string>https://mac.example.ts.net:8443</string>")
     expect(script).toContain(
-      "/usr/bin/tee '/Library/Application Support/Eido/policy/eido-egress.hosts' >/dev/null <<'EIDO_EOF'\napi.anthropic.com\napi.openai.com\napi.push.apple.com\napi.sandbox.push.apple.com\nbeta-bridge.simplefin.org\ngenerativelanguage.googleapis.com\ngmail.googleapis.com\nlumo-api.proton.me\noauth2.googleapis.com\nweb.push.apple.com\nwww.googleapis.com\nEIDO_EOF"
+      "/usr/bin/tee '/Library/Application Support/Eido/policy/eido-egress.hosts' >/dev/null <<'EIDO_EOF'\napi.anthropic.com\napi.openai.com\napi.push.apple.com\napi.sandbox.push.apple.com\nbeta-bridge.simplefin.org\ngenerativelanguage.googleapis.com\ngmail.googleapis.com\nlumo-api.proton.me\noauth2.googleapis.com\npass-api.proton.me\nweb.push.apple.com\nwww.googleapis.com\nEIDO_EOF"
     )
     expect(h.err).toEqual([])
   })

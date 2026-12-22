@@ -76,6 +76,7 @@ const PATH_KEYS: ReadonlySet<string> = new Set([
   "EIDO_GATE_CONTROL_SOCKET",
   "EIDO_GATE_KEYCHAIN_PATH",
   "EIDO_FILE_HELPER_PATH",
+  "EIDO_PASS_CLI_PATH",
   "EIDO_BRIDGE_CERT_PATH",
   "EIDO_GATE_VAULT_FILE",
   "EIDO_HEADROOM_SOCKET",
@@ -141,6 +142,8 @@ export const API_REFUSED_KEYS: ReadonlySet<string> = new Set([
   // These choose executable code run with the gate's identity.
   "EIDO_EVENTKIT_HELPER",
   "EIDO_EVENTKIT_HELPER_SHA256",
+  "EIDO_PASS_CLI_PATH",
+  "EIDO_PASS_CLI_SHA256",
   "EIDO_DEV_VAULT",
   "EIDO_GATE_VAULT_FILE",
   // Moving the gate between the owner's login and the plane's daemons is a host change.

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GatePassCompletion",
+  "description": "Body of POST /pass/complete: the settings exactly as prepared, the signed approval and, when settings.token is set, the new access token. The token goes to the gate vault and is never returned, logged or hashed into an audit row.",
+  "type": "object",
+  "properties": {
+    "settings": {
+      "$ref": "gate-pass-settings.schema.json"
+    },
+    "token": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 1024,
+      "pattern": "^pst_[!-~]+::[!-~]+$"
+    },
+    "authorization": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "assertion": {
+          "$ref": "gate-webauthn-assertion.schema.json"
+        }
+      },
+      "required": ["id", "nonce", "assertion"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["settings", "authorization"],
+  "additionalProperties": false
+}

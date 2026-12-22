@@ -50,6 +50,12 @@ export const BASE_HOSTS: ReadonlyArray<{ host: string; reason: string }> = [
     reason:
       "SimpleFIN setup-token claim (packages/gate/src/internal/connect/simplefin-claim.ts)",
   },
+  // The owner's pinned `pass-cli`, which the gate runs only when they set it up (ADR 0021).
+  {
+    host: "pass-api.proton.me",
+    reason:
+      "Proton Pass, through pass-cli (packages/gate/src/internal/pass/pass-cli.ts)",
+  },
   // One host per vendor, from the list the gate refuses a bucket against (ADR 0012, decision 9).
   ...Object.values(INFERENCE_VENDOR_HOSTS).map((host) => ({
     host,

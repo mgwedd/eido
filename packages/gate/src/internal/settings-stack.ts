@@ -31,6 +31,8 @@ const FORM: Record<SettingKey, ValueForm | "hidden"> = {
   EIDO_PROFILE_AUDIT_EPOCH: "hidden",
   EIDO_FILE_HELPER_PATH: "hidden",
   EIDO_FILE_HELPER_SHA256: "hidden",
+  EIDO_PASS_CLI_PATH: "hidden",
+  EIDO_PASS_CLI_SHA256: "hidden",
   EIDO_FILES_SYNC: "flag",
   EIDO_WEBAUTHN_RP_ID: "hidden",
   EIDO_WEBAUTHN_ORIGIN: "hidden",

@@ -365,6 +365,7 @@ The gate is the only process that holds credentials and talks to outside service
 | `api.openai.com`                    | Remote inference, OpenAI (same list)                                                                         |
 | `generativelanguage.googleapis.com` | Remote inference, Gemini (same list)                                                                         |
 | `lumo-api.proton.me`                | Remote inference, Lumo (same list)                                                                           |
+| `pass-api.proton.me`                | Proton Pass, only when you set up `pass-cli` (gate `pass/pass-cli.ts`, ADR 0021)                             |
 | `127.0.0.1:1025`, `:1143`           | Proton Bridge SMTP and IMAP (Proton Mail manifest `egress.local`)                                            |
 | `127.0.0.1:8787`                    | Headroom (`headroomProxy`): the default, or the `EIDO_HEADROOM_URL` port (`headroomLocal` in `egress.ts`)    |
 

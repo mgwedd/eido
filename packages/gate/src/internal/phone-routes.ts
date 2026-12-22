@@ -122,6 +122,13 @@ import {
   passkeyRevokePrepareRoute,
   passkeyRevokeRoute,
 } from "./phone/passkey-revoke"
+import {
+  completePassRoute,
+  getPass,
+  passCheckRoute,
+  passItemsRoute,
+  preparePassRoute,
+} from "./pass/routes"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -232,6 +239,11 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/assistant/access", tier: "session" },
   { method: "POST", path: "/assistant/access/prepare", tier: "session" },
   { method: "POST", path: "/assistant/access/complete", tier: "signed" },
+  { method: "GET", path: "/pass", tier: "session" },
+  { method: "POST", path: "/pass/prepare", tier: "session" },
+  { method: "POST", path: "/pass/complete", tier: "signed" },
+  { method: "POST", path: "/pass/items", tier: "elevated" },
+  { method: "POST", path: "/pass/check", tier: "elevated" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
@@ -499,6 +511,18 @@ function route(
       return prepareAssistantAccessRoute(request, state)
     case "/assistant/access/complete":
       return completeAssistantAccessRoute(request, state)
+    // Proton Pass (ADR 0021): the signed list of vendor keys read from Pass and the access token.
+    // Listing titles and testing a read reach Proton, so both ask for a fresh passkey step-up.
+    case "/pass":
+      return getPass(state)
+    case "/pass/prepare":
+      return preparePassRoute(request, state)
+    case "/pass/complete":
+      return completePassRoute(request, state)
+    case "/pass/items":
+      return passItemsRoute(state)
+    case "/pass/check":
+      return passCheckRoute(state)
     // Vendor API keys (#1075, ADR 0012): the control listener's handlers, shared. The key is in
     // the request body only; it goes to the vault and is never returned or logged.
     case "/inference/keys/prepare":

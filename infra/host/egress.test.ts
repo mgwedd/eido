@@ -57,6 +57,7 @@ describe("egressTargets", () => {
         "gmail.googleapis.com",
         "lumo-api.proton.me",
         "oauth2.googleapis.com",
+        "pass-api.proton.me",
         "web.push.apple.com",
         "www.googleapis.com",
       ],

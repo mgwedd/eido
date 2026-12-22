@@ -709,6 +709,24 @@ The pin of the file helper binary.
 - Change: `stack.env` (restart).
 - Risk: the gate refuses a binary that does not match.
 
+### `EIDO_PASS_CLI_PATH`
+
+The path of Proton's `pass-cli`, which the gate runs to read a model vendor's API key from Proton Pass (ADR 0021). See [Proton Pass](../proton-pass.md).
+
+- Default: unset; the gate never runs it and the Proton Pass page says it is not set up.
+- Values: an absolute path; set it together with `EIDO_PASS_CLI_SHA256`. The file and every directory above it must be owned by root or the gate's user and not writable by anyone else, so a Homebrew path is refused.
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
+- Risk: high. The gate runs this binary and gives it the Proton Pass access token; the pin makes that safe.
+
+### `EIDO_PASS_CLI_SHA256`
+
+The pin of `pass-cli`.
+
+- Default: unset.
+- Values: 64 lowercase hex characters.
+- Change: `stack.env` (restart), on the Mac only.
+- Risk: when the binary does not match, the gate starts with Proton Pass off and logs `pass_cli_refused`. Renew the pin after an update of `pass-cli`.
+
 ## Inference and models
 
 ### `EIDO_LLAMA_HOST`

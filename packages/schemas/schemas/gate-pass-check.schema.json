@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GatePassCheck",
+  "description": "Response of POST /pass/check: whether each signed reference can be read now. The gate reads each value and drops it; the reply holds a word, never the value.",
+  "type": "object",
+  "properties": {
+    "results": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "properties": {
+          "vendor": {
+            "$ref": "inference-vendor.schema.json"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "no_token",
+              "sign_in_failed",
+              "not_readable",
+              "not_a_key",
+              "cli_unavailable",
+              "timeout"
+            ]
+          }
+        },
+        "required": ["vendor", "status"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["results"],
+  "additionalProperties": false
+}
