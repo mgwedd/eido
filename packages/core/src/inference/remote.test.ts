@@ -55,6 +55,20 @@ function refusalOf(request: InferenceRequest): unknown {
   return undefined
 }
 
+describe("a reply with no token counts", () => {
+  test("reports the estimate and does not claim the reply was cut off", async () => {
+    const { text, bucket, vendor, model } = REPLY
+    const { gate } = fakeGate({ text, bucket, vendor, model })
+    const reply = await createRemoteClient(gate).complete({
+      ...PLAN,
+      maxTokens: 1,
+    })
+    expect(reply.reportedPromptTokens).toBe(reply.estimatedPromptTokens)
+    expect(reply.estimatedPromptTokens).toBeGreaterThan(0)
+    expect(reply.finishReason).toBe("stop")
+  })
+})
+
 describe("toRemoteRequest", () => {
   test("carries the kind, system, plain messages, schema and reply limit", () => {
     expect(

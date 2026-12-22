@@ -157,6 +157,7 @@ unix("createSettingsClient", () => {
     const capabilities = {
       remoteEligibleKinds: ["digest.summarize"],
       vendors: ["anthropic"],
+      protonMailVendors: [],
       keys: [{ vendor: "anthropic", set: true }],
       maxBuckets: 16,
       maxEscalationSteps: 2,

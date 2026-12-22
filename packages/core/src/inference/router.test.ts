@@ -129,6 +129,85 @@ function setup(
   return { client, local, gate, logs }
 }
 
+describe("a Proton mail summary (ADR 0012, Lumo amendment)", () => {
+  const LUMO = { vendor: "lumo", model: "lumo-example" } as const
+  const mailBucket = bucket(["digest.summarize"], {
+    name: "proton mail",
+    sources: ["proton-mail"],
+    provider: LUMO,
+  })
+  const material = [
+    fence(toMaterial("The roof quote came in.", { source: "mail", ref: "m1" })),
+    "\n\nSummarize.",
+  ]
+  const mail: InferenceRequest = {
+    ...request("digest.summarize", material),
+    origin: { source: "proton-mail", names: ["Dana Example"] },
+  }
+
+  test("goes to the gate from the signed bucket, with its text inside one boundary and its names beside it", async () => {
+    const { client, local, gate } = setup([mailBucket])
+    expect((await client.complete(mail)).text).toBe("remote text")
+    expect(local.requests).toEqual([])
+    const [sent] = gate.sent
+    expect(sent?.origin).toEqual({
+      source: "proton-mail",
+      names: ["Dana Example"],
+    })
+    expect(sent?.messages[0]?.content).toMatch(
+      /^<material id="([0-9a-f]{32})" source="mail" ref="m1">\nThe roof quote came in\.\n<\/material id="\1">\n\nSummarize\.$/
+    )
+  })
+
+  test("draws a fresh boundary for each request, so mail cannot forge one", async () => {
+    const { client, gate } = setup([mailBucket])
+    await client.complete(mail)
+    await client.complete(mail)
+    const [first, second] = gate.sent.map((r) => r.messages[0]?.content)
+    expect(first).not.toBe(second)
+  })
+
+  test("runs locally when it has no origin, even with the bucket signed", async () => {
+    const { client, local, gate } = setup([mailBucket])
+    const unnamed = request("digest.summarize", material)
+    expect((await client.complete(unnamed)).text).toBe("local text")
+    expect(local.requests).toHaveLength(1)
+    expect(gate.sent).toEqual([])
+  })
+
+  test("runs locally with no bucket, or with a vendor bucket not signed for its source", async () => {
+    const unsourced = bucket(["digest.summarize"], { provider: LUMO })
+    for (const buckets of [[], [unsourced], [bucket(["digest.summarize"])]]) {
+      const { client, gate } = setup(buckets)
+      expect((await client.complete(mail)).text).toBe("local text")
+      expect(gate.sent).toEqual([])
+    }
+  })
+
+  test.each(ALL_KINDS.filter((kind) => kind !== "digest.summarize"))(
+    "an origin does not let %s carry material off the Mac",
+    async (kind) => {
+      const { client, gate } = setup([
+        bucket([kind]),
+        { ...mailBucket, kinds: [kind] },
+      ])
+      expect((await client.complete({ ...mail, kind })).text).toBe("local text")
+      expect(gate.sent).toEqual([])
+    }
+  )
+
+  test("falls back to the local model when the gate refuses", async () => {
+    const { client, local, logs } = setup([mailBucket], () =>
+      Promise.reject(new GateRequestError(403, "remote_refused", "stays local"))
+    )
+    expect((await client.complete(mail)).text).toBe("local text")
+    expect(local.requests).toEqual([mail])
+    expect(logs.map((entry) => entry.event)).toEqual([
+      "inference.fallback_local",
+    ])
+  })
+})
+
 describe("with no bucket", () => {
   test.each(ALL_KINDS)(
     "%s runs locally and the remote client is not called",

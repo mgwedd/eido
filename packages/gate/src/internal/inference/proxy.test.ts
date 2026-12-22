@@ -34,7 +34,7 @@ const SENSITIVITY: SensitivityConfig = {
   terms: { medical: ["diagnosis-lorem"] },
 }
 
-type VendorName = "anthropic" | "openai" | "gemini"
+type VendorName = "anthropic" | "openai" | "gemini" | "lumo"
 
 const VENDOR_REPLY: Record<VendorName, (text: string) => unknown> = {
   anthropic: (text) => ({
@@ -48,6 +48,10 @@ const VENDOR_REPLY: Record<VendorName, (text: string) => unknown> = {
   gemini: (text) => ({
     candidates: [{ content: { parts: [{ text }] } }],
     usageMetadata: { promptTokenCount: 11, candidatesTokenCount: 7 },
+  }),
+  lumo: (text) => ({
+    choices: [{ message: { role: "assistant", content: text } }],
+    usage: { prompt_tokens: 11, completion_tokens: 7 },
   }),
 }
 
@@ -131,7 +135,9 @@ function rig(options: RigOptions = {}): Rig {
       ? "anthropic"
       : url.includes("openai")
         ? "openai"
-        : "gemini"
+        : url.includes("lumo")
+          ? "lumo"
+          : "gemini"
     return Promise.resolve(
       options.vendorReply?.(vendor) ??
         Response.json(VENDOR_REPLY[vendor](REPLY_TEXT))
@@ -240,6 +246,12 @@ describe("one reply per vendor", () => {
       url: "https://generativelanguage.googleapis.com/v1beta/models/example-model:generateContent",
       header: "x-goog-api-key",
       value: KEY,
+    },
+    {
+      vendor: "lumo",
+      url: "https://lumo-api.proton.me/v1/chat/completions",
+      header: "authorization",
+      value: `Bearer ${KEY}`,
     },
   ] as const
 

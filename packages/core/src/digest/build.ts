@@ -10,6 +10,7 @@ import type {
   InjectionFlag,
   InferenceQueue,
   InferenceResult,
+  MaterialOrigin,
   PromptPart,
 } from "../inference/index"
 import { planSections } from "./sections"
@@ -177,12 +178,16 @@ function toCite(
  * Summarizes every section in its own background job (one job per section, so the queue can run
  * foreground work between them), then merges the section summaries, in rounds when they do not
  * fit one input. Every model call goes through the queue. Nothing is stored here.
+ *
+ * `origin` goes on the section calls only (ADR 0012, Lumo amendment). A merge input holds model
+ * output about the whole thread, including sections the gate kept on the Mac, so it stays local.
  */
 export async function buildDigestLines(
   queue: InferenceQueue,
   subject: DigestSubject,
   config: DigestConfig,
-  resume?: SectionResume
+  resume?: SectionResume,
+  origin?: MaterialOrigin
 ): Promise<{ lines: DigestLine[]; coverage: DigestCoverage }> {
   const validRefs = validRefsOf(subject)
   const plan = planSections(subject, config.sectionTokens)
@@ -190,7 +195,8 @@ export async function buildDigestLines(
 
   const summarize = async (
     system: string,
-    inputs: PromptPart[][]
+    inputs: PromptPart[][],
+    from?: MaterialOrigin
   ): Promise<{ lines: RefLine[]; dropped: number }[]> => {
     const done = await queue.runBatched(
       inputs,
@@ -204,6 +210,7 @@ export async function buildDigestLines(
           kind: "digest.summarize",
           system,
           messages: [{ role: "user", content: batch.flat() }],
+          ...(from === undefined ? {} : { origin: from }),
           jsonSchema: LINES_SCHEMA,
           maxTokens: config.replyTokens,
           temperature: 0,
@@ -229,7 +236,7 @@ export async function buildDigestLines(
       lines.push(...cached.lines)
       continue
     }
-    const [result] = await summarize(SECTION_SYSTEM, [section])
+    const [result] = await summarize(SECTION_SYSTEM, [section], origin)
     if (result === undefined)
       throw new DigestBuildError("a section produced no result")
     dropped += result.dropped

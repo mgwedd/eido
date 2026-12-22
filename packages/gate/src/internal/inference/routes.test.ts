@@ -467,6 +467,7 @@ describe("GET /inference/capabilities on the data listener", () => {
       { vendor: "anthropic", set: false },
       { vendor: "openai", set: true },
       { vendor: "gemini", set: false },
+      { vendor: "lumo", set: false },
     ])
     expect(JSON.stringify(reply.body)).not.toContain("PLANTED")
   })

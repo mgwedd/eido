@@ -1,6 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import { validateGateInferenceRoutes } from "@eido/schemas"
-import type { GateInferenceRoutes, InferenceTaskKind } from "@eido/schemas"
+import type {
+  GateInferenceRoutes,
+  InferenceBucket,
+  InferenceTaskKind,
+  InferenceVendor,
+} from "@eido/schemas"
 import { append } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
 import { ControlStateError, withControlView } from "../control-checkpoint"
@@ -17,12 +22,36 @@ export const INFERENCE_ROUTES_TARGET = "inference-routes"
 const ACTION = "inference.routes.changed"
 
 /**
- * The task kinds that may go to a remote vendor (ADR 0012, decision 2). Adding a kind is a code
+ * The task kinds that may go to any remote vendor (ADR 0012, decision 2). Adding a kind is a code
  * change with its own issue and review: no configuration, bucket or signed policy can add one,
  * and a bucket that assigns a vendor to any other kind is refused when it is prepared.
  */
 export const REMOTE_ELIGIBLE_KINDS: readonly InferenceTaskKind[] =
   Object.freeze(["ask.plan"])
+
+/** The one kind that can carry Proton mail off the Mac, and only as the exception below. */
+export const PROTON_MAIL_KIND: InferenceTaskKind = "digest.summarize"
+
+/**
+ * The vendors that may summarize mail that came from Proton Mail (ADR 0012, Lumo amendment).
+ * Lumo is Proton's own model, so the mail goes back to the company that already carried it. This
+ * is the only exception to `REMOTE_ELIGIBLE_KINDS`, and like it, only a code change can widen it.
+ */
+export const PROTON_MAIL_VENDORS: readonly InferenceVendor[] = Object.freeze([
+  "lumo",
+])
+
+/** Whether a bucket is exactly the Proton mail summary bucket: that one kind, that one source. */
+export function isProtonMailBucket(
+  bucket: Pick<InferenceBucket, "kinds" | "sources">
+): boolean {
+  return (
+    bucket.kinds.length === 1 &&
+    bucket.kinds[0] === PROTON_MAIL_KIND &&
+    bucket.sources?.length === 1 &&
+    bucket.sources[0] === "proton-mail"
+  )
+}
 
 /** The most buckets in a list (the schema's `maxItems`; a test holds the two together). */
 export const MAX_BUCKETS = 16
@@ -50,7 +79,10 @@ export class InferenceRoutesUnverified extends Error {
  * Parses a bucket list: the schema, then the rules the schema cannot say. Bucket names are
  * unique, a bucket names each kind once, and a vendor provider takes only remote-eligible kinds,
  * whether it is the bucket's provider or one of its `escalateTo` steps (the first refused kind
- * is named). The local providers take any kind.
+ * is named). The local providers take any kind. The one exception is the Proton mail summary
+ * bucket, which a vendor in `PROTON_MAIL_VENDORS` may serve; `sources` belongs to that bucket
+ * alone, so a list cannot say it narrows something it does not. Headroom has no Lumo route, so a
+ * Lumo provider never takes `headroomProxy`.
  */
 export function checkedInferenceRoutes(value: unknown): GateInferenceRoutes {
   const parsed = validateGateInferenceRoutes(value)
@@ -69,8 +101,20 @@ export function checkedInferenceRoutes(value: unknown): GateInferenceRoutes {
       throw new InferenceRoutesInvalid(
         `invalid inference routes: bucket "${bucket.name}" names a kind twice`
       )
-    for (const provider of [bucket.provider, ...(bucket.escalateTo ?? [])]) {
-      if (typeof provider === "string") continue
+    const mail = isProtonMailBucket(bucket)
+    const vendors = [bucket.provider, ...(bucket.escalateTo ?? [])].filter(
+      (provider) => typeof provider !== "string"
+    )
+    if (bucket.sources !== undefined && (!mail || vendors.length === 0))
+      throw new InferenceRoutesInvalid(
+        `invalid inference routes: bucket "${bucket.name}" names a source, which only a vendor's ${PROTON_MAIL_KIND} bucket takes`
+      )
+    for (const provider of vendors) {
+      if (provider.vendor === "lumo" && provider.headroomProxy === true)
+        throw new InferenceRoutesInvalid(
+          `invalid inference routes: bucket "${bucket.name}" sends lumo through Headroom, which has no route for it`
+        )
+      if (mail && PROTON_MAIL_VENDORS.includes(provider.vendor)) continue
       const refused = bucket.kinds.find(
         (k) => !REMOTE_ELIGIBLE_KINDS.includes(k)
       )

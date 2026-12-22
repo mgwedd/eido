@@ -12,4 +12,5 @@ export const INFERENCE_VENDOR_HOSTS: Readonly<Record<InferenceVendor, string>> =
     anthropic: "api.anthropic.com",
     openai: "api.openai.com",
     gemini: "generativelanguage.googleapis.com",
+    lumo: "lumo-api.proton.me",
   })

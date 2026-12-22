@@ -31,6 +31,7 @@ import {
   MAX_BUCKETS,
   MAX_ESCALATION_STEPS,
   InferenceRoutesUnverified,
+  PROTON_MAIL_VENDORS,
   REMOTE_ELIGIBLE_KINDS,
   approvedInferenceRoutes,
   checkedInferenceRoutes,
@@ -85,6 +86,92 @@ describe("REMOTE_ELIGIBLE_KINDS", () => {
   it("is exactly ask.plan and cannot be changed at run time", () => {
     expect([...REMOTE_ELIGIBLE_KINDS]).toEqual(["ask.plan"])
     expect(Object.isFrozen(REMOTE_ELIGIBLE_KINDS)).toBe(true)
+  })
+})
+
+describe("the Proton mail summary bucket", () => {
+  const LUMO = { vendor: "lumo", model: "lumo-example" } as const
+  const mail = (over: Record<string, unknown> = {}) => ({
+    buckets: [
+      {
+        name: "proton mail",
+        kinds: ["digest.summarize"],
+        sources: ["proton-mail"],
+        provider: LUMO,
+        ...over,
+      },
+    ],
+  })
+
+  it("is Lumo's alone, and the list cannot be changed at run time", () => {
+    expect([...PROTON_MAIL_VENDORS]).toEqual(["lumo"])
+    expect(Object.isFrozen(PROTON_MAIL_VENDORS)).toBe(true)
+    expect(checkedInferenceRoutes(mail())).toEqual(mail())
+  })
+
+  it.each(["anthropic", "openai", "gemini"])(
+    "refuses %s for it, first or as an escalation step",
+    (vendor) => {
+      const other = { vendor, model: "example-model" }
+      expect(() => checkedInferenceRoutes(mail({ provider: other }))).toThrow(
+        `assigns ${vendor} to digest.summarize`
+      )
+      expect(() =>
+        checkedInferenceRoutes(mail({ escalateTo: [other] }))
+      ).toThrow(`assigns ${vendor} to digest.summarize`)
+    }
+  )
+
+  it("refuses Lumo for summaries without the source, so no other mail can be sent", () => {
+    const unsourced = {
+      name: "proton mail",
+      kinds: ["digest.summarize"],
+      provider: LUMO,
+    }
+    expect(() => checkedInferenceRoutes({ buckets: [unsourced] })).toThrow(
+      "assigns lumo to digest.summarize, which may not leave the Mac"
+    )
+  })
+
+  it.each([
+    "ask.answer",
+    "ask.plan",
+    "conversation.compact",
+    "extraction.fields",
+    "propose.intents",
+  ])("refuses a source on a bucket that also takes %s", (kind) => {
+    expect(() =>
+      checkedInferenceRoutes(mail({ kinds: ["digest.summarize", kind] }))
+    ).toThrow("names a source")
+    expect(() => checkedInferenceRoutes(mail({ kinds: [kind] }))).toThrow(
+      "names a source"
+    )
+  })
+
+  it("refuses a source on a bucket with no vendor, where it would mean nothing", () => {
+    expect(() => checkedInferenceRoutes(mail({ provider: "local" }))).toThrow(
+      "names a source"
+    )
+  })
+
+  it("lets Lumo take ask.plan like any vendor, and nothing else", () => {
+    const plan = {
+      buckets: [{ name: "plan", kinds: ["ask.plan"], provider: LUMO }],
+    }
+    expect(checkedInferenceRoutes(plan)).toEqual(plan)
+    expect(() =>
+      checkedInferenceRoutes({
+        buckets: [{ name: "x", kinds: ["ask.answer"], provider: LUMO }],
+      })
+    ).toThrow("assigns lumo to ask.answer")
+  })
+
+  it("refuses Lumo through Headroom, which has no route for it", () => {
+    expect(() =>
+      checkedInferenceRoutes(
+        mail({ provider: { ...LUMO, headroomProxy: true } })
+      )
+    ).toThrow("Headroom")
   })
 })
 

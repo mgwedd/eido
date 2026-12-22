@@ -490,17 +490,50 @@ describe("editing a bucket", () => {
     ])
   })
 
-  it("refuses a vendor step for a kind that stays on this Mac", async () => {
+  it("offers no vendor, first or as a step, for a kind that stays on this Mac", async () => {
     stubGate()
     await render()
     await pick("2, Private asks")
     expect(button(container, "Vendor").disabled).toBe(true)
     await click(container, "Add step")
-    await apply()
-    expect(text()).toContain(
-      "A vendor cannot serve ask.plan, ask.answer. Remove the kind or use a provider on this Mac."
+    const step = container.querySelector('[aria-label="Step 1 provider"]')
+    if (step === null) throw new Error("no step group")
+    expect(button(step, "Vendor").disabled).toBe(true)
+    expect(button(step, "Apple on-device").getAttribute("aria-pressed")).toBe(
+      "true"
     )
-    expect(bar()).toBeNull()
+  })
+
+  it("offers Lumo alone for Proton mail summaries, says what leaves, and signs the source", async () => {
+    const gate = stubGate(emptyRoutes, {
+      "GET /inference/capabilities": () =>
+        json(200, { ...capabilities, remoteEligibleKinds: ["ask.plan"] }),
+    })
+    await render()
+    await click(container, "Add bucket")
+    typeInto(field("Name"), "Proton mail")
+    await click(container, "digest.summarize")
+    expect(text()).not.toContain("Sends mail from Proton Mail only")
+    await click(container, "Vendor")
+    const vendor = container.querySelector("select")
+    expect([...(vendor?.options ?? [])].map((o) => o.value)).toEqual(["lumo"])
+    expect(text()).toContain("Sends mail from Proton Mail only")
+    expect(text()).toContain("Headroom cannot reach Lumo.")
+    // A second kind would widen what the signature covers, so none can join it.
+    expect(button(container, "ask.plan").disabled).toBe(true)
+    expect(button(container, "ask.answer").disabled).toBe(true)
+    typeInto(field("Model"), "lumo-example")
+    await apply()
+    await click(container, "Review and sign")
+    await sign()
+    expect(sentList(gate).buckets).toStrictEqual([
+      {
+        name: "Proton mail",
+        kinds: ["digest.summarize"],
+        sources: ["proton-mail"],
+        provider: { vendor: "lumo", model: "lumo-example" },
+      },
+    ])
   })
 
   it("drops unapplied edits on Discard", async () => {

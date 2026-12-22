@@ -76,6 +76,22 @@ Message content (iMessage, SMS and RCS text read from chat.db) joins mail, calen
 - **Context table.** `ask.answer` and `propose.intents` may now hold message text; both stay local only.
 - **Not changed.** The remote-eligible list stays `["ask.plan"]`.
 
+## Amendment: Lumo and Proton mail
+
+Lumo, Proton's own model, becomes a fourth vendor, and the only one that may summarize mail, if the mail came from Proton Mail. This amends decisions 1, 2, 3, 5, 6 and 9. It loosens a boundary: until now no mail could leave the Mac under any signature.
+
+- **Why this vendor (9).** The owner keeps their mail with Proton. A message that reached Proton Mail from outside, or left it for someone outside, has already been on Proton's servers in the clear, so sending a masked copy back to Proton adds no new company to those who could have read it. No other vendor has that property, so no other vendor gets the exception. Proton states that Lumo does not train on conversations and keeps no logs of them ([Lumo](https://proton.me/support/lumo)); eido cannot verify either.
+- **What the API gives (6, 9).** One host, `lumo-api.proton.me`, a Chat Completions dialect that takes `max_tokens`. The client-side encryption of Proton's own Lumo apps is not in the API guides, so a request is protected by TLS on its way and Proton's servers read it. The guides describe no attestation. They do not document usage counts either: when a reply has none, the audit row holds null, not an estimate, and `inputTokens` and `outputTokens` are left out of the gate's reply.
+- **Lumo for `ask.plan` (2).** Lumo takes `ask.plan` like the other three, under the same checks.
+- **The one new pair (2).** `REMOTE_ELIGIBLE_KINDS` stays `["ask.plan"]`. A second constant, `PROTON_MAIL_VENDORS`, is `["lumo"]`: the vendors that may take `digest.summarize` for Proton mail. Like the first, only a code change can widen it.
+- **`sources` (3).** A bucket may set `sources`, whose only value is `["proton-mail"]`. The gate accepts it only on a bucket whose one kind is `digest.summarize` and that has a vendor in its chain, and refuses a vendor on `digest.summarize` without it. The owner therefore signs the source by name. Gmail, messages, files and finance have no name in the schema, so no bucket can name them.
+- **What core may send (5).** A section of a Proton Mail thread, with `origin: { source, names }`. `digest/origin.ts` sets it only when the Proton connector stored the thread, every message has someone outside Proton on it, no Proton address other than the owner's is on it, and every participant's name could be read back for masking. Mail between Proton users is end-to-end encrypted, so Lumo would be Proton's first sight of it; it stays local. So do attachments, documents, the merge of a thread's sections, and every other kind.
+- **Masking (5).** The gate replaces links, addresses, phone numbers, street addresses, codes, numbers of five digits or more and the participants' names with random labels, drawn anew for each request, and puts the originals back inside the string values of the reply. The table lives in memory for that one request and is never stored, logged or sent. `isDeterministicSensitive` then runs on the masked text, so mail that uses a health, legal or money term still stays local.
+- **Limits (5).** `digest.summarize`: 24 KiB of message text a call, 60 calls an hour. Over either, the section is summarized locally.
+- **Headroom.** It has no Lumo route, so the gate refuses `headroomProxy` on a Lumo provider.
+- **Off by default.** With no signed bucket, or no Lumo key, nothing changes.
+- **Residual risk.** (a) The source rests on core's word: the gate cannot see where a string came from, so a compromised core could label other mail as Proton mail, up to the limits above, and each call is audited. (b) Masking is not anonymity: a person named only in the body, a rare event or a turn of phrase can still identify someone. (c) A contact whose own domain is hosted at Proton, or who writes with PGP, looks like someone outside Proton, so that mail could be new to Proton's servers. (d) A mail can carry instructions to the model; the reply is parsed as summary lines that cite real messages and nothing else, and no tool is offered.
+
 ## Apple
 
 - Private Cloud Compute is not a remote vendor (#306): it needs a managed entitlement and an App Store or ad-hoc provisioned app, takes strings only, can run on Google Cloud with no way to pin, leaves through macOS system daemons the gate cannot proxy, audit or allowlist, and has no API to confirm "Improve Siri & Apple Intelligence" is off.
@@ -86,7 +102,7 @@ Message content (iMessage, SMS and RCS text read from chat.db) joins mail, calen
 ## Not decided, not built
 
 - Which further task kinds become remote-eligible. With (5), only `ask.plan` qualifies today, so the first build mostly proves the path (#1059).
-- Sending redacted or summarised material, streaming, tool use by a remote model, token probabilities, cost budgets, more than one local model.
+- Sending redacted or summarised material beyond the Lumo amendment, streaming, tool use by a remote model, token probabilities, cost budgets, more than one local model.
 
 ## Consequences
 

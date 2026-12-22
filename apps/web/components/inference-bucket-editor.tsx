@@ -36,7 +36,9 @@ import {
   providerKind,
   removeAt,
   replaceAt,
+  sendsProtonMail,
   vendorHost,
+  vendorsFor,
   type DraftBucket,
   type DraftProvider,
   type ProviderKind,
@@ -55,6 +57,7 @@ const isProviderKind = (value: string): value is ProviderKind =>
 function ProviderEditor({
   label,
   value,
+  kinds,
   capabilities,
   blocked,
   error,
@@ -62,6 +65,8 @@ function ProviderEditor({
 }: {
   label: string
   value: DraftProvider
+  /** The bucket's kinds, which decide the vendors offered. */
+  kinds: readonly InferenceTaskKind[]
   capabilities: GateInferenceCapabilities
   /** Kinds in the bucket that a vendor may not serve. */
   blocked: readonly InferenceTaskKind[]
@@ -69,6 +74,12 @@ function ProviderEditor({
   onChange: (next: DraftProvider) => void
 }) {
   const id = React.useId()
+  const vendors = vendorsFor(kinds, capabilities)
+  // The vendor in use stays listed when the kinds change under it, so the select never lies.
+  const offered =
+    typeof value === "string" || vendors.includes(value.vendor)
+      ? vendors
+      : [value.vendor, ...vendors]
   const vendorOffReason =
     capabilities.vendors.length === 0
       ? "No vendor is available."
@@ -83,7 +94,7 @@ function ProviderEditor({
         onValueChange={(next) => {
           const kind = next[0]
           if (kind === undefined || !isProviderKind(kind)) return
-          const provider = providerFor(kind, capabilities, value)
+          const provider = providerFor(kind, capabilities, value, kinds)
           if (provider !== undefined) onChange(provider)
         }}
         variant="outline"
@@ -115,10 +126,15 @@ function ProviderEditor({
                   const vendor = capabilities.vendors.find(
                     (known) => known === event.target.value
                   )
-                  if (vendor !== undefined) onChange({ ...value, vendor })
+                  if (vendor !== undefined)
+                    onChange({
+                      ...value,
+                      vendor,
+                      headroomProxy: vendor !== "lumo" && value.headroomProxy,
+                    })
                 }}
               >
-                {capabilities.vendors.map((vendor) => (
+                {offered.map((vendor) => (
                   <NativeSelectOption key={vendor} value={vendor}>
                     {VENDOR_LABELS[vendor]}
                   </NativeSelectOption>
@@ -146,6 +162,7 @@ function ProviderEditor({
               <Switch
                 id={`${id}-headroom`}
                 checked={value.headroomProxy}
+                disabled={value.vendor === "lumo" && !value.headroomProxy}
                 onCheckedChange={(headroomProxy) =>
                   onChange({ ...value, headroomProxy })
                 }
@@ -155,7 +172,9 @@ function ProviderEditor({
                   Send through Headroom
                 </FieldLabel>
                 <FieldDescription>
-                  Compress prompts on this Mac before they leave.
+                  {value.vendor === "lumo"
+                    ? "Headroom cannot reach Lumo."
+                    : "Compress prompts on this Mac before they leave."}
                 </FieldDescription>
               </div>
             </Field>
@@ -237,6 +256,7 @@ function EscalationChain({
             <ProviderEditor
               label={`Step ${index + 1} provider`}
               value={step}
+              kinds={bucket.kinds}
               capabilities={capabilities}
               blocked={blocked}
               error={undefined}
@@ -267,7 +287,7 @@ function EscalationChain({
             : undefined
         }
         onClick={() => {
-          const vendor = newVendorProvider(capabilities)
+          const vendor = newVendorProvider(capabilities, bucket.kinds)
           onChange([...bucket.steps, vendor ?? "apple-on-device"])
         }}
       >
@@ -361,6 +381,7 @@ function BucketEditor({
   const eligible = TASK_KINDS.filter((kind) =>
     capabilities.remoteEligibleKinds.includes(kind)
   )
+  const protonMail = sendsProtonMail(bucket)
   const primaryMissing =
     typeof bucket.provider !== "string" && !keySet(bucket.provider.vendor)
   return (
@@ -409,7 +430,10 @@ function BucketEditor({
             className="flex-wrap"
           >
             {TASK_KINDS.map((kind) => {
-              const barred = hasVendor && !eligible.includes(kind)
+              const barred =
+                hasVendor &&
+                !bucket.kinds.includes(kind) &&
+                vendorsFor([...bucket.kinds, kind], capabilities).length === 0
               return (
                 <ToggleGroupItem
                   key={kind}
@@ -481,11 +505,20 @@ function BucketEditor({
           <ProviderEditor
             label="Provider"
             value={bucket.provider}
+            kinds={bucket.kinds}
             capabilities={capabilities}
             blocked={blocked}
             error={problems.provider}
             onChange={(provider) => onChange({ ...bucket, provider })}
           />
+          {protonMail ? (
+            <FieldDescription>
+              Sends mail from Proton Mail only, and only threads with someone
+              outside Proton on them. Names, addresses, phone numbers, links and
+              long numbers are swapped for labels before they leave. Mail that
+              uses a health, legal or money word stays on this Mac.
+            </FieldDescription>
+          ) : null}
           {primaryMissing && typeof bucket.provider !== "string" ? (
             <KeyMissing
               vendor={bucket.provider.vendor}

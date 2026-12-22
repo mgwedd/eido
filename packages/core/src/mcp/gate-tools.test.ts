@@ -84,6 +84,7 @@ const MODELS: GateSettingsModels = {
 const CAPABILITIES: GateInferenceCapabilities = {
   remoteEligibleKinds: ["digest.summarize"],
   vendors: ["anthropic", "openai"],
+  protonMailVendors: ["lumo"],
   keys: [
     { vendor: "anthropic", set: true },
     { vendor: "openai", set: false },
@@ -545,7 +546,7 @@ describe("inference_capabilities_read", () => {
     )
     expect(result.structuredContent).toEqual(CAPABILITIES)
     expect(result.content[0]?.text).toBe(
-      '{"remoteEligibleKinds":["digest.summarize"],"vendors":["anthropic","openai"],"keys":[{"vendor":"anthropic","set":true},{"vendor":"openai","set":false}],"maxBuckets":8,"maxEscalationSteps":3}'
+      '{"remoteEligibleKinds":["digest.summarize"],"vendors":["anthropic","openai"],"protonMailVendors":["lumo"],"keys":[{"vendor":"anthropic","set":true},{"vendor":"openai","set":false}],"maxBuckets":8,"maxEscalationSteps":3}'
     )
     expect(result.content[0]?.text).not.toContain("PLANTED")
     expect(gate.calls).toEqual(["tools", "capabilities", "recordToolCall"])

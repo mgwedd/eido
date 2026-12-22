@@ -1,7 +1,11 @@
 import type { GateInferenceRoutes, InferenceBucket } from "@eido/schemas"
 import { estimateTokens } from "./budget"
 import { promptText } from "./request"
-import { RemoteRequestRefusedError, toRemoteRequest } from "./remote"
+import {
+  RemoteRequestRefusedError,
+  carriesProtonMail,
+  toRemoteRequest,
+} from "./remote"
 import type { RemoteProvider } from "./remote"
 import type {
   CompleteOptions,
@@ -73,7 +77,9 @@ class RemoteTimeoutError extends Error {
 /**
  * The first bucket whose `kinds` include the request's kind and whose `maxInputTokens`, when set,
  * holds the request's estimated prompt. `undefined` means local. The estimate is the router's own
- * conservative one; the gate checks the limit again with its own.
+ * conservative one; the gate checks the limit again with its own. A bucket with `sources` takes
+ * only a Proton mail summary, and is the only bucket with a vendor that such a request reaches:
+ * a request whose material came from anywhere else never matches it.
  */
 export function matchBucket(
   buckets: readonly InferenceBucket[],
@@ -82,6 +88,7 @@ export function matchBucket(
   let inputTokens: number | undefined
   return buckets.find((bucket) => {
     if (!bucket.kinds.includes(req.kind)) return false
+    if (bucket.sources !== undefined && !carriesProtonMail(req)) return false
     if (bucket.maxInputTokens === undefined) return true
     inputTokens ??= estimateTokens(promptText(req, "0"))
     return inputTokens <= bucket.maxInputTokens
@@ -272,13 +279,17 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
     provider: Step,
     index: number,
     req: InferenceRequest,
-    opts: CompleteOptions | undefined
+    opts: CompleteOptions | undefined,
+    forProtonMail: boolean
   ): Promise<InferenceResult | undefined> {
     if (provider === "local") return local.complete(req, opts)
     if (provider === "apple-on-device")
       return apple === undefined ? undefined : attempt(apple, req, opts)
     // Refuses fenced material, tools and token probabilities before anything is serialised.
     toRemoteRequest(req)
+    // Mail reaches a vendor only from the bucket the owner signed for it.
+    if (carriesProtonMail(req) && !forProtonMail)
+      throw new RemoteRequestRefusedError("fenced-material")
     // The gate resolves the vendor from the bucket it matches; `index` is the position in
     // `[provider, ...escalateTo]`, which `chainOf` keeps even when it drops a trailing local.
     return attempt(remote.atStep(index), req, opts)
@@ -292,7 +303,13 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
       for (const [index, provider] of steps.entries()) {
         if (index > 0) opts?.signal?.throwIfAborted()
         try {
-          const reply = await step(provider, index, req, opts)
+          const reply = await step(
+            provider,
+            index,
+            req,
+            opts,
+            bucket.sources !== undefined
+          )
           // An empty Apple slot is local, not a failure.
           if (reply === undefined) continue
           opts?.signal?.throwIfAborted()

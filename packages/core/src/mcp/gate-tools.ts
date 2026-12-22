@@ -180,7 +180,7 @@ export function createInferenceCapabilitiesReadTool(
     name: "inference_capabilities_read",
     kind: "read",
     description:
-      "Read what may be routed to a remote model: the task kinds allowed to leave the Mac, the vendors the gate can call, whether each vendor has a key set (never the key), and the most buckets and escalation steps a list may hold. Every other task kind stays on the local model. Use inference_routes_read for the owner's current routing and the docs tool to explain remote models.",
+      "Read what may be routed to a remote model: the task kinds allowed to leave the Mac, the vendors the gate can call, the vendors that may also summarize Proton mail, whether each vendor has a key set (never the key), and the most buckets and escalation steps a list may hold. Every other task kind stays on the local model. Use inference_routes_read for the owner's current routing and the docs tool to explain remote models.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -195,6 +195,7 @@ export function createInferenceCapabilitiesReadTool(
       const value = {
         remoteEligibleKinds: capabilities.remoteEligibleKinds,
         vendors: capabilities.vendors,
+        protonMailVendors: capabilities.protonMailVendors,
         keys: capabilities.keys,
         maxBuckets: capabilities.maxBuckets,
         maxEscalationSteps: capabilities.maxEscalationSteps,

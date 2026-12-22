@@ -55,6 +55,7 @@ describe("egressTargets", () => {
         "beta-bridge.simplefin.org",
         "generativelanguage.googleapis.com",
         "gmail.googleapis.com",
+        "lumo-api.proton.me",
         "oauth2.googleapis.com",
         "web.push.apple.com",
         "www.googleapis.com",
@@ -86,6 +87,7 @@ describe("egressTargets", () => {
       "api.anthropic.com",
       "api.openai.com",
       "generativelanguage.googleapis.com",
+      "lumo-api.proton.me",
     ])
   })
 
