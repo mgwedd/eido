@@ -41,7 +41,7 @@ const OPERATIONS: readonly Op[] = [
 export function protonManifest(config: ProtonConfig): ConnectorManifest {
   return {
     name: CONNECTOR_NAME,
-    version: 1,
+    version: 2,
     description:
       "Proton Mail through Proton Bridge: mail is read and written by the gate; core indexes it and proposes intents as the assistant identity.",
     auth: { type: "password", scopes: [BRIDGE_SCOPE] },

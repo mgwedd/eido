@@ -1,6 +1,8 @@
 // Non-secret connector settings. Host, ports and TLS belong to the gate side (#195), which also
 // holds the Bridge password; core has no field for either.
 
+import { PROTON_SENT_FOLDER } from "../mail/sent"
+
 export type ProtonConfig = {
   /** The Bridge account, which is also the sending identity (the assistant address). */
   username: string
@@ -11,7 +13,7 @@ export type ProtonConfig = {
 }
 
 export const DEFAULTS = {
-  folders: ["INBOX"],
+  folders: ["INBOX", PROTON_SENT_FOLDER],
   batchSize: 50,
 } as const satisfies Partial<ProtonConfig>
 

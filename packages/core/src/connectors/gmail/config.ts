@@ -1,6 +1,8 @@
 // Non-secret Gmail connector settings. OAuth clients and tokens live in the gate; core has no field
 // for either.
 
+import { GMAIL_SENT_LABEL } from "../mail/sent"
+
 export type GmailConfig = {
   /** Gmail label ids mirrored into the local index. Each one is a sync stream with its own cursor. */
   labels: readonly string[]
@@ -11,7 +13,7 @@ export type GmailConfig = {
 }
 
 export const GMAIL_DEFAULTS = {
-  labels: ["INBOX"],
+  labels: ["INBOX", GMAIL_SENT_LABEL],
   batchSize: 50,
   fullSyncLimit: 500,
 } as const satisfies GmailConfig

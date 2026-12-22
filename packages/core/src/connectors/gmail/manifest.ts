@@ -92,7 +92,7 @@ const OPERATIONS: readonly Op[] = [
 export function gmailManifest(config: GmailConfig): ConnectorManifest {
   return {
     name: GMAIL_CONNECTOR,
-    version: 1,
+    version: 2,
     description:
       "Gmail through the Gmail REST API: core reads through the gate's egress proxy and proposes intents; the gate's executor writes.",
     auth: { type: "oauth2", scopes: [SCOPE_READONLY, SCOPE_MODIFY] },

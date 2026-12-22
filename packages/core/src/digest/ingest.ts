@@ -8,7 +8,9 @@ import type { IndexedDocument } from "../index/ingest"
 export function scheduleIngestedDigests(
   db: DatabaseSync,
   service: Pick<DigestService, "scheduleDigest">,
-  documents: readonly IndexedDocument[]
+  documents: readonly IndexedDocument[],
+  /** Mail the owner sent is digested only as part of a thread someone else wrote in. */
+  isOutgoing: (sha256: string) => boolean = () => false
 ): void {
   const threads = new Map<
     string,
@@ -42,7 +44,7 @@ export function scheduleIngestedDigests(
     })
     // Existing rows from before page provenance, non-page documents, and failed parses cannot
     // produce source-valid citations. They remain searchable until a later reparse stores pages.
-    if (pages.length > 0) {
+    if (pages.length > 0 && !isOutgoing(document.sha256)) {
       const subject: DigestSubject = {
         kind: "document",
         docSha256: document.sha256,
@@ -54,6 +56,10 @@ export function scheduleIngestedDigests(
 
   for (const thread of threads.values()) {
     const loaded = loadThread(db, thread)
-    if (loaded !== undefined) service.scheduleDigest(loaded.subject)
+    if (
+      loaded !== undefined &&
+      [...loaded.shaByMessageId.values()].some((sha) => !isOutgoing(sha))
+    )
+      service.scheduleDigest(loaded.subject)
   }
 }
