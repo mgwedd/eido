@@ -31,6 +31,7 @@ const ALL_KINDS: InferenceTaskKind[] = [
   "extraction.document_type",
   "propose.intents",
   "propose.sensitivity",
+  "reply.prepare",
 ]
 
 const ANTHROPIC = { vendor: "anthropic", model: "model-a" } as const

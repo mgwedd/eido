@@ -8,12 +8,14 @@ import {
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
 import { mail, sha } from "../context/context.test-support"
+import { threadKeyOf, threadSubjectId } from "../digest/thread"
 import { createModelClient } from "../inference/client"
 import { createInferenceQueue } from "../inference/queue"
 import { startStubModelServer } from "../inference/stub-server"
 import type { StubModelServer } from "../inference/stub-server"
-import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
+import { addDocs, ledgerFixture, testDoc } from "../ledger/ledger.test-support"
 import { insertObligation } from "../ledger/store"
+import { writePreparation } from "../prepared/store"
 import { createProposalLimiter } from "../propose/limiter"
 import { fakeGate } from "../propose/propose.test-support"
 import type { GateAnswer } from "../propose/propose.test-support"
@@ -680,5 +682,197 @@ describe("POST /replies/draft", () => {
   test("without a drafter the route is not served", async () => {
     const handle = createApiHandler({ profile, allowedHosts: ["core.test"] })
     expect((await post(handle, { obligationId: 1 })).status).toBe(404)
+  })
+})
+
+describe("POST /replies/draft with the owner's text", () => {
+  const TEXT = "Yes, let us renew."
+  const setup = async (
+    script: GateAnswer[] = [],
+    max?: number,
+    source?: string
+  ) => {
+    const id = await owedThread(source === undefined ? {} : { source })
+    const gate = gateWith(script)
+    const handle = handlerFor(await drafterDeps([], gate, max))
+    return { id, gate, handle }
+  }
+
+  test("proposes exactly that text to the thread's sender, and asks no model", async () => {
+    const { id, gate, handle } = await setup()
+    const response = await post(handle, { obligationId: id, body: TEXT })
+    expect(response.status).toBe(201)
+    expect(await response.json()).toMatchObject({
+      intentId: "int_1",
+      state: "pending",
+      created: true,
+    })
+    expect(gate.proposals).toHaveLength(1)
+    expect(gate.proposals[0]).toMatchObject({
+      intent: {
+        kind: "email.draft",
+        args: {
+          to: ["cleo.varn@example.invalid"],
+          subject: "Re: Lease renewal",
+          body: TEXT,
+          inReplyToMessageId: "m-2",
+        },
+        connector: "gmail",
+      },
+      origin: "reactive",
+    })
+    expect(gate.proposals[0]?.sources?.documentIds).toContain(sha("m-2"))
+    expect(gate.proposals[0]).not.toHaveProperty("injection")
+    expect(server?.completions()).toEqual([])
+    expect(storedDrafts()).toEqual([
+      { thread_key: "key-t-1", obligation_id: id, intent_id: "int_1" },
+    ])
+  })
+
+  test("a second pick returns the live draft", async () => {
+    const { id, gate, handle } = await setup()
+    await post(handle, { obligationId: id, body: TEXT })
+    const again = await post(handle, { obligationId: id, body: "No, sorry." })
+    expect(again.status).toBe(200)
+    expect(await again.json()).toMatchObject({
+      intentId: "int_1",
+      created: false,
+    })
+    expect(gate.proposals).toHaveLength(1)
+  })
+
+  test.each([
+    ["an unfilled gap", "I can come on [[a day]].", "fill in or remove"],
+    ["half a gap marker", "I can come on a day]].", "fill in or remove"],
+    ["only spaces", "  \n", "must not be blank"],
+  ])("refuses a text with %s", async (_name, body, message) => {
+    const { id, gate, handle } = await setup()
+    const response = await post(handle, { obligationId: id, body })
+    expect(response.status).toBe(422)
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: "invalid",
+        fields: [
+          {
+            field: "body",
+            message: expect.stringContaining(message) as string,
+          },
+        ],
+      },
+    })
+    expect(gate.proposals).toEqual([])
+  })
+
+  test("carries what the preparation's material was flagged for", async () => {
+    const { id, gate, handle } = await setup()
+    const key = threadKeyOf(db, sha("m-2"))
+    if (key === undefined) throw new Error("no thread")
+    await writePreparation(
+      db,
+      threadSubjectId(key),
+      {
+        fingerprint: "f",
+        key: "k",
+        injectionReasons: ["hidden-characters"],
+        preparation: {
+          preparedAt: "2030-03-01T12:00:00.000Z",
+          outOfDate: false,
+          to: "cleo.varn@example.invalid",
+          subject: "Re: Lease renewal",
+          summary: ["Lorem ipsum."],
+          ask: null,
+          deadline: null,
+          options: [{ outcome: "Accept", body: TEXT, gaps: [] }],
+          related: [],
+          injectionSuspected: true,
+        },
+      },
+      [sha("m-2")]
+    )
+    await post(handle, { obligationId: id, body: TEXT })
+    expect(gate.proposals[0]).toMatchObject({
+      injection: { reasons: ["hidden-characters"] },
+    })
+  })
+
+  test("still proposes when the thread is too large to show as sources", async () => {
+    const id = await owedThread()
+    const gate = gateWith()
+    const deps = await drafterDeps([], gate)
+    const handle = handlerFor({ ...deps, budgetTokens: () => 1 })
+    const response = await post(handle, { obligationId: id, body: TEXT })
+    expect(response.status).toBe(201)
+    expect(gate.proposals[0]?.sources?.documentIds).toEqual([])
+  })
+
+  test.each<[string, GateAnswer, string]>([
+    [
+      "refuses the draft",
+      new GateRequestError(400, "invalid", "no"),
+      "no_draft",
+    ],
+    [
+      "has the connector paused",
+      {
+        id: "int_1",
+        tier: "approval",
+        state: "rejected",
+        reason: "connector_disabled",
+      },
+      "connector_paused",
+    ],
+    [
+      "rejects the draft",
+      { id: "int_1", tier: "approval", state: "rejected" },
+      "no_draft",
+    ],
+  ])(
+    "says so when the gate %s, and stores nothing",
+    async (_n, answer, code) => {
+      const { id, handle } = await setup([answer])
+      const response = await post(handle, { obligationId: id, body: TEXT })
+      expect((await errorOf(response)).code).toBe(code)
+      expect(storedDrafts()).toEqual([])
+    }
+  )
+
+  test("a gate that is away is reported as that", async () => {
+    const id = await owedThread()
+    const gate = {
+      ...gateWith(),
+      propose: () => Promise.reject(new GateUnavailableError("down")),
+    }
+    const handle = handlerFor(await drafterDeps([], gate))
+    const response = await post(handle, { obligationId: id, body: TEXT })
+    expect((await errorOf(response)).code).toBe("gate_unavailable")
+  })
+
+  test("counts against the hourly limit", async () => {
+    const { id, gate, handle } = await setup([], 1)
+    await post(handle, { obligationId: id, body: TEXT })
+    const other = await owedThread({ thread: "t-2" })
+    const response = await post(handle, { obligationId: other, body: TEXT })
+    expect((await errorOf(response)).code).toBe("busy")
+    expect(gate.proposals).toHaveLength(1)
+  })
+
+  test("a thread whose sender has no address gets no draft", async () => {
+    const { gate, handle } = await setup()
+    const [anchor = ""] = addDocs(db, [
+      testDoc("bare", { entityId, headers: { threadId: "t-bare" } }),
+    ])
+    const id = await insertObligation(db, {
+      entityId,
+      action: "Reply",
+      status: "open",
+      docId: anchor,
+      span: { start: 0, end: 5 },
+      direction: "owed",
+      threadId: "key-bare",
+      anchorMessageId: "bare",
+    })
+    const response = await post(handle, { obligationId: id, body: TEXT })
+    expect((await errorOf(response)).code).toBe("no_draft")
+    expect(gate.proposals).toEqual([])
   })
 })

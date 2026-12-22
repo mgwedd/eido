@@ -248,6 +248,8 @@ export {
   validateCoreApiObligationList,
   validateCoreApiTransactionList,
   validateCoreApiObligationState,
+  validateCoreApiPreparedReplies,
+  validateCoreApiReplyPreparation,
   validateCoreApiReplyDraftRequest,
   validateCoreApiReplyDraftResponse,
   validateCoreApiProposalRequest,

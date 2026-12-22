@@ -1,0 +1,194 @@
+import type { CoreApiReplyPreparation } from "@eido/schemas"
+import { normalize, tokenize } from "../index/text"
+import { normalizeMaterial } from "../inference/fence"
+import { parseAddress } from "../propose/draft-recipients"
+import { MAX_OPTIONS } from "./prompt"
+import type { ReplyPrompt } from "./prompt"
+import type { ThreadMail } from "./thread"
+
+// Holds the model's reply to the thread. Every refusal is a fixed code: it goes into the retry note
+// and never carries the text it is about.
+
+export type CheckedReply = Pick<
+  CoreApiReplyPreparation,
+  "summary" | "ask" | "deadline" | "options"
+>
+
+export type ReplyCheck =
+  { ok: true; reply: CheckedReply } | { ok: false; failures: string[] }
+
+const MAX_SENTENCES = 3
+const MAX_SENTENCE = 500
+const MAX_OUTCOME = 80
+const MAX_BODY = 4000
+const MAX_GAP = 200
+const MAX_GAPS = 20
+
+const GAP = /\[\[([^[\]]+)\]\]/gu
+const LINK = /\bhttps?:|\bwww\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/\S/iu
+const ADDRESS = /[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+/gu
+const NUMBER = /\d+(?:[.,:/-]\d+)*/gu
+/** Days the model may not make up. "May" and "march" are left out: they are ordinary words too. */
+const DAY_WORDS = new Set(
+  "monday tuesday wednesday thursday friday saturday sunday january february april june july august september october november december tomorrow tonight".split(
+    " "
+  )
+)
+
+/** Whether a text still holds a gap marker, whole or broken. */
+export const hasGapMarker = (body: string): boolean =>
+  body.includes("[[") || body.includes("]]")
+
+const gapsOf = (body: string): string[] =>
+  [...body.matchAll(GAP)].map((match) => (match[1] ?? "").trim())
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+const clean = (value: unknown): string | undefined =>
+  typeof value === "string" ? normalizeMaterial(value).trim() : undefined
+
+const squeeze = (value: string): string =>
+  normalize(value).replace(/\s+/gu, " ").trim()
+
+/** The digits of a number, so that 1,250.00 and 1250 are the same. */
+const digitsOf = (value: string): string =>
+  value.replace(/[.,]0{1,2}$/u, "").replace(/\D/gu, "")
+
+const numbersIn = (value: string): string[] =>
+  [...value.matchAll(NUMBER)].map((match) => match[0])
+
+/** Whether every number and day in `body` is in `shown`, comparing numbers by their digits. */
+function factsAreShown(body: string, shown: string): boolean {
+  const numbers = new Set(
+    numbersIn(shown).flatMap((number) => [
+      digitsOf(number),
+      ...number.split(/\D/u),
+    ])
+  )
+  const words = new Set(tokenize(shown))
+  return (
+    numbersIn(body).every((number) => numbers.has(digitsOf(number))) &&
+    tokenize(body).every((word) => !DAY_WORDS.has(word) || words.has(word))
+  )
+}
+
+export function checkReply(
+  text: string,
+  prompt: Pick<ReplyPrompt, "refs" | "shown">,
+  mails: readonly ThreadMail[],
+  ownerName: string
+): ReplyCheck {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { ok: false, failures: ["not_json"] }
+  }
+  if (
+    !isRecord(parsed) ||
+    !Array.isArray(parsed["summary"]) ||
+    !Array.isArray(parsed["options"])
+  )
+    return { ok: false, failures: ["wrong_shape"] }
+
+  const failures = new Set<string>()
+  const summary = (parsed["summary"] as unknown[]).map(clean)
+  const sentences = summary.filter(
+    (sentence): sentence is string => sentence !== undefined && sentence !== ""
+  )
+  if (
+    sentences.length !== summary.length ||
+    sentences.length < 1 ||
+    sentences.length > MAX_SENTENCES
+  )
+    failures.add("summary_not_one_to_three_sentences")
+  if (sentences.some((sentence) => sentence.length > MAX_SENTENCE))
+    failures.add("text_too_long")
+
+  const cited = (value: unknown): { text: string; mail: ThreadMail } | null => {
+    if (value === null || value === undefined) return null
+    const words = isRecord(value) ? clean(value["text"]) : undefined
+    const cite = isRecord(value) ? value["cite"] : undefined
+    if (words === undefined || typeof cite !== "string") {
+      failures.add("wrong_shape")
+      return null
+    }
+    const mail = prompt.refs.get(cite)
+    if (mail === undefined) {
+      failures.add("citation_outside_the_thread")
+      return null
+    }
+    if (words.length > MAX_SENTENCE) failures.add("text_too_long")
+    return words === "" ? null : { text: words, mail }
+  }
+  const ask = cited(parsed["ask"])
+  const deadline = cited(parsed["deadline"])
+
+  const people = new Set(
+    mails.flatMap((mail) =>
+      [mail.from, ...mail.to].flatMap((person) => parseAddress(person) ?? [])
+    )
+  )
+  const allowed = `${prompt.shown}\n${ownerName}`
+  const options = (parsed["options"] as unknown[]).map((option) => ({
+    outcome: (isRecord(option) ? clean(option["outcome"]) : undefined) ?? "",
+    body: (isRecord(option) ? clean(option["body"]) : undefined) ?? "",
+  }))
+  if (options.length < 1 || options.length > MAX_OPTIONS)
+    failures.add("not_one_to_three_options")
+  const outcomes = new Set<string>()
+  const bodies = new Set<string>()
+  for (const { outcome, body } of options) {
+    if (outcome === "") failures.add("empty_outcome")
+    if (body === "") failures.add("empty_body")
+    if (outcome.length > MAX_OUTCOME || body.length > MAX_BODY)
+      failures.add("text_too_long")
+    outcomes.add(tokenize(outcome).join(" "))
+    bodies.add(squeeze(body))
+    const gaps = gapsOf(body)
+    const written = body.replace(GAP, " ")
+    if (
+      hasGapMarker(written) ||
+      gaps.length > MAX_GAPS ||
+      gaps.some((gap) => gap === "" || gap.length > MAX_GAP)
+    )
+      failures.add("broken_gap_marker")
+    if (LINK.test(written)) failures.add("link_in_body")
+    if (
+      [...written.matchAll(ADDRESS)].some(
+        ([address]) => !people.has(address.toLowerCase().replace(/\.+$/u, ""))
+      )
+    )
+      failures.add("address_outside_the_thread")
+    if (!factsAreShown(written, allowed))
+      failures.add("number_or_day_not_in_the_material")
+  }
+  if (outcomes.size < options.length) failures.add("duplicate_outcomes")
+  if (bodies.size < options.length) failures.add("duplicate_bodies")
+
+  if (failures.size > 0) return { ok: false, failures: [...failures] }
+  // A deadline is shown as the mail's own words. One that is not in the mail is dropped.
+  const stated =
+    deadline !== null &&
+    squeeze(normalizeMaterial(deadline.mail.body)).includes(
+      squeeze(deadline.text)
+    )
+  return {
+    ok: true,
+    reply: {
+      summary: sentences,
+      ask:
+        ask === null ? null : { text: ask.text, documentId: ask.mail.sha256 },
+      deadline:
+        deadline === null || !stated
+          ? null
+          : { text: deadline.text, documentId: deadline.mail.sha256 },
+      options: options.map((option) => ({
+        ...option,
+        gaps: gapsOf(option.body),
+      })),
+    },
+  }
+}

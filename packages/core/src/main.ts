@@ -62,6 +62,7 @@ import { createConfirmCardResolver } from "./api/confirm-card-route"
 import type { ConfirmCardResolver } from "./api/confirm-card-route"
 import { createProposer } from "./api/proposal-route"
 import type { ProposalRouteDeps, Proposer } from "./api/proposal-route"
+import { createReplyPreparer } from "./prepared/prepare"
 import { createReplyDrafter } from "./api/reply-draft-route"
 import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
 import { emailConnectorChoices } from "./propose/email-connectors"
@@ -1314,6 +1315,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           reason: error instanceof Error ? error.message : "unknown error",
         })
       }
+      replyPreparer?.schedule()
     })
   }
   // Only ledger-backed confirmation and due-date cards are proposed; other kinds reach the brief.
@@ -1365,6 +1367,30 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       }
     })
   }
+  // Replies are prepared by the local model whatever routes are signed, behind every other lane.
+  const hasPreparations =
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reply_preparations'"
+      )
+      .get() !== undefined
+  const replyPreparer =
+    config.api.modelBaseUrl === undefined || !hasPreparations
+      ? undefined
+      : createReplyPreparer(async () => {
+          const [queue, modelId, owner] = await Promise.all([
+            model.getLocalQueue(),
+            model.getModelId(),
+            profile.getProfile(),
+          ])
+          return {
+            db,
+            queue,
+            modelId,
+            contextTokens: model.getContextTokens(),
+            ownerName: owner?.displayName ?? "",
+          }
+        }, log)
   const onBatchCommitted = (): void => {
     scheduleReplies()
     scheduleTriage()
@@ -1795,6 +1821,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       backfillTimer?.stop()
       clearInterval(triageTimer)
       extractionAbort.abort()
+      await replyPreparer?.stop()
       brief.stop()
       await assistantWork.stop()
       await brief.whenIdle()

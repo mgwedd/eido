@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiPreparedReplies",
+  "description": "Response of GET /replies/prepared (#1417): what core prepared for each open owed reply, most urgent first. Nothing here is in the gate: POST /replies/draft proposes the option the owner picks.",
+  "type": "object",
+  "properties": {
+    "replies": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "title": "CoreApiPreparedReply",
+        "type": "object",
+        "properties": {
+          "obligationId": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": ["ready", "preparing", "failed"],
+            "description": "ready: preparation is current. preparing: waiting for or in the background step. failed: the last attempt on the thread as it is now failed."
+          },
+          "failure": {
+            "description": "Set when state is failed.",
+            "oneOf": [
+              {
+                "title": "CoreApiPreparedReplyFailure",
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "no_reply_address",
+                      "cut_short",
+                      "refused_by_checks",
+                      "model_error"
+                    ]
+                  },
+                  "willRetry": {
+                    "type": "boolean",
+                    "description": "Whether core tries again by itself."
+                  }
+                },
+                "required": ["reason", "willRetry"],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparation": {
+            "description": "The last good preparation, or null when there is none yet.",
+            "oneOf": [
+              {
+                "$ref": "core-api-reply-preparation.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["obligationId", "state", "failure", "preparation"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["replies"],
+  "additionalProperties": false
+}

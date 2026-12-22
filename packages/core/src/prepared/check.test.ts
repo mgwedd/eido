@@ -1,0 +1,151 @@
+import { describe, expect, test } from "vitest"
+import { checkReply } from "./check"
+import type { ThreadMail } from "./thread"
+
+const letter = (sha256: string, body: string, from: string): ThreadMail => ({
+  sha256,
+  sourceRef: sha256,
+  messageId: sha256,
+  title: "Lease renewal",
+  date: "2030-02-01T08:00:00.000Z",
+  from,
+  to: ["bram.oster@example.invalid"],
+  body,
+})
+const MAILS = [
+  letter(
+    "sha-1",
+    "The rent is 1,250.00 from Monday.",
+    "cleo.varn@example.invalid"
+  ),
+  letter("sha-2", "Please answer by\n12 March.", "cleo.varn@example.invalid"),
+]
+const PROMPT = {
+  refs: new Map(MAILS.map((mail, i) => [`m${String(i + 1)}`, mail])),
+  shown: MAILS.map((mail) => mail.body).join("\n"),
+}
+const GOOD = {
+  summary: ["Cleo wants an answer on the rent."],
+  ask: { text: "An answer", cite: "m2" },
+  deadline: { text: "answer by 12 March", cite: "m2" },
+  options: [{ outcome: "Accept", body: "Yes, 1250 from Monday is fine." }],
+}
+const check = (over: object) =>
+  checkReply(JSON.stringify({ ...GOOD, ...over }), PROMPT, MAILS, "Bram Oster")
+const option = (body: string) => ({ options: [{ outcome: "Accept", body }] })
+
+describe("checkReply", () => {
+  test("keeps a reply that holds to the thread, with its citations as documents", () => {
+    expect(check({})).toEqual({
+      ok: true,
+      reply: {
+        summary: ["Cleo wants an answer on the rent."],
+        ask: { text: "An answer", documentId: "sha-2" },
+        deadline: { text: "answer by 12 March", documentId: "sha-2" },
+        options: [
+          {
+            outcome: "Accept",
+            body: "Yes, 1250 from Monday is fine.",
+            gaps: [],
+          },
+        ],
+      },
+    })
+  })
+
+  test("lists the gaps the owner must fill, and does not hold them to the thread", () => {
+    const checked = check(option("I can come on [[ a day before 30 June ]]."))
+    expect(checked.ok && checked.reply.options[0]?.gaps).toEqual([
+      "a day before 30 June",
+    ])
+  })
+
+  test("drops a deadline the cited mail does not state", () => {
+    const checked = check({ deadline: { text: "by 12 March", cite: "m1" } })
+    expect(checked.ok && checked.reply.deadline).toBeNull()
+  })
+
+  test("accepts an address that is in the thread", () => {
+    expect(check(option("Write to cleo.varn@example.invalid.")).ok).toBe(true)
+  })
+
+  const four = ["One", "Two", "Three", "Four"].map((outcome) => ({
+    outcome,
+    body: `${outcome} is my answer.`,
+  }))
+  test.each<[string, object, string]>([
+    ["more than three options", { options: four }, "not_one_to_three_options"],
+    ["no option", { options: [] }, "not_one_to_three_options"],
+    [
+      "outcomes that differ only in case",
+      {
+        options: [
+          { outcome: "Accept", body: "Yes." },
+          { outcome: "accept.", body: "Gladly." },
+        ],
+      },
+      "duplicate_outcomes",
+    ],
+    [
+      "the same body twice",
+      {
+        options: [
+          { outcome: "Accept", body: "Thank you." },
+          { outcome: "Decline", body: "Thank  you." },
+        ],
+      },
+      "duplicate_bodies",
+    ],
+    ["an empty body", option("  "), "empty_body"],
+    [
+      "an empty outcome",
+      { options: [{ outcome: "", body: "Yes." }] },
+      "empty_outcome",
+    ],
+    [
+      "a citation outside the thread",
+      { ask: { text: "An answer", cite: "m3" } },
+      "citation_outside_the_thread",
+    ],
+    ["a citation with no ref", { ask: { text: "An answer" } }, "wrong_shape"],
+    ["no summary", { summary: [] }, "summary_not_one_to_three_sentences"],
+    ["a summary that runs on", { summary: ["x".repeat(501)] }, "text_too_long"],
+    [
+      "an ask that runs on",
+      { ask: { text: "x".repeat(501), cite: "m1" } },
+      "text_too_long",
+    ],
+    ["a body that runs on", option("x".repeat(4001)), "text_too_long"],
+    ["an open gap", option("On [[ a day."), "broken_gap_marker"],
+    ["a blank gap", option("On [[ ]]."), "broken_gap_marker"],
+    [
+      "a price from nowhere",
+      option("I pay 1300."),
+      "number_or_day_not_in_the_material",
+    ],
+    [
+      "a day from nowhere",
+      option("See you Friday."),
+      "number_or_day_not_in_the_material",
+    ],
+    ["a link", option("See https://example.invalid/pay"), "link_in_body"],
+    ["a bare link", option("See example.invalid/pay"), "link_in_body"],
+    [
+      "an address from nowhere",
+      option("Write to dov.pellam@example.invalid"),
+      "address_outside_the_thread",
+    ],
+  ])("refuses %s", (_name, over, failure) => {
+    expect(check(over)).toEqual({ ok: false, failures: [failure] })
+  })
+
+  test.each([
+    ["text that is not JSON", "{", "not_json"],
+    ["JSON of another shape", '{"summary":"x"}', "wrong_shape"],
+  ])("refuses %s", (_name, text, failure) => {
+    expect(checkReply(text, PROMPT, MAILS, "")).toEqual({
+      ok: false,
+      failures: [failure],
+    })
+  })
+})

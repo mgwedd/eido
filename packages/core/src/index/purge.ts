@@ -17,8 +17,9 @@ export interface PurgeOptions {
 /**
  * Remove Eido's copy of the text of one source item: the body, title and header columns of each
  * stored version, so the FTS trigger drops their search rows, plus their name keys and message
- * facts. The documents rows stay, so a later sync that delivers a removed version again finds it
- * stored and leaves it removed. Core keeps no vectors. Returns how many versions lost text.
+ * facts, and every prepared reply written from it. The documents rows stay, so a later sync that
+ * delivers a removed version again finds it stored and leaves it removed. Core keeps no vectors.
+ * Returns how many versions lost text.
  * Runs in a savepoint, so it joins the caller's transaction when there is one.
  */
 export function purgeSourceRef(
@@ -46,11 +47,23 @@ export function purgeSourceRef(
     )
     const dropNames = db.prepare("DELETE FROM name_keys WHERE sha256 = ?")
     const dropFacts = db.prepare("DELETE FROM message_facts WHERE sha256 = ?")
+    // The table is the ledger's; a file still at the index schema has none.
+    const dropPreparations =
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reply_preparations'"
+        )
+        .get() === undefined
+        ? undefined
+        : db.prepare(
+            "DELETE FROM reply_preparations WHERE EXISTS (SELECT 1 FROM json_each(sources_json) WHERE value = ?)"
+          )
     let cleared = 0
     for (const sha256 of versions) {
       cleared += Number(clear.run(sha256).changes)
       dropNames.run(sha256)
       dropFacts.run(sha256)
+      dropPreparations?.run(sha256)
     }
     if (keep === null)
       db.prepare(

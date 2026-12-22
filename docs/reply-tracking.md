@@ -8,6 +8,19 @@ A row is made only from mail that is 30 days old or newer, and only when the las
 
 An open row that no longer meets these rules is dismissed. A row the owner reopened, completed or dismissed is left as it is.
 
+## Prepared replies
+
+After each reply sync, core prepares every open owed reply on the local model, urgent rows first and then the newest, at most 10 threads per run. Answered, dismissed and waiting-on rows are not prepared. A preparation holds a one to three sentence summary, what is asked, a deadline when the mail states one, related items and one to three drafts. A plain question gets one draft; a mail that needs a decision gets two or three with different outcomes.
+
+- The task kind is `reply.prepare`. It is not on the remote-eligible list, so no signed assignment can send it off the Mac (ADR 0012).
+- Code sets the recipient and the thread from the mail headers. The model only writes text.
+- Related items come from the index, from the same entity, and each says why it is listed: `same_reference`, `same_subject`, `same_person` or `search_match`. Messages are listed but never used to write a draft.
+- A draft is refused when it holds a link, or an address, number or day that is not in the material. Something the owner must fill in is marked `[[what is needed]]`.
+- A refused answer is asked for once more. After that the thread shows as failed with a reason and is tried again after 15 minutes and then after 2 hours, three attempts in all. New mail in the thread starts the count again.
+- New mail in the thread marks the preparation out of date until the new one replaces it. A preparation is deleted when its reply is no longer owed, or when any document it was written from is purged.
+
+`GET /replies/prepared` returns them; `?ids=1,2` limits it to those obligations. Each row is `ready`, `preparing` or `failed`. `POST /replies/draft` with `obligationId` and `body` proposes that text as one draft, with no model call. A blank body, or one that still holds a `[[gap]]`, is refused with an error on `body`. Without `body`, the local model writes the draft as before. Nothing is proposed before the owner picks.
+
 ## Settings
 
 Reply tracking reads the addresses of the configured mail accounts. `EIDO_REPLIES_CONFIG` overrides that with a JSON object naming the addresses Eido acts for:

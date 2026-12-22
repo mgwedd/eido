@@ -27,6 +27,7 @@ import {
   validateCoreApiConfirmCardResponse,
   validateCoreApiReplyDraftRequest,
   validateCoreApiReplyDraftResponse,
+  validateCoreApiPreparedReplies,
   validateCoreApiProposalRequest,
   validateCoreApiProposalResponse,
   validateCoreApiSimpleFinSync,
@@ -668,7 +669,22 @@ describe("core API reply draft schemas", () => {
     expect(validateCoreApiReplyDraftRequest({}).ok).toBe(false)
   })
 
-  test("the request takes no thread id, kind or free text alongside", () => {
+  test("the request takes the text of a picked option, never blank or past the limit", () => {
+    const withBody = (body: string) =>
+      validateCoreApiReplyDraftRequest({ obligationId: 7, body }).ok
+    expect(withBody("I will send it.")).toBe(true)
+    expect(withBody("")).toBe(false)
+    expect(withBody("a".repeat(20_001))).toBe(false)
+  })
+
+  test("the request takes no recipient, thread id or kind alongside", () => {
+    expect(
+      validateCoreApiReplyDraftRequest({
+        obligationId: 7,
+        body: "Yes.",
+        to: "other@example.invalid",
+      }).ok
+    ).toBe(false)
     expect(
       validateCoreApiReplyDraftRequest({ obligationId: 7, kind: "email.send" })
         .ok
@@ -708,6 +724,76 @@ describe("core API reply draft schemas", () => {
         true
       )
     }
+  })
+})
+
+describe("core API prepared replies schema", () => {
+  const option = {
+    outcome: "Accept",
+    body: "Yes, [[day]] works.",
+    gaps: ["day"],
+  }
+  const preparation = {
+    preparedAt: "2030-01-02T03:04:05.000Z",
+    outOfDate: false,
+    to: "cleo.varn@example.invalid",
+    subject: "Re: Paperwork",
+    summary: ["Cleo asks for a day."],
+    ask: { text: "A day", documentId: "doc-1" },
+    deadline: null,
+    options: [option],
+    related: [
+      {
+        documentId: "doc-2",
+        source: "gmail",
+        title: "Paperwork",
+        date: null,
+        reason: "same_subject",
+        detail: "Paperwork",
+      },
+    ],
+    injectionSuspected: false,
+  }
+  const accepts = (change: object, reply: object = {}) =>
+    validateCoreApiPreparedReplies({
+      replies: [
+        {
+          obligationId: 7,
+          state: "ready",
+          failure: null,
+          preparation: { ...preparation, ...change },
+          ...reply,
+        },
+      ],
+    }).ok
+
+  test("one to three options are accepted, none or four refused", () => {
+    expect(accepts({})).toBe(true)
+    expect(accepts({ options: [option, option, option] })).toBe(true)
+    expect(accepts({ options: [] })).toBe(false)
+    expect(accepts({ options: [option, option, option, option] })).toBe(false)
+  })
+
+  test("a related item must say why it is related", () => {
+    const [item] = preparation.related
+    expect(accepts({ related: [{ ...item, reason: "looks_close" }] })).toBe(
+      false
+    )
+    expect(accepts({ related: [{ ...item, reason: undefined }] })).toBe(false)
+  })
+
+  test("a failure carries a known reason and may have no preparation", () => {
+    const failed = (reason: string) =>
+      accepts(
+        {},
+        {
+          state: "failed",
+          failure: { reason, willRetry: false },
+          preparation: null,
+        }
+      )
+    expect(failed("cut_short")).toBe(true)
+    expect(failed("other")).toBe(false)
   })
 })
 
