@@ -24,6 +24,7 @@ import { GMAIL_CONNECTOR } from "./internal/gmail-writers"
 import { APNS_KEY, isApnsKey } from "./internal/push-apns"
 import { APPLE_CONNECTOR } from "./internal/apple/apple-routes"
 import { THINGS_CONNECTOR } from "./internal/things/things-routes"
+import { MESSAGES_CONNECTOR } from "./internal/messages/routes"
 import type { Vault } from "./internal/vault/vault"
 import {
   createVault,
@@ -43,8 +44,8 @@ import {
 // URL from bridge.simplefin.org. The credential goes to the gate vault and nowhere else: it is
 // never printed, logged, passed in argv or env, or written to a file. Then the gate checks the
 // connector, audits the connect with hashes only, and this prints the connector's health. Things
-// and Apple Calendar & Reminders take no credential: for them the command only asks the gate to
-// turn the connector on and check it (on a first run the gate pins it from its reviewed manifest,
+// Apple Calendar & Reminders and Messages take no credential: for them the command only asks the
+// gate to turn the connector on and check it (on a first run the gate pins it from its reviewed manifest,
 // #1218). The runbook is infra/connectors.md.
 
 /** The command's name for Gmail's read client; the gate checks it as the `gmail` connector. */
@@ -61,9 +62,14 @@ const TARGETS = [
   SIMPLEFIN_CONNECTOR,
   THINGS_CONNECTOR,
   APPLE_CONNECTOR,
+  MESSAGES_CONNECTOR,
 ] as const
 /** Connectors with no credential: the command asks the gate to turn them on and check them. */
-const NO_CREDENTIAL: readonly string[] = [THINGS_CONNECTOR, APPLE_CONNECTOR]
+const NO_CREDENTIAL: readonly string[] = [
+  THINGS_CONNECTOR,
+  APPLE_CONNECTOR,
+  MESSAGES_CONNECTOR,
+]
 
 /** What to do when the gate has no Eido Helper pinned, so it cannot check Apple. */
 export const APPLE_HELPER_HINT =
@@ -74,6 +80,15 @@ export const APPLE_AGENT_HINT =
 /** What to do when macOS refuses Calendar or Reminders: the grant belongs to eido-helper (#1263). */
 export const APPLE_REFUSED_HINT =
   "macOS refused Calendar or Reminders access to eido-helper. Run pnpm install:eventkit-helper --authorize, allow eido-helper when macOS asks (or in System Settings, Privacy & Security), then run connect again."
+/** The Messages reader's states in plain words, as the check saw them (ADR 0017). */
+export const MESSAGES_NOT_SET_UP_HINT =
+  "The gate has no Messages reader. Run pnpm install:messages-reader, which installs it and restarts the stack, then run connect again."
+export const MESSAGES_NOT_RUNNING_HINT =
+  "The Messages reader is not running. Run pnpm install:messages-reader to load its LaunchAgent (com.eido.messages.reader), then run connect again."
+export const MESSAGES_NO_ACCESS_HINT =
+  "The Messages reader has no Full Disk Access. In System Settings, Privacy & Security, Full Disk Access, turn on eido-messages-reader (pnpm install:messages-reader opens that pane and shows the file), then run connect again."
+export const MESSAGES_READY_LINE =
+  "The Messages reader can read. Now choose the conversations Eido may read in the app; until you do, nothing is read."
 type Target = (typeof TARGETS)[number]
 const USAGE = `usage: pnpm --filter @eido/gate connect <${TARGETS.join("|")}>`
 /** How long the browser sign-in may take before the command stops waiting. */
@@ -408,6 +423,7 @@ export async function connect(
     // only sets `unavailable`, so that mark is not a pass.
     if (row?.health === "healthy" && row.unavailable === undefined) {
       io.out(`${name}: healthy`)
+      if (name === MESSAGES_CONNECTOR) io.out(MESSAGES_READY_LINE)
       return 0
     }
     io.out(
@@ -415,7 +431,10 @@ export async function connect(
         ? `${name}: not reached (${row.unavailable})`
         : `${name}: ${row?.health ?? "unknown"}${row?.lastError === undefined ? "" : ` (${row.lastError})`}`
     )
-    if (row?.lastError === "auth_failed")
+    if (name === MESSAGES_CONNECTOR) {
+      if (row?.lastError === "auth_failed") io.out(MESSAGES_NO_ACCESS_HINT)
+      else if (row?.unavailable !== undefined) io.out(MESSAGES_NOT_RUNNING_HINT)
+    } else if (row?.lastError === "auth_failed")
       io.out(
         name === APPLE_CONNECTOR
           ? APPLE_REFUSED_HINT
@@ -443,6 +462,12 @@ export async function connect(
       error.status === 503
     )
       io.err(APPLE_HELPER_HINT)
+    if (
+      name === MESSAGES_CONNECTOR &&
+      error instanceof GateRequestError &&
+      error.status === 503
+    )
+      io.err(MESSAGES_NOT_SET_UP_HINT)
     return 1
   }
 }

@@ -52,3 +52,20 @@ Not confirmed, and not relied on: the `chat.style` values for direct (45) and gr
 - A macOS update that changes the schema makes the reader answer `schema_mismatch` and the connector go unhealthy; it never reads a column it did not check.
 - macOS 27.3's per-folder FDA may need the grant to name `~/Library/Messages`; the reader's `doctor` shows it either way.
 - Synthetic fixtures (a generated chat.db with the real schema, `attributedBody` blobs, a NULL-text row, edits, an unsend, a group chat, an attachment row, a Recently Deleted row, invented names and `example.invalid` handles) are the only test data.
+
+## Amendment: the login stack
+
+#1381. The decisions above were written for the plane split, where the gate is `_eidogate` with a session bridge. On the login stack (one LaunchAgent under the owner's account, no `_eido*` users, no bridge) the gate and the owner are one uid.
+
+**Install.** `pnpm install:messages-reader` builds the reader, puts it at `<stack dir>/messages-reader/eido-messages-reader` (mode 0500), loads `com.eido.messages.reader` and opens the Full Disk Access pane. An unchanged build leaves the installed file alone, because the grant follows the binary. The stack sets `EIDO_MESSAGES_READER_SOCKET` and `EIDO_MESSAGES_READER_UID` for the gate whenever that file exists.
+
+**What changes against decision 2.** The reader is started with `--gate-is-owner`, which it requires when `--gate-uid` equals its own uid and refuses otherwise, so the case is never reached by accident. The owner's uid then may use every operation. **Any process running as the owner can connect to the socket and list conversations and read the messages of any chat, without holding Full Disk Access itself, including chats that are not on the signed list: the reader does not know the list.** The protection decision 2 gave the owner's own session (counts only) does not exist on this stack. The signed list still bounds what the gate asks for, serves and sends to. A third uid is still refused, and the plane split is unchanged. The other controls on such a process are the ones the login stack already relies on: it runs as the user who owns the gate's code, data and Keychain items.
+
+**The binary** is owned by the owner, not root: a process running as the owner can replace it, and macOS then drops the grant, because it is tied to the binary.
+
+**Sends (decisions 8 and 14).** With no bridge, the gate runs the pinned script itself (`packages/gate/src/internal/messages/direct-send.ts`), only when no bridge is configured and the reader's owner uid is the gate's own. The script is the bridge's, byte for byte, its SHA-256 is checked before every run, and handle, service and text are `argv`, never part of the script. The approval, the checks, the claim and the chat.db read-back are those of decision 8. Two differences:
+
+- macOS credits the Automation (Messages) grant to the gate's process, `node`, not to `eido-helper`, so every program run by that `node` binary shares it. macOS asks at the first send; the script has 60 seconds so that the prompt can be answered.
+- There is no bridge journal of idempotency keys. The executor's claim before the send is the once-only guard, and a send whose outcome is unknown is never retried.
+
+`pnpm stack:doctor` checks the reader on this stack too. It cannot see the Automation grant; a refused one fails the send as `automation_denied`.

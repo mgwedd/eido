@@ -269,6 +269,16 @@ final class OptionsTests: XCTestCase {
       ReaderOptions(socket: "/tmp/r.sock", gateUID: 502, database: "/tmp/x.db"))
   }
 
+  func testTheOwnersUidIsTheGatesOnlyWhenTheCommandSaysSo() {
+    XCTAssertEqual(
+      ReaderOptions.parse(
+        ["--socket", "/tmp/r.sock", "--gate-uid", "501", "--gate-is-owner"], home: home, owner: owner),
+      ReaderOptions(socket: "/tmp/r.sock", gateUID: 501, database: "/Users/someone/Library/Messages/chat.db"))
+    XCTAssertNotNil(
+      ReaderOptions.parse(
+        ["--gate-is-owner", "--socket", "/tmp/r.sock", "--gate-uid", "501"], home: home, owner: owner))
+  }
+
   func testBadCommandLinesAreRefused() {
     let refused: [[String]] = [
       [], ["--socket", "/tmp/r.sock"], ["--gate-uid", "502"],
@@ -281,6 +291,9 @@ final class OptionsTests: XCTestCase {
       ["--socket", "/tmp/r.sock", "--gate-uid", "502", "--socket", "/tmp/s.sock"],
       ["--socket", "/tmp/r.sock", "--gate-uid", "502", "--verbose", "1"],
       ["--socket", "/tmp/r.sock", "--gate-uid"],
+      ["--socket", "/tmp/r.sock", "--gate-uid", "502", "--gate-is-owner"],
+      ["--socket", "/tmp/r.sock", "--gate-uid", "501", "--gate-is-owner", "--gate-is-owner"],
+      ["--socket", "/tmp/r.sock", "--gate-is-owner"],
     ]
     for arguments in refused {
       XCTAssertNil(ReaderOptions.parse(arguments, home: home, owner: owner), "\(arguments)")

@@ -326,7 +326,18 @@ A connector disabled for `automation_denied` is enabled again for the check, and
 
 ## Messages
 
-Messages has no connect command and no Connect button: the gate reads it through the Messages reader on the Mac (ADR 0017), which needs Full Disk Access. The Admin page's Messages card says why it is not connected, from `messagesReader` on `GET /connector-settings` (#1248), which holds only a state, never message content:
+Messages has no credential: the gate reads it through the Messages reader on the Mac (ADR 0017), which needs Full Disk Access. On the login stack, from the main checkout:
+
+1. Run `pnpm install:messages-reader`. It builds the reader, installs it at `<stack dir>/messages-reader/eido-messages-reader`, loads its LaunchAgent (`com.eido.messages.reader`), restarts the stack and opens the Full Disk Access pane.
+2. Turn on `eido-messages-reader` there. The command waits up to five minutes, then runs `connect messages` itself.
+3. In the app, choose the conversations Eido may read and confirm with your passkey. Until then nothing is read.
+4. At the first approved send, macOS asks whether `node` may control Messages. Allow it (ADR 0017, "Amendment: the login stack").
+
+There is nothing to type into `stack.env`. Running the command again is safe: an unchanged build keeps the installed binary and its grant. A changed build replaces it, and Full Disk Access must be granted again. On the plane split the reader comes from the plane plan (`infra/plane-split.md`, `--messages-reader`) instead.
+
+`pnpm stack:gate connect messages` turns the connector on and says whether the reader is ready, lacks Full Disk Access, is not running or is not set up. `pnpm stack:doctor` checks the reader and names the fix. On the login stack the gate and you are one user, so any program you run can ask the reader for messages; the amendment to ADR 0017 says what that changes.
+
+The Admin page's Messages card says why it is not connected, from `messagesReader` on `GET /connector-settings` (#1248), which holds only a state, never message content:
 
 - `not_configured`: the gate has no reader (`EIDO_MESSAGES_READER_SOCKET` is not set);
 - `unreachable`: the reader's `status` op failed or did not answer within 3 seconds;

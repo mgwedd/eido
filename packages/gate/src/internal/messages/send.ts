@@ -27,8 +27,9 @@ import { MESSAGES_CONNECTOR } from "./routes"
 // cannot make, each run when the intent is proposed and again at execution, after the claim:
 // the conversation is on the owner-signed allowlist, it is a direct chat, and its participants
 // are still exactly the recipient the owner approved. A send then goes to the Messages app
-// through the session bridge's pinned script, and chat.db is read back, because `osascript`
-// exits 0 for a message Messages could not deliver.
+// through the pinned script, run by the session bridge or, on the login stack, by the gate
+// (direct-send.ts), and chat.db is read back, because `osascript` exits 0 for a message Messages
+// could not deliver.
 
 /** The writer for `messages.send`: the intent itself is the request body, and a send has no undo. */
 export const MESSAGES_WRITER: UpstreamWriter = {
@@ -62,9 +63,50 @@ export function readBackText(text: string): string {
   return text.replace(/[￼�]/g, "").trim()
 }
 
+/** Runs the pinned send script once; a failure says whether anything may have been sent. */
+export type MessagesScriptSender = (send: {
+  to: string
+  service: string
+  text: string
+  idempotencyKey: string
+}) => Promise<void>
+
+/** The script through the session bridge. */
+function bridgeSender(bridge: SessionBridge): MessagesScriptSender {
+  return async ({ to, service, text, idempotencyKey }) => {
+    try {
+      await bridgeStdout(
+        bridge,
+        { op: "messages_send", to, service, text, idempotencyKey },
+        {
+          timeoutMs: bridgeTimeout(MESSAGES_SEND_SCRIPT_MS),
+          maxResponseBytes: bridgeResponseLimit(MESSAGES_SEND_STDOUT_BYTES),
+        }
+      )
+    } catch (error) {
+      if (error instanceof SessionBridgeRefusal) {
+        // The script did not run to the send for these; a limit or a failed run may have sent.
+        if (
+          error.code === "automation_denied" ||
+          error.code === "unknown_script" ||
+          error.code === "invalid_request" ||
+          error.code === "unknown_op"
+        )
+          throw new WriteRefusedError(error.code)
+        throw new SessionBridgeOutcomeUnknownError(
+          "the session bridge stopped the Messages script after it started"
+        )
+      }
+      throw error
+    }
+  }
+}
+
 export type MessagesTransportDeps = {
-  /** Absent without the session bridge: a send then fails with nothing sent. */
+  /** Absent on the login stack, where `direct` sends instead. */
   bridge: SessionBridge | undefined
+  /** The gate's own run of the script, used only when there is no bridge. */
+  direct?: MessagesScriptSender | undefined
   /** Absent without the reader: a send then fails with nothing sent. */
   reader: MessagesReader | undefined
   /** The conversations on the owner-signed allowlist now; throws when it cannot be verified. */
@@ -97,9 +139,9 @@ function ownCopy(
 }
 
 /**
- * The transport for the messages connector. Every step before the bridge call can only refuse
- * (`WriteRefusedError`) or report that nothing was sent (`SessionUnavailableError`). After the
- * call, chat.db decides: a message the owner's Messages marked failed is a failed intent, one it
+ * The transport for the messages connector. Every step before the script runs can only refuse
+ * (`WriteRefusedError`) or report that nothing was sent (`SessionUnavailableError`). After it
+ * runs, chat.db decides: a message the owner's Messages marked failed is a failed intent, one it
  * marked sent is the result, and no answer within the window is an unknown outcome, never a
  * success. The result carries the message guid and no text, because the executor audits it.
  */
@@ -115,9 +157,10 @@ export function createMessagesTransport(
     if (request.connector !== MESSAGES_CONNECTOR)
       throw new Error(`unsupported connector "${request.connector}"`)
     const { bridge, reader } = deps
-    if (bridge === undefined || reader === undefined)
+    const send = bridge === undefined ? deps.direct : bridgeSender(bridge)
+    if (send === undefined || reader === undefined)
       throw new SessionUnavailableError(
-        "Messages sending needs the session bridge and the Messages reader"
+        "Messages sending needs the Messages reader and a way to run the send script"
       )
     const checked = validateIntent(JSON.parse(request.body))
     if (!checked.ok || checked.value.kind !== "messages.send")
@@ -148,37 +191,12 @@ export function createMessagesTransport(
       throw new SessionUnavailableError("the Messages reader is unavailable")
     }
 
-    try {
-      await bridgeStdout(
-        bridge,
-        {
-          op: "messages_send",
-          to: args.to,
-          service: args.service,
-          text: args.text,
-          idempotencyKey: request.idempotencyKey,
-        },
-        {
-          timeoutMs: bridgeTimeout(MESSAGES_SEND_SCRIPT_MS),
-          maxResponseBytes: bridgeResponseLimit(MESSAGES_SEND_STDOUT_BYTES),
-        }
-      )
-    } catch (error) {
-      if (error instanceof SessionBridgeRefusal) {
-        // The script did not run to the send for these; a limit or a failed run may have sent.
-        if (
-          error.code === "automation_denied" ||
-          error.code === "unknown_script" ||
-          error.code === "invalid_request" ||
-          error.code === "unknown_op"
-        )
-          throw new WriteRefusedError(error.code)
-        throw new SessionBridgeOutcomeUnknownError(
-          "the session bridge stopped the Messages script after it started"
-        )
-      }
-      throw error
-    }
+    await send({
+      to: args.to,
+      service: args.service,
+      text: args.text,
+      idempotencyKey: request.idempotencyKey,
+    })
 
     const deadline = now() + confirmTimeoutMs
     for (;;) {

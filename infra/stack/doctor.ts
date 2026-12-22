@@ -45,6 +45,7 @@ import {
   type Env,
   type Platform,
   type StackConfig,
+  type Plane,
 } from "./config.ts"
 import {
   describePlaneDaemon,
@@ -52,6 +53,7 @@ import {
   planeHealth,
   PLANE_DAEMONS,
 } from "./plane-status.ts"
+import { loginReaderBinary } from "./messages-reader-agent.ts"
 import type { ReaderReply } from "./messages-reader-client.ts"
 import { describeListeners, listenersOn, type Exec } from "./ports.ts"
 import { tailscaleBin } from "./process-control.ts"
@@ -790,22 +792,32 @@ async function checkPlane(
   return checks
 }
 
-/** Where the plane puts the reader's socket: the owner's stack run dir (ADR 0017, decision 5). */
+/** Where the plane, and the login stack, put the reader's socket: the owner's stack run dir (ADR 0017, decision 5). */
 export const messagesReaderSocket = (env: Env, home: string): string =>
   `${stackDirOf("darwin", env, home)}/run/${MESSAGES_READER_DIR_NAME}/${MESSAGES_READER_SOCKET_NAME}`
 
 const MESSAGES_READER_INSTALLED_PATH = `${PLANE_ROOT}/${MESSAGES_READER_DIR_NAME}/${MESSAGES_READER_PRODUCT}`
 
 /**
- * The Messages reader (#1147, ADR 0017): the owner's login agent that reads chat.db. The check asks
+ * The Messages reader (#1147, ADR 0017): the owner's login agent that reads chat.db, installed by
+ * the plane plan on the split plane and by `pnpm install:messages-reader` on the login stack
+ * (#1381). The check asks
  * its socket for the `doctor` op, as the owner, and reports only what that answers: whether it can
  * open chat.db and four row counts, never an identifier or text. The id is `ports`, with no fix,
  * for the reason `checkPlane` gives: the report schema has no reader id or action yet. Not
  * installed is a warn, since reading Messages is opt in; the other failures do not stop the stack
  * (`startsWithoutIt`): the gate answers Messages calls `unavailable` until the owner fixes them.
  */
-async function checkMessagesReader(deps: DoctorDeps): Promise<Check> {
+async function checkMessagesReader(
+  deps: DoctorDeps,
+  plane: Plane
+): Promise<Check> {
   const label = "messages reader"
+  const split = plane === "split"
+  const install = "pnpm install:messages-reader"
+  const binary = split
+    ? MESSAGES_READER_INSTALLED_PATH
+    : loginReaderBinary(stackDirOf("darwin", deps.env, deps.home))
   const down = (summary: string): Check => ({
     ...fail("ports", `${label}: ${summary}`, undefined, MAC),
     startsWithoutIt: true,
@@ -819,22 +831,28 @@ async function checkMessagesReader(deps: DoctorDeps): Promise<Check> {
   if (reply.kind === "absent" && !installed)
     return warn(
       "ports",
-      `${label}: not installed (optional); add --messages-reader <path to eido-messages-reader> to the plane plan to read Messages`,
+      split
+        ? `${label}: not installed (optional); add --messages-reader <path to eido-messages-reader> to the plane plan to read Messages`
+        : `${label}: not installed (optional); run ${install} to read Messages`,
       undefined,
       MAC
     )
   if (reply.kind === "absent" || reply.kind === "down")
     return down(
-      `not running; log in as the owner and check ~/Library/Logs/eido-dev/messages-reader.err.log, or run the plane plan again`
+      `not running; log in as the owner and check ~/Library/Logs/eido-dev/messages-reader.err.log, or ${split ? "run the plane plan again" : `run ${install}`}`
     )
   if (reply.kind === "denied")
     return down(
-      "the socket refused this account; run the plane plan again to restore its directory's mode and ACL"
+      split
+        ? "the socket refused this account; run the plane plan again to restore its directory's mode and ACL"
+        : `the socket refused this account; run ${install}`
     )
   if (reply.kind === "malformed")
     return down("answered with something that is not a reader reply")
   const noAccess = down(
-    `no Full Disk Access; in System Settings > Privacy & Security > Full Disk Access, add and enable eido-messages-reader (${MESSAGES_READER_INSTALLED_PATH}), then run \`launchctl kickstart -k gui/$(id -u)/${MESSAGES_READER_LABEL}\``
+    split
+      ? `no Full Disk Access; in System Settings > Privacy & Security > Full Disk Access, add and enable eido-messages-reader (${binary}), then run \`launchctl kickstart -k gui/$(id -u)/${MESSAGES_READER_LABEL}\``
+      : `no Full Disk Access; run ${install}, which opens the setting, and turn on eido-messages-reader (${binary})`
   )
   const envelope = validateMessagesReaderResponse(reply.body)
   if (!envelope.ok)
@@ -931,11 +949,10 @@ export async function runDoctor(
     checkGmail(deps)
   )
   if (config !== undefined) {
-    if (config.plane === "split") {
+    if (config.plane === "split")
       checks.push(...(await checkPlane(deps, config)))
-      if (deps.platform === "darwin")
-        checks.push(await checkMessagesReader(deps))
-    }
+    if (deps.platform === "darwin")
+      checks.push(await checkMessagesReader(deps, config.plane))
     checks.push(...(await checkPorts(deps, config)))
   }
   return checks

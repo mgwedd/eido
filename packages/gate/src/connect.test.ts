@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs"
 import { createHash, generateKeyPairSync } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
+import { validateConnectorManifest } from "@eido/schemas"
 import type { Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -9,6 +11,10 @@ import {
   APPLE_AGENT_HINT,
   APPLE_HELPER_HINT,
   APPLE_REFUSED_HINT,
+  MESSAGES_NO_ACCESS_HINT,
+  MESSAGES_NOT_RUNNING_HINT,
+  MESSAGES_NOT_SET_UP_HINT,
+  MESSAGES_READY_LINE,
   connect as runConnect,
   openInBrowser,
 } from "./connect"
@@ -1420,13 +1426,60 @@ describe("connect things and apple-eventkit", () => {
   })
 })
 
+describe("connect messages", () => {
+  const messages = () => {
+    const committed: unknown = JSON.parse(
+      readFileSync(
+        new URL("../../schemas/manifests/messages.json", import.meta.url),
+        "utf8"
+      )
+    )
+    const checked = validateConnectorManifest(committed)
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    reviewed = { messages: checked.value }
+  }
+
+  it("turns Messages on with no credential and says to choose conversations", async () => {
+    messages()
+    probes = { messages: () => Promise.resolve("ok") }
+    expect(await connect(["messages"], env(), io())).toBe(0)
+    expect(questions).toEqual([])
+    expect(out).toEqual(["messages: healthy", MESSAGES_READY_LINE])
+    expect(
+      s.db
+        .prepare("SELECT enabled FROM connectors WHERE name = 'messages'")
+        .get()?.["enabled"]
+    ).toBe(1)
+  })
+
+  it.each([
+    ["auth_failed", "messages: open (auth_failed)", MESSAGES_NO_ACCESS_HINT],
+    [
+      "session_unavailable",
+      "messages: not reached (session_unavailable)",
+      MESSAGES_NOT_RUNNING_HINT,
+    ],
+  ] as const)("says what to do on %s", async (outcome, line, hint) => {
+    messages()
+    probes = { messages: () => Promise.resolve(outcome) }
+    expect(await connect(["messages"], env(), io())).toBe(1)
+    expect(out).toEqual([line, hint])
+  })
+
+  it("says to install the reader when the gate has none", async () => {
+    messages()
+    expect(await connect(["messages"], env(), io())).toBe(1)
+    expect(err[1]).toBe(MESSAGES_NOT_SET_UP_HINT)
+  })
+})
+
 describe("connect refusals", () => {
   it.each([[[]], [["dropbox"]], [["gmail", "extra"]]])(
     "prints usage for %j",
     async (args) => {
       expect(await connect(args, env(), io(), { vault })).toBe(2)
       expect(err).toEqual([
-        "usage: pnpm --filter @eido/gate connect <apns|gmail|gmail-read|drive|proton-mail|proton-calendar|simplefin|things|apple-eventkit>",
+        "usage: pnpm --filter @eido/gate connect <apns|gmail|gmail-read|drive|proton-mail|proton-calendar|simplefin|things|apple-eventkit|messages>",
       ])
     }
   )

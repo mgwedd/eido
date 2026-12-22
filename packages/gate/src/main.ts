@@ -37,6 +37,7 @@ import { thingsRunner } from "./internal/things/runner"
 import { createSessionBridge } from "./internal/session-bridge/client"
 import { sessionBridgeConfig } from "./internal/session-bridge/config"
 import { messagesReaderConfig } from "./internal/messages/config"
+import { directSenderFor } from "./internal/messages/direct-send"
 import type { MessagesReaderConfig } from "./internal/messages/config"
 import { createMessagesReader } from "./internal/messages/reader-client"
 import { approvedMessagesAllowlist } from "./internal/messages/allowlist"
@@ -1115,6 +1116,7 @@ export async function runGate(
     const appleTransport = createAppleTransport(appleRunner)
     const messagesTransport = createMessagesTransport({
       bridge: sessionBridge,
+      direct: directSenderFor(config),
       reader: messages,
       allowlist: () => approvedMessagesAllowlist(db).conversations,
     })
