@@ -59,6 +59,7 @@ export const VENDOR_LABELS: Readonly<Record<InferenceVendor, string>> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
   gemini: "Gemini",
+  lumo: "Lumo",
 }
 
 export const vendorHost = (vendor: InferenceVendor): string =>
@@ -146,11 +147,27 @@ export function fromRoutes(routes: GateInferenceRoutes): DraftBucket[] {
   }))
 }
 
+/** The one kind that can carry Proton mail to a vendor (ADR 0012, Lumo amendment). */
+const PROTON_MAIL_KIND: InferenceTaskKind = "digest.summarize"
+
+/**
+ * Whether a bucket sends mail from Proton Mail to a vendor: it takes that kind alone and has a
+ * vendor in its chain. Only then does the signed list name the source, so what the owner signs
+ * says which mail may leave.
+ */
+export const sendsProtonMail = (
+  bucket: Pick<DraftBucket, "kinds" | "provider" | "steps">
+): boolean =>
+  bucket.kinds.length === 1 &&
+  bucket.kinds[0] === PROTON_MAIL_KIND &&
+  vendorProviders(bucket).length > 0
+
 function wireBucket(bucket: DraftBucket): InferenceBucket {
   const limit = bucket.maxInputTokens.trim()
   return {
     name: bucket.name,
     kinds: [...bucket.kinds],
+    ...(sendsProtonMail(bucket) ? { sources: ["proton-mail"] } : {}),
     ...(limit === "" ? {} : { maxInputTokens: Number(limit) }),
     provider: wireProvider(bucket.provider),
     ...(bucket.steps.length === 0
@@ -180,11 +197,31 @@ export function newBucket(): DraftBucket {
   }
 }
 
+type VendorRules = Pick<
+  GateInferenceCapabilities,
+  "remoteEligibleKinds" | "protonMailVendors" | "vendors"
+>
+
+/** The vendors that may serve a bucket with these kinds, in the gate's order. */
+export function vendorsFor(
+  kinds: readonly InferenceTaskKind[],
+  capabilities: VendorRules
+): InferenceVendor[] {
+  if (kinds.every((kind) => capabilities.remoteEligibleKinds.includes(kind)))
+    return [...capabilities.vendors]
+  return kinds.length === 1 && kinds[0] === PROTON_MAIL_KIND
+    ? capabilities.vendors.filter((vendor) =>
+        capabilities.protonMailVendors.includes(vendor)
+      )
+    : []
+}
+
 /** A vendor provider to start from; the model is the owner's to type. */
 export function newVendorProvider(
-  capabilities: GateInferenceCapabilities
+  capabilities: VendorRules,
+  kinds: readonly InferenceTaskKind[]
 ): DraftVendor | undefined {
-  const vendor = capabilities.vendors[0]
+  const vendor = vendorsFor(kinds, capabilities)[0]
   return vendor === undefined
     ? undefined
     : { vendor, model: "", headroomProxy: false }
@@ -206,14 +243,16 @@ const isVendor = (provider: DraftProvider): provider is DraftVendor =>
   typeof provider !== "string"
 
 /** The vendor providers a bucket names, primary first. */
-const vendorProviders = (bucket: DraftBucket): DraftVendor[] =>
-  [bucket.provider, ...bucket.steps].filter(isVendor)
+const vendorProviders = (
+  bucket: Pick<DraftBucket, "provider" | "steps">
+): DraftVendor[] => [bucket.provider, ...bucket.steps].filter(isVendor)
 
 /** Kinds that may not leave this Mac, out of those a bucket takes. */
 export function localOnlyKinds(
   kinds: readonly InferenceTaskKind[],
-  capabilities: Pick<GateInferenceCapabilities, "remoteEligibleKinds">
+  capabilities: VendorRules
 ): InferenceTaskKind[] {
+  if (kinds.length > 0 && vendorsFor(kinds, capabilities).length > 0) return []
   return kinds.filter(
     (kind) => !capabilities.remoteEligibleKinds.includes(kind)
   )
@@ -274,6 +313,17 @@ export function bucketProblems(
   const blocked = localOnlyKinds(bucket.kinds, capabilities)
   if (blocked.length > 0 && vendorProviders(bucket).length > 0)
     problems.provider ??= `A vendor cannot serve ${blocked.join(", ")}. Remove the kind or use a provider on this Mac.`
+  const refused = vendorProviders(bucket).find(
+    ({ vendor }) => !vendorsFor(bucket.kinds, capabilities).includes(vendor)
+  )
+  if (blocked.length === 0 && bucket.kinds.length > 0 && refused !== undefined)
+    problems.provider ??= `${VENDOR_LABELS[refused.vendor]} cannot serve ${bucket.kinds.join(", ")}. Pick another vendor or a provider on this Mac.`
+  if (
+    vendorProviders(bucket).some(
+      ({ vendor, headroomProxy }) => vendor === "lumo" && headroomProxy
+    )
+  )
+    problems.provider ??= "Headroom cannot reach Lumo. Turn Headroom off."
   return problems
 }
 
@@ -362,11 +412,12 @@ export function removeAt<T>(items: readonly T[], index: number): T[] {
 /** The provider a segmented choice starts from. */
 export function providerFor(
   kind: ProviderKind,
-  capabilities: GateInferenceCapabilities,
-  current: DraftProvider
+  capabilities: VendorRules,
+  current: DraftProvider,
+  kinds: readonly InferenceTaskKind[]
 ): DraftProvider | undefined {
   if (kind === "vendor")
-    return isVendor(current) ? current : newVendorProvider(capabilities)
+    return isVendor(current) ? current : newVendorProvider(capabilities, kinds)
   return kind
 }
 

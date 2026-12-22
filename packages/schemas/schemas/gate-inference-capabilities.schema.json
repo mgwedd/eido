@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateInferenceCapabilities",
-  "description": "Body of GET /inference/capabilities on the phone listener (ADR 0012, escalation amendment): what the settings page may offer. remoteEligibleKinds is the gate's REMOTE_ELIGIBLE_KINDS, vendors the vendors it can call, keys whether each vendor has a key in the vault, and the two limits are the most buckets in a list and the most escalation steps in a bucket. Never carries a key.",
+  "description": "Body of GET /inference/capabilities on the phone listener (ADR 0012, escalation amendment): what the settings page may offer. remoteEligibleKinds is the gate's REMOTE_ELIGIBLE_KINDS, vendors the vendors it can call, protonMailVendors the vendors that may also summarize Proton mail, keys whether each vendor has a key in the vault, and the two limits are the most buckets in a list and the most escalation steps in a bucket. Never carries a key.",
   "type": "object",
   "properties": {
     "remoteEligibleKinds": {
@@ -9,6 +9,10 @@
       "items": { "$ref": "inference-task-kind.schema.json" }
     },
     "vendors": {
+      "type": "array",
+      "items": { "$ref": "inference-vendor.schema.json" }
+    },
+    "protonMailVendors": {
       "type": "array",
       "items": { "$ref": "inference-vendor.schema.json" }
     },
@@ -30,6 +34,7 @@
   "required": [
     "remoteEligibleKinds",
     "vendors",
+    "protonMailVendors",
     "keys",
     "maxBuckets",
     "maxEscalationSteps"

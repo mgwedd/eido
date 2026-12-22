@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { InferenceQueue } from "../inference/index"
+import type { InferenceQueue, MaterialOrigin } from "../inference/index"
 import { buildDigestLines, DIGEST_PROMPT_VERSION } from "./build"
 import {
   readDigest,
@@ -37,6 +37,11 @@ export interface DigestServiceOptions {
   /** Part of the cache key. Defaults to the module's `DIGEST_PROMPT_VERSION`. */
   promptVersion?: string
   now?: () => Date
+  /**
+   * Where a subject came from, when its text may leave the Mac (origin.ts). Asked at build time.
+   * Without it every build is local.
+   */
+  origin?: (subject: DigestSubject) => MaterialOrigin | undefined
   /** Called when a background build fails. The failed build stores nothing. */
   onError?: (error: unknown, subject: DigestSubject) => void
 }
@@ -149,7 +154,8 @@ export function createDigestService(
       queue,
       subject,
       config,
-      resume
+      resume,
+      options.origin?.(subject)
     )
     const row: StoredDigest = {
       key,

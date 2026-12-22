@@ -163,6 +163,11 @@ async function click(scope: ParentNode, name: string) {
   })
 }
 
+/** The vendor menu's choices, which open outside the page's own container. */
+const vendorChoices = () => [
+  ...document.querySelectorAll<HTMLElement>("[role=menuitemradio]"),
+]
+
 /** The nth input or select whose label reads `label`. */
 function field(label: string, nth = 0): HTMLInputElement & HTMLSelectElement {
   const labelled = [...container.querySelectorAll("label")].filter(
@@ -188,10 +193,19 @@ function typeInto(target: HTMLInputElement, value: string) {
   })
 }
 
-function choose(target: HTMLSelectElement, value: string) {
-  act(() => {
-    target.value = value
-    target.dispatchEvent(new Event("change", { bubbles: true }))
+async function openVendors() {
+  await act(async () => {
+    field("Vendor").click()
+    await tick(10)
+  })
+}
+
+async function chooseVendor(name: string) {
+  await act(async () => {
+    vendorChoices()
+      .find((item) => item.textContent === name)
+      ?.click()
+    await tick(10)
   })
 }
 
@@ -405,8 +419,15 @@ describe("editing a bucket", () => {
     await render()
     await pick("3, Extraction")
     await click(container, "Vendor")
-    expect(field("Vendor").value).toBe("anthropic")
-    choose(field("Vendor"), "openai")
+    expect(field("Vendor").textContent).toBe("Anthropic")
+    await openVendors()
+    expect(
+      vendorChoices().map((item) => [
+        item.textContent,
+        item.getAttribute("aria-checked"),
+      ])
+    ).toContainEqual(["Anthropic", "true"])
+    await chooseVendor("OpenAI")
     expect(container.textContent).toContain("api.openai.com")
     await apply()
     expect(text()).toContain(
@@ -490,17 +511,51 @@ describe("editing a bucket", () => {
     ])
   })
 
-  it("refuses a vendor step for a kind that stays on this Mac", async () => {
+  it("offers no vendor, first or as a step, for a kind that stays on this Mac", async () => {
     stubGate()
     await render()
     await pick("2, Private asks")
     expect(button(container, "Vendor").disabled).toBe(true)
     await click(container, "Add step")
-    await apply()
-    expect(text()).toContain(
-      "A vendor cannot serve ask.plan, ask.answer. Remove the kind or use a provider on this Mac."
+    const step = container.querySelector('[aria-label="Step 1 provider"]')
+    if (step === null) throw new Error("no step group")
+    expect(button(step, "Vendor").disabled).toBe(true)
+    expect(button(step, "Apple on-device").getAttribute("aria-pressed")).toBe(
+      "true"
     )
-    expect(bar()).toBeNull()
+  })
+
+  it("offers Lumo alone for Proton mail summaries, says what leaves, and signs the source", async () => {
+    const gate = stubGate(emptyRoutes, {
+      "GET /inference/capabilities": () =>
+        json(200, { ...capabilities, remoteEligibleKinds: ["ask.plan"] }),
+    })
+    await render()
+    await click(container, "Add bucket")
+    typeInto(field("Name"), "Proton mail")
+    await click(container, "digest.summarize")
+    expect(text()).not.toContain("Sends mail from Proton Mail only")
+    await click(container, "Vendor")
+    await openVendors()
+    expect(vendorChoices().map((item) => item.textContent)).toEqual(["Lumo"])
+    await chooseVendor("Lumo")
+    expect(text()).toContain("Sends mail from Proton Mail only")
+    expect(text()).toContain("Headroom cannot reach Lumo.")
+    // A second kind would widen what the signature covers, so none can join it.
+    expect(button(container, "ask.plan").disabled).toBe(true)
+    expect(button(container, "ask.answer").disabled).toBe(true)
+    typeInto(field("Model"), "lumo-example")
+    await apply()
+    await click(container, "Review and sign")
+    await sign()
+    expect(sentList(gate).buckets).toStrictEqual([
+      {
+        name: "Proton mail",
+        kinds: ["digest.summarize"],
+        sources: ["proton-mail"],
+        provider: { vendor: "lumo", model: "lumo-example" },
+      },
+    ])
   })
 
   it("drops unapplied edits on Discard", async () => {
@@ -934,7 +989,8 @@ describe("vendor keys", () => {
     await render()
     await pick("3, Extraction")
     await click(container, "Vendor")
-    choose(field("Vendor"), "gemini")
+    await openVendors()
+    await chooseVendor("Gemini")
     const note = container.querySelector<HTMLElement>('[role="status"] button')
     expect(note?.textContent).toBe("Set key")
     await act(async () => {
@@ -949,7 +1005,8 @@ describe("vendor keys", () => {
     await render()
     await pick("3, Extraction")
     await click(container, "Add step")
-    choose(field("Vendor"), "openai")
+    await openVendors()
+    await chooseVendor("OpenAI")
     expect(text()).toContain(
       "No OpenAI key is set. Requests fall through to the next step until you set one."
     )
@@ -960,7 +1017,8 @@ describe("vendor keys", () => {
     await render(true)
     await pick("3, Extraction")
     await click(container, "Vendor")
-    choose(field("Vendor"), "openai")
+    await openVendors()
+    await chooseVendor("OpenAI")
     await act(async () => {
       container.querySelector<HTMLElement>('[role="status"] button')?.click()
       await tick(10)

@@ -20,9 +20,16 @@ import type { RateState, RateWindow } from "../rate-limit"
 import { isDeterministicSensitive } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
 import type { Vault } from "../vault/vault"
-import { REMOTE_ELIGIBLE_KINDS, approvedInferenceRoutes } from "./assignments"
+import {
+  PROTON_MAIL_KIND,
+  PROTON_MAIL_VENDORS,
+  REMOTE_ELIGIBLE_KINDS,
+  approvedInferenceRoutes,
+  isProtonMailBucket,
+} from "./assignments"
 import { HeadroomTimeout, headroomExchange, resolveMarkers } from "./headroom"
 import type { HeadroomAddress } from "./headroom"
+import { maskTexts, restoreJson } from "./masking"
 import { vendorKeyEntry } from "./vendor-key"
 import { outgoingTexts, parseVendorReply, vendorRequest } from "./vendors"
 import type { VendorReply, VendorRequest } from "./vendors"
@@ -43,6 +50,9 @@ type Limits = {
 /** The per-kind limits in code (ADR 0012 decision 5). A remote-eligible kind needs an entry. */
 const LIMITS: Readonly<Partial<Record<InferenceTaskKind, Limits>>> = {
   "ask.plan": { maxMessageBytes: 4 * 1024, perHour: 60 },
+  // One section of a Proton mail thread: core's section budget is 2,000 tokens at three
+  // characters each, so this holds a whole section of any script.
+  "digest.summarize": { maxMessageBytes: 24 * 1024, perHour: 60 },
 }
 
 /** Most bytes of system text plus schema instruction around the messages. */
@@ -193,7 +203,16 @@ function writeRecord(db: DatabaseSync, call: CallRecord): void {
 type Vendor = Extract<InferenceBucket["provider"], { vendor: string }>
 
 type Plan =
-  | { ok: true; bucket: InferenceBucket; provider: Vendor; limits: Limits }
+  | {
+      ok: true
+      bucket: InferenceBucket
+      provider: Vendor
+      limits: Limits
+      /** What the vendor gets: the request itself, or its masked copy for Proton mail. */
+      outgoing: GateInferenceRemoteRequest
+      /** Turns the vendor's reply text back into what core asked about. */
+      restore: (text: string) => string
+    }
   | { ok: false; reason: RefusalReason; bucket?: string }
 
 function isVendor(provider: InferenceBucket["provider"]): provider is Vendor {
@@ -203,9 +222,63 @@ function isVendor(provider: InferenceBucket["provider"]): provider is Vendor {
 const bytes = (text: string) => Buffer.byteLength(text, "utf8")
 
 /**
+ * Whether a bucket is for this request. A request about Proton mail goes only to the Proton mail
+ * bucket, and that bucket takes nothing else, so neither can stand in for the other.
+ */
+function takes(
+  bucket: InferenceBucket,
+  request: GateInferenceRemoteRequest
+): boolean {
+  return (
+    bucket.kinds.includes(request.kind) &&
+    (request.origin !== undefined) === isProtonMailBucket(bucket)
+  )
+}
+
+/** Whether `vendor` may get this request, asked again here though the signed list was checked. */
+function vendorMayTake(
+  vendor: Vendor["vendor"],
+  request: GateInferenceRemoteRequest
+): boolean {
+  return request.origin === undefined
+    ? REMOTE_ELIGIBLE_KINDS.includes(request.kind)
+    : PROTON_MAIL_VENDORS.includes(vendor)
+}
+
+/** The masked copy of a Proton mail request and the way back; any other request goes as it is. */
+function prepareOutgoing(
+  request: GateInferenceRemoteRequest,
+  sensitivity: SensitivityConfig
+): Pick<Extract<Plan, { ok: true }>, "outgoing" | "restore"> {
+  const { origin, ...rest } = request
+  if (origin === undefined)
+    return { outgoing: request, restore: (text) => text }
+  const masked = maskTexts(
+    request.messages.map((message) => message.content),
+    origin.names,
+    sensitivity.patterns
+  )
+  return {
+    outgoing: {
+      ...rest,
+      messages: request.messages.map((message, index) => ({
+        role: message.role,
+        content: masked.texts[index] ?? "",
+      })),
+    },
+    restore: (text) =>
+      request.jsonSchema === undefined
+        ? masked.restore(text)
+        : restoreJson(text, masked.restore),
+  }
+}
+
+/**
  * The refusals that need no I/O, in order: the kind, the signed list, the assignment, the
  * bucket's token filter, the named step, the size, then the sensitivity rules. The first bucket that lists the kind
- * and whose filter the request fits is the match; a filter only narrows.
+ * and whose filter the request fits is the match; a filter only narrows. The sensitivity rules
+ * run on the text as it would be sent: for Proton mail that is after masking, so what they still
+ * match is a pattern masking missed or a health, legal or money term, and that mail stays local.
  */
 function plan(
   db: DatabaseSync,
@@ -213,7 +286,11 @@ function plan(
   sensitivity: SensitivityConfig
 ): Plan {
   const limits = LIMITS[request.kind]
-  if (!REMOTE_ELIGIBLE_KINDS.includes(request.kind) || limits === undefined)
+  const eligible =
+    request.origin === undefined
+      ? REMOTE_ELIGIBLE_KINDS.includes(request.kind)
+      : request.kind === PROTON_MAIL_KIND
+  if (!eligible || limits === undefined)
     return { ok: false, reason: "kind_not_eligible" }
   let buckets: readonly InferenceBucket[]
   try {
@@ -221,9 +298,7 @@ function plan(
   } catch {
     return { ok: false, reason: "routes_unverified" }
   }
-  const listing = buckets.filter((bucket) =>
-    bucket.kinds.includes(request.kind)
-  )
+  const listing = buckets.filter((bucket) => takes(bucket, request))
   if (listing.length === 0) return { ok: false, reason: "no_assignment" }
   const texts = outgoingTexts(request)
   const messageBytes = request.messages.reduce(
@@ -243,16 +318,25 @@ function plan(
   const provider = [bucket.provider, ...(bucket.escalateTo ?? [])][
     request.step ?? 0
   ]
-  if (provider === undefined || !isVendor(provider))
+  if (
+    provider === undefined ||
+    !isVendor(provider) ||
+    !vendorMayTake(provider.vendor, request)
+  )
     return { ok: false, reason: "no_assignment", bucket: bucket.name }
   if (
     messageBytes > limits.maxMessageBytes ||
     totalBytes - messageBytes > MAX_FRAMING_BYTES
   )
     return { ok: false, reason: "too_large", bucket: bucket.name }
-  if (texts.some((text) => isDeterministicSensitive(text, sensitivity)))
+  const { outgoing, restore } = prepareOutgoing(request, sensitivity)
+  if (
+    outgoingTexts(outgoing).some((text) =>
+      isDeterministicSensitive(text, sensitivity)
+    )
+  )
     return { ok: false, reason: "sensitive", bucket: bucket.name }
-  return { ok: true, bucket, provider, limits }
+  return { ok: true, bucket, provider, limits, outgoing, restore }
 }
 
 type Exchange =
@@ -490,7 +574,7 @@ export function createRemoteInference(
         decision.reason,
         decision.bucket === undefined ? undefined : { bucket: decision.bucket }
       )
-    const { bucket, provider, limits } = decision
+    const { bucket, provider, limits, outgoing, restore } = decision
     const named = {
       bucket: bucket.name,
       vendor: provider.vendor,
@@ -518,14 +602,14 @@ export function createRemoteInference(
     const vendorReq = vendorRequest(
       provider.vendor,
       provider.model,
-      request,
+      outgoing,
       key
     )
     const outcome = await send(
       provider,
       provider.headroomProxy === true,
       vendorReq,
-      outgoingTexts(request)
+      outgoingTexts(outgoing)
     )
     const audit = {
       ...named,
@@ -543,22 +627,23 @@ export function createRemoteInference(
       return failureReply(reason)
     }
     if (!outcome.result.ok) return failed(outcome.result.reason)
-    const text = outcome.text ?? outcome.result.reply.text
+    const text = restore(outcome.text ?? outcome.result.reply.text)
+    const { inputTokens, outputTokens } = outcome.result.reply
     const reply: GateInferenceRemoteReply = {
       text,
       bucket: bucket.name,
       vendor: provider.vendor,
       model: provider.model,
-      inputTokens: outcome.result.reply.inputTokens,
-      outputTokens: outcome.result.reply.outputTokens,
+      ...(inputTokens === undefined ? {} : { inputTokens }),
+      ...(outputTokens === undefined ? {} : { outputTokens }),
     }
     if (!validateGateInferenceRemoteReply(reply).ok)
       return failed("invalid_reply")
     finish({
       ...audit,
       replySha256: createHash("sha256").update(text, "utf8").digest("hex"),
-      inputTokens: reply.inputTokens,
-      outputTokens: reply.outputTokens,
+      inputTokens: inputTokens ?? null,
+      outputTokens: outputTokens ?? null,
       outcome: "ok",
     })
     return { status: 200, body: reply }

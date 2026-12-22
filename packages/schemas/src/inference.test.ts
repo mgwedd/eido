@@ -131,7 +131,23 @@ describe("inference buckets", () => {
     )
   })
 
-  it("refuses a source filter: sensitivity and source are not filter vocabulary", () => {
+  it("takes Proton Mail as the one source, and no other", () => {
+    const mail = { ...bucket, kinds: ["digest.summarize"] }
+    expect(
+      validateInferenceBucket({ ...mail, sources: ["proton-mail"] }).ok
+    ).toBe(true)
+    for (const sources of [
+      [],
+      ["gmail"],
+      ["messages"],
+      ["files"],
+      ["proton-mail", "proton-mail"],
+      "proton-mail",
+    ])
+      expect(
+        validateInferenceBucket({ ...mail, sources }).ok,
+        JSON.stringify(sources)
+      ).toBe(false)
     expect(validateInferenceBucket({ ...bucket, source: "mail" }).ok).toBe(
       false
     )
@@ -180,6 +196,7 @@ describe("GateInferenceCapabilities", () => {
   const capabilities = {
     remoteEligibleKinds: ["ask.plan"],
     vendors: ["anthropic"],
+    protonMailVendors: ["lumo"],
     keys: [{ vendor: "anthropic", set: true }],
     maxBuckets: 16,
     maxEscalationSteps: 2,
@@ -217,6 +234,7 @@ describe("the vendor host constant", () => {
       anthropic: "api.anthropic.com",
       openai: "api.openai.com",
       gemini: "generativelanguage.googleapis.com",
+      lumo: "lumo-api.proton.me",
     })
   })
 
@@ -364,5 +382,29 @@ describe("the remote call shapes", () => {
     expect(
       validateGateInferenceRemoteReply({ ...reply, inputTokens: -1 }).ok
     ).toBe(false)
+    // Lumo's API does not document usage counts, so a reply may leave them out.
+    const { text, bucket: name, vendor, model } = reply
+    expect(
+      validateGateInferenceRemoteReply({ text, bucket: name, vendor, model }).ok
+    ).toBe(true)
+  })
+
+  it("takes a Proton mail origin with names, and no other source", () => {
+    const mail = {
+      ...request,
+      kind: "digest.summarize",
+      origin: { source: "proton-mail", names: ["Dana Example"] },
+    }
+    expect(validateGateInferenceRemoteRequest(mail).ok).toBe(true)
+    for (const origin of [
+      { source: "gmail", names: [] },
+      { source: "proton-mail" },
+      { source: "proton-mail", names: [""] },
+      { source: "proton-mail", names: [], vendor: "lumo" },
+    ])
+      expect(
+        validateGateInferenceRemoteRequest({ ...mail, origin }).ok,
+        JSON.stringify(origin)
+      ).toBe(false)
   })
 })

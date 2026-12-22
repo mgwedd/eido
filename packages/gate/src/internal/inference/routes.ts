@@ -20,6 +20,7 @@ import {
   MAX_BUCKETS,
   MAX_ESCALATION_STEPS,
   prepareInferenceRoutes,
+  PROTON_MAIL_VENDORS,
   REMOTE_ELIGIBLE_KINDS,
   setInferenceRoutes,
 } from "./assignments"
@@ -106,6 +107,7 @@ export async function getInferenceCapabilities(
     const body: GateInferenceCapabilities = {
       remoteEligibleKinds: [...REMOTE_ELIGIBLE_KINDS],
       vendors: [...VENDORS],
+      protonMailVendors: [...PROTON_MAIL_VENDORS],
       keys,
       maxBuckets: MAX_BUCKETS,
       maxEscalationSteps: MAX_ESCALATION_STEPS,

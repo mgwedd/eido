@@ -122,6 +122,7 @@ const MODELS: GateSettingsModels = {
 const CAPABILITIES: GateInferenceCapabilities = {
   remoteEligibleKinds: ["digest.summarize"],
   vendors: ["anthropic"],
+  protonMailVendors: [],
   keys: [{ vendor: "anthropic", set: true }],
   maxBuckets: 8,
   maxEscalationSteps: 3,

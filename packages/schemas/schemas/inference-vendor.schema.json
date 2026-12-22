@@ -3,5 +3,5 @@
   "title": "InferenceVendor",
   "description": "A remote model vendor the gate may call (ADR 0012, decision 9). Each has exactly one host, listed in INFERENCE_VENDOR_HOSTS.",
   "type": "string",
-  "enum": ["anthropic", "openai", "gemini"]
+  "enum": ["anthropic", "openai", "gemini", "lumo"]
 }

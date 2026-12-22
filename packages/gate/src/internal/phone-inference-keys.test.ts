@@ -378,11 +378,13 @@ describe("GET /inference/capabilities on the phone listener", () => {
       ok: true,
       value: {
         remoteEligibleKinds: ["ask.plan"],
-        vendors: ["anthropic", "openai", "gemini"],
+        vendors: ["anthropic", "openai", "gemini", "lumo"],
+        protonMailVendors: ["lumo"],
         keys: [
           { vendor: "anthropic", set: false },
           { vendor: "openai", set: false },
           { vendor: "gemini", set: false },
+          { vendor: "lumo", set: false },
         ],
         maxBuckets: 16,
         maxEscalationSteps: 2,
@@ -400,6 +402,7 @@ describe("GET /inference/capabilities on the phone listener", () => {
       { vendor: "anthropic", set: false },
       { vendor: "openai", set: true },
       { vendor: "gemini", set: true },
+      { vendor: "lumo", set: false },
     ])
     expect(leaks(reply, KEY)).toBe(false)
     expect(leaks(reply, OTHER_KEY)).toBe(false)
@@ -410,6 +413,7 @@ describe("GET /inference/capabilities on the phone listener", () => {
     const reply = await read(await signIn())
     const checked = validateGateInferenceCapabilities(reply.body)
     expect(checked.ok && checked.value.keys.map((k) => k.set)).toEqual([
+      false,
       false,
       false,
       false,

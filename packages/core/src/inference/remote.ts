@@ -4,6 +4,7 @@ import type {
   GateInferenceRoutes,
 } from "@eido/schemas"
 import { estimateTokens } from "./budget"
+import { newBoundary, renderContent } from "./fence"
 import type {
   CompleteOptions,
   InferenceRequest,
@@ -52,10 +53,18 @@ export class RemoteRequestRefusedError extends Error {
   }
 }
 
+/** Whether `req` is the one request that may carry material: a Proton mail summary. */
+export const carriesProtonMail = (req: InferenceRequest): boolean =>
+  req.kind === "digest.summarize" && req.origin?.source === "proton-mail"
+
 /**
  * The gate request for `req`, or a `RemoteRequestRefusedError`. Every message must be a plain
  * string: an array of parts is refused even when each part is text, because a block is only
  * known by its type and vendor APIs take strings, so the token-level fence cannot protect it.
+ * The one exception is a Proton mail summary (ADR 0012, Lumo amendment): its blocks are written
+ * inside a fresh random boundary, as the local model reads them. A mail that talks the remote
+ * model round can spoil only its own summary: the reply is parsed as summary lines and nothing
+ * else, and no tool is offered.
  * `step` names which provider of the matching bucket answers (0 is its `provider`, n is
  * `escalateTo[n - 1]`); step 0 is left off the wire, where it is the default.
  */
@@ -70,19 +79,28 @@ export function toRemoteRequest(
     throw new RemoteRequestRefusedError("token-probabilities")
   }
   const messages: GateInferenceRemoteRequest["messages"] = []
+  const boundary = newBoundary()
   for (const message of req.messages) {
-    if (typeof message.content !== "string") {
+    if (typeof message.content !== "string" && !carriesProtonMail(req)) {
       throw new RemoteRequestRefusedError("fenced-material")
     }
     if (message.role === "tool") {
       throw new RemoteRequestRefusedError("tool-message")
     }
-    messages.push({ role: message.role, content: message.content })
+    messages.push({
+      role: message.role,
+      content: renderContent(message.content, boundary, (span) => span),
+    })
   }
   return {
     kind: req.kind,
     system: req.system,
     messages,
+    ...(req.origin === undefined || !carriesProtonMail(req)
+      ? {}
+      : {
+          origin: { source: req.origin.source, names: [...req.origin.names] },
+        }),
     ...(req.jsonSchema === undefined ? {} : { jsonSchema: req.jsonSchema }),
     ...(req.maxTokens === undefined ? {} : { maxTokens: req.maxTokens }),
     ...(step === 0 ? {} : { step }),
@@ -122,13 +140,17 @@ function resultOf(
     request.system,
     ...request.messages.map((message) => message.content),
   ].join("")
+  const estimatedPromptTokens = estimateTokens(promptText)
   return {
     text: reply.text,
-    estimatedPromptTokens: estimateTokens(promptText),
-    reportedPromptTokens: reply.inputTokens,
+    estimatedPromptTokens,
+    // A vendor that reports no counts leaves the estimate as the only number there is.
+    reportedPromptTokens: reply.inputTokens ?? estimatedPromptTokens,
     truncationSuspected: false,
     finishReason:
-      request.maxTokens !== undefined && reply.outputTokens >= request.maxTokens
+      request.maxTokens !== undefined &&
+      reply.outputTokens !== undefined &&
+      reply.outputTokens >= request.maxTokens
         ? "length"
         : "stop",
   }

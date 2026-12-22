@@ -1,4 +1,4 @@
-import type { InferenceTaskKind } from "@eido/schemas"
+import type { InferenceSource, InferenceTaskKind } from "@eido/schemas"
 import type { PromptPart } from "./fence"
 
 // Types for the model clients. Inference is local by default (ADR 0012): the llama-server client
@@ -52,6 +52,16 @@ export interface ToolDef {
   }
 }
 
+/**
+ * Where a request's material came from, set only on a section of a Proton mail thread to
+ * summarize (ADR 0012, Lumo amendment). Without it no material leaves the Mac.
+ */
+export interface MaterialOrigin {
+  source: InferenceSource
+  /** The names of the people on the thread, for the gate to replace. */
+  names: readonly string[]
+}
+
 export interface InferenceRequest {
   /** What the call is for. The router picks the provider by it; every call site names one. */
   kind: InferenceTaskKind
@@ -60,6 +70,8 @@ export interface InferenceRequest {
   /** Stable and ordered; part of the prefix. */
   tools?: ToolDef[]
   messages: ChatMessage[]
+  /** Names the material's source when it may leave the Mac. The local client ignores it. */
+  origin?: MaterialOrigin
   /** JSON-schema mode: the server turns the schema into a grammar. */
   jsonSchema?: Record<string, unknown>
   /** Defaults to `maxReplyTokens`. */

@@ -98,6 +98,7 @@ import { localOnly } from "./inference/queue"
 import type { InferenceQueue } from "./inference/queue"
 import type { ModelClient } from "./inference/types"
 import { createDigestService } from "./digest/service"
+import { protonMailOrigin } from "./digest/origin"
 import type { DigestService } from "./digest/service"
 import { scheduleIngestedDigests } from "./digest/ingest"
 import type { IndexedDocument } from "./index/ingest"
@@ -1224,6 +1225,13 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             queue,
             modelId,
             config: { sectionTokens: config.api.digest.sectionTokens },
+            origin: (subject) =>
+              protonMailOrigin(
+                db,
+                subject,
+                (config.api.replies ?? derivedRepliesConfig(accounts.list()))
+                  ?.me ?? []
+              ),
             onError: (error) =>
               log("digest_build_failed", {
                 reason:

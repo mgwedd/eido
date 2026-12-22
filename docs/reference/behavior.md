@@ -39,7 +39,8 @@ Settings named here are explained in [settings.md](settings.md). When something 
 
 - Every request runs on the local model (llama-server under a LaunchAgent on the Mac) unless all of these hold: the task kind is on the remote-eligible list in code, you signed an assignment for it, and the request goes through the gate (`docs/adr/0012-remote-inference-buckets.md`, `docs/adr/0014-google-stays-on-rest.md` for the Google boundary).
 - With no signed assignment, every request runs locally. This is the shipped state.
-- Mail, calendar, file, finance and message content, and any fenced material, never go to a remote model, whatever the assignment says.
+- Mail, calendar, file, finance and message content, and any fenced material, never go to a remote model, whatever the assignment says, with one exception that you turn on yourself:
+  - One kind of mail can leave the Mac, and only if you sign for it: a bucket for `digest.summarize` with Lumo as its vendor sends sections of Proton Mail threads to Lumo to be summarized. The gate first swaps names, addresses, phone numbers, links, codes and long numbers for random labels and puts them back in the reply. Mail from Gmail, threads with another Proton user on them, mail to yourself, attachments, and any section that uses a word on the health, legal or money list stay on the Mac. A person named only in the text of the mail is not masked. Masked mail travels under TLS and Proton's servers read it, as with any plain API call.
 - Models and the llama LaunchAgent are managed from Admin, Model or with `pnpm --filter @eido/infra llama` (`infra/llama-server.md`). A model must pass the chat template check before it is used.
 - Text read from outside (mail bodies, web pages, messages) is treated as untrusted when it reaches a model. How well that holds is measured in `docs/injection-eval.md` and `docs/eval.md`.
 

@@ -1,7 +1,7 @@
 import { INFERENCE_VENDOR_HOSTS } from "@eido/schemas"
 import type { GateInferenceRemoteRequest, InferenceVendor } from "@eido/schemas"
 
-// The wire formats of the three vendors the gate may call (ADR 0012, decision 6). One adapter
+// The wire formats of the vendors the gate may call (ADR 0012, decision 6). One adapter
 // per vendor builds the request (URL, key header, body) and reads the reply. The host comes from
 // `INFERENCE_VENDOR_HOSTS`, the one list `infra/host/egress.ts` also reads, so a request can
 // only name a host the pf allowlist opens.
@@ -17,11 +17,14 @@ export type VendorRequest = {
   body: string
 }
 
-/** What a vendor reply holds that the gate returns: the text and the vendor's token counts. */
+/**
+ * What a vendor reply holds that the gate returns: the text and the vendor's token counts. A
+ * count the vendor does not report is undefined, never a guess.
+ */
 export type VendorReply = {
   text: string
-  inputTokens: number
-  outputTokens: number
+  inputTokens: number | undefined
+  outputTokens: number | undefined
 }
 
 /** The reply token cap when the request names none; the schema allows up to 8192. */
@@ -40,7 +43,7 @@ function count(value: unknown): number | undefined {
 /**
  * The system text, with the JSON Schema the reply must follow appended as an instruction. The
  * vendors' own structured-output features differ in the schemas they accept; an instruction is
- * the same on all three, and core parses the reply with its own schema either way.
+ * the same on all of them, and core parses the reply with its own schema either way.
  */
 function systemText(request: GateInferenceRemoteRequest): string {
   if (request.jsonSchema === undefined) return request.system
@@ -141,6 +144,40 @@ function geminiRequest(
   }
 }
 
+/**
+ * Lumo's API is a Chat Completions dialect: it takes `max_tokens`, not `max_completion_tokens`.
+ * `json_object` holds the reply to JSON; the schema itself goes in the system text, as for every
+ * vendor. TLS protects the request on its way. Proton's servers read it, as they do any plain API
+ * call: the client-side encryption of Proton's own Lumo apps is not part of this API.
+ */
+function lumoRequest(
+  model: string,
+  request: GateInferenceRemoteRequest,
+  key: string
+): VendorRequest {
+  const system = systemText(request)
+  return {
+    vendor: "lumo",
+    host: INFERENCE_VENDOR_HOSTS.lumo,
+    path: "/v1/chat/completions",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${key}`,
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+      ...(request.jsonSchema === undefined
+        ? {}
+        : { response_format: { type: "json_object" } }),
+      messages: [
+        ...(system === "" ? [] : [{ role: "system", content: system }]),
+        ...request.messages,
+      ],
+    }),
+  }
+}
+
 /** Builds the request for `vendor`. The model name is already limited to a safe path segment. */
 export function vendorRequest(
   vendor: InferenceVendor,
@@ -155,6 +192,8 @@ export function vendorRequest(
       return openaiRequest(model, request, key)
     case "gemini":
       return geminiRequest(model, request, key)
+    case "lumo":
+      return lumoRequest(model, request, key)
   }
 }
 
@@ -214,6 +253,22 @@ function geminiReply(body: Record<string, unknown>): VendorReply | undefined {
   return { text: texts.join(""), inputTokens, outputTokens }
 }
 
+/** Proton's API guide does not document usage counts, so a reply without them is still a reply. */
+function lumoReply(body: Record<string, unknown>): VendorReply | undefined {
+  const choices = body["choices"]
+  if (!Array.isArray(choices)) return undefined
+  const first: unknown = choices[0]
+  if (!isRecord(first) || !isRecord(first["message"])) return undefined
+  const text = first["message"]["content"]
+  if (typeof text !== "string") return undefined
+  const usage = isRecord(body["usage"]) ? body["usage"] : {}
+  return {
+    text,
+    inputTokens: count(usage["prompt_tokens"]),
+    outputTokens: count(usage["completion_tokens"]),
+  }
+}
+
 /** Reads the vendor's reply body; undefined when it does not have the vendor's shape. */
 export function parseVendorReply(
   vendor: InferenceVendor,
@@ -227,5 +282,7 @@ export function parseVendorReply(
       return openaiReply(body)
     case "gemini":
       return geminiReply(body)
+    case "lumo":
+      return lumoReply(body)
   }
 }

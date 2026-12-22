@@ -51,6 +51,7 @@ export type {
   CompleteOptions,
   FinishReason,
   InferenceRequest,
+  MaterialOrigin,
   InferenceResult,
   ModelClient,
   ModelClientDeps,

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateInferenceRemoteRequest",
-  "description": "Body of POST /inference/remote on the data-plane socket (ADR 0012, decision 6): one model call core asks the gate to make for a task kind. Plain strings only; a request with fenced material is never sent. The gate checks the kind, the signed bucket list, size, rate and sensitivity before it calls a vendor.",
+  "description": "Body of POST /inference/remote on the data-plane socket (ADR 0012, decision 6): one model call core asks the gate to make for a task kind. Plain strings only. A request with fenced material is never sent, except one section of a Proton mail thread to summarize, which carries origin. The gate checks the kind, the signed bucket list, size, rate and sensitivity before it calls a vendor.",
   "type": "object",
   "properties": {
     "kind": { "$ref": "inference-task-kind.schema.json" },
@@ -23,6 +23,20 @@
     "jsonSchema": {
       "type": "object",
       "description": "A JSON Schema the reply must follow. Core still parses the reply with its own schema."
+    },
+    "origin": {
+      "type": "object",
+      "description": "Set only on a Proton mail summary (ADR 0012, Lumo amendment): the source core read the material from, and the names of the people on the thread. The gate replaces the names before it sends anything and never sends this field.",
+      "properties": {
+        "source": { "$ref": "inference-source.schema.json" },
+        "names": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "type": "string", "minLength": 1, "maxLength": 320 }
+        }
+      },
+      "required": ["source", "names"],
+      "additionalProperties": false
     },
     "maxTokens": { "type": "integer", "minimum": 1, "maximum": 8192 },
     "step": {

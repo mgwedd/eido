@@ -20,6 +20,7 @@ import {
   summarize,
   toRoutes,
   toggleKind,
+  vendorsFor,
   type DraftBucket,
 } from "@/lib/admin/inference"
 import { FAKE_ASSERTION, FakeCredential, stubPasskey } from "./admin-webauthn"
@@ -81,6 +82,58 @@ describe("the draft and the wire list", () => {
 
   it("keys each new bucket on its own", () => {
     expect(newBucket().key).not.toBe(newBucket().key)
+  })
+})
+
+describe("Proton mail summaries", () => {
+  const strict = {
+    ...capabilities,
+    remoteEligibleKinds: ["ask.plan" as const],
+  }
+  const lumo = {
+    vendor: "lumo",
+    model: "lumo-example",
+    headroomProxy: false,
+  } as const
+  const mail = bucket({ kinds: ["digest.summarize"], provider: lumo })
+
+  it("offers every vendor for an eligible kind, Lumo alone for summaries, none otherwise", () => {
+    expect(vendorsFor(["ask.plan"], strict)).toStrictEqual(strict.vendors)
+    expect(vendorsFor(["digest.summarize"], strict)).toStrictEqual(["lumo"])
+    expect(vendorsFor(["ask.answer"], strict)).toStrictEqual([])
+    expect(vendorsFor(["digest.summarize", "ask.plan"], strict)).toStrictEqual(
+      []
+    )
+  })
+
+  it("names the source on the wire only when a vendor is in the chain", () => {
+    expect(toRoutes([mail]).buckets[0]?.sources).toStrictEqual(["proton-mail"])
+    expect(
+      toRoutes([bucket({ kinds: ["digest.summarize"] })]).buckets[0]
+    ).not.toHaveProperty("sources")
+    expect(
+      toRoutes([bucket({ kinds: ["ask.plan"], provider: lumo })]).buckets[0]
+    ).not.toHaveProperty("sources")
+  })
+
+  it("accepts Lumo and refuses another vendor or Headroom for them", () => {
+    expect(bucketProblems(mail, [], strict)).toStrictEqual({})
+    expect(
+      bucketProblems(
+        { ...mail, provider: { ...lumo, vendor: "openai" } },
+        [],
+        strict
+      ).provider
+    ).toBe(
+      "OpenAI cannot serve digest.summarize. Pick another vendor or a provider on this Mac."
+    )
+    expect(
+      bucketProblems(
+        { ...mail, provider: { ...lumo, headroomProxy: true } },
+        [],
+        strict
+      ).provider
+    ).toBe("Headroom cannot reach Lumo. Turn Headroom off.")
   })
 })
 
@@ -282,7 +335,7 @@ describe("editing helpers", () => {
   })
 
   it("starts a vendor from the first the gate offers, and keeps the one in place", () => {
-    expect(providerFor("vendor", capabilities, "local")).toStrictEqual({
+    expect(providerFor("vendor", capabilities, "local", [])).toStrictEqual({
       vendor: "anthropic",
       model: "",
       headroomProxy: false,
@@ -292,11 +345,11 @@ describe("editing helpers", () => {
       model: "g-1",
       headroomProxy: true,
     } as const
-    expect(providerFor("vendor", capabilities, current)).toBe(current)
+    expect(providerFor("vendor", capabilities, current, [])).toBe(current)
     expect(
-      providerFor("vendor", { ...capabilities, vendors: [] }, "local")
+      providerFor("vendor", { ...capabilities, vendors: [] }, "local", [])
     ).toBeUndefined()
-    expect(providerFor("apple-on-device", capabilities, current)).toBe(
+    expect(providerFor("apple-on-device", capabilities, current, [])).toBe(
       "apple-on-device"
     )
   })

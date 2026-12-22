@@ -7,6 +7,7 @@ export {
   fingerprintDocument,
   fingerprintThread,
 } from "./fingerprint"
+export { protonMailOrigin } from "./origin"
 export { routeQuestion } from "./route"
 export { createDigestService } from "./service"
 export type { DigestService, DigestServiceOptions } from "./service"
