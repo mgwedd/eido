@@ -63,6 +63,10 @@
           "injection": {
             "$ref": "gate-intent-injection.schema.json"
           },
+          "batchEligible": {
+            "type": "boolean",
+            "description": "True when the gate would accept this intent in a batch approval (POST /approvals/batch/decision); absent otherwise. The gate checks again at decision time."
+          },
           "messageSha256": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$",

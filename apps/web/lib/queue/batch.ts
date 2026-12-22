@@ -1,0 +1,73 @@
+// The words and rules of the Queue page's batch approval, apart from the component.
+import type { GateBatchDecisionResult } from "@eido/schemas"
+import type { BatchReason } from "@/lib/approval/batch"
+import { OUTCOME_TEXT } from "@/lib/exec-outcome"
+import type { CardView } from "@/lib/queue/card"
+import type { PendingIntent } from "@/lib/today"
+
+/** The proposals the gate says may be approved together, in queue order. */
+export function batchEligible(
+  intents: readonly PendingIntent[]
+): PendingIntent[] {
+  return intents.filter((intent) => intent.batchEligible === true)
+}
+
+/**
+ * What a result or a refusal calls a proposal: its own title, so two of one kind can be told
+ * apart, else the card's heading line.
+ */
+export function itemName(view: CardView): string {
+  return view.fields.find((f) => f.label === "Title")?.value ?? view.title
+}
+
+export type ItemExecution =
+  GateBatchDecisionResult["items"][number]["execution"]
+
+/** What one approved item's reply says happened. Absent means the gate reported no execution. */
+export function itemText(execution: ItemExecution): string {
+  if (execution === undefined) return "Approved."
+  if (execution === "executed") return "Done."
+  if (execution === "running")
+    return "Approved and still running. If it does not finish, Activity lists it under Did not run."
+  return OUTCOME_TEXT[execution]
+}
+
+/** The line above the results. `attention` is true when some write did not complete. */
+export function resultSummary(items: GateBatchDecisionResult["items"]): {
+  text: string
+  attention: boolean
+} {
+  const failed = items.filter(
+    ({ execution }) =>
+      execution === "refused" ||
+      execution === "failed" ||
+      execution === "unknown"
+  ).length
+  const running = items.filter(
+    ({ execution }) => execution === "running"
+  ).length
+  const parts = [`Approved ${items.length}.`]
+  if (failed > 0) parts.push(`${failed} did not run.`)
+  if (running > 0) parts.push(`${running} still running.`)
+  return { text: parts.join(" "), attention: failed > 0 }
+}
+
+const REFUSAL: Readonly<Record<BatchReason, string>> = {
+  duplicate: "The batch named a proposal twice.",
+  not_found: "A proposal no longer exists.",
+  not_pending: "A proposal was already decided.",
+  stale: "A proposal was opened again after you reviewed it. Review it again.",
+  changed: "A proposal no longer matched its hash, and the gate rejected it.",
+  ineligible: "A proposal can only be approved on its own.",
+  signature: "Signature refused. The gate logged this.",
+}
+
+/** Why the gate refused a batch, naming the proposal when it named one. */
+export function refusalText(reason?: BatchReason, title?: string): string {
+  const why = reason ? REFUSAL[reason] : "The gate refused the approval."
+  const which = title ? ` (${title})` : ""
+  return `${why}${which} Nothing was approved.`
+}
+
+export const UNCONFIRMED_TEXT =
+  "The gate's answer did not arrive, so the proposals may or may not be approved. Check the queue and Activity before trying again. Nothing runs twice."

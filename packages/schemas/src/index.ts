@@ -41,6 +41,8 @@ export {
   validateGateCredentialStatus,
   validateGateDecisionRequest,
   validateGateDecisionResult,
+  validateGateBatchDecisionRequest,
+  validateGateBatchDecisionResult,
   validateGateUndoResult,
   validateGateRetryResult,
   validateGateResolveRequest,

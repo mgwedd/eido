@@ -44,6 +44,23 @@ export function approvalChallenge(
   return sha256(canonicalize([payloadHash, intentId, nonce]))
 }
 
+/**
+ * The challenge one assertion signs to approve several intents (ADR 0019):
+ * SHA-256 of the canonical JSON
+ * `["eido.approval-batch.v1", [[payloadHash, intentId, nonce], ...]]`, in the order the items
+ * were shown. The leading label keeps it from ever equalling a single approval's challenge.
+ */
+export function batchApprovalChallenge(
+  items: readonly { payloadHash: string; intentId: string; nonce: string }[]
+): Buffer {
+  return sha256(
+    canonicalize([
+      "eido.approval-batch.v1",
+      items.map((item) => [item.payloadHash, item.intentId, item.nonce]),
+    ])
+  )
+}
+
 export type ClientData = {
   type: string
   challenge: string

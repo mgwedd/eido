@@ -48,6 +48,22 @@ export const OUTCOME_LABEL: Readonly<Record<NotRun, string>> = {
   unknown: "Unknown",
 }
 
+/**
+ * The badge and line for one listed write. `not_started` is an approval the gate never got to run
+ * (it stopped partway through a batch): it can be retried, but nothing refused it.
+ */
+export function notRunCopy(
+  outcome: NotRun,
+  code?: string
+): { label: string; text: string } {
+  return code === "not_started"
+    ? {
+        label: "Not run",
+        text: "Approved, but it never ran. Nothing was sent.",
+      }
+    : { label: OUTCOME_LABEL[outcome], text: OUTCOME_TEXT[outcome] }
+}
+
 /** The Queue banner after approving, by what the decision reply said happened. */
 const QUEUE_BANNER: Readonly<Record<NotRun, string>> = {
   refused: "Approved, but the gate refused it. Nothing was sent.",

@@ -56,7 +56,7 @@ const PAYLOAD_CHANGED = "The payload changed. Nothing was signed."
  * Recomputes the payload hash on this device (RFC 8785 canonical JSON, SHA-256) and returns the
  * approval carrying that hash, or undefined when it differs from the gate's `payloadHash`.
  */
-async function verifyPayload(
+export async function verifyPayload(
   prepared: GatePrepareApproval
 ): Promise<GatePrepareApproval | undefined> {
   const local = await hashPayloadText(prepared.payload)

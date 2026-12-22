@@ -83,6 +83,7 @@ import {
   discardDraft,
 } from "./phone/approvals"
 import { notRunList } from "./phone/not-run"
+import { batchDecision } from "./phone/batch"
 import {
   backupStatusRoute,
   auditPage,
@@ -192,6 +193,8 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/permissions", tier: "session" },
   { method: "GET", path: "/approvals/:id/history", tier: "session" },
   { method: "POST", path: "/approvals/:id/nonce", tier: "session" },
+  // Before "/approvals/:id/decision", which would otherwise read "batch" as an intent id.
+  { method: "POST", path: "/approvals/batch/decision", tier: "signed" },
   { method: "POST", path: "/approvals/:id/decision", tier: "signed" },
   { method: "POST", path: "/approvals/:id/edit", tier: "session" },
   { method: "POST", path: "/executions/:id/undo", tier: "session" },
@@ -311,7 +314,8 @@ function route(
   now: Clock,
   elevations: Elevations,
   execute?: (id: string) => Promise<ExecutionResult>,
-  executeUndo?: (id: string) => Promise<ExecutionResult>
+  executeUndo?: (id: string) => Promise<ExecutionResult>,
+  batchReplyMs?: number
 ): Reply | Promise<Reply> {
   const path: RoutePath = matched.route.path
   switch (path) {
@@ -380,6 +384,8 @@ function route(
       return history(state, matched.id)
     case "/approvals/:id/nonce":
       return prepared(state, issueNonce(state.db, matched.id))
+    case "/approvals/batch/decision":
+      return batchDecision(state, request, now, execute, batchReplyMs)
     case "/approvals/:id/decision":
       return decision(state, request, matched.id, now, execute)
     case "/approvals/:id/edit":
@@ -530,6 +536,8 @@ export type PhoneOptions = {
   now: Clock
   execute?: (id: string) => Promise<ExecutionResult>
   undo?: (id: string) => Promise<ExecutionResult>
+  /** How long a batch reply waits for its writes; BATCH_REPLY_MS unless a test shortens it. */
+  batchReplyMs?: number
 }
 
 /**
@@ -623,7 +631,8 @@ export function phoneHandler(options: PhoneOptions): Handler {
       options.now,
       elevations,
       options.execute,
-      options.undo
+      options.undo,
+      options.batchReplyMs
     )
   }
   return async (request) => {
