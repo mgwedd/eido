@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateBatchDecisionRequest",
+  "description": "Body of POST /approvals/batch/decision on the phone listener (ADR 0019): one WebAuthn assertion that approves several waiting intents. The assertion is over the challenge built from each item's payloadHash, intentId and nonce, in the order of items (see vectors/approval-batch-challenge-vectors.json). There is no batch reject. The gate also refuses an intent or nonce named twice.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 10,
+      "items": {
+        "title": "GateBatchDecisionItem",
+        "description": "One intent in the batch, with the nonce from its latest prepare.",
+        "type": "object",
+        "properties": {
+          "intentId": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "nonce": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 43,
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          }
+        },
+        "required": ["intentId", "nonce"],
+        "additionalProperties": false
+      }
+    },
+    "assertion": { "$ref": "gate-webauthn-assertion.schema.json" }
+  },
+  "required": ["items", "assertion"],
+  "additionalProperties": false
+}

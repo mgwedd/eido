@@ -171,33 +171,33 @@ export function signCountAccepted(stored: number, received: number): boolean {
   return received > stored || (stored === 0 && received === 0)
 }
 
+/** What a genuine assertion proves, before its challenge is compared with anything. */
+export type SignedAssertion =
+  | {
+      ok: true
+      /** The challenge the device signed, base64url. The caller compares it. */
+      challenge: string
+      credentialId: string
+      storedSignCount: number
+      signCount: number
+    }
+  | { ok: false; reason: RefusalReason }
+
 /**
- * Every check of an approval, read-only. The nonce must be the intent's current, unused nonce
- * and the intent pending; the assertion must pass the ceremony checks, verify against an
- * enrolled, unrevoked credential and carry a valid sign count; and its challenge must equal the
- * one rebuilt from the hash of the stored payload. A failing challenge is `approval_mismatch`.
+ * Every check of an assertion that does not depend on what it approves: it decodes, comes from an
+ * enrolled, unrevoked credential, passes the ceremony checks and the signature, and carries a
+ * valid sign count.
  */
-export function checkApproval(
+export function checkSignedAssertion(
   db: DatabaseSync,
   config: WebAuthnConfig,
-  request: ApprovalRequest
-): CheckResult {
-  const refuse = (reason: RefusalReason): CheckResult => ({
+  assertion: ApprovalAssertion
+): SignedAssertion {
+  const refuse = (reason: RefusalReason): SignedAssertion => ({
     ok: false,
     reason,
   })
-  const intent = intentRow(db, request.intentId)
-  if (intent === undefined) return refuse("unknown_intent")
-  const nonce = db
-    .prepare("SELECT intent_id, used_at FROM approval_nonces WHERE nonce = ?")
-    .get(request.nonce)
-  if (nonce === undefined) return refuse("unknown_nonce")
-  if (nonce["intent_id"] !== intent.id) return refuse("foreign_nonce")
-  if (nonce["used_at"] !== null) return refuse("nonce_used")
-  if (intent.state !== "pending") return refuse("not_pending")
-  if (intent.currentNonce !== request.nonce) return refuse("stale_nonce")
-
-  const decoded = decodeAssertion(request.assertion)
+  const decoded = decodeAssertion(assertion)
   const clientData =
     decoded === undefined ? undefined : parseClientData(decoded.clientDataJSON)
   const authData =
@@ -242,12 +242,49 @@ export function checkApproval(
   if (!signCountAccepted(storedSignCount, authData.signCount)) {
     return refuse("sign_count")
   }
+  return {
+    ok: true,
+    challenge: clientData.challenge,
+    credentialId: decoded.credentialId,
+    storedSignCount,
+    signCount: authData.signCount,
+  }
+}
+
+/**
+ * Every check of an approval, read-only. The nonce must be the intent's current, unused nonce
+ * and the intent pending; the assertion must pass the ceremony checks, verify against an
+ * enrolled, unrevoked credential and carry a valid sign count; and its challenge must equal the
+ * one rebuilt from the hash of the stored payload. A failing challenge is `approval_mismatch`.
+ */
+export function checkApproval(
+  db: DatabaseSync,
+  config: WebAuthnConfig,
+  request: ApprovalRequest
+): CheckResult {
+  const refuse = (reason: RefusalReason): CheckResult => ({
+    ok: false,
+    reason,
+  })
+  const intent = intentRow(db, request.intentId)
+  if (intent === undefined) return refuse("unknown_intent")
+  const nonce = db
+    .prepare("SELECT intent_id, used_at FROM approval_nonces WHERE nonce = ?")
+    .get(request.nonce)
+  if (nonce === undefined) return refuse("unknown_nonce")
+  if (nonce["intent_id"] !== intent.id) return refuse("foreign_nonce")
+  if (nonce["used_at"] !== null) return refuse("nonce_used")
+  if (intent.state !== "pending") return refuse("not_pending")
+  if (intent.currentNonce !== request.nonce) return refuse("stale_nonce")
+
+  const signed = checkSignedAssertion(db, config, request.assertion)
+  if (!signed.ok) return refuse(signed.reason)
   // Never trust the stored hash alone: recompute it from the stored bytes.
   const hash = hashCanonicalString(intent.payloadJson)
   const expected = approvalChallenge(hash, intent.id, request.nonce)
   if (
     hash !== intent.payloadHash ||
-    clientData.challenge !== expected.toString("base64url")
+    signed.challenge !== expected.toString("base64url")
   ) {
     return refuse("approval_mismatch")
   }
@@ -257,9 +294,9 @@ export function checkApproval(
       intentId: intent.id,
       nonce: request.nonce,
       payloadHash: hash,
-      credentialId: decoded.credentialId,
-      storedSignCount,
-      signCount: authData.signCount,
+      credentialId: signed.credentialId,
+      storedSignCount: signed.storedSignCount,
+      signCount: signed.signCount,
       signature: request.assertion.signature,
     },
   }
@@ -278,43 +315,57 @@ export function commitApproval(
   approval: VerifiedApproval,
   now: Date = new Date()
 ): boolean {
+  return commitApprovals(db, [approval], now)
+}
+
+/**
+ * commitApproval for one or more intents approved by the same assertion, all or none: one
+ * counter advance, and one approval row per intent with its own nonce and payload hash. `also`
+ * runs inside the same transaction once every intent is decided.
+ */
+export function commitApprovals(
+  db: DatabaseSync,
+  approvals: readonly VerifiedApproval[],
+  now: Date,
+  also?: () => void
+): boolean {
+  const [signed] = approvals
+  if (signed === undefined) return false
   try {
     return atomically(db, () => {
       const decidedAt = now.toISOString()
-      const decided = decidePending(
-        db,
-        approval.intentId,
-        "approved",
-        "approver",
-        { nonce: approval.nonce }
-      )
-      if (decided === undefined) throw LOST
       const { changes } = db
         .prepare(
           "UPDATE credentials SET sign_count = ? WHERE credential_id = ? AND sign_count = ? AND revoked_at IS NULL"
         )
-        .run(
-          approval.signCount,
-          approval.credentialId,
-          approval.storedSignCount
-        )
+        .run(signed.signCount, signed.credentialId, signed.storedSignCount)
       if (Number(changes) !== 1) throw LOST
-      db.prepare("UPDATE approval_nonces SET used_at = ? WHERE nonce = ?").run(
-        decidedAt,
-        approval.nonce
-      )
-      db.prepare(
-        `INSERT INTO approvals (intent_id, bundle_hash, decision, signature, credential_id, sign_count, nonce, decided_at, reason_code)
-         VALUES (?, ?, 'approved', ?, ?, ?, ?, ?, NULL)`
-      ).run(
-        approval.intentId,
-        approval.payloadHash,
-        approval.signature,
-        approval.credentialId,
-        approval.signCount,
-        approval.nonce,
-        decidedAt
-      )
+      for (const approval of approvals) {
+        const decided = decidePending(
+          db,
+          approval.intentId,
+          "approved",
+          "approver",
+          { nonce: approval.nonce }
+        )
+        if (decided === undefined) throw LOST
+        db.prepare(
+          "UPDATE approval_nonces SET used_at = ? WHERE nonce = ?"
+        ).run(decidedAt, approval.nonce)
+        db.prepare(
+          `INSERT INTO approvals (intent_id, bundle_hash, decision, signature, credential_id, sign_count, nonce, decided_at, reason_code)
+           VALUES (?, ?, 'approved', ?, ?, ?, ?, ?, NULL)`
+        ).run(
+          approval.intentId,
+          approval.payloadHash,
+          approval.signature,
+          approval.credentialId,
+          approval.signCount,
+          approval.nonce,
+          decidedAt
+        )
+      }
+      also?.()
       return true
     })
   } catch (error) {
@@ -346,7 +397,7 @@ function auditRefusal(
   })
 }
 
-function insertRejection(
+export function insertRejection(
   db: DatabaseSync,
   intentId: string,
   bundleHash: string,
@@ -356,6 +407,34 @@ function insertRejection(
     `INSERT INTO approvals (intent_id, bundle_hash, decision, signature, credential_id, sign_count, nonce, decided_at, reason_code)
      VALUES (?, ?, 'rejected', NULL, NULL, NULL, NULL, ?, ?)`
   ).run(intentId, bundleHash, new Date().toISOString(), reasonCode)
+}
+
+/**
+ * The approval burst reminder: whether more passkey approvals than the threshold fell in the
+ * window ending now. Rows that share a signature are one approval, so a batch counts once.
+ * Throws on settings that make no sense, before anything is committed.
+ */
+export function nudgeRule(options: {
+  threshold?: number
+  windowMs?: number
+}): (db: DatabaseSync, now: Date) => boolean {
+  const threshold = options.threshold ?? 5
+  const windowMs = options.windowMs ?? 120_000
+  if (
+    !Number.isSafeInteger(threshold) ||
+    threshold < 0 ||
+    !Number.isSafeInteger(windowMs) ||
+    windowMs < 1
+  )
+    throw new Error("invalid approval nudge settings")
+  return (db, now) => {
+    const recent = db
+      .prepare(
+        "SELECT count(DISTINCT signature) AS count FROM approvals WHERE decision = 'approved' AND decided_at >= ? AND decided_at <= ?"
+      )
+      .get(new Date(now.getTime() - windowMs).toISOString(), now.toISOString())
+    return Number(recent?.["count"] ?? 0) > threshold
+  }
 }
 
 /**
@@ -374,29 +453,13 @@ export function verifyApproval(
   let reason: RefusalReason
   if (checked.ok) {
     const now = (options.now ?? (() => new Date()))()
-    const threshold = options.threshold ?? 5
-    const windowMs = options.windowMs ?? 120_000
-    if (
-      !Number.isSafeInteger(threshold) ||
-      threshold < 0 ||
-      !Number.isSafeInteger(windowMs) ||
-      windowMs < 1
-    )
-      throw new Error("invalid approval nudge settings")
+    const nudged = nudgeRule(options)
     if (commitApproval(db, checked.approval, now)) {
-      const recent = db
-        .prepare(
-          "SELECT count(*) AS count FROM approvals WHERE decision = 'approved' AND decided_at >= ? AND decided_at <= ?"
-        )
-        .get(
-          new Date(now.getTime() - windowMs).toISOString(),
-          now.toISOString()
-        )
       return {
         ok: true,
         intentId: request.intentId,
         state: "approved",
-        nudge: Number(recent?.["count"] ?? 0) > threshold,
+        nudge: nudged(db, now),
       }
     }
     reason = "lost_race"

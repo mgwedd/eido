@@ -24,6 +24,7 @@ import {
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { QueueCardSkeleton } from "@/components/skeletons"
 import { ExecOutcomeBanner } from "@/components/exec-outcome-banner"
+import { QueueBatch } from "@/components/queue-batch"
 import { QueueContextUsed } from "@/components/queue-context-used"
 import { QueueEditSheet } from "@/components/queue-edit-sheet"
 import { InjectionFlag } from "@/components/injection-flag"
@@ -32,6 +33,7 @@ import { useReachability } from "@/components/reachability"
 import { ShortcutKeys } from "@/components/shortcuts-provider"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
+import { BATCH_MIN } from "@/lib/approval/batch"
 import { shortHash } from "@/lib/approval/challenge"
 import { prepareApproval, signApproval } from "@/lib/approval/sign"
 import { expiredUnlockUrl, loadCredentialStatus } from "@/lib/auth/unlock"
@@ -44,6 +46,7 @@ import {
   loadQueue,
   rejectIntent,
 } from "@/lib/queue/api"
+import { batchEligible } from "@/lib/queue/batch"
 import {
   REJECT_REASONS,
   buildCard,
@@ -1024,6 +1027,7 @@ function QueueView({ initialId }: { initialId?: string }) {
   const [notRun, setNotRun] =
     React.useState<ReturnType<typeof queueBanner>>(null)
   const [now] = React.useState(() => new Date())
+  const [batching, setBatching] = React.useState(false)
 
   const intents = state.status === "ready" ? state.intents : []
   const selected =
@@ -1031,7 +1035,7 @@ function QueueView({ initialId }: { initialId?: string }) {
   const position = selected ? intents.indexOf(selected) + 1 : 0
 
   useKeydown((event) => {
-    if (!isShortcutEvent(event) || intents.length === 0) return
+    if (batching || !isShortcutEvent(event) || intents.length === 0) return
     const step = event.key === "j" ? 1 : event.key === "k" ? -1 : 0
     if (step !== 0) {
       event.preventDefault()
@@ -1092,6 +1096,17 @@ function QueueView({ initialId }: { initialId?: string }) {
     reload()
   }
 
+  const canBatch =
+    passkeyEnrolled !== false && batchEligible(intents).length >= BATCH_MIN
+
+  const closeBatch = () => {
+    setBatching(false)
+    setSelectedId(undefined)
+    setNotRun(null)
+    setMessage(null)
+    reload()
+  }
+
   const handleSkip = () => {
     if (intents.length <= 1) return
     const currentIndex = selected ? intents.indexOf(selected) : 0
@@ -1103,10 +1118,25 @@ function QueueView({ initialId }: { initialId?: string }) {
     <>
       <header className="flex items-baseline justify-between gap-3">
         <h1 className="text-xl font-semibold tracking-tight">Queue</h1>
-        {selected ? (
-          <p className="text-sm text-muted-foreground">
-            {position} of {intents.length}
-          </p>
+        {selected && !batching ? (
+          <div className="flex items-center gap-3">
+            {canBatch ? (
+              <Button
+                variant="outline"
+                className="min-h-11 md:min-h-8"
+                onClick={() => {
+                  setMessage(null)
+                  setNotRun(null)
+                  setBatching(true)
+                }}
+              >
+                Approve several
+              </Button>
+            ) : null}
+            <p className="text-sm text-muted-foreground">
+              {position} of {intents.length}
+            </p>
+          </div>
         ) : null}
       </header>
       {message ? (
@@ -1143,7 +1173,7 @@ function QueueView({ initialId }: { initialId?: string }) {
           </Button>
         </div>
       ) : null}
-      {state.status === "ready" && intents.length === 0 ? (
+      {!batching && state.status === "ready" && intents.length === 0 ? (
         <div className="flex flex-col items-start gap-2">
           <p
             ref={clearMessage}
@@ -1158,7 +1188,15 @@ function QueueView({ initialId }: { initialId?: string }) {
           </Link>
         </div>
       ) : null}
-      {selected ? (
+      {batching ? (
+        <QueueBatch
+          intents={intents}
+          now={now}
+          offline={offline}
+          onClose={closeBatch}
+          onUnauthenticated={goToUnlock}
+        />
+      ) : selected ? (
         <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-[minmax(220px,300px)_1fr]">
           <ul className="hidden flex-col gap-2 md:flex">
             {intents.map((intent) => (

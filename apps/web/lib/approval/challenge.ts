@@ -29,6 +29,24 @@ export async function buildChallenge(parts: {
   )
 }
 
+/**
+ * The one challenge that approves a batch: SHA-256 over the canonical JSON array
+ * `["eido.approval-batch.v1", [[payloadHash, intentId, nonce], ...]]`, items in the order shown.
+ * The leading tag keeps a batch signature and a single-item signature from ever standing in for
+ * each other. The gate builds the same bytes in `batchApprovalChallenge`.
+ */
+export async function buildBatchChallenge(
+  items: readonly { payloadHash: string; intentId: string; nonce: string }[]
+): Promise<Uint8Array> {
+  const text = JSON.stringify([
+    "eido.approval-batch.v1",
+    items.map((item) => [item.payloadHash, item.intentId, item.nonce]),
+  ])
+  return new Uint8Array(
+    await crypto.subtle.digest("SHA-256", encoder.encode(text))
+  )
+}
+
 /** "14ac 090f": the first eight hex characters of a payload hash, grouped 4+4. */
 export function shortHash(hash: string): string {
   return `${hash.slice(0, 4)} ${hash.slice(4, 8)}`

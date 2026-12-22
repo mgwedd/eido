@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import {
   loadNotRun,
+  notRunCopy,
   queueBanner,
   requestRetry,
   retryUrl,
@@ -153,5 +154,18 @@ describe("requestRetry", () => {
         reason: "error",
       })
     }
+  })
+})
+
+describe("notRunCopy", () => {
+  test("does not say the gate refused a write that was never started", () => {
+    expect(notRunCopy("refused", "not_started")).toEqual({
+      label: "Not run",
+      text: "Approved, but it never ran. Nothing was sent.",
+    })
+    expect(notRunCopy("refused", "policy_changed")).toEqual({
+      label: "Refused",
+      text: "The gate refused it. Nothing was sent.",
+    })
   })
 })

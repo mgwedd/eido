@@ -15,6 +15,7 @@ import type {
 import { append } from "./audit"
 import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
 import { issueCurrentNonce } from "./nonces"
+import { batchEligible } from "./batch-kinds"
 import {
   ASSISTANT_AUTO_KINDS,
   assistantAutoHold,
@@ -135,6 +136,8 @@ export type PendingIntentSummary = {
   rationale?: string
   injection?: GateIntentInjection
   messageSha256?: string
+  /** Present when a batch approval would take it (batch-kinds.ts). */
+  batchEligible?: true
 }
 
 /** What the approval card shows besides the payload: no payload, nonce or hash. */
@@ -1072,6 +1075,9 @@ export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
         ...(messageSha256 === undefined ? {} : { messageSha256 }),
         ...(title === undefined ? {} : { title }),
         ...(subtitle === undefined ? {} : { subtitle }),
+        ...(batchEligible(row["kind"], row["injection_reasons_json"])
+          ? { batchEligible: true as const }
+          : {}),
       }
     })
 }
