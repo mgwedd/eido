@@ -98,6 +98,7 @@ import {
 import { runSetup, type SetupDeps } from "./setup.ts"
 import {
   answers,
+  POLL_MS,
   parsePidRecord,
   startInOrder,
   stopRecord,
@@ -864,6 +865,31 @@ async function boot(deps: Deps): Promise<number> {
   return await start(deps, "prod", { serve: true, background: true })
 }
 
+/** How long restart waits for the agent's boot, which builds before it starts anything. */
+export const AGENT_BOOT_WAIT_MS = 5 * 60_000
+
+/** Waits until every process the login agent's boot starts answers; the loaded job is not that. */
+async function waitForAgentBoot(deps: Deps): Promise<number> {
+  const probe = probeWith(deps.fetch)
+  const { processes } = configFor(deps, "prod", "localhost")
+  const deadline = deps.clock.now() + AGENT_BOOT_WAIT_MS
+  deps.out("Building and starting the stack; this can take a minute.")
+  for (const spec of processes) {
+    while (!answers(await probe(spec.healthUrl))) {
+      if (deps.clock.now() >= deadline) {
+        const { outLog, errLog } = agentLayout(deps.home)
+        deps.err(
+          `FAIL: ${spec.name} did not answer within ${AGENT_BOOT_WAIT_MS / 60_000} minutes; see ${errLog} and ${outLog}`
+        )
+        return 1
+      }
+      await deps.clock.sleep(POLL_MS)
+    }
+    deps.out(`${spec.name}: answers on ${spec.healthUrl}`)
+  }
+  return 0
+}
+
 /** What split mode's `stack:update` ends with: the plane is updated only by its own plan. */
 const PLANE_NOT_UPDATED =
   "NOT updated: the plane's gate and core (com.eido.plane.*) still run their installed code. Update them from this checkout: node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan > ~/eido-plane.sh, read it, then sudo sh ~/eido-plane.sh (infra/plane-split.md, Update)."
@@ -883,10 +909,10 @@ async function planeIsCurrent(deps: Deps): Promise<boolean> {
 /**
  * `stack:update`'s last step, once `pnpm install` has run: stop the stack, then start it on the
  * new code. With the login agent's plist in place, the agent is loaded again (installAgent), so
- * the supervisor itself runs the new code and its boot starts prod. Otherwise prod starts in the
- * background. In split mode the plane's daemons keep running the code they were installed with,
- * which this command cannot change (it takes sudo), so unless they were applied from this commit it
- * says so and exits 1.
+ * the supervisor itself runs the new code and its boot starts prod; this waits until that stack
+ * answers, so a command run next finds the gate up. Otherwise prod starts in the background. In
+ * split mode the plane's daemons keep running the code they were installed with, which this command
+ * cannot change (it takes sudo), so unless they were applied from this commit it says so and exits 1.
  */
 async function restart(deps: Deps): Promise<number> {
   const stopped = await stop(deps)
@@ -895,7 +921,7 @@ async function restart(deps: Deps): Promise<number> {
     deps.platform === "darwin" &&
     deps.files.exists(agentLayout(deps.home).plistPath)
   const started = agentInstalled
-    ? await installAgent(deps)
+    ? (await installAgent(deps)) || (await waitForAgentBoot(deps))
     : await start(deps, "prod", { serve: true, background: true })
   if (!isSplit(deps)) return started
   if (await planeIsCurrent(deps)) return started
