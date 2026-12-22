@@ -1,11 +1,13 @@
 "use client"
 
 import * as React from "react"
-import { ChevronRight } from "lucide-react"
+import { BookOpenText, ChevronRight } from "lucide-react"
 import Link from "next/link"
 import type { CoreApiBrief } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { TraceIcon, TraceLine, TraceTitle } from "@eido/ui/components/trace"
+import { BriefCitation } from "@/components/brief-citation"
 import { MorningBriefSkeleton } from "@/components/skeletons"
 import {
   filterRenderableBriefLines,
@@ -138,13 +140,12 @@ export function MorningBriefCard({
                       key={`${line.ledger.type}-${line.ledger.id}-${idx}`}
                     >
                       <span>{line.text}</span>
-                      <Link
+                      <BriefCitation
+                        number={idx + 1}
+                        text={line.text}
+                        documentId={line.source.documentId}
                         href={spanUrl}
-                        aria-label={`Source citation for: ${line.text}`}
-                        className="mx-1 inline-flex items-center rounded border border-border bg-muted/60 px-1 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      >
-                        [{idx + 1}]
-                      </Link>{" "}
+                      />{" "}
                     </React.Fragment>
                   )
                 })}
@@ -205,9 +206,14 @@ export function MorningBriefCard({
               </section>
             ) : null}
             {readyBrief.coverageLine ? (
-              <p className="text-xs text-muted-foreground">
-                {readyBrief.coverageLine}
-              </p>
+              <TraceLine className="items-start text-xs">
+                <TraceIcon className="[&_svg]:size-3.5">
+                  <BookOpenText />
+                </TraceIcon>
+                <TraceTitle className="whitespace-normal">
+                  {readyBrief.coverageLine}
+                </TraceTitle>
+              </TraceLine>
             ) : null}
           </>
         )}
