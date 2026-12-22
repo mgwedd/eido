@@ -5,6 +5,7 @@ import Link from "next/link"
 
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
+import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { formatTime, formatTimestamp, intentHref } from "@/lib/activity"
 import { displayName } from "@/lib/connectors"
@@ -83,20 +84,12 @@ function NotRunItem({
         </time>
       </div>
       <p data-outcome-text>{copy.text}</p>
-      {retrying ? (
-        <p role="status" className="text-muted-foreground">
-          Retrying…
-        </p>
-      ) : null}
+      {retrying ? <RunningLine label="Retrying…" /> : null}
       {ui?.phase === "answered" && ui.execution === "refused" ? (
-        <p role="alert" className="text-destructive">
-          Still refused: {row.code}
-        </p>
+        <OutcomeLine role="alert">Still refused: {row.code}</OutcomeLine>
       ) : null}
       {ui?.phase === "failed" ? (
-        <p role="alert" className="text-destructive">
-          {RETRY_FAILURE_TEXT[ui.reason]}
-        </p>
+        <OutcomeLine role="alert">{RETRY_FAILURE_TEXT[ui.reason]}</OutcomeLine>
       ) : null}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         {outcome === "refused" ? (
@@ -163,15 +156,13 @@ function NotRunSection({
         </section>
       ) : null}
       {lookup === "checking" ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Checking which approved writes did not run…
-        </p>
+        <RunningLine label="Checking which approved writes did not run…" />
       ) : null}
       {lookup === "error" ? (
         <div className="flex flex-col items-start gap-2">
-          <p role="alert" className="text-sm">
+          <OutcomeLine role="alert">
             Could not check which approved writes did not run.
-          </p>
+          </OutcomeLine>
           <Button
             variant="outline"
             onClick={onCheckAgain}

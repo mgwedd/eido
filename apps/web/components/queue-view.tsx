@@ -2,7 +2,15 @@
 
 import Link from "next/link"
 import * as React from "react"
-import { KeyRound, Pencil } from "lucide-react"
+import {
+  CircleAlert,
+  CircleCheck,
+  CircleSlash,
+  FileText,
+  History,
+  KeyRound,
+  Pencil,
+} from "lucide-react"
 
 import type {
   GateDecisionResult,
@@ -12,8 +20,15 @@ import type {
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
-import { Card, CardContent } from "@eido/ui/components/card"
 import { Input } from "@eido/ui/components/input"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemFooter,
+  ItemHeader,
+  ItemTitle,
+} from "@eido/ui/components/item"
 import {
   Sheet,
   SheetContent,
@@ -23,6 +38,17 @@ import {
   SheetTitle,
 } from "@eido/ui/components/sheet"
 import { Skeleton } from "@eido/ui/components/skeleton"
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "@eido/ui/components/trace"
+import { ModelNote, PayloadFields } from "@/components/approval-parts"
+import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { QueueCardSkeleton } from "@/components/skeletons"
 import { ExecOutcomeBanner } from "@/components/exec-outcome-banner"
 import { QueueBatch } from "@/components/queue-batch"
@@ -190,17 +216,13 @@ function HistoryList({
   onRetry: () => void
 }) {
   if (state.status === "loading")
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Loading history…
-      </p>
-    )
+    return <RunningLine label="Loading history…" />
   if (state.status === "error")
     return (
       <div className="flex flex-col items-start gap-2">
-        <p role="alert" className="text-sm">
+        <OutcomeLine role="alert">
           Could not load history from the audit log.
-        </p>
+        </OutcomeLine>
         <Button variant="outline" size="sm" onClick={onRetry}>
           Retry
         </Button>
@@ -210,7 +232,7 @@ function HistoryList({
   if (rows.length === 0)
     return <p className="text-sm text-muted-foreground">No history recorded</p>
   return (
-    <ol className="flex flex-col gap-2 text-sm">
+    <ol className="flex flex-col gap-2 text-sm text-foreground">
       {rows.map((row) => (
         <li key={row.key} className="flex flex-col">
           <span>
@@ -277,11 +299,11 @@ function RejectSheet({
   )
 }
 
-/** One approval card: the payload as labelled fields, the model's note apart, then actions. */
 /** Wraps on a phone so no button is cut off; stays above the fixed tab bar while the card scrolls. */
 const ACTION_BAR =
-  "flex flex-wrap items-center gap-3 max-md:flex-row-reverse max-md:justify-center max-md:sticky max-md:bottom-[calc(53px+env(safe-area-inset-bottom))] max-md:z-10 max-md:bg-background max-md:py-2 max-md:[&_[data-slot=kbd-group]]:hidden"
+  "flex-wrap gap-3 max-md:flex-row-reverse max-md:justify-center max-md:sticky max-md:bottom-[calc(53px+env(safe-area-inset-bottom))] max-md:z-10 max-md:rounded-2xl max-md:bg-card max-md:py-2 max-md:[&_[data-slot=kbd-group]]:hidden"
 
+/** One approval, as a confirmation: the payload as labelled fields, the model's note apart, then the actions. */
 function ApprovalCard({
   intent,
   now,
@@ -583,355 +605,332 @@ function ApprovalCard({
         setDx(0)
       }}
     >
-      <Card>
-        <CardContent className="flex flex-col gap-4">
-          <div className="flex items-start justify-between gap-3">
-            <p className="text-sm text-muted-foreground">
-              {describeKind(intent.kind)}
-            </p>
-            {isConfirm ? (
-              <Badge
-                variant="outline"
-                className="border-confirm-border bg-confirm text-confirm-foreground"
-              >
-                Confirm
-              </Badge>
-            ) : (
-              <Badge variant="outline">Approval</Badge>
-            )}
-          </div>
-          {label ? (
-            <p className="text-sm font-semibold" aria-hidden="true">
-              {label}
-            </p>
-          ) : null}
-          <div className="flex flex-wrap items-center gap-2">
-            <h2
-              id={`card-${intent.id}`}
-              ref={heading}
-              tabIndex={-1}
-              className="text-lg font-semibold outline-none"
+      <Item
+        variant="outline"
+        className="flex-col flex-nowrap items-stretch gap-4 bg-card"
+      >
+        <ItemHeader className="items-start gap-3">
+          <p className="text-sm text-muted-foreground">
+            {describeKind(intent.kind)}
+          </p>
+          {isConfirm ? (
+            <Badge
+              variant="outline"
+              className="border-confirm-border bg-confirm text-confirm-foreground"
             >
-              {confirmData
-                ? `Confirm ${confirmData.documentTitle ? `${confirmData.documentTitle} ` : ""}${formatFieldLabel(confirmData.field)}`
-                : (view?.title ?? describeKind(intent.kind))}
-            </h2>
-            <InjectionFlag
-              injection={
-                (card.status === "ready"
-                  ? card.prepared.injection
-                  : undefined) ?? intent.injection
-              }
-            />
+              Confirm
+            </Badge>
+          ) : (
+            <Badge variant="outline">Approval</Badge>
+          )}
+        </ItemHeader>
+        {label ? (
+          <p className="text-sm font-semibold" aria-hidden="true">
+            {label}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <h2
+            id={`card-${intent.id}`}
+            ref={heading}
+            tabIndex={-1}
+            className="text-lg font-semibold outline-none"
+          >
+            {confirmData
+              ? `Confirm ${confirmData.documentTitle ? `${confirmData.documentTitle} ` : ""}${formatFieldLabel(confirmData.field)}`
+              : (view?.title ?? describeKind(intent.kind))}
+          </h2>
+          <InjectionFlag
+            injection={
+              (card.status === "ready" ? card.prepared.injection : undefined) ??
+              intent.injection
+            }
+          />
+        </div>
+        {messageSha256 ? (
+          <MailSignals
+            key={messageSha256}
+            sha256={messageSha256}
+            defaultExpanded
+          />
+        ) : null}
+        {card.status === "loading" ? (
+          <>
+            <p role="status" className="sr-only">
+              Loading the payload…
+            </p>
+            <Skeleton className="h-20 w-full" />
+          </>
+        ) : null}
+        {card.status === "failed" ||
+        (card.status === "ready" && !view && !confirmData) ? (
+          <div className="flex flex-col items-start gap-2">
+            <OutcomeLine role="alert">Could not load the payload.</OutcomeLine>
+            <Button variant="outline" onClick={() => setReloads((n) => n + 1)}>
+              Retry
+            </Button>
           </div>
-          {messageSha256 ? (
-            <MailSignals
-              key={messageSha256}
-              sha256={messageSha256}
-              defaultExpanded
-            />
-          ) : null}
-          {card.status === "loading" ? (
-            <>
-              <p role="status" className="sr-only">
-                Loading the payload…
-              </p>
-              <Skeleton className="h-20 w-full" />
-            </>
-          ) : null}
-          {card.status === "failed" ||
-          (card.status === "ready" && !view && !confirmData) ? (
-            <div className="flex flex-col items-start gap-2">
-              <p role="alert" className="text-sm">
-                Could not load the payload.
-              </p>
-              <Button
-                variant="outline"
-                onClick={() => setReloads((n) => n + 1)}
-              >
-                Retry
-              </Button>
-            </div>
-          ) : null}
-          {card.status === "mismatch" ? (
-            <div className="flex flex-col items-start gap-2">
-              <p role="alert" className="text-sm">
-                The payload hash does not match what the gate stored. Nothing
-                was signed or sent.
-              </p>
-              <Button
-                variant="outline"
-                onClick={() => setReloads((n) => n + 1)}
-              >
-                Reload
-              </Button>
-            </div>
-          ) : null}
+        ) : null}
+        {card.status === "mismatch" ? (
+          <div className="flex flex-col items-start gap-2">
+            <OutcomeLine role="alert">
+              The payload hash does not match what the gate stored. Nothing was
+              signed or sent.
+            </OutcomeLine>
+            <Button variant="outline" onClick={() => setReloads((n) => n + 1)}>
+              Reload
+            </Button>
+          </div>
+        ) : null}
 
-          {confirmData ? (
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
-                  {formatFieldLabel(confirmData.field)}
-                </span>
-                <div className="flex flex-wrap items-baseline gap-3">
-                  <span className="text-3xl font-bold tracking-tight">
-                    {formatFieldValue(
-                      confirmData.value.typed,
-                      confirmData.value.raw
-                    )}
-                  </span>
-                  {confirmData.value.raw &&
-                  confirmData.value.raw !==
-                    formatFieldValue(
-                      confirmData.value.typed,
-                      confirmData.value.raw
-                    ) ? (
-                    <span className="font-mono text-sm text-muted-foreground">
-                      (raw: &ldquo;{confirmData.value.raw}&rdquo;)
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-
-              {isEditing ? (
-                <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3">
-                  <label
-                    htmlFor={`edit-field-${intent.id}`}
-                    className="text-xs font-medium text-muted-foreground"
-                  >
-                    Edit {formatFieldLabel(confirmData.field)}
-                  </label>
-                  <Input
-                    id={`edit-field-${intent.id}`}
-                    type="text"
-                    value={editValue}
-                    onChange={(e) => setCustomEditValue(e.target.value)}
-                    onInput={(e) =>
-                      setCustomEditValue((e.target as HTMLInputElement).value)
-                    }
-                    placeholder="Enter new value"
-                    disabled={busy}
-                  />
-                </div>
-              ) : null}
-
-              {documentUrl ? (
-                <div className="text-sm">
-                  <Link
-                    href={documentUrl}
-                    className="text-primary underline underline-offset-4 hover:text-primary/80"
-                  >
-                    Source: {confirmData.documentTitle ?? "Document"}
-                    {confirmData.source.page !== undefined
-                      ? ` · Page ${confirmData.source.page}`
-                      : ""}
-                    {confirmData.source.line !== undefined
-                      ? ` · Line ${confirmData.source.line}`
-                      : ""}
-                  </Link>
-                </div>
-              ) : null}
-
-              <div className="flex items-center gap-2 text-sm">
-                <span className="text-muted-foreground">Confidence:</span>
-                <span>
-                  {Math.round(confirmData.confidence * 100)}% (threshold{" "}
-                  {Math.round(confirmData.threshold * 100)}%)
-                </span>
-              </div>
-
-              {confirmData.contextSources &&
-              confirmData.contextSources.length > 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  Context sources: {confirmData.contextSources.join(", ")}
-                </p>
-              ) : card.status === "ready" ? (
-                <QueueContextUsed documentIds={card.prepared.documentIds} />
-              ) : null}
-            </div>
-          ) : view ? (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-              {view.fields.map((field) => (
-                <React.Fragment key={field.label}>
-                  <dt className="text-muted-foreground">{field.label}</dt>
-                  <dd
-                    className={
-                      field.block
-                        ? "rounded-lg border p-3 break-words whitespace-pre-wrap"
-                        : "break-words"
-                    }
-                  >
-                    {field.value}
-                  </dd>
-                </React.Fragment>
-              ))}
-            </dl>
-          ) : null}
-
-          {card.status === "ready" && !confirmData ? (
-            <QueueContextUsed documentIds={card.prepared.documentIds} />
-          ) : null}
-          {card.status === "ready" && card.prepared.rationale ? (
-            <section
-              aria-labelledby={`note-${intent.id}`}
-              className="flex flex-col gap-1 border-t border-dashed pt-3"
-            >
-              <h3
-                id={`note-${intent.id}`}
-                className="text-xs text-muted-foreground"
-              >
-                Model&apos;s note · not part of the action
-              </h3>
-              <p className="text-sm break-words whitespace-pre-wrap">
-                {card.prepared.rationale}
-              </p>
-            </section>
-          ) : null}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{waiting}</span>
-            {card.status === "ready" ? (
-              <span>
-                Payload hash ·{" "}
-                <code>{shortHash(card.prepared.payloadHash)}</code>
+        {confirmData ? (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+                {formatFieldLabel(confirmData.field)}
               </span>
+              <div className="flex flex-wrap items-baseline gap-3">
+                <span className="text-3xl font-bold tracking-tight">
+                  {formatFieldValue(
+                    confirmData.value.typed,
+                    confirmData.value.raw
+                  )}
+                </span>
+                {confirmData.value.raw &&
+                confirmData.value.raw !==
+                  formatFieldValue(
+                    confirmData.value.typed,
+                    confirmData.value.raw
+                  ) ? (
+                  <span className="font-mono text-sm text-muted-foreground">
+                    (raw: &ldquo;{confirmData.value.raw}&rdquo;)
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            {isEditing ? (
+              <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3">
+                <label
+                  htmlFor={`edit-field-${intent.id}`}
+                  className="text-xs font-medium text-muted-foreground"
+                >
+                  Edit {formatFieldLabel(confirmData.field)}
+                </label>
+                <Input
+                  id={`edit-field-${intent.id}`}
+                  type="text"
+                  value={editValue}
+                  onChange={(e) => setCustomEditValue(e.target.value)}
+                  onInput={(e) =>
+                    setCustomEditValue((e.target as HTMLInputElement).value)
+                  }
+                  placeholder="Enter new value"
+                  disabled={busy}
+                />
+              </div>
+            ) : null}
+
+            {documentUrl ? (
+              <TraceLine>
+                <TraceIcon>
+                  <FileText />
+                </TraceIcon>
+                <Link
+                  href={documentUrl}
+                  className="text-primary underline underline-offset-4 hover:text-primary/80"
+                >
+                  Source: {confirmData.documentTitle ?? "Document"}
+                  {confirmData.source.page !== undefined
+                    ? ` · Page ${confirmData.source.page}`
+                    : ""}
+                  {confirmData.source.line !== undefined
+                    ? ` · Line ${confirmData.source.line}`
+                    : ""}
+                </Link>
+              </TraceLine>
+            ) : null}
+
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-muted-foreground">Confidence:</span>
+              <span>
+                {Math.round(confirmData.confidence * 100)}% (threshold{" "}
+                {Math.round(confirmData.threshold * 100)}%)
+              </span>
+            </div>
+
+            {confirmData.contextSources &&
+            confirmData.contextSources.length > 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Context sources: {confirmData.contextSources.join(", ")}
+              </p>
+            ) : card.status === "ready" ? (
+              <QueueContextUsed documentIds={card.prepared.documentIds} />
             ) : null}
           </div>
-          <section aria-label="History">
-            <h3 className="mb-2 text-xs font-semibold text-muted-foreground uppercase">
-              History
-            </h3>
-            <HistoryList
-              state={history}
-              editedFrom={intent.editedFrom}
-              onRetry={() => {
-                setHistory({ status: "loading" })
-                setHistoryReloads((n) => n + 1)
-              }}
-            />
-          </section>
-        </CardContent>
-      </Card>
-      {action.status === "signing" ? (
-        <p role="status" className="text-sm">
-          {isConfirm ? "Confirming…" : "Waiting for your passkey"}
+        ) : view ? (
+          <PayloadFields fields={view.fields} />
+        ) : null}
+
+        {card.status === "ready" && !confirmData ? (
+          <QueueContextUsed documentIds={card.prepared.documentIds} />
+        ) : null}
+        {card.status === "ready" && card.prepared.rationale ? (
+          <ModelNote id={`note-${intent.id}`} note={card.prepared.rationale} />
+        ) : null}
+        <ItemFooter className="flex-wrap text-xs text-muted-foreground">
+          <span>{waiting}</span>
+          {card.status === "ready" ? (
+            <span>
+              Payload hash · <code>{shortHash(card.prepared.payloadHash)}</code>
+            </span>
+          ) : null}
+        </ItemFooter>
+        <section aria-label="History">
+          <Trace>
+            <TraceCollapsible defaultOpen>
+              <h3>
+                <TraceCollapsibleTrigger className="min-h-11 md:min-h-0">
+                  <TraceLine>
+                    <TraceIcon>
+                      <History />
+                    </TraceIcon>
+                    <TraceTitle>History</TraceTitle>
+                  </TraceLine>
+                </TraceCollapsibleTrigger>
+              </h3>
+              <TraceCollapsibleContent>
+                <HistoryList
+                  state={history}
+                  editedFrom={intent.editedFrom}
+                  onRetry={() => {
+                    setHistory({ status: "loading" })
+                    setHistoryReloads((n) => n + 1)
+                  }}
+                />
+              </TraceCollapsibleContent>
+            </TraceCollapsible>
+          </Trace>
+        </section>
+        {action.status === "signing" ? (
+          <RunningLine
+            label={isConfirm ? "Confirming…" : "Waiting for your passkey"}
+          />
+        ) : null}
+        {action.status === "cancelled" ? (
+          <OutcomeLine role="status" icon={<CircleSlash />}>
+            Signing cancelled · nothing was sent
+          </OutcomeLine>
+        ) : null}
+        {action.status === "error" ? (
+          <OutcomeLine role="alert">{action.message}</OutcomeLine>
+        ) : null}
+        <p className="text-center text-xs text-muted-foreground md:hidden">
+          {isConfirm
+            ? "Swipe right to confirm · left to skip"
+            : "Swipe right to approve · left to reject"}
         </p>
-      ) : null}
-      {action.status === "cancelled" ? (
-        <p role="status" className="text-sm">
-          Signing cancelled · nothing was sent
-        </p>
-      ) : null}
-      {action.status === "error" ? (
-        <Alert variant="destructive">
-          <AlertDescription>{action.message}</AlertDescription>
-        </Alert>
-      ) : null}
-      <p className="text-center text-xs text-muted-foreground md:hidden">
-        {isConfirm
-          ? "Swipe right to confirm · left to skip"
-          : "Swipe right to approve · left to reject"}
-      </p>
-      {isConfirm ? (
-        <div className={ACTION_BAR}>
-          <Button
-            size="lg"
-            className="min-h-11 bg-confirm-foreground text-confirm hover:bg-confirm-foreground/90 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
-            disabled={!canConfirm}
-            aria-keyshortcuts="c"
-            onClick={() =>
-              void handleConfirm(isEditing ? editValue : undefined)
-            }
-          >
-            Confirm
-            <ShortcutKeys keys={["c"]} />
-          </Button>
-          <Button
-            variant="outline"
-            size="lg"
-            className="min-h-11"
-            disabled={busy}
-            aria-keyshortcuts="e"
-            onClick={() => setIsEditing((prev) => !prev)}
-          >
-            {isEditing ? "Cancel edit" : "Edit value"}
-            <ShortcutKeys keys={["e"]} />
-          </Button>
-          <Button
-            variant="outline"
-            size="lg"
-            className="min-h-11"
-            disabled={busy}
-            aria-keyshortcuts="s"
-            onClick={onSkip}
-          >
-            Skip
-            <ShortcutKeys keys={["s"]} />
-          </Button>
-        </div>
-      ) : (
-        <div className={ACTION_BAR}>
-          {passkeyEnrolled ? (
+        {isConfirm ? (
+          <ItemActions className={ACTION_BAR}>
             <Button
               size="lg"
-              className="min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
-              disabled={!canApprove}
-              aria-keyshortcuts="a"
-              onClick={() => void approve()}
+              className="min-h-11 bg-confirm-foreground text-confirm hover:bg-confirm-foreground/90 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
+              disabled={!canConfirm}
+              aria-keyshortcuts="c"
+              onClick={() =>
+                void handleConfirm(isEditing ? editValue : undefined)
+              }
             >
-              <KeyRound aria-hidden />
-              <span>
-                Approve<span className="hidden md:inline"> with passkey</span>
-              </span>
-              <ShortcutKeys keys={["a"]} />
+              Confirm
+              <ShortcutKeys keys={["c"]} />
             </Button>
-          ) : (
-            <Link
-              href={enrolUrl("/queue")}
-              className={`${buttonVariants({ size: "lg" })} min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1`}
-            >
-              Enroll this device
-            </Link>
-          )}
-          {hasEditForm(intent.kind) ? (
             <Button
               variant="outline"
               size="lg"
               className="min-h-11"
-              disabled={!canEdit}
-              aria-label="Edit and approve"
-              aria-expanded={editOpen}
+              disabled={busy}
               aria-keyshortcuts="e"
-              onClick={() => {
-                setEditError(null)
-                setEditOpen(true)
-              }}
+              onClick={() => setIsEditing((prev) => !prev)}
             >
-              <Pencil aria-hidden />
-              <span>
-                Edit<span className="hidden md:inline"> and approve</span>
-              </span>
+              {isEditing ? "Cancel edit" : "Edit value"}
               <ShortcutKeys keys={["e"]} />
             </Button>
-          ) : null}
-          <Button
-            variant="destructive"
-            size="lg"
-            className="min-h-11"
-            disabled={!canReject}
-            aria-keyshortcuts="r"
-            onClick={() => setRejectOpen(true)}
-          >
-            Reject
-            <ShortcutKeys keys={["r"]} />
-          </Button>
-        </div>
-      )}
-      {offline && !isConfirm ? (
-        <p className="text-center text-xs text-muted-foreground">
-          Approvals need a connection.
-        </p>
-      ) : null}
+            <Button
+              variant="outline"
+              size="lg"
+              className="min-h-11"
+              disabled={busy}
+              aria-keyshortcuts="s"
+              onClick={onSkip}
+            >
+              Skip
+              <ShortcutKeys keys={["s"]} />
+            </Button>
+          </ItemActions>
+        ) : (
+          <ItemActions className={ACTION_BAR}>
+            {passkeyEnrolled ? (
+              <Button
+                size="lg"
+                className="min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
+                disabled={!canApprove}
+                aria-keyshortcuts="a"
+                onClick={() => void approve()}
+              >
+                <KeyRound aria-hidden />
+                <span>
+                  Approve<span className="hidden md:inline"> with passkey</span>
+                </span>
+                <ShortcutKeys keys={["a"]} />
+              </Button>
+            ) : (
+              <Link
+                href={enrolUrl("/queue")}
+                className={`${buttonVariants({ size: "lg" })} min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1`}
+              >
+                Enroll this device
+              </Link>
+            )}
+            {hasEditForm(intent.kind) ? (
+              <Button
+                variant="outline"
+                size="lg"
+                className="min-h-11"
+                disabled={!canEdit}
+                aria-label="Edit and approve"
+                aria-expanded={editOpen}
+                aria-keyshortcuts="e"
+                onClick={() => {
+                  setEditError(null)
+                  setEditOpen(true)
+                }}
+              >
+                <Pencil aria-hidden />
+                <span>
+                  Edit<span className="hidden md:inline"> and approve</span>
+                </span>
+                <ShortcutKeys keys={["e"]} />
+              </Button>
+            ) : null}
+            <Button
+              variant="destructive"
+              size="lg"
+              className="min-h-11"
+              disabled={!canReject}
+              aria-keyshortcuts="r"
+              onClick={() => setRejectOpen(true)}
+            >
+              Reject
+              <ShortcutKeys keys={["r"]} />
+            </Button>
+          </ItemActions>
+        )}
+        {offline && !isConfirm ? (
+          <p className="text-center text-xs text-muted-foreground">
+            Approvals need a connection.
+          </p>
+        ) : null}
+      </Item>
       {card.status === "ready" ? (
         <QueueEditSheet
           open={editOpen}
@@ -968,30 +967,36 @@ function QueueRow({
   const isConfirm = intent.kind === "confirm.field"
   return (
     <li>
-      <button
-        type="button"
-        data-queue-row={intent.id}
-        aria-current={selected ? "true" : undefined}
-        onClick={onSelect}
-        className="flex min-h-11 w-full flex-col items-start rounded-lg border p-3 text-left aria-[current=true]:bg-muted"
+      <Item
+        variant="outline"
+        size="sm"
+        className="min-h-11 items-start gap-2 text-left hover:bg-muted aria-[current=true]:bg-muted"
+        render={
+          <button
+            type="button"
+            data-queue-row={intent.id}
+            aria-current={selected ? "true" : undefined}
+            onClick={onSelect}
+          />
+        }
       >
-        <div className="flex w-full items-center justify-between gap-2">
-          <span className="text-sm font-medium">
+        <ItemContent className="min-w-0">
+          <ItemTitle className="line-clamp-none">
             {describeKind(intent.kind)}
+          </ItemTitle>
+          <span className="text-xs text-muted-foreground">
+            {formatWaiting(intent.createdAt, now)}
           </span>
-          {isConfirm ? (
-            <Badge
-              variant="outline"
-              className="border-confirm-border bg-confirm text-confirm-foreground"
-            >
-              Confirm
-            </Badge>
-          ) : null}
-        </div>
-        <span className="text-xs text-muted-foreground">
-          {formatWaiting(intent.createdAt, now)}
-        </span>
-      </button>
+        </ItemContent>
+        {isConfirm ? (
+          <Badge
+            variant="outline"
+            className="border-confirm-border bg-confirm text-confirm-foreground"
+          >
+            Confirm
+          </Badge>
+        ) : null}
+      </Item>
       {intent.injection || intent.messageSha256 ? (
         <div className="flex flex-col gap-2 px-3 pb-3">
           <InjectionFlag injection={intent.injection} />
@@ -1029,7 +1034,11 @@ function QueueView({ initialId }: { initialId?: string }) {
   const passkeyEnrolled = usePasskeyEnrolled()
   const offline = useReachability() === "unreachable"
   const [selectedId, setSelectedId] = React.useState(initialId)
-  const [message, setMessage] = React.useState<string | null>(null)
+  const [message, setMessage] = React.useState<{
+    text: string
+    /** The proposal was decided. An edit whose signature did not complete is still waiting. */
+    settled: boolean
+  } | null>(null)
   const [notRun, setNotRun] =
     React.useState<ReturnType<typeof queueBanner>>(null)
   const [now] = React.useState(() => new Date())
@@ -1089,7 +1098,7 @@ function QueueView({ initialId }: { initialId?: string }) {
     // An approval whose write did not run says so instead of "Approved".
     const banner = queueBanner(execution)
     setNotRun(banner)
-    setMessage(banner ? null : text)
+    setMessage(banner ? null : { text, settled: true })
     remove(id)
     setSelectedId(undefined)
   }
@@ -1097,7 +1106,7 @@ function QueueView({ initialId }: { initialId?: string }) {
   const replaced = (id: string, text: string) => {
     pendingRefocusId.current = id
     setNotRun(null)
-    setMessage(text)
+    setMessage({ text, settled: false })
     setSelectedId(id)
     reload()
   }
@@ -1146,9 +1155,12 @@ function QueueView({ initialId }: { initialId?: string }) {
         ) : null}
       </header>
       {message ? (
-        <p role="status" className="text-sm">
-          {message}
-        </p>
+        <OutcomeLine
+          role="status"
+          icon={message.settled ? <CircleCheck /> : <CircleAlert />}
+        >
+          {message.text}
+        </OutcomeLine>
       ) : null}
       {notRun ? (
         <ExecOutcomeBanner outcome={notRun.outcome} text={notRun.text} />

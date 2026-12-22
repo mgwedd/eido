@@ -112,7 +112,7 @@ describeStates("Queue batch approval", [
       await step(() => press(container, "Review 2"))
     },
     role: "status",
-    selector: `${batch} ul ~ p[role=status]`,
+    selector: `${batch} ul ~ [role=status]`,
     message: "Loading the payloads…",
   },
   {

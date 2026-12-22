@@ -169,16 +169,13 @@ export function QueueCardSkeleton() {
   return <Skeleton className="h-64 w-full" />
 }
 
-/** The request box above the queue: label, text area, Propose. */
+/** The request box above the queue: its label, then the prompt input. */
 export function RequestBoxSkeleton() {
   return (
-    <Card>
-      <CardContent className="flex flex-col gap-3">
-        <Skeleton className="h-4 w-48" />
-        <Skeleton className="h-20 w-full" />
-        <Skeleton className="h-9 w-24" />
-      </CardContent>
-    </Card>
+    <div className="flex flex-col gap-3">
+      <Skeleton className="h-4 w-48" />
+      <Skeleton className="h-28 w-full rounded-2xl" />
+    </div>
   )
 }
 

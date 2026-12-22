@@ -3,15 +3,28 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { TriangleAlert } from "lucide-react"
+import {
+  CircleCheck,
+  CircleHelp,
+  CircleSlash,
+  Hourglass,
+  Info,
+  TriangleAlert,
+} from "lucide-react"
 import type { CoreApiProposalResponse } from "@eido/schemas"
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent } from "@eido/ui/components/card"
 import { Field, FieldLabel } from "@eido/ui/components/field"
-import { Textarea } from "@eido/ui/components/textarea"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupText,
+  InputGroupTextarea,
+} from "@eido/ui/components/input-group"
+import { Trace, TraceIcon, TraceLine } from "@eido/ui/components/trace"
 import { useRefreshQueueCount } from "@/components/queue-count"
+import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { rejectionSeed, setAskSeed } from "@/lib/ask-seed"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
@@ -42,65 +55,58 @@ function intentState(intent: ProposedIntent): string {
     : intent.state
 }
 
+function IntentIcon({ intent }: { intent: ProposedIntent }) {
+  if (intent.tier === "forbidden" || intent.state === "rejected")
+    return <CircleSlash />
+  return intent.state === "pending" ? <Hourglass /> : <CircleCheck />
+}
+
+/** What each proposal became, one line per action, with the way to its record. */
 function IntentList({ intents }: { intents: ProposedIntent[] }) {
   return (
-    <ul className="flex flex-col divide-y">
+    <ul className="flex flex-col gap-2">
       {intents.map((intent, index) => (
         <li
           key={intent.intentId}
-          className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
+          className="flex items-start justify-between gap-3"
         >
-          <div className="flex min-w-0 flex-col items-start gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge
-                variant={
-                  intent.tier === "forbidden"
-                    ? "destructive"
-                    : intent.tier === "auto"
-                      ? "secondary"
-                      : "outline"
-                }
-              >
-                {intent.tier}
-              </Badge>
-              <span className="font-mono text-sm">{intent.kind}</span>
-            </div>
-            <span className="text-sm text-muted-foreground">
-              {intentState(intent)}
-            </span>
-            {rejectionMessage(intent.reason) === null ? null : (
-              <span className="text-sm text-muted-foreground">
-                {rejectionMessage(intent.reason)}
+          <TraceLine className="items-start">
+            <TraceIcon className="mt-0.5">
+              <IntentIcon intent={intent} />
+            </TraceIcon>
+            <span className="flex min-w-0 flex-col gap-1">
+              <span className="flex flex-wrap items-center gap-2">
+                <Badge
+                  variant={
+                    intent.tier === "forbidden"
+                      ? "destructive"
+                      : intent.tier === "auto"
+                        ? "secondary"
+                        : "outline"
+                  }
+                >
+                  {intent.tier}
+                </Badge>
+                <span className="font-mono break-all text-foreground">
+                  {intent.kind}
+                </span>
               </span>
-            )}
-          </div>
+              <span>{intentState(intent)}</span>
+              {rejectionMessage(intent.reason) === null ? null : (
+                <span>{rejectionMessage(intent.reason)}</span>
+              )}
+            </span>
+          </TraceLine>
           <Link
             href={intent.activityHref}
             aria-label={`Open action ${String(index + 1)} in Activity`}
-            className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+            className="-my-2.5 inline-flex min-h-11 shrink-0 items-center text-sm underline underline-offset-4"
           >
             Activity
           </Link>
         </li>
       ))}
     </ul>
-  )
-}
-
-function Notice({
-  role,
-  variant,
-  children,
-}: {
-  role: "status" | "alert"
-  variant?: "destructive"
-  children: React.ReactNode
-}) {
-  return (
-    <Alert role={role} variant={variant}>
-      {role === "alert" ? <TriangleAlert aria-hidden /> : null}
-      <AlertDescription>{children}</AlertDescription>
-    </Alert>
   )
 }
 
@@ -117,7 +123,7 @@ export function refusedMessage(reason: string | undefined): string {
 type PickOption = { value: string; label: string }
 
 /** One tap on an option sends the request again with that pick; the options are core's own list. */
-function ChoiceCard({
+function ChoiceSuggestions({
   name,
   question,
   options,
@@ -129,26 +135,24 @@ function ChoiceCard({
   onChoose: (value: string) => void
 }) {
   return (
-    <Card aria-label={name}>
-      <CardContent className="flex flex-col gap-3">
-        <p role="status" className="text-sm font-medium">
-          {question}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {options.map((option) => (
-            <Button
-              key={option.value}
-              type="button"
-              variant="outline"
-              className="min-h-11"
-              onClick={() => onChoose(option.value)}
-            >
-              {option.label}
-            </Button>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
+    <section aria-label={name} className="flex flex-col gap-3">
+      <OutcomeLine role="status" icon={<CircleHelp />}>
+        <span className="text-foreground">{question}</span>
+      </OutcomeLine>
+      <div className="flex flex-wrap gap-2">
+        {options.map((option) => (
+          <Button
+            key={option.value}
+            type="button"
+            variant="outline"
+            className="h-auto min-h-11 max-w-full text-left whitespace-normal"
+            onClick={() => onChoose(option.value)}
+          >
+            {option.label}
+          </Button>
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -179,38 +183,40 @@ export function Outcome({
 }) {
   if (outcome.status === "unreachable")
     return (
-      <Notice role="alert">
+      <OutcomeLine role="alert" icon={<TriangleAlert />}>
         Can&apos;t reach Eido on the Mac. Nothing was proposed.
-      </Notice>
+      </OutcomeLine>
     )
   if (outcome.status === "error")
     return (
-      <Notice role="alert" variant="destructive">
+      <OutcomeLine role="alert" icon={<TriangleAlert />}>
         Couldn&apos;t send the request. Try again.
-      </Notice>
+      </OutcomeLine>
     )
   const { response } = outcome
   switch (response.status) {
     case "proposed":
       return (
-        <Card aria-label="Proposals">
-          <CardContent className="flex flex-col gap-3">
-            <p role="status" className="text-sm font-medium">
-              {proposedMessage(response.intents.length)}
-            </p>
+        <section aria-label="Proposals">
+          <Trace>
+            <OutcomeLine role="status" icon={<CircleCheck />}>
+              <span className="text-foreground">
+                {proposedMessage(response.intents.length)}
+              </span>
+            </OutcomeLine>
             <IntentList intents={response.intents} />
-          </CardContent>
-        </Card>
+          </Trace>
+        </section>
       )
     case "empty":
       return (
-        <Notice role="status">
+        <OutcomeLine role="status" icon={<Info />}>
           Nothing to do. Eido found no action in that request.
-        </Notice>
+        </OutcomeLine>
       )
     case "needs_connector":
       return (
-        <ChoiceCard
+        <ChoiceSuggestions
           name="Choose a mail connector"
           question="Which mail account should this email use?"
           options={(response.connectors ?? []).map((choice) => ({
@@ -225,11 +231,11 @@ export function Outcome({
         ? LIST_CHOICES[response.choice.target]
         : undefined
       return target === undefined || response.choice === undefined ? (
-        <Notice role="alert" variant="destructive">
+        <OutcomeLine role="alert" icon={<TriangleAlert />}>
           Couldn&apos;t send the request. Try again.
-        </Notice>
+        </OutcomeLine>
       ) : (
-        <ChoiceCard
+        <ChoiceSuggestions
           name={target.name}
           question={target.question}
           options={response.choice.options}
@@ -239,20 +245,20 @@ export function Outcome({
     }
     case "rejected":
       return (
-        <Notice role="alert">
+        <OutcomeLine role="alert" icon={<TriangleAlert />}>
           Eido couldn&apos;t turn that into an action. Try rewording it.
-        </Notice>
+        </OutcomeLine>
       )
     case "refused":
       return (
-        <Notice role="alert" variant="destructive">
+        <OutcomeLine role="alert" icon={<TriangleAlert />}>
           {refusedMessage(response.reason)}
-        </Notice>
+        </OutcomeLine>
       )
   }
 }
 
-/** The request box as designed: label, counter, Propose, and the reply under it. */
+/** The request box: a prompt input with its counter and Propose, and the reply under it. */
 export function RequestScreen({
   state,
   text,
@@ -277,51 +283,51 @@ export function RequestScreen({
           onSubmit()
         }}
       >
-        <Card>
-          <CardContent className="flex flex-col gap-3">
-            <Field>
-              <FieldLabel htmlFor={REQUEST_INPUT_ID}>
-                Ask Eido to do something
-              </FieldLabel>
-              <Textarea
-                id={REQUEST_INPUT_ID}
-                rows={3}
-                maxLength={REQUEST_MAX_LENGTH}
-                value={text}
-                readOnly={busy}
-                aria-busy={busy}
-                onChange={(event) => onText(event.target.value)}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    (event.metaKey || event.ctrlKey)
-                  ) {
-                    event.preventDefault()
-                    event.currentTarget.form?.requestSubmit()
-                  }
-                }}
-              />
-            </Field>
-            <div className="flex items-center justify-between gap-3">
-              <span className="font-mono text-xs text-muted-foreground tabular-nums">
+        <Field>
+          <FieldLabel htmlFor={REQUEST_INPUT_ID}>
+            Ask Eido to do something
+          </FieldLabel>
+          <InputGroup>
+            <InputGroupTextarea
+              id={REQUEST_INPUT_ID}
+              rows={2}
+              maxLength={REQUEST_MAX_LENGTH}
+              value={text}
+              readOnly={busy}
+              aria-busy={busy}
+              enterKeyHint="send"
+              className="max-h-40 min-h-16 p-3 text-base md:text-base"
+              onChange={(event) => onText(event.target.value)}
+              onKeyDown={(event) => {
+                // Shift+Enter starts a new line, and Enter while an input method composes only picks a word.
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault()
+                  event.currentTarget.form?.requestSubmit()
+                }
+              }}
+            />
+            <InputGroupAddon align="block-end">
+              <InputGroupText className="font-mono text-xs tabular-nums">
                 {`${String(text.length)} / ${String(REQUEST_MAX_LENGTH)}`}
-              </span>
-              <Button
+              </InputGroupText>
+              <InputGroupButton
                 type="submit"
-                className="min-h-11"
+                variant="default"
+                size="sm"
+                className="ml-auto min-h-11 md:min-h-8"
                 disabled={busy || text.trim() === ""}
               >
                 {busy ? "Proposing…" : "Propose"}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+              </InputGroupButton>
+            </InputGroupAddon>
+          </InputGroup>
+        </Field>
       </form>
-      {busy ? (
-        <p role="status" className="sr-only">
-          Proposing…
-        </p>
-      ) : null}
+      {busy ? <RunningLine label="Proposing…" /> : null}
       {state.status === "done" ? (
         <Outcome outcome={state.outcome} onChoose={onChoose} />
       ) : null}

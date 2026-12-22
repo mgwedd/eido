@@ -116,6 +116,26 @@ test("shows the verified banner with the count and rows newest first with real d
   expect(container.querySelector('a[href*="markread"]')).toBeNull()
 })
 
+test("a row opens to the exact time and the whole hash, and closes again", async () => {
+  serve((url) =>
+    url.includes("/audit/chain")
+      ? Response.json(chainOk)
+      : page([documentOpenRow])
+  )
+  await render()
+  const row = container.querySelector("li")
+  const toggle = row?.querySelector<HTMLButtonElement>("button[aria-expanded]")
+  expect(toggle?.getAttribute("aria-expanded")).toBe("false")
+  expect(row?.textContent).not.toContain(documentOpenRow.detailHash)
+  act(() => toggle?.click())
+  expect(toggle?.getAttribute("aria-expanded")).toBe("true")
+  expect(row?.querySelector("dl")?.textContent).toContain(
+    documentOpenRow.detailHash
+  )
+  act(() => toggle?.click())
+  expect(toggle?.getAttribute("aria-expanded")).toBe("false")
+})
+
 test("renders sensitive read and local AI access rows with human-readable labels and no content excerpts", async () => {
   serve((url) =>
     url.includes("/audit/chain")
@@ -312,7 +332,7 @@ test("Undo appears only on available rows; done rows say Undone; a double click 
   )
   await render()
   expect(undoButtons()).toHaveLength(1)
-  expect(rowOf(executedRow)?.querySelector("button")?.textContent).toBe("Undo")
+  expect(rowOf(executedRow)?.textContent).toMatch(/Undo$/)
   const statuses = [...container.querySelectorAll('li [role="status"]')].map(
     (el) => el.textContent
   )

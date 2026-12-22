@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import * as React from "react"
+import { CircleCheck, CircleSlash } from "lucide-react"
 
 import type {
   GateBatchDecisionResult,
@@ -9,8 +10,10 @@ import type {
 } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent } from "@eido/ui/components/card"
 import { Checkbox } from "@eido/ui/components/checkbox"
+import { Item, ItemContent, ItemTitle } from "@eido/ui/components/item"
+import { ModelNote, PayloadFields } from "@/components/approval-parts"
+import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import {
   BATCH_MAX,
   BATCH_MIN,
@@ -62,23 +65,28 @@ function Selection({
         const checked = chosen.has(intent.id)
         return (
           <li key={intent.id}>
-            <label className="flex min-h-11 items-center gap-3 rounded-lg border p-3">
+            <Item
+              variant="outline"
+              size="sm"
+              className="min-h-11 flex-nowrap"
+              render={<label />}
+            >
               <Checkbox
                 data-batch-item={intent.id}
                 checked={checked}
                 disabled={!eligible || (!checked && chosen.size >= BATCH_MAX)}
                 onCheckedChange={(next) => onToggle(intent.id, next)}
               />
-              <span className="flex flex-col">
-                <span className="text-sm font-medium">
+              <ItemContent className="min-w-0">
+                <ItemTitle className="line-clamp-none">
                   {describeKind(intent.kind)}
-                </span>
+                </ItemTitle>
                 <span className="text-xs text-muted-foreground">
                   {formatWaiting(intent.createdAt, now)}
                   {eligible ? "" : " · one at a time"}
                 </span>
-              </span>
-            </label>
+              </ItemContent>
+            </Item>
           </li>
         )
       })}
@@ -106,45 +114,24 @@ function ReviewedItem({
   return (
     <li>
       <article aria-labelledby={id}>
-        <Card>
-          <CardContent className="flex flex-col gap-3">
-            <p className="text-sm text-muted-foreground">
-              {position} of {count} · {view.heading}
-            </p>
-            <h3 id={id} className="text-base font-semibold break-words">
-              {view.title}
-            </h3>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-              {view.fields.map((field) => (
-                <React.Fragment key={field.label}>
-                  <dt className="text-muted-foreground">{field.label}</dt>
-                  <dd
-                    className={
-                      field.block
-                        ? "rounded-lg border p-3 break-words whitespace-pre-wrap"
-                        : "break-words"
-                    }
-                  >
-                    {field.value}
-                  </dd>
-                </React.Fragment>
-              ))}
-            </dl>
-            {prepared.rationale ? (
-              <div className="flex flex-col gap-1 border-t border-dashed pt-3">
-                <p className="text-xs text-muted-foreground">
-                  Model&apos;s note · not part of the action
-                </p>
-                <p className="text-sm break-words whitespace-pre-wrap">
-                  {prepared.rationale}
-                </p>
-              </div>
-            ) : null}
-            <p className="text-xs text-muted-foreground">
-              Payload hash · <code>{shortHash(prepared.payloadHash)}</code>
-            </p>
-          </CardContent>
-        </Card>
+        <Item
+          variant="outline"
+          className="flex-col flex-nowrap items-stretch gap-3 bg-card"
+        >
+          <p className="text-sm text-muted-foreground">
+            {position} of {count} · {view.heading}
+          </p>
+          <h3 id={id} className="text-base font-semibold break-words">
+            {view.title}
+          </h3>
+          <PayloadFields fields={view.fields} />
+          {prepared.rationale ? (
+            <ModelNote id={`${id}-note`} note={prepared.rationale} />
+          ) : null}
+          <p className="text-xs text-muted-foreground">
+            Payload hash · <code>{shortHash(prepared.payloadHash)}</code>
+          </p>
+        </Item>
       </article>
     </li>
   )
@@ -274,12 +261,12 @@ function QueueBatch({
     const summary = resultSummary(phase.results)
     return (
       <section aria-label="Batch approval" className="flex flex-col gap-3">
-        <p
+        <OutcomeLine
           role={summary.attention ? "alert" : "status"}
-          className="text-sm font-medium"
+          icon={summary.attention ? undefined : <CircleCheck />}
         >
           {summary.text}
-        </p>
+        </OutcomeLine>
         <ul className="flex flex-col gap-2">
           {phase.results.map((result) => (
             <li
@@ -325,15 +312,11 @@ function QueueBatch({
             />
           ))}
         </ol>
-        {busy ? (
-          <p role="status" className="text-sm">
-            Waiting for your passkey
-          </p>
-        ) : null}
+        {busy ? <RunningLine label="Waiting for your passkey" /> : null}
         {phase.step === "reviewing" && phase.cancelled ? (
-          <p role="status" className="text-sm">
+          <OutcomeLine role="status" icon={<CircleSlash />}>
             Signing cancelled · nothing was sent
-          </p>
+          </OutcomeLine>
         ) : null}
         <div className="flex flex-wrap items-center gap-3">
           <Button
@@ -370,15 +353,9 @@ function QueueBatch({
         chosen={chosen}
         onToggle={toggle}
       />
-      {preparing ? (
-        <p role="status" className="text-sm">
-          Loading the payloads…
-        </p>
-      ) : null}
+      {preparing ? <RunningLine label="Loading the payloads…" /> : null}
       {phase.step === "selecting" && phase.problem ? (
-        <p role="alert" className="text-sm">
-          {phase.problem}
-        </p>
+        <OutcomeLine role="alert">{phase.problem}</OutcomeLine>
       ) : null}
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="outline" className="min-h-11" onClick={onClose}>

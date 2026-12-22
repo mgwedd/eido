@@ -254,7 +254,13 @@ describe("RequestBox", () => {
     expect(fetcher.mock.calls[2]?.[1]?.body).toBe('{"text":"Call the plumber"}')
   })
 
-  test("Ctrl+Enter submits and plain Enter does not", async () => {
+  test.each([
+    ["Enter", {}, 1],
+    ["Ctrl+Enter", { ctrlKey: true }, 1],
+    ["Cmd+Enter", { metaKey: true }, 1],
+    ["Shift+Enter", { shiftKey: true }, 0],
+    ["Enter while an input method composes", { isComposing: true }, 0],
+  ])("%s: %j sends %i request", async (_name, keys, sent) => {
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(Response.json(proposedTwo))
     )
@@ -263,21 +269,15 @@ describe("RequestBox", () => {
     await type("Call the plumber")
     await flush(() => {
       textarea().dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      )
-    })
-    expect(fetcher).not.toHaveBeenCalled()
-    await flush(() => {
-      textarea().dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "Enter",
-          ctrlKey: true,
           bubbles: true,
           cancelable: true,
+          ...keys,
         })
       )
     })
-    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher).toHaveBeenCalledTimes(sent)
   })
 
   test("an ended session sends the owner to unlock and comes back to this page", async () => {
