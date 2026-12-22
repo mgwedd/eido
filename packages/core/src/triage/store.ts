@@ -140,14 +140,14 @@ export function decideEvent(
 
 /**
  * The events pushed to the digest since `since` that the brief has not listed yet, highest score
- * first. Each carries its `ref`, so the brief can link it to its ledger entry.
+ * first, the latest decided first among equals. Each carries its `ref`, so the brief can link it to its ledger entry.
  */
 export function listDigestEvents(db: DatabaseSync, since: Date): DigestEvent[] {
   return db
     .prepare(
       `SELECT * FROM events
        WHERE disposition = 'digest' AND shown_in_brief_at IS NULL AND decided_at >= ?
-       ORDER BY score DESC, decided_at, id`
+       ORDER BY score DESC, decided_at DESC, id`
     )
     .all(since.toISOString())
     .map((row) => ({

@@ -58,7 +58,7 @@ function isMoreLine(value: Record<string, unknown>): value is BriefMoreLine {
     value["kind"] === "more" &&
     typeof value["count"] === "number" &&
     isRecord(ledger) &&
-    ledger["type"] === "ledger"
+    (ledger["type"] === "ledger" || ledger["type"] === "replies")
   )
 }
 

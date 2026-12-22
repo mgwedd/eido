@@ -114,43 +114,29 @@ describe("lib/replies", () => {
   })
 
   describe("sortReplies", () => {
-    const now = new Date("2026-04-10T12:00:00Z")
+    it("puts the newest reply first, so the latest due date leads", () => {
+      const old = makeObligation({ id: 10, dueAt: "2026-01-05" })
+      const recent = makeObligation({ id: 2, dueAt: "2026-04-08" })
+      const newest = makeObligation({ id: 3, dueAt: "2026-04-15" })
 
-    it("sorts overdue items first, then due date ascending, with nulls last", () => {
-      const overdue1 = makeObligation({ id: 10, dueAt: "2026-04-05" })
-      const overdue2 = makeObligation({ id: 2, dueAt: "2026-04-08" })
-      const future1 = makeObligation({ id: 3, dueAt: "2026-04-15" })
-      const future2 = makeObligation({ id: 4, dueAt: "2026-04-20" })
-      const noDue = makeObligation({ id: 5, dueAt: null })
-
-      const sorted = sortReplies(
-        [future2, noDue, overdue2, future1, overdue1],
-        now
-      )
-
-      expect(sorted.map((item) => item.id)).toEqual([10, 2, 3, 4, 5])
+      expect(sortReplies([old, newest, recent]).map((r) => r.id)).toEqual([
+        3, 2, 10,
+      ])
     })
 
-    it("breaks ties with id ascending", () => {
-      const itemA = makeObligation({ id: 3, dueAt: "2026-04-15" })
-      const itemB = makeObligation({ id: 1, dueAt: "2026-04-15" })
+    it("puts rows without a due date last and breaks ties by the newer id", () => {
+      const none = makeObligation({ id: 9, dueAt: null })
+      const first = makeObligation({ id: 1, dueAt: "2026-04-15" })
+      const second = makeObligation({ id: 4, dueAt: "2026-04-15" })
 
-      const sorted = sortReplies([itemA, itemB], now)
-      expect(sorted.map((item) => item.id)).toEqual([1, 3])
-    })
-
-    it("handles both null due dates and comparisons with null", () => {
-      const nullA = makeObligation({ id: 2, dueAt: null })
-      const nullB = makeObligation({ id: 1, dueAt: null })
-      const sortedNulls = sortReplies([nullA, nullB], now)
-      expect(sortedNulls.map((item) => item.id)).toEqual([1, 2])
-
-      const dated = makeObligation({ id: 5, dueAt: "2026-05-01" })
-      const mixed1 = sortReplies([nullA, dated], now)
-      expect(mixed1.map((item) => item.id)).toEqual([5, 2])
-
-      const mixed2 = sortReplies([dated, nullA], now)
-      expect(mixed2.map((item) => item.id)).toEqual([5, 2])
+      expect(sortReplies([none, first, second]).map((r) => r.id)).toEqual([
+        4, 1, 9,
+      ])
+      expect(
+        sortReplies([makeObligation({ id: 8, dueAt: null }), none]).map(
+          (r) => r.id
+        )
+      ).toEqual([9, 8])
     })
   })
 

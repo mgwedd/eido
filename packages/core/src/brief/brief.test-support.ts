@@ -13,6 +13,7 @@ export const CONFIG: BriefConfig = {
   time: "07:00",
   dueWithinDays: 14,
   maxLines: 8,
+  maxDeferred: 5,
   confirmThreshold: 0.8,
 }
 

@@ -40,6 +40,7 @@ function toLine(line: BriefLine): CoreApiBrief["lines"][number] {
     text: line.text,
     ledger: line.ledger,
     source: { documentId: line.source.docSha256, span },
+    ...(line.reply === undefined ? {} : { reply: line.reply }),
     ...(line.detail === undefined
       ? {}
       : {

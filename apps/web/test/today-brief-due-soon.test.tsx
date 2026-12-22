@@ -120,7 +120,7 @@ const sampleDueEntries: DueSoonEntry[] = [
   },
 ]
 
-test("MorningBriefCard renders paragraph with citations and coverage line", () => {
+test("MorningBriefCard renders its lines with citations and the coverage line", () => {
   act(() => {
     root.render(
       <MorningBriefCard

@@ -6,6 +6,13 @@ import Link from "next/link"
 import type { CoreApiBrief } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemGroup,
+  ItemTitle,
+} from "@eido/ui/components/item"
 import { TraceIcon, TraceLine, TraceTitle } from "@eido/ui/components/trace"
 import { BriefCitation } from "@/components/brief-citation"
 import { MorningBriefSkeleton } from "@/components/skeletons"
@@ -13,9 +20,10 @@ import {
   filterRenderableBriefLines,
   formatBriefHeaderMeta,
   deferredExtractionId,
-  ledgerObligationUrl,
+  briefLineHref,
   type BriefDeferredLine,
-  type BriefLine,
+  type BriefItemLine,
+  type BriefMoreLine,
   type BriefState,
 } from "@/lib/today-brief"
 import { requestConfirmCard } from "@/lib/deferred-confirm-card"
@@ -48,11 +56,12 @@ export function MorningBriefCard({
     : []
   const hasContent = renderableLines.length > 0
   const bodyLines = renderableLines.filter(
-    (line): line is Exclude<BriefLine, BriefDeferredLine> =>
-      line.kind !== "deferred"
+    (line): line is BriefItemLine | BriefMoreLine =>
+      line.kind !== "deferred" && !(line.kind === "more" && line.deferred)
   )
   const deferredLines = renderableLines.filter(
-    (line): line is BriefDeferredLine => line.kind === "deferred"
+    (line): line is BriefDeferredLine | BriefMoreLine =>
+      line.kind === "deferred" || (line.kind === "more" && !!line.deferred)
   )
 
   const openConfirmCard = async (extractionId: number) => {
@@ -114,42 +123,51 @@ export function MorningBriefCard({
         {state.status === "ready" && hasContent && readyBrief && (
           <>
             {bodyLines.length > 0 ? (
-              <p className="text-sm leading-relaxed text-foreground">
+              <ItemGroup aria-label="Brief items" className="gap-0!">
                 {bodyLines.map((line, idx) => {
-                  if (line.kind === "more") {
-                    return (
-                      <span key={`more-${idx}`} className="inline">
-                        {" "}
-                        <Link
-                          href="/ledger"
-                          className="font-medium underline underline-offset-4 hover:text-primary"
-                        >
-                          {line.text}
-                        </Link>
-                      </span>
-                    )
-                  }
-
-                  const spanUrl = documentSpanUrl(
-                    line.source.documentId,
-                    line.source.span
-                  )
-
+                  const href = briefLineHref(line)
                   return (
-                    <React.Fragment
-                      key={`${line.ledger.type}-${line.ledger.id}-${idx}`}
+                    <Item
+                      role="listitem"
+                      size="xs"
+                      className="flex-nowrap px-0"
+                      key={
+                        line.kind === "more"
+                          ? "more"
+                          : `${line.ledger.type}-${line.ledger.id}`
+                      }
                     >
-                      <span>{line.text}</span>
-                      <BriefCitation
-                        number={idx + 1}
-                        text={line.text}
-                        documentId={line.source.documentId}
-                        href={spanUrl}
-                      />{" "}
-                    </React.Fragment>
+                      <ItemContent className="min-w-0">
+                        <ItemTitle className="line-clamp-none block w-full font-normal">
+                          {href === null ? (
+                            line.text
+                          ) : (
+                            <Link
+                              href={href}
+                              className="hover:underline hover:underline-offset-4"
+                            >
+                              {line.text}
+                            </Link>
+                          )}
+                        </ItemTitle>
+                      </ItemContent>
+                      {line.kind === "more" ? null : (
+                        <ItemActions>
+                          <BriefCitation
+                            number={idx + 1}
+                            text={line.text}
+                            documentId={line.source.documentId}
+                            href={documentSpanUrl(
+                              line.source.documentId,
+                              line.source.span
+                            )}
+                          />
+                        </ItemActions>
+                      )}
+                    </Item>
                   )
                 })}
-              </p>
+              </ItemGroup>
             ) : null}
             {deferredLines.length > 0 ? (
               <section
@@ -162,47 +180,72 @@ export function MorningBriefCard({
                 >
                   Deferred
                 </h3>
-                <ul className="flex flex-col">
+                <ItemGroup className="gap-0!">
                   {deferredLines.map((line) => {
-                    const rowClass =
-                      "flex w-full items-center gap-3 py-2 text-left text-xs text-foreground hover:text-primary"
-                    const extractionId = deferredExtractionId(line)
+                    const extractionId =
+                      line.kind === "deferred"
+                        ? deferredExtractionId(line)
+                        : null
+                    const href = briefLineHref(line)
+                    const content = (
+                      <>
+                        <ItemContent className="min-w-0">
+                          <ItemTitle className="line-clamp-none block w-full text-xs font-normal">
+                            {line.text}
+                          </ItemTitle>
+                        </ItemContent>
+                        <ItemActions>
+                          <ChevronRight
+                            aria-hidden="true"
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                          />
+                        </ItemActions>
+                      </>
+                    )
                     return (
-                      <li
-                        key={`${line.ledger.type}-${line.ledger.id}`}
-                        className="border-b border-border/60 last:border-b-0"
+                      <div
+                        role="listitem"
+                        key={
+                          line.kind === "more"
+                            ? "more"
+                            : `${line.ledger.type}-${line.ledger.id}`
+                        }
                       >
                         {extractionId !== null ? (
-                          <button
-                            type="button"
-                            disabled={openingId === extractionId}
-                            onClick={() => void openConfirmCard(extractionId)}
-                            aria-label={`Open confirm card: ${line.text}`}
-                            className={`${rowClass} disabled:opacity-60`}
+                          <Item
+                            size="xs"
+                            className="cursor-pointer flex-nowrap px-0 text-left hover:bg-muted disabled:opacity-60"
+                            render={
+                              <button
+                                type="button"
+                                disabled={openingId === extractionId}
+                                onClick={() =>
+                                  void openConfirmCard(extractionId)
+                                }
+                                aria-label={`Open confirm card: ${line.text}`}
+                              />
+                            }
                           >
-                            <span className="min-w-0 flex-1">{line.text}</span>
-                            <ChevronRight
-                              aria-hidden="true"
-                              className="size-3.5 shrink-0 text-muted-foreground"
-                            />
-                          </button>
-                        ) : (
-                          <Link
-                            href={ledgerObligationUrl(line.ledger.id)}
-                            aria-label={`Open in Ledger: ${line.text}`}
-                            className={rowClass}
+                            {content}
+                          </Item>
+                        ) : href !== null ? (
+                          <Item
+                            size="xs"
+                            className="flex-nowrap px-0"
+                            render={
+                              <Link
+                                href={href}
+                                aria-label={`Open ${href === "/ledger/replies" ? "replies" : "in Ledger"}: ${line.text}`}
+                              />
+                            }
                           >
-                            <span className="min-w-0 flex-1">{line.text}</span>
-                            <ChevronRight
-                              aria-hidden="true"
-                              className="size-3.5 shrink-0 text-muted-foreground"
-                            />
-                          </Link>
-                        )}
-                      </li>
+                            {content}
+                          </Item>
+                        ) : null}
+                      </div>
                     )
                   })}
-                </ul>
+                </ItemGroup>
               </section>
             ) : null}
             {readyBrief.coverageLine ? (

@@ -15,6 +15,8 @@ export interface LoadLedgerOptions {
   entity?: string
   status?: ObligationStatusFilter
   direction?: "owed" | "waiting"
+  /** Newest source mail first; the default is earliest due first. */
+  order?: "newest"
   limit?: number
   offset?: number
 }
@@ -48,6 +50,9 @@ export async function loadLedgerObligations(
     }
     if (options.direction) {
       url.searchParams.set("direction", options.direction)
+    }
+    if (options.order) {
+      url.searchParams.set("order", options.order)
     }
     if (typeof options.limit === "number") {
       url.searchParams.set("limit", String(options.limit))

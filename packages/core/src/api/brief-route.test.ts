@@ -134,6 +134,52 @@ describe("GET /brief/latest", () => {
     ])
   })
 
+  test("serves what the card needs to link replies", async () => {
+    const lines: Brief["lines"] = [
+      {
+        kind: "overdue",
+        text: "Reply to Avery Quinn: Venue options, waiting 3 days",
+        reply: true,
+        ledger: { type: "obligation", id: "7" },
+        source: { docSha256: SHA_A, start: 0, end: 4 },
+      },
+      {
+        kind: "more",
+        text: "3 more replies",
+        count: 3,
+        ledger: { type: "replies" },
+      },
+      {
+        kind: "deferred",
+        text: "Waiting on Blair Stone: Roof quote, for 5 days",
+        reply: true,
+        ledger: { type: "obligation", id: "8" },
+      },
+      {
+        kind: "more",
+        text: "2 more",
+        count: 2,
+        ledger: { type: "ledger" },
+        deferred: true,
+      },
+    ]
+    insertBrief(db, stored("2026-11-02", { lines }))
+    const body = (await (await get("latest")).json()) as CoreApiBrief
+    expect(validateCoreApiBrief(body).ok).toBe(true)
+    expect(body.lines).toEqual([
+      {
+        kind: "overdue",
+        text: "Reply to Avery Quinn: Venue options, waiting 3 days",
+        reply: true,
+        ledger: { type: "obligation", id: "7" },
+        source: { documentId: SHA_A, span: { start: 0, end: 4 } },
+      },
+      lines[1],
+      lines[2],
+      lines[3],
+    ])
+  })
+
   test("serves detail cites and the more line", async () => {
     insertBrief(
       db,
