@@ -1,11 +1,13 @@
 "use client"
 
-import { ArrowLeft, WifiOff } from "lucide-react"
+import { ArrowLeft, History, WifiOff } from "lucide-react"
 import * as React from "react"
 import Link from "next/link"
 
 import { Button } from "@eido/ui/components/button"
+import { TraceIcon, TraceLine } from "@eido/ui/components/trace"
 import { HistoryRowsSkeleton } from "@/components/skeletons"
+import { OutcomeLine } from "@/components/trace-lines"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   formatTimestamp,
@@ -43,24 +45,26 @@ function useHistory(intentId: string) {
 
 function HistoryRow({ entry }: { entry: HistoryEntry }) {
   return (
-    <li className="flex min-h-11 flex-col gap-0.5 border-b py-2 text-sm">
-      <span>
-        <span className="font-mono">{entry.from ?? "start"}</span>
-        <span aria-label=" to "> → </span>
-        <span className="font-mono">{entry.to}</span>
-        <span className="text-muted-foreground"> · {entry.actor}</span>
-      </span>
-      <time
-        dateTime={entry.at}
-        className="font-mono text-xs text-muted-foreground tabular-nums"
-      >
-        {formatTimestamp(entry.at)}
-      </time>
-      {entry.reason ? (
-        <span className="text-xs break-words text-muted-foreground">
-          Reason: {entry.reason}
+    <li className="flex min-h-11 border-b py-2">
+      <TraceLine className="items-start">
+        <TraceIcon className="mt-0.5">
+          <History />
+        </TraceIcon>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-foreground">
+            <span className="font-mono">{entry.from ?? "start"}</span>
+            <span aria-label=" to "> → </span>
+            <span className="font-mono">{entry.to}</span>
+            <span className="text-muted-foreground"> · {entry.actor}</span>
+          </span>
+          <time dateTime={entry.at} className="font-mono text-xs tabular-nums">
+            {formatTimestamp(entry.at)}
+          </time>
+          {entry.reason ? (
+            <span className="text-xs break-words">Reason: {entry.reason}</span>
+          ) : null}
         </span>
-      ) : null}
+      </TraceLine>
     </li>
   )
 }
@@ -85,14 +89,13 @@ function HistoryBody({
     return (
       <>
         {state.status === "offline" ? (
-          <p role="status" className="flex items-center gap-2 text-sm">
-            <WifiOff aria-hidden className="size-4" />
+          <OutcomeLine role="status" icon={<WifiOff />}>
             Offline. History is not stored on this device.
-          </p>
+          </OutcomeLine>
         ) : (
-          <p role="alert" className="text-sm">
+          <OutcomeLine role="alert">
             Could not read this intent&apos;s history.
-          </p>
+          </OutcomeLine>
         )}
         <Button
           variant="outline"

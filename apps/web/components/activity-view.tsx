@@ -1,6 +1,8 @@
 "use client"
 
 import {
+  CircleSlash,
+  Logs,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -13,9 +15,18 @@ import Link from "next/link"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
+import {
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "@eido/ui/components/trace"
 import { ActivityRowsSkeleton } from "@/components/skeletons"
 import { ActivityHistory } from "@/components/activity-history"
 import { ExecOutcomeSection } from "@/components/exec-outcome-section"
+import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
@@ -37,6 +48,7 @@ import {
   shortHash,
   type AuditEntry,
   type ChainLoad,
+  type RowKind,
 } from "@/lib/activity"
 
 type ChainState =
@@ -171,9 +183,9 @@ function ChainBanner({
   )
   if (state.status === "loading")
     return (
-      <p role="status" className="min-h-11 text-sm text-muted-foreground">
-        Verifying audit chain…
-      </p>
+      <div className="flex min-h-11 items-center">
+        <RunningLine label="Verifying audit chain…" />
+      </div>
     )
   if (state.status === "ready" && !state.chain.ok)
     return (
@@ -221,6 +233,13 @@ const ACTOR_STYLE: Record<AuditEntry["displayActor"], string> = {
   gate: "text-muted-foreground",
 }
 
+const KIND_ICON: Record<RowKind, React.ReactNode> = {
+  alert: <TriangleAlert />,
+  refused: <CircleSlash />,
+  normal: <Logs />,
+}
+
+/** One audit row as a tool line: what happened, who did it and when. It opens to the exact time and the whole hash. */
 function ActivityRow({
   entry,
   onUndoSettled,
@@ -234,56 +253,68 @@ function ActivityRow({
   return (
     <li
       data-kind={kind}
-      className="grid min-h-11 gap-0.5 border-b px-1 py-2 text-sm md:grid-cols-[6.5rem_4.5rem_minmax(0,1fr)_minmax(0,1.5fr)_5.5rem_7rem] md:items-center md:gap-x-3"
+      className="flex items-start justify-between gap-3 border-b px-1 py-1"
     >
-      <div className="flex min-w-0 flex-col gap-0.5 md:contents">
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 md:order-3 md:min-w-0">
-          {label ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-status-warn/50 px-2 text-xs text-status-warn">
-              <TriangleAlert aria-hidden className="size-3" />
-              {label}
+      <TraceCollapsible className="flex-1">
+        <TraceCollapsibleTrigger className="min-h-11">
+          <TraceLine className="items-start">
+            <TraceIcon className={label ? "mt-0.5 text-status-warn" : "mt-0.5"}>
+              {KIND_ICON[kind]}
+            </TraceIcon>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              {label ? (
+                <span className="text-xs font-medium text-status-warn">
+                  {label}
+                </span>
+              ) : null}
+              <TraceTitle className="font-mono break-all whitespace-normal text-foreground">
+                {formatAction(entry.action)}
+              </TraceTitle>
+              <span
+                className={`rounded-full border px-2 text-xs ${ACTOR_STYLE[entry.displayActor]}`}
+              >
+                {ACTOR_LABEL[entry.displayActor]}
+              </span>
+              <time
+                dateTime={entry.ts}
+                className="font-mono text-xs tabular-nums"
+              >
+                {formatTime(entry.ts)}
+              </time>
             </span>
-          ) : null}
-          <span className="font-mono break-all">
-            {formatAction(entry.action)}
-          </span>
-        </span>
-        <span className="min-w-0 break-all text-muted-foreground md:order-4 md:text-foreground">
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 pl-6 text-sm text-muted-foreground">
           {intentId ? (
             <Link
               href={intentHref(intentId)}
-              className="inline-flex min-h-11 items-center underline underline-offset-2"
+              className="inline-flex min-h-11 min-w-0 items-center break-all underline underline-offset-2 md:min-h-7"
               aria-label={`History of ${entry.target}`}
             >
               {entry.target}
             </Link>
           ) : (
-            entry.target
+            <span className="min-w-0 break-all">{entry.target}</span>
           )}
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground md:contents">
-        <time
-          dateTime={entry.ts}
-          title={formatTimestamp(entry.ts)}
-          className="font-mono tabular-nums md:order-1"
-        >
-          {formatTime(entry.ts)}
-        </time>
-        <span
-          className={`inline-flex w-fit items-center rounded-full border px-2 md:order-2 ${ACTOR_STYLE[entry.displayActor]}`}
-        >
-          {ACTOR_LABEL[entry.displayActor]}
-        </span>
-        <span
-          className="font-mono tabular-nums md:order-5"
-          title={entry.detailHash}
-        >
-          {shortHash(entry.detailHash)}
-        </span>
-      </div>
+          <span className="font-mono text-xs tabular-nums">
+            {shortHash(entry.detailHash)}
+          </span>
+        </div>
+        <TraceCollapsibleContent>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+            <dt>Time</dt>
+            <dd className="text-foreground tabular-nums">
+              {formatTimestamp(entry.ts)}
+            </dd>
+            <dt>Hash</dt>
+            <dd className="font-mono break-all text-foreground">
+              {entry.detailHash}
+            </dd>
+          </dl>
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
       {entry.undo === "none" ? null : (
-        <div className="flex min-w-0 items-center md:order-6">
+        <div className="flex min-h-11 shrink-0 items-center">
           <UndoControl
             executionId={entry.target}
             projection={entry.undo}
@@ -293,22 +324,6 @@ function ActivityRow({
         </div>
       )}
     </li>
-  )
-}
-
-function ColumnHeader() {
-  return (
-    <div
-      aria-hidden
-      className="hidden grid-cols-[6.5rem_4.5rem_minmax(0,1fr)_minmax(0,1.5fr)_5.5rem_7rem] gap-x-3 border-b px-1 py-2 text-xs text-muted-foreground md:grid"
-    >
-      <span>Time</span>
-      <span>Actor</span>
-      <span>Action</span>
-      <span>Target</span>
-      <span>Hash</span>
-      <span />
-    </div>
   )
 }
 
@@ -322,7 +337,6 @@ function EntryGroups({
   const groups = groupByDay(entries)
   return (
     <div className="flex flex-col">
-      <ColumnHeader />
       {groups.map((group) => (
         <section key={group.key} aria-labelledby={`day-${group.key}`}>
           <h2
@@ -378,9 +392,7 @@ function ActivityBody({
             </AlertDescription>
           </Alert>
         ) : (
-          <p role="alert" className="text-sm">
-            Could not read the audit log.
-          </p>
+          <OutcomeLine role="alert">Could not read the audit log.</OutcomeLine>
         )}
         <Button
           variant="outline"
@@ -406,9 +418,7 @@ function ActivityBody({
       </p>
       <EntryGroups entries={state.entries} onUndoSettled={onUndoSettled} />
       {state.more === "error" ? (
-        <p role="alert" className="text-sm">
-          Could not load more entries.
-        </p>
+        <OutcomeLine role="alert">Could not load more entries.</OutcomeLine>
       ) : null}
       {state.cursor !== null ? (
         <Button
