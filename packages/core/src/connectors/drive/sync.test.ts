@@ -130,7 +130,7 @@ describe("Drive sync cursor", () => {
       f.fake.requests.filter(
         (request) => request.path === "/drive/v3/files/one"
       )
-    ).toHaveLength(2)
+    ).toHaveLength(1)
   })
 
   it("resumes listing after a failed page, then replays changes without duplicate documents", async () => {

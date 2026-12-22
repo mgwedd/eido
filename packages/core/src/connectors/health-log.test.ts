@@ -139,7 +139,7 @@ test("withHealthChangeLog returns the projection unchanged and logs each change 
   const projections = [[healthy], [degraded], [degraded]]
   const read = withHealthChangeLog(
     () => Promise.resolve(projections.shift() ?? []),
-    log
+    createConnectorHealthLogger(log)
   )
   expect(await read()).toEqual([healthy])
   expect(await read()).toEqual([degraded])

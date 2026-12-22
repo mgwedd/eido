@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { GateConnectorHealth } from "@eido/schemas"
-import { createHealthAwareSync } from "../health-aware-sync"
+import { createHealthAwareSync, dailyBudgetSpent } from "../health-aware-sync"
 import type { ConnectorHealthReader } from "../health-aware-sync"
 import { countUnassignedAccounts, pendingBackfillAccounts } from "./accounts"
 import { scrubUrls, SimpleFinError } from "./client"
@@ -77,16 +77,7 @@ export function createSimpleFinRuntime(
   let running: Promise<SimpleFinSyncNowResult> | undefined
   let backfilling: Promise<void> | undefined
   const healthAware = createHealthAwareSync(options.gate, now)
-  const budgetSpent = async (): Promise<boolean> => {
-    const record = (await options.gate.getConnectorHealth()).find(
-      (connector) => connector.name === SIMPLEFIN_CONNECTOR
-    )
-    return (
-      record?.requestsToday !== undefined &&
-      record.requestLimit !== undefined &&
-      record.requestsToday >= record.requestLimit
-    )
-  }
+  const budgetSpent = () => dailyBudgetSpent(options.gate, SIMPLEFIN_CONNECTOR)
   const deferred = (): SimpleFinSyncNowResult => {
     options.log("simplefin_sync_deferred", { reason: "daily_limit" })
     return {

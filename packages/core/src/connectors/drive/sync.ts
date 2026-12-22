@@ -146,7 +146,7 @@ export async function syncDrive(options: {
         heads.push({ source: "drive", sourceRef: file.id, sha256: null })
         continue
       }
-      const text = await fileText(options.client, file.id)
+      const text = await fileText(options.client, file)
       if (text === undefined) {
         skipped += 1
         heads.push({ source: "drive", sourceRef: file.id, sha256: null })
@@ -195,15 +195,14 @@ export async function syncDrive(options: {
 /**
  * The text of one file. A file whose content cannot be read on any run (a PDF the parser refuses, one
  * over the size limit, one its owner made not downloadable) has empty text, so it is still found by
- * name, as a mail attachment is. Undefined when the file is gone or changed to an unsupported type
- * since it was listed. Any other failure throws and stops the run with the cursor unmoved.
+ * name, as a mail attachment is. Undefined when the file is gone since it was listed. Any other failure throws and stops the run with the cursor unmoved.
  */
 async function fileText(
   client: DriveClient,
-  id: string
+  file: DriveFile
 ): Promise<string | undefined> {
   try {
-    return (await client.getFileText(id)).text
+    return await client.readText(file)
   } catch (error) {
     if (!(error instanceof DriveError)) throw error
     switch (error.code) {
@@ -212,7 +211,6 @@ async function fileText(
       case "not_downloadable":
         return ""
       case "not_found":
-      case "unsupported_type":
         return undefined
       default:
         throw error

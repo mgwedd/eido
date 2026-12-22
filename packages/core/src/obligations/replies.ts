@@ -23,12 +23,12 @@ export type RepliesConfig = {
 
 type Row = Record<string, unknown>
 type Address = { role: string; address: string }
+/** A candidate with the subject of its anchor mail, for the obligation's action. */
+type Candidate = ReplyCandidate & { title: string }
 type Message = {
   sha: string
   entity: string
   source: string
-  title: string
-  body: string
   occurred: number
   messageId: string
   inReplyTo: string | null
@@ -49,11 +49,32 @@ const dayMs = 86_400_000
 const askPattern =
   /\?|\b(let me know|please confirm|please send|could you|can you|would you|please let me know|when can you|what do you think)\b/i
 
+/** The rows of a per-mail table grouped by mail, in the query's order. */
+function bySha<T>(
+  rows: readonly Row[],
+  read: (row: Row) => T | undefined
+): Map<string, T[]> {
+  const grouped = new Map<string, T[]>()
+  for (const row of rows) {
+    const sha = string(row, "sha256")
+    const value = read(row)
+    if (sha === null || value === undefined) continue
+    const list = grouped.get(sha)
+    if (list === undefined) grouped.set(sha, [value])
+    else list.push(value)
+  }
+  return grouped
+}
+
+/**
+ * Every threaded mail, without its text: this runs over the whole mailbox on core's only thread, so
+ * it makes three bulk queries, and a body is read only for a mail that needs an obligation.
+ */
 function getMessages(cfg: RepliesConfig): Message[] {
   const rows = cfg.db
     .prepare(
       `
-      SELECT d.sha256, d.entity_id, d.source, t.title, t.body, t.occurred_at,
+      SELECT d.sha256, d.entity_id, d.source, t.occurred_at,
       t.message_id, t.in_reply_to, t.thread_id, t.references_json,
       f.list_unsubscribe, f.auto_submitted, f.precedence
     FROM documents d JOIN document_text t ON t.sha256 = d.sha256
@@ -63,6 +84,26 @@ function getMessages(cfg: RepliesConfig): Message[] {
   `
     )
     .all()
+  const addresses = bySha(
+    cfg.db
+      .prepare(
+        "SELECT sha256, role, address FROM mail_addresses ORDER BY sha256, role, position"
+      )
+      .all(),
+    (row): Address | undefined => {
+      const role = string(row, "role")
+      const address = string(row, "address")
+      return role === null || address === null ? undefined : { role, address }
+    }
+  )
+  const mailboxes = bySha(
+    cfg.db
+      .prepare(
+        "SELECT sha256, mailbox_id FROM mail_message_mailboxes ORDER BY sha256, mailbox_id"
+      )
+      .all(),
+    (row) => string(row, "mailbox_id") ?? undefined
+  )
   const messages: Message[] = []
   for (const raw of rows) {
     const row: Row = raw
@@ -74,15 +115,13 @@ function getMessages(cfg: RepliesConfig): Message[] {
       occurredText === null ? Number.NaN : Date.parse(occurredText)
     const messageId = string(row, "message_id")
     const threadId = string(row, "thread_id")
-    const body = string(row, "body")
     if (
       sha === null ||
       entity === null ||
       source === null ||
       !Number.isFinite(occurred) ||
       messageId === null ||
-      threadId === null ||
-      body === null
+      threadId === null
     )
       continue
     const refsRaw = string(row, "references_json")
@@ -99,38 +138,17 @@ function getMessages(cfg: RepliesConfig): Message[] {
         references = []
       }
     }
-    const addressRows = cfg.db
-      .prepare(
-        "SELECT role, address FROM mail_addresses WHERE sha256 = ? ORDER BY role, position"
-      )
-      .all(sha)
-    const addresses = addressRows.flatMap((addressRow): Address[] => {
-      const role = string(addressRow, "role")
-      const address = string(addressRow, "address")
-      return role === null || address === null ? [] : [{ role, address }]
-    })
-    const mailboxRows = cfg.db
-      .prepare(
-        "SELECT mailbox_id FROM mail_message_mailboxes WHERE sha256 = ? ORDER BY mailbox_id"
-      )
-      .all(sha)
-    const mailboxes = mailboxRows.flatMap((mailboxRow) => {
-      const mailboxId = string(mailboxRow, "mailbox_id")
-      return mailboxId === null ? [] : [mailboxId]
-    })
     const flag = number(row, "list_unsubscribe")
     messages.push({
       sha,
       entity,
       source,
-      title: string(row, "title") ?? "",
-      body,
       occurred,
       messageId,
       threadId,
       references,
-      addresses,
-      mailboxes,
+      addresses: addresses.get(sha) ?? [],
+      mailboxes: mailboxes.get(sha) ?? [],
       inReplyTo: string(row, "in_reply_to"),
       listUnsubscribe: flag === null ? null : flag === 1,
       autoSubmitted: string(row, "auto_submitted"),
@@ -139,6 +157,13 @@ function getMessages(cfg: RepliesConfig): Message[] {
   }
   return messages
 }
+
+/** Identifies the obligation a mail anchors: at most one per entity, direction and message. */
+const anchorKey = (
+  entityId: string,
+  direction: string,
+  messageId: string
+): string => `${entityId}\u0000${direction}\u0000${messageId}`
 
 function groupedMessages(messages: readonly Message[]): Map<string, Message[]> {
   const parent = new Map<string, string>()
@@ -184,7 +209,9 @@ function groupedMessages(messages: readonly Message[]): Map<string, Message[]> {
   const groups = new Map<string, Message[]>()
   for (const message of messages) {
     const root = find(key(message.entity, message.messageId))
-    groups.set(root, [...(groups.get(root) ?? []), message])
+    const group = groups.get(root)
+    if (group === undefined) groups.set(root, [message])
+    else group.push(message)
   }
   return groups
 }
@@ -235,11 +262,16 @@ function automated(message: Message, sender: string): boolean {
 function candidates(
   now: Date,
   cfg: RepliesConfig,
-  messages: readonly Message[]
-): ReplyCandidate[] {
+  grouped: ReadonlyMap<string, Message[]>,
+  /** Anchors that already have an obligation, by `anchorKey`; their mail is not read again. */
+  tracked: ReadonlySet<string>
+): Candidate[] {
   const own = new Set(cfg.me.map(lower))
-  const grouped = groupedMessages(messages)
-  const result: ReplyCandidate[] = []
+  const excluded = cfg.excludeSenders.map((pattern) => new RegExp(pattern, "i"))
+  const text = cfg.db.prepare(
+    "SELECT title, body FROM document_text WHERE sha256 = ?"
+  )
+  const result: Candidate[] = []
   for (const [key, group] of grouped) {
     const eligible = group.filter(
       (message) => message.occurred <= now.getTime()
@@ -274,15 +306,18 @@ function candidates(
       days = cfg.repliesOwed.afterDays
     }
     const other = party(last.addresses, direction, own)
-    if (
-      other === null ||
-      cfg.excludeSenders.some((pattern) => new RegExp(pattern, "i").test(other))
-    )
+    if (other === null || excluded.some((pattern) => pattern.test(other)))
       continue
+    if (tracked.has(anchorKey(last.entity, direction, last.messageId))) continue
     if (now.getTime() - last.occurred < days * dayMs) continue
-    const span = sourceSpan(last.body, direction === "waiting")
+    const stored: Row = text.get(last.sha) ?? {}
+    const span = sourceSpan(
+      string(stored, "body") ?? "",
+      direction === "waiting"
+    )
     if (span === null) continue
     result.push({
+      title: string(stored, "title") ?? "",
       threadId: key,
       direction,
       anchorMessageId: last.messageId,
@@ -296,7 +331,7 @@ function candidates(
 }
 
 export function detectReplies(now: Date, cfg: RepliesConfig): ReplyCandidate[] {
-  return candidates(now, cfg, getMessages(cfg))
+  return candidates(now, cfg, groupedMessages(getMessages(cfg)), new Set())
 }
 
 export async function syncReplyObligations(
@@ -308,9 +343,27 @@ export async function syncReplyObligations(
       "reply obligation sync deferred while a ledger transaction is active"
     )
   }
-  const messages = getMessages(cfg)
-  const found = candidates(now, cfg, messages)
-  const byThread = groupedMessages(messages)
+  const threads = groupedMessages(getMessages(cfg))
+  const tracked = new Set(
+    cfg.db
+      .prepare(
+        "SELECT entity_id, direction, anchor_message_id FROM obligations WHERE direction IS NOT NULL"
+      )
+      .all()
+      .map((row) =>
+        anchorKey(
+          string(row, "entity_id") ?? "",
+          string(row, "direction") ?? "",
+          string(row, "anchor_message_id") ?? ""
+        )
+      )
+  )
+  const found = candidates(now, cfg, threads, tracked)
+  const threadOf = new Map<string, Message[]>()
+  for (const group of threads.values())
+    for (const message of group)
+      threadOf.set(`${message.entity}\u0000${message.messageId}`, group)
+  const own = new Set(cfg.me.map(lower))
   // Resolve independently from qualification and delay: even a plain acknowledgment closes the
   // prior expectation as soon as it arrives. Dismissed obligations are never touched.
   const openRows = cfg.db
@@ -324,14 +377,7 @@ export async function syncReplyObligations(
     const direction = string(row, "direction")
     const anchor = string(row, "anchor_message_id") ?? ""
     const group =
-      entity === null
-        ? []
-        : ([...byThread.values()].find((messagesInThread) =>
-            messagesInThread.some(
-              (message) =>
-                message.entity === entity && message.messageId === anchor
-            )
-          ) ?? [])
+      entity === null ? [] : (threadOf.get(`${entity}\u0000${anchor}`) ?? [])
     const anchorDocId = string(row, "doc_id")
     const anchorMessage = group.find(
       (message) => message.messageId === anchor && message.sha === anchorDocId
@@ -347,7 +393,7 @@ export async function syncReplyObligations(
         (address) => address.role === "from"
       )?.address
       if (sender === undefined) return false
-      const isMine = cfg.me.some((address) => lower(address) === lower(sender))
+      const isMine = own.has(lower(sender))
       return (
         (direction === "owed" && isMine) || (direction === "waiting" && !isMine)
       )
@@ -365,31 +411,11 @@ export async function syncReplyObligations(
     }
   }
   let created = 0
-  const insert = cfg.db.prepare(
-    "SELECT 1 FROM obligations WHERE entity_id = ? AND direction = ? AND anchor_message_id = ?"
-  )
   for (const candidate of found) {
-    if (
-      insert.get(
-        candidate.entityId,
-        candidate.direction,
-        candidate.anchorMessageId
-      ) !== undefined
-    )
-      continue
-    const source = messages.find(
-      (message) => message.sha === candidate.source.docSha256
-    )
-    if (
-      source === undefined ||
-      source.body.slice(candidate.source.start, candidate.source.end).length ===
-        0
-    )
-      continue
     const partyName = candidate.party
     const action =
       candidate.direction === "waiting"
-        ? `Waiting on ${partyName}: ${source.title}`
+        ? `Waiting on ${partyName}: ${candidate.title}`
         : `Reply to ${partyName}`
     await insertObligation(cfg.db, {
       entityId: candidate.entityId,

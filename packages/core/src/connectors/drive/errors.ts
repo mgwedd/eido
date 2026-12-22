@@ -8,6 +8,8 @@ export type DriveErrorCode =
   | "not_downloadable"
   | "cursor_expired"
   | "gate_unavailable"
+  /** The gate's daily request budget for Drive (ADR 0014) is spent. */
+  | "daily_limit"
 
 export class DriveError extends Error {
   readonly code: DriveErrorCode

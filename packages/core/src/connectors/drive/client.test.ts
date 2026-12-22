@@ -80,6 +80,23 @@ describe("Drive reads", () => {
       code: "invalid_response",
     })
   })
+  it("reads a listed file's text with one request", async () => {
+    const { fake, client } = await fixture()
+    const listed = { id: "text", name: "notes", mimeType: "text/plain" }
+    fake.files.set("text", { ...listed, text: "notes text" })
+    expect(await client.readText(listed)).toBe("notes text")
+    expect(fake.requests.map(({ path }) => path)).toEqual([
+      "/drive/v3/files/text",
+    ])
+  })
+  it("names the gate's spent daily budget", async () => {
+    const client = createDriveClient(() =>
+      Promise.resolve(Response.json({ reason: "daily_limit" }, { status: 429 }))
+    )
+    await expect(client.listFiles()).rejects.toMatchObject({
+      code: "daily_limit",
+    })
+  })
   it("refuses an oversized PDF before invoking the parser", async () => {
     await expect(
       pdfText(new Uint8Array(DEFAULT_LIMITS.inputBytes + 1))
