@@ -87,7 +87,7 @@ function railButton(name: string): HTMLButtonElement {
   return found
 }
 const questionBox = () => {
-  const found = container.querySelector<HTMLInputElement>("#ask-question")
+  const found = container.querySelector<HTMLTextAreaElement>("#ask-question")
   if (!found) throw new Error("Question input missing")
   return found
 }
@@ -128,7 +128,7 @@ async function ask(question: string) {
   const input = questionBox()
   act(() => {
     Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
+      HTMLTextAreaElement.prototype,
       "value"
     )?.set?.call(input, question)
     input.dispatchEvent(new Event("input", { bubbles: true }))
