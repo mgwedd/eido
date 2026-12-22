@@ -307,6 +307,21 @@ describe("Queue card", () => {
     )
   })
 
+  test("the note and the history each close, and the payload and the actions stay", async () => {
+    routed()
+    const view = await render()
+    const fields = view.querySelector("article dl")?.textContent
+    expect(fields).toBeTruthy()
+    for (const label of ["Model's note", "History"]) {
+      expect(button(label)?.getAttribute("aria-expanded")).toBe("true")
+      await click(label)
+      expect(button(label)?.getAttribute("aria-expanded")).toBe("false")
+    }
+    expect(view.querySelector("article dl")?.textContent).toBe(fields)
+    expect(button("Approve")?.hasAttribute("disabled")).toBe(false)
+    expect(button("Reject")?.hasAttribute("disabled")).toBe(false)
+  })
+
   test("a 409 on reject removes the card as already decided", async () => {
     routed({ decision: 409 })
     const view = await render()

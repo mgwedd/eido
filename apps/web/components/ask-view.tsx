@@ -6,7 +6,6 @@ import {
   ArrowUp,
   CircleAlert,
   CircleCheck,
-  LoaderCircle,
   Search,
   Settings2,
   SlidersHorizontal,
@@ -63,6 +62,7 @@ import {
   type TranscriptState,
 } from "@/components/ask-threads"
 import { useMailSignalCounts } from "@/components/mail-signals"
+import { RunningLine } from "@/components/trace-lines"
 import { useReachability } from "@/components/reachability"
 import {
   ASK_ROUTE,
@@ -121,18 +121,6 @@ function ReviewFoldersLink({ request }: { request: GateFileRootsRequest }) {
 }
 
 const LINK = "inline-flex min-h-11 items-center underline underline-offset-4"
-
-/** A step still running: the line shimmers until its outcome replaces it. */
-function RunningLine({ label }: { label: string }) {
-  return (
-    <TraceLine status="running" role="status">
-      <TraceIcon>
-        <LoaderCircle className="motion-safe:animate-spin" />
-      </TraceIcon>
-      <TraceTitle>{label}</TraceTitle>
-    </TraceLine>
-  )
-}
 
 /** A settings change waiting for the owner: a confirmation until it is signed, then a line that says so. */
 function SettingsConfirmation({
