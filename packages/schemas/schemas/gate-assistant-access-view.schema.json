@@ -49,7 +49,11 @@
           },
           "approval": {
             "type": "string",
-            "enum": ["each", "policy"]
+            "enum": ["each", "policy", "auto"]
+          },
+          "autoAllowed": {
+            "description": "Present and true when the tool may take the `auto` approval mode.",
+            "const": true
           },
           "connectorOff": {
             "description": "Present and true when the eido connector this tool uses is not on (never set up, or disabled). The tool is then not offered, whatever `enabled` says.",

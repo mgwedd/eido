@@ -16,6 +16,8 @@ import { append } from "./audit"
 import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
 import { issueCurrentNonce } from "./nonces"
 import {
+  ASSISTANT_AUTO_KINDS,
+  assistantAutoHold,
   escalateInjected,
   escalateProactive,
   escalateRemote,
@@ -65,9 +67,11 @@ export type ProposeInput = {
    * How a remote proposal is approved, from the owner-signed assistant access table (ADR 0019).
    * `each` (the default) raises it to approval. `policy` leaves the kind's own tier, so only a
    * reversible kind the owner's signed permissions set to auto runs without a passkey; every
-   * floor in `kindTier` and every other escalation still applies.
+   * floor in `kindTier` and every other escalation still applies. `auto` also raises a kind in
+   * `ASSISTANT_AUTO_KINDS` from approval to auto, within the limits of `assistantAutoHold` and
+   * `AUTO_RUNS_PER_HOUR`; for any other kind it is read as `each`.
    */
-  remoteApproval?: "each" | "policy"
+  remoteApproval?: "each" | "policy" | "auto"
 }
 
 export type ProposeResult =
@@ -79,6 +83,8 @@ export type ProposeResult =
       payloadHash: string
       /** A remote proposal identical to one already pending: nothing new was stored. */
       duplicate?: true
+      /** Why an `auto` mode proposal waits; absent for sensitive text, so it reveals nothing. */
+      autoHeld?: "limit" | "owner_rule" | "replaces_text"
     }
   | { ok: false; code: "invalid_payload"; errors: string[] }
   | {
@@ -562,20 +568,44 @@ function pendingRemoteDuplicate(
   return id === undefined ? undefined : stored(db, id)
 }
 
-/** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
+/** The most `auto` mode proposals that run without the passkey in any rolling hour. */
+export const AUTO_RUNS_PER_HOUR = 20
+
+// Written once for each proposal `auto` mode runs. The cap is counted from these audit rows, so
+// a restart does not reset it.
+const AUTO_MARK = "intent.remote_auto"
+
+function autoRunsInLastHour(db: DatabaseSync): number {
+  const row = db
+    .prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = ? AND ts > ?")
+    .get(AUTO_MARK, new Date(Date.now() - 3_600_000).toISOString())
+  return Number(row?.["n"])
+}
+
 /**
  * Why policy raised an intent's tier, for the escalation audit row. A proactive or injected
  * escalation keeps the reason it has always recorded; a remote one says so.
  */
-function escalationReason(input: ProposeInput): "remote" | "proactive" {
-  return raisedAsRemote(input) ? "remote" : "proactive"
+function escalationReason(mode: RemoteMode): "remote" | "proactive" {
+  return mode === "each" ? "remote" : "proactive"
 }
 
-/** Whether a remote proposal is raised to approval: always, unless the owner signed `policy`. */
-function raisedAsRemote(input: ProposeInput): boolean {
-  return input.remote === true && input.remoteApproval !== "policy"
+type RemoteMode = "each" | "policy" | "auto" | undefined
+
+/**
+ * How a remote proposal of `kind` is approved; undefined for a local one. `each` unless the owner
+ * signed otherwise, and `auto` only for a kind it may apply to.
+ */
+function remoteMode(input: ProposeInput, kind: string): RemoteMode {
+  if (input.remote !== true) return undefined
+  if (input.remoteApproval === "policy") return "policy"
+  return input.remoteApproval === "auto" &&
+    [...ASSISTANT_AUTO_KINDS].some((allowed) => allowed === kind)
+    ? "auto"
+    : "each"
 }
 
+/** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
 export function propose(
   db: DatabaseSync,
   policy: Policy,
@@ -606,21 +636,41 @@ export function propose(
     })
     return { ok: false, code: "invalid_payload", errors: checked.errors }
   }
-  const { id, decision, waiting } = atomically(db, () => {
-    const tiered = intentTier(db, policy, checked.intent)
+  const mode = remoteMode(input, checked.intent.kind)
+  const { id, decision, waiting, autoHeld } = atomically(db, () => {
+    const tiered = intentTier(db, policy, checked.intent, {
+      assistantAuto: mode === "auto",
+    })
     const base: TierDecision =
       tiered.tier !== "forbidden" &&
       checked.intent.kind === "messages.send" &&
       input.messagesRefusal !== undefined
         ? { tier: "forbidden", reason: input.messagesRefusal }
         : tiered
-    const decision = escalateRemote(
+    const escalated = escalateRemote(
       escalateInjected(
         escalateProactive(base, input.origin),
         input.injection !== undefined
       ),
-      raisedAsRemote(input)
+      mode === "each"
     )
+    // Counted inside the transaction that stores the intent, so no two proposals share a slot.
+    const limited =
+      mode === "auto" && autoRunsInLastHour(db) >= AUTO_RUNS_PER_HOUR
+    const decision: TierDecision =
+      limited && escalated.tier === "auto" ? { tier: "approval" } : escalated
+    // The reasons the answer may give. They do not depend on the text being sensitive, which is
+    // never one of them, so the answer is no test of the sensitivity rules.
+    const hold =
+      mode === "auto" ? assistantAutoHold(policy, checked.intent) : undefined
+    const autoHeld =
+      mode !== "auto" || decision.tier !== "approval"
+        ? undefined
+        : hold === "owner_rule" || hold === "replaces_text"
+          ? hold
+          : limited
+            ? ("limit" as const)
+            : undefined
     // The same change already waits for the owner: answer with it instead of queuing and
     // notifying again.
     const waiting =
@@ -634,7 +684,7 @@ export function propose(
         target: waiting.id,
         detailHash: payloadHash({ payload_hash: checked.hash }),
       })
-      return { id: waiting.id, decision, waiting: waiting.tier }
+      return { id: waiting.id, decision, waiting: waiting.tier, autoHeld }
     }
     const id = insert(db, {
       checked,
@@ -683,13 +733,23 @@ export function propose(
         detailHash: payloadHash({
           from: base.tier,
           to: decision.tier,
-          reason: escalationReason(input),
+          reason:
+            limited && escalated.tier === "auto"
+              ? "auto_limit"
+              : escalationReason(mode),
           payload_hash: checked.hash,
           origin: input.origin,
         }),
       })
     }
-    if (input.remote === true && !raisedAsRemote(input))
+    if (mode === "auto" && decision.tier === "auto")
+      append(db, {
+        actor: "policy",
+        action: AUTO_MARK,
+        target: id,
+        detailHash: payloadHash({ payload_hash: checked.hash }),
+      })
+    if (mode === "policy")
       // The owner signed `policy` for this tool: say so, so the audit shows why a remote
       // proposal kept its own tier.
       append(db, {
@@ -702,7 +762,7 @@ export function propose(
         }),
       })
     applyTier(db, id, decision)
-    return { id, decision, waiting: undefined }
+    return { id, decision, waiting: undefined, autoHeld }
   })
   if (decision.tier === "forbidden") {
     return {
@@ -725,6 +785,7 @@ export function propose(
         : "pending",
     payloadHash: checked.hash,
     ...(waiting === undefined ? {} : { duplicate: true as const }),
+    ...(autoHeld === undefined ? {} : { autoHeld }),
   }
 }
 
@@ -777,9 +838,16 @@ export function editIntent(
     !sameRecipient(db, originalId, checked.intent)
   )
     return refuse("forbidden", ["recipient_changed"])
-  const decision = escalateInjected(
-    escalateProactive(intentTier(db, policy, checked.intent), original.origin),
-    original.injectionJson !== null
+  // A pending remote proposal stays approval, whatever its kind's own tier says.
+  const decision = escalateRemote(
+    escalateInjected(
+      escalateProactive(
+        intentTier(db, policy, checked.intent),
+        original.origin
+      ),
+      original.injectionJson !== null
+    ),
+    isRemoteIntent(db, originalId)
   )
   if (decision.tier === "forbidden") {
     return refuse("forbidden", [decision.reason])

@@ -64,6 +64,16 @@ function todo(id: string, name: string, extra: Record<string, unknown> = {}) {
   }
 }
 
+/** Data-plane routes for open to-dos with these ids, so a change to one can be proposed. */
+function todoRoutes(...ids: string[]): Record<string, Route> {
+  return Object.fromEntries(
+    ids.map((id) => [
+      `/things/items/${id}`,
+      () => ({ status: 200, body: todo(id, "Buy stamps") }),
+    ])
+  )
+}
+
 function context(
   routes: Record<string, Route> = {},
   connectors?: readonly ConnectorManifest[]
@@ -170,7 +180,7 @@ describe("enabledTools", () => {
 
 describe("status tools", () => {
   it("counts waiting approvals by kind without their content", async () => {
-    const { context: ctx } = context()
+    const { context: ctx } = context(todoRoutes("todo-1", "todo-2"))
     await run("propose_things_complete", { id: "todo-1" }, ctx)
     await run("propose_things_complete", { id: "todo-2" }, ctx)
     const result = value(await run("approvals_waiting", {}, ctx))
@@ -671,7 +681,7 @@ describe("proposals", () => {
   })
 
   it("still waits for the passkey under policy approval when the kind's tier is approval", async () => {
-    const { context: ctx } = context()
+    const { context: ctx } = context(todoRoutes("t1"))
     const ran: string[] = []
     const result = value(
       await run(
@@ -836,7 +846,7 @@ describe("failure paths and limits", () => {
   })
 
   it("proposes scheduling and completing a to-do, and completing a reminder", async () => {
-    const { context: ctx } = context()
+    const { context: ctx } = context(todoRoutes("t1"))
     expect(
       value(
         await run("propose_things_schedule", { id: "t1", when: "today" }, ctx)
@@ -1315,7 +1325,7 @@ describe("proposal_status", () => {
   })
 
   it("reports an edited proposal as the one that replaced it", async () => {
-    const { context: ctx } = context()
+    const { context: ctx } = context(todoRoutes("t1"))
     // A kind policy already holds for approval: an edit must not change the tier.
     const original = String(
       value(await run("propose_things_complete", { id: "t1" }, ctx))[
@@ -1383,7 +1393,7 @@ describe("a repeated proposal", () => {
   })
 
   it("does not answer with an identical intent eido itself queued", async () => {
-    const { context: ctx } = context()
+    const { context: ctx } = context(todoRoutes("t1"))
     const local = propose(ctx.db, ctx.policy, {
       intent: { kind: "things.complete_todo", args: { id: "t1" } },
       origin: "reactive",

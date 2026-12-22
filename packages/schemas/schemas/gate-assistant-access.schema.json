@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateAssistantAccess",
-  "description": "The owner-signed access table of the remote assistant connector (ADR 0019): per tool, whether a remote client may see and call it, and for a proposal tool how its proposals are approved. `each` (the default) raises every proposal to the owner's passkey approval; `policy` leaves the intent kind's own tier in force, so a reversible kind the owner's signed permissions set to auto runs without a passkey, and every floor (Apple writes, deletes, sends) still asks. Stored only through a signed policy.set control approval on target assistant-access; an unsigned, replayed, tampered or superseded table is never loaded. A tool not listed keeps its default, which follows its sensitivity: low-sensitivity tools are on, sensitive ones off. The gate refuses a table that names a tool twice, names a tool it does not offer, or gives an approval mode to a tool that proposes nothing.",
+  "description": "The owner-signed access table of the remote assistant connector (ADR 0019): per tool, whether a remote client may see and call it, and for a proposal tool how its proposals are approved. `each` (the default) raises every proposal to the owner's passkey approval; `policy` leaves the intent kind's own tier in force, so a reversible kind the owner's signed permissions set to auto runs without a passkey, and every floor (Apple writes, deletes, sends) still asks. `auto`, only on a Things proposal tool, runs that tool's reversible changes without the passkey, except where the gate still holds them (sensitive text, proactive or injection-flagged proposals, a kind the owner's signed permissions keep on approval, an update replacing title, notes or tags, and past 20 such runs in a rolling hour). Stored only through a signed policy.set control approval on target assistant-access; an unsigned, replayed, tampered or superseded table is never loaded. A tool not listed keeps its default, which follows its sensitivity: low-sensitivity tools are on, sensitive ones off. The gate refuses a table that names a tool twice, names a tool it does not offer, or gives an approval mode to a tool that proposes nothing.",
   "type": "object",
   "properties": {
     "tools": {
@@ -22,7 +22,7 @@
           },
           "approval": {
             "type": "string",
-            "enum": ["each", "policy"]
+            "enum": ["each", "policy", "auto"]
           }
         },
         "required": ["name", "enabled"],

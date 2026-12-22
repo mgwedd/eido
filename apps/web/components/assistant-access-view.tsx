@@ -32,7 +32,7 @@ import { expiredUnlockUrl } from "@/lib/auth/unlock"
 type ScreenLoad = AccessLoad | { status: "loading" }
 
 const isApproval = (value: string): value is AccessApproval =>
-  value === "each" || value === "policy"
+  Object.hasOwn(APPROVAL_LABELS, value)
 
 function ToolRow({
   tool,
@@ -93,6 +93,11 @@ function ToolRow({
           <NativeSelectOption value="policy">
             {APPROVAL_LABELS.policy}
           </NativeSelectOption>
+          {tool.autoAllowed === true ? (
+            <NativeSelectOption value="auto">
+              {APPROVAL_LABELS.auto}
+            </NativeSelectOption>
+          ) : null}
         </NativeSelect>
       ) : null}
     </li>
