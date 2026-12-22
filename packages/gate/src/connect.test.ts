@@ -1473,13 +1473,137 @@ describe("connect messages", () => {
   })
 })
 
+describe("connect all", () => {
+  const RETURN = ""
+  const ask = (name: string) =>
+    `Press Return to connect ${name}, or type s and Return to skip it: `
+  const ok: ConnectorProbe = () => Promise.resolve("ok")
+
+  it("leaves healthy connectors alone and names the ones not set up", async () => {
+    probes = { gmail: ok, drive: ok }
+    expect(await connect(["all"], env(), io(), { vault })).toBe(0)
+    expect(questions).toEqual([])
+    expect(out).toEqual([
+      "",
+      "things: not set up on this Mac; see infra/connectors.md",
+      "apple-eventkit: not set up on this Mac; run pnpm install:eventkit-helper",
+      "gmail: healthy",
+      "drive: healthy",
+      "simplefin: not set up on this Mac; put EIDO_GATE_SIMPLEFIN=1 in stack.env and restart the stack",
+      "proton-mail: not set up on this Mac; see infra/connectors.md",
+      "proton-calendar: not set up on this Mac; see infra/connectors.md",
+      "messages: not set up on this Mac; run pnpm install:messages-reader",
+    ])
+  })
+
+  it("connects what is not healthy, and goes on past a skipped and a failed one", async () => {
+    const bridge = fakeBridge()
+    probes = {
+      drive: () => Promise.resolve("unavailable"),
+      simplefin: async () =>
+        (await vault.get(SIMPLEFIN_KEY)) === ACCESS_URL ? "ok" : "unavailable",
+      "proton-mail": () => Promise.resolve("auth_failed"),
+      "proton-calendar": ok,
+    }
+    answers = ["s", RETURN, SETUP_TOKEN, RETURN, BRIDGE_PASSWORD]
+    const status = await connect(["all"], env(), io(), {
+      vault,
+      fetch: bridge.send,
+    })
+    expect(status).toBe(1)
+    expect(questions).toEqual([
+      ask("drive"),
+      ask("simplefin"),
+      "SimpleFIN setup token (not shown): ",
+      ask("proton-mail"),
+      "Bridge password, from the Bridge app (not shown): ",
+    ])
+    expect(out.slice(out.indexOf("") + 1)).toEqual([
+      "things: not set up on this Mac; see infra/connectors.md",
+      "apple-eventkit: not set up on this Mac; run pnpm install:eventkit-helper",
+      "gmail: not set up on this Mac; see infra/connectors.md",
+      "drive: skipped, degraded (unavailable)",
+      "simplefin: healthy",
+      "proton-mail: not connected; what to do is above",
+      "proton-calendar: healthy",
+      "messages: not set up on this Mac; run pnpm install:messages-reader",
+    ])
+  })
+
+  it("runs both Gmail sign-ins before it checks Gmail", async () => {
+    probes = {
+      gmail: async () =>
+        (await vault.get(REFRESH_KEY)) === REFRESH_TOKEN &&
+        (await vault.get({ ...REFRESH_KEY, client: "read" })) ===
+          GMAIL_READ_REFRESH
+          ? "ok"
+          : "auth_failed",
+    }
+    answers = [RETURN, CLIENT_SECRET, GMAIL_READ_SECRET]
+    googleFetch = (_input, init) => {
+      const body = init?.body
+      const read =
+        body instanceof URLSearchParams &&
+        body.get("client_id") === GMAIL_READ_CLIENT_ID
+      return Promise.resolve(
+        Response.json({
+          access_token: "test-access-token",
+          refresh_token: read ? GMAIL_READ_REFRESH : REFRESH_TOKEN,
+          scope: read ? GMAIL_READONLY : GMAIL_MODIFY,
+        })
+      )
+    }
+    const status = await connect(
+      ["all"],
+      env(),
+      io(signIn((state) => ({ code: AUTH_CODE, state }))),
+      { vault }
+    )
+    expect(status).toBe(0)
+    expect(callbacks).toHaveLength(2)
+    expect(out).toContain("Stored the Gmail read credential in the gate vault.")
+    expect(out.slice(out.indexOf(""))).toContain("gmail: healthy")
+  })
+
+  it("asks for nothing before the macOS hint of a connector with no credential", async () => {
+    probes = { things: () => Promise.resolve("auth_failed") }
+    reviewed = { things: manifest("things", THINGS_OPS) }
+    expect(await connect(["all"], env(), io(), { vault })).toBe(1)
+    expect(questions).toEqual([])
+    expect(out).toContain(
+      "macOS refused access. Allow it in System Settings, Privacy & Security, then run connect again."
+    )
+  })
+
+  it("reports a connector the gate refuses to check, and goes on", async () => {
+    probes = { things: ok, "proton-calendar": ok }
+    expect(await connect(["all"], env(), io(), { vault })).toBe(1)
+    const summary = out.slice(out.indexOf("") + 1)
+    expect(summary[0]).toMatch(/^things: could not be checked: /)
+    expect(summary).toContain("proton-calendar: healthy")
+  })
+
+  it("stops when the gate goes away", async () => {
+    probes = {
+      gmail: () => {
+        server.closeAllConnections()
+        return Promise.resolve("ok")
+      },
+    }
+    expect(await connect(["all"], env(), io(), { vault })).toBe(1)
+    expect(err).toEqual([
+      "The gate stopped answering at gmail. Run this again.",
+    ])
+  })
+})
+
 describe("connect refusals", () => {
   it.each([[[]], [["dropbox"]], [["gmail", "extra"]]])(
     "prints usage for %j",
     async (args) => {
       expect(await connect(args, env(), io(), { vault })).toBe(2)
       expect(err).toEqual([
-        "usage: pnpm --filter @eido/gate connect <apns|gmail|gmail-read|drive|proton-mail|proton-calendar|simplefin|things|apple-eventkit|messages>",
+        "usage: pnpm --filter @eido/gate connect <all|apns|gmail|gmail-read|drive|proton-mail|proton-calendar|simplefin|things|apple-eventkit|messages>",
       ])
     }
   )

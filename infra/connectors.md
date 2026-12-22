@@ -3,6 +3,12 @@
 A connector is connected on the Mac with this command, or from the Admin page with a passkey signature (Proton and SimpleFIN #661, Google #662; see `docs/gate-signed-control-changes.md`). The credential goes straight into the gate vault. The running gate then checks it and reports the result on `/connectors`.
 
 ```bash
+pnpm stack:gate connect all
+```
+
+`all` has the gate check every connector in turn. It leaves a healthy one alone, names one this Mac has no settings for, and connects any other as the commands below do, after you press Return (or `s` to skip it). A connector that fails does not stop the next. It ends with one line for each and exits 0 only when every connector that is set up is healthy. To connect a single one:
+
+```bash
 pnpm stack:gate connect gmail
 pnpm stack:gate connect gmail-read
 pnpm stack:gate connect drive
