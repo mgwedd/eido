@@ -1870,3 +1870,29 @@ describe("what a proposal tool says about approval", () => {
     )
   })
 })
+
+// The arguments only a gate-made Things restore carries (ADR 0019 decision 4).
+describe("the Things proposal tools and restore-only arguments", () => {
+  it.each([
+    ["propose_things_todo", { title: "x" }],
+    ["propose_things_schedule", { id: "t1", when: "today" }],
+    ["propose_things_complete", { id: "t1" }],
+    ["propose_things_cancel", { id: "t1" }],
+    ["propose_things_update", { id: "t1", when: "today" }],
+    ["propose_things_project", { title: "x" }],
+  ])("%s refuses each one and queues nothing", async (name, args) => {
+    const { context: ctx } = autoThings()
+    for (const extra of [
+      { expected: "x" },
+      { status: "open" },
+      { placement: "inbox" },
+      { container: "none" },
+      { op: "things.restore" },
+    ]) {
+      await expect(run(name, { ...args, ...extra }, ctx)).rejects.toThrow(
+        Object.keys(extra)[0]
+      )
+    }
+    expect(queued(ctx)).toBe(0)
+  })
+})

@@ -138,6 +138,7 @@ export {
   validateGateThingsTagList,
   validateGateThingsTodoItem,
   validateGateThingsTodoList,
+  validateThingsRestore,
   validateGateMessagesAllowlist,
   validateGateMessagesAllowlistCompletion,
   validateGateMessagesAllowlistPrepared,

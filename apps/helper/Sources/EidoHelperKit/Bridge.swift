@@ -489,6 +489,10 @@ public enum ThingsScripts {
       sha256: "2a7a7f473f2cbfd0abcdfecd11b192a43bc438b2bc4d68ecfea2d371ceb5bcbe", argc: 0),
     "list-todos": .init(
       sha256: "bb4515744a8f4cc4cc4494afb158e79a8a493c0085509605fdbafc044185af84", argc: 1),
+    "read-item-state": .init(
+      sha256: "f67554c05b69aa9b80979c4b99d57abc26312ca472e88f0106b4fb35a6f8df85", argc: 1),
+    "restore-item": .init(
+      sha256: "676020cb066a668191eec4c890cd5d937fccbc47c969564c12e58b76091c7ad3", argc: 9),
     "schedule-todo": .init(
       sha256: "864798ef4c98f3f1f997ce347335008043b4827aa7a6abb3b30448a3436b8512", argc: 2),
     "update-todo": .init(
@@ -498,7 +502,8 @@ public enum ThingsScripts {
   /// The scripts that change Things. Only these are covered by an idempotency key; a read
   /// script always runs.
   public static let writes: Set<String> = [
-    "add-project", "add-todo", "cancel-todo", "complete-todo", "schedule-todo", "update-todo",
+    "add-project", "add-todo", "cancel-todo", "complete-todo", "restore-item", "schedule-todo",
+    "update-todo",
   ]
 
   public static let osascript = "/usr/bin/osascript"

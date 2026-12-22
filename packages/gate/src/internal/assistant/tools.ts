@@ -674,7 +674,7 @@ const HELD_SENTENCES = {
     "20 changes already ran without asking in the last hour, so this one was held.",
   owner_rule: "The owner's permissions keep this kind of change on approval.",
   replaces_text:
-    "It replaces the title, notes or tags, and eido could not put the old ones back.",
+    "It replaces the title, notes or tags, and eido may not be able to put the old ones back.",
 } as const
 
 /** What a proposal that ran without a passkey is told, by who let it run. */

@@ -3,12 +3,14 @@ import {
   validateIntent,
   validateGateFileHelperRequest,
   validateGateFileRoots,
+  validateThingsRestore,
 } from "@eido/schemas"
 import type {
   Intent,
   GateFileHelperRequest,
   GateFileHelperResponse,
   GateFileRoot,
+  ThingsRestore,
 } from "@eido/schemas"
 import { createHash, randomUUID } from "node:crypto"
 import type { FileHelper } from "./files/file-helper"
@@ -46,7 +48,12 @@ export type WriteRequest = Readonly<{
   intentKind: Intent["kind"]
   idempotencyKey: string
 }>
-export type UpstreamResult = { upstreamRef: string | null; result: unknown }
+export type UpstreamResult = {
+  upstreamRef: string | null
+  result: unknown
+  /** An inverse the transport built from what the item held before. Stored, never returned. */
+  inverse?: unknown
+}
 
 /** Gate-trusted adapters, registered at startup; never loaded from connector/model output. */
 export interface UpstreamWriter {
@@ -140,6 +147,8 @@ type Ready = {
   intent: Intent
   writer: UpstreamWriter
   stored: Stored
+  /** An Undo that runs a gate-made Things restore in place of an inverse intent. */
+  restore?: ThingsRestore
 }
 
 type Prepared = {
@@ -147,6 +156,7 @@ type Prepared = {
   writer: UpstreamWriter
   request: WriteRequest
   stored: Stored
+  restore?: ThingsRestore
 }
 
 function readIntent(db: DatabaseSync, id: string): Stored | undefined {
@@ -619,6 +629,19 @@ export function createExecutor(
       return { ok: false, code: "outcome_unknown" }
     })
 
+  /**
+   * The restore script found the item changed since eido's write and wrote nothing. As for a file
+   * create's `content_changed`, the claim is released, so a repeated Undo answers the same way and
+   * not as a write that may have run.
+   */
+  const changedSince = (id: string): ExecutionResult =>
+    atomically(db, () => {
+      db.prepare(
+        "DELETE FROM execution_attempts WHERE intent_id=? AND direction='undo'"
+      ).run(id)
+      return refuse(id, "undo", "item_changed")
+    })
+
   /** Where a write that threw goes: released, unknown, or failed with `code`. */
   const thrown = (
     id: string,
@@ -631,11 +654,15 @@ export function createExecutor(
       ? unsent(id, direction, connector)
       : outcomeUnknown(error)
         ? unknown(id, direction)
-        : fail(
-            id,
-            direction,
-            error instanceof WriteRefusedError ? error.code : code
-          )
+        : direction === "undo" &&
+            error instanceof WriteRefusedError &&
+            error.code === "item_changed"
+          ? changedSince(id)
+          : fail(
+              id,
+              direction,
+              error instanceof WriteRefusedError ? error.code : code
+            )
 
   function prepare(id: string, direction: Direction): Ready | ExecutionResult {
     const stored = readIntent(db, id)
@@ -650,7 +677,12 @@ export function createExecutor(
       ) {
         return refuse(id, direction, "invalid_state")
       }
-    } else if (stored.state !== "executed" || stored.tier !== "auto") {
+    } else if (
+      stored.state !== "executed" ||
+      // A passkey-approved Things change can be undone too; no other approved kind can.
+      (stored.tier !== "auto" &&
+        !(stored.tier === "approval" && stored.kind.startsWith("things.")))
+    ) {
       return refuse(id, direction, "undo_not_allowed")
     }
     if (
@@ -689,6 +721,7 @@ export function createExecutor(
       if (approval?.["bundle_hash"] !== stored.hash)
         return refuse(id, direction, "missing_approval")
     }
+    let restore: ThingsRestore | undefined
     if (direction === "undo") {
       let previous
       try {
@@ -698,17 +731,29 @@ export function createExecutor(
       }
       if (previous?.inverse === null || previous === undefined)
         return refuse(id, direction, "no_inverse")
-      const inverse = validateIntent(previous.inverse)
-      if (!inverse.ok) return refuse(id, direction, "invalid_inverse")
-      if (isUnsafeInverse(intent, previous.inverse))
-        return refuse(id, direction, "unsafe_inverse")
-      if (
-        "connector" in intent &&
-        (!("connector" in inverse.value) ||
-          inverse.value.connector !== intent.connector)
-      )
-        return refuse(id, direction, "invalid_inverse")
-      intent = inverse.value
+      const gateMade = validateThingsRestore(previous.inverse)
+      if (gateMade.ok) {
+        // Bound to the change it undoes: its kind and the id the write returned. The intent
+        // stays the original one, so the connector, operation and destination are its own.
+        if (
+          gateMade.value.for !== intent.kind ||
+          gateMade.value.id !== previous.value.upstreamRef
+        )
+          return refuse(id, direction, "invalid_inverse")
+        restore = gateMade.value
+      } else {
+        const inverse = validateIntent(previous.inverse)
+        if (!inverse.ok) return refuse(id, direction, "invalid_inverse")
+        if (isUnsafeInverse(intent, previous.inverse))
+          return refuse(id, direction, "unsafe_inverse")
+        if (
+          "connector" in intent &&
+          (!("connector" in inverse.value) ||
+            inverse.value.connector !== intent.connector)
+        )
+          return refuse(id, direction, "invalid_inverse")
+        intent = inverse.value
+      }
     }
     if (direction === "execute" && intent.kind === "email.untrash") {
       const source = readIntent(db, intent.args.sourceIntentId)
@@ -794,7 +839,16 @@ export function createExecutor(
       return refuse(id, direction, "connector_misconfigured")
     if (writer.channel === "messages" && !messagesConfigured(db, connector))
       return refuse(id, direction, "connector_misconfigured")
-    return { intent, writer, stored, connector, operation }
+    if (restore !== undefined && writer.channel !== "things")
+      return refuse(id, direction, "invalid_inverse")
+    return {
+      intent,
+      writer,
+      stored,
+      connector,
+      operation,
+      ...(restore === undefined ? {} : { restore }),
+    }
   }
 
   async function build(
@@ -802,7 +856,7 @@ export function createExecutor(
     direction: Direction,
     ready: Ready
   ): Promise<Prepared | ExecutionResult> {
-    const { intent, writer, stored, connector, operation } = ready
+    const { intent, writer, stored, connector, operation, restore } = ready
     let request: WriteRequest
     try {
       const expectedHash =
@@ -812,7 +866,7 @@ export function createExecutor(
       const snapshot = Object.freeze({
         method: built.method,
         url: built.url,
-        body: canonicalize(built.body),
+        body: canonicalize(restore ?? built.body),
       })
       const destination =
         writer.channel === "bridge"
@@ -829,7 +883,10 @@ export function createExecutor(
         Object.freeze({ ...snapshot, body: parse(snapshot.body) }),
         connector
       )
-      checkedIntent(decoded, expectedHash)
+      // A restore is no intent: its bytes must be exactly the stored inverse's.
+      if (restore === undefined) checkedIntent(decoded, expectedHash)
+      else if (snapshot.body !== canonicalize(restore))
+        throw new Error("hash_mismatch")
       request = Object.freeze({
         ...snapshot,
         url: destination,
@@ -851,7 +908,8 @@ export function createExecutor(
         current.connector !== connector ||
         current.operation !== operation ||
         current.writer !== writer ||
-        payloadHash(current.intent) !== payloadHash(intent)
+        payloadHash(current.intent) !== payloadHash(intent) ||
+        payloadHash(current.restore ?? null) !== payloadHash(restore ?? null)
       ) {
         return refuse(id, direction, "invalid_state")
       }
@@ -865,7 +923,13 @@ export function createExecutor(
       auditEvent(db, id, `${direction}.started`, {
         request_hash: payloadHash(request),
       })
-      return { intent, writer, request, stored }
+      return {
+        intent,
+        writer,
+        request,
+        stored,
+        ...(restore === undefined ? {} : { restore }),
+      }
     })
   }
 
@@ -1292,18 +1356,26 @@ export function createExecutor(
         typeof response.upstreamRef !== "string"
       )
         throw new Error("bad upstream reference")
-      if (direction === "execute" && prepared.stored.tier === "auto") {
-        const candidate = prepared.writer.inverse(
-          prepared.intent,
-          response.result
-        )
+      const things = prepared.writer.channel === "things"
+      if (
+        direction === "execute" &&
+        (prepared.stored.tier === "auto" || things)
+      ) {
+        const gateMade = things
+          ? validateThingsRestore(received.inverse)
+          : undefined
+        const candidate =
+          gateMade?.ok === true
+            ? gateMade.value
+            : prepared.writer.inverse(prepared.intent, response.result)
         if (candidate !== null) {
-          const checked = validateIntent(candidate)
+          const checked =
+            gateMade?.ok === true ? gateMade : validateIntent(candidate)
           if (!checked.ok) throw new Error("invalid inverse")
           inverse = parse(canonicalize(checked.value))
         }
       } else if (direction === "undo") {
-        inverse = prepared.intent
+        inverse = prepared.restore ?? prepared.intent
       }
     } catch {
       return fail(id, direction, "upstream_error")

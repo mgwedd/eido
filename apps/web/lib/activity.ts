@@ -54,9 +54,15 @@ export const ACCESS_AUDIT_LABELS: Readonly<Record<string, string>> = {
   "audit.access.instruction_change": "Updated assistant instructions",
 }
 
-/** Formats an audit action: maps audit.access.* events to human-readable labels without excerpts. */
+/** Gate actions whose code alone would not tell the owner what happened. */
+const GATE_ACTION_LABELS: Readonly<Record<string, string>> = {
+  "undo.refused.item_changed":
+    "Not undone: the item changed in Things since eido changed it",
+}
+
+/** Formats an audit action as a label, without excerpts; an action with none shows as it is. */
 export function formatAction(action: string): string {
-  return ACCESS_AUDIT_LABELS[action] ?? action
+  return ACCESS_AUDIT_LABELS[action] ?? GATE_ACTION_LABELS[action] ?? action
 }
 
 export const ACTOR_LABEL = { you: "you", auto: "auto", gate: "gate" } as const

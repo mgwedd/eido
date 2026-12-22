@@ -16,6 +16,7 @@ import { answeringBridge } from "../session-bridge/fake-session-bridge.test-supp
 import { MAX_OUTPUT_BYTES, bridgeThingsRunner, runThingsScript } from "./runner"
 import type { ThingsScriptRunner } from "./runner"
 import { THINGS_WRITERS, createThingsTransport } from "./things-writers"
+import { withoutReads } from "./fake-things.test-support"
 
 const mocked = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock("node:child_process", () => ({ spawn: mocked.spawn }))
@@ -84,7 +85,8 @@ function approvedWrite(runner: ThingsScriptRunner = runThingsScript) {
     executor: createExecutor(
       s.db,
       THINGS_WRITERS,
-      createThingsTransport(runner)
+      // The prior-state read is its own test's concern (things-undo.test.ts).
+      createThingsTransport(withoutReads(runner))
     ),
   }
 }
