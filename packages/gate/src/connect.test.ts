@@ -756,6 +756,8 @@ describe("connect drive", () => {
     // The probe's fresh token replaced the stale one, which no read used.
     expect(await vault.get(driveKey("access_token"))).toBe(DRIVE_ACCESS)
     expect(google.seen.map((entry) => entry.url)).toEqual([
+      // The stored secret's check, the code exchange, then the probe's refresh.
+      TOKEN_ENDPOINT,
       TOKEN_ENDPOINT,
       TOKEN_ENDPOINT,
       DRIVE_START_PAGE_TOKEN,

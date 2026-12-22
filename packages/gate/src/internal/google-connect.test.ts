@@ -37,6 +37,7 @@ const REDIRECT = `${WEB_ORIGIN}/api/gate/connect/google/callback`
 const CLIENT_ID = "test-client.apps.example.invalid"
 const SECRET = ["test", "client", "secret", "662"].join("-")
 const OTHER_SECRET = ["test", "other", "secret", "662"].join("-")
+const FLOW_SECRET = { clientSecret: SECRET, newSecret: true }
 const REFRESH = ["test", "refresh", "662"].join("-")
 const CODE = "test-auth-code-662"
 const GMAIL_MODIFY = "https://www.googleapis.com/auth/gmail.modify"
@@ -53,12 +54,15 @@ let vault: InMemoryVault
 let google: GoogleConnect
 let exchanges: URLSearchParams[]
 let tokenAnswer: () => Response
+/** The secrets Google refuses for the client, as after a new client id or a rotation. */
+let refusedSecrets: string[]
 let probed: number
 
 beforeEach(() => {
   s = setup([manifest("gmail", MAIL_OPS)])
   vault = new InMemoryVault()
   exchanges = []
+  refusedSecrets = []
   probed = 0
   tokenAnswer = () =>
     Response.json({ refresh_token: REFRESH, scope: GMAIL_MODIFY })
@@ -76,11 +80,20 @@ beforeEach(() => {
       },
     },
     fetch: (_input, init) => {
-      exchanges.push(
+      const form =
         init?.body instanceof URLSearchParams
           ? init.body
           : new URLSearchParams()
-      )
+      // Google checks the client before the code.
+      if (refusedSecrets.includes(form.get("client_secret") ?? ""))
+        return Promise.resolve(
+          Response.json({ error: "invalid_client" }, { status: 401 })
+        )
+      if (form.get("code") !== CODE)
+        return Promise.resolve(
+          Response.json({ error: "invalid_grant" }, { status: 400 })
+        )
+      exchanges.push(form)
       return Promise.resolve(tokenAnswer())
     },
   }
@@ -128,14 +141,14 @@ const location = (reply: Reply) => reply.headers?.["location"]
 describe("GoogleFlows", () => {
   it("hands a state out once", () => {
     const flows = new GoogleFlows()
-    const { state, flow } = flows.begin("gmail", undefined, T0)
+    const { state, flow } = flows.begin("gmail", FLOW_SECRET, T0)
     expect(flows.take(state, T0)?.flow).toBe(flow)
     expect(flows.take(state, T0)).toBeUndefined()
   })
 
   it("refuses a state at its expiry and forgets its flow", () => {
     const flows = new GoogleFlows(1000)
-    const { state, flow } = flows.begin("gmail", undefined, T0)
+    const { state, flow } = flows.begin("gmail", FLOW_SECRET, T0)
     expect(flows.take(state, T0 + 1000)).toBeUndefined()
     expect(flows.outcome(flow, T0)).toBeUndefined()
   })
@@ -143,7 +156,7 @@ describe("GoogleFlows", () => {
   it("keeps eight sign-ins and drops the oldest for a ninth", () => {
     const flows = new GoogleFlows()
     const begun = Array.from({ length: 9 }, () =>
-      flows.begin("gmail", undefined, T0)
+      flows.begin("gmail", FLOW_SECRET, T0)
     )
     expect(flows.outcome(begun[0]?.flow ?? "", T0)).toBeUndefined()
     expect(flows.outcome(begun[1]?.flow ?? "", T0)).toEqual({
@@ -154,7 +167,7 @@ describe("GoogleFlows", () => {
 
   it("keeps an outcome for the TTL after it finishes", () => {
     const flows = new GoogleFlows()
-    const { state, flow } = flows.begin("gmail", undefined, T0)
+    const { state, flow } = flows.begin("gmail", FLOW_SECRET, T0)
     flows.take(state, T0 + 5)
     flows.finish(flow, { status: "failed", reason: "denied" }, T0 + 5)
     expect(flows.outcome(flow, T0 + FLOW_TTL_MS)).toEqual({
@@ -284,6 +297,51 @@ describe("googleCallback", () => {
     await callback({ state: url.searchParams.get("state") ?? "", code: CODE })
     expect(exchanges[0]?.get("client_secret")).toBe(SECRET)
     expect(await vault.get(key("api_key"))).toBe(SECRET)
+  })
+
+  it("asks for a new secret when Google refuses the stored one, then replaces it", async () => {
+    await vault.set(key("api_key"), SECRET)
+    refusedSecrets = [SECRET]
+    const { approval, clientSecretStored } = await prepared()
+    expect(clientSecretStored).toBe(false)
+    const authorization = controlAuthorization(s.db, approval)
+    const asked = await startGoogleConnect(
+      google,
+      { authorization, target: "gmail" },
+      T0
+    )
+    expect(code(asked)).toBe("client_secret_required")
+    const retried = await startGoogleConnect(
+      google,
+      { authorization, target: "gmail", clientSecret: OTHER_SECRET },
+      T0
+    )
+    const parsed = validateGateGoogleConnectStarted(retried.body)
+    if (!parsed.ok) throw new Error("start does not match the schema")
+    const url = new URL(parsed.value.authorizationUrl)
+    await callback({ state: url.searchParams.get("state") ?? "", code: CODE })
+    expect(exchanges[0]?.get("client_secret")).toBe(OTHER_SECRET)
+    expect(await vault.get(key("api_key"))).toBe(OTHER_SECRET)
+  })
+
+  it("passes over a target's refused secret for the new one another target stored", async () => {
+    google.clientIds.drive = CLIENT_ID
+    await vault.set(key("api_key"), SECRET)
+    await vault.set(
+      { connector: "drive", kind: "api_key", client: "read" },
+      OTHER_SECRET
+    )
+    refusedSecrets = [SECRET]
+    const { url } = await started()
+    await callback({ state: url.searchParams.get("state") ?? "", code: CODE })
+    expect(exchanges[0]?.get("client_secret")).toBe(OTHER_SECRET)
+    expect(await vault.get(key("api_key"))).toBe(OTHER_SECRET)
+  })
+
+  it("keeps the stored secret when Google cannot be reached to check it", async () => {
+    await vault.set(key("api_key"), SECRET)
+    google = { ...google, fetch: () => Promise.reject(new Error("offline")) }
+    expect((await prepared()).clientSecretStored).toBe(true)
   })
 
   it("reuses stored secret for another target sharing client ID and lets target override it", async () => {
