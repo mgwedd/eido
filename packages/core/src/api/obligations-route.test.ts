@@ -578,6 +578,40 @@ describe("GET /obligations", () => {
     expect(ids).toEqual([earlyId, laterId, id, nullId2])
   })
 
+  test("order=newest puts the newest mail first, whatever is due first", async () => {
+    const mail = addDocs(db, [
+      testDoc("old-mail", {
+        entityId: propertyId,
+        occurredAt: "2026-01-02T09:00:00Z",
+      }),
+      testDoc("new-mail", {
+        entityId: propertyId,
+        occurredAt: "2026-03-02T09:00:00Z",
+      }),
+    ])
+    const ids: number[] = []
+    for (const [index, dueAt] of ["2026-01-03", "2026-03-03"].entries())
+      ids.push(
+        await insertObligation(db, {
+          entityId: propertyId,
+          action: `Task ${String(index)}`,
+          dueAt,
+          status: "open",
+          docId: mail[index] ?? "",
+          span: { start: 0, end: 5 },
+        })
+      )
+    const [older, newer] = ids
+
+    // `id` from beforeEach has no mail time, so it comes last.
+    const body = await list("?order=newest")
+    expect(body.obligations.map((o) => o.id)).toEqual([newer, older, id])
+
+    const err = await errorOf(await get("?order=oldest"))
+    expect(err.status).toBe(422)
+    expect(err.fields).toEqual([{ field: "order", message: "must be: newest" }])
+  })
+
   test("pages with limit and offset, and enforces bounds", async () => {
     for (let i = 0; i < 5; i++) {
       await insertObligation(db, {

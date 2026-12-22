@@ -94,7 +94,7 @@ const sampleObligations: CoreApiObligationList["obligations"] = [
     id: 2,
     action: "Reply to Accountant: Q3 receipts for Studio LLC",
     party: "Accountant",
-    dueAt: "2026-10-25", // Due in 7 days
+    dueAt: "2026-10-04", // older than the Tenant row
     status: "open",
     direction: "owed",
     hasDraftIntent: false,
@@ -178,14 +178,17 @@ function stubFetch(
           })
         )
       }
+      // Core answers one direction per request.
+      const direction = new URL(urlStr, "http://x").searchParams.get(
+        "direction"
+      )
+      const list = options.obligations?.obligations ?? sampleObligations
       return Promise.resolve(
         new Response(
-          JSON.stringify(
-            options.obligations ?? {
-              obligations: sampleObligations,
-              nextOffset: null,
-            }
-          ),
+          JSON.stringify({
+            obligations: list.filter((row) => row.direction === direction),
+            nextOffset: null,
+          }),
           { status: 200, headers: { "content-type": "application/json" } }
         )
       )
@@ -262,6 +265,23 @@ describe("RepliesView", () => {
     expect(href).toContain("start=10")
     expect(href).toContain("end=50")
     expect(href).toContain("from=%2Fledger%2Freplies")
+  })
+
+  test("asks only for reply rows, newest first, in both directions", async () => {
+    const fetchMock = stubFetch()
+    await renderReplies()
+
+    const asked = fetchMock.mock.calls
+      .map(([input]) => new URL(toUrlString(input), "http://x"))
+      .filter((url) => url.pathname === "/api/core/obligations")
+      .map((url) => [
+        url.searchParams.get("direction"),
+        url.searchParams.get("order"),
+      ])
+    expect(asked).toEqual([
+      ["owed", "newest"],
+      ["waiting", "newest"],
+    ])
   })
 
   test("renders phone list with 44px min touch targets and waiting chip", async () => {
@@ -438,7 +458,11 @@ describe("RepliesView", () => {
           return Promise.resolve(
             new Response(
               JSON.stringify({
-                obligations: sampleObligations,
+                obligations: sampleObligations.filter(
+                  (row) =>
+                    row.direction ===
+                    new URL(urlStr, "http://x").searchParams.get("direction")
+                ),
                 nextOffset: null,
               }),
               { status: 200, headers: { "content-type": "application/json" } }
