@@ -23,7 +23,9 @@ export async function performSignOut(): Promise<void> {
   try {
     await tracedFetch("/api/gate/auth/logout", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       cache: "no-store",
+      body: "{}",
     })
   } catch {
     // Continue even if gate call fails (e.g. network partition)
