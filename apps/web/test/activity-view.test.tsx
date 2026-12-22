@@ -237,7 +237,8 @@ test("Load more passes the lowest seq, adds the next page without duplicates, th
   expect(
     [...container.querySelectorAll("button")].map((b) => b.textContent)
   ).not.toContain("Load more")
-})
+  // Renders 99 rows: well under a second alone, past the 5 s default on a loaded CI runner.
+}, 30_000)
 
 test("a failed Load more keeps the list and offers a retry", async () => {
   let fail = true
