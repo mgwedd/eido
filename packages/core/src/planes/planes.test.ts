@@ -297,9 +297,15 @@ describe(
       expect(await auditChain()).toEqual({ ok: true, rows: before.rows + 5 })
       const control = await planes.inspectControlDb()
       const account = hashOf([CLEAR.connector, CLEAR.accountRef])
-      const profileRows = auditActions(control).filter((row) =>
+      const allProfileRows = auditActions(control).filter((row) =>
         String(row.action).startsWith("audit.profile.")
       )
+      // Core created the first entity and made it the default when it started (#1379).
+      expect(allProfileRows.slice(0, 2).map((row) => row.action)).toEqual([
+        "audit.profile.entity.create",
+        "audit.profile.defaultEntity",
+      ])
+      const profileRows = allProfileRows.slice(2)
       expect(profileRows.map((row) => row.action)).toEqual([
         "audit.profile.entity.create",
         "audit.profile.entity.update",
