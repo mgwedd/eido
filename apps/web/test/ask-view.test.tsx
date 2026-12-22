@@ -70,11 +70,11 @@ async function render() {
   })
 }
 async function fill(question = "Find invoice") {
-  const input = container.querySelector<HTMLInputElement>("#ask-question")
+  const input = container.querySelector<HTMLTextAreaElement>("#ask-question")
   if (!input) throw new Error("Question input missing")
   await flush(() => {
     Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
+      HTMLTextAreaElement.prototype,
       "value"
     )?.set?.call(input, question)
     input.dispatchEvent(new Event("input", { bubbles: true }))
@@ -155,7 +155,7 @@ test("the mobile form follows keyboard viewport resizing and removes listeners o
   expect(remove.mock.calls.map((call) => call[0])).toEqual(["resize", "scroll"])
 })
 
-test("checked citations are plain labels, unknown tags remain text, counts use metadata", async () => {
+test("a checked citation names its source and opens no link, unknown tags remain text, counts use metadata", async () => {
   stubFetch(() =>
     Promise.resolve(
       Response.json({
@@ -177,7 +177,7 @@ test("checked citations are plain labels, unknown tags remain text, counts use m
   ).toEqual(["12", "1,284", "1"])
   expect(container.textContent).toContain("Count from search, not the model")
   expect(container.textContent).not.toContain("Found verbatim")
-  expect(container.querySelector<HTMLInputElement>("#ask-question")).toBe(
+  expect(container.querySelector<HTMLTextAreaElement>("#ask-question")).toBe(
     document.activeElement
   )
 })
@@ -271,8 +271,10 @@ test(
       "text/event-stream"
     )
     expect(
-      container.querySelector('[aria-busy="true"] .animate-pulse')
-    ).not.toBeNull()
+      container
+        .querySelector('[role="log"] [data-status="running"]')
+        ?.textContent?.trim()
+    ).toBe("Thinking…")
     await flush(() => core.send("delta", { text: "The invoice " }))
     await waitUntil(
       () => answerSoFar() === "The invoice ",
@@ -438,14 +440,14 @@ test("pending proposals lock every control and cannot be submitted twice", async
   expect(fetcher).toHaveBeenCalledTimes(2)
   expect(button.disabled).toBe(true)
   expect(
-    container.querySelector<HTMLInputElement>("#ask-question")?.disabled
+    container.querySelector<HTMLTextAreaElement>("#ask-question")?.disabled
   ).toBe(true)
   expect(container.textContent).toContain("Proposing…")
   await flush(() => {
     complete(Response.json({ id: "p", tier: "approval", state: "pending" }))
   })
   expect(
-    container.querySelector<HTMLInputElement>("#ask-question")?.disabled
+    container.querySelector<HTMLTextAreaElement>("#ask-question")?.disabled
   ).toBe(false)
   expect(
     container.querySelector('[aria-label="Follow-up proposals"]')?.textContent
@@ -481,7 +483,7 @@ test("a failed proposal stays visible and does not report success", async () => 
   expect(fetcher).toHaveBeenCalledTimes(2)
 })
 
-async function keydown(input: HTMLInputElement, init: KeyboardEventInit) {
+async function keydown(input: HTMLTextAreaElement, init: KeyboardEventInit) {
   await flush(() => {
     input.dispatchEvent(
       new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })
@@ -512,11 +514,88 @@ test("Ctrl+Enter sends too, and a bare letter does not", async () => {
   expect(fetcher).toHaveBeenCalledTimes(1)
 })
 
+test("Enter sends; Shift+Enter and an Enter that picks a word while composing do not", async () => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json(answered))
+  stubFetch(fetcher)
+  await render()
+  const input = await fill()
+  await keydown(input, { key: "Enter", shiftKey: true })
+  await keydown(input, { key: "Enter", isComposing: true })
+  expect(fetcher).not.toHaveBeenCalled()
+  await keydown(input, { key: "Enter" })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+const sourceRows = () => [
+  ...container.querySelectorAll<HTMLLIElement>('[aria-label="Sources"] li'),
+]
+
+test("pressing a citation moves to its source, and opens the list first when it is closed", async () => {
+  stubFetch(() =>
+    Promise.resolve(
+      Response.json({
+        ...answered,
+        answer: "Paid [M1], then filed [F1].",
+        citations: [
+          ...answered.citations,
+          {
+            ...answered.citations[0],
+            tag: "F1",
+            documentId: "b".repeat(64),
+            title: "receipts.pdf",
+          },
+        ],
+      })
+    )
+  )
+  await render()
+  await fill()
+  await send()
+  await click("F1")
+  expect(document.activeElement).toBe(sourceRows()[1])
+  await click("Used 2 sources")
+  expect(sourceRows()).toHaveLength(0)
+  await click("M1")
+  expect(sourceRows()).toHaveLength(2)
+  expect(document.activeElement).toBe(sourceRows()[0])
+  expect(document.activeElement?.textContent).toContain(
+    "Invoice from Ada Quill"
+  )
+})
+
+test("a closed source list still says how many sources carry a warning", async () => {
+  stubFetch(() =>
+    Promise.resolve(
+      Response.json({
+        ...answered,
+        citations: [
+          ...answered.citations,
+          {
+            ...answered.citations[0],
+            tag: "M2",
+            documentId: "b".repeat(64),
+            injectionSuspected: true,
+            injectionReasons: ["fence-tag"],
+          },
+        ],
+      })
+    )
+  )
+  await render()
+  await fill()
+  await send()
+  await click("Used 2 sources1 flagged")
+  expect(sourceRows()).toHaveLength(0)
+  expect(
+    container.querySelector('[aria-label="Sources"]')?.textContent
+  ).toContain("1 flagged")
+})
+
 test("Cmd+Enter with an empty field sends nothing", async () => {
   const fetcher = vi.fn()
   stubFetch(fetcher)
   await render()
-  const input = container.querySelector<HTMLInputElement>("#ask-question")
+  const input = container.querySelector<HTMLTextAreaElement>("#ask-question")
   if (!input) throw new Error("Question input missing")
   await keydown(input, { key: "Enter", metaKey: true })
   expect(fetcher).not.toHaveBeenCalled()
@@ -525,7 +604,7 @@ test("Cmd+Enter with an empty field sends nothing", async () => {
 test("a pending focus request from the / shortcut focuses the field on mount", async () => {
   requestAskFocus()
   await render()
-  expect(container.querySelector<HTMLInputElement>("#ask-question")).toBe(
+  expect(container.querySelector<HTMLTextAreaElement>("#ask-question")).toBe(
     document.activeElement
   )
   expect(consumeAskFocus()).toBe(false)
@@ -533,9 +612,9 @@ test("a pending focus request from the / shortcut focuses the field on mount", a
 
 test("without a focus request the field is not focused on mount", async () => {
   await render()
-  expect(container.querySelector<HTMLInputElement>("#ask-question")).not.toBe(
-    document.activeElement
-  )
+  expect(
+    container.querySelector<HTMLTextAreaElement>("#ask-question")
+  ).not.toBe(document.activeElement)
 })
 
 test(
@@ -718,7 +797,7 @@ test("offline, the question box is off and nothing is sent", async () => {
     "Ask needs a connection to the Mac."
   )
   expect(
-    container.querySelector<HTMLInputElement>("#ask-question")?.disabled
+    container.querySelector<HTMLTextAreaElement>("#ask-question")?.disabled
   ).toBe(true)
   expect(
     container.querySelector<HTMLButtonElement>('button[type="submit"]')

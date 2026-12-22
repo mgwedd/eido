@@ -4,8 +4,11 @@ import * as React from "react"
 import Link from "next/link"
 import {
   ArrowUp,
-  Check,
+  CircleAlert,
+  CircleCheck,
+  LoaderCircle,
   Search,
+  Settings2,
   SlidersHorizontal,
   WifiOff,
 } from "lucide-react"
@@ -13,20 +16,38 @@ import type { AskSettingsProposal, GateFileRootsRequest } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@eido/ui/components/card"
 import { Field, FieldGroup, FieldLabel } from "@eido/ui/components/field"
 import {
   InputGroup,
   InputGroupAddon,
-  InputGroupInput,
+  InputGroupButton,
+  InputGroupTextarea,
 } from "@eido/ui/components/input-group"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemFooter,
+  ItemMedia,
+  ItemTitle,
+} from "@eido/ui/components/item"
 import { Kbd } from "@eido/ui/components/kbd"
-import { Skeleton } from "@eido/ui/components/skeleton"
+import { Message, MessageContent } from "@eido/ui/components/message"
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from "@eido/ui/components/message-scroller"
+import {
+  Trace,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "@eido/ui/components/trace"
 import { LeaningsView } from "@/components/ask-leanings"
 import { AskSearchView } from "@/components/ask-search"
 import { AskReply, QuestionBubble } from "@/components/ask-turn"
@@ -99,7 +120,22 @@ function ReviewFoldersLink({ request }: { request: GateFileRootsRequest }) {
   )
 }
 
-function SettingsProposalCard({
+const LINK = "inline-flex min-h-11 items-center underline underline-offset-4"
+
+/** A step still running: the line shimmers until its outcome replaces it. */
+function RunningLine({ label }: { label: string }) {
+  return (
+    <TraceLine status="running" role="status">
+      <TraceIcon>
+        <LoaderCircle className="motion-safe:animate-spin" />
+      </TraceIcon>
+      <TraceTitle>{label}</TraceTitle>
+    </TraceLine>
+  )
+}
+
+/** A settings change waiting for the owner: a confirmation until it is signed, then a line that says so. */
+function SettingsConfirmation({
   proposal,
   state,
   busy,
@@ -114,61 +150,151 @@ function SettingsProposalCard({
     state === undefined || state.status === "signing"
       ? undefined
       : outcomeMessage(state)
+  if (state?.status === "saved" && ended)
+    return (
+      <Trace>
+        <TraceLine className="items-start">
+          <TraceIcon className="mt-0.5">
+            <CircleCheck />
+          </TraceIcon>
+          <span className="flex min-w-0 flex-wrap gap-x-2">
+            <TraceTitle role={ended.role} className="text-foreground">
+              {ended.text}
+            </TraceTitle>
+            <TraceDescription className="min-w-0 shrink text-muted-foreground">
+              {proposal.what}: {proposal.to}
+            </TraceDescription>
+          </span>
+        </TraceLine>
+      </Trace>
+    )
+  const { ceremony } = proposal
   return (
-    <Card>
-      <CardHeader className="flex flex-col gap-2">
-        <Badge variant="secondary" className="self-start">
-          Proposed
-        </Badge>
-        <CardTitle>
-          <h3 className="break-words">{proposal.what}</h3>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col items-start gap-3">
+    <Item variant="outline" className="items-start">
+      <ItemMedia variant="icon">
+        <Settings2 aria-hidden />
+      </ItemMedia>
+      <ItemContent className="min-w-0 basis-48 gap-2">
+        <ItemTitle className="line-clamp-none flex-wrap">
+          <h3 className="min-w-0 break-words">{proposal.what}</h3>
+          <Badge variant="secondary">Proposed</Badge>
+        </ItemTitle>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">From</dt>
           <dd className="break-words">{proposal.from}</dd>
           <dt className="text-muted-foreground">To</dt>
           <dd className="break-words">{proposal.to}</dd>
           <dt className="text-muted-foreground">Ceremony</dt>
-          <dd className="font-mono">{proposal.ceremony.purpose}</dd>
+          <dd className="font-mono">{ceremony.purpose}</dd>
         </dl>
-        {proposal.ceremony.purpose === "manifest.pin" ? (
-          <Link
-            href="/connectors"
-            className="inline-flex min-h-11 items-center underline underline-offset-4"
-          >
+      </ItemContent>
+      <ItemActions>
+        {ceremony.purpose === "manifest.pin" ? (
+          <Link href="/connectors" className={LINK}>
             Re-pin on Connectors
           </Link>
-        ) : proposal.ceremony.target === "file-roots" ? (
-          <ReviewFoldersLink request={proposal.ceremony.payload} />
+        ) : ceremony.target === "file-roots" ? (
+          <ReviewFoldersLink request={ceremony.payload} />
         ) : (
-          <>
-            {state?.status !== "saved" && (
-              <Button className="min-h-11" disabled={busy} onClick={onSign}>
-                Sign with passkey
-              </Button>
-            )}
-            {state?.status === "signing" && <p role="status">Signing…</p>}
-            {ended && (
-              <p
-                role={ended.role}
-                className={
-                  ended.role === "alert"
-                    ? "text-sm text-destructive"
-                    : "flex items-center gap-2 text-sm"
-                }
-              >
-                {state?.status === "saved" && (
-                  <Check aria-hidden className="size-4" />
-                )}
-                {ended.text}
-              </p>
-            )}
-          </>
+          <Button className="min-h-11" disabled={busy} onClick={onSign}>
+            Sign with passkey
+          </Button>
         )}
-      </CardContent>
-    </Card>
+      </ItemActions>
+      {(state?.status === "signing" || ended) && (
+        <ItemFooter>
+          {ended ? (
+            <TraceLine
+              role={ended.role}
+              status={ended.role === "alert" ? "error" : undefined}
+              className="items-start"
+            >
+              <TraceIcon className="mt-0.5">
+                <CircleAlert />
+              </TraceIcon>
+              <TraceTitle className="whitespace-normal">
+                {ended.text}
+              </TraceTitle>
+            </TraceLine>
+          ) : (
+            <RunningLine label="Signing…" />
+          )}
+        </ItemFooter>
+      )}
+    </Item>
+  )
+}
+
+/** One suggested next step: a press proposes it, and the button gives way to where it went. */
+function FollowUp({
+  label,
+  proposal,
+  busy,
+  onPropose,
+}: {
+  label: string
+  proposal: ProposalState | undefined
+  busy: boolean
+  onPropose: () => void
+}) {
+  if (proposal?.status === "proposed")
+    return (
+      <Trace>
+        <TraceLine className="items-start">
+          <TraceIcon className="mt-0.5">
+            <CircleCheck />
+          </TraceIcon>
+          <span className="flex min-w-0 flex-wrap gap-x-2">
+            <TraceTitle className="whitespace-normal">{label}</TraceTitle>
+            <span role="status" className="text-foreground">
+              Proposed{" "}
+              <Link href={proposal.href} className={`${LINK} -my-3`}>
+                {proposal.href === "/queue" ? "Open Queue" : "Open Activity"}
+              </Link>
+            </span>
+          </span>
+        </TraceLine>
+      </Trace>
+    )
+  return (
+    <div className="flex max-w-full flex-col items-start gap-2">
+      <Button
+        variant="outline"
+        className="h-auto min-h-11 max-w-full text-left whitespace-normal"
+        disabled={busy || proposal?.status === "error"}
+        onClick={onPropose}
+      >
+        {label}
+      </Button>
+      {proposal?.status === "proposing" && <RunningLine label="Proposing…" />}
+      {proposal?.status === "error" && (
+        <>
+          <TraceLine role="alert" status="error" className="items-start">
+            <TraceIcon className="mt-0.5">
+              <CircleAlert />
+            </TraceIcon>
+            <TraceTitle className="whitespace-normal">
+              Could not confirm the proposal. Check Activity before trying
+              again.
+            </TraceTitle>
+          </TraceLine>
+          <Link href="/activity" className={LINK}>
+            Open Activity
+          </Link>
+        </>
+      )}
+    </div>
+  )
+}
+
+const answerId = (index: number) => `answer-${String(index)}`
+
+/** The owner's turn, and the point a new question scrolls to. */
+function QuestionRow({ index, question }: { index: number; question: string }) {
+  return (
+    <MessageScrollerItem messageId={`question-${String(index)}`} scrollAnchor>
+      <QuestionBubble question={question} />
+    </MessageScrollerItem>
   )
 }
 
@@ -205,7 +331,7 @@ export function AskScreen({
   /** Eido cannot be reached: the question box and Ask are off. */
   offline?: boolean
   keyboardInset?: number
-  inputRef?: React.Ref<HTMLInputElement>
+  inputRef?: React.Ref<HTMLTextAreaElement>
   onInput: (text: string) => void
   onSubmit: () => void
   onRetry: () => void
@@ -236,70 +362,73 @@ export function AskScreen({
     threads === undefined
       ? undefined
       : noMatchLabel(turn, question, threads.open)
+  const followUps = result ? actionableFollowUps(result) : []
+  // The latest turn keeps its place, and so its row, when the next question makes it history.
+  const latest = history.length
   return (
-    <div
-      className={`mx-auto flex w-full flex-1 gap-6 ${threads ? "max-w-5xl" : "max-w-3xl"}`}
-    >
-      {threads && (
-        <ThreadRail
-          list={threads.list}
-          open={threads.open}
-          now={threads.now}
-          onSelect={threads.onSelect}
-        />
-      )}
-      <div className="flex max-w-3xl min-w-0 flex-1 flex-col gap-5">
-        <header className="flex items-center justify-between gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight">Ask Eido</h1>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              className="min-h-11 min-w-11"
-              aria-label="Leanings"
-              onClick={onOpenLeanings}
-            >
-              <SlidersHorizontal aria-hidden />
-              <span aria-hidden className="hidden md:inline">
-                Leanings
-              </span>
-            </Button>
-            <Button
-              variant="outline"
-              className="min-h-11 min-w-11"
-              aria-label="Search conversations"
-              onClick={onOpenSearch}
-            >
-              <Search aria-hidden />
-              <span aria-hidden className="hidden md:inline">
-                Search conversations
-              </span>
-              <Kbd aria-hidden className="hidden md:inline-flex">
-                ⌘K
-              </Kbd>
-            </Button>
-          </div>
-        </header>
+    <div className="relative min-h-96 flex-1">
+      {/* Out of the flow, so the conversation scrolls inside the page and the header and the question box stay put. */}
+      <div
+        className={`absolute inset-0 mx-auto flex gap-6 ${threads ? "max-w-5xl" : "max-w-3xl"}`}
+      >
         {threads && (
-          <>
-            <ThreadBar
-              list={threads.list}
-              open={threads.open}
-              now={threads.now}
-              onSelect={threads.onSelect}
-            />
-            <ThreadScope thread={threads.open} />
-            {archived && <ArchivedNotice />}
-          </>
+          <ThreadRail
+            list={threads.list}
+            open={threads.open}
+            now={threads.now}
+            onSelect={threads.onSelect}
+          />
         )}
-        {offline && (
-          <Alert>
-            <WifiOff aria-hidden />
-            <AlertDescription>
-              Ask needs a connection to the Mac.
-            </AlertDescription>
-          </Alert>
-        )}
-        <div className="flex min-w-0 flex-1 flex-col content-start gap-5">
+        <div className="flex max-w-3xl min-w-0 flex-1 flex-col gap-4">
+          <header className="flex items-center justify-between gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight">Ask Eido</h1>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                className="min-h-11 min-w-11"
+                aria-label="Leanings"
+                onClick={onOpenLeanings}
+              >
+                <SlidersHorizontal aria-hidden />
+                <span aria-hidden className="hidden md:inline">
+                  Leanings
+                </span>
+              </Button>
+              <Button
+                variant="outline"
+                className="min-h-11 min-w-11"
+                aria-label="Search conversations"
+                onClick={onOpenSearch}
+              >
+                <Search aria-hidden />
+                <span aria-hidden className="hidden md:inline">
+                  Search conversations
+                </span>
+                <Kbd aria-hidden className="hidden md:inline-flex">
+                  ⌘K
+                </Kbd>
+              </Button>
+            </div>
+          </header>
+          {threads && (
+            <>
+              <ThreadBar
+                list={threads.list}
+                open={threads.open}
+                now={threads.now}
+                onSelect={threads.onSelect}
+              />
+              {archived && <ArchivedNotice />}
+            </>
+          )}
+          {offline && (
+            <Alert>
+              <WifiOff aria-hidden />
+              <AlertDescription>
+                Ask needs a connection to the Mac.
+              </AlertDescription>
+            </Alert>
+          )}
           {threads?.transcript.status === "loading" && <TranscriptLoading />}
           {threads?.transcript.status === "error" && (
             <TranscriptError onRetry={threads.onRetryTranscript} />
@@ -311,221 +440,202 @@ export function AskScreen({
                 Ask about your mail, calendar and files.
               </p>
             )}
-          {inTranscript && (
-            <div
-              role="log"
-              aria-label="Conversation"
-              className="flex min-w-0 flex-col gap-5"
-            >
-              <StoredTranscript turns={stored} />
-              {history.map((turn, index) => (
-                <React.Fragment key={index}>
-                  <QuestionBubble question={turn.question} />
-                  <AskReply
-                    result={turn.result}
-                    signalCounts={signalCounts}
-                    noMatch={noMatchFor(turn.result, turn.question)}
-                  />
-                </React.Fragment>
-              ))}
-              {state.status !== "idle" && (
-                <QuestionBubble question={state.question} />
-              )}
-              {state.status === "running" && (
-                <div className="flex flex-col gap-3" aria-busy="true">
-                  <div className="flex items-center justify-between gap-3">
-                    <p role="status">Thinking…</p>
-                    <Button
-                      variant="ghost"
-                      className="min-h-11"
-                      onClick={onCancel}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                  {state.text ? (
-                    <Card>
-                      <CardContent>
-                        {/* The text is provisional and is replaced by the checked answer, so it is not announced as it grows. */}
-                        <p
-                          className="break-words whitespace-pre-wrap text-muted-foreground"
-                          aria-label="Eido's answer so far"
-                          aria-live="off"
-                        >
-                          {state.text}
-                        </p>
-                      </CardContent>
-                    </Card>
-                  ) : (
-                    <Skeleton className="h-24 w-full" />
-                  )}
-                </div>
-              )}
-              {state.status === "error" && (
-                <Alert variant="destructive">
-                  <AlertDescription>
-                    <p>The local model is not responding. Check the Mac.</p>
-                    <Button
-                      variant="outline"
-                      className="min-h-11 self-start"
-                      onClick={onRetry}
-                    >
-                      Retry
-                    </Button>
-                  </AlertDescription>
-                </Alert>
-              )}
-              {result && state.status === "ready" && (
-                <AskReply
-                  result={result}
-                  signalCounts={signalCounts}
-                  noMatch={noMatchFor(result, state.question)}
-                />
-              )}
-            </div>
-          )}
-          {result?.proposals && result.proposals.length > 0 && (
-            <section
-              aria-label="Settings proposals"
-              className="flex flex-col gap-3"
-            >
-              {result.proposals.map((proposal, index) => (
-                <SettingsProposalCard
-                  key={index}
-                  proposal={proposal}
-                  state={settings[index]}
-                  busy={busy}
-                  onSign={() => onSign(index)}
-                />
-              ))}
-            </section>
-          )}
-          {result && actionableFollowUps(result).length > 0 && (
-            <section
-              aria-label="Follow-up proposals"
-              className="flex flex-col gap-3"
-            >
-              {actionableFollowUps(result).map((followUp, index) => {
-                const proposal = proposals[index]
-                return (
-                  <Card key={index}>
-                    <CardHeader>
-                      <CardTitle>{followUp.label}</CardTitle>
-                    </CardHeader>
-                    <CardContent className="flex flex-col items-start gap-3">
-                      {proposal?.status === "proposed" ? (
-                        <p
-                          role="status"
-                          className="flex flex-wrap items-center gap-2"
-                        >
-                          <Check aria-hidden className="size-4" />
-                          Proposed{" "}
-                          <Link
-                            className="inline-flex min-h-11 items-center underline underline-offset-4"
-                            href={proposal.href}
-                          >
-                            {proposal.href === "/queue"
-                              ? "Open Queue"
-                              : "Open Activity"}
-                          </Link>
-                        </p>
-                      ) : (
-                        <>
-                          <Button
-                            variant="outline"
-                            className="min-h-11 max-w-full text-left whitespace-normal"
-                            disabled={busy || proposal?.status === "error"}
-                            onClick={() => onPropose(index)}
-                          >
-                            {followUp.label}
-                          </Button>
-                          {proposal?.status === "proposing" && (
-                            <p role="status">Proposing…</p>
-                          )}
-                          {proposal?.status === "error" && (
-                            <div className="flex flex-col gap-2">
-                              <p
-                                role="alert"
-                                className="text-sm text-destructive"
-                              >
-                                Could not confirm the proposal. Check Activity
-                                before trying again.
-                              </p>
-                              <Link
-                                href="/activity"
-                                className="inline-flex min-h-11 items-center underline underline-offset-4"
-                              >
-                                Open Activity
-                              </Link>
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </CardContent>
-                  </Card>
-                )
-              })}
-            </section>
-          )}
-          {retry}
-        </div>
-        <form
-          className="sticky bottom-[calc(52px+env(safe-area-inset-bottom)+var(--ask-keyboard-inset))] bg-background py-3 md:bottom-0"
-          style={
-            {
-              "--ask-keyboard-inset": `${String(keyboardInset)}px`,
-            } as React.CSSProperties
-          }
-          onSubmit={(event) => {
-            event.preventDefault()
-            onSubmit()
-          }}
-        >
-          <FieldGroup>
-            <Field data-disabled={busy || offline || archived}>
-              <FieldLabel className="sr-only" htmlFor={ASK_INPUT_ID}>
-                Ask Eido
-              </FieldLabel>
-              <InputGroup className="h-auto min-h-14">
-                <InputGroupInput
-                  id={ASK_INPUT_ID}
-                  ref={inputRef}
-                  value={input}
-                  maxLength={2000}
-                  disabled={busy || offline || archived}
-                  placeholder="Ask about mail, calendar, files…"
-                  className="min-h-14 text-base"
-                  onChange={(event) => onInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      (event.metaKey || event.ctrlKey)
-                    ) {
-                      event.preventDefault()
-                      event.currentTarget.form?.requestSubmit()
-                    }
-                  }}
-                  onFocus={(event) =>
-                    event.currentTarget.scrollIntoView({ block: "nearest" })
-                  }
-                />
-                <InputGroupAddon align="inline-end">
-                  <Button
-                    type="submit"
-                    size="icon"
-                    className="min-h-11 min-w-11"
-                    aria-label="Send question"
-                    disabled={
-                      busy || offline || archived || input.trim() === ""
-                    }
+          {inTranscript ? (
+            <MessageScrollerProvider key={threads?.open.id} autoScroll>
+              <MessageScroller className="h-auto flex-1">
+                <MessageScrollerViewport>
+                  <MessageScrollerContent
+                    aria-label="Conversation"
+                    aria-busy={state.status === "running"}
+                    className="pb-4"
                   >
-                    <ArrowUp aria-hidden />
-                  </Button>
-                </InputGroupAddon>
-              </InputGroup>
-            </Field>
-          </FieldGroup>
-        </form>
+                    <StoredTranscript turns={stored} />
+                    {history.map((turn, index) => (
+                      <React.Fragment key={index}>
+                        <QuestionRow index={index} question={turn.question} />
+                        <MessageScrollerItem messageId={answerId(index)}>
+                          <AskReply
+                            result={turn.result}
+                            signalCounts={signalCounts}
+                            noMatch={noMatchFor(turn.result, turn.question)}
+                          />
+                        </MessageScrollerItem>
+                      </React.Fragment>
+                    ))}
+                    {state.status !== "idle" && (
+                      <React.Fragment key={latest}>
+                        <QuestionRow index={latest} question={state.question} />
+                        <MessageScrollerItem messageId={answerId(latest)}>
+                          {state.status === "running" && (
+                            <Message>
+                              <MessageContent aria-busy="true">
+                                <div className="flex items-center justify-between gap-3">
+                                  <RunningLine label="Thinking…" />
+                                  <Button
+                                    variant="ghost"
+                                    className="min-h-11"
+                                    onClick={onCancel}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </div>
+                                {state.text && (
+                                  // The text is provisional and is replaced by the checked answer, so it is not announced as it grows.
+                                  <p
+                                    className="text-base leading-relaxed whitespace-pre-wrap text-muted-foreground"
+                                    aria-label="Eido's answer so far"
+                                    aria-live="off"
+                                  >
+                                    {state.text}
+                                  </p>
+                                )}
+                              </MessageContent>
+                            </Message>
+                          )}
+                          {state.status === "error" && (
+                            <Message>
+                              <MessageContent>
+                                <Alert variant="destructive">
+                                  <AlertDescription>
+                                    <p>
+                                      The local model is not responding. Check
+                                      the Mac.
+                                    </p>
+                                    <Button
+                                      variant="outline"
+                                      className="min-h-11 self-start"
+                                      onClick={onRetry}
+                                    >
+                                      Retry
+                                    </Button>
+                                  </AlertDescription>
+                                </Alert>
+                              </MessageContent>
+                            </Message>
+                          )}
+                          {state.status === "ready" && (
+                            <AskReply
+                              result={state.result}
+                              signalCounts={signalCounts}
+                              noMatch={noMatchFor(state.result, state.question)}
+                            >
+                              {state.result.proposals &&
+                                state.result.proposals.length > 0 && (
+                                  <section
+                                    aria-label="Settings proposals"
+                                    className="flex flex-col gap-3"
+                                  >
+                                    {state.result.proposals.map(
+                                      (proposal, index) => (
+                                        <SettingsConfirmation
+                                          key={index}
+                                          proposal={proposal}
+                                          state={settings[index]}
+                                          busy={busy}
+                                          onSign={() => onSign(index)}
+                                        />
+                                      )
+                                    )}
+                                  </section>
+                                )}
+                              {followUps.length > 0 && (
+                                <section
+                                  aria-label="Follow-up proposals"
+                                  className="flex flex-wrap items-start gap-2"
+                                >
+                                  {followUps.map((followUp, index) => (
+                                    <FollowUp
+                                      key={index}
+                                      label={followUp.label}
+                                      proposal={proposals[index]}
+                                      busy={busy}
+                                      onPropose={() => onPropose(index)}
+                                    />
+                                  ))}
+                                </section>
+                              )}
+                            </AskReply>
+                          )}
+                        </MessageScrollerItem>
+                      </React.Fragment>
+                    )}
+                    {retry && (
+                      <MessageScrollerItem messageId="retry">
+                        {retry}
+                      </MessageScrollerItem>
+                    )}
+                  </MessageScrollerContent>
+                </MessageScrollerViewport>
+                <MessageScrollerButton className="size-11 md:size-8" />
+              </MessageScroller>
+            </MessageScrollerProvider>
+          ) : (
+            <div className="flex-1">{retry}</div>
+          )}
+          <form
+            className="mb-(--ask-keyboard-inset)"
+            style={
+              {
+                "--ask-keyboard-inset": `${String(keyboardInset)}px`,
+              } as React.CSSProperties
+            }
+            onSubmit={(event) => {
+              event.preventDefault()
+              onSubmit()
+            }}
+          >
+            <FieldGroup>
+              <Field data-disabled={busy || offline || archived}>
+                <FieldLabel className="sr-only" htmlFor={ASK_INPUT_ID}>
+                  Ask Eido
+                </FieldLabel>
+                <InputGroup>
+                  <InputGroupTextarea
+                    id={ASK_INPUT_ID}
+                    ref={inputRef}
+                    rows={1}
+                    value={input}
+                    maxLength={2000}
+                    disabled={busy || offline || archived}
+                    placeholder="Ask about mail, calendar, files…"
+                    enterKeyHint="send"
+                    className="max-h-40 min-h-12 p-3 text-base md:text-base"
+                    onChange={(event) => onInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      // Shift+Enter starts a new line, and Enter while an input method composes only picks a word.
+                      if (
+                        event.key === "Enter" &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault()
+                        event.currentTarget.form?.requestSubmit()
+                      }
+                    }}
+                    onFocus={(event) =>
+                      event.currentTarget.scrollIntoView({ block: "nearest" })
+                    }
+                  />
+                  <InputGroupAddon align="block-end">
+                    {threads && <ThreadScope thread={threads.open} />}
+                    <InputGroupButton
+                      type="submit"
+                      variant="default"
+                      size="icon-sm"
+                      className="ml-auto size-11 rounded-full md:size-8"
+                      aria-label="Send question"
+                      disabled={
+                        busy || offline || archived || input.trim() === ""
+                      }
+                    >
+                      <ArrowUp aria-hidden />
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                </InputGroup>
+              </Field>
+            </FieldGroup>
+          </form>
+        </div>
       </div>
     </div>
   )
@@ -581,7 +691,7 @@ export function AskView() {
   // The seed a rejected proposal left: taken once on mount and kept until it is sent, so the
   // second mount of React Strict Mode finds it again instead of an empty hand-off.
   const seed = React.useRef<ReturnType<typeof takeAskSeed>>(undefined)
-  const inputRef = React.useRef<HTMLInputElement>(null)
+  const inputRef = React.useRef<HTMLTextAreaElement>(null)
   const searchInputRef = React.useRef<HTMLInputElement>(null)
   const locationSearch = React.useSyncExternalStore(
     subscribeToLocation,

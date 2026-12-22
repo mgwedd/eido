@@ -4,9 +4,11 @@ import {
   actionableFollowUps,
   answerParts,
   computedFigures,
+  flaggedSources,
   isChatReply,
   loadAnswer,
   screenState,
+  sourceCountLabel,
   submitFollowUp,
 } from "../lib/ask"
 import { answered, chatReply, noMatch, refused } from "./fixtures/ask"
@@ -226,6 +228,38 @@ test("computed figures require a matching stable reference, never numbers in pro
     })
   ).toEqual([{ key: "readInFull", value: 1, location: "/coverage/readInFull" }])
 })
+test("a source counts as flagged once, for hidden instructions, for phishing signals or for both", () => {
+  const [mail] = answered.citations
+  if (mail === undefined) throw new Error("the fixture has no citation")
+  const citations = [
+    mail,
+    {
+      ...mail,
+      tag: "M2",
+      documentId: "b".repeat(64),
+      injectionSuspected: true,
+    },
+    { ...mail, tag: "M3", documentId: "c".repeat(64) },
+    {
+      ...mail,
+      tag: "M4",
+      documentId: "d".repeat(64),
+      injectionSuspected: true,
+    },
+  ]
+  const signals = new Map([
+    ["c".repeat(64), 2],
+    ["d".repeat(64), 1],
+  ])
+  expect(flaggedSources(citations, signals)).toBe(3)
+  expect(flaggedSources([mail], signals)).toBe(0)
+})
+
+test("the source line counts in words", () => {
+  expect(sourceCountLabel(1)).toBe("Used 1 source")
+  expect(sourceCountLabel(1200)).toBe("Used 1,200 sources")
+})
+
 test("non-answer states suppress even schema-valid stale suggestions", () => {
   expect(
     actionableFollowUps({ ...noMatch, followUps: answered.followUps })

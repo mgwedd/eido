@@ -5,7 +5,8 @@ import { Archive, CircleAlert, Folder } from "lucide-react"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent } from "@eido/ui/components/card"
+import { InputGroupText } from "@eido/ui/components/input-group"
+import { MessageScrollerItem } from "@eido/ui/components/message-scroller"
 import {
   Select,
   SelectContent,
@@ -14,7 +15,7 @@ import {
   SelectValue,
 } from "@eido/ui/components/select"
 import { Skeleton } from "@eido/ui/components/skeleton"
-import { QuestionBubble } from "@/components/ask-turn"
+import { PlainReply, QuestionBubble } from "@/components/ask-turn"
 import {
   scopeLine,
   threadSubline,
@@ -57,7 +58,7 @@ export function ThreadRail({
   return (
     <aside
       aria-label="Threads"
-      className="hidden w-60 shrink-0 flex-col gap-1 self-start md:sticky md:top-4 md:flex"
+      className="hidden max-h-full w-60 shrink-0 flex-col gap-1 self-start overflow-y-auto md:flex"
     >
       <ul className="flex flex-col gap-1">
         {list.map((thread) => (
@@ -125,15 +126,15 @@ export function ThreadBar({
   )
 }
 
-/** What a bound thread searches; the Main thread has no scope line. */
+/** What a bound thread searches, beside the send button; the Main thread has no scope line. */
 export function ThreadScope({ thread }: { thread: Thread }) {
   const line = scopeLine(thread)
   if (line === undefined) return null
   return (
-    <p className="flex items-center gap-2 text-sm text-muted-foreground">
-      <Folder aria-hidden className="size-4 shrink-0" />
+    <InputGroupText className="min-w-0">
+      <Folder aria-hidden className="shrink-0" />
       <span className="break-words">{line}</span>
-    </p>
+    </InputGroupText>
   )
 }
 
@@ -154,16 +155,11 @@ export function TranscriptLoading() {
       role="status"
       aria-label="Loading conversation"
       aria-busy="true"
-      className="flex flex-col gap-3"
+      className="flex flex-1 flex-col gap-3"
     >
-      {[0, 1].map((key) => (
-        <Card key={key}>
-          <CardContent className="flex flex-col gap-2">
-            <Skeleton className="h-4 w-[55%]" />
-            <Skeleton className="h-4 w-[35%]" />
-          </CardContent>
-        </Card>
-      ))}
+      <Skeleton className="h-10 w-2/5 self-end rounded-3xl" />
+      <Skeleton className="h-4 w-4/5" />
+      <Skeleton className="h-4 w-3/5" />
     </div>
   )
 }
@@ -186,19 +182,19 @@ export function TranscriptError({ onRetry }: { onRetry: () => void }) {
 export function StoredTranscript({ turns }: { turns: readonly StoredTurn[] }) {
   return (
     <>
-      {turns.map((turn) =>
-        turn.role === "user" ? (
-          <QuestionBubble key={turn.id} question={turn.text} />
-        ) : (
-          <article key={turn.id} aria-label="Eido's answer">
-            <Card>
-              <CardContent>
-                <p className="break-words whitespace-pre-wrap">{turn.text}</p>
-              </CardContent>
-            </Card>
-          </article>
-        )
-      )}
+      {turns.map((turn) => (
+        <MessageScrollerItem
+          key={turn.id}
+          messageId={turn.id}
+          scrollAnchor={turn.role === "user"}
+        >
+          {turn.role === "user" ? (
+            <QuestionBubble question={turn.text} />
+          ) : (
+            <PlainReply text={turn.text} />
+          )}
+        </MessageScrollerItem>
+      ))}
     </>
   )
 }

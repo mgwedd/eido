@@ -8,6 +8,7 @@ import {
 import type { AskFigure, AskFollowUp, CoreApiAskResponse } from "@eido/schemas"
 import { readAskStream } from "@/lib/ask-stream"
 import { MAIN_THREAD_ID } from "@/lib/ask-threads"
+import { isInjectionSuspected } from "@/lib/injection"
 
 /** One finished exchange in the Ask transcript. */
 export type AskTurn = { question: string; result: CoreApiAskResponse }
@@ -156,4 +157,23 @@ export const FIGURE_LABELS: Record<AskFigure["key"], string> = {
 
 export function actionableFollowUps(result: CoreApiAskResponse): AskFollowUp[] {
   return result.status === "answered" ? result.followUps : []
+}
+
+/** The line over an answer's sources. */
+export function sourceCountLabel(count: number): string {
+  return `Used ${count.toLocaleString()} ${count === 1 ? "source" : "sources"}`
+}
+
+/** How many sources carry a warning: text that tried to pass as instructions, or phishing signals. */
+export function flaggedSources(
+  citations: readonly CoreApiAskResponse["citations"][number][],
+  signalCounts: ReadonlyMap<string, number>
+): number {
+  return citations.filter(
+    (citation) =>
+      isInjectionSuspected({
+        injectionSuspected: citation.injectionSuspected,
+        reasons: citation.injectionReasons,
+      }) || signalCounts.has(citation.documentId)
+  ).length
 }

@@ -72,12 +72,12 @@ export function TodayLoading() {
 
 export function AskLoading() {
   return (
-    <RouteSkeleton className="mx-auto w-full max-w-6xl flex-1">
+    <RouteSkeleton className="mx-auto w-full max-w-5xl flex-1">
       <div className="flex items-center justify-between gap-3">
         <PageHeaderSkeleton size="2xl" />
         <Skeleton className="size-11 md:w-56" />
       </div>
-      <Skeleton className="h-40 w-full" />
+      <Skeleton className="mt-auto h-24 w-full rounded-2xl" />
     </RouteSkeleton>
   )
 }
