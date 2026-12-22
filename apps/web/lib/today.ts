@@ -20,6 +20,16 @@ const KIND_LABELS: Readonly<
   "calendar.edit": { source: "Calendar", action: "Change event" },
   "calendar.delete": { source: "Calendar", action: "Cancel event" },
   "reminder.create": { source: "Reminders", action: "Create reminder" },
+  "apple.event_create": { source: "Apple Calendar", action: "Create event" },
+  "apple.event_update": { source: "Apple Calendar", action: "Change event" },
+  "apple.reminder_create": {
+    source: "Apple Reminders",
+    action: "Create reminder",
+  },
+  "apple.reminder_complete": {
+    source: "Apple Reminders",
+    action: "Complete reminder",
+  },
   "file.create": { source: "Files", action: "Create file" },
   "file.rename": { source: "Files", action: "Rename file" },
   "file.move": { source: "Files", action: "Move file" },

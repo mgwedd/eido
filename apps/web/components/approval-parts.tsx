@@ -1,5 +1,6 @@
 import * as React from "react"
 import { Brain } from "lucide-react"
+import { Skeleton } from "@eido/ui/components/skeleton"
 import {
   Trace,
   TraceCollapsible,
@@ -10,6 +11,27 @@ import {
   TraceTitle,
 } from "@eido/ui/components/trace"
 import type { CardView } from "@/lib/queue/card"
+import type { ChoiceSource } from "@/lib/queue/edit"
+import { loadChoices, type ChoiceLoad } from "@/lib/queue/edit-choices"
+
+/** A calendar or list by name; its id when core cannot name it. */
+function TargetName({ source, id }: { source: ChoiceSource; id: string }) {
+  const [load, setLoad] = React.useState<ChoiceLoad>({ status: "loading" })
+  React.useEffect(() => {
+    const controller = new AbortController()
+    void loadChoices({ source }, controller.signal).then((next) => {
+      if (!controller.signal.aborted) setLoad(next)
+    })
+    return () => controller.abort()
+  }, [source])
+  if (load.status === "loading")
+    return <Skeleton className="h-5 w-32" aria-label="Loading name" />
+  const named =
+    load.status === "ready"
+      ? load.options.find((option) => option.value === id)?.label
+      : undefined
+  return named ? named : id
+}
 
 /** The payload the passkey signs, as labelled fields. Nothing else on the card is part of the action. */
 export function PayloadFields({ fields }: { fields: CardView["fields"] }) {
@@ -25,7 +47,11 @@ export function PayloadFields({ fields }: { fields: CardView["fields"] }) {
                 : "break-words"
             }
           >
-            {field.value}
+            {field.source ? (
+              <TargetName source={field.source} id={field.value} />
+            ) : (
+              field.value
+            )}
           </dd>
         </React.Fragment>
       ))}

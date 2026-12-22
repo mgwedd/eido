@@ -2328,7 +2328,7 @@ describe("runGate with Bridge", () => {
     }
   })
 
-  it("registers no calendar writer without an owner address, so an auto-tier calendar write does not run (#946)", async () => {
+  it("registers no calendar writer without an owner address, so a calendar write is refused before anyone is asked to sign it (#946, #1409)", async () => {
     const c = await bridged(BRIDGE_SECRET)
     writeOwnerConfig(c.dataDir, [OWNER])
     const tracker = createMemoryCalendarTracker()
@@ -2348,8 +2348,11 @@ describe("runGate with Bridge", () => {
         origin: "reactive",
       })
 
-      expect(proposal.tier).toBe("auto")
-      expect(proposal.state).not.toBe("executed")
+      expect(proposal).toMatchObject({
+        tier: "forbidden",
+        state: "rejected",
+        reason: "no_writer",
+      })
       expect(fake?.sent).toHaveLength(0)
     } finally {
       await gate.close()
@@ -2366,6 +2369,7 @@ describe("runGate with Bridge", () => {
       set: () => {},
       has: () => false,
     }
+    c.calendarOwnerAddress = OWNER
     const gate = await runGate(c)
     try {
       pinCalendar()
@@ -2386,6 +2390,7 @@ describe("runGate with Bridge", () => {
     const c = await bridged(BRIDGE_SECRET)
     writeOwnerConfig(c.dataDir, [OWNER])
     c.calendarTracker = createMemoryCalendarTracker()
+    c.calendarOwnerAddress = OWNER
     const gate = await runGate(c)
     try {
       pinCalendar()

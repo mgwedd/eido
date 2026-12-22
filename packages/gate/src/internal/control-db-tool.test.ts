@@ -46,7 +46,7 @@ describe("the control DB test tool", () => {
     runTool(["seed", path])
     const view: unknown = JSON.parse(runTool(["inspect", path]))
     expect(view).toMatchObject({
-      audit: [{ seq: 1, action: "connector.pinned", target: "mail" }],
+      audit: [{ seq: 1, action: "connector.pinned", target: "gmail" }],
       intentIds: [],
     })
   })
