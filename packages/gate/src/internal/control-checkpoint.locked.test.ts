@@ -52,8 +52,9 @@ import type { Vault, VaultKey } from "./vault/vault"
 vi.setConfig({ testTimeout: 30_000 })
 
 // #822: a keychain that is locked when the gate starts, or locks later, denies every authority
-// read as `keychain_locked` and is loaded again on a back-off timer. Only a store that reports
-// itself locked is retried; every other failure keeps its denial until supervised recovery.
+// read as `keychain_locked` and is loaded again on a back-off timer. A store that is unreadable
+// after a record was held is retried the same way (#1380); every other failure keeps its denial
+// until supervised recovery.
 
 let dir: string
 let dbPath: string
@@ -246,7 +247,7 @@ describe("a keychain locked at gate start", () => {
     expect(timer.pending).toHaveLength(1)
   })
 
-  it("stops retrying when the unlocked store turns out unreadable", () => {
+  it("stops retrying when a gate that never verified finds the unlocked store unreadable", () => {
     established()
     store.locked = true
     const timer = manualSchedule()
@@ -269,7 +270,7 @@ describe("a keychain locked at gate start", () => {
   })
 })
 
-describe("an unreadable store", () => {
+describe("a store unreadable at start", () => {
   it("is denied as store_unreadable and never retried as a lock", () => {
     established()
     store.failLoads = true
@@ -326,8 +327,56 @@ describe("a keychain that locks after start", () => {
     )
     expect(getPinnedManifest(db, "things")?.name).toBe("things")
   })
+})
 
-  it("keeps an unreadable store at a change as store_unreadable, with no retry", () => {
+describe("a store unreadable after a record was held", () => {
+  /** A verified gate, then a lock, then a retry that finds the store unreadable. */
+  function lockedThenUnreadable(owner = established()) {
+    const timer = manualSchedule()
+    const changes: (string | undefined)[] = []
+    const { db, guard } = start({
+      schedule: timer.schedule,
+      onChange: (denied) => changes.push(denied),
+    })
+    store.locked = true
+    expect(denial(() => controlTransaction(db, "roster", () => 1))).toBe(
+      "keychain_locked"
+    )
+    store.locked = false
+    store.failLoads = true
+    timer.fire()
+    expect(guard.denied()).toBe("store_unreadable")
+    expect(denial(() => getPinnedManifest(db, "mail"))).toBe("store_unreadable")
+    return { db, guard, timer, changes, owner }
+  }
+
+  it("is retried on the same back-off and recovers without a restart", () => {
+    const { db, guard, timer, changes } = lockedThenUnreadable()
+    timer.fire()
+    expect(guard.denied()).toBe("store_unreadable")
+    expect(timer.delays()).toEqual([
+      LOCKED_RETRY_FIRST_MS,
+      LOCKED_RETRY_FIRST_MS * 2,
+      LOCKED_RETRY_FIRST_MS * 4,
+    ])
+    store.failLoads = false
+    timer.fire()
+    expect(guard.denied()).toBeUndefined()
+    expect(getPinnedManifest(db, "mail")?.name).toBe("mail")
+    expect(changes).toEqual(["keychain_locked", "store_unreadable", undefined])
+    // One row into the lock and one out of it; none for the unreadable retries.
+    expect(
+      db
+        .prepare(
+          "SELECT action FROM audit_log WHERE action LIKE 'control.keychain%' ORDER BY seq"
+        )
+        .all()
+        .map((row) => row["action"])
+    ).toEqual(["control.keychain_locked", "control.keychain_lock_cleared"])
+    expect(timer.pending).toHaveLength(3)
+  })
+
+  it("is retried when a control change is what found it unreadable", () => {
     established()
     const timer = manualSchedule()
     const { db, guard } = start({ schedule: timer.schedule })
@@ -335,8 +384,82 @@ describe("a keychain that locks after start", () => {
     expect(denial(() => controlTransaction(db, "roster", () => 1))).toBe(
       "store_unreadable"
     )
-    expect(guard.denied()).toBe("store_unreadable")
-    expect(timer.pending).toEqual([])
+    store.failLoads = false
+    timer.fire()
+    expect(guard.denied()).toBeUndefined()
+  })
+
+  it("goes back to keychain_locked when the retry finds the store locked", () => {
+    const { guard, timer, changes } = lockedThenUnreadable()
+    store.failLoads = false
+    store.locked = true
+    timer.fire()
+    expect(guard.denied()).toBe("keychain_locked")
+    expect(changes).toEqual([
+      "keychain_locked",
+      "store_unreadable",
+      "keychain_locked",
+    ])
+  })
+
+  it.each([
+    [
+      "a mismatched database",
+      (db: DatabaseSync) => {
+        db.exec("UPDATE connectors SET manifest_hash = 'forged'")
+      },
+      "control_state_mismatch",
+    ],
+    [
+      "an emptied store",
+      () => {
+        store.value = undefined
+      },
+      "stale_generation",
+    ],
+    [
+      "a damaged record",
+      () => {
+        store.value = "not a record"
+      },
+      "store_malformed",
+    ],
+  ])("stays denied, with no more retries, on %s", (_name, damage, reason) => {
+    const { db, guard, timer } = lockedThenUnreadable()
+    damage(db)
+    store.failLoads = false
+    timer.fire()
+    expect(guard.denied()).toBe(reason)
+    expect(denial(() => getPinnedManifest(db, "mail"))).toBe(reason)
+    expect(timer.pending).toHaveLength(2)
+  })
+
+  it("refuses a rolled-back record and database that match each other", async () => {
+    const owner = established()
+    const path = join(dir, "old.db")
+    copyFileSync(dbPath, path)
+    const old = store.value
+    const timer = manualSchedule()
+    const { db, guard } = start({ schedule: timer.schedule })
+    const things = manifest("things", MAIL_OPS)
+    pinManifest(
+      db,
+      things,
+      "owner",
+      sign(owner, prepareManifestPin(db, things))
+    )
+    store.failLoads = true
+    expect(denial(() => controlTransaction(db, "roster", () => 1))).toBe(
+      "store_unreadable"
+    )
+    const source = new DatabaseSync(path)
+    handles.push(source)
+    await backup(source, dbPath)
+    store.value = old
+    store.failLoads = false
+    timer.fire()
+    expect(guard.denied()).toBe("stale_generation")
+    expect(timer.pending).toHaveLength(1)
   })
 })
 
