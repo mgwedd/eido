@@ -301,7 +301,7 @@ const driveKey = (kind: VaultKey["kind"]): VaultKey => ({
   client: "read",
 })
 
-const SIMPLEFIN_HOST = "bridge.simplefin.org"
+const SIMPLEFIN_HOST = "beta-bridge.simplefin.org"
 const SIMPLEFIN_KEY: VaultKey = {
   connector: "simplefin",
   kind: "api_key",
@@ -612,6 +612,41 @@ describe("connect gmail", () => {
       "The gate did not answer about the sign-in: Google sign-in is not configured on the gate",
     ])
   })
+
+  it("keeps waiting for the sign-in while the gate is briefly unreachable", async () => {
+    await vault.set(SECRET_KEY, CLIENT_SECRET)
+    const finish = signIn((state) => ({ state, code: AUTH_CODE }))
+    const status = await connect(
+      ["gmail"],
+      env(),
+      io((url) => {
+        void close(server).then(() =>
+          setTimeout(() => {
+            void listen(server, socket, 0o600).then(() => finish(url))
+          }, 50)
+        )
+      }),
+      { vault, fetch: tokenEndpoint().send }
+    )
+    expect(err).toEqual([])
+    expect(status).toBe(0)
+    expect(out.at(-1)).toBe("gmail: healthy")
+  }, 30_000)
+
+  it("stops waiting for the sign-in when the gate stays unreachable", async () => {
+    await vault.set(SECRET_KEY, CLIENT_SECRET)
+    const status = await connect(
+      ["gmail"],
+      env(),
+      io(() => void close(server)),
+      { vault, unansweredLimitMs: 50 }
+    )
+    expect(status).toBe(1)
+    expect(err).toHaveLength(1)
+    expect(err[0]).toContain(
+      "The gate did not answer about the sign-in: the gate is not reachable"
+    )
+  }, 30_000)
 
   it("needs the gate's Gmail client id", async () => {
     clientIds = {}
@@ -1191,7 +1226,7 @@ describe("connect simplefin", () => {
     expect(status).toBe(1)
     expect(bridge.send).not.toHaveBeenCalled()
     expect(err).toEqual([
-      "The setup token points somewhere other than bridge.simplefin.org, so it was refused. Nothing was stored.",
+      "The setup token points somewhere other than beta-bridge.simplefin.org, so it was refused. Nothing was stored.",
     ])
     expect(await vault.get(SIMPLEFIN_KEY)).toBeUndefined()
   })

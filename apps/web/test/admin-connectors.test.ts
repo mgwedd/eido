@@ -280,7 +280,7 @@ describe("sealSimpleFin", () => {
     expect(await sealSimpleFin(signer().signed, () => "t")).toEqual({
       kind: "failed",
       reason:
-        "that is not a SimpleFIN setup token; paste the token from bridge.simplefin.org, not an access URL",
+        "that is not a SimpleFIN setup token; paste the token from beta-bridge.simplefin.org, not an access URL",
     })
   })
 

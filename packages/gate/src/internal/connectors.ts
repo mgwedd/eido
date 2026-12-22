@@ -437,6 +437,46 @@ export function hasDisabledIntentBinding(
 }
 
 /**
+ * Disables a connector whose pin is older than its reviewed manifest, so the owner's signed
+ * re-pin (repin.ts) is the way to the new one; the pin itself does not change here. Returns
+ * whether it did. The recorded drift is the difference in operation names, which is empty when
+ * only a host, route or limit changed.
+ */
+export function disableOutdatedPin(
+  db: DatabaseSync,
+  name: string,
+  reviewed: unknown
+): boolean {
+  const checked = validateConnectorManifest(reviewed)
+  if (!checked.ok || checked.value.name !== name) return false
+  const manifest = checked.value
+  return inTransaction(db, () => {
+    const row = storedRow(db, name, undefined)
+    if (row === undefined || !row.enabled) return false
+    if (manifest.version <= row.manifest.version) return false
+    const pinned = new Set(row.manifest.operations.map((op) => op.name))
+    const proposed = new Set(manifest.operations.map((op) => op.name))
+    const drift = {
+      added: [...proposed].filter((tool) => !pinned.has(tool)).sort(),
+      removed: [...pinned].filter((tool) => !proposed.has(tool)).sort(),
+    }
+    db.prepare(
+      "UPDATE connectors SET enabled = 0, drift_json = ? WHERE name = ?"
+    ).run(canonicalize(drift), name)
+    append(db, {
+      actor: "gate",
+      action: "connector.disabled_outdated",
+      target: name,
+      detailHash: payloadHash({
+        manifestHash: row.hash,
+        reviewedHash: manifestHash(manifest),
+      }),
+    })
+    return true
+  })
+}
+
+/**
  * Compares the tool names a server reports with the pinned operation names. Any difference
  * disables the connector until it is pinned again. Each distinct observed drift is audited;
  * identical repeat observations do not append rows. Tool annotations are never trusted.

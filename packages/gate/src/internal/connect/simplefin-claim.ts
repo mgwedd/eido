@@ -1,10 +1,11 @@
 // The SimpleFIN Bridge claim for the Mac-side `connect simplefin` command (#51). A setup token is
 // the base64 of a one-time claim URL; one POST to that URL answers the access URL, an https URL
-// on bridge.simplefin.org whose user and password are the credential. The claim
-// URL must be on bridge.simplefin.org, or nothing is sent. Nothing here prints, logs or stores
+// on beta-bridge.simplefin.org whose user and password are the credential. The claim
+// URL must be on beta-bridge.simplefin.org, or nothing is sent. Nothing here prints, logs or stores
 // the access URL: the caller gets it back and writes it to the vault.
 
-export const SIMPLEFIN_HOST = "bridge.simplefin.org"
+// SimpleFIN moved here: bridge.simplefin.org only redirects to it, and setup tokens name it (#1389).
+export const SIMPLEFIN_HOST = "beta-bridge.simplefin.org"
 /** An access URL is a short line; anything larger is not one. */
 const MAX_ACCESS_URL_BYTES = 2048
 const CLAIM_TIMEOUT_MS = 30_000
@@ -24,7 +25,7 @@ export type ClaimResult =
 
 /**
  * The claim URL a setup token decodes to, or the reason it is refused. Only an https URL on
- * bridge.simplefin.org, with no credentials, port or fragment, is a claim URL.
+ * beta-bridge.simplefin.org, with no credentials, port or fragment, is a claim URL.
  */
 export function claimUrlOf(
   setupToken: string

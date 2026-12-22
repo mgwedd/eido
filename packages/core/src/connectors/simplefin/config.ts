@@ -1,7 +1,7 @@
 import { loopbackBaseUrl } from "../../inference/client"
 
 export const SIMPLEFIN_CONNECTOR = "simplefin"
-export const SIMPLEFIN_HOST = "bridge.simplefin.org"
+export const SIMPLEFIN_HOST = "beta-bridge.simplefin.org"
 export const SIMPLEFIN_SOURCE = "simplefin"
 
 // Defaults from the SimpleFIN limits recorded on #51: Bridge allows 24 requests a day per access

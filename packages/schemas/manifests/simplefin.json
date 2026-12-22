@@ -1,6 +1,6 @@
 {
   "name": "simplefin",
-  "version": 1,
+  "version": 2,
   "description": "SimpleFIN Bridge bank connector (read-only): accounts and transaction history.",
   "auth": {
     "type": "basic-url",
@@ -9,7 +9,7 @@
   "egress": {
     "hosts": [
       {
-        "host": "bridge.simplefin.org",
+        "host": "beta-bridge.simplefin.org",
         "methods": ["GET"],
         "pathPrefixes": ["/simplefin"]
       }
@@ -26,7 +26,7 @@
       "authScopes": [],
       "routes": [
         {
-          "host": "bridge.simplefin.org",
+          "host": "beta-bridge.simplefin.org",
           "method": "GET",
           "pathPattern": "/simplefin/accounts"
         }
@@ -42,7 +42,7 @@
       "authScopes": [],
       "routes": [
         {
-          "host": "bridge.simplefin.org",
+          "host": "beta-bridge.simplefin.org",
           "method": "GET",
           "pathPattern": "/simplefin/accounts"
         }

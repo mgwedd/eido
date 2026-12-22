@@ -52,7 +52,7 @@ describe("egressTargets", () => {
         "api.openai.com",
         "api.push.apple.com",
         "api.sandbox.push.apple.com",
-        "bridge.simplefin.org",
+        "beta-bridge.simplefin.org",
         "generativelanguage.googleapis.com",
         "gmail.googleapis.com",
         "oauth2.googleapis.com",

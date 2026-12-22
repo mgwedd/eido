@@ -7,7 +7,7 @@
 // trips, and the exact error text. Those are options here (`limitStatus`, `rangeStatus`) so a test
 // can run every plausible answer; only a live account shows the real one (#547).
 
-export const FAKE_SIMPLEFIN_HOST = "bridge.simplefin.org"
+export const FAKE_SIMPLEFIN_HOST = "beta-bridge.simplefin.org"
 const SECONDS_PER_DAY = 86_400
 
 export type FakeSimpleFinTransaction = {
@@ -57,7 +57,7 @@ export type FakeSimpleFin = {
   /** The base64 setup token a user pastes: the claim URL, encoded. */
   setupToken: string
   claimUrl: string
-  /** The access URL the claim answers, `https://user:pass@bridge.simplefin.org/simplefin`. */
+  /** The access URL the claim answers, `https://user:pass@beta-bridge.simplefin.org/simplefin`. */
   accessUrl: string
   /** The Authorization header value for the access URL. */
   basic: string

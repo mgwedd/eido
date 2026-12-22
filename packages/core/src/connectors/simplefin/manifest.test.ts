@@ -27,7 +27,7 @@ describe("simplefinManifest", () => {
         untrustedOutput: true,
         routes: [
           {
-            host: "bridge.simplefin.org",
+            host: "beta-bridge.simplefin.org",
             method: "GET",
             pathPattern: "/simplefin/accounts",
           },
@@ -37,7 +37,7 @@ describe("simplefinManifest", () => {
     expect(manifest.auth).toEqual({ type: "basic-url", scopes: [] })
     expect(manifest.egress.hosts).toEqual([
       {
-        host: "bridge.simplefin.org",
+        host: "beta-bridge.simplefin.org",
         methods: ["GET"],
         pathPrefixes: ["/simplefin"],
       },
