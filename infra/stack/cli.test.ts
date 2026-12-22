@@ -602,17 +602,42 @@ describe("heal", () => {
 })
 
 describe("restart", () => {
+  /** Runs what the login agent's boot runs, once, a few polls after launchd has loaded it. */
+  const bootsAfter = (w: ReturnType<typeof world>, polls: number) => {
+    const { sleep } = w.deps.clock
+    let left = polls
+    w.deps.clock.sleep = async (ms) => {
+      await sleep(ms)
+      if (w.agentLoaded() && left-- === 0) await main(["boot"], w.deps)
+    }
+  }
+
   it("stops the stack and loads the login agent again, whose boot starts the new code", async () => {
     const w = world()
     expect(await main(["install"], w.deps)).toBe(0)
     await main(["prod", "--background"], w.deps)
     w.launchctlCalls.length = 0
+    bootsAfter(w, 3)
     expect(await main(["restart"], w.deps)).toBe(0)
-    expect(w.procs.filter((p) => p.alive)).toEqual([])
+    // It returned only once the agent's boot had started all three on the new build.
+    expect(w.procs.filter((p) => p.alive).map((p) => p.spec.name)).toEqual([
+      "gate",
+      "core",
+      "web",
+    ])
     expect(w.launchctlCalls).toContain("bootout gui/501/com.eido.stack")
     expect(w.launchctlCalls.at(-1)).toBe(`bootstrap gui/501 ${PLIST}`)
-    expect(w.builds()).toBe(1)
+    expect(w.builds()).toBe(2)
     expect(w.err).toEqual([])
+  })
+
+  it("fails and names the logs when the agent's stack never answers", async () => {
+    const w = world()
+    expect(await main(["install"], w.deps)).toBe(0)
+    expect(await main(["restart"], w.deps)).toBe(1)
+    expect(w.err).toEqual([
+      "FAIL: gate did not answer within 5 minutes; see /home/u/Library/Logs/eido-dev/stack.err.log and /home/u/Library/Logs/eido-dev/stack.out.log",
+    ])
   })
 
   it("starts prod in the background when no login agent is installed", async () => {
