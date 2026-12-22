@@ -1,7 +1,7 @@
 // Builds the Messages reader (apps/helper), installs it under the stack directory, loads its
 // LaunchAgent (com.eido.messages.reader) and walks the owner through the Full Disk Access grant
 // (#1381, ADR 0017, "Amendment: the login stack"; infra/connectors.md, "Messages").
-// Usage: pnpm install:messages-reader
+// Usage: pnpm install:messages-reader (which loads infra/ts-hooks.ts, so @eido/schemas resolves)
 // macOS ties the grant to the exact binary, so an unchanged build leaves the installed copy alone.
 // The stack finds the installed reader by itself: nothing goes into stack.env.
 import { execFile, spawnSync } from "node:child_process"
@@ -22,12 +22,11 @@ import path from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { parseEnv } from "node:util"
 import { agentLayout } from "../infra/stack/agent.ts"
+import { loginReaderBinary, loginReaderSocket } from "../infra/stack/config.ts"
 import type { EventKitAgentDeps } from "../infra/stack/eventkit-helper-agent.ts"
 import {
   kickstartReaderArgs,
   loadMessagesReaderAgent,
-  loginReaderBinary,
-  loginReaderSocket,
   readerAccess,
   type ReaderAccess,
 } from "../infra/stack/messages-reader-agent.ts"

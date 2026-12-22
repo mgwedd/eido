@@ -6,6 +6,8 @@ import { posix, win32 } from "node:path"
 
 import {
   MESSAGES_READER_DIR_NAME,
+  MESSAGES_READER_PRODUCT,
+  MESSAGES_READER_SOCKET_NAME,
   MESSAGES_READER_SOCKET_ENV,
   MESSAGES_READER_UID_ENV,
 } from "../host/messages-reader.ts"
@@ -14,7 +16,14 @@ import {
   EVENTKIT_AGENT_DIR,
   eventKitHelperSocket,
 } from "./eventkit-helper-agent.ts"
-import { loginReaderSocket } from "./messages-reader-agent.ts"
+
+/** The Messages reader's socket under the stack's run directory, where the gate is told to look. */
+export const loginReaderSocket = (runDir: string): string =>
+  posix.join(runDir, MESSAGES_READER_DIR_NAME, MESSAGES_READER_SOCKET_NAME)
+
+/** The login stack's installed reader: its presence is what turns the reader on for the stack. */
+export const loginReaderBinary = (stackDir: string): string =>
+  posix.join(stackDir, MESSAGES_READER_DIR_NAME, MESSAGES_READER_PRODUCT)
 
 export type Mode = "dev" | "prod"
 /** The platforms the stack tells apart; every other POSIX system is treated as linux. */

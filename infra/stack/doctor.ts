@@ -46,6 +46,7 @@ import {
   type Platform,
   type StackConfig,
   type Plane,
+  loginReaderBinary,
 } from "./config.ts"
 import {
   describePlaneDaemon,
@@ -53,7 +54,6 @@ import {
   planeHealth,
   PLANE_DAEMONS,
 } from "./plane-status.ts"
-import { loginReaderBinary } from "./messages-reader-agent.ts"
 import type { ReaderReply } from "./messages-reader-client.ts"
 import { describeListeners, listenersOn, type Exec } from "./ports.ts"
 import { tailscaleBin } from "./process-control.ts"

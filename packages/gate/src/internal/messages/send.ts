@@ -66,7 +66,7 @@ export function readBackText(text: string): string {
 /** Runs the pinned send script once; a failure says whether anything may have been sent. */
 export type MessagesScriptSender = (send: {
   to: string
-  service: string
+  service: "iMessage" | "SMS"
   text: string
   idempotencyKey: string
 }) => Promise<void>

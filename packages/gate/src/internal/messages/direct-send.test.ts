@@ -27,7 +27,7 @@ import {
 
 const SEND = {
   to: "ada@example.invalid",
-  service: "iMessage",
+  service: "iMessage" as const,
   // Text that a shell or AppleScript source would read as more than text.
   text: '-e "quit" $(id)\nsecond line',
   idempotencyKey: "key-1",

@@ -66,8 +66,8 @@ import {
   type ProcessSpec,
   type StackConfig,
   stackDirOf,
+  loginReaderBinary,
 } from "./config.ts"
-import { loginReaderBinary } from "./messages-reader-agent.ts"
 import { failed, formatCheck, runDoctor, type DoctorDeps } from "./doctor.ts"
 import {
   describePlaneDaemon,

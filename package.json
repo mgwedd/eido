@@ -12,7 +12,7 @@
     "test": "turbo test",
     "install:file-helper": "node scripts/install-file-helper.ts",
     "install:eventkit-helper": "node scripts/install-eventkit-helper.ts",
-    "install:messages-reader": "node scripts/install-messages-reader.ts",
+    "install:messages-reader": "node --disable-warning=ExperimentalWarning --import ./infra/ts-hooks.ts scripts/install-messages-reader.ts",
     "check:deps": "depcruise packages apps infra --config .dependency-cruiser.mts",
     "check:deps-fixture": "node scripts/check-boundary-fixture.ts",
     "check:gate-deps": "node scripts/check-gate-deps.ts",

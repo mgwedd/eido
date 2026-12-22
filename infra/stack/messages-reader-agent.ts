@@ -8,10 +8,7 @@ import {
   validateMessagesReaderResponse,
 } from "@eido/schemas"
 import {
-  MESSAGES_READER_DIR_NAME,
   MESSAGES_READER_LABEL,
-  MESSAGES_READER_PRODUCT,
-  MESSAGES_READER_SOCKET_NAME,
   checkMessagesReader,
   messagesReaderPaths,
   messagesReaderProgramArguments,
@@ -24,14 +21,6 @@ import {
   type EventKitAgentDeps,
 } from "./eventkit-helper-agent.ts"
 import type { ReaderReply } from "./messages-reader-client.ts"
-
-/** The reader's socket under the stack's run directory, where the gate is told to look. */
-export const loginReaderSocket = (runDir: string): string =>
-  posix.join(runDir, MESSAGES_READER_DIR_NAME, MESSAGES_READER_SOCKET_NAME)
-
-/** The installed binary: its presence is what turns the reader on for the stack. */
-export const loginReaderBinary = (stackDir: string): string =>
-  posix.join(stackDir, MESSAGES_READER_DIR_NAME, MESSAGES_READER_PRODUCT)
 
 export function loginReaderPaths(
   stackDir: string,
