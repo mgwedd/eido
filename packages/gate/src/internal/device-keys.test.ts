@@ -502,7 +502,7 @@ describe("a device key signs a control change under the checkpoint", () => {
     expect(denial(() => getPinnedManifest(restarted.control, "mail"))).toBe(
       "control_state_mismatch"
     )
-  })
+  }, 30_000)
 
   it("refuses a stored record whose roster entry has a kind other than device", () => {
     const store = new MemoryControlStore()

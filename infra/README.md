@@ -106,6 +106,21 @@ pnpm --filter @eido/infra serve-routes measure  # with the backends stopped: wha
 
 Each command takes `--port`, `--web-port`, `--core-port` and `--gate-port` to override the defaults.
 
+### Open Eido as `eido` (#1373)
+
+`https://eido.<tailnet>.ts.net`, or just `eido` in the address bar, redirects to the address above, so there is no port to remember. macOS only.
+
+```bash
+brew install tailscale && brew unlink tailscale   # unlink: its `tailscale` command must not hide the Tailscale app's
+pnpm stack:shortcut install                       # asks you to approve the new device in the browser
+pnpm stack:shortcut status
+pnpm stack:shortcut remove
+```
+
+It is a second Tailscale device on the Mac, run by the LaunchAgent `com.eido.shortcut` with its state in `~/Library/Application Support/eido-shortcut`. It only answers a redirect: the origin, the passkeys and the three routes on 8443 do not change. Install checks that no loopback service can be reached through it, and stops it if one can. Its key expires like any device's unless you choose "Disable key expiry" for `eido` in the Tailscale admin console; `status` shows the date.
+
+After `brew upgrade tailscale`, run `install` again: it restarts the device on the new version, and refuses if the upgrade linked the command.
+
 ## Backup (#30)
 
 A nightly encrypted, versioned [restic](https://restic.net) backup of both SQLite files and the blob store to a local drive. restic is a binary you install (`brew install restic`); nothing here adds it as a dependency. The step-by-step restore drill is `infra/backup-restore.md`.

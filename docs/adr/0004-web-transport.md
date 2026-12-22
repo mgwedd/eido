@@ -62,6 +62,14 @@ The serve docs give the mount-path matching rule as Go `ServeMux` but do not say
 
 Not yet measured: the same routes from a second device, because both iPhones were offline on the tailnet. That check is in #622.
 
+## A name without the port (#1373)
+
+Typing `eido` opens Eido. A second Tailscale device named `eido` on the Mac redirects 80 and 443 to `https://<host>.ts.net:8443` (`infra/tailscale/shortcut.ts`, `pnpm stack:shortcut`). It is a redirect, not a second origin, because the passkeys' RP ID is `<host>`: serving Eido under another name would mean enrolling every passkey and device key again, and registering new Auth0 and Google addresses.
+
+- The device is Homebrew's tailscaled in userspace mode, which needs no root. In that mode a connection to a port it does not serve is forwarded to `127.0.0.1`, which would open core, the gate's listener and every other loopback service on the Mac to the tailnet. It runs under a sandbox profile that denies connections to localhost, and install proves this with a throwaway listener once the redirect answers, and stops the device for good if the listener is reached.
+- Not a Tailscale Service: its host must have a tag-based identity, and the Mac is signed in as the owner.
+- Not a renamed Mac: the port would remain, and the RP ID and the relay's address would change.
+
 ## Rejected
 
 - **Next route handlers or server actions proxying core and the gate.** An extra hop, a second session layer, every route mirrored, and the WebAuthn assertion passes through code that does not need it.
