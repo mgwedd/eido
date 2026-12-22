@@ -332,7 +332,7 @@ The owner's nightly backup cannot read the plane's data dirs. A root LaunchDaemo
 
 ## Update
 
-After pulling a new `main`, or after changing `stack.env`, the egress port (`EIDO_GATE_EGRESS_PORT`) or the llama port, run the plan again and apply it. The script is idempotent: it rewrites the users' attributes, the group members, the modes, the app copy, the profiles, the anchors, the host list and the plists, then restarts the five daemons. Without the `--bridge-*` flags it leaves an installed session bridge as it is; with them it reinstalls the helper copies, the plist and the ACL entries and restarts the agent. A connector manifest added or changed on `main` reaches the egress host list only through this step.
+After pulling a new `main`, or after changing `stack.env`, the egress port (`EIDO_GATE_EGRESS_PORT`) or the llama port, run the plan again and apply it. The script is idempotent: it rewrites the users' attributes, the group members, the modes, the app copy, the profiles, the anchors, the host list and the plists, then restarts the five daemons and records the checkout's commit in the app copy (`.plane-commit`). `pnpm stack:update` exits non-zero until that commit is the checkout's. Without the `--bridge-*` flags it leaves an installed session bridge as it is; with them it reinstalls the helper copies, the plist and the ACL entries and restarts the agent. A connector manifest added or changed on `main` reaches the egress host list only through this step.
 
 ```sh
 node --import ./infra/ts-hooks.ts infra/host/bin.ts plane plan > ~/eido-plane.sh

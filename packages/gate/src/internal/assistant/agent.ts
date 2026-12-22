@@ -1,13 +1,14 @@
 import type { AssistantSetting } from "@eido/schemas"
 import type { Log } from "../http"
-import { TOOLS_LIST_CHANGED, type JsonRpcResponse } from "./mcp"
+import { INTERNAL_ERROR, TOOLS_LIST_CHANGED, type JsonRpcResponse } from "./mcp"
 
 // The gate's one outbound link to the remote assistant relay (#1186, ADR 0018). The relay runs
 // in its own container on this Mac and publishes its agent port on loopback only; the gate
-// long-polls it for the MCP messages a remote client sent and posts its answers back. The gate
-// opens no listener for this, and the relay never reaches the gate: it can only queue messages
-// for the gate to answer. The agent token stays in the gate's vault and only ever goes to the
-// loopback address `parseAssistantSetting` allows.
+// long-polls it for the MCP messages a remote client sent and posts each answer back as soon as
+// it is ready, so a slow call holds up no other. The gate opens no listener for this, and the
+// relay never reaches the gate: it can only queue messages for the gate to answer. The agent
+// token stays in the gate's vault and only ever goes to the loopback address
+// `parseAssistantSetting` allows.
 //
 // Each time it connects, after the gate starts or after the relay was out of reach, and whenever
 // the tools on offer change (the owner signed a new access table, ADR 0019), it tells the relay
@@ -18,7 +19,8 @@ import { TOOLS_LIST_CHANGED, type JsonRpcResponse } from "./mcp"
 export const POLL_WAIT_SECONDS = 25
 const POLL_TIMEOUT_MS = (POLL_WAIT_SECONDS + 10) * 1000
 const DELIVER_TIMEOUT_MS = 10_000
-const MAX_BACKOFF_MS = 60_000
+/** Under the gateway's 10 s grace, so eido's tools stay listed across a relay restart. */
+const MAX_BACKOFF_MS = 5_000
 /** How long to wait before looking for a token again when none is stored yet. */
 export const NO_TOKEN_RETRY_MS = 60_000
 
@@ -79,6 +81,18 @@ function withTimeout(signal: AbortSignal, ms: number): AbortSignal {
   return AbortSignal.any([signal, AbortSignal.timeout(ms)])
 }
 
+type Told = { announced: boolean; sending: boolean; tools: string }
+
+const untold = (): Told => ({ announced: false, sending: false, tools: "" })
+
+/** The id to answer a failed request under; notifications and junk have none. */
+function requestId(message: unknown): string | number | undefined {
+  if (typeof message !== "object" || message === null || !("id" in message))
+    return undefined
+  const { id } = message
+  return typeof id === "string" || typeof id === "number" ? id : undefined
+}
+
 /** Starts the poll loop; `stop` aborts it and waits for it to end. */
 export function startAssistantAgent(
   options: AssistantAgentOptions
@@ -97,7 +111,7 @@ export function startAssistantAgent(
   const deliver = async (
     token: string,
     replies: ReadonlyArray<JsonRpcResponse | typeof TOOLS_LIST_CHANGED>
-  ) => {
+  ): Promise<boolean> => {
     const response = await fetchImpl(`${base}/agent/deliver`, {
       method: "POST",
       headers: {
@@ -111,24 +125,60 @@ export function startAssistantAgent(
       options.log("assistant.deliver_failed", {
         status: String(response.status),
       })
+    return response.ok
   }
 
-  const answer = async (token: string, messages: unknown[]) => {
-    const replies = await Promise.all(
-      messages.map((message) => options.handle(message))
-    )
-    const ready = replies.filter(
-      (reply): reply is JsonRpcResponse => reply !== undefined
-    )
-    if (ready.length > 0) await deliver(token, ready)
+  /** The reply for one message; a handler that throws answers that id alone with an error. */
+  const replyTo = async (
+    message: unknown
+  ): Promise<JsonRpcResponse | undefined> => {
+    try {
+      return await options.handle(message)
+    } catch (error) {
+      options.log("assistant.answer_failed", { reason: reason(error) })
+      const id = requestId(message)
+      return id === undefined
+        ? undefined
+        : {
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: INTERNAL_ERROR,
+              message: "eido could not answer that call",
+            },
+          }
+    }
+  }
+
+  const answer = async (token: string, message: unknown) => {
+    const reply = await replyTo(message)
+    if (reply !== undefined) await deliver(token, [reply])
+  }
+
+  /** Tells the relay the list changed; only a delivery it accepts counts, else the next poll retries. */
+  const announce = async (
+    token: string,
+    told: Told,
+    tools: string | undefined
+  ) => {
+    told.sending = true
+    try {
+      if (await deliver(token, [TOOLS_LIST_CHANGED])) {
+        told.announced = true
+        if (tools !== undefined) told.tools = tools
+      }
+    } catch (error) {
+      options.log("assistant.announce_failed", { reason: reason(error) })
+    } finally {
+      told.sending = false
+    }
   }
 
   const loop = async () => {
     let backoff = 0
-    // Whether the relay has been told about the tool list since this connection began, and
-    // which tool list it was told about.
-    let announced = false
-    let announcedTools = ""
+    // What the relay has been told about the tool list since this connection began. A new
+    // object per connection, so a delivery still in flight from the old one changes nothing.
+    let told = untold()
     while (!abort.signal.aborted) {
       let token: string | undefined
       try {
@@ -139,7 +189,7 @@ export function startAssistantAgent(
         continue
       }
       if (token === undefined) {
-        announced = false
+        told = untold()
         note("no_token")
         await sleep(NO_TOKEN_RETRY_MS, abort.signal)
         continue
@@ -153,7 +203,7 @@ export function startAssistantAgent(
           }
         )
         if (response.status === 401) {
-          announced = false
+          told = untold()
           note("token_refused")
           await sleep(NO_TOKEN_RETRY_MS, abort.signal)
           continue
@@ -164,23 +214,24 @@ export function startAssistantAgent(
         note("connected")
         backoff = 0
         const tools = fingerprint()
-        if (!announced || (tools !== undefined && tools !== announcedTools)) {
-          announced = true
-          if (tools !== undefined) announcedTools = tools
-          void deliver(token, [TOOLS_LIST_CHANGED]).catch((error: unknown) => {
-            options.log("assistant.announce_failed", { reason: reason(error) })
-          })
+        if (
+          !told.sending &&
+          (!told.announced || (tools !== undefined && tools !== told.tools))
+        ) {
+          void announce(token, told, tools)
         }
         if (response.status === 204) continue
         const body: unknown = await response.json()
         if (!Array.isArray(body)) throw new Error("poll body is not a list")
         // Answer in the background so the next poll is not held up by a slow read.
-        void answer(token, body).catch((error: unknown) => {
-          options.log("assistant.answer_failed", { reason: reason(error) })
-        })
+        for (const message of body) {
+          void answer(token, message).catch((error: unknown) => {
+            options.log("assistant.answer_failed", { reason: reason(error) })
+          })
+        }
       } catch (error) {
         if (abort.signal.aborted) break
-        announced = false
+        told = untold()
         note("relay_unreachable", { reason: reason(error) })
         backoff = Math.min(MAX_BACKOFF_MS, backoff === 0 ? 1000 : backoff * 2)
         await sleep(backoff, abort.signal)

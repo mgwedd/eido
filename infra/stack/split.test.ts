@@ -324,6 +324,47 @@ describe("stack commands in split mode", () => {
     expect([...w.files.keys()].filter((k) => k.endsWith(".pid"))).toEqual([])
   })
 
+  const MARKER = "/Library/Application Support/Eido/app/.plane-commit"
+
+  const restarted = async (head: string | undefined, applied?: string) => {
+    const w = world({
+      env: { ...SPLIT, USER: "owner" },
+      plane: { gate: "running", core: "running" },
+      ...(head === undefined ? {} : { head }),
+    })
+    if (applied !== undefined) w.files.set(MARKER, applied)
+    await main(["prod", "--background", "--no-serve"], w.deps)
+    const code = await main(["restart"], w.deps)
+    const alive = w.procs.filter((p) => p.alive).map((p) => p.spec.name)
+    return { code, alive, err: w.err }
+  }
+
+  it("restart exits 0 when the plane was applied from the checkout's commit", async () => {
+    expect(await restarted("abc123", "abc123\n")).toEqual({
+      code: 0,
+      alive: ["web"],
+      err: [],
+    })
+  })
+
+  it.each([
+    ["was applied from another commit", "abc123", "def456\n"],
+    ["has no commit marker", "abc123", undefined],
+    ["cannot be compared, git failing", undefined, "abc123\n"],
+  ])(
+    "restart exits 1 naming the plane update when the plane %s",
+    async (_case, head, applied) => {
+      const result = await restarted(head, applied)
+      expect(result.code).toBe(1)
+      expect(result.alive).toEqual(["web"])
+      expect(result.err).toEqual([
+        expect.stringMatching(
+          /^NOT updated: the plane's gate and core .* infra\/host\/bin\.ts plane plan > ~\/eido-plane\.sh, read it, then sudo sh ~\/eido-plane\.sh/
+        ),
+      ])
+    }
+  )
+
   it("refuses bootstrap, which installs a stack under the owner's own account", async () => {
     const w = world({ env: SPLIT })
     expect(await main(["bootstrap"], w.deps)).toBe(1)

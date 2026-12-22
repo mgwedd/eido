@@ -40,6 +40,7 @@ const bridge: BridgeInput = {
 const input = (over: Partial<PlaneInput> = {}): PlaneInput => ({
   layout,
   checkout: "/Users/owner/dev/eido",
+  commit: "abc123",
   node: "/opt/homebrew/bin/node",
   tailnetHost: "mac.example.ts.net",
   settings: {},

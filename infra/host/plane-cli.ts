@@ -242,9 +242,14 @@ export async function plane(
       accounts.users.get(owner),
       deps.files
     )
+    const checkout = values.checkout ?? deps.repoRoot
+    const commit = (
+      await read(deps, "git", ["-C", checkout, "rev-parse", "HEAD"])
+    ).trim()
     const steps = applySteps({
       layout,
-      checkout: values.checkout ?? deps.repoRoot,
+      checkout,
+      commit,
       node: values.node ?? deps.execPath,
       tailnetHost,
       settings,

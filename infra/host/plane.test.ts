@@ -33,6 +33,7 @@ const layout = planeLayout({
 const input = (over: Partial<PlaneInput> = {}): PlaneInput => ({
   layout,
   checkout: "/Users/owner/dev/eido",
+  commit: "abc123",
   node: "/opt/homebrew/bin/node",
   tailnetHost: "mac.example.ts.net",
   settings: {},
@@ -574,6 +575,20 @@ describe("applySteps", () => {
     return index
   }
 
+  it("records the commit once the daemons run the new copy, and keeps rsync off the record", () => {
+    const marker = "/Library/Application Support/Eido/app/.plane-commit"
+    const written = at(`/usr/bin/tee ${marker}`)
+    expect(steps[written]?.stdin).toBe("abc123\n")
+    expect(at(`/bin/chmod 0444 ${marker}`)).toBeGreaterThan(written)
+    const rsync = all.findIndex((step) => step.startsWith("/usr/bin/rsync "))
+    expect(all[rsync]).toContain(" --exclude=/.plane-commit ")
+    expect(written).toBeGreaterThan(rsync)
+    const restarts = all.flatMap((step, index) =>
+      step.includes("bootstrap system") ? [index] : []
+    )
+    expect(written).toBeGreaterThan(Math.max(...restarts))
+  })
+
   it("copies the checkout without secrets, env files, local eval output or databases", () => {
     const rsync = steps.find((step) => step.argv[0] === "/usr/bin/rsync")
     expect(rsync?.argv).toEqual([
@@ -592,6 +607,7 @@ describe("applySteps", () => {
       "--exclude=*.db-wal",
       "--exclude=*.db-shm",
       "--exclude=/gate-launcher.zsh",
+      "--exclude=/.plane-commit",
       "/Users/owner/dev/eido/",
       "/Library/Application Support/Eido/app/",
     ])
@@ -879,7 +895,7 @@ describe("applySteps", () => {
     )
   })
 
-  it("only creates or sets, apart from dropping the old run dir entry (tolerated when absent), the launcher it rewrites and links in the gate's logs, so it can run again on a host it already ran on", () => {
+  it("only creates or sets, apart from dropping the old run dir entry (tolerated when absent), the launcher and commit record it rewrites and links in the gate's logs, so it can run again on a host it already ran on", () => {
     const destructive = steps.filter((step) =>
       /\s-delete\s|\/bin\/rm\b|\/bin\/chmod -a\s/.test(line(step))
     )
@@ -889,6 +905,7 @@ describe("applySteps", () => {
       "/usr/bin/find /Library/Logs/Eido/gate -mindepth 1 -maxdepth 1 ( ! -type f -o -links +1 ) -exec /bin/rm -rf {} + | mayFail=undefined",
       "/bin/rm -f /Library/Application Support/Eido/app/gate-launcher.zsh | mayFail=undefined",
       `${AS_OWNER} /bin/chmod -a _eidogate allow read,write,file_inherit,only_inherit /Users/owner/Library/Application Support/eido-dev/run | mayFail=true`,
+      "/bin/rm -f /Library/Application Support/Eido/app/.plane-commit | mayFail=undefined",
     ])
   })
 
