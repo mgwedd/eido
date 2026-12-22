@@ -12,7 +12,7 @@ import { callGate } from "@/lib/admin/gate"
 import { failedOutcome, type ToolLimitOutcome } from "@/lib/ask-settings"
 
 // Which tools a remote assistant (Claude, through the relay) sees, and whether its proposals ask
-// for the passkey each time or follow the permission tiers (ADR 0019). The page reads the gate's
+// for the passkey each time, follow the permission tiers or run without asking (ADR 0019). The page reads the gate's
 // view, the owner flips switches, and the whole table is signed in one `policy.set` ceremony on
 // target `assistant-access`, checked on this device before the passkey is asked.
 
@@ -22,7 +22,7 @@ export const ACCESS_COMPLETE_PATH = "/assistant/access/complete"
 
 export type AccessTool = GateAssistantAccessView["tools"][number]
 export type AccessGroup = AccessTool["group"]
-export type AccessApproval = "each" | "policy"
+export type AccessApproval = "each" | "policy" | "auto"
 
 /** What reading the view came to. */
 export type AccessLoad =
@@ -43,6 +43,7 @@ export const ACCESS_GROUPS: readonly { group: AccessGroup; title: string }[] = [
 export const APPROVAL_LABELS: Readonly<Record<AccessApproval, string>> = {
   each: "Ask for my passkey each time",
   policy: "Follow my permission tiers",
+  auto: "Run without asking",
 }
 
 export const ACCESS_MESSAGES = {

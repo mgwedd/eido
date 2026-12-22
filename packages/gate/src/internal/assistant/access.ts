@@ -83,6 +83,10 @@ export function checkedAssistantAccess(
       throw new AssistantAccessInvalid(
         `invalid assistant access: ${entry.name} proposes nothing, so it takes no approval mode`
       )
+    if (entry.approval === "auto" && tool.followsPolicy !== true)
+      throw new AssistantAccessInvalid(
+        `invalid assistant access: ${entry.name} cannot run without asking`
+      )
   }
   return parsed.value
 }
@@ -271,6 +275,7 @@ export function assistantAccessView(
       defaultEnabled: defaultEnabled(tool) && ceiling.includes(tool.surface),
       enabled,
       ...(tool.readOnly ? {} : { approval }),
+      ...(tool.followsPolicy === true ? { autoAllowed: true } : {}),
       ...(connectorOff ? { connectorOff: true } : {}),
     })),
   }

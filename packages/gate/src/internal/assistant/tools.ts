@@ -46,10 +46,11 @@ import type { AssistantWork } from "./work"
 // the surface does not offer. Proposals go through `propose` marked remote, so they wait for the
 // owner's signed approval, unless the owner signed `policy` for that tool in the assistant access
 // table (ADR 0019): then the kind's own tier decides, and an auto intent runs as it would for
-// eido itself. Every floor (Apple writes, deletes, sends) still asks for the passkey.
+// eido itself. A Things proposal tool may also be signed `auto`, which runs its changes without
+// the passkey. Every floor (Apple writes, deletes, sends) still asks for it.
 
-/** How a proposal tool's proposals are approved (ADR 0019); `each` unless the owner signed `policy`. */
-export type ProposalApproval = "each" | "policy"
+/** How a proposal tool's proposals are approved (ADR 0019); `each` unless the owner signed another. */
+export type ProposalApproval = "each" | "policy" | "auto"
 
 /** Where a tool sits on the owner's access screen. */
 export type ToolGroup =
@@ -190,13 +191,22 @@ const EACH_SENTENCE =
 const POLICY_SENTENCE =
   "The owner let this tool follow their permission tiers: a change of a kind they set to automatic runs at once without their passkey, and any other waits for their approval with it in eido. The answer says which happened."
 
+const AUTO_SENTENCE =
+  "The owner let this tool run without asking: a change runs at once without their passkey, unless eido holds it for their approval (for example an update that replaces the title, notes or tags, or more than 20 such changes in an hour). The answer says which happened."
+
+const APPROVAL_SENTENCES: Readonly<Record<ProposalApproval, string>> = {
+  each: EACH_SENTENCE,
+  policy: POLICY_SENTENCE,
+  auto: AUTO_SENTENCE,
+}
+
 /** The description a client is shown: true for the approval mode the owner granted the tool. */
 export function advertisedDescription(
   tool: AssistantTool,
   approval: ProposalApproval
 ): string {
   if (tool.followsPolicy !== true) return tool.description
-  return `${tool.description} ${approval === "policy" ? POLICY_SENTENCE : EACH_SENTENCE}`
+  return `${tool.description} ${APPROVAL_SENTENCES[approval]}`
 }
 
 /** The fixed note stored with every remote proposal, shown on its approval card. */
@@ -658,6 +668,31 @@ function reminderLists(
 const WAITS =
   "It waits for the owner to approve it with their passkey in eido. Nothing has changed yet."
 
+/** Why an `auto` mode proposal waits, when the gate may say (intents.ts `autoHeld`). */
+const HELD_SENTENCES = {
+  limit:
+    "20 changes already ran without asking in the last hour, so this one was held.",
+  owner_rule: "The owner's permissions keep this kind of change on approval.",
+  replaces_text:
+    "It replaces the title, notes or tags, and eido could not put the old ones back.",
+} as const
+
+/** What a proposal that ran without a passkey is told, by who let it run. */
+const RAN = {
+  policy: {
+    running: "Approved under the owner's policy and still running.",
+    done: "Done under the owner's policy for this kind",
+    unfinished: "The owner's policy let this run without a passkey",
+  },
+  auto: {
+    running:
+      "Approved because the owner lets this tool run without asking, and still running.",
+    done: "Done without asking, as the owner set for this tool",
+    unfinished:
+      "The owner lets this tool run without asking, so this ran without a passkey",
+  },
+} as const
+
 async function proposal(
   kind: string,
   intentArgs: Record<string, unknown>,
@@ -689,10 +724,18 @@ async function proposal(
     context.notifyPending?.()
     return {
       outcome: "ok",
-      value: { proposalId: result.intentId, state: result.state, next: WAITS },
+      value: {
+        proposalId: result.intentId,
+        state: result.state,
+        next:
+          result.autoHeld === undefined
+            ? WAITS
+            : `${HELD_SENTENCES[result.autoHeld]} ${WAITS}`,
+      },
     }
   }
-  // The owner's signed policy lets this reversible kind run without a passkey.
+  // The owner's signed access table or permission tiers let this run without a passkey.
+  const ran = RAN[context.approval === "auto" ? "auto" : "policy"]
   const finished = await withinPolicyWait(context.execute(result.intentId))
   const state = intentStatus(context.db, result.intentId)?.state ?? result.state
   return {
@@ -701,10 +744,10 @@ async function proposal(
       proposalId: result.intentId,
       state,
       next: !finished
-        ? "Approved under the owner's policy and still running. Check proposal_status with this proposalId; do not propose it again."
+        ? `${ran.running} Check proposal_status with this proposalId; do not propose it again.`
         : state === "executed"
-          ? `Done under the owner's policy for this kind; ${undoable(context.db, result.intentId) ? "it can be undone in eido" : "eido cannot undo it"}.`
-          : "The owner's policy let this run without a passkey, but it has not finished; check proposal_status, and eido shows why.",
+          ? `${ran.done}; ${undoable(context.db, result.intentId) ? "it can be undone in eido" : "eido cannot undo it"}.`
+          : `${ran.unfinished}, but it has not finished; check proposal_status, and eido shows why.`,
     },
   }
 }
@@ -777,13 +820,32 @@ function thingsFields(args: Args) {
 }
 
 /**
- * The one answer for an id `propose_things_update` will not touch: no such item, a project's id,
+ * The one answer for an id a change to a to-do will not touch: no such item, a project's id,
  * or a to-do the sensitivity rules flag, which must read the same as one that is not there.
  */
 const NO_SUCH_TODO: ToolResult = {
   outcome: "refused",
   message:
     "eido found no to-do it can change with that id; use an id from things_list",
+}
+
+/** The to-do a change names, or the answer that refuses it before anything is proposed. */
+async function changeableTodo(
+  context: AssistantContext,
+  id: string
+): Promise<
+  { ok: true; item: GateThingsTodoItem } | { ok: false; result: ToolResult }
+> {
+  const answer = await read(context, `/things/items/${encodeURIComponent(id)}`)
+  if (!answer.ok)
+    return {
+      ok: false,
+      result: answer.status === 404 ? NO_SUCH_TODO : failed(answer.message),
+    }
+  const item = validateGateThingsTodoItem(answer.body)
+  return !item.ok || "withheld" in todoView(context, item.value)
+    ? { ok: false, result: NO_SUCH_TODO }
+    : { ok: true, item: item.value }
 }
 
 /** Refuses a project id that is not an open, unflagged one: the script would skip it silently. */
@@ -863,14 +925,10 @@ async function proposeThingsUpdate(
   if (Object.keys(changes).length === 0)
     throw new ArgumentError("give at least one change besides the id")
 
-  const answer = await read(context, `/things/items/${encodeURIComponent(id)}`)
-  if (!answer.ok)
-    return answer.status === 404 ? NO_SUCH_TODO : failed(answer.message)
-  const item = validateGateThingsTodoItem(answer.body)
-  if (!item.ok || "withheld" in todoView(context, item.value))
-    return NO_SUCH_TODO
+  const todo = await changeableTodo(context, id)
+  if (!todo.ok) return todo.result
   // New notes replace the old ones, so only notes things_todo shows in full may be replaced.
-  const current = item.value.notes ?? ""
+  const current = todo.item.notes ?? ""
   if (
     changes.notes !== undefined &&
     (current.length > MAX_NOTES || sensitive(context, [current]))
@@ -1360,16 +1418,13 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       additionalProperties: false,
     },
     readOnly: false,
-    run: (args, context) => {
+    run: async (args, context) => {
       onlyKeys(args, ["id", "when"])
-      return proposal(
-        "things.schedule_todo",
-        {
-          id: requiredText(args, "id", ID),
-          when: requiredText(args, "when", WHEN),
-        },
-        context
-      )
+      const id = requiredText(args, "id", ID)
+      const when = requiredText(args, "when", WHEN)
+      const todo = await changeableTodo(context, id)
+      if (!todo.ok) return todo.result
+      return proposal("things.schedule_todo", { id, when }, context)
     },
   },
   {
@@ -1389,13 +1444,12 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       additionalProperties: false,
     },
     readOnly: false,
-    run: (args, context) => {
+    run: async (args, context) => {
       onlyKeys(args, ["id"])
-      return proposal(
-        "things.complete_todo",
-        { id: requiredText(args, "id", ID) },
-        context
-      )
+      const id = requiredText(args, "id", ID)
+      const todo = await changeableTodo(context, id)
+      if (!todo.ok) return todo.result
+      return proposal("things.complete_todo", { id }, context)
     },
   },
   {
@@ -1449,13 +1503,12 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       additionalProperties: false,
     },
     readOnly: false,
-    run: (args, context) => {
+    run: async (args, context) => {
       onlyKeys(args, ["id"])
-      return proposal(
-        "things.cancel_todo",
-        { id: requiredText(args, "id", ID) },
-        context
-      )
+      const id = requiredText(args, "id", ID)
+      const todo = await changeableTodo(context, id)
+      if (!todo.ok) return todo.result
+      return proposal("things.cancel_todo", { id }, context)
     },
   },
   {

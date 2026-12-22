@@ -42,6 +42,7 @@ import {
   SENSITIVITY_DEFAULT_PATH,
   SENSITIVITY_OVERLAY_FILE,
   approvedSensitivityOverlay,
+  isDeterministicSensitive,
   isIntentSensitive,
   mergeSensitivity,
   readSensitivityOverlayFile,
@@ -252,12 +253,71 @@ function lookupOperation(
     : { status: "ok", operation }
 }
 
-/** The tier of a kind before any payload rule. */
+/**
+ * The only kinds the owner's `auto` approval mode for a remote assistant tool applies to (ADR
+ * 0019). Listed here so that a mistake in the tool catalogue cannot widen the mode.
+ */
+export const ASSISTANT_AUTO_KINDS: ReadonlySet<IntentKind> =
+  new Set<IntentKind>([
+    "things.add_todo",
+    "things.update_todo",
+    "things.schedule_todo",
+    "things.complete_todo",
+    "things.cancel_todo",
+    "things.add_project",
+  ])
+
+/** Why `auto` mode does not cover a proposal. */
+export type AssistantAutoHold = "owner_rule" | "replaces_text" | "sensitive"
+
+/** Every free text field of a Things proposal, tags and checklist items among them. */
+function thingsTexts(intent: Intent): string[] {
+  if (!("args" in intent)) return []
+  const args: Record<string, unknown> = { ...intent.args }
+  const { title, notes, tags, checklist } = args
+  return [title, notes, tags, checklist]
+    .flat()
+    .filter((value): value is string => typeof value === "string")
+}
+
+/**
+ * What keeps a proposal waiting even though the owner let its tool run without asking: their
+ * signed permissions set the kind to approval; an update replaces the title, notes or tags,
+ * which loses the old value with no undo recorded; or its text is sensitive.
+ */
+export function assistantAutoHold(
+  policy: Policy,
+  intent: Intent
+): AssistantAutoHold | undefined {
+  if (policy.overlay?.tiers[intent.kind] === "approval") return "owner_rule"
+  if (
+    intent.kind === "things.update_todo" &&
+    (intent.args.title !== undefined ||
+      intent.args.notes !== undefined ||
+      intent.args.tags !== undefined)
+  )
+    return "replaces_text"
+  if (
+    ("sensitivity" in intent && intent.sensitivity === "sensitive") ||
+    thingsTexts(intent).some((text) =>
+      isDeterministicSensitive(text, policy.sensitivity)
+    )
+  )
+    return "sensitive"
+  return undefined
+}
+
+/**
+ * The tier of a kind before any payload rule. `assistantAuto` is the owner's `auto` approval
+ * mode: it raises a listed kind's configured approval to auto, unless the signed overlay names
+ * a tier for the kind. Every floor below still applies to the result.
+ */
 export function kindTier(
   db: DatabaseSync,
   policy: Policy,
   kind: string,
-  connector?: string
+  connector?: string,
+  assistantAuto = false
 ): TierDecision {
   if (!isIntentKind(kind)) return forbidden("unknown_kind")
   if (kind === "confirm.field") {
@@ -284,8 +344,9 @@ export function kindTier(
   if (kind === "email.untrash") return { tier: "approval" }
   const configured: ConfigTier =
     policy.overlay?.tiers[kind] ??
-    policy.shipped.tiers[kind] ??
-    operation.defaultTier
+    (assistantAuto && ASSISTANT_AUTO_KINDS.has(kind)
+      ? "auto"
+      : (policy.shipped.tiers[kind] ?? operation.defaultTier))
   // Apple writes always require a signature; neither local tier configuration nor an overlay can lower this floor.
   if (kind.startsWith("apple.")) return { tier: "approval" }
   // Moving a file to Trash always needs approval; a forbidden manifest was refused above.
@@ -349,13 +410,17 @@ function onMessagesAllowlist(db: DatabaseSync, guid: string): boolean {
 export function intentTier(
   db: DatabaseSync,
   policy: Policy,
-  intent: Intent
+  intent: Intent,
+  options: { assistantAuto?: boolean } = {}
 ): TierDecision {
+  const assistantAuto =
+    options.assistantAuto === true && ASSISTANT_AUTO_KINDS.has(intent.kind)
   const decision = kindTier(
     db,
     policy,
     intent.kind,
-    "connector" in intent ? intent.connector : undefined
+    "connector" in intent ? intent.connector : undefined,
+    assistantAuto
   )
   if (decision.tier === "forbidden") return decision
   let guarded: TierDecision = decision
@@ -405,6 +470,13 @@ export function intentTier(
   if (
     guarded.tier === "auto" &&
     isIntentSensitive(intent, policy.sensitivity)
+  ) {
+    return { tier: "approval" }
+  }
+  if (
+    guarded.tier === "auto" &&
+    assistantAuto &&
+    assistantAutoHold(policy, intent) !== undefined
   ) {
     return { tier: "approval" }
   }

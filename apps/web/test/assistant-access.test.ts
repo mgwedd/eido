@@ -64,6 +64,53 @@ describe("the table to sign", () => {
   })
 })
 
+describe("the run without asking mode", () => {
+  const autoTable = {
+    tools: [
+      ...accessTable.tools.slice(0, 4),
+      { name: "propose_things_todo", enabled: true, approval: "auto" as const },
+    ],
+  }
+  // Hash and challenge from Python hashlib over `autoTable`.
+  const autoPrepared = {
+    ...accessPrepared,
+    payloadHash:
+      "cc20a8adbd7056812c38e90579b1ec7f112374f2c1e5f753a53754676f05e6bd",
+    challenge: "HMvRqbvvwHVfUYfeBc8y1Nv8ZWEVlkylIWeu7bCulDo",
+    table: autoTable,
+  }
+
+  it("signs the choice", async () => {
+    stubPasskey(async () => new FakeCredential())
+    const calls = stubGate(json(200, autoPrepared), json(200, { saved: true }))
+    const draft = {
+      ...draftFromView(accessView),
+      propose_things_todo: { enabled: true, approval: "auto" as const },
+    }
+    const table = tableFromDraft(accessView.tools, draft)
+    expect(await signAssistantAccess(table)).toEqual({ status: "saved" })
+    expect(calls.map((call) => call.body)).toMatchObject([
+      autoTable,
+      { table: autoTable },
+    ])
+  })
+
+  it("reads back what the gate stored, as no change to sign", () => {
+    const view = {
+      ...accessView,
+      tools: accessView.tools.map((tool) =>
+        tool.name === "propose_things_todo"
+          ? { ...tool, approval: "auto" as const }
+          : tool
+      ),
+    }
+    const draft = draftFromView(view)
+    expect(draft["propose_things_todo"]?.approval).toBe("auto")
+    expect(draftChanged(view, draft)).toBe(false)
+    expect(tableFromDraft(view.tools, draft)).toEqual(autoTable)
+  })
+})
+
 describe("checkAccessPrepared", () => {
   it("accepts exactly the proposed table", async () => {
     expect(await checkAccessPrepared(accessPrepared, accessTable)).toBe(true)
