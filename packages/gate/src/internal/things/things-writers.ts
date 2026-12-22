@@ -1,4 +1,5 @@
-import { validateIntent } from "@eido/schemas"
+import { validateIntent, validateThingsRestore } from "@eido/schemas"
+import type { Intent, ThingsRestore } from "@eido/schemas"
 import type {
   UpstreamResult,
   UpstreamWriter,
@@ -7,6 +8,8 @@ import type {
 } from "../executor"
 import { THINGS_CONNECTOR } from "./things-routes"
 import { thingsDestination } from "./destinations"
+import { readItemState, restoreArgv, restoreFor } from "./things-undo"
+import { WriteRefusedError } from "../executor"
 import { SessionBridgeOutcomeUnknownError } from "../session-bridge/client"
 import type { ThingsScriptRunner } from "./runner"
 import { runThingsScript } from "./runner"
@@ -106,6 +109,24 @@ function returnedId(output: string): string {
   return id
 }
 
+/** What `restore-item` prints when the item is no longer as the change left it. */
+export const THINGS_ITEM_CHANGED = "eido:item_changed"
+
+async function restore(
+  runner: ThingsScriptRunner,
+  inverse: ThingsRestore,
+  idempotencyKey: string
+): Promise<UpstreamResult> {
+  const output = await runner("restore-item", restoreArgv(inverse), {
+    idempotencyKey,
+  })
+  if (output.trim() === THINGS_ITEM_CHANGED) {
+    throw new WriteRefusedError("item_changed")
+  }
+  const id = returnedId(output)
+  return { upstreamRef: id, result: { id } }
+}
+
 function createWriter(kind: ThingsKind): UpstreamWriter {
   return {
     kind,
@@ -132,6 +153,10 @@ export function createThingsTransport(
       throw new Error(`unsupported connector "${request.connector}"`)
     }
     const parsed: unknown = JSON.parse(request.body)
+    const inverse = validateThingsRestore(parsed)
+    if (inverse.ok) {
+      return restore(runner, inverse.value, request.idempotencyKey)
+    }
     const checked = validateIntent(parsed)
     if (!checked.ok) {
       throw new Error(`invalid intent: ${checked.errors.join("; ")}`)
@@ -139,6 +164,14 @@ export function createThingsTransport(
     const intent = checked.value
     // The bridge runs a keyed write once, so a retry of an unknown outcome cannot repeat it (#911).
     const keyed = { idempotencyKey: request.idempotencyKey }
+    // Read before the write: the undo puts this back.
+    const before =
+      intent.kind === "things.update_todo" ||
+      intent.kind === "things.schedule_todo" ||
+      intent.kind === "things.complete_todo" ||
+      intent.kind === "things.cancel_todo"
+        ? await readItemState(runner, intent.args.id)
+        : undefined
 
     let createdOrUpdatedId: string
     switch (intent.kind) {
@@ -244,6 +277,23 @@ export function createThingsTransport(
     return {
       upstreamRef: createdOrUpdatedId,
       result: { id: createdOrUpdatedId },
+      ...(await gateInverse(runner, intent, createdOrUpdatedId, before)),
     }
   }
+}
+
+/** The restore for a write that has run. It reads only, and failing to make one is not an error. */
+async function gateInverse(
+  runner: ThingsScriptRunner,
+  intent: Intent,
+  id: string,
+  before: Awaited<ReturnType<typeof readItemState>>
+): Promise<{ inverse?: ThingsRestore }> {
+  const creates =
+    intent.kind === "things.add_todo" || intent.kind === "things.add_project"
+  if (!creates && before === undefined) return {}
+  const after = await readItemState(runner, id)
+  const inverse =
+    after === undefined ? undefined : restoreFor(intent, id, before, after)
+  return inverse === undefined ? {} : { inverse }
 }

@@ -283,7 +283,8 @@ function thingsTexts(intent: Intent): string[] {
 /**
  * What keeps a proposal waiting even though the owner let its tool run without asking: their
  * signed permissions set the kind to approval; an update replaces the title, notes or tags,
- * which loses the old value with no undo recorded; or its text is sensitive.
+ * whose old value only an undo holds, and only while the to-do is unchanged; or its text is
+ * sensitive.
  */
 export function assistantAutoHold(
   policy: Policy,

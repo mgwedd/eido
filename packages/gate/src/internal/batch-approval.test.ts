@@ -252,7 +252,9 @@ describe("POST /approvals/batch/decision", () => {
 
   it("writes rows the executor accepts, one Things write per item", async () => {
     const items = three()
-    const runner = vi.fn(() => Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7\n"))
+    const runner = vi.fn<(script: string) => Promise<string>>(() =>
+      Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7\n")
+    )
     const executor = createExecutor(
       s.db,
       THINGS_WRITERS,
@@ -265,7 +267,9 @@ describe("POST /approvals/batch/decision", () => {
     expect(reply.body).toMatchObject({
       items: items.map(() => ({ execution: "executed" })),
     })
-    expect(runner).toHaveBeenCalledTimes(3)
+    expect(
+      runner.mock.calls.filter(([script]) => script !== "read-item-state")
+    ).toHaveLength(3)
     expect(states(items)).toEqual(["executed", "executed", "executed"])
   })
 

@@ -1012,3 +1012,44 @@ describe("the client", () => {
     })
   })
 })
+
+// The arguments only a gate-made Things restore carries (ADR 0019 decision 4).
+describe("POST /intents with a restore-only argument", () => {
+  const id = "Ab3dEf6HjKm9PqRs2TuVwX"
+  it.each([
+    [
+      "expected state on an update",
+      { kind: "things.update_todo", args: { id, expected: "x" } },
+    ],
+    [
+      "status on a completion",
+      { kind: "things.complete_todo", args: { id, status: "open" } },
+    ],
+    [
+      "placement on a schedule",
+      {
+        kind: "things.schedule_todo",
+        args: { id, when: "today", placement: "inbox" },
+      },
+    ],
+    [
+      "a whole restore",
+      {
+        op: "things.restore",
+        for: "things.complete_todo",
+        id,
+        expected: "x",
+        status: "open",
+      },
+    ],
+  ])("refuses %s as an invalid payload", async (_name, intent) => {
+    const reply = await raw(
+      dataSocket,
+      "POST",
+      "/intents",
+      JSON.stringify({ intent, origin: "reactive" })
+    )
+    expect(reply.status).toBe(422)
+    expect(JSON.parse(reply.text)).toMatchObject({ code: "invalid_payload" })
+  })
+})

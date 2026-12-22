@@ -54,6 +54,7 @@ export const THINGS_WRITE_SCRIPTS: ReadonlySet<string> = new Set([
   "complete-todo",
   "cancel-todo",
   "add-project",
+  "restore-item",
 ])
 
 /**

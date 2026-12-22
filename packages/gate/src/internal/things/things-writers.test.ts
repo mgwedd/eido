@@ -9,6 +9,7 @@ import {
   thingsAddUrl,
 } from "./things-writers"
 import { SCRIPTS_DIR, THINGS_WRITE_SCRIPTS } from "./runner"
+import { withoutReads } from "./fake-things.test-support"
 import { sample } from "../test-fixtures"
 import { THINGS_CONNECTOR } from "./things-routes"
 import type { ThingsScriptRunner } from "./runner"
@@ -33,6 +34,23 @@ describe("the Things write script list", () => {
         intentKind: writer.kind,
       })
     }
+    // The one write that is no intent: an Undo's restore.
+    await transport({
+      connector: THINGS_CONNECTOR,
+      operation: "complete_todo",
+      url: "things:complete_todo",
+      method: "POST",
+      body: JSON.stringify({
+        op: "things.restore",
+        for: "things.complete_todo",
+        id: "Ab3dEf6HjKm9PqRs2TuVwX",
+        expected: "state",
+        status: "open",
+      }),
+      idempotencyKey: "idem:undo",
+      intentKind: "things.complete_todo",
+    })
+    ran.delete("read-item-state")
     expect([...ran].sort()).toEqual([...THINGS_WRITE_SCRIPTS].sort())
   })
 })
@@ -55,6 +73,9 @@ describe("the idempotency key of a Things write (#911)", () => {
         intentKind: writer.kind,
       })
     }
+    // The read carries none: the bridge must not journal what an item holds.
+    expect(keys.get("read-item-state")).toBeUndefined()
+    keys.delete("read-item-state")
     expect(Object.fromEntries(keys)).toEqual({
       "add-todo": "key-for-things.add_todo",
       "update-todo": "key-for-things.update_todo",
@@ -114,7 +135,7 @@ describe("Things executor writers and transport", () => {
       return Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7")
     }
 
-    const transport = createThingsTransport(fakeRunner)
+    const transport = createThingsTransport(withoutReads(fakeRunner))
     const intent: Intent = {
       kind: "things.add_todo",
       args: {
@@ -163,10 +184,12 @@ describe("Things executor writers and transport", () => {
 
     async function addTodo(args: Record<string, unknown>) {
       const calls: (readonly string[] | undefined)[] = []
-      const transport = createThingsTransport((_script, argv) => {
-        calls.push(argv)
-        return Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7")
-      })
+      const transport = createThingsTransport(
+        withoutReads((_script, argv) => {
+          calls.push(argv)
+          return Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7")
+        })
+      )
       const outcome = await transport({
         connector: THINGS_CONNECTOR,
         operation: "add_todo",
@@ -267,7 +290,7 @@ describe("Things executor writers and transport", () => {
       return Promise.resolve("Ab3dEf6HjKm9PqRs2TuVwX")
     }
 
-    const transport = createThingsTransport(fakeRunner)
+    const transport = createThingsTransport(withoutReads(fakeRunner))
 
     // Complete
     await transport({
@@ -507,10 +530,12 @@ describe("Things executor writers and transport", () => {
 
   test("transport handles minimal update_todo and add_project args", async () => {
     const calls: { script: string; argv?: readonly string[] }[] = []
-    const transport = createThingsTransport((script, argv) => {
-      calls.push({ script, argv })
-      return Promise.resolve("Zy8xWv5UtSr2QpNm4LkJhG")
-    })
+    const transport = createThingsTransport(
+      withoutReads((script, argv) => {
+        calls.push({ script, argv })
+        return Promise.resolve("Zy8xWv5UtSr2QpNm4LkJhG")
+      })
+    )
 
     await transport({
       connector: THINGS_CONNECTOR,
@@ -555,10 +580,12 @@ describe("Things executor writers and transport", () => {
 describe("Things evening, someday and checklist", () => {
   function run(kind: Intent["kind"], args: Record<string, unknown>) {
     const calls: { script: string; argv: readonly string[] }[] = []
-    const transport = createThingsTransport((script, argv = []) => {
-      calls.push({ script, argv })
-      return Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7")
-    })
+    const transport = createThingsTransport(
+      withoutReads((script, argv = []) => {
+        calls.push({ script, argv })
+        return Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7")
+      })
+    )
     const result = transport({
       connector: THINGS_CONNECTOR,
       operation: kind,

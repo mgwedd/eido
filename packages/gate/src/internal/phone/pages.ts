@@ -91,7 +91,7 @@ export function auditPage(state: PhoneState, request: GateRequest): Reply {
       CASE WHEN e.audit_seq = a.seq THEN
         CASE WHEN u.intent_id IS NOT NULL THEN 'done'
              WHEN t.intent_id IS NOT NULL THEN 'none'
-             WHEN e.inverse_op IS NOT NULL AND (i.tier = 'auto' OR (i.kind = 'file.delete' AND i.tier = 'approval')) THEN 'available'
+             WHEN e.inverse_op IS NOT NULL AND (i.tier = 'auto' OR (i.tier = 'approval' AND (i.kind = 'file.delete' OR i.kind LIKE 'things.%'))) THEN 'available'
              ELSE 'none' END
       ELSE 'none' END AS undo,
       CASE WHEN e.audit_seq = a.seq AND i.tier = 'auto' THEN i.payload_json END AS intent_json,

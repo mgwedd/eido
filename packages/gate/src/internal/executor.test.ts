@@ -1188,8 +1188,11 @@ describe("executor", () => {
       async (kind) => {
         const f = thingsFixture(kind)
         expect(await f.executor.execute(f.id)).toMatchObject({ ok: true })
-        expect(f.runner).toHaveBeenCalledTimes(1)
-        expect(f.runner.mock.calls[0]?.[0]).toBe(runnerCalls[kind])
+        expect(
+          f.runner.mock.calls
+            .map((call) => call[0])
+            .filter((script) => script !== "read-item-state")
+        ).toEqual([runnerCalls[kind]])
       }
     )
 
