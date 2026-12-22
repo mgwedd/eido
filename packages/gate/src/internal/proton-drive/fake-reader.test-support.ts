@@ -74,6 +74,13 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       set[op] = line
       writeFileSync(answers, JSON.stringify(set))
     },
-    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+    // Windows keeps the folder until the ended process has let go of it.
+    cleanup: () =>
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 20,
+        retryDelay: 50,
+      }),
   }
 }
