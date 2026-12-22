@@ -3,6 +3,8 @@ import { defineConfig } from "vitest/config"
 // Coverage gate (issue #112): every package must stay at or above 90% on all four metrics.
 export default defineConfig({
   test: {
+    // Every link is opened with real SRP, bcrypt and OpenPGP: seconds on a busy CI machine.
+    testTimeout: 30_000,
     setupFiles: ["./src/sdk-hooks.ts"],
     // The SDK's files import each other the way a bundler resolves them, so Vite loads them.
     server: { deps: { inline: [/@protontech\/drive-sdk/] } },
