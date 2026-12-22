@@ -69,7 +69,7 @@ Start the sign-in from either place:
 - **Admin page**, on the phone or the Mac: Connectors, then Connect on the Google client. The passkey signs the start (`connector_oauth:<client>`); the signed payload names the client id, never the secret.
 - **Command** on the Mac: `pnpm stack:gate connect gmail`.
 
-The first connect asks for the client secret, which is not shown as you type. The gate holds it in memory until Google's answer checks out and only then stores it in the vault; later reconnects reuse the stored one.
+The first connect asks for the client secret, which is not shown as you type. The gate holds it in memory until Google's answer checks out and only then stores it in the vault; later reconnects reuse the stored one. Before each sign-in the gate checks the stored secret with Google; if Google refuses it (a new client id, or a secret rotated at Google), the sign-in asks for the new one.
 
 The sign-in:
 
