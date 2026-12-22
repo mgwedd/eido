@@ -39,6 +39,12 @@ import type { Vault, VaultClient, VaultKey, VaultKeyKind } from "./vault/vault"
 // of the action and outcome only.
 
 export const SIMPLEFIN_CONNECTOR = "simplefin"
+/** Where the claimed SimpleFIN access URL is kept. */
+export const SIMPLEFIN_KEY: VaultKey = {
+  connector: SIMPLEFIN_CONNECTOR,
+  kind: "api_key",
+  client: "read",
+}
 /** The stack setting holding the Bridge pin; the gate reads it at start (bridge/config.ts). */
 const BRIDGE_PIN_SETTING = "EIDO_BRIDGE_CERT_SHA256"
 
@@ -415,10 +421,7 @@ export async function setSimpleFin(
             : "SimpleFIN did not hand over the access URL; the token may be spent"
         )
   }
-  await state.vault.set(
-    { connector: SIMPLEFIN_CONNECTOR, kind: "api_key", client: "read" },
-    claim.accessUrl
-  )
+  await state.vault.set(SIMPLEFIN_KEY, claim.accessUrl)
   return sealed(state, [SIMPLEFIN_CONNECTOR], now)
 }
 

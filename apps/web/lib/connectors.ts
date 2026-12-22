@@ -138,11 +138,38 @@ export function formatDateTime(iso: string): string {
   }).format(new Date(iso))
 }
 
+export type DriftedConnector = Connector & {
+  drift: NonNullable<Connector["drift"]>
+}
+
 /** True when the gate disabled the connector because its tool manifest drifted. */
 export function disabledByDrift(
   connector: Connector
-): connector is Connector & { drift: NonNullable<Connector["drift"]> } {
+): connector is DriftedConnector {
   return !connector.enabled && connector.drift !== undefined
+}
+
+/**
+ * Whether connecting again would replace something. The gate keeps a connector's row after its
+ * credential is removed, so a row alone does not mean connected; when the gate cannot say
+ * (`credentialStored` absent), a row counts, so nothing is replaced unasked.
+ */
+export function isSetUp(
+  connector: Connector | undefined
+): connector is Connector {
+  return connector !== undefined && connector.credentialStored !== false
+}
+
+/** How a connector's card reads: `ok` works, `warn` is set up but needs attention, `off` is not in use. */
+export function connectionStatus(connector: Connector | undefined): {
+  tone: "ok" | "warn" | "off"
+  label: string
+} {
+  if (!isSetUp(connector)) return { tone: "off", label: "Not connected" }
+  if (disabledByDrift(connector)) return { tone: "warn", label: "Needs review" }
+  const label = healthLabel(connector)
+  if (label === "Healthy") return { tone: "ok", label: "Connected" }
+  return { tone: connector.enabled ? "warn" : "off", label }
 }
 
 export type BridgeNotice = {

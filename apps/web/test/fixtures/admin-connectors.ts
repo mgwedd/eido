@@ -38,7 +38,28 @@ export const gmailWithAccount: Connector = {
 }
 export const protonWithPassword: Connector = {
   ...protonMail,
-  bridgePasswordStored: true,
+  credentialStored: true,
+}
+/** The row the gate keeps after Remove: healthy when last read, with nothing in the vault. */
+export const protonRemoved: Connector = {
+  ...protonMail,
+  credentialStored: false,
+}
+export const simplefin: Connector = {
+  ...base,
+  name: "simplefin",
+  scopes: [],
+  credentialStored: true,
+}
+export const simplefinDegraded: Connector = {
+  ...simplefin,
+  health: "degraded",
+  consecutiveFailures: 1,
+}
+export const simplefinDrifted: Connector = {
+  ...simplefin,
+  enabled: false,
+  drift: { added: ["simplefin.listAccounts"], removed: [] },
 }
 export const gmailDegraded: Connector = {
   ...gmail,

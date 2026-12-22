@@ -702,42 +702,78 @@ describe("phoneHandler: connector settings detail", () => {
     expect(JSON.stringify(reply.body)).not.toMatch(/token|secret/i)
   })
 
-  it("serves bridgePasswordStored on Proton connectors and accountEmail on Google connectors without leaking secrets (#672)", async () => {
-    signedPin(s.db, manifest("proton-mail", MAIL_OPS))
-    signedPin(s.db, manifest("gmail", MAIL_OPS))
+  it("says which connectors the vault holds a credential for, never the credential (#672, #1393)", async () => {
+    for (const name of ["proton-mail", "gmail", "simplefin"])
+      signedPin(s.db, manifest(name, MAIL_OPS))
     enrol(auth)
     const cookie = await signIn()
+    const vault = new InMemoryVault()
+    state.vault = vault
+    const read = async () => {
+      const reply = await call("GET", "/connector-settings", { cookie })
+      const checked = validateGateConnectorSettings(reply.body)
+      if (!checked.ok) throw new Error("connector settings invalid")
+      return {
+        text: JSON.stringify(reply.body),
+        stored: Object.fromEntries(
+          checked.value.connectors.map((c) => [c.name, c.credentialStored])
+        ),
+        gmail: checked.value.connectors.find((c) => c.name === "gmail"),
+      }
+    }
 
-    let reply = await call("GET", "/connector-settings", { cookie })
-    let checked = validateGateConnectorSettings(reply.body)
-    expect(checked.ok).toBe(true)
-    if (!checked.ok) throw new Error("connector settings invalid")
-    let proton = checked.value.connectors.find((c) => c.name === "proton-mail")
-    let gmailConn = checked.value.connectors.find((c) => c.name === "gmail")
-    expect(proton?.bridgePasswordStored).toBe(false)
-    expect(gmailConn?.accountEmail).toBeUndefined()
-
+    // The pin row alone is written at gate start, with or without a password.
     s.db
       .prepare(
         "INSERT INTO bridge_password_pin (singleton, certificate_sha256) VALUES (1, ?)"
       )
       .run("a".repeat(64))
+    const before = await read()
+    expect(before.stored).toMatchObject({
+      "proton-mail": false,
+      gmail: false,
+      simplefin: false,
+    })
+    expect(before.gmail?.accountEmail).toBeUndefined()
+
+    await vault.set(
+      { connector: "proton-mail", kind: "password", client: "none" },
+      "synthetic-value-1"
+    )
+    await vault.set(
+      { connector: "simplefin", kind: "api_key", client: "read" },
+      "synthetic-value-2"
+    )
+    await vault.set(
+      { connector: "gmail", kind: "refresh_token", client: "read" },
+      "synthetic-value-3"
+    )
     recordConnectorAccountEmail(s.db, "gmail", "owner@example.invalid")
+    const after = await read()
+    expect(after.stored).toMatchObject({
+      "proton-mail": true,
+      gmail: true,
+      simplefin: true,
+    })
+    expect(after.stored["things"]).toBeUndefined()
+    expect(after.gmail?.accountEmail).toBe("owner@example.invalid")
+    expect(after.text).not.toMatch(/synthetic-value|token|secret/i)
+  })
 
-    reply = await call("GET", "/connector-settings", { cookie })
-    checked = validateGateConnectorSettings(reply.body)
-    expect(checked.ok).toBe(true)
+  it("leaves credentialStored out when the vault cannot be read (#1393)", async () => {
+    signedPin(s.db, manifest("simplefin", MAIL_OPS))
+    enrol(auth)
+    const cookie = await signIn()
+    const locked = new InMemoryVault()
+    locked.get = () => Promise.reject(new Error("Keychain is locked"))
+    state.vault = locked
+    const reply = await call("GET", "/connector-settings", { cookie })
+    expect(reply.status).toBe(200)
+    const checked = validateGateConnectorSettings(reply.body)
     if (!checked.ok) throw new Error("connector settings invalid")
-
-    proton = checked.value.connectors.find((c) => c.name === "proton-mail")
-    gmailConn = checked.value.connectors.find((c) => c.name === "gmail")
-    const mailConn = checked.value.connectors.find((c) => c.name === "mail")
-
-    expect(proton?.bridgePasswordStored).toBe(true)
-    expect(gmailConn?.accountEmail).toBe("owner@example.invalid")
-    expect(mailConn?.bridgePasswordStored).toBeUndefined()
-
-    expect(JSON.stringify(reply.body)).not.toMatch(/token|secret/i)
+    expect(
+      checked.value.connectors.find((c) => c.name === "simplefin")
+    ).not.toHaveProperty("credentialStored")
   })
 })
 
@@ -4405,6 +4441,12 @@ describe("phoneHandler: Google sign-in (#662)", () => {
   )
 
   it("includes googleRedirectUri and per-target clientIdConfigured status on GET /connector-settings", async () => {
+    const vault = new InMemoryVault()
+    await vault.set(
+      { connector: "gmail", kind: "refresh_token", client: "write" },
+      SECRET
+    )
+    state.vault = vault
     const cookie = await signIn()
     const reply = await call("GET", "/connector-settings", { cookie })
     expect(reply.status).toBe(200)
@@ -4414,9 +4456,9 @@ describe("phoneHandler: Google sign-in (#662)", () => {
       `${ORIGIN}/api/gate/connect/google/callback`
     )
     expect(checked.value.googleTargets).toEqual({
-      gmail: { clientIdConfigured: true },
-      "gmail-read": { clientIdConfigured: false },
-      drive: { clientIdConfigured: false },
+      gmail: { clientIdConfigured: true, credentialStored: true },
+      "gmail-read": { clientIdConfigured: false, credentialStored: false },
+      drive: { clientIdConfigured: false, credentialStored: false },
     })
   })
 
