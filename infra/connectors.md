@@ -190,7 +190,7 @@ Plain `infra/stack` and the split plane (`infra/host/plane.ts`) build the gate a
 - The port is `EIDO_GATE_EGRESS_PORT` from `stack.env`, else 8792. It must differ from the web, core and phone ports. Under the split plane `plane plan --egress-port <port>` still works and wins over `stack.env`, but it is optional now. The core sandbox profile and the pf rules use the same port, so the plan, the gate and core cannot disagree.
 - Core gets `EIDO_GMAIL_PROXY_URL` when a Google or Gmail read client is set, `EIDO_DRIVE_PROXY_URL` when a Google or Drive client is set, and `EIDO_SIMPLEFIN_PROXY_URL` when `EIDO_GATE_SIMPLEFIN=1`. All are loopback HTTP URLs, the same one for each. Core's Drive connector syncs only when it has the Drive URL.
 - SimpleFIN is opt in, in both modes: put `EIDO_GATE_SIMPLEFIN=1` in `stack.env` (the only accepted values are `0` and `1`; the stack drops `0`, because the gate refuses it). It is not on by default, because turning it on makes the gate need a vault and a listener whether or not anyone has a bank connector.
-- This changes no boundary: the proxy still listens on loopback only, the split plane's pf rules and `infra/host/egress.ts` allowlist (which already lists `bridge.simplefin.org`) are unchanged, and the gate still adds credentials itself.
+- This changes no boundary: the proxy still listens on loopback only, the split plane's pf rules and `infra/host/egress.ts` allowlist (which already lists `beta-bridge.simplefin.org`) are unchanged, and the gate still adds credentials itself.
 
 When an access token is missing or refused, the proxy refreshes it once from the stored refresh token and retries the read once. When Google answers `invalid_grant`, or refuses a fresh token, the gate disables the connector with `auth_failed`. It audits that with a hash of the error class only. A refresh that fails for another reason answers `token_refresh_failed` and leaves the connector enabled.
 
@@ -225,9 +225,9 @@ Only a live Bridge shows the real authserv-id and where Bridge places the header
 
 SimpleFIN is a read-only bank connector (#51). Core reads accounts and transactions through the gate's egress proxy; nothing writes to the bank.
 
-1. In SimpleFIN Bridge (`bridge.simplefin.org`), create a setup token for Eido.
+1. In SimpleFIN Bridge (`beta-bridge.simplefin.org`), create a setup token for Eido.
 2. Run `pnpm stack:gate connect simplefin` and paste the token at the prompt. It is not shown.
-   - The command claims the token once, from `bridge.simplefin.org` only, and stores the returned access URL in the gate vault. The access URL is the credential: only the gate reads it.
+   - The command claims the token once, from `beta-bridge.simplefin.org` only, and stores the returned access URL in the gate vault. The access URL is the credential: only the gate reads it.
    - A claimed token cannot be claimed again. If the claim fails after Bridge accepted it, create a new token.
 3. The gate turns the access URL into a Basic header on each pinned read, and counts the reads against the manifest's daily limit.
 
@@ -247,7 +247,7 @@ SimpleFIN allows 24 requests a day and 90 days per request. The manifest's daily
 
 ### What the fakes prove (#1096)
 
-`packages/gate/src/internal/fakes/fake-simplefin.test-support.ts` is a fake SimpleFIN Bridge: the claim host, the access URL, Basic auth, 24 requests per UTC day and 90 days per request. `fake-simplefin.test.ts` and `connect/simplefin-claim.test.ts` prove the claim is made once, from `bridge.simplefin.org` only. `egress-simplefin-fake.test.ts` proves the gate's own budget refuses request 25, an upstream 402, 429 or over-range 400 passes through without disabling the connector (a 429 also backs the connector off as `rate_limited`), and a revoked access URL disables it with one audit row. `packages/gate/src/account-day.test.ts` syncs a bank account in core through the proxy.
+`packages/gate/src/internal/fakes/fake-simplefin.test-support.ts` is a fake SimpleFIN Bridge: the claim host, the access URL, Basic auth, 24 requests per UTC day and 90 days per request. `fake-simplefin.test.ts` and `connect/simplefin-claim.test.ts` prove the claim is made once, from `beta-bridge.simplefin.org` only. `egress-simplefin-fake.test.ts` proves the gate's own budget refuses request 25, an upstream 402, 429 or over-range 400 passes through without disabling the connector (a 429 also backs the connector off as `rate_limited`), and a revoked access URL disables it with one audit row. `packages/gate/src/account-day.test.ts` syncs a bank account in core through the proxy.
 
 Only a live account shows the status code and text Bridge answers with for its own over-limit and over-range cases. The gate treats an upstream 401 or 403 as a revoked credential, so if Bridge answers 403 for the limit, the connector would be disabled; the "daily limit" box below records which it is.
 
@@ -255,7 +255,7 @@ Only a live account shows the status code and text Bridge answers with for its o
 
 The code assumes the claim host, the request limit and the range below; the tests prove the code matches them, not that SimpleFIN does. After the first real connect and sync, write one dated comment in #812 (SimpleFIN section) with:
 
-- [ ] the claim host: the setup token was claimed from `bridge.simplefin.org` and from no other host (`simplefin-claim.ts`);
+- [ ] the claim host: the setup token was claimed from `beta-bridge.simplefin.org` and from no other host (`simplefin-claim.ts`);
 - [ ] the daily limit: SimpleFIN allows 24 requests a day, as `simplefin/config.ts` assumes. Read the request count and limit in the connector's health on `/connectors` after a few syncs, and record whether SimpleFIN refused anything before 24;
 - [ ] the range: a read of 90 days is accepted, as `simplefin/config.ts` assumes. Record any range error;
 - [ ] the accounts response: accounts and transactions sync with no schema error, as `simplefin/client.test.ts` assumes. Record the number of accounts and whether any failed to parse;

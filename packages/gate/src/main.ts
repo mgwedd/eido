@@ -198,7 +198,8 @@ export const BASIC_URL_READ_CONNECTORS = [
   {
     connector: SIMPLEFIN_CONNECTOR,
     enableEnv: SIMPLEFIN_ENV,
-    probeUrl: "https://bridge.simplefin.org/simplefin/accounts?balances-only=1",
+    probeUrl:
+      "https://beta-bridge.simplefin.org/simplefin/accounts?balances-only=1",
   },
 ] as const
 export const EGRESS_PORT_ENV = "EIDO_GATE_EGRESS_PORT"

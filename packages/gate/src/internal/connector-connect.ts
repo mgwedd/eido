@@ -13,7 +13,7 @@ import {
   recordConnectorReadSuccess,
   releaseConnectorProbe,
 } from "./connector-health"
-import { autoPinManifest } from "./connectors"
+import { autoPinManifest, disableOutdatedPin } from "./connectors"
 import { apiError } from "./http"
 import type { GateRequest, Reply } from "./http"
 
@@ -85,6 +85,13 @@ export async function connectedRoute(
   return checkConnector(db, match[1] ?? "", probes, now, reviewed)
 }
 
+const REVIEW_NEEDED = () =>
+  apiError(
+    403,
+    "forbidden",
+    "the connector stays disabled until its reviewed manifest is pinned again; open Connectors in Eido and choose Review and re-pin"
+  )
+
 const SELECT_ROW =
   "SELECT enabled, last_error, drift_json FROM connectors WHERE name = ?"
 
@@ -130,11 +137,7 @@ export async function checkConnector(
     disabled &&
     (row["last_error"] !== "auth_failed" || row["drift_json"] !== null)
   )
-    return apiError(
-      403,
-      "forbidden",
-      "the connector stays disabled until its reviewed manifest is pinned again"
-    )
+    return REVIEW_NEEDED()
   const started = now()
   // A new credential deserves an immediate check: lift any backoff, drop a stale probe lease,
   // and re-enable a connector whose old credential was refused. The generation bump makes any
@@ -165,6 +168,15 @@ export async function checkConnector(
     target: name,
     detailHash: payloadHash({ outcome, reenabled: disabled }),
   })
+  // A failure on an old pin may be the pin's own doing, for example a host the service has left:
+  // send the owner to the signed re-pin. A connector that still works keeps its pin.
+  if (
+    (outcome === "unavailable" ||
+      outcome === "handshake_failed" ||
+      outcome === "timeout") &&
+    disableOutdatedPin(db, name, reviewed?.(name))
+  )
+    return REVIEW_NEEDED()
   const body: GateConnectorHealth = {
     connectors: getConnectorHealth(db).filter(
       (connector) => connector.name === name

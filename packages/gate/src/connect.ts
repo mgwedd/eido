@@ -41,7 +41,7 @@ import {
 // command prompts for the client secret only when the gate's vault has none, opens the consent
 // page and waits for the gate's outcome. The Proton connectors take the Bridge password at a
 // no-echo prompt. SimpleFIN (#51) takes a setup token at a no-echo prompt and claims the access
-// URL from bridge.simplefin.org. The credential goes to the gate vault and nowhere else: it is
+// URL from beta-bridge.simplefin.org. The credential goes to the gate vault and nowhere else: it is
 // never printed, logged, passed in argv or env, or written to a file. Then the gate checks the
 // connector, audits the connect with hashes only, and this prints the connector's health. Things
 // Apple Calendar & Reminders and Messages take no credential: for them the command only asks the
@@ -95,6 +95,8 @@ const ALL = "all"
 const USAGE = `usage: pnpm --filter @eido/gate connect <${ALL}|${TARGETS.join("|")}>`
 /** How long the browser sign-in may take before the command stops waiting. */
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000
+/** How long the gate may leave status requests unanswered: it can be slow while it checks the new grant. */
+const UNANSWERED_LIMIT_MS = 30_000
 
 /** One Google OAuth client the command signs in, as the gate names it. */
 type GoogleClient = {
@@ -147,6 +149,8 @@ export type ConnectDeps = {
   vault?: Vault
   fetch?: typeof fetch
   signInTimeoutMs?: number
+  /** How long the gate may leave the sign-in's status unanswered; default 30 s. */
+  unansweredLimitMs?: number
   /** How often the command asks the gate whether the sign-in finished; default 1 s. */
   pollMs?: number
   /** Reads the APNs `.p8` file; by default the file system. */
@@ -225,11 +229,21 @@ async function connectGoogle(
   io.out(started.authorizationUrl)
   io.openBrowser(started.authorizationUrl)
   const deadline = Date.now() + (deps.signInTimeoutMs ?? SIGN_IN_TIMEOUT_MS)
+  let answeredAt = Date.now()
   for (;;) {
     let outcome: GateGoogleConnectFlow
     try {
       outcome = await client.googleFlow(started.flow)
+      answeredAt = Date.now()
     } catch (error) {
+      if (
+        error instanceof GateUnavailableError &&
+        Date.now() - answeredAt <
+          (deps.unansweredLimitMs ?? UNANSWERED_LIMIT_MS)
+      ) {
+        await wait(deps.pollMs ?? 1000)
+        continue
+      }
       io.err(
         error instanceof GateRequestError && error.status === 404
           ? "The sign-in expired before it finished. Nothing was stored."
@@ -274,7 +288,7 @@ async function connectBridge(vault: Vault, io: ConnectIo): Promise<Step> {
 const CLAIM_MESSAGES = {
   invalid_token: "That is not a SimpleFIN setup token",
   host_refused:
-    "The setup token points somewhere other than bridge.simplefin.org, so it was refused",
+    "The setup token points somewhere other than beta-bridge.simplefin.org, so it was refused",
   claim_unreachable: "SimpleFIN Bridge could not be reached",
   claim_refused:
     "SimpleFIN Bridge refused the setup token; it may have been claimed already",

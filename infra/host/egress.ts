@@ -46,7 +46,7 @@ export const BASE_HOSTS: ReadonlyArray<{ host: string; reason: string }> = [
       "APNs push to the native app (packages/gate/src/internal/push-apns.ts)",
   })),
   {
-    host: "bridge.simplefin.org",
+    host: "beta-bridge.simplefin.org",
     reason:
       "SimpleFIN setup-token claim (packages/gate/src/internal/connect/simplefin-claim.ts)",
   },

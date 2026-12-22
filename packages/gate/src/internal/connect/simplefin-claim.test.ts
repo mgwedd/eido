@@ -6,7 +6,7 @@ const token = (url: string) => Buffer.from(url).toString("base64")
 const never = vi.fn<typeof fetch>()
 
 describe("claimUrlOf", () => {
-  test("decodes a setup token to its claim URL on bridge.simplefin.org", () => {
+  test("decodes a setup token to its claim URL on beta-bridge.simplefin.org", () => {
     const fake = createFakeSimpleFin()
     expect(claimUrlOf(fake.setupToken)).toEqual(new URL(fake.claimUrl))
     // A token pasted with a trailing newline, as from a terminal, still decodes.
@@ -18,7 +18,8 @@ describe("claimUrlOf", () => {
       "claim.example.invalid",
       `${SIMPLEFIN_HOST}.example.invalid`,
       `evil-${SIMPLEFIN_HOST}`,
-      `beta-${SIMPLEFIN_HOST}`,
+      // The host SimpleFIN moved from.
+      "bridge.simplefin.org",
     ])
       expect(claimUrlOf(token(`https://${host}/simplefin/claim/x`))).toBe(
         "host_refused"

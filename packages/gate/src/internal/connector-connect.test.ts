@@ -5,6 +5,7 @@ import { bridgeProbe } from "./connector-connect"
 import type { ConnectorProbe, ProbeOutcome } from "./connector-connect"
 import { getConnectorHealth } from "./connector-health"
 import type { GateRequest } from "./http"
+import { prepareRepin } from "./repin"
 import { controlHandler, dataPlaneHandler } from "./routes"
 import { auditRows, MAIL_OPS, manifest, setup } from "./test-fixtures"
 import type { Setup } from "./test-fixtures"
@@ -261,6 +262,64 @@ describe("POST /connectors/{name}/connected", () => {
     expect(probe).not.toHaveBeenCalled()
     expect(row(setUp, "gmail")?.["enabled"]).toBe(0)
   })
+
+  it("sends a failing connector with an older pin to re-review, without changing the pin", async () => {
+    const setUp = gate()
+    const newer = manifest("gmail", MAIL_OPS)
+    newer.version += 1
+    const stored = () =>
+      setUp.db
+        .prepare(
+          "SELECT enabled, drift_json, manifest_hash FROM connectors WHERE name = 'gmail'"
+        )
+        .get()
+    const pinned = stored()?.["manifest_hash"]
+    const reply = await connected(
+      setUp,
+      "gmail",
+      { gmail: always("unavailable") },
+      { gmail: newer }
+    )
+    expect(reply).toMatchObject({ status: 403, body: { code: "forbidden" } })
+    expect(stored()).toEqual({
+      enabled: 0,
+      drift_json: '{"added":[],"removed":[]}',
+      manifest_hash: pinned,
+    })
+    expect(auditRows(setUp.db).at(-1)).toMatchObject({
+      actor: "gate",
+      action: "connector.disabled_outdated",
+      target: "gmail",
+    })
+    expect(prepareRepin(setUp.db, "gmail", newer).ok).toBe(true)
+  })
+
+  it.each([
+    ["works on its older pin", "ok", 1, 1],
+    ["had its credential refused", "auth_failed", 1, 0],
+    ["fails on the current manifest", "unavailable", 0, 1],
+  ] as const)(
+    "asks for no re-review when the connector %s",
+    async (_case, outcome, ahead, enabled) => {
+      const setUp = gate()
+      const reviewed = manifest("gmail", MAIL_OPS)
+      reviewed.version += ahead
+      const reply = await connected(
+        setUp,
+        "gmail",
+        { gmail: always(outcome) },
+        { gmail: reviewed }
+      )
+      expect(reply.status).toBe(200)
+      expect(
+        setUp.db
+          .prepare(
+            "SELECT enabled, drift_json FROM connectors WHERE name = 'gmail'"
+          )
+          .get()
+      ).toEqual({ enabled, drift_json: null })
+    }
+  )
 
   it("keeps a connector disabled for a missing signed pin disabled", async () => {
     const setUp = gate()

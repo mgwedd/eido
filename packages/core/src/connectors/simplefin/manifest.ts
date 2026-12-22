@@ -43,7 +43,7 @@ export function simplefinManifest(
 
   return {
     name: SIMPLEFIN_CONNECTOR,
-    version: 1,
+    version: 2,
     description:
       "SimpleFIN Bridge bank connector (read-only): accounts and transaction history.",
     auth: {

@@ -27,13 +27,13 @@ afterAll(() => {
   vi.unstubAllEnvs()
 })
 
-const HOST = "bridge.simplefin.org"
+const HOST = "beta-bridge.simplefin.org"
 /** A password whose percent-escape does not decode. */
 const MALFORMED_ESCAPE = "%E0%A4%A"
 const PASSWORD = "synthetic-pass-9f3"
 // Built from parts, so no source line holds a credential-shaped URL.
 const USERINFO = ["synthetic-user", PASSWORD].join(":")
-const ACCESS_URL = `https://${USERINFO}@bridge.simplefin.org/simplefin`
+const ACCESS_URL = `https://${USERINFO}@beta-bridge.simplefin.org/simplefin`
 const BASIC = `Basic ${Buffer.from(USERINFO).toString("base64")}`
 const ACCOUNTS = `https://${HOST}/simplefin/accounts?start-date=1700000000`
 const ACCESS_KEY = {
@@ -146,8 +146,7 @@ describe("basic-url egress (SimpleFIN)", () => {
   test("refuses a host, method or path outside the manifest before sending", async () => {
     const { request, upstream } = await setup()
     expect(
-      (await request("https://beta-bridge.simplefin.org/simplefin/accounts"))
-        .status
+      (await request("https://bridge.simplefin.org/simplefin/accounts")).status
     ).toBe(403)
     expect((await request(ACCOUNTS, "POST")).status).toBe(405)
     expect((await request(`https://${HOST}/simplefin/claim/abc`)).status).toBe(
@@ -160,10 +159,10 @@ describe("basic-url egress (SimpleFIN)", () => {
     for (const accessUrl of [
       undefined,
       `https://${USERINFO}@other.example.invalid/simplefin`,
-      `https://${USERINFO}@bridge.simplefin.org/other`,
-      "https://bridge.simplefin.org/simplefin",
-      `http://${USERINFO}@bridge.simplefin.org/simplefin`,
-      `https://${["synthetic-user", MALFORMED_ESCAPE].join(":")}@bridge.simplefin.org/simplefin`,
+      `https://${USERINFO}@beta-bridge.simplefin.org/other`,
+      "https://beta-bridge.simplefin.org/simplefin",
+      `http://${USERINFO}@beta-bridge.simplefin.org/simplefin`,
+      `https://${["synthetic-user", MALFORMED_ESCAPE].join(":")}@beta-bridge.simplefin.org/simplefin`,
       "not a url",
     ]) {
       const { request, upstream } = await setup({ accessUrl })

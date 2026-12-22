@@ -51,7 +51,7 @@ describe("SimpleFIN client", () => {
     expect(Object.fromEntries(headers)).toEqual({
       "x-eido-connector": "simplefin",
       "x-eido-target":
-        "https://bridge.simplefin.org/simplefin/accounts?version=2&start-date=100&end-date=200&balances-only=1",
+        "https://beta-bridge.simplefin.org/simplefin/accounts?version=2&start-date=100&end-date=200&balances-only=1",
     })
   })
 
@@ -60,7 +60,7 @@ describe("SimpleFIN client", () => {
     await client.getAccounts({ startDate: 100, accounts: ["ACT-1", "ACT 2"] })
     const headers = new Headers(send.mock.calls[0]?.[1]?.headers)
     expect(headers.get("x-eido-target")).toBe(
-      "https://bridge.simplefin.org/simplefin/accounts?version=2&start-date=100&account=ACT-1&account=ACT+2"
+      "https://beta-bridge.simplefin.org/simplefin/accounts?version=2&start-date=100&account=ACT-1&account=ACT+2"
     )
   })
 
@@ -69,7 +69,7 @@ describe("SimpleFIN client", () => {
     await client.getAccounts()
     expect(
       new Headers(send.mock.calls[0]?.[1]?.headers).get("x-eido-target")
-    ).toBe("https://bridge.simplefin.org/simplefin/accounts?version=2")
+    ).toBe("https://beta-bridge.simplefin.org/simplefin/accounts?version=2")
   })
 
   it.each([
@@ -165,7 +165,7 @@ describe("SimpleFIN client", () => {
   it("keeps a refusal message free of control characters and URLs", async () => {
     const { client } = clientAnswering(
       new Response(
-        `line one\nline\u001b[31m two https://${USERINFO}@bridge.simplefin.org/x`,
+        `line one\nline\u001b[31m two https://${USERINFO}@beta-bridge.simplefin.org/x`,
         {
           status: 400,
         }
@@ -218,7 +218,7 @@ describe("parseAccountSet", () => {
     expect(
       parseAccountSet({
         errors: [
-          `see https://${USERINFO}@bridge.simplefin.org/simplefin now`,
+          `see https://${USERINFO}@beta-bridge.simplefin.org/simplefin now`,
           3,
         ],
         accounts: [
@@ -370,7 +370,7 @@ describe("scrubUrls", () => {
   it("removes any URL, including one carrying credentials", () => {
     expect(
       scrubUrls(
-        `a https://${USERINFO}@bridge.simplefin.org/simplefin b HTTP://x.example.invalid c`
+        `a https://${USERINFO}@beta-bridge.simplefin.org/simplefin b HTTP://x.example.invalid c`
       )
     ).toBe("a [url] b [url] c")
     expect(

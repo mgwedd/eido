@@ -360,7 +360,7 @@ The gate is the only process that holds credentials and talks to outside service
 | `web.push.apple.com`                | Web Push to Safari and the iPhone home-screen app (`WEB_PUSH_HOSTS`, `@eido/schemas`; gate `push-notify.ts`) |
 | `api.push.apple.com`                | APNs push to the native app, production (`APNS_HOSTS`, `@eido/schemas`; gate `push-apns.ts`)                 |
 | `api.sandbox.push.apple.com`        | APNs push to the native app, development builds (same list)                                                  |
-| `bridge.simplefin.org`              | SimpleFIN setup-token claim (gate `connect/simplefin-claim.ts`)                                              |
+| `beta-bridge.simplefin.org`         | SimpleFIN setup-token claim (gate `connect/simplefin-claim.ts`)                                              |
 | `api.anthropic.com`                 | Remote inference, Anthropic (`INFERENCE_VENDOR_HOSTS`, `@eido/schemas`; gate `inference/proxy.ts`)           |
 | `api.openai.com`                    | Remote inference, OpenAI (same list)                                                                         |
 | `generativelanguage.googleapis.com` | Remote inference, Gemini (same list)                                                                         |

@@ -41,7 +41,7 @@ const START = new Date("2026-11-06T08:00:00.000Z")
 
 // Synthetic credentials only. Built from parts, so no line holds a credential-shaped URL.
 const PASSWORD = "test-bridge-pass-61c4"
-const SIMPLEFIN_HOST = "bridge.simplefin.org"
+const SIMPLEFIN_HOST = "beta-bridge.simplefin.org"
 const CLAIM_URL = `https://${SIMPLEFIN_HOST}/simplefin/claim/test-claim-661`
 const SETUP_TOKEN = Buffer.from(CLAIM_URL).toString("base64")
 const ACCESS_USERINFO = ["test-user-661", "test-simplefin-pass-661"].join(":")
