@@ -12,8 +12,9 @@ import type { SimpleFinConfig } from "./config"
 // no larger than the configured range, and stores each window as one transaction with the cursor
 // moved to its end. Upserts on id make a re-read of the same window change nothing. After the
 // windows, new debits are matched to the obligations they paid (`linkPayments`, #576).
-// An account's entity is the one stored on it (`accounts.entity_id`, set in Settings, #545): a new
-// account is stored with none, and sync stores no transactions for it until it has one.
+// An account's entity is the one stored on it (`accounts.entity_id`, set in Settings, #545). A new
+// account starts with the default entity, else the only one, like every other connector's
+// (`getDefaultEntityId`); with neither, sync stores no transactions for it until it has one.
 
 const DAY_SECONDS = 86_400
 /**
@@ -101,10 +102,13 @@ interface Statements {
 
 function statements(db: DatabaseSync): Statements {
   return {
-    // The entity is never written here: it is the owner's assignment (#545).
+    // The entity is written only for a new account; after that it is the owner's choice (#545).
     upsertAccount: db.prepare(`
       INSERT INTO accounts (id, connector, name, currency, entity_id, balance_cents, balance_at)
-      VALUES (?, ?, ?, ?, NULL, ?, ?)
+      VALUES (?, ?, ?, ?, COALESCE(
+        (SELECT entity_id FROM default_entity WHERE id = 1),
+        (SELECT MIN(id) FROM entities HAVING COUNT(*) = 1)
+      ), ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         currency = excluded.currency,

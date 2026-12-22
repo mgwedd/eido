@@ -968,6 +968,9 @@ export function createDriveSyncRuntime(
   }
 }
 
+/** How long core waits to try again when the first entity could not be created. */
+export const FIRST_ENTITY_RETRY_INTERVAL_MS = 60_000
+
 /** Runs `sync` now and every `intervalMs`, unref'd, and tracks the run in flight. */
 function startSyncTimer(
   sync: () => Promise<void>,
@@ -1431,6 +1434,19 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       }
     })
   }
+  // Before the first syncs, which store nothing without an entity: the profile store runs calls in
+  // order. The audit row needs the gate, so a gate that is not up yet means another try.
+  const firstEntityTimer = startSyncTimer(async () => {
+    try {
+      if ((await profile.ensureFirstEntity()) !== null)
+        log("first_entity_created")
+      firstEntityTimer.stop()
+    } catch (error) {
+      log("first_entity_failed", {
+        reason: error instanceof Error ? error.message : "unknown error",
+      })
+    }
+  }, FIRST_ENTITY_RETRY_INTERVAL_MS)
   let gmailTimer: ReturnType<typeof startSyncTimer> | undefined
   if (config.api.gmailProxyUrl !== undefined) {
     const sync = createGmailSyncRuntime({
@@ -1694,6 +1710,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     close: async () => {
       fileTimer?.stop()
       await fileTimer?.inFlight()
+      firstEntityTimer.stop()
       stopGmailSync()
       stopProtonSync()
       appleCalendarTimer?.stop()
@@ -1707,6 +1724,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       brief.stop()
       await assistantWork.stop()
       await brief.whenIdle()
+      await firstEntityTimer.inFlight()
       await gmailTimer?.inFlight()
       await protonTimer?.inFlight()
       await appleCalendarTimer?.inFlight()

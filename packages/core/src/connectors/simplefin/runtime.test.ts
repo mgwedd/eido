@@ -43,7 +43,7 @@ function setup(
 ) {
   const db = openIndex(":memory:")
   db.exec(
-    "INSERT INTO entities (id, kind, name, tag, created_at) VALUES ('ent_a', 'personal', 'A', 'A', '2026-01-01T00:00:00Z')"
+    "INSERT INTO entities (id, kind, name, tag, created_at) VALUES ('ent_a', 'personal', 'A', 'A', '2026-01-01T00:00:00Z'), ('ent_b', 'company', 'B', 'B', '2026-01-01T00:00:00Z')"
   )
   if (options.assigned === true) {
     db.exec(

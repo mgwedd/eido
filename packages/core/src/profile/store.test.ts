@@ -454,6 +454,65 @@ describe("default entity", () => {
   })
 })
 
+describe("ensureFirstEntity", () => {
+  test("creates a personal entity, makes it the default and audits both", async () => {
+    const entity = await store.ensureFirstEntity()
+    expect(entity).toMatchObject({
+      kind: "personal",
+      name: "Personal",
+      tag: "PERSONAL",
+    })
+    expect(await store.listEntities()).toEqual([entity])
+    expect(audits.map((entry) => entry.action)).toEqual([
+      "entity.create",
+      "defaultEntity",
+    ])
+    // Still the default once the owner adds another, so the connectors keep storing.
+    await store.createEntity({ kind: "company", name: "Shop", tag: "SHOP" })
+    expect(await store.getDefaultEntityId()).toBe(entity?.id)
+  })
+
+  test("does nothing when the owner has an entity", async () => {
+    const own = await store.createEntity({
+      kind: "company",
+      name: "Shop",
+      tag: "SHOP",
+    })
+    expect(await store.ensureFirstEntity()).toBeNull()
+    expect(await store.listEntities()).toEqual([own])
+    expect(readDefaultEntityId(db)).toBeNull()
+  })
+
+  test("does not bring back an entity the owner deleted", async () => {
+    const entity = await store.ensureFirstEntity()
+    await store.setDefaultEntityId(null)
+    await store.deleteEntity(entity?.id ?? "")
+    expect(await store.ensureFirstEntity()).toBeNull()
+    expect(await store.listEntities()).toEqual([])
+  })
+
+  test.each(["entity.create", "defaultEntity"])(
+    "a refused %s audit leaves nothing behind, and a later attempt succeeds",
+    async (refused) => {
+      let down = true
+      const flaky = createProfileStore(db, {
+        audit: (entry) =>
+          down && entry.action === refused
+            ? Promise.reject(new Error("audit unavailable"))
+            : Promise.resolve(),
+      })
+      await expect(flaky.ensureFirstEntity()).rejects.toThrow(
+        "audit unavailable"
+      )
+      expect(await flaky.listEntities()).toEqual([])
+      expect(history()).toBe(0)
+      down = false
+      const entity = await flaky.ensureFirstEntity()
+      expect(await flaky.getDefaultEntityId()).toBe(entity?.id)
+    }
+  )
+})
+
 describe("assignments", () => {
   test("assignAccount moves an account rather than adding a second assignment", async () => {
     const a = await store.createEntity({ kind: "company", name: "A", tag: "a" })
