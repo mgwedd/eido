@@ -4,6 +4,7 @@ import { allowAttempt, refundAttempt } from "../rate-limit"
 import type { RateState } from "../rate-limit"
 import { WITHHELD_MESSAGE } from "./answers"
 import { ArgumentError, isRecord } from "./args"
+import { advertisedDescription } from "./tools"
 import type {
   AssistantContext,
   AssistantTool,
@@ -102,11 +103,11 @@ export function negotiateVersion(requested: unknown): string {
   return match ?? SUPPORTED_PROTOCOL_VERSIONS[0]
 }
 
-function descriptor({ tool }: AssistantGrant) {
+function descriptor({ tool, approval }: AssistantGrant) {
   return {
     name: tool.name,
     title: tool.title,
-    description: tool.description,
+    description: advertisedDescription(tool, approval),
     inputSchema: tool.inputSchema,
     annotations: {
       readOnlyHint: tool.readOnly,

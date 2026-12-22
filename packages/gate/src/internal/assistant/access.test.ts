@@ -1,6 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { AssistantSurface, GateAssistantAccess } from "@eido/schemas"
-import { ASSISTANT_SURFACES } from "@eido/schemas"
+import {
+  ASSISTANT_SURFACES,
+  validateGateAssistantAccessView,
+} from "@eido/schemas"
 import { describe, expect, it } from "vitest"
 import { verifyChain } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
@@ -138,6 +141,16 @@ describe("defaults", () => {
 })
 
 describe("signed access", () => {
+  it("serves a view of the whole catalogue that fits its schema", () => {
+    // The schema bounds each field the web page reads, a tool's description among them.
+    const db = openControlDb(":memory:")
+    const checked = validateGateAssistantAccessView(
+      assistantAccessView(db, ALL)
+    )
+    expect(checked.ok ? [] : checked.errors).toEqual([])
+    db.close()
+  })
+
   it("prepares a policy.set ceremony on assistant-access and changes nothing", () => {
     const db = openDb()
     const prepared = prepareAssistantAccess(db, WALL_OFF)
