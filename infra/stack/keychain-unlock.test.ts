@@ -43,6 +43,7 @@ const spec: ProcessSpec = {
   port: 8791,
   healthUrl: "http://127.0.0.1:8791/passkey/status",
   marker: "src/main.ts",
+  readyTimeoutMs: 1000,
 }
 const mac = { platform: "darwin", home: "/home/u" } as const
 
