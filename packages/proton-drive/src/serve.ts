@@ -57,6 +57,9 @@ export async function serve(
       reply = {
         ok: false,
         code: error instanceof ReaderError ? error.code : "unreadable",
+        ...(error instanceof ReaderError && error.host !== undefined
+          ? { host: error.host }
+          : {}),
       }
     }
     output.write(`${JSON.stringify(reply)}\n`)

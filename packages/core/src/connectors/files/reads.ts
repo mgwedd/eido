@@ -17,7 +17,7 @@ import type { FileRootSyncCursor } from "./notes"
 
 const MAX_BYTES = 8 * 1024 * 1024
 const SCAN_BYTES = 16 * 1024 * 1024
-const TEXT = /\.(?:txt|md|markdown|csv|json|html?|log|ya?ml|ics)$/i
+export const TEXT = /\.(?:txt|md|markdown|csv|json|html?|log|ya?ml|ics)$/i
 
 export function normalizeTextBody(raw: string): string {
   return raw.replace(/\r\n?/g, "\n").normalize("NFC")

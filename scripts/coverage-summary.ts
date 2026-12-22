@@ -10,6 +10,8 @@ const PACKAGES = [
   "packages/core",
   "packages/schemas",
   "packages/ui",
+  "packages/proton-crypto",
+  "packages/proton-drive",
   "apps/web",
   "infra",
 ]

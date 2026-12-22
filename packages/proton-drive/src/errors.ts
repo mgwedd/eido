@@ -27,10 +27,13 @@ export type ReaderFailure = (typeof READER_FAILURES)[number]
 
 export class ReaderError extends Error {
   readonly code: ReaderFailure
+  /** The Proton storage host that did not answer, so a firewall that blocks it can be found. */
+  readonly host: string | undefined
 
-  constructor(code: ReaderFailure) {
+  constructor(code: ReaderFailure, host?: string) {
     super(`Proton Drive could not be read: ${code}`)
     this.name = "ReaderError"
     this.code = code
+    this.host = host
   }
 }

@@ -1095,7 +1095,13 @@ export async function runGate(
             sessionDir: join(config.dataDir, PASS_DIR, "session"),
           })
     // Starts no process until a signed folder is read (ADR 0022).
-    drive = secretVault === undefined ? undefined : createDriveReader()
+    drive =
+      secretVault === undefined
+        ? undefined
+        : createDriveReader({
+            // The one thing the pf allowlist cannot know beforehand (`infra/host/egress.ts`).
+            onUnreachable: (host) => log("proton_drive_unreachable", { host }),
+          })
     const driveReader = drive
     const inference = createRemoteInference({
       db: gate.db,

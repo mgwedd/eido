@@ -135,7 +135,11 @@ export function createHttpClient(
       if (!isBlockRead(request.method, request.url))
         throw new ReaderError("not_a_read")
       spend()
-      return heed(await send(request.url, init(request)))
+      return heed(
+        await send(request.url, init(request)).catch((): never => {
+          throw new ReaderError("unreachable", new URL(request.url).hostname)
+        })
+      )
     },
   }
 }

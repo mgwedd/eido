@@ -96,7 +96,8 @@ type Session = {
 
 function startSession(
   key: string,
-  { command, args, cwd }: ReturnType<typeof readerCommand>
+  { command, args, cwd }: ReturnType<typeof readerCommand>,
+  onUnreachable: (host: string) => void
 ): Session {
   let child: ChildProcessWithoutNullStreams | undefined
   let waiting:
@@ -130,6 +131,11 @@ function startSession(
     }
     if (reply.ok === true) return current.resolve({ ...reply })
     const code = "code" in reply ? reply.code : undefined
+    if ("host" in reply && typeof reply.host === "string") {
+      // A host name and nothing else, since this goes to the log.
+      if (/^[a-z0-9.-]{1,240}\.proton\.me$/.test(reply.host))
+        onUnreachable(reply.host)
+    }
     current.reject(
       new DriveError(
         FAILURES.find((known) => known === code) ?? "reader_failed"
@@ -192,6 +198,8 @@ export function createDriveReader(
     command?: ReturnType<typeof readerCommand>
     idleMs?: number
     timeoutMs?: number
+    /** Told the storage host a file's content could not be fetched from. */
+    onUnreachable?: (host: string) => void
   } = {}
 ): DriveReader {
   const command = options.command ?? readerCommand()
@@ -238,7 +246,11 @@ export function createDriveReader(
     link: DriveLink
   ): Promise<{ open: Session; listing: GateProtonDriveListing }> {
     close()
-    const started = startSession(JSON.stringify(link), command)
+    const started = startSession(
+      JSON.stringify(link),
+      command,
+      options.onUnreachable ?? (() => undefined)
+    )
     session = started
     await started.ask(
       {

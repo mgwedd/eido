@@ -1,0 +1,282 @@
+// @vitest-environment happy-dom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import type { GateProtonDriveView } from "@eido/schemas"
+import { ProtonDriveView } from "../components/proton-drive-view"
+import { FakeCredential, stubPasskey } from "./admin-webauthn"
+import {
+  json,
+  preparedSettings,
+  STEP_UP,
+  stubOwnerGate,
+  type GateCall,
+} from "./owner-gate"
+
+;(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true
+
+const TRIPS = { id: "trips", name: "Trips", token: "TOKEN1" }
+const NEW_LINK = "https://drive.proton.me/urls/TOKEN2#link-secret"
+const LISTING = {
+  files: [
+    {
+      id: "v~1",
+      revision: "v~1~1",
+      name: "plan.md",
+      path: ["Japan"],
+      mediaType: "text/markdown",
+      size: 5,
+      modifiedAt: "2026-12-01T10:00:00.000Z",
+    },
+  ],
+  unreadable: 1,
+  truncated: false,
+}
+const EMPTY: GateProtonDriveView = {
+  verified: true,
+  settings: { folders: [] },
+  locked: [],
+}
+const ONE: GateProtonDriveView = { ...EMPTY, settings: { folders: [TRIPS] } }
+
+let container: HTMLElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
+afterEach(() => {
+  act(() => {
+    root.unmount()
+  })
+  container.remove()
+  vi.unstubAllGlobals()
+})
+
+/** Waits until nothing the page started is still under way, however slow the machine is. */
+async function settle() {
+  await vi.waitFor(
+    async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      expect(container.textContent).not.toMatch(
+        /Signing…|Asking Proton Drive…|Loading Proton Drive…/
+      )
+    },
+    { timeout: 4000, interval: 5 }
+  )
+}
+
+/** Renders the page against a gate that shows `view` and saves what is signed. */
+async function open(
+  view: GateProtonDriveView,
+  answers: Parameters<typeof stubOwnerGate>[0] = {}
+): Promise<GateCall[]> {
+  stubPasskey(() => Promise.resolve(new FakeCredential()))
+  const calls = stubOwnerGate({
+    "/proton-drive": json(200, view),
+    "/proton-drive/prepare": (call) =>
+      json(200, preparedSettings("proton-drive", call.body)),
+    "/proton-drive/complete": json(200, { saved: true }),
+    "/proton-drive/look": json(200, LISTING),
+    ...STEP_UP,
+    ...answers,
+  })
+  act(() => {
+    root.render(<ProtonDriveView />)
+  })
+  await settle()
+  return calls
+}
+
+const text = () => container.textContent ?? ""
+const button = (name: string) => {
+  const found = [...container.querySelectorAll("button")].find(
+    (candidate) => candidate.textContent === name
+  )
+  if (found === undefined) throw new Error(`no button named ${name}`)
+  return found
+}
+async function press(name: string) {
+  act(() => {
+    button(name).click()
+  })
+  await settle()
+}
+/** The input under the label that starts with `label`. */
+function field(label: string): HTMLInputElement {
+  const found = [...container.querySelectorAll("label")].find((candidate) =>
+    candidate.textContent.startsWith(label)
+  )
+  const input = document.getElementById(found?.htmlFor ?? "")
+  if (!(input instanceof HTMLInputElement)) throw new Error(`no ${label}`)
+  return input
+}
+function type(label: string, value: string) {
+  act(() => {
+    const input = field(label)
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    )?.set?.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+}
+const sent = (calls: GateCall[], path: string) =>
+  calls.filter((call) => call.path === path).map((call) => call.body)
+
+describe("adding a folder", () => {
+  test("signs the public half of the link, sends the secret half once and shows neither again", async () => {
+    const calls = await open(ONE)
+    type("Name", "Home papers")
+    type("Share link", NEW_LINK)
+    type("Password on the link", "own words")
+    await press("Sign and add")
+    const settings = {
+      folders: [
+        TRIPS,
+        { id: "home-papers", name: "Home papers", token: "TOKEN2" },
+      ],
+    }
+    expect(sent(calls, "/proton-drive/prepare")).toEqual([settings])
+    expect(sent(calls, "/proton-drive/complete")).toMatchObject([
+      {
+        settings,
+        secrets: [
+          { id: "home-papers", key: "link-secret", password: "own words" },
+        ],
+      },
+    ])
+    expect(field("Share link").value).toBe("")
+    expect(field("Password on the link").value).toBe("")
+    expect(text()).toContain("Signed and saved.")
+    expect(container.innerHTML).not.toMatch(/link-secret|own words/)
+  })
+
+  test("sends no password when there is none", async () => {
+    const calls = await open(EMPTY)
+    type("Name", "Trips")
+    type("Share link", NEW_LINK)
+    await press("Sign and add")
+    expect(sent(calls, "/proton-drive/complete")).toMatchObject([
+      { secrets: [{ id: "trips", key: "link-secret" }] },
+    ])
+  })
+
+  test("asks for a name and for a whole share link before anything is sent", async () => {
+    const calls = await open(EMPTY)
+    type("Share link", NEW_LINK)
+    await press("Sign and add")
+    expect(text()).toContain("Give the folder a name.")
+    type("Name", "Trips")
+    type("Share link", "https://drive.proton.me/urls/TOKEN2")
+    await press("Sign and add")
+    expect(text()).toContain("That is not a Proton Drive share link.")
+    expect(calls).toHaveLength(1)
+  })
+
+  test("stops at the most the gate takes", async () => {
+    await open({
+      ...EMPTY,
+      settings: {
+        folders: Array.from({ length: 16 }, (_, n) => ({
+          id: `f${String(n)}`,
+          name: `Folder ${String(n)}`,
+          token: `TOKEN${String(n)}`,
+        })),
+      },
+    })
+    expect(text()).toContain("eido takes 16 folders.")
+    expect(() => button("Sign and add")).toThrow()
+  })
+})
+
+describe("a signed folder", () => {
+  test("can be removed with a signature", async () => {
+    const calls = await open(ONE)
+    await press("Remove")
+    expect(sent(calls, "/proton-drive/complete")).toMatchObject([
+      { settings: { folders: [] }, secrets: [] },
+    ])
+    expect(text()).toContain("Signed and saved.")
+  })
+
+  test("shows what eido sees as a tree, after a fresh passkey", async () => {
+    let steppedUp = false
+    const calls = await open(ONE, {
+      "/proton-drive/look": () => {
+        if (steppedUp) return json(200, LISTING)
+        steppedUp = true
+        return json(403, {
+          code: "step_up_required",
+          message: "a fresh passkey check is needed",
+        })
+      },
+    })
+    await press("Show what eido sees")
+    expect(sent(calls, "/proton-drive/look")).toEqual([
+      { folder: "trips" },
+      { folder: "trips" },
+    ])
+    expect(text()).toContain("1 file. 1 more could not be read.")
+    expect(text()).not.toContain("plan.md")
+    await press("Japan")
+    expect(text()).toContain("plan.md")
+  })
+
+  test("says in the gate's words why it could not be read", async () => {
+    await open(ONE, {
+      "/proton-drive/look": json(503, {
+        code: "unavailable",
+        message: "the link lets people edit, so eido will not use it",
+      }),
+    })
+    await press("Show what eido sees")
+    expect(text()).toContain("Not done: the link lets people edit")
+  })
+
+  test("says when the gate does not hold its link", async () => {
+    await open({ ...ONE, locked: ["trips"] })
+    expect(text()).toContain("The gate does not hold this folder")
+    expect(button("Show what eido sees").disabled).toBe(true)
+  })
+})
+
+describe("what stops it", () => {
+  test("says when the stored folders do not verify", async () => {
+    await open({ ...EMPTY, verified: false })
+    expect(text()).toContain("could not be verified")
+  })
+
+  test("offers another try when the gate does not answer", async () => {
+    const answers = [json(500, {}), json(200, EMPTY)]
+    await open(EMPTY, {
+      "/proton-drive": () => answers.shift() ?? json(500, {}),
+    })
+    expect(text()).toContain("could not be read")
+    await press("Retry")
+    expect(text()).toContain("Add a folder")
+  })
+
+  test("says the gate is unreachable", async () => {
+    stubOwnerGate({})
+    act(() => {
+      root.render(<ProtonDriveView />)
+    })
+    await settle()
+    expect(text()).toContain("Check that Tailscale is connected.")
+  })
+
+  test("keeps the folder when the passkey prompt is cancelled", async () => {
+    const calls = await open(ONE)
+    stubPasskey(() => Promise.reject(new DOMException("no", "NotAllowedError")))
+    await press("Remove")
+    expect(text()).toContain("Nothing changed.")
+    expect(sent(calls, "/proton-drive/complete")).toEqual([])
+  })
+})

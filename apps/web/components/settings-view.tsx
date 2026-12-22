@@ -502,11 +502,16 @@ function PermissionsSection({ load }: { load: SettingsData["permissions"] }) {
         description="Model API keys eido reads from your Proton Pass"
         href="/settings/pass"
       />
+      <SignedPageRow
+        title="Proton Drive"
+        description="Shared folders eido may read and search"
+        href="/settings/drive"
+      />
     </Section>
   )
 }
 
-/** The way to a page of settings the owner signs (ADR 0019, ADR 0021). */
+/** The way to a page of settings the owner signs (ADR 0019, 0021, 0022). */
 function SignedPageRow({
   title,
   description,

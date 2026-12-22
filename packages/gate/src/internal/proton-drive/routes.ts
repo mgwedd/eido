@@ -58,9 +58,15 @@ const MESSAGES: Readonly<Record<DriveFailure, string>> = {
 
 const failed = (error: unknown): Reply => {
   const code = error instanceof DriveError ? error.code : "reader_failed"
-  if (code === "not_listed") return apiError(404, "not_found", MESSAGES[code])
   return apiError(code === "timeout" ? 504 : 503, "unavailable", MESSAGES[code])
 }
+
+/** 404 when it is about this one file, so core goes on to the next; otherwise as `failed`. */
+const fileFailed = (error: unknown): Reply =>
+  error instanceof DriveError &&
+  ["not_listed", "too_large", "unreadable"].includes(error.code)
+    ? apiError(404, "not_found", MESSAGES[error.code])
+    : failed(error)
 
 /** Runs a read of one signed folder and audits it with a word for how it went. */
 async function withFolder<T>(
@@ -269,6 +275,6 @@ export async function driveDataRoute(
     const body: GateProtonDriveContent = { contentBase64 }
     return { status: 200, body }
   } catch (error) {
-    return failed(error)
+    return fileFailed(error)
   }
 }

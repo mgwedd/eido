@@ -72,6 +72,29 @@ describe("the reader's process", () => {
     expect(drive.requests).toEqual([])
   })
 
+  it("names the storage host that did not answer", async () => {
+    const drive = await fakeDrive({
+      root: { name: "Shared", folder: [{ name: "a.txt", content: "hello" }] },
+    })
+    drive.intercept((request) => {
+      if (request.url.includes("storage.")) throw new TypeError("fetch failed")
+      return undefined
+    })
+    const replies = await talk(
+      [
+        { op: "open", url: LINK },
+        { op: "list" },
+        { op: "read", id: drive.id("a.txt") },
+      ],
+      drive.fetch
+    )
+    expect(replies[2]).toEqual({
+      ok: false,
+      code: "unreachable",
+      host: "storage.example.proton.me",
+    })
+  }, 60_000)
+
   it("never repeats an error it does not know", async () => {
     const replies = await talk([{ op: "open", url: LINK }], () =>
       Promise.reject(new Error("a private name"))

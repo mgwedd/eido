@@ -102,6 +102,23 @@ describe("the reader process", () => {
     expect(ops().filter((op) => op === "start")).toHaveLength(1)
   })
 
+  it("names a storage host that did not answer, and nothing else in its place", async () => {
+    const hosts: string[] = []
+    const watched = createDriveReader({
+      command: fake.command,
+      onUnreachable: (host) => hosts.push(host),
+    })
+    for (const host of ["block-1.storage.proton.me", "x y.proton.me", 3]) {
+      fake.answer(
+        "read",
+        JSON.stringify({ ok: false, code: "unreachable", host })
+      )
+      expect(await failure(watched.read(LINK, FILE.id))).toBe("unreachable")
+    }
+    expect(hosts).toEqual(["block-1.storage.proton.me"])
+    watched.close()
+  })
+
   it("is stopped when it does not answer in time, or cannot start", async () => {
     fake.answer("open", "(hang)")
     const quick = createDriveReader({ command: fake.command, timeoutMs: 300 })

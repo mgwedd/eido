@@ -321,10 +321,18 @@ describe("a signed folder", () => {
     expect(driveRows()).toContain("drive.list")
     fails = "timeout"
     expect((await data("list", { folder: "trips" }))?.status).toBe(504)
-    fails = "not_listed"
-    expect(
-      (await data("read", { folder: "trips", file: FILE.id }))?.status
-    ).toBe(404)
+    // A trouble with one file is told apart from Proton being out of reach.
+    for (const [code, status] of [
+      ["not_listed", 404],
+      ["too_large", 404],
+      ["unreadable", 404],
+      ["unreachable", 503],
+    ] as const) {
+      fails = code
+      expect(
+        (await data("read", { folder: "trips", file: FILE.id }))?.status
+      ).toBe(status)
+    }
   })
 
   it("is not readable once the stored folders were changed outside a ceremony", async () => {
