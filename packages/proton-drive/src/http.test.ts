@@ -4,6 +4,12 @@ import { createHttpClient, isApiRead, isBlockRead } from "./http.ts"
 const API = "https://drive-api.proton.me"
 const VOLUME = `${API}/drive/unauth/v2/volumes/v1`
 
+function withUser(address: string): string {
+  const url = new URL(address)
+  url.username = "someone"
+  return url.href
+}
+
 describe("the requests that may leave", () => {
   it.each([
     ["GET", `${API}/drive/urls/ABC/info`],
@@ -28,7 +34,7 @@ describe("the requests that may leave", () => {
     ["GET", `${API}/core/v4/users`],
     ["GET", "https://drive-api.proton.me.example.invalid/drive/urls/A/info"],
     ["GET", "http://drive-api.proton.me/drive/urls/ABC/info"],
-    ["GET", "https://u:p@drive-api.proton.me/drive/urls/ABC/info"],
+    ["GET", withUser(`${API}/drive/urls/ABC/info`)],
     ["GET", "not an address"],
   ])("never %s %s", (method, url) => {
     expect(isApiRead(method, url)).toBe(false)
@@ -39,7 +45,7 @@ describe("the requests that may leave", () => {
     ["POST", "https://block-1.storage.proton.me/a", false],
     ["GET", "http://block-1.storage.proton.me/a", false],
     ["GET", "https://block-1.storage.proton.me:8443/a", false],
-    ["GET", "https://u:p@block-1.storage.proton.me/a", false],
+    ["GET", withUser("https://block-1.storage.proton.me/a"), false],
     ["GET", "https://storage-proton.me/a", false],
     ["GET", "https://127.0.0.1/a", false],
     ["GET", "", false],
