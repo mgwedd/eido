@@ -306,10 +306,12 @@ describe("a tool whose connector is off", () => {
   })
 
   it("names a connector on every tool that reads or proposes through one", () => {
-    // Status tools read the gate's own tables; reply tracking and answers ask core.
+    // Status tools and proposal_status read the gate's own tables; reply tracking and answers
+    // ask core.
     for (const tool of ASSISTANT_TOOLS)
       expect(tool.connector === undefined).toBe(
-        ["status", "replies", "answers"].includes(tool.surface)
+        tool.name === "proposal_status" ||
+          ["status", "replies", "answers"].includes(tool.surface)
       )
   })
 })
