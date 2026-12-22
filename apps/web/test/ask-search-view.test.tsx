@@ -69,12 +69,16 @@ async function flush(action: () => void) {
 async function mount() {
   await flush(() => root.render(<AskView />))
 }
-async function type(input: HTMLInputElement, value: string) {
+async function type(
+  input: HTMLInputElement | HTMLTextAreaElement,
+  value: string
+) {
+  const prototype =
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype
   await flush(() => {
-    Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value"
-    )?.set?.call(input, value)
+    Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(input, value)
     input.dispatchEvent(new Event("input", { bubbles: true }))
   })
 }
@@ -270,12 +274,12 @@ test("a missing conversation says it is no longer stored", async () => {
 test("Close search returns to the question box with its text intact and focused", async () => {
   stubApi()
   await mount()
-  const question = container.querySelector<HTMLInputElement>("#ask-question")
+  const question = container.querySelector<HTMLTextAreaElement>("#ask-question")
   if (!question) throw new Error("question box missing")
   await type(question, "half typed question")
   await flush(() => button("Search conversations").click())
   await flush(() => button("Close search").click())
-  const back = container.querySelector<HTMLInputElement>("#ask-question")
+  const back = container.querySelector<HTMLTextAreaElement>("#ask-question")
   expect(back?.value).toBe("half typed question")
   expect(document.activeElement).toBe(back)
   expect(window.location.search).toBe("")
@@ -300,7 +304,7 @@ test("Esc in the search field closes search", async () => {
 test("Ask a new question clears the question box and leaves search", async () => {
   stubApi()
   await mount()
-  const question = container.querySelector<HTMLInputElement>("#ask-question")
+  const question = container.querySelector<HTMLTextAreaElement>("#ask-question")
   if (!question) throw new Error("question box missing")
   await type(question, "old text")
   await openSearchAndType("roof")
@@ -309,7 +313,7 @@ test("Ask a new question clears the question box and leaves search", async () =>
   await flush(() => first.click())
   await flush(() => button("Ask a new question").click())
   expect(
-    container.querySelector<HTMLInputElement>("#ask-question")?.value
+    container.querySelector<HTMLTextAreaElement>("#ask-question")?.value
   ).toBe("")
 })
 

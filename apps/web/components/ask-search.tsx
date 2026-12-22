@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { ChevronLeft, Search, X } from "lucide-react"
+import { ChevronLeft, Library, Search, X } from "lucide-react"
 import type { CoreApiConversationGet } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
@@ -13,6 +13,16 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@eido/ui/components/input-group"
+import { Item, ItemContent, ItemHeader } from "@eido/ui/components/item"
+import { Marker, MarkerContent } from "@eido/ui/components/marker"
+import { Message, MessageContent } from "@eido/ui/components/message"
+import {
+  Trace,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "@eido/ui/components/trace"
+import { PlainReply, QuestionBubble } from "@/components/ask-turn"
 import { ConversationSkeleton } from "@/components/skeletons"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
@@ -35,6 +45,7 @@ import {
   type SearchLoad,
   type SearchHit,
 } from "@/lib/ask-search"
+import { sourceCountLabel } from "@/lib/ask"
 
 export type SearchListState =
   | { status: "empty" }
@@ -119,30 +130,33 @@ function ResultList({
           <li
             key={`${hit.conversationId}-${hit.turnId ?? "digest"}-${String(index)}`}
           >
-            <a
-              href={routeUrl({
-                search: null,
-                conversation: hit.conversationId,
-                turn: hit.turnId ?? null,
-              })}
-              aria-current={current ? "true" : undefined}
-              className={cn(
-                "flex min-h-11 flex-col gap-1 rounded-xl border bg-card px-3 py-2.5 text-card-foreground",
-                current && "border-ring bg-muted"
-              )}
-              onClick={(event) => {
-                if (
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.button !== 0
-                )
-                  return
-                event.preventDefault()
-                onOpen(hit)
-              }}
+            <Item
+              variant="outline"
+              size="sm"
+              className={cn("min-h-11", current && "border-ring bg-muted")}
+              render={
+                <a
+                  href={routeUrl({
+                    search: null,
+                    conversation: hit.conversationId,
+                    turn: hit.turnId ?? null,
+                  })}
+                  aria-current={current ? "true" : undefined}
+                  onClick={(event) => {
+                    if (
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.button !== 0
+                    )
+                      return
+                    event.preventDefault()
+                    onOpen(hit)
+                  }}
+                />
+              }
             >
-              <span className="flex flex-wrap items-center gap-1.5">
+              <ItemHeader className="flex-wrap justify-start gap-1.5">
                 <Badge
                   variant={hit.kind === "digest" ? "outline" : "secondary"}
                 >
@@ -153,9 +167,11 @@ function ResultList({
                     {threadNames.get(hit.conversationId)}
                   </Badge>
                 )}
-              </span>
-              <Snippet snippet={hit.snippet} />
-            </a>
+              </ItemHeader>
+              <ItemContent className="min-w-0">
+                <Snippet snippet={hit.snippet} />
+              </ItemContent>
+            </Item>
           </li>
         )
       })}
@@ -163,22 +179,46 @@ function ResultList({
   )
 }
 
+/** What core stored of an answer's sources: a label for each, with no title or date. */
 function SourceLabels({ sources }: { sources: readonly string[] }) {
   if (sources.length === 0) return null
   return (
-    <ul className="flex flex-wrap gap-1.5" aria-label="Sources">
-      {sources.map((source, index) => (
-        <li key={`${source}-${String(index)}`}>
-          <Badge variant="outline" className="font-mono">
-            {source}
-          </Badge>
-        </li>
-      ))}
-    </ul>
+    <Trace>
+      <TraceLine className="items-start">
+        <TraceIcon className="mt-0.5">
+          <Library />
+        </TraceIcon>
+        <TraceTitle className="whitespace-normal">
+          {sourceCountLabel(sources.length)}:{" "}
+          <span className="font-mono text-foreground">
+            {sources.join(", ")}
+          </span>
+        </TraceTitle>
+      </TraceLine>
+    </Trace>
   )
 }
 
 const TARGET_OUTLINE = "outline-2 outline-offset-4 outline-ring rounded-xl"
+const TARGET = { "data-target": "true", "aria-current": "true" } as const
+
+/** Text core wrote over several turns, a summary or a digest, set apart from the turns by its label. */
+function CondensedText({ label, text }: { label: string; text: string }) {
+  return (
+    <>
+      <Marker variant="separator">
+        <MarkerContent>
+          <h3>{label}</h3>
+        </MarkerContent>
+      </Marker>
+      <Message>
+        <MessageContent>
+          <p className="whitespace-pre-wrap text-muted-foreground">{text}</p>
+        </MessageContent>
+      </Message>
+    </>
+  )
+}
 
 function Turn({
   turn,
@@ -187,48 +227,21 @@ function Turn({
   turn: CoreApiConversationGet["turns"][number]
   target: boolean
 }) {
-  const marker = target
-    ? ({ "data-target": "true", "aria-current": "true" } as const)
-    : {}
-  if (turn.role === "user") {
-    return (
-      <div
-        data-turn-id={turn.id}
-        {...marker}
-        className={cn(
-          "max-w-[85%] self-end rounded-2xl bg-muted px-3 py-2 break-words whitespace-pre-wrap",
-          target && TARGET_OUTLINE
-        )}
-      >
-        {turn.text}
-      </div>
-    )
-  }
-  if (turn.role === "summary") {
-    return (
-      <div
-        data-turn-id={turn.id}
-        {...marker}
-        className={cn(
-          "flex flex-col gap-1 rounded-xl border border-dashed px-3 py-2.5",
-          target && TARGET_OUTLINE
-        )}
-      >
-        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          Summary
-        </h3>
-        <p className="text-sm break-words whitespace-pre-wrap">{turn.text}</p>
-      </div>
-    )
-  }
   return (
     <div
       data-turn-id={turn.id}
-      {...marker}
-      className={cn("flex flex-col gap-1.5", target && TARGET_OUTLINE)}
+      {...(target ? TARGET : {})}
+      className={cn("flex flex-col gap-2", target && TARGET_OUTLINE)}
     >
-      <p className="break-words whitespace-pre-wrap">{turn.text}</p>
-      <SourceLabels sources={turn.sources} />
+      {turn.role === "user" ? (
+        <QuestionBubble question={turn.text} />
+      ) : turn.role === "summary" ? (
+        <CondensedText label="Summary" text={turn.text} />
+      ) : (
+        <PlainReply text={turn.text}>
+          <SourceLabels sources={turn.sources} />
+        </PlainReply>
+      )}
     </div>
   )
 }
@@ -313,7 +326,7 @@ function Viewer({
       )}
       {viewer.status === "ready" && (
         <Card>
-          <CardContent className="flex flex-col gap-4">
+          <CardContent className="flex flex-col gap-6">
             <header className="flex flex-wrap items-start justify-between gap-2">
               <div className="flex flex-col gap-0.5">
                 <h2 className="font-semibold tabular-nums">
@@ -340,24 +353,20 @@ function Viewer({
             ))}
             {viewer.conversation.digest && (
               <div
-                {...(turn === null
-                  ? { "data-target": "true", "aria-current": "true" }
-                  : {})}
+                {...(turn === null ? TARGET : {})}
                 className={cn(
-                  "flex flex-col gap-1 rounded-xl border border-dashed px-3 py-2.5",
+                  "flex flex-col gap-2",
                   turn === null && TARGET_OUTLINE
                 )}
               >
-                <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                  Digest · covers{" "}
-                  {viewer.conversation.digest.coveredTurns.toLocaleString()}{" "}
-                  {viewer.conversation.digest.coveredTurns === 1
-                    ? "turn"
-                    : "turns"}
-                </h3>
-                <p className="text-sm break-words whitespace-pre-wrap">
-                  {viewer.conversation.digest.text}
-                </p>
+                <CondensedText
+                  label={`Digest · covers ${viewer.conversation.digest.coveredTurns.toLocaleString()} ${
+                    viewer.conversation.digest.coveredTurns === 1
+                      ? "turn"
+                      : "turns"
+                  }`}
+                  text={viewer.conversation.digest.text}
+                />
               </div>
             )}
             <p className="text-xs text-muted-foreground">

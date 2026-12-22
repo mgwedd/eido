@@ -1,126 +1,299 @@
 "use client"
 
 import * as React from "react"
-import { TriangleAlert } from "lucide-react"
+import { BookOpenText, Library, Search, TriangleAlert } from "lucide-react"
 import type { CoreApiAskResponse } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Badge } from "@eido/ui/components/badge"
+import { Bubble, BubbleContent } from "@eido/ui/components/bubble"
+import { Button } from "@eido/ui/components/button"
 import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@eido/ui/components/card"
-import { Separator } from "@eido/ui/components/separator"
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@eido/ui/components/hover-card"
+import { Message, MessageContent } from "@eido/ui/components/message"
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "@eido/ui/components/trace"
 import { InjectionFlag } from "@/components/injection-flag"
 import { CitationSignalMark } from "@/components/mail-signals"
 import {
   answerParts,
   computedFigures,
   FIGURE_LABELS,
+  flaggedSources,
   isChatReply,
+  sourceCountLabel,
 } from "@/lib/ask"
+import { INJECTION_CHIP_LABEL, isInjectionSuspected } from "@/lib/injection"
+import { phishingChipLabel } from "@/lib/mail-signals"
+
+type Citation = CoreApiAskResponse["citations"][number]
 
 const REFUSED_FALLBACK =
   "This question needs more context than fits in one pass. Narrow the question."
+const COUNT_LABEL = "Count from search, not the model"
 
 function CitationMark({ count }: { count: number | undefined }) {
   return count === undefined ? null : <CitationSignalMark count={count} />
 }
 
+/** The owner's turn. */
 export function QuestionBubble({ question }: { question: string }) {
   return (
-    <Card className="ml-auto max-w-full">
-      <CardContent>
-        <p
-          className="break-words whitespace-pre-wrap"
-          aria-label="Your question"
-        >
-          {question}
-        </p>
-      </CardContent>
-    </Card>
+    <Message align="end">
+      <MessageContent>
+        <Bubble align="end" variant="muted">
+          <BubbleContent
+            className="text-base whitespace-pre-wrap"
+            aria-label="Your question"
+          >
+            {question}
+          </BubbleContent>
+        </Bubble>
+      </MessageContent>
+    </Message>
   )
 }
 
-function SourceList({
-  result,
-  signalCounts,
+/** Eido's turn as text alone: a chat reply, or an answer core stored without its sources. */
+export function PlainReply({
+  text,
+  children,
 }: {
-  result: CoreApiAskResponse
-  signalCounts: ReadonlyMap<string, number>
+  text: string
+  children?: React.ReactNode
 }) {
   return (
-    <Card className="min-w-0 self-start">
-      <CardHeader>
-        <CardTitle>
-          <h2>Sources</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        {result.citations.length === 0 ? (
-          <p className="text-muted-foreground">No cited sources.</p>
-        ) : (
-          <ul className="flex flex-col gap-4">
-            {result.citations.map((citation, index) => (
-              <li
-                key={`${citation.tag}-${String(index)}`}
-                className="flex flex-col gap-2 break-words"
-              >
-                {index > 0 && <Separator />}
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className="font-mono text-xs"
-                    aria-label={`Source ${citation.tag}`}
-                  >
-                    [{citation.tag}]
-                  </span>
-                  <InjectionFlag
-                    variant="button"
-                    injectionSuspected={citation.injectionSuspected}
-                    reasons={citation.injectionReasons}
-                  />
-                  <CitationMark count={signalCounts.get(citation.documentId)} />
-                </div>
-                <p>{citation.title || citation.sourceRef}</p>
-                <p className="text-xs text-muted-foreground">
-                  {citation.source}
-                  {citation.occurredAt && (
-                    <>
-                      {" "}
-                      ·{" "}
-                      <time dateTime={citation.occurredAt}>
-                        {new Date(citation.occurredAt).toLocaleDateString(
-                          undefined,
-                          { year: "numeric", month: "short", day: "numeric" }
-                        )}
-                      </time>
-                    </>
-                  )}
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
+    <Message>
+      <MessageContent className="gap-3">
+        <article aria-label="Eido's answer">
+          <p className="text-base leading-relaxed whitespace-pre-wrap">
+            {text}
+          </p>
+        </article>
+        {children}
+      </MessageContent>
+    </Message>
   )
 }
 
-/** A chat reply is a plain card: no figures, coverage or sources, and nothing that names the route. */
-function ChatReply({ result }: { result: CoreApiAskResponse }) {
+function CitationMeta({ citation }: { citation: Citation }) {
   return (
-    <article aria-label="Eido's answer">
-      <Card>
-        <CardContent>
-          <p className="break-words whitespace-pre-wrap">
-            {result.status === "refused"
-              ? result.reason || REFUSED_FALLBACK
-              : result.answer}
+    <>
+      {citation.source}
+      {citation.occurredAt && (
+        <>
+          {" "}
+          ·{" "}
+          <time dateTime={citation.occurredAt}>
+            {new Date(citation.occurredAt).toLocaleDateString(undefined, {
+              year: "numeric",
+              month: "short",
+              day: "numeric",
+            })}
+          </time>
+        </>
+      )}
+    </>
+  )
+}
+
+/** A checked citation in the sentence: its source on hover or focus, its row in the list on press. */
+function InlineCitation({
+  citation,
+  signalCount,
+  onShow,
+}: {
+  citation: Citation
+  signalCount: number | undefined
+  onShow: () => void
+}) {
+  return (
+    <HoverCard>
+      <HoverCardTrigger
+        delay={100}
+        closeDelay={100}
+        render={
+          <Button
+            variant="secondary"
+            size="xs"
+            className="mx-0.5 h-5 px-1.5 align-baseline font-mono"
+          />
+        }
+        aria-label={`Source ${citation.tag}`}
+        onClick={onShow}
+      >
+        {citation.tag}
+      </HoverCardTrigger>
+      <HoverCardContent className="flex w-64 flex-col gap-1">
+        <p className="font-medium break-words">
+          {citation.title || citation.sourceRef}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          <CitationMeta citation={citation} />
+        </p>
+        {isInjectionSuspected({
+          injectionSuspected: citation.injectionSuspected,
+          reasons: citation.injectionReasons,
+        }) && (
+          <p className="text-xs font-medium text-status-warn">
+            {INJECTION_CHIP_LABEL}
           </p>
-        </CardContent>
-      </Card>
-    </article>
+        )}
+        {signalCount !== undefined && (
+          <p className="text-xs font-medium text-status-warn">
+            {phishingChipLabel(signalCount)}
+          </p>
+        )}
+      </HoverCardContent>
+    </HoverCard>
+  )
+}
+
+/** The mails, events and files an answer cites. It opens with the answer, and a closed list still says how many carry a warning. */
+function Sources({
+  citations,
+  signalCounts,
+  open,
+  onOpenChange,
+  rowRef,
+}: {
+  citations: readonly Citation[]
+  signalCounts: ReadonlyMap<string, number>
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  rowRef: (tag: string, row: HTMLLIElement | null) => void
+}) {
+  const flagged = flaggedSources(citations, signalCounts)
+  const icon = (
+    <TraceIcon>
+      <Library />
+    </TraceIcon>
+  )
+  return (
+    <section aria-label="Sources">
+      <Trace>
+        {citations.length === 0 ? (
+          <TraceLine>
+            {icon}
+            <TraceTitle>No cited sources.</TraceTitle>
+          </TraceLine>
+        ) : (
+          <TraceCollapsible open={open} onOpenChange={onOpenChange}>
+            <TraceCollapsibleTrigger className="min-h-11 md:min-h-0">
+              <TraceLine>
+                {icon}
+                <TraceTitle>{sourceCountLabel(citations.length)}</TraceTitle>
+                {flagged > 0 && (
+                  <TraceDescription className="text-status-warn">
+                    {flagged} flagged
+                  </TraceDescription>
+                )}
+              </TraceLine>
+            </TraceCollapsibleTrigger>
+            <TraceCollapsibleContent>
+              <ul className="flex flex-col gap-2">
+                {citations.map((citation, index) => (
+                  <li
+                    key={`${citation.tag}-${String(index)}`}
+                    ref={(row) => rowRef(citation.tag, row)}
+                    tabIndex={-1}
+                    className="flex items-start gap-1.5 rounded-lg outline-none focus:bg-muted"
+                  >
+                    <TraceLine className="items-baseline">
+                      <span
+                        className="font-mono text-xs"
+                        aria-label={`Source ${citation.tag}`}
+                      >
+                        [{citation.tag}]
+                      </span>
+                      {/* The date drops under a long title instead of squeezing it. */}
+                      <span className="flex min-w-0 flex-wrap gap-x-2">
+                        <TraceTitle className="whitespace-normal text-foreground">
+                          {citation.title || citation.sourceRef}
+                        </TraceTitle>
+                        <TraceDescription className="text-muted-foreground">
+                          <CitationMeta citation={citation} />
+                        </TraceDescription>
+                      </span>
+                    </TraceLine>
+                    <InjectionFlag
+                      variant="button"
+                      injectionSuspected={citation.injectionSuspected}
+                      reasons={citation.injectionReasons}
+                    />
+                    <CitationMark
+                      count={signalCounts.get(citation.documentId)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </TraceCollapsibleContent>
+          </TraceCollapsible>
+        )}
+      </Trace>
+    </section>
+  )
+}
+
+/** The search behind an answer: the counts code took, and how much of what it found was read. */
+function SearchTrace({
+  result,
+  counted,
+}: {
+  result: CoreApiAskResponse
+  /** The numbers, or the no-match sentence, came from the search and not the model. */
+  counted: boolean
+}) {
+  const figures = computedFigures(result)
+  const line = (
+    <TraceLine>
+      <TraceIcon>
+        <Search />
+      </TraceIcon>
+      <TraceTitle>{COUNT_LABEL}</TraceTitle>
+    </TraceLine>
+  )
+  return (
+    <Trace>
+      {figures.length > 0 ? (
+        <TraceCollapsible defaultOpen>
+          <TraceCollapsibleTrigger className="min-h-11 md:min-h-0">
+            {line}
+          </TraceCollapsibleTrigger>
+          <TraceCollapsibleContent>
+            <dl className="flex flex-wrap gap-x-6 gap-y-2">
+              {figures.map((figure) => (
+                <div key={figure.key}>
+                  <dt className="text-xs">{FIGURE_LABELS[figure.key]}</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {figure.value.toLocaleString()}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </TraceCollapsibleContent>
+        </TraceCollapsible>
+      ) : (
+        counted && line
+      )}
+      <TraceLine className="items-start">
+        <TraceIcon className="mt-0.5">
+          <BookOpenText />
+        </TraceIcon>
+        <TraceTitle role="status" className="whitespace-normal">
+          {result.coverage.label}
+        </TraceTitle>
+      </TraceLine>
+    </Trace>
   )
 }
 
@@ -128,91 +301,90 @@ function SearchReply({
   result,
   signalCounts,
   noMatch,
+  children,
 }: {
   result: CoreApiAskResponse
   signalCounts: ReadonlyMap<string, number>
   noMatch?: string
+  children?: React.ReactNode
 }) {
-  const figures = computedFigures(result)
-  const citedDocument = new Map(
-    result.citations.map((citation) => [citation.tag, citation.documentId])
+  const [open, setOpen] = React.useState(true)
+  const rows = React.useRef(new Map<string, HTMLLIElement>())
+  // The source a pressed citation asked for: a closed list has to open before its row can take focus.
+  const wanted = React.useRef<string>(undefined)
+  const rowRef = React.useCallback((tag: string, row: HTMLLIElement | null) => {
+    if (row === null) {
+      rows.current.delete(tag)
+      return
+    }
+    rows.current.set(tag, row)
+    if (wanted.current === tag) {
+      wanted.current = undefined
+      row.focus()
+    }
+  }, [])
+  const show = (tag: string) => {
+    const row = rows.current.get(tag)
+    if (row) row.focus()
+    else wanted.current = tag
+    setOpen(true)
+  }
+  const byTag = new Map(
+    result.citations.map((citation) => [citation.tag, citation])
   )
   return (
-    <>
-      <article aria-label="Eido's answer">
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <h2>Answer</h2>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            {result.status === "refused" ? (
-              <p>{result.reason || REFUSED_FALLBACK}</p>
-            ) : noMatch === undefined ? (
-              <p className="break-words whitespace-pre-wrap">
-                {answerParts(result).map((part, index) =>
-                  part.tag ? (
+    <Message>
+      <MessageContent className="gap-3">
+        <article
+          aria-label="Eido's answer"
+          className="flex min-w-0 flex-col gap-3"
+        >
+          <p className="text-base leading-relaxed whitespace-pre-wrap">
+            {result.status === "refused"
+              ? result.reason || REFUSED_FALLBACK
+              : (noMatch ??
+                answerParts(result).map((part, index) => {
+                  const citation =
+                    part.tag === undefined ? undefined : byTag.get(part.tag)
+                  return citation === undefined ? (
+                    <React.Fragment key={index}>{part.text}</React.Fragment>
+                  ) : (
                     <React.Fragment key={index}>
-                      <span
-                        className="font-mono text-muted-foreground"
-                        aria-label={`Source ${part.tag}`}
-                      >
-                        {part.text}
-                      </span>
+                      <InlineCitation
+                        citation={citation}
+                        signalCount={signalCounts.get(citation.documentId)}
+                        onShow={() => show(citation.tag)}
+                      />
                       <CitationMark
-                        count={signalCounts.get(
-                          citedDocument.get(part.tag) ?? ""
-                        )}
+                        count={signalCounts.get(citation.documentId)}
                       />
                     </React.Fragment>
-                  ) : (
-                    <React.Fragment key={index}>{part.text}</React.Fragment>
                   )
-                )}
-              </p>
-            ) : null}
-            {(figures.length > 0 || noMatch !== undefined) && (
-              <div className="flex flex-col gap-2">
-                <Badge variant="secondary" className="self-start">
-                  Count from search, not the model
-                </Badge>
-                {noMatch !== undefined && (
-                  <p className="break-words">{noMatch}</p>
-                )}
-                <dl className="flex flex-wrap gap-x-6 gap-y-2">
-                  {figures.map((figure) => (
-                    <div key={figure.key}>
-                      <dt className="text-xs text-muted-foreground">
-                        {FIGURE_LABELS[figure.key]}
-                      </dt>
-                      <dd className="font-mono font-semibold">
-                        {figure.value.toLocaleString()}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            )}
-            <p role="status" className="text-sm text-muted-foreground">
-              {result.coverage.label}
-            </p>
-            {result.possiblyTruncated && (
-              <Alert>
-                <TriangleAlert aria-hidden />
-                <AlertDescription>
-                  The model may not have read all supplied context. Treat this
-                  answer with caution.
-                </AlertDescription>
-              </Alert>
-            )}
-          </CardContent>
-        </Card>
-      </article>
-      {noMatch === undefined && (
-        <SourceList result={result} signalCounts={signalCounts} />
-      )}
-    </>
+                }))}
+          </p>
+          <SearchTrace result={result} counted={noMatch !== undefined} />
+          {result.possiblyTruncated && (
+            <Alert>
+              <TriangleAlert aria-hidden />
+              <AlertDescription>
+                The model may not have read all supplied context. Treat this
+                answer with caution.
+              </AlertDescription>
+            </Alert>
+          )}
+        </article>
+        {noMatch === undefined && (
+          <Sources
+            citations={result.citations}
+            signalCounts={signalCounts}
+            open={open}
+            onOpenChange={setOpen}
+            rowRef={rowRef}
+          />
+        )}
+        {children}
+      </MessageContent>
+    </Message>
   )
 }
 
@@ -221,19 +393,28 @@ export function AskReply({
   result,
   signalCounts,
   noMatch,
+  children,
 }: {
   result: CoreApiAskResponse
   signalCounts: ReadonlyMap<string, number>
   /** The no-match sentence for a collection-bound thread: it replaces the answer line and the sources. */
   noMatch?: string
+  /** What the reply offers next, under its sources. */
+  children?: React.ReactNode
 }) {
   return isChatReply(result) ? (
-    <ChatReply result={result} />
+    <PlainReply
+      text={
+        result.status === "refused"
+          ? result.reason || REFUSED_FALLBACK
+          : result.answer
+      }
+    >
+      {children}
+    </PlainReply>
   ) : (
-    <SearchReply
-      result={result}
-      signalCounts={signalCounts}
-      noMatch={noMatch}
-    />
+    <SearchReply result={result} signalCounts={signalCounts} noMatch={noMatch}>
+      {children}
+    </SearchReply>
   )
 }
