@@ -3,6 +3,9 @@ export type DriveErrorCode =
   | "invalid_response"
   | "read_failed"
   | "unsupported_type"
+  | "not_found"
+  | "too_large"
+  | "not_downloadable"
   | "cursor_expired"
   | "gate_unavailable"
 

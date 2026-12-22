@@ -57,6 +57,21 @@ class Refusal extends Error {
 const fail = (status: number, reason: string): never => {
   throw new Refusal(status, reason)
 }
+/**
+ * The largest answer to one Gmail message read. `format=raw` returns the message with its attachments
+ * as base64url, so the 50 MB Gmail accepts for one message comes back a third larger.
+ */
+const GMAIL_MESSAGE_BYTES = 72 * 1024 * 1024
+const GMAIL_MESSAGE_PATH = "/gmail/v1/users/me/messages/{id}"
+
+/** The response limit for `route`: `limit`, except for a Gmail message read. */
+const responseLimit = (route: Route, method: string, limit: number): number =>
+  method === "GET" &&
+  route.host === GMAIL_PROFILE_HOST &&
+  route.pathPattern === GMAIL_MESSAGE_PATH
+    ? Math.max(limit, GMAIL_MESSAGE_BYTES)
+    : limit
+
 const within = (path: string, prefix: string) =>
   path === prefix ||
   path.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`)
@@ -641,7 +656,10 @@ export async function startEgressProxy(
         // can partially leak. The bounded payload is then released to the caller.
         const responseBody = upstream.body
           ? await bounded(
-              bytes(responseChunks(upstream.body, controller.signal), limit)
+              bytes(
+                responseChunks(upstream.body, controller.signal),
+                responseLimit(route, method, limit)
+              )
             )
           : Buffer.alloc(0)
         if (

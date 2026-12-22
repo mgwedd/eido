@@ -344,8 +344,9 @@ export type ProtonMailClient = {
   }>
 }
 
-// A page can carry 32 MiB that Bridge has to read first; the other calls answer quickly.
-const FETCH_TIMEOUT_MS = 60_000
+// Above the gate's own waits on Bridge, so the client never gives up on a read the gate is still
+// waiting on (#914). A page can carry 32 MiB that Bridge has to read first.
+const PROTON_TIMEOUT_MS = 60_000
 
 const folderPath = (folder: string) =>
   `/mail/proton/folders/${encodeURIComponent(folder)}`
@@ -354,25 +355,21 @@ const folderPath = (folder: string) =>
 export function createProtonMailClient(
   options: IntentClientOptions
 ): ProtonMailClient {
-  const quick = {
+  const resolved = {
     socketPath: options.socketPath,
-    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-  }
-  const slow = {
-    socketPath: options.socketPath,
-    timeoutMs: Math.max(quick.timeoutMs, FETCH_TIMEOUT_MS),
+    timeoutMs: options.timeoutMs ?? PROTON_TIMEOUT_MS,
   }
   return {
     listFolders: async () =>
       expect(
-        await call(quick, "GET", "/mail/proton/folders"),
+        await call(resolved, "GET", "/mail/proton/folders"),
         [200],
         validateGateMailFolderList,
         "GateMailFolderList"
       ).folders,
     folderState: async (folder) =>
       expect(
-        await call(quick, "GET", `${folderPath(folder)}/state`),
+        await call(resolved, "GET", `${folderPath(folder)}/state`),
         [200],
         validateGateMailFolderState,
         "GateMailFolderState"
@@ -384,7 +381,7 @@ export function createProtonMailClient(
       })
       const page = expect(
         await call(
-          slow,
+          resolved,
           "GET",
           `${folderPath(folder)}/messages?${query.toString()}`
         ),
@@ -412,17 +409,21 @@ export interface ThingsClient {
   listTags: () => Promise<string[]>
 }
 
-/** A client for the Things read routes on the gate's data-plane listener at `socketPath`. */
+/**
+ * A client for the Things read routes on the gate's data-plane listener at `socketPath`. The default
+ * call limit is above the gate's wait on the script (BRIDGE_SCRIPT_TIMEOUT_MS), so a long list the
+ * gate is still reading is not reported failed (#914).
+ */
 export function createThingsClient(options: IntentClientOptions): ThingsClient {
-  const quick = {
+  const resolved = {
     socketPath: options.socketPath,
-    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    timeoutMs: options.timeoutMs ?? 60_000,
   }
   return {
     listTodos: async (listName: string) =>
       expect(
         await call(
-          quick,
+          resolved,
           "GET",
           `/things/lists/${encodeURIComponent(listName)}`
         ),
@@ -433,7 +434,7 @@ export function createThingsClient(options: IntentClientOptions): ThingsClient {
     listByDeadline: async (daysAhead: number) =>
       expect(
         await call(
-          quick,
+          resolved,
           "GET",
           `/things/lists/deadline?daysAhead=${encodeURIComponent(String(daysAhead))}`
         ),
@@ -443,7 +444,7 @@ export function createThingsClient(options: IntentClientOptions): ThingsClient {
       ).items,
     getItem: async (id: string) =>
       expect(
-        await call(quick, "GET", `/things/items/${encodeURIComponent(id)}`),
+        await call(resolved, "GET", `/things/items/${encodeURIComponent(id)}`),
         [200],
         (val): ValidationResult<GateThingsTodoItem | GateThingsProjectItem> => {
           const todoCheck = validateGateThingsTodoItem(val)
@@ -460,7 +461,7 @@ export function createThingsClient(options: IntentClientOptions): ThingsClient {
     listProjects: async (area?: string) =>
       expect(
         await call(
-          quick,
+          resolved,
           "GET",
           `/things/projects${area ? `?area=${encodeURIComponent(area)}` : ""}`
         ),
@@ -470,14 +471,14 @@ export function createThingsClient(options: IntentClientOptions): ThingsClient {
       ).projects,
     listAreas: async () =>
       expect(
-        await call(quick, "GET", "/things/areas"),
+        await call(resolved, "GET", "/things/areas"),
         [200],
         validateGateThingsAreaList,
         "GateThingsAreaList"
       ).areas,
     listTags: async () =>
       expect(
-        await call(quick, "GET", "/things/tags"),
+        await call(resolved, "GET", "/things/tags"),
         [200],
         validateGateThingsTagList,
         "GateThingsTagList"

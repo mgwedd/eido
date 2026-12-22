@@ -215,6 +215,33 @@ describe("initial sync", () => {
     await syncGmailLabel(db, client, "INBOX", config, account)
     expect(storedIds()).toEqual(["gm-001"])
   })
+
+  test("skips a message the gate refuses as too large and stores the rest", async () => {
+    seedInbox(gmail, 3)
+    gmail.failOnce(
+      (url) => url.pathname.endsWith("/messages/gm-002"),
+      () =>
+        new Response(JSON.stringify({ reason: "body_limit" }), { status: 502 })
+    )
+    await syncGmailLabel(db, client, "INBOX", config, account)
+    expect(storedIds()).toEqual(["gm-001", "gm-003"])
+    expect(cursor()).toEqual({ historyId: "1003" })
+  })
+
+  test("stops at a message the gate could not fetch, without moving the cursor", async () => {
+    seedInbox(gmail, 2)
+    gmail.failOnce(
+      (url) => url.pathname.endsWith("/messages/gm-002"),
+      () =>
+        new Response(JSON.stringify({ reason: "upstream_timeout" }), {
+          status: 502,
+        })
+    )
+    await expect(
+      syncGmailLabel(db, client, "INBOX", config, account)
+    ).rejects.toMatchObject({ code: "upstream_error" })
+    expect(cursor()).toBeNull()
+  })
 })
 
 describe("planted Message-ID", () => {
