@@ -1,13 +1,15 @@
 "use client"
 
+import { Bubble, BubbleContent } from "@eido/ui/components/bubble"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent } from "@eido/ui/components/card"
+import { Message, MessageContent } from "@eido/ui/components/message"
 import {
   Outcome,
   useProposalRequest,
   type RequestState,
 } from "@/components/request-box"
 import { useRefreshQueueCount } from "@/components/queue-count"
+import { RunningLine } from "@/components/trace-lines"
 import type { ProposalPicks } from "@/lib/proposals"
 
 /** The refused request with its Propose again button, and the reply under it. */
@@ -26,30 +28,28 @@ export function RetryScreen({
   const busy = state.status === "proposing"
   return (
     <section aria-label="Refused request" className="flex flex-col gap-3">
-      <Card>
-        <CardContent className="flex flex-col gap-3">
-          <p
-            className="text-sm break-words whitespace-pre-wrap"
-            aria-label="Your request"
-          >
-            {request}
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-11 self-start"
-            disabled={busy}
-            onClick={onRetry}
-          >
-            {busy ? "Proposing…" : "Propose again"}
-          </Button>
-        </CardContent>
-      </Card>
-      {busy ? (
-        <p role="status" className="sr-only">
-          Proposing…
-        </p>
-      ) : null}
+      <Message align="end">
+        <MessageContent>
+          <Bubble align="end" variant="muted">
+            <BubbleContent
+              className="text-base whitespace-pre-wrap"
+              aria-label="Your request"
+            >
+              {request}
+            </BubbleContent>
+          </Bubble>
+        </MessageContent>
+      </Message>
+      <Button
+        type="button"
+        variant="outline"
+        className="min-h-11 self-start"
+        disabled={busy}
+        onClick={onRetry}
+      >
+        {busy ? "Proposing…" : "Propose again"}
+      </Button>
+      {busy ? <RunningLine label="Proposing…" /> : null}
       {state.status === "done" ? (
         <Outcome outcome={state.outcome} onChoose={onChoose} />
       ) : null}
