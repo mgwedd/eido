@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
 import { intentBindings } from "../connectors"
 import { RESOLVED_NOT_HAPPENED } from "../resolve-unknown"
+import { isExecuting } from "./approvals"
 import { notRunOutcome } from "./execution-outcome"
 import type { PhoneState } from "./types"
 
@@ -18,6 +19,21 @@ const LIMIT = 500
  */
 const ATTEMPT =
   "a.actor = 'executor' AND (a.action = 'execute' OR a.action LIKE 'execute.%' OR a.action = 'alert.hash_mismatch')"
+
+/**
+ * Signed approvals no executor audit row exists for: the gate stopped between the approval and
+ * the write, which a batch waiting its turn can meet. `claimed` says the write had been claimed,
+ * so it may have been sent; without a claim nothing was.
+ */
+const NEVER_RECORDED = `SELECT i.id, i.kind, i.payload_json, p.decided_at AS ts,
+   EXISTS (SELECT 1 FROM execution_attempts e
+           WHERE e.intent_id = i.id AND e.direction = 'execute') AS claimed
+ FROM intents i JOIN approvals p ON p.intent_id = i.id
+ WHERE i.tier = 'approval' AND i.state = 'approved'
+   AND p.decision = 'approved' AND p.signature IS NOT NULL
+   AND NOT EXISTS (
+     SELECT 1 FROM audit_log a WHERE a.target = i.id AND ${ATTEMPT})
+ ORDER BY p.decided_at DESC LIMIT ?`
 
 /** The code in an attempt's action, or undefined for a success. */
 function attemptCode(action: string): string | undefined {
@@ -73,19 +89,34 @@ export function notRunList(state: PhoneState): Reply {
     )
     .all(LIMIT)
   const items: GateNotRunList["items"] = []
-  for (const row of rows) {
-    const code = attemptCode(String(row["action"]))
-    if (code === undefined) continue
+  const add = (
+    row: Record<string, unknown>,
+    code: string,
+    storedState: unknown
+  ) => {
     const kind = String(row["kind"])
     const connector = connectorOf(state.db, kind, String(row["payload_json"]))
     items.push({
       id: String(row["id"]),
       kind,
       ...(connector === undefined ? {} : { connector }),
-      outcome: notRunOutcome(code, row["state"]),
+      outcome: notRunOutcome(code, storedState),
       code,
       at: String(row["ts"]),
     })
   }
-  return { status: 200, body: { items } satisfies GateNotRunList }
+  for (const row of rows) {
+    const code = attemptCode(String(row["action"]))
+    if (code !== undefined) add(row, code, row["state"])
+  }
+  for (const row of state.db.prepare(NEVER_RECORDED).all(LIMIT)) {
+    if (isExecuting(state.db, String(row["id"]))) continue
+    const code = row["claimed"] === 1 ? "outcome_unresolved" : "not_started"
+    add(row, code, "approved")
+  }
+  items.sort((a, b) => b.at.localeCompare(a.at))
+  return {
+    status: 200,
+    body: { items: items.slice(0, LIMIT) } satisfies GateNotRunList,
+  }
 }

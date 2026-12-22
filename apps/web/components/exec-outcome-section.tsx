@@ -9,11 +9,10 @@ import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { formatTime, formatTimestamp, intentHref } from "@/lib/activity"
 import { displayName } from "@/lib/connectors"
 import {
-  OUTCOME_LABEL,
-  OUTCOME_TEXT,
   RETRY_FAILURE_TEXT,
   SENT_TEXT,
   loadNotRun,
+  notRunCopy,
   requestRetry,
   type NotRun,
   type NotRunItem as GateNotRunItem,
@@ -53,6 +52,11 @@ function NotRunItem({
   // A retry's answer is the gate's newest word on the intent, ahead of the list being re-read.
   const outcome = ui?.phase === "answered" ? ui.execution : row.outcome
   const retrying = ui?.phase === "retrying"
+  // A retry's answer replaces the listed code, so its copy is the plain outcome's.
+  const copy = notRunCopy(
+    outcome,
+    ui?.phase === "answered" ? undefined : row.code
+  )
   const short = shortId(row.id)
   return (
     <li
@@ -61,7 +65,7 @@ function NotRunItem({
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Badge variant={outcome === "unknown" ? "outline" : "destructive"}>
-          {OUTCOME_LABEL[outcome]}
+          {copy.label}
         </Badge>
         <span data-kind>{describeKind(row.kind)}</span>
         {row.connector === undefined ? null : (
@@ -78,7 +82,7 @@ function NotRunItem({
           {formatTime(row.at)}
         </time>
       </div>
-      <p data-outcome-text>{OUTCOME_TEXT[outcome]}</p>
+      <p data-outcome-text>{copy.text}</p>
       {retrying ? (
         <p role="status" className="text-muted-foreground">
           Retrying…
