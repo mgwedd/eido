@@ -20,19 +20,24 @@ The gate logs `control_checkpoint_denied` with a reason, and authority reads ans
 
 A crash between a database commit and the checkpoint update, a deleted or damaged record, a
 restored older database and a second gate instance all land here. Nothing re-enables itself,
-except `keychain_locked`.
+except `keychain_locked`, and `store_unreadable` in a gate that had already verified a record.
 
 `keychain_locked` means the Keychain helper reported the gate Keychain itself as locked
 (`SecKeychainGetStatus` succeeded and its unlocked bit is clear). Any other read failure is
-`store_unreadable` and stays denied. While locked the gate reads no token and approves or executes
+`store_unreadable`. A gate that has verified a record since it started retries that too, on the
+same back-off and under the same rules as a locked one, so a passing read failure (seen right
+after a lock cleared, #1380) does not leave the connectors down until a restart. A gate that
+never verified one stays denied. While locked the gate reads no token and approves or executes
 no write. It loads the record again after 5 s, then doubling to a 5 min cap, and leaves the locked
 state only when that load passes the same verification as at start; it logs
 `control_checkpoint_verified` then, or `control_checkpoint_denied` with the new reason if the load
-fails some other way, which is not retried. A retried load may only bring back the record the
+fails some other way; only `keychain_locked` and that `store_unreadable` are retried again. A retried load may only bring back the record the
 gate last held, or a later one of the same installation and epoch: an older, emptied or foreign
 record is `stale_generation`, even with a database that matches it. A database error during a
-retry stays `keychain_locked` and retries again. The retry never unlocks the Keychain: something
-else must (`EIDO_GATE_KEYCHAIN_UNLOCK=stdin` at the next start, or the owner). Retries stop when
+retry keeps the denial it started from and retries again. The retry never unlocks the Keychain: something
+else must (`EIDO_GATE_KEYCHAIN_UNLOCK=stdin` at the next start, or the owner). On the login
+stack `pnpm stack:keychain` sets that up and turns auto-lock off (`infra/keychain-vault.md`,
+"Keep it unlocked on the login stack", with what it exposes). Retries stop when
 the gate shuts down. A gate started with the Keychain already locked still starts: it logs
 `control_checkpoint_denied` then `started`, with no policy, so policy reads are denied with
 `keychain_locked`, routes that read no policy still answer, and no vault secret is read. When a

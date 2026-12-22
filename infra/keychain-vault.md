@@ -35,7 +35,8 @@ returns an error instead of displaying a password dialog in a background process
 The gate user's provisioning and headless unlock mechanism remain #70. This change
 does not create a macOS user, install a launch agent, store an unlock password, or
 deploy to the host. After a FileVault reboot, the chosen session and keychain must
-be unlocked before credentials are available.
+be unlocked before credentials are available. On the login stack, "Keep it unlocked
+on the login stack" below does that at every start.
 
 With `EIDO_GATE_KEYCHAIN_UNLOCK=stdin` (#821) the gate unlocks this keychain itself
 at start, from a passphrase a root launch step writes to its stdin (#823), and
@@ -54,6 +55,63 @@ the gate user. A missing or unreadable item starts the gate with empty stdin, so
 it stays locked. `security find-generic-password -w` prints data that is not
 printable as hex, so the item holds the passphrase as plain text. See
 `infra/plane-split.md`, "Gate keychain unlock at start".
+
+## Keep it unlocked on the login stack
+
+A keychain made as above locks on sleep and after an idle timeout, and a locked
+keychain stops every connector until someone unlocks it. Run this once, as
+yourself, in a terminal (#1380):
+
+```sh
+pnpm stack:keychain
+```
+
+It asks for the gate keychain passphrase at a hidden prompt. It checks it against
+the keychain at `EIDO_GATE_KEYCHAIN_PATH` (a wrong one stores nothing), unlocks
+that keychain, turns its auto-lock off at once (no lock on sleep, no idle
+timeout), and only then stores the passphrase as a generic password in your login
+keychain: service `com.eido.stack.gate-keychain-unlock`, account the gate
+keychain's path. A gate that is already running and reports `keychain_locked`
+picks this up by itself. No login keychain setting changes. The passphrase must be
+1 to 256 printable ASCII characters and reaches `security` only on stdin
+(`security -i`). The command refuses the plane split and any keychain directly in
+`~/Library/Keychains/` or `/Library/Keychains/`.
+
+From then on `pnpm stack:prod`, including each restart it makes, starts the gate
+through a small `zsh` launcher. It reads the item, sets
+`EIDO_GATE_KEYCHAIN_UNLOCK=stdin` and pipes the passphrase into the gate's stdin;
+it is in no argument, environment, file or log. With no item the gate starts as it
+did before, and `stack:doctor` warns, naming this command, while the keychain can
+still lock. `pnpm stack:dev` does not do this: its watcher restarts the gate
+without a new stdin.
+
+If you change the keychain's passphrase, run `pnpm stack:keychain` again. Until
+then the gate does not start, and its log has `keychain_unlock_failed` with reason
+`locked`. To stop unlocking at start, remove the item:
+
+```sh
+security delete-generic-password -s com.eido.stack.gate-keychain-unlock
+```
+
+### What storing it exposes
+
+Before, the passphrase was only in your head or password manager, so a locked
+gate keychain stayed closed to software on the Mac. With the item stored:
+
+- Any process running as you can read the passphrase with no prompt while your
+  login keychain is unlocked, which is normally the whole login session: the item
+  trusts `/usr/bin/security`, which anything can run. That includes coding agents,
+  the data plane (`core`, `web`) and malware under your account. It can then
+  unlock the gate keychain and read the credentials in it.
+- The gate keychain stays unlocked until a reboot, and each `stack:prod` start
+  unlocks it again, so sleeping or idling no longer closes it.
+- Your login password, or a copy of your home folder plus that password, now opens
+  the gate keychain too.
+
+The login stack already runs the gate as your own user, so this does not remove a
+boundary between users; it removes the locked state as a barrier. For a separate
+boundary use the plane split, which keeps its passphrase where only root reads it
+(below).
 
 ## Gate keychain passphrase
 
@@ -161,7 +219,9 @@ pnpm turbo run typecheck lint test --filter=@eido/gate --filter=@eido/infra
 pnpm verify --full
 ```
 
-On macOS, `keychain-vault.native.test.ts` runs the shared vault contract against
+On macOS, `infra/stack/keychain-unlock.test.ts` stores a passphrase and unlocks a
+locked keychain with the gate's own stdin unlock, on two throwaway keychains.
+`keychain-vault.native.test.ts` runs the shared vault contract against
 fresh throwaway keychains and deletes them afterward. It also checks native
 attributes, private file permissions, locked/missing keychains, binary-safe secret
 round trips, and the real worker's process arguments. It never opens the login

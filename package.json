@@ -30,6 +30,7 @@
     "stack:doctor": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts doctor",
     "stack:gate": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts gate",
     "stack:prod": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts prod",
+    "stack:keychain": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts keychain",
     "stack:install": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts install",
     "stack:bootstrap": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts bootstrap",
     "stack:setup": "node --disable-warning=ExperimentalWarning infra/stack/bin.ts setup",

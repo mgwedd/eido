@@ -46,6 +46,7 @@ import {
   type Platform,
   type StackConfig,
 } from "./config.ts"
+import { storedProbeArgs } from "./keychain-unlock.ts"
 import {
   describePlaneDaemon,
   planeDaemon,
@@ -142,6 +143,8 @@ export type DoctorOptions = {
   serve: boolean
   /** Check the model's size but skip its hash, which takes seconds. */
   quick: boolean
+  /** This start's gate unlocks its own keychain when a passphrase is stored (#1380). */
+  unlocking?: boolean
 }
 
 const ALL: readonly Platform[] = ["darwin", "win32", "linux"]
@@ -382,7 +385,10 @@ function checkWebEnv(deps: DoctorDeps, edgeOrigin: string | undefined): Check {
   return ok("web-env", `${relative} has the Auth0 keys and ${edgeOrigin}`)
 }
 
-async function checkKeychain(deps: DoctorDeps): Promise<Check> {
+async function checkKeychain(
+  deps: DoctorDeps,
+  unlocking: boolean
+): Promise<Check> {
   const check = (status: Make, summary: string, f?: Fix) =>
     status("keychain", summary, f, MAC)
   const path = set(deps.env, "EIDO_GATE_KEYCHAIN_PATH")
@@ -415,12 +421,26 @@ async function checkKeychain(deps: DoctorDeps): Promise<Check> {
       `${path} has mode ${mode.toString(8).padStart(4, "0")}, not 0600`,
       fix("chmod-keychain", `chmod 600 ${quote(path)}`)
     )
+  // A start whose gate unlocks the keychain itself must not ask it first: `security` can put up
+  // a password dialog for a locked keychain.
+  if (
+    unlocking &&
+    (await deps.exec("security", storedProbeArgs(deps.home, path))).code === 0
+  )
+    return check(ok, `${path}: the gate unlocks it at start`)
   const info = await deps.exec("security", ["show-keychain-info", path])
   if (info.code !== 0)
     return check(
       fail,
       `${path} is locked or unreadable`,
       fix("unlock-keychain", `security unlock-keychain ${quote(path)}`)
+    )
+  // `security` prints the settings to stderr: `Keychain "…" lock-on-sleep timeout=300s`.
+  if (/" [^"\n]*(lock-on-sleep|timeout=)/.test(info.stderr + info.stdout))
+    return check(
+      warn,
+      `${path} can lock (auto-lock is on), and a locked keychain stops every connector`,
+      fix("unlock-keychain", "pnpm stack:keychain")
     )
   return check(ok, `${path} is unlocked, mode 0600`)
 }
@@ -922,7 +942,7 @@ export async function runDoctor(
       ? []
       : [
           deps.platform === "darwin"
-            ? await checkKeychain(deps)
+            ? await checkKeychain(deps, options.unlocking === true)
             : checkVault(deps),
         ]),
     ...(await checkGateVolumeIfNeeded(deps, config)),

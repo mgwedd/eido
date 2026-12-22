@@ -8,6 +8,8 @@
 // /api/gate and /api/core on its own origin), then starts gate, core and web in that order, each
 // once the one before answers. `--no-serve` leaves the routes out: backends only, no working UI.
 // `--background` returns once all three answer and leaves them running; stop them with stop.
+//   keychain  stores the gate keychain passphrase in the login keychain, so prod's gate unlocks
+//           its keychain at start (keychain-unlock.ts, macOS)
 //   doctor  read-only checks, each ok, warn or fail with the command that fixes it; exit 1 on a fail
 //   setup   creates the gate keychain if missing, asks for unset settings, writes stack.env, runs doctor
 //   gate    runs the gate's connect, enrol-code or passkeys script with the stack's gate environment
@@ -109,6 +111,7 @@ import {
   eventKitAgentStatusLine,
   readEventKitAgentState,
 } from "./eventkit-helper-agent.ts"
+import { storePassphrase, withKeychainUnlock } from "./keychain-unlock.ts"
 
 export type LaunchOptions = {
   logFile: string
@@ -163,7 +166,7 @@ export type Deps = {
 }
 
 const USAGE =
-  "usage: stack dev|prod|stop|status|doctor [--no-serve] [--background] | setup | bootstrap | install | uninstall | boot | heal | restart | gate assistant-link|connect|enrol-code|passkeys [args]"
+  "usage: stack dev|prod|stop|status|doctor [--no-serve] [--background] | setup | keychain | bootstrap | install | uninstall | boot | heal | restart | gate assistant-link|connect|enrol-code|passkeys [args]"
 
 export const GATE_SCRIPTS = [
   "assistant-link",
@@ -192,6 +195,7 @@ export type Parsed =
         | "status"
         | "doctor"
         | "setup"
+        | "keychain"
         | "bootstrap"
         | "install"
         | "uninstall"
@@ -210,6 +214,7 @@ export function parseArgs(argv: readonly string[]): Parsed | undefined {
   }
   if (
     command === "setup" ||
+    command === "keychain" ||
     command === "bootstrap" ||
     command === "install" ||
     command === "uninstall" ||
@@ -392,10 +397,16 @@ async function doctor(deps: Deps, flags: Flags): Promise<number> {
 }
 
 /** Doctor's failures that block a start. Ports are left to start's own check, which is stricter. */
-async function preflight(deps: Deps, flags: Flags): Promise<boolean> {
+async function preflight(
+  deps: Deps,
+  flags: Flags,
+  mode: Mode
+): Promise<boolean> {
   const checks = await runDoctor(doctorDeps(deps), {
     serve: flags.serve,
     quick: true,
+    // Only prod's gate unlocks its own keychain (#1380).
+    unlocking: mode === "prod",
   })
   // The stack runs without inference: a missing model or a stopped llama-server is the Admin
   // page's to fix (#628), so neither blocks a start. A model that fails its pin still does.
@@ -582,7 +593,7 @@ export async function isRunning(
 }
 
 async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
-  if (!(await preflight(deps, flags))) {
+  if (!(await preflight(deps, flags, mode))) {
     deps.err(
       "Nothing was started. Run pnpm stack:doctor for every check, or pnpm stack:setup."
     )
@@ -645,7 +656,11 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
   const { started, failure } = await launchInOrder(
     deps,
     config,
-    config.processes,
+    // Prod's gate unlocks its keychain from the passphrase `stack:keychain` stored (#1380). Not
+    // dev's: `node --watch` restarts the gate with its stdin already read.
+    mode === "prod"
+      ? config.processes.map((spec) => withKeychainUnlock(spec, deps))
+      : config.processes,
     mode,
     flags.background
   )
@@ -1181,6 +1196,8 @@ export async function main(
           : await firstCode(setUp, checked === 0)
         return issued === 0 ? checked : issued
       }
+      case "keychain":
+        return await storePassphrase(withSettings)
       case "bootstrap":
         if (isSplit(withSettings)) {
           deps.err(BOOTSTRAP_REFUSAL)
