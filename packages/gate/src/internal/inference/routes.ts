@@ -25,6 +25,7 @@ import {
   setInferenceRoutes,
 } from "./assignments"
 import type { RemoteInference } from "./proxy"
+import { passVendors } from "../pass/vendor-keys"
 import {
   prepareVendorKey,
   removeVendorKey,
@@ -93,15 +94,18 @@ const VENDORS: readonly InferenceVendor[] = Object.keys(
  * never put in the reply. A vault that cannot be read (locked keychain) is 503, not "no key".
  */
 export async function getInferenceCapabilities(
-  state: Pick<InferenceRouteState, "vault">
+  state: Pick<InferenceRouteState, "db" | "vault">
 ): Promise<Reply> {
   try {
+    // A vendor read from Proton Pass has a key when the owner signed where it is (ADR 0021).
+    const fromPass = passVendors(state.db)
     const keys = await Promise.all(
       VENDORS.map(async (vendor) => ({
         vendor,
         set:
-          state.vault !== undefined &&
-          (await state.vault.get(vendorKeyEntry(vendor))) !== undefined,
+          fromPass.has(vendor) ||
+          (state.vault !== undefined &&
+            (await state.vault.get(vendorKeyEntry(vendor))) !== undefined),
       }))
     )
     const body: GateInferenceCapabilities = {

@@ -119,6 +119,13 @@ import type { FileHelperConfig } from "./internal/files/file-helper"
 import { createFileReads } from "./internal/files/file-reads"
 import { assertFileHelperInstall } from "./internal/files/file-install"
 import { installFileHelperCopy } from "./internal/files/file-helper-copy"
+import {
+  installPassCli,
+  PASS_DIR,
+  passCliConfig,
+} from "./internal/pass/install"
+import { createPassCli } from "./internal/pass/pass-cli"
+import { vendorKey } from "./internal/pass/vendor-keys"
 import type { FileHelperCopy } from "./internal/files/file-helper-copy"
 import { devFlagFromEnv, FileVault } from "./internal/vault/file-vault"
 import { reportingLocks } from "./internal/vault/vault"
@@ -307,6 +314,8 @@ export type GateConfig = {
    * Unix socket, never another host, or `gateConfig` throws. Unused by buckets without it.
    */
   headroom?: HeadroomAddress
+  /** The owner's pinned Proton Pass CLI (ADR 0021); absent leaves Pass off. */
+  passCli?: { path: string; sha256: string }
   /** The gate vault the Admin page's connector secret routes seal into (#661). */
   vault?: VaultConfig
   /**
@@ -521,6 +530,9 @@ export function gateConfig(
     throw new Error("EIDO_FILE_HELPER_SHA256 must be a lowercase SHA-256 pin")
   if (fileHelperPath !== "" && !isAbsolute(fileHelperPath))
     throw new Error("EIDO_FILE_HELPER_PATH must be an absolute path")
+  const passCli = passCliConfig(env)
+  if (passCli !== undefined && vault === undefined)
+    throw new Error("EIDO_PASS_CLI_PATH needs a configured gate vault")
   const requireVault = (service: string): VaultConfig => {
     if (vault === undefined)
       throw new Error(
@@ -575,6 +587,7 @@ export function gateConfig(
     ...(fileHelperPath === ""
       ? {}
       : { fileHelper: { path: fileHelperPath, sha256: fileHelperSha256 } }),
+    ...(passCli === undefined ? {} : { passCli }),
     ...(vault === undefined ? {} : { vault, profileAudit: { vault, epoch } }),
     ...(vault?.kind === "keychain"
       ? {
@@ -821,6 +834,7 @@ export async function runGate(
   let assistantAgent: AssistantAgent | undefined
   let assistantWork: AssistantWork | undefined
   let helperCopy: FileHelperCopy | undefined
+  let passCopy: FileHelperCopy | undefined
   try {
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
     // Stored attendees are read from the calendar connector's sent record (#21, #290).
@@ -912,6 +926,15 @@ export async function runGate(
         config.fileHelper,
         config.dataDir
       )
+    }
+    if (config.passCli !== undefined) {
+      // The owner's own copy updates itself, so a pin that no longer matches is expected. Pass is
+      // then off until the pin is renewed; it is no reason for the gate not to start (ADR 0021).
+      passCopy = await installPassCli(
+        config.passCli,
+        join(config.dataDir, PASS_DIR)
+      )
+      if (passCopy === undefined) log("pass_cli_refused", {})
     }
     // No fallback: with a bridge configured, a call it cannot carry fails.
     const sessionBridge =
@@ -1059,8 +1082,26 @@ export async function runGate(
     // Policy is read through the getter, so only routes that use it are denied while a gate that
     // started locked waits for its checkpoint to verify.
     const gate = runningGate()
+    const passBinary = passCopy
+    const pass =
+      passBinary === undefined || secretVault === undefined
+        ? undefined
+        : createPassCli({
+            binary: () => passBinary.verified(),
+            vault: secretVault,
+            sessionDir: join(config.dataDir, PASS_DIR, "session"),
+          })
     const inference = createRemoteInference({
       db: gate.db,
+      vendorKey: (vendor) =>
+        vendorKey(
+          {
+            db: gate.db,
+            ...(secretVault === undefined ? {} : { vault: secretVault }),
+            ...(pass === undefined ? {} : { pass }),
+          },
+          vendor
+        ),
       ...(secretVault === undefined ? {} : { vault: secretVault }),
       sensitivity: () => gate.policy.sensitivity,
       headroom: config.headroom ?? headroomAddress({}),
@@ -1073,6 +1114,8 @@ export async function runGate(
       ...(google === undefined ? {} : { google }),
       ...(secretVault === undefined ? {} : { vault: secretVault }),
       ...(bridge === undefined ? {} : { bridge }),
+      ...(pass === undefined ? {} : { pass }),
+      passConfigured: config.passCli !== undefined,
       fileHelper: nativeFiles,
       files: fileReads,
       assistantSurfaces: config.assistant?.surfaces ?? [],
@@ -1266,6 +1309,7 @@ export async function runGate(
     checkpoint?.close()
     db.close()
     await helperCopy?.remove()
+    await passCopy?.remove()
     throw error
   }
   return {
@@ -1283,6 +1327,7 @@ export async function runGate(
       checkpoint?.close()
       db.close()
       await helperCopy?.remove()
+      await passCopy?.remove()
       log("stopped")
     },
   }

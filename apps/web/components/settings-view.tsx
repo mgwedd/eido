@@ -492,23 +492,39 @@ function PermissionsSection({ load }: { load: SettingsData["permissions"] }) {
       ) : (
         <SectionError load={load} what="Permissions" />
       )}
-      <ClaudeAccessRow />
+      <SignedPageRow
+        title="Claude access"
+        description="What Claude can see and propose through eido"
+        href="/settings/assistant"
+      />
+      <SignedPageRow
+        title="Proton Pass"
+        description="Model API keys eido reads from your Proton Pass"
+        href="/settings/pass"
+      />
     </Section>
   )
 }
 
-/** The way to the signed table of what Claude sees through eido (ADR 0019). */
-function ClaudeAccessRow() {
+/** The way to a page of settings the owner signs (ADR 0019, ADR 0021). */
+function SignedPageRow({
+  title,
+  description,
+  href,
+}: {
+  title: string
+  description: string
+  href: string
+}) {
   return (
     <div className="flex min-h-11 items-center justify-between gap-3">
       <span className="flex min-w-0 flex-col">
-        <span className="text-sm">Claude access</span>
-        <span className="text-xs text-muted-foreground">
-          What Claude can see and propose through eido
-        </span>
+        <span className="text-sm">{title}</span>
+        <span className="text-xs text-muted-foreground">{description}</span>
       </span>
       <Link
-        href="/settings/assistant"
+        href={href}
+        aria-label={`Edit ${title}`}
         className={`${buttonVariants({ variant: "outline" })} min-h-11 shrink-0`}
       >
         Edit

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GatePassSettings",
+  "description": "The owner-signed Proton Pass settings (ADR 0021): what this change does to the stored access token, the day the owner says it expires, and the vendor keys read from Pass. A signed change replaces it whole. It never holds the token or a key.",
+  "type": "object",
+  "properties": {
+    "token": {
+      "type": "string",
+      "enum": ["keep", "set", "remove"]
+    },
+    "tokenExpiresOn": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 10,
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "keys": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "$ref": "pass-key-reference.schema.json"
+      }
+    }
+  },
+  "required": ["token", "keys"],
+  "additionalProperties": false
+}

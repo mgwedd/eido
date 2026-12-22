@@ -10,6 +10,7 @@ import type {
   GateInferenceRemoteRequest,
   InferenceBucket,
   InferenceTaskKind,
+  InferenceVendor,
 } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
@@ -394,6 +395,8 @@ export type RemoteInferenceOptions = {
   db: DatabaseSync
   /** The gate vault that holds the vendor keys. */
   vault?: Vault
+  /** Finds a vendor's key for one call, where it is not simply in `vault` (ADR 0021). */
+  vendorKey?: (vendor: InferenceVendor) => Promise<string | undefined>
   /** The current sensitivity config; read per call because the owner can change it. */
   sensitivity: () => SensitivityConfig
   /** Where Headroom answers, for buckets with `headroomProxy`. */
@@ -583,7 +586,9 @@ export function createRemoteInference(
 
     let key: string | undefined
     try {
-      key = await options.vault?.get(vendorKeyEntry(provider.vendor))
+      key = await (options.vendorKey === undefined
+        ? options.vault?.get(vendorKeyEntry(provider.vendor))
+        : options.vendorKey(provider.vendor))
     } catch {
       key = undefined
     }

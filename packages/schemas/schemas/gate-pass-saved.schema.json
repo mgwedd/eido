@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GatePassSaved",
+  "description": "Response of POST /pass/complete: the signed settings replaced the stored ones.",
+  "type": "object",
+  "properties": {
+    "saved": {
+      "const": true
+    }
+  },
+  "required": ["saved"],
+  "additionalProperties": false
+}

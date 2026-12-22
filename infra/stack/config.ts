@@ -97,6 +97,9 @@ export const PASS_THROUGH = {
     // Native code runs in the gate only; local setup selects the installed binary and its pin.
     "EIDO_EVENTKIT_HELPER",
     "EIDO_EVENTKIT_HELPER_SHA256",
+    // Proton's `pass-cli`, which the gate runs to read a vendor's key (ADR 0021).
+    "EIDO_PASS_CLI_PATH",
+    "EIDO_PASS_CLI_SHA256",
     // Web Push turns on in the gate when a subject is set; it also needs the Keychain vault.
     "EIDO_PUSH_VAPID_SUBJECT",
     "EIDO_PUSH_WINDOW_MS",

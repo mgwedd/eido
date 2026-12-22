@@ -202,6 +202,20 @@ describe("gateConfig", () => {
       sha256: "a".repeat(64),
     })
   })
+  it("takes the Proton Pass CLI and its pin together, and only with a vault", () => {
+    const base = {
+      EIDO_GATE_DATA_DIR: "/d",
+      EIDO_GATE_SOCKET: "/d/gate.sock",
+      EIDO_GATE_CONTROL_SOCKET: "/d/control.sock",
+      EIDO_WEBAUTHN_RP_ID: WEBAUTHN.rpId,
+      EIDO_WEBAUTHN_ORIGIN: WEBAUTHN.origin,
+      EIDO_PASS_CLI_PATH: "/opt/pass-cli",
+    }
+    expect(() => gateConfig(base)).toThrow("must be set together")
+    expect(() =>
+      gateConfig({ ...base, EIDO_PASS_CLI_SHA256: "a".repeat(64) })
+    ).toThrow("needs a configured gate vault")
+  })
   it("takes the Google daily request budget from EIDO_GOOGLE_DAILY_REQUESTS and rejects anything but a positive integer", () => {
     const base = {
       EIDO_GATE_DATA_DIR: "/d",
@@ -921,6 +935,26 @@ describe("runGate", () => {
       runGate({ ...c, controlSocketPath: join(dir, "missing", "c.sock") })
     ).rejects.toThrow()
     expect(copies(c.dataDir)).toEqual([])
+  }, 60_000)
+
+  it("starts with Proton Pass off when its CLI no longer has the pinned bytes, and removes the copy it runs", async () => {
+    const source = join(realpathSync.native(dir), "pass-cli")
+    writeFileSync(source, "synthetic cli bytes", { mode: 0o700 })
+    const passCli = {
+      path: source,
+      sha256: createHash("sha256").update("synthetic cli bytes").digest("hex"),
+    }
+    const c: GateConfig = { ...config(), passCli }
+    const copies = () => readdirSync(join(c.dataDir, "proton-pass", "bin"))
+    const gate = await runGate(c)
+    expect(copies()).toHaveLength(1)
+    await gate.close()
+    expect(copies()).toEqual([])
+
+    writeFileSync(source, "an update of the cli")
+    const again = await runGate(c)
+    expect(copies()).toEqual([])
+    await again.close()
   }, 60_000)
 
   it("serves the phone listener on loopback TCP, by Host, below its base path", async () => {

@@ -1,0 +1,572 @@
+"use client"
+
+import { ArrowLeft } from "lucide-react"
+import Link from "next/link"
+import * as React from "react"
+
+import type {
+  GatePassSettings,
+  GatePassView,
+  InferenceVendor,
+} from "@eido/schemas"
+import { Badge } from "@eido/ui/components/badge"
+import { Button } from "@eido/ui/components/button"
+import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
+import { Input } from "@eido/ui/components/input"
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@eido/ui/components/native-select"
+import { VENDOR_LABELS } from "@/lib/admin/inference"
+import { outcomeMessage, type SettingsProposalState } from "@/lib/ask-settings"
+import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import type { ViewLoad } from "@/lib/owner-settings"
+import {
+  checkLine,
+  checkPass,
+  cleanToken,
+  CLI_MESSAGES,
+  DEFAULT_FIELD,
+  draftChanged,
+  draftFromSettings,
+  expiryNote,
+  isToken,
+  keepToken,
+  keysFromDraft,
+  listPassItems,
+  loadPass,
+  PASS_VENDORS,
+  signPass,
+  type PassCheckResult,
+  type PassDraft,
+  type PassItem,
+} from "@/lib/proton-pass"
+
+/** What a button last came to, under the card it is in. */
+export type Notice = { role: "status" | "alert"; text: string }
+
+function NoticeLine({ notice }: { notice: Notice | null }) {
+  if (notice === null) return null
+  return (
+    <p
+      role={notice.role}
+      className={
+        notice.role === "alert"
+          ? "text-sm text-destructive"
+          : "text-sm text-muted-foreground"
+      }
+    >
+      {notice.text}
+    </p>
+  )
+}
+
+function signingNotice(state: SettingsProposalState | undefined) {
+  if (state === undefined) return null
+  if (state.status === "signing")
+    return { role: "status", text: "Signing…" } as const
+  return outcomeMessage(state)
+}
+
+/**
+ * The access token's card. The token lives only in the uncontrolled password input and is read
+ * at send time; the field is emptied after every attempt that reached the passkey.
+ */
+function TokenCard({
+  view,
+  now,
+  busy,
+  notice,
+  onSave,
+  onRemove,
+}: {
+  view: GatePassView
+  now: number
+  busy: boolean
+  notice: Notice | null
+  onSave: (read: () => string, expiresOn: string) => Promise<void>
+  onRemove: () => void
+}) {
+  const id = React.useId()
+  const input = React.useRef<HTMLInputElement>(null)
+  const [expiresOn, setExpiresOn] = React.useState("")
+  const [problem, setProblem] = React.useState<string | null>(null)
+  const read = React.useCallback(() => input.current?.value ?? "", [])
+  const expiry = expiryNote(view.settings.tokenExpiresOn, now)
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    if (!isToken(cleanToken(read()))) {
+      setProblem("That is not a Proton Pass access token. It starts with pst_.")
+      return
+    }
+    if (expiresOn === "") {
+      setProblem("Give the expiry date you chose in Proton Pass.")
+      return
+    }
+    setProblem(null)
+    try {
+      await onSave(read, expiresOn)
+    } finally {
+      if (input.current) input.current.value = ""
+    }
+  }
+
+  return (
+    <Card role="group" aria-labelledby={`${id}-title`}>
+      <CardHeader className="flex flex-row items-center justify-between gap-3">
+        <h2 id={`${id}-title`} className="text-base font-semibold">
+          Access token
+        </h2>
+        <Badge variant={view.tokenSet ? "secondary" : "outline"}>
+          {view.tokenSet ? "Stored" : "None"}
+        </Badge>
+      </CardHeader>
+      <CardContent>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => void submit(event)}
+        >
+          <p className="text-sm text-muted-foreground">
+            Make one in Proton Pass for an agent, as a viewer of one vault that
+            holds only your model API keys. It is kept in the gate&apos;s vault
+            and never shown again.
+          </p>
+          {view.tokenSet ? (
+            <p
+              className={
+                expiry.urgent
+                  ? "text-sm text-destructive"
+                  : "text-sm text-muted-foreground"
+              }
+            >
+              {expiry.text}
+            </p>
+          ) : null}
+          <Field data-invalid={problem !== null || undefined}>
+            <FieldLabel htmlFor={`${id}-token`}>
+              {view.tokenSet ? "New access token" : "Access token"}
+            </FieldLabel>
+            <Input
+              ref={input}
+              id={`${id}-token`}
+              type="password"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              data-1p-ignore
+              data-lpignore="true"
+              disabled={busy}
+              aria-invalid={problem !== null || undefined}
+            />
+            <FieldDescription>Cleared once signed.</FieldDescription>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={`${id}-expiry`}>Expires on</FieldLabel>
+            <Input
+              id={`${id}-expiry`}
+              type="date"
+              value={expiresOn}
+              disabled={busy}
+              onChange={(event) => setExpiresOn(event.target.value)}
+            />
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" disabled={busy} className="min-h-11">
+              Sign and save token
+            </Button>
+            {view.tokenSet ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                className="min-h-11"
+                onClick={onRemove}
+              >
+                Remove the token
+              </Button>
+            ) : null}
+          </div>
+          <NoticeLine
+            notice={
+              problem === null ? notice : { role: "alert", text: problem }
+            }
+          />
+        </form>
+      </CardContent>
+    </Card>
+  )
+}
+
+const itemKey = (item: { shareId: string; itemId: string }) =>
+  `${item.shareId}/${item.itemId}`
+
+function VendorRow({
+  vendor,
+  picked,
+  items,
+  busy,
+  onPick,
+}: {
+  vendor: InferenceVendor
+  picked: PassDraft[InferenceVendor]
+  items: readonly PassItem[]
+  busy: boolean
+  onPick: (vendor: InferenceVendor, next: PassDraft[InferenceVendor]) => void
+}) {
+  const name = VENDOR_LABELS[vendor]
+  const fieldId = React.useId()
+  const listed = items.some(
+    (item) => picked !== undefined && itemKey(item) === itemKey(picked)
+  )
+  return (
+    <li className="flex flex-col gap-2 py-3">
+      <span className="text-sm font-medium">{name}</span>
+      <NativeSelect
+        aria-label={`Item with the ${name} key`}
+        value={picked === undefined ? "" : itemKey(picked)}
+        disabled={busy}
+        className="w-full [&_select]:min-h-11"
+        onChange={(event) => {
+          const item = items.find((i) => itemKey(i) === event.target.value)
+          onPick(
+            vendor,
+            item === undefined
+              ? undefined
+              : {
+                  shareId: item.shareId,
+                  itemId: item.itemId,
+                  title: item.title,
+                  field: picked?.field ?? DEFAULT_FIELD,
+                }
+          )
+        }}
+      >
+        <NativeSelectOption value="">Not from Proton Pass</NativeSelectOption>
+        {picked !== undefined && !listed ? (
+          <NativeSelectOption value={itemKey(picked)}>
+            {picked.title}
+          </NativeSelectOption>
+        ) : null}
+        {items.map((item) => (
+          <NativeSelectOption key={itemKey(item)} value={itemKey(item)}>
+            {`${item.title} (${item.vault})`}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+      {picked === undefined ? null : (
+        <Field>
+          <FieldLabel htmlFor={fieldId}>Field with the {name} key</FieldLabel>
+          <Input
+            id={fieldId}
+            value={picked.field}
+            maxLength={100}
+            disabled={busy}
+            onChange={(event) =>
+              onPick(vendor, { ...picked, field: event.target.value })
+            }
+          />
+        </Field>
+      )}
+    </li>
+  )
+}
+
+/** The page body for a given load, picks and notices; no fetching here. */
+function ProtonPassScreen({
+  load,
+  now,
+  draft,
+  items,
+  busy,
+  tokenNotice,
+  keysNotice,
+  results,
+  onSaveToken,
+  onRemoveToken,
+  onChoose,
+  onPick,
+  onSaveKeys,
+  onCheck,
+  onRetry,
+}: {
+  load: ViewLoad<GatePassView> | { status: "loading" }
+  now: number
+  draft: PassDraft
+  items: readonly PassItem[] | null
+  busy: boolean
+  tokenNotice: Notice | null
+  keysNotice: Notice | null
+  results: readonly PassCheckResult[] | null
+  onSaveToken: (read: () => string, expiresOn: string) => Promise<void>
+  onRemoveToken: () => void
+  onChoose: () => void
+  onPick: (vendor: InferenceVendor, next: PassDraft[InferenceVendor]) => void
+  onSaveKeys: () => void
+  onCheck: () => void
+  onRetry: () => void
+}) {
+  const keysId = React.useId()
+  if (load.status === "loading" || load.status === "expired")
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading Proton Pass…
+      </p>
+    )
+  if (load.status !== "ready")
+    return (
+      <div className="flex flex-col gap-3">
+        <p role="alert" className="text-sm text-destructive">
+          {load.status === "unreachable"
+            ? "The gate did not answer. Check that Tailscale is connected."
+            : "The Proton Pass settings could not be read."}
+        </p>
+        <Button
+          variant="outline"
+          onClick={onRetry}
+          className="min-h-11 self-start"
+        >
+          Retry
+        </Button>
+      </div>
+    )
+  const { view } = load
+  const changed = draftChanged(view.settings, draft)
+  const incomplete = keysFromDraft(draft).some((key) => key.field === "")
+  const canRead = view.cli === "ready" && view.tokenSet
+  return (
+    <>
+      <p className="text-sm text-muted-foreground">
+        eido can read a model vendor&apos;s API key from Proton Pass each time
+        it calls that vendor, instead of keeping a copy. Only the gate sees the
+        key; Claude never does. Every change here is signed with your passkey.
+      </p>
+      {view.cli === "ready" ? null : (
+        <p role="alert" className="text-sm text-destructive">
+          {CLI_MESSAGES[view.cli]}
+        </p>
+      )}
+      {view.verified ? null : (
+        <p role="alert" className="text-sm text-destructive">
+          The stored settings could not be verified, so nothing is read from
+          Proton Pass. Sign them again.
+        </p>
+      )}
+      <TokenCard
+        view={view}
+        now={now}
+        busy={busy}
+        notice={tokenNotice}
+        onSave={onSaveToken}
+        onRemove={onRemoveToken}
+      />
+      <Card role="group" aria-labelledby={keysId}>
+        <CardHeader>
+          <h2 id={keysId} className="text-base font-semibold">
+            Model API keys
+          </h2>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <p className="text-sm text-muted-foreground">
+            A vendor read from Proton Pass never uses the key typed into eido.
+            If Proton Pass cannot be read, the request runs on this Mac&apos;s
+            own model.
+          </p>
+          <Button
+            variant="outline"
+            disabled={busy || !canRead}
+            className="min-h-11 self-start"
+            onClick={onChoose}
+          >
+            {items === null ? "Choose from Proton Pass" : "Reload the list"}
+          </Button>
+          {items?.length === 0 ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              The token sees no items. Grant it a whole vault in Proton Pass.
+            </p>
+          ) : null}
+          <ul className="flex flex-col divide-y divide-border">
+            {PASS_VENDORS.map((vendor) => (
+              <VendorRow
+                key={vendor}
+                vendor={vendor}
+                picked={draft[vendor]}
+                items={items ?? []}
+                busy={busy}
+                onPick={onPick}
+              />
+            ))}
+          </ul>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={busy || !changed || incomplete}
+              className="min-h-11"
+              onClick={onSaveKeys}
+            >
+              Sign and save
+            </Button>
+            <Button
+              variant="outline"
+              disabled={
+                busy || changed || !canRead || view.settings.keys.length === 0
+              }
+              className="min-h-11"
+              onClick={onCheck}
+            >
+              Test
+            </Button>
+          </div>
+          <NoticeLine notice={keysNotice} />
+          {results === null ? null : (
+            <ul role="status" className="flex flex-col gap-1 text-sm">
+              {results.map((result) => (
+                <li
+                  key={result.vendor}
+                  className={
+                    result.status === "ok"
+                      ? "text-muted-foreground"
+                      : "text-destructive"
+                  }
+                >
+                  {checkLine(result)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+    </>
+  )
+}
+
+/** Loads the view, keeps the owner's picks, and signs each change. */
+function useProtonPass() {
+  const [load, setLoad] = React.useState<
+    ViewLoad<GatePassView> | { status: "loading" }
+  >({ status: "loading" })
+  const [now] = React.useState(() => Date.now())
+  const [draft, setDraft] = React.useState<PassDraft>({})
+  const [items, setItems] = React.useState<readonly PassItem[] | null>(null)
+  const [results, setResults] = React.useState<
+    readonly PassCheckResult[] | null
+  >(null)
+  const [busy, setBusy] = React.useState(false)
+  const [tokenNotice, setTokenNotice] = React.useState<Notice | null>(null)
+  const [keysNotice, setKeysNotice] = React.useState<Notice | null>(null)
+  const [attempt, setAttempt] = React.useState(0)
+
+  React.useEffect(() => {
+    const controller = new AbortController()
+    void loadPass(controller.signal)
+      .then((next) => {
+        if (next.status === "expired") {
+          window.location.replace(expiredUnlockUrl(window.location.pathname))
+          return
+        }
+        if (next.status === "ready")
+          setDraft(draftFromSettings(next.view.settings))
+        setLoad(next)
+      })
+      .catch(() => {
+        // Aborted on unmount; nothing to show.
+      })
+    return () => controller.abort()
+  }, [attempt])
+
+  async function sign(
+    settings: GatePassSettings,
+    show: (notice: Notice | null) => void,
+    readToken?: () => string
+  ) {
+    setBusy(true)
+    setTokenNotice(null)
+    setKeysNotice(null)
+    setResults(null)
+    show(signingNotice({ status: "signing" }))
+    const outcome = await signPass(settings, readToken)
+    show(signingNotice(outcome))
+    setBusy(false)
+    if (outcome.status === "saved") setAttempt((n) => n + 1)
+  }
+
+  /** Runs a read that may ask for the passkey, and shows why when it did not work. */
+  async function read<T>(
+    work: () => Promise<
+      { status: "ok"; value: T } | { status: "failed"; message: string }
+    >,
+    done: (value: T) => void
+  ) {
+    setBusy(true)
+    setResults(null)
+    setKeysNotice({ role: "status", text: "Asking Proton Pass…" })
+    const outcome = await work()
+    setBusy(false)
+    setKeysNotice(
+      outcome.status === "ok" ? null : { role: "alert", text: outcome.message }
+    )
+    if (outcome.status === "ok") done(outcome.value)
+  }
+
+  const settings: GatePassSettings =
+    load.status === "ready" ? load.view.settings : { token: "keep", keys: [] }
+  return {
+    load,
+    now,
+    draft,
+    items,
+    busy,
+    tokenNotice,
+    keysNotice,
+    results,
+    onSaveToken: (readToken: () => string, expiresOn: string) =>
+      sign(
+        { token: "set", tokenExpiresOn: expiresOn, keys: settings.keys },
+        setTokenNotice,
+        readToken
+      ),
+    onRemoveToken: () => {
+      setItems(null)
+      void sign({ token: "remove", keys: [] }, setTokenNotice)
+    },
+    onChoose: () =>
+      void read(listPassItems, (listed) => setItems(listed.items)),
+    onPick: (vendor: InferenceVendor, next: PassDraft[InferenceVendor]) => {
+      setKeysNotice(null)
+      setResults(null)
+      setDraft((current) => ({ ...current, [vendor]: next }))
+    },
+    onSaveKeys: () => void sign(keepToken(settings, draft), setKeysNotice),
+    onCheck: () =>
+      void read(checkPass, (checked) => setResults(checked.results)),
+    onRetry: () => {
+      setLoad({ status: "loading" })
+      setAttempt((n) => n + 1)
+    },
+  }
+}
+
+function ProtonPassView() {
+  const state = useProtonPass()
+  return (
+    <>
+      <header className="flex flex-col gap-1">
+        <Link
+          href="/settings"
+          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft aria-hidden className="size-4" />
+          Settings
+        </Link>
+        <h1 className="text-xl font-semibold tracking-tight">Proton Pass</h1>
+      </header>
+      <div className="flex max-w-2xl flex-col gap-4">
+        <ProtonPassScreen {...state} />
+      </div>
+    </>
+  )
+}
+
+export { ProtonPassScreen, ProtonPassView }

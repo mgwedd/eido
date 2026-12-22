@@ -1,0 +1,100 @@
+import type { DatabaseSync } from "node:sqlite"
+import type {
+  GatePassCheck,
+  InferenceVendor,
+  PassKeyReference,
+} from "@eido/schemas"
+import { append } from "../audit"
+import { payloadHash } from "../canonical"
+import { vendorKeyEntry } from "../inference/vendor-key"
+import type { Vault } from "../vault/vault"
+import { PassError } from "./pass-cli"
+import type { PassCli } from "./pass-cli"
+import { passSettings } from "./settings"
+
+// Where a model vendor's API key comes from for one call (ADR 0021): the item the owner signed in
+// Proton Pass, or the gate's vault when they signed none for that vendor. The two never stand in
+// for each other: once a vendor is read from Pass, a failure there means no key, not an older one.
+
+/** The same rule as a key typed on the settings page: printable, no spaces. */
+const API_KEY = /^[!-~]{8,512}$/
+
+type CheckStatus = GatePassCheck["results"][number]["status"]
+
+export type VendorKeySource = {
+  db: DatabaseSync
+  vault?: Vault
+  pass?: PassCli
+}
+
+const reasonFor = (vendor: InferenceVendor) =>
+  `eido gate: the ${vendor} API key, for a model call`
+
+/** Reads one signed reference and writes its audit row: which reference and a word, never the value. */
+async function readKey(
+  { db, pass }: VendorKeySource,
+  reference: PassKeyReference,
+  reason: string
+): Promise<{ status: CheckStatus; key?: string }> {
+  let found: { status: CheckStatus; key?: string }
+  if (pass === undefined) found = { status: "cli_unavailable" }
+  else
+    try {
+      const key = await pass.read(reference, reason)
+      found = API_KEY.test(key)
+        ? { status: "ok", key }
+        : { status: "not_a_key" }
+    } catch (error) {
+      found = {
+        status: error instanceof PassError ? error.code : "not_readable",
+      }
+    }
+  append(db, {
+    actor: "gate",
+    action: "pass.read",
+    target: reference.vendor,
+    detailHash: payloadHash({
+      referenceHash: payloadHash(reference),
+      status: found.status,
+    }),
+  })
+  return found
+}
+
+/** The key for one call to `vendor`, or undefined when there is none to use. */
+export async function vendorKey(
+  source: VendorKeySource,
+  vendor: InferenceVendor
+): Promise<string | undefined> {
+  // A settings row that does not verify throws, and the caller then has no key.
+  const reference = passSettings
+    .approved(source.db)
+    .keys.find((entry) => entry.vendor === vendor)
+  if (reference === undefined) return source.vault?.get(vendorKeyEntry(vendor))
+  return (await readKey(source, reference, reasonFor(vendor))).key
+}
+
+/** The vendors read from Pass. None when the settings do not verify, since no key is read then. */
+export function passVendors(db: DatabaseSync): ReadonlySet<InferenceVendor> {
+  try {
+    return new Set(passSettings.approved(db).keys.map((entry) => entry.vendor))
+  } catch {
+    return new Set()
+  }
+}
+
+/** Reads every signed reference once and says, in a word each, how it went. */
+export async function checkPassKeys(
+  source: VendorKeySource
+): Promise<GatePassCheck> {
+  const results: GatePassCheck["results"] = []
+  for (const reference of passSettings.approved(source.db).keys) {
+    const { status } = await readKey(
+      source,
+      reference,
+      `eido gate: testing that the ${reference.vendor} API key can be read`
+    )
+    results.push({ vendor: reference.vendor, status })
+  }
+  return { results }
+}

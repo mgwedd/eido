@@ -359,6 +359,15 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      payload_hash TEXT NOT NULL,
      approval_id TEXT NOT NULL REFERENCES control_approvals(id)
    ) STRICT;`,
+  // The owner-signed Proton Pass settings (ADR 0021): which vendor keys are read from Pass. Read
+  // only after their policy.set approval on target proton-pass, its audit row and the chain
+  // verify, and only if it is the latest. Holds no token and no key.
+  `CREATE TABLE approved_proton_pass (
+     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+     payload_json TEXT NOT NULL,
+     payload_hash TEXT NOT NULL,
+     approval_id TEXT NOT NULL REFERENCES control_approvals(id)
+   ) STRICT;`,
 ]
 
 function userVersion(db: DatabaseSync): number {

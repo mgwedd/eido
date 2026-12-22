@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PassKeyReference",
+  "description": "One model vendor's API key kept in Proton Pass (ADR 0021): which item and field hold it, by id. A name can match several items, so none is accepted. title is what the owner saw when they picked it, shown back to them and never used to find the item.",
+  "type": "object",
+  "properties": {
+    "vendor": {
+      "$ref": "inference-vendor.schema.json"
+    },
+    "shareId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9_=-]+$"
+    },
+    "itemId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9_=-]+$"
+    },
+    "field": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  },
+  "required": ["vendor", "shareId", "itemId", "field", "title"],
+  "additionalProperties": false
+}
