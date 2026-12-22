@@ -13,7 +13,12 @@ import type { AssistantSurface, GateThingsTodoItem } from "@eido/schemas"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import { getConnectorHealth } from "../connector-health"
 import type { Handler, Reply } from "../http"
-import { intentStatus, pendingIntents, propose } from "../intents"
+import {
+  intentStatus,
+  pendingIntents,
+  propose,
+  remoteIntentStatus,
+} from "../intents"
 import type { Policy } from "../policy"
 import { isDeterministicSensitive } from "../sensitivity"
 import { THINGS_CONNECTOR } from "../things/things-routes"
@@ -32,6 +37,7 @@ import type { Args } from "./args"
 import { ASK_LOCAL_PER_HOUR, askLocal, QUESTION_MAX } from "./answers"
 import type { WithheldReason } from "./answers"
 import { REPLY_TRACKING_MAX_LIMIT, replyTracking } from "./replies"
+import { MAX_PENDING_ASKS } from "./work"
 import type { AssistantWork } from "./work"
 
 // The remote assistant connector's tools (#1186, ADR 0018), each in the narrowest shape its
@@ -93,6 +99,8 @@ export type AssistantTool = {
   connector?: string
   /** Calls per hour for this tool, on top of the server's limit across all tools. */
   perHour?: number
+  /** Calls of this tool that may run at once; one more is refused as busy. */
+  maxParallel?: number
   run: (args: Args, context: AssistantContext) => Promise<ToolResult>
 }
 
@@ -179,6 +187,13 @@ const DAY_MS = 86_400_000
 const MAX_CALENDARS = 50
 const MAX_LISTED = 200
 const MAX_NOTES = 4000
+const MAX_STATUS_IDS = 20
+const MAX_CHECKLIST = 50
+/**
+ * How long a proposal that runs under the owner's policy is waited for, well under the relay's
+ * 60 s limit on one call.
+ */
+export const POLICY_WAIT_MS = 20_000
 const THINGS_LISTS = [
   "Today",
   "Inbox",
@@ -571,7 +586,8 @@ async function remindersList(
   if (parsed === undefined)
     return failed("Reminders returned an unexpected list")
   const reminders: Record<string, unknown>[] = []
-  for (const list of parsed.slice(0, MAX_CALENDARS)) {
+  const readLists = parsed.slice(0, MAX_CALENDARS)
+  for (const list of readLists) {
     const answer = await read(context, "/apple/reminders", {
       listId: list.id,
       completedSince: new Date(context.now()).toISOString(),
@@ -598,6 +614,9 @@ async function remindersList(
   return {
     outcome: "ok",
     value: {
+      lists: readLists
+        .filter((list) => !sensitive(context, [list.title]))
+        .map((list) => ({ id: list.id, title: list.title })),
       reminders: shown,
       ...(reminders.length > shown.length
         ? { truncated: reminders.length - shown.length }
@@ -634,6 +653,16 @@ async function proposal(
       outcome: "refused",
       message: `eido refused this proposal: ${result.errors[0] ?? result.code}`,
     }
+  if (result.duplicate === true)
+    return {
+      outcome: "ok",
+      value: {
+        proposalId: result.intentId,
+        state: result.state,
+        duplicate: true,
+        next: `This same proposal was already waiting, so nothing new was queued. ${WAITS}`,
+      },
+    }
   if (result.tier !== "auto" || context.execute === undefined) {
     context.notifyPending?.()
     return {
@@ -642,18 +671,35 @@ async function proposal(
     }
   }
   // The owner's signed policy lets this reversible kind run without a passkey.
-  await context.execute(result.intentId)
+  const finished = await withinPolicyWait(context.execute(result.intentId))
   const state = intentStatus(context.db, result.intentId)?.state ?? result.state
   return {
     outcome: "ok",
     value: {
       proposalId: result.intentId,
       state,
-      next:
-        state === "executed"
+      next: !finished
+        ? "Approved under the owner's policy and still running. Check proposal_status with this proposalId; do not propose it again."
+        : state === "executed"
           ? "Done under the owner's policy for this kind; it can be undone in eido."
-          : "The owner's policy let this run without a passkey, but it has not finished; eido shows why.",
+          : "The owner's policy let this run without a passkey, but it has not finished; check proposal_status, and eido shows why.",
     },
+  }
+}
+
+/**
+ * Whether `running` ended within POLICY_WAIT_MS. It keeps running if not; a failure after that
+ * is recorded by the executor on the intent, which proposal_status reads.
+ */
+async function withinPolicyWait(running: Promise<unknown>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), POLICY_WAIT_MS)
+  })
+  try {
+    return await Promise.race([running.then(() => true as const), late])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -689,6 +735,46 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
           waiting: pending.length,
           byKind,
           oldestAt: pending[0]?.createdAt ?? null,
+        },
+      })
+    },
+  },
+  {
+    name: "proposal_status",
+    surface: "proposals",
+    group: "proposals",
+    sensitivity: "low",
+    title: "Proposal status",
+    description:
+      "What became of proposals you made, by proposalId: pending (waits for the owner), approved (not finished), executed, rejected or failed, with a reason code when there is one. edited means the owner changed it before deciding; the state is the changed one's. An id this connector did not propose reads as unknown. No content.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        proposalIds: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_STATUS_IDS,
+          items: { type: "string", minLength: 1, maxLength: 64 },
+        },
+      },
+      required: ["proposalIds"],
+      additionalProperties: false,
+    },
+    readOnly: true,
+    run: (args, context) => {
+      onlyKeys(args, ["proposalIds"])
+      const ids = optionalTextList(args, "proposalIds", MAX_STATUS_IDS, 64)
+      if (ids === undefined || ids.length === 0)
+        throw new ArgumentError("proposalIds is required")
+      return Promise.resolve({
+        outcome: "ok",
+        value: {
+          proposals: ids.map((proposalId) => ({
+            proposalId,
+            ...(remoteIntentStatus(context.db, proposalId) ?? {
+              state: "unknown",
+            }),
+          })),
         },
       })
     },
@@ -752,6 +838,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     },
     readOnly: true,
     perHour: ASK_LOCAL_PER_HOUR,
+    maxParallel: MAX_PENDING_ASKS,
     run: (args, context) =>
       askLocal(args, context.work, context.policy.sensitivity),
   },
@@ -830,7 +917,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     sensitivity: "low",
     title: "Open reminders",
     description:
-      "Open Apple Reminders: id, title, due time and list. Notes are never included, and reminders the owner's sensitivity rules flag are withheld.",
+      "Open Apple Reminders: id, title, due time and list, and the reminder lists by id and title, empty ones too. Notes are never included, and reminders and lists the owner's sensitivity rules flag are withheld.",
     inputSchema: NO_ARGS,
     readOnly: true,
     run: remindersList,
@@ -1024,13 +1111,47 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
           maxItems: 10,
           items: { type: "string", minLength: 1, maxLength: 100 },
         },
+        project: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description: "A project id from things_projects; not with area",
+        },
+        area: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description: "An area id from things_areas_tags; not with project",
+        },
+        checklist: {
+          type: "array",
+          maxItems: MAX_CHECKLIST,
+          items: { type: "string", minLength: 1, maxLength: 200 },
+        },
       },
       required: ["title"],
       additionalProperties: false,
     },
     readOnly: false,
     run: (args, context) => {
-      onlyKeys(args, ["title", "notes", "when", "deadline", "tags"])
+      onlyKeys(args, [
+        "title",
+        "notes",
+        "when",
+        "deadline",
+        "tags",
+        "project",
+        "area",
+        "checklist",
+      ])
+      const project = optionalText(args, "project", ID)
+      const area = optionalText(args, "area", ID)
+      // Refused here: the writer would only refuse it after the owner had approved it.
+      if (project !== undefined && area !== undefined)
+        throw new ArgumentError(
+          "a to-do goes in a project or an area, not both"
+        )
+      const checklist = optionalTextList(args, "checklist", MAX_CHECKLIST, 200)
       const notes = optionalText(args, "notes", { max: 2000 })
       const when = optionalText(args, "when", WHEN)
       const deadline = optionalText(args, "deadline", {
@@ -1048,6 +1169,9 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
           ...(when === undefined ? {} : { when }),
           ...(deadline === undefined ? {} : { deadline }),
           ...(tags === undefined ? {} : { tags }),
+          ...(project === undefined ? {} : { project }),
+          ...(area === undefined ? {} : { area }),
+          ...(checklist === undefined ? {} : { checklist }),
         },
         context
       )

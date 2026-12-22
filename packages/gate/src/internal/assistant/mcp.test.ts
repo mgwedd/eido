@@ -36,25 +36,32 @@ afterEach(() => {
 
 function server(
   surfaces: AssistantSurface[] = ["status"],
-  options: { locked?: boolean; work?: AssistantWork } = {}
+  options: {
+    locked?: boolean
+    work?: AssistantWork
+    clock?: () => number
+  } = {}
 ) {
   current = setup()
   const s = current
   return {
     db: s.db,
-    server: createAssistantServer({
-      grants: () => grantedTools(s.db, surfaces),
-      context: () => {
-        if (options.locked === true) throw new Error("checkpoint denied")
-        return {
-          db: s.db,
-          policy: s.policy,
-          now: () => 0,
-          dataPlane: () => ({ status: 404, body: {} }),
-          ...(options.work === undefined ? {} : { work: options.work }),
-        }
+    server: createAssistantServer(
+      {
+        grants: () => grantedTools(s.db, surfaces),
+        context: () => {
+          if (options.locked === true) throw new Error("checkpoint denied")
+          return {
+            db: s.db,
+            policy: s.policy,
+            now: () => 0,
+            dataPlane: () => ({ status: 404, body: {} }),
+            ...(options.work === undefined ? {} : { work: options.work }),
+          }
+        },
       },
-    }),
+      options.clock
+    ),
   }
 }
 
@@ -536,5 +543,97 @@ describe("message shape", () => {
     expect(result(await s.handle(request(1, "initialize")))).toMatchObject({
       protocolVersion: "2025-06-18",
     })
+  })
+})
+
+describe("refusals a client can act on", () => {
+  const text = (reply: Record<string, unknown>) =>
+    JSON.stringify(reply["content"])
+
+  it("says how long until the call limit opens again", async () => {
+    let at = 1000
+    const { server: s } = server(["status"], { clock: () => at })
+    for (let i = 0; i < CALL_LIMIT; i += 1)
+      await s.handle(request(i, "tools/call", { name: "connector_health" }))
+    at += 45_000
+    const reply = result(
+      await s.handle(request(999, "tools/call", { name: "connector_health" }))
+    )
+    expect(text(reply)).toContain("retry after 15 seconds")
+  })
+
+  it("says how long until a tool's hourly limit opens again", async () => {
+    let at = 0
+    const work: AssistantWork = {
+      ask: () => Promise.resolve({ status: "answered", answer: "Fine." }),
+      route: () => undefined,
+      stop: () => undefined,
+    }
+    const { server: s, db } = server(["answers"], { work, clock: () => at })
+    const table = { tools: [{ name: "ask_local", enabled: true }] }
+    setAssistantAccess(
+      db,
+      table,
+      controlAuthorization(db, prepareAssistantAccess(db, table))
+    )
+    const ask = (id: number) =>
+      s.handle(
+        request(id, "tools/call", {
+          name: "ask_local",
+          arguments: { question: "When?" },
+        })
+      )
+    for (let i = 0; i < ASK_LOCAL_PER_HOUR; i += 1) await ask(i)
+    at += 600_000
+    expect(text(result(await ask(999)))).toContain("retry after 3000 seconds")
+  })
+
+  it("calls a third parallel question busy, and takes it once one has answered", async () => {
+    const answers: ((body: unknown) => void)[] = []
+    const work: AssistantWork = {
+      ask: () => new Promise((resolve) => answers.push(resolve)),
+      route: () => undefined,
+      stop: () => undefined,
+    }
+    const { server: s, db } = server(["answers"], { work })
+    const table = { tools: [{ name: "ask_local", enabled: true }] }
+    setAssistantAccess(
+      db,
+      table,
+      controlAuthorization(db, prepareAssistantAccess(db, table))
+    )
+    const ask = (id: number) =>
+      s.handle(
+        request(id, "tools/call", {
+          name: "ask_local",
+          arguments: { question: "When?" },
+        })
+      )
+    const first = ask(1)
+    const second = ask(2)
+    const third = result(await ask(3))
+    expect(third["isError"]).toBe(true)
+    expect(text(third)).toContain("busy")
+    expect(auditRows(db).at(-1)?.action).toBe("assistant.tool_call.busy")
+    expect(answers).toHaveLength(2)
+    answers[0]?.({ status: "answered", answer: "Friday." })
+    await first
+    const fourth = ask(4)
+    expect(answers).toHaveLength(3)
+    for (const answer of answers.slice(1))
+      answer({ status: "answered", answer: "Friday." })
+    expect(result(await fourth)["isError"]).toBeUndefined()
+    await second
+  })
+})
+
+describe("the server instructions", () => {
+  it("point to proposal_status and connector_health", async () => {
+    const { server: s } = server()
+    const instructions = result(await s.handle(request(1, "initialize")))[
+      "instructions"
+    ]
+    expect(instructions).toContain("proposal_status")
+    expect(instructions).toContain("connector_health")
   })
 })

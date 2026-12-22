@@ -1,9 +1,15 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
 import type { AssistantSurface, ConnectorManifest } from "@eido/schemas"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import type { GateRequest, Reply } from "../http"
-import { intentStatus } from "../intents"
+import {
+  decidePending,
+  editIntent,
+  intentStatus,
+  propose,
+  transition,
+} from "../intents"
 import {
   auditRows,
   CALENDAR_OPS,
@@ -15,7 +21,12 @@ import {
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { ArgumentError } from "./args"
-import { ASSISTANT_TOOLS, enabledTools, REMOTE_RATIONALE } from "./tools"
+import {
+  ASSISTANT_TOOLS,
+  enabledTools,
+  POLICY_WAIT_MS,
+  REMOTE_RATIONALE,
+} from "./tools"
 import type { AssistantContext, ToolResult } from "./tools"
 
 const NOW = Date.parse("2026-12-12T10:00:00.000Z")
@@ -119,6 +130,7 @@ describe("enabledTools", () => {
     expect(names(["replies"])).toEqual(["reply_tracking"])
     expect(names(["answers"])).toEqual(["ask_local"])
     expect(names(["proposals"])).toEqual([
+      "proposal_status",
       "propose_things_todo",
       "propose_things_schedule",
       "propose_things_complete",
@@ -577,6 +589,7 @@ describe("reminders_list", () => {
     })
     const result = value(await run("reminders_list", {}, ctx))
     expect(result).toEqual({
+      lists: [{ id: "l1", title: "Errands" }],
       reminders: [
         {
           id: "r1",
@@ -1256,5 +1269,208 @@ describe("calendar_list and event proposals", () => {
       )
     ).rejects.toThrow(/ISO 8601/)
     expect(requests).toEqual([])
+  })
+})
+
+const todoProposal = async (
+  ctx: AssistantContext,
+  title = "Book flights"
+): Promise<string> =>
+  String(value(await run("propose_things_todo", { title }, ctx))["proposalId"])
+
+const statuses = async (ctx: AssistantContext, ...proposalIds: string[]) =>
+  value(await run("proposal_status", { proposalIds }, ctx))["proposals"]
+
+describe("proposal_status", () => {
+  it("follows each of the assistant's proposals through the owner's decision, with codes only", async () => {
+    const { context: ctx } = context()
+    const waiting = await todoProposal(ctx, "Waiting")
+    const rejected = await todoProposal(ctx, "Rejected")
+    const done = await todoProposal(ctx, "Done")
+    const broken = await todoProposal(ctx, "Broken")
+    decidePending(ctx.db, rejected, "rejected", "approver", {
+      reason: "not_needed",
+    })
+    for (const id of [done, broken])
+      decidePending(ctx.db, id, "approved", "approver")
+    transition(ctx.db, done, "executed", "executor")
+    transition(ctx.db, broken, "failed", "executor", "Upstream said: Waiting")
+    expect(await statuses(ctx, waiting, rejected, done, broken)).toEqual([
+      { proposalId: waiting, state: "pending" },
+      { proposalId: rejected, state: "rejected", reason: "not_needed" },
+      { proposalId: done, state: "executed" },
+      // Text that is not a code never leaves the gate.
+      { proposalId: broken, state: "failed" },
+    ])
+  })
+
+  it("reports an edited proposal as the one that replaced it", async () => {
+    const { context: ctx } = context()
+    // A kind policy already holds for approval: an edit must not change the tier.
+    const original = String(
+      value(await run("propose_things_complete", { id: "t1" }, ctx))[
+        "proposalId"
+      ]
+    )
+    const edited = editIntent(
+      ctx.db,
+      ctx.policy,
+      original,
+      { kind: "things.complete_todo", args: { id: "t2" } },
+      "approver"
+    )
+    if (!edited.ok) throw new Error(edited.code)
+    decidePending(ctx.db, edited.intentId, "approved", "approver")
+    expect(await statuses(ctx, original)).toEqual([
+      { proposalId: original, state: "approved", edited: true },
+    ])
+  })
+
+  it("answers for an intent it did not propose exactly as for one that does not exist", async () => {
+    const { context: ctx } = context()
+    await todoProposal(ctx)
+    const local = propose(ctx.db, ctx.policy, {
+      intent: { kind: "things.complete_todo", args: { id: "t1" } },
+      origin: "reactive",
+      // The note on the card is not what marks a proposal as the assistant's.
+      rationale: REMOTE_RATIONALE,
+    })
+    if (!local.ok) throw new Error(local.code)
+    expect(await statuses(ctx, local.intentId, "no-such-id")).toEqual([
+      { proposalId: local.intentId, state: "unknown" },
+      { proposalId: "no-such-id", state: "unknown" },
+    ])
+  })
+
+  it("needs at least one id", async () => {
+    const { context: ctx } = context()
+    await expect(run("proposal_status", {}, ctx)).rejects.toThrow(
+      /proposalIds is required/
+    )
+    await expect(
+      run("proposal_status", { proposalIds: [] }, ctx)
+    ).rejects.toThrow(/proposalIds is required/)
+  })
+})
+
+describe("a repeated proposal", () => {
+  it("returns the one already waiting and does not notify again", async () => {
+    const { context: ctx, notified } = context()
+    const first = await todoProposal(ctx)
+    expect(
+      value(await run("propose_things_todo", { title: "Book flights" }, ctx))
+    ).toMatchObject({ proposalId: first, state: "pending", duplicate: true })
+    expect(notified()).toBe(1)
+    expect(await todoProposal(ctx, "Book a hotel")).not.toBe(first)
+    expect(notified()).toBe(2)
+  })
+
+  it("queues again once the first is decided", async () => {
+    const { context: ctx } = context()
+    const first = await todoProposal(ctx)
+    decidePending(ctx.db, first, "rejected", "approver")
+    expect(await todoProposal(ctx)).not.toBe(first)
+  })
+
+  it("does not answer with an identical intent eido itself queued", async () => {
+    const { context: ctx } = context()
+    const local = propose(ctx.db, ctx.policy, {
+      intent: { kind: "things.complete_todo", args: { id: "t1" } },
+      origin: "reactive",
+    })
+    if (!local.ok) throw new Error(local.code)
+    const remote = value(
+      await run("propose_things_complete", { id: "t1" }, ctx)
+    )
+    expect(remote["proposalId"]).not.toBe(local.intentId)
+    expect(remote).not.toHaveProperty("duplicate")
+  })
+})
+
+describe("a slow run under the owner's policy", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("stops waiting and says to check proposal_status", async () => {
+    vi.useFakeTimers()
+    const { context: ctx } = context()
+    let answered: ToolResult | undefined
+    void run(
+      "propose_things_todo",
+      { title: "Book flights" },
+      {
+        ...ctx,
+        approval: "policy",
+        execute: () => new Promise(() => undefined),
+      }
+    ).then((result) => {
+      answered = result
+    })
+    await vi.advanceTimersByTimeAsync(POLICY_WAIT_MS - 1)
+    expect(answered).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    if (answered === undefined) throw new Error("still waiting")
+    expect(value(answered)["state"]).toBe("approved")
+    expect(value(answered)["next"]).toContain("proposal_status")
+    expect(POLICY_WAIT_MS).toBeLessThan(60_000)
+  })
+})
+
+describe("a to-do in a project with a checklist", () => {
+  it("carries project or area and the checklist into the intent", async () => {
+    const { context: ctx } = context()
+    const payloadOf = async (args: Record<string, unknown>) => {
+      const id = value(await run("propose_things_todo", args, ctx))[
+        "proposalId"
+      ]
+      const row = ctx.db
+        .prepare("SELECT payload_json FROM intents WHERE id = ?")
+        .get(String(id))
+      return JSON.parse(String(row?.["payload_json"])) as unknown
+    }
+    expect(
+      await payloadOf({ title: "Pack", project: "p1", checklist: ["Socks"] })
+    ).toMatchObject({
+      args: { title: "Pack", project: "p1", checklist: ["Socks"] },
+    })
+    expect(await payloadOf({ title: "Tidy", area: "a1" })).toMatchObject({
+      args: { area: "a1" },
+    })
+  })
+
+  it("refuses a project and an area together before anything is queued", async () => {
+    const { context: ctx } = context()
+    await expect(
+      run(
+        "propose_things_todo",
+        { title: "Pack", project: "p1", area: "a1" },
+        ctx
+      )
+    ).rejects.toThrow(/project or an area, not both/)
+    expect(ctx.db.prepare("SELECT COUNT(*) AS n FROM intents").get()).toEqual({
+      n: 0,
+    })
+  })
+})
+
+describe("reminder lists", () => {
+  it("includes a list with no open reminders and leaves a flagged one out", async () => {
+    const { context: ctx } = context({
+      "/apple/reminder-lists": () => ({
+        status: 200,
+        body: {
+          calendars: [
+            { id: "l1", title: "Groceries", writable: true },
+            { id: "l2", title: "Therapy session", writable: true },
+          ],
+        },
+      }),
+      "/apple/reminders": () => ({ status: 200, body: { reminders: [] } }),
+    })
+    expect(value(await run("reminders_list", {}, ctx))).toEqual({
+      lists: [{ id: "l1", title: "Groceries" }],
+      reminders: [],
+    })
   })
 })

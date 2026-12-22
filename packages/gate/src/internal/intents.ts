@@ -77,6 +77,8 @@ export type ProposeResult =
       tier: Tier
       state: IntentState
       payloadHash: string
+      /** A remote proposal identical to one already pending: nothing new was stored. */
+      duplicate?: true
     }
   | { ok: false; code: "invalid_payload"; errors: string[] }
   | {
@@ -479,6 +481,87 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+// Marks an intent as proposed through the remote assistant connector. It is appended right after
+// the intent's `intent.proposed` row in the same transaction, so it is found by sequence number
+// without scanning the log. The data plane cannot write it.
+const REMOTE_MARK = "intent.remote_proposed"
+
+/**
+ * Whether the remote assistant proposed this intent, or the intent the owner edited it from.
+ */
+export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
+  let id = intentId
+  for (;;) {
+    const row = db
+      .prepare("SELECT edited_from FROM intents WHERE id = ?")
+      .get(id)
+    if (row === undefined) return false
+    const from = optionalText(row["edited_from"])
+    if (from === null) break
+    id = from
+  }
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq + 1
+         WHERE e.intent_id = ? AND e.from_state IS NULL AND a.action = ? AND a.target = ?`
+      )
+      .get(id, REMOTE_MARK, id) !== undefined
+  )
+}
+
+/**
+ * The state of an intent the remote assistant proposed, with a reason code; no payload, no text.
+ * An intent the owner edited is followed to its replacement. Undefined for an unknown intent
+ * and for one that was not proposed remotely, so the two read the same.
+ */
+export function remoteIntentStatus(
+  db: DatabaseSync,
+  intentId: string
+): { state: IntentState; reason?: string; edited?: true } | undefined {
+  if (!isRemoteIntent(db, intentId)) return undefined
+  let id = intentId
+  let edited = false
+  for (;;) {
+    const next = db
+      .prepare("SELECT id FROM intents WHERE edited_from = ?")
+      .get(id)
+    if (next === undefined) break
+    id = String(next["id"])
+    edited = true
+  }
+  const intent = stored(db, id)
+  if (intent === undefined) return undefined
+  const last = db
+    .prepare(
+      "SELECT reason FROM intent_events WHERE intent_id = ? ORDER BY audit_seq DESC LIMIT 1"
+    )
+    .get(id)
+  const reason = optionalText(last?.["reason"])
+  return {
+    state: intent.state,
+    // Only a code leaves the gate: anything that is not one is dropped.
+    ...(reason !== null && /^[a-z0-9_]{1,64}$/.test(reason) ? { reason } : {}),
+    ...(edited ? { edited: true as const } : {}),
+  }
+}
+
+/** The oldest pending remote intent with this payload hash. */
+function pendingRemoteDuplicate(
+  db: DatabaseSync,
+  hash: string
+): StoredIntent | undefined {
+  const rows = db
+    .prepare(
+      "SELECT id FROM intents WHERE state = 'pending' AND payload_hash = ? ORDER BY rowid ASC"
+    )
+    .all(hash)
+  const id = rows
+    .map((row) => String(row["id"]))
+    .find((candidate) => isRemoteIntent(db, candidate))
+  return id === undefined ? undefined : stored(db, id)
+}
+
 /** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
 /**
  * Why policy raised an intent's tier, for the escalation audit row. A proactive or injected
@@ -523,7 +606,7 @@ export function propose(
     })
     return { ok: false, code: "invalid_payload", errors: checked.errors }
   }
-  const { id, decision } = atomically(db, () => {
+  const { id, decision, waiting } = atomically(db, () => {
     const tiered = intentTier(db, policy, checked.intent)
     const base: TierDecision =
       tiered.tier !== "forbidden" &&
@@ -538,6 +621,21 @@ export function propose(
       ),
       raisedAsRemote(input)
     )
+    // The same change already waits for the owner: answer with it instead of queuing and
+    // notifying again.
+    const waiting =
+      input.remote === true && decision.tier !== "forbidden"
+        ? pendingRemoteDuplicate(db, checked.hash)
+        : undefined
+    if (waiting !== undefined) {
+      append(db, {
+        actor: "policy",
+        action: "intent.duplicate_proposal",
+        target: waiting.id,
+        detailHash: payloadHash({ payload_hash: checked.hash }),
+      })
+      return { id: waiting.id, decision, waiting: waiting.tier }
+    }
     const id = insert(db, {
       checked,
       tier: decision.tier,
@@ -570,6 +668,13 @@ export function propose(
         document_ids: documentIds,
       }),
     })
+    if (input.remote === true)
+      append(db, {
+        actor: "data-plane",
+        action: REMOTE_MARK,
+        target: id,
+        detailHash: payloadHash({ payload_hash: checked.hash }),
+      })
     if (base.tier !== decision.tier) {
       append(db, {
         actor: "policy",
@@ -597,7 +702,7 @@ export function propose(
         }),
       })
     applyTier(db, id, decision)
-    return { id, decision }
+    return { id, decision, waiting: undefined }
   })
   if (decision.tier === "forbidden") {
     return {
@@ -613,9 +718,13 @@ export function propose(
   return {
     ok: true,
     intentId: id,
-    tier: decision.tier,
-    state: decision.tier === "auto" ? "approved" : "pending",
+    tier: waiting ?? decision.tier,
+    state:
+      decision.tier === "auto" && waiting === undefined
+        ? "approved"
+        : "pending",
     payloadHash: checked.hash,
+    ...(waiting === undefined ? {} : { duplicate: true as const }),
   }
 }
 
