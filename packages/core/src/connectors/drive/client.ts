@@ -8,8 +8,25 @@ export type DriveTransport = (
   request: Readonly<{ method: "GET"; url: string }>
 ) => Promise<Response>
 export type DriveFile = { id: string; name: string; mimeType: string }
+/** A file as a listing or the changes feed describes it, with what tells one revision from the next. */
+export type ListedDriveFile = DriveFile & {
+  modifiedTime: string
+  /** Drive gives none for its own formats (a Google Doc). */
+  md5Checksum?: string
+}
 export type DriveChange =
-  { kind: "upsert"; file: DriveFile } | { kind: "removed"; fileId: string }
+  | { kind: "upsert"; file: ListedDriveFile }
+  | { kind: "removed"; fileId: string }
+
+const GOOGLE_DOC = "application/vnd.google-apps.document"
+/** Whether `readText` can read files of this type. */
+export const hasText = (mimeType: string): boolean =>
+  mimeType === GOOGLE_DOC ||
+  mimeType === "application/pdf" ||
+  mimeType.startsWith("text/")
+/** `hasText` in Drive's query language, so a listing never returns folders, images or video. */
+const HAS_TEXT_QUERY = `trashed = false and (mimeType = '${GOOGLE_DOC}' or mimeType = 'application/pdf' or mimeType contains 'text/')`
+const LISTED_FIELDS = "id,name,mimeType,modifiedTime,md5Checksum"
 
 function required(value: unknown, key: string): string {
   const object = asObject(value)
@@ -22,6 +39,14 @@ function file(value: unknown): DriveFile {
     id: required(value, "id"),
     name: required(value, "name"),
     mimeType: required(value, "mimeType"),
+  }
+}
+function listedFile(value: unknown): ListedDriveFile {
+  const md5Checksum = optionalString(asObject(value) ?? {}, "md5Checksum")
+  return {
+    ...file(value),
+    modifiedTime: required(value, "modifiedTime"),
+    ...(md5Checksum === undefined ? {} : { md5Checksum }),
   }
 }
 function array(value: unknown): unknown[] {
@@ -53,29 +78,40 @@ const NOT_DOWNLOADABLE = new Set([
   "exportSizeLimitExceeded",
   "fileNotDownloadable",
 ])
+/** Google's reasons for a 403 that asks for fewer requests, as the gate reads them (ADR 0014). */
+const RATE_LIMITED = new Set([
+  "rateLimitExceeded",
+  "userRateLimitExceeded",
+  "dailyLimitExceeded",
+  "sharingRateLimitExceeded",
+])
 
 async function failureCode(response: Response): Promise<DriveErrorCode> {
   if (response.status === 410) return "cursor_expired"
   if (response.status === 404) return "not_found"
+  if (response.status === 400) return "bad_request"
   let body: unknown
   try {
     body = await response.json()
   } catch {
-    return "read_failed"
+    return response.status === 429 ? "backing_off" : "read_failed"
   }
-  // The gate's egress proxy names its own refusals: a response over its size limit, a spent budget.
+  // The gate's egress proxy names its own refusals: a response over its size limit, a spent budget,
+  // a connector it is holding back after a failure.
   const refusal = asObject(body)?.["reason"]
   if (refusal === "body_limit") return "too_large"
   if (refusal === "daily_limit") return "daily_limit"
+  if (refusal === "connector_open" || refusal === "connector_backoff")
+    return "backing_off"
   const errors = asObject(asObject(body)?.["error"])?.["errors"]
   const reason: unknown = Array.isArray(errors)
     ? asObject(errors[0])?.["reason"]
     : undefined
-  return response.status === 403 &&
-    typeof reason === "string" &&
-    NOT_DOWNLOADABLE.has(reason)
-    ? "not_downloadable"
-    : "read_failed"
+  if (response.status === 429) return "backing_off"
+  if (response.status !== 403 || typeof reason !== "string")
+    return "read_failed"
+  if (RATE_LIMITED.has(reason)) return "backing_off"
+  return NOT_DOWNLOADABLE.has(reason) ? "not_downloadable" : "read_failed"
 }
 export function createDriveClient(transport: DriveTransport) {
   async function get(
@@ -125,10 +161,37 @@ export function createDriveClient(transport: DriveTransport) {
       nextPageToken: optionalString(body, "nextPageToken"),
     }
   }
+  /**
+   * One page of the files that have text, at most 1,000, with what tells their revisions apart. A page
+   * token lasts a few hours; one Drive refuses is `cursor_expired`, and the listing starts over.
+   */
+  async function listFilesWithText(options: { pageToken?: string } = {}) {
+    let body: Record<string, unknown>
+    try {
+      body = await json("files", {
+        q: HAS_TEXT_QUERY,
+        pageSize: "1000",
+        pageToken: options.pageToken,
+        fields: `nextPageToken,files(${LISTED_FIELDS})`,
+      })
+    } catch (error) {
+      if (
+        options.pageToken !== undefined &&
+        error instanceof DriveError &&
+        (error.code === "bad_request" || error.code === "not_found")
+      )
+        throw new DriveError("cursor_expired")
+      throw error
+    }
+    return {
+      files: array(body["files"]).map(listedFile),
+      nextPageToken: optionalString(body, "nextPageToken"),
+    }
+  }
   /** The text of a file a listing or the changes feed just described: one request. */
   async function readText({ id, mimeType }: DriveFile): Promise<string> {
     const path = `files/${encodeURIComponent(id)}`
-    if (mimeType === "application/vnd.google-apps.document")
+    if (mimeType === GOOGLE_DOC)
       return (await get(`${path}/export`, { mimeType: "text/plain" })).text()
     if (mimeType === "application/pdf")
       return pdfText(
@@ -140,6 +203,7 @@ export function createDriveClient(transport: DriveTransport) {
   }
   return {
     listFiles,
+    listFilesWithText,
     readText,
     searchFiles: (query: string, options: { pageToken?: string } = {}) =>
       listFiles({ ...options, query }),
@@ -159,9 +223,8 @@ export function createDriveClient(transport: DriveTransport) {
     async changes(pageToken: string) {
       const body = await json("changes", {
         pageToken,
-        pageSize: "100",
-        fields:
-          "nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,trashed))",
+        pageSize: "1000",
+        fields: `nextPageToken,newStartPageToken,changes(fileId,removed,file(${LISTED_FIELDS},trashed))`,
       })
       const changes: DriveChange[] = array(body["changes"]).map((raw) => {
         const change = asObject(raw)
@@ -172,7 +235,7 @@ export function createDriveClient(transport: DriveTransport) {
             kind: "removed",
             fileId: required(change, "fileId"),
           }
-        return { kind: "upsert", file: file(entry) }
+        return { kind: "upsert", file: listedFile(entry) }
       })
       const nextPageToken = optionalString(body, "nextPageToken")
       const newStartPageToken = optionalString(body, "newStartPageToken")

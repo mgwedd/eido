@@ -80,6 +80,49 @@ describe("Drive reads", () => {
       code: "invalid_response",
     })
   })
+  it("lists only files with text, up to 1,000 a page, with what tells revisions apart", async () => {
+    const { fake, client } = await fixture()
+    fake.files.set("image", {
+      id: "image",
+      name: "Picture",
+      mimeType: "image/png",
+    })
+    fake.files.set("text", {
+      id: "text",
+      name: "notes",
+      mimeType: "text/plain",
+      text: "notes text",
+      modifiedTime: "2026-03-01T00:00:00.000Z",
+    })
+    fake.files.set("doc", {
+      id: "doc",
+      name: "Quarterly",
+      mimeType: "application/vnd.google-apps.document",
+      modifiedTime: "2026-04-01T00:00:00.000Z",
+    })
+    expect((await client.listFilesWithText()).files).toEqual([
+      {
+        id: "text",
+        name: "notes",
+        mimeType: "text/plain",
+        modifiedTime: "2026-03-01T00:00:00.000Z",
+        md5Checksum: "fedf02beb5ee87c2470faec366392d85",
+      },
+    ])
+    expect((await client.listFilesWithText({ pageToken: "1" })).files).toEqual([
+      {
+        id: "doc",
+        name: "Quarterly",
+        mimeType: "application/vnd.google-apps.document",
+        modifiedTime: "2026-04-01T00:00:00.000Z",
+      },
+    ])
+    const query = fake.requests[0]?.query
+    expect(query?.get("pageSize")).toBe("1000")
+    expect(query?.get("q")).toBe(
+      "trashed = false and (mimeType = 'application/vnd.google-apps.document' or mimeType = 'application/pdf' or mimeType contains 'text/')"
+    )
+  })
   it("reads a listed file's text with one request", async () => {
     const { fake, client } = await fixture()
     const listed = { id: "text", name: "notes", mimeType: "text/plain" }

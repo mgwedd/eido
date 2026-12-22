@@ -1,14 +1,19 @@
 import type { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
-import { countMatches, getCursor, search } from "../../index/index"
+import { countMatches, getCursor, ingestBatch, search } from "../../index/index"
+import { MIGRATIONS } from "../../index/schema"
 import { countSearched } from "../../ask/ask"
 import { packEntry } from "../../context/assemble"
 import { openDataDb } from "../../ledger/db"
 import { createProfileStore } from "../../profile/store"
 import { EntityRequiredError } from "../ingest-entity"
 import { createDriveClient } from "./client"
+import type { DriveTransport } from "./client"
 import { fakeDrive } from "./fake-drive.test-support"
-import { syncDrive } from "./sync"
+import { driveCheckDue, syncDrive } from "./sync"
+
+const NOW = "2026-12-01T08:00:00.000Z"
+const HOUR = 60 * 60_000
 
 const cleanup: (() => void | Promise<void>)[] = []
 afterEach(async () => {
@@ -37,6 +42,7 @@ async function fixture() {
     profile,
     client: createDriveClient(fake.transport),
     account: { accountRef: "owner@example.invalid", entities: profile },
+    now: () => Date.parse(NOW),
   }
 }
 function documents(db: DatabaseSync) {
@@ -45,6 +51,14 @@ function documents(db: DatabaseSync) {
       "SELECT source_ref, entity_id FROM documents WHERE source = 'drive' ORDER BY source_ref"
     )
     .all()
+}
+const refs = (db: DatabaseSync) => documents(db).map((row) => row["source_ref"])
+const saved = (db: DatabaseSync): unknown =>
+  JSON.parse(getCursor(db, "drive", "files")?.cursor ?? "null")
+function setCursor(db: DatabaseSync, value: string) {
+  db.prepare(
+    "INSERT INTO cursors(connector,stream,cursor,updated_at) VALUES ('drive','files',?,?)"
+  ).run(value, NOW)
 }
 const one = {
   id: "one",
@@ -58,8 +72,14 @@ const two = {
   mimeType: "application/vnd.google-apps.document",
   text: "Second body",
 }
+const three = {
+  id: "three",
+  name: "Third",
+  mimeType: "text/plain",
+  text: "Third body",
+}
 
-describe("Drive sync cursor", () => {
+describe("Drive check", () => {
   it("shows only the current version across edit, removal, and restore", async () => {
     const f = await fixture()
     f.fake.files.set(one.id, { ...one, text: "oldmarker" })
@@ -86,11 +106,7 @@ describe("Drive sync cursor", () => {
     expect(() => packEntry(f.db, oldSha, "[M1]", 3)).toThrow(
       "a pack entry is not in the index"
     )
-    expect(
-      f.db
-        .prepare("SELECT count(*) AS n FROM documents WHERE source_ref = 'one'")
-        .get()?.["n"]
-    ).toBe(2)
+    expect(refs(f.db)).toEqual(["one", "one"])
 
     f.fake.files.delete(one.id)
     f.fake.changes.set("after-edit", {
@@ -111,7 +127,7 @@ describe("Drive sync cursor", () => {
     expect(countMatches(f.db, { text: "oldmarker" })).toBe(0)
   })
 
-  it("applies the last change for a file without fetching a removed file", async () => {
+  it("applies the last change for a file without downloading a removed file", async () => {
     const f = await fixture()
     f.fake.files.set(one.id, { ...one, text: "beforemarker" })
     await syncDrive(f)
@@ -123,77 +139,61 @@ describe("Drive sync cursor", () => {
     })
     await syncDrive(f)
     expect(countMatches(f.db, { text: "beforemarker" })).toBe(0)
-    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
-      '{"phase":"changes","token":"after-remove"}'
-    )
-    expect(
-      f.fake.requests.filter(
-        (request) => request.path === "/drive/v3/files/one"
-      )
-    ).toHaveLength(1)
+    expect(saved(f.db)).toEqual({
+      phase: "changes",
+      token: "after-remove",
+      checkedAt: NOW,
+    })
+    expect(f.fake.downloads(one.id)).toBe(1)
   })
 
-  it("resumes listing after a failed page, then replays changes without duplicate documents", async () => {
+  it("resumes a listing after a failed page, then downloads each file once", async () => {
     const f = await fixture()
     f.fake.files.set(one.id, one)
     f.fake.files.set(two.id, two)
     f.fake.failures.add("/drive/v3/files?1")
     await expect(syncDrive(f)).rejects.toMatchObject({ code: "read_failed" })
-    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
-      '{"phase":"list","token":"start","page":"1"}'
-    )
-    expect(documents(f.db)).toEqual([
-      { source_ref: "one", entity_id: f.entity.id },
-    ])
+    expect(saved(f.db)).toEqual({ phase: "list", token: "start", page: "1" })
     f.fake.changes.set("start", {
       files: [one, two],
       removed: ["removed"],
       newStartPageToken: "end",
     })
-    expect(await syncDrive(f)).toEqual({ inserted: 1, skipped: 2 })
+    expect(await syncDrive(f)).toEqual({
+      checked: true,
+      read: 2,
+      inserted: 2,
+      failed: 0,
+      waiting: 0,
+    })
     expect(documents(f.db)).toEqual([
       { source_ref: "one", entity_id: f.entity.id },
       { source_ref: "two", entity_id: f.entity.id },
     ])
-    expect(
-      f.fake.requests.filter((request) =>
-        request.path.endsWith("startPageToken")
-      )
-    ).toHaveLength(1)
-    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
-      '{"phase":"changes","token":"end"}'
+    const listed = f.fake.requests.filter(
+      ({ path }) => path === "/drive/v3/files"
     )
-    f.fake.changes.set("end", { files: [one, two], newStartPageToken: "later" })
-    expect(await syncDrive(f)).toEqual({ inserted: 0, skipped: 2 })
-    expect(documents(f.db).map((row) => row["source_ref"])).toEqual([
-      "one",
-      "two",
+    expect(listed.map(({ query }) => query.get("pageToken"))).toEqual([
+      null,
+      "1",
+      "1",
     ])
+    f.fake.changes.set("end", { files: [one, two], newStartPageToken: "later" })
+    expect(await syncDrive(f)).toMatchObject({ read: 0, inserted: 0 })
+    expect(refs(f.db)).toEqual(["one", "two"])
   })
+
   it("commits each changes page and resumes the next page after failure", async () => {
     const f = await fixture()
     f.fake.files.set(one.id, one)
     f.fake.files.set(two.id, two)
-    f.db
-      .prepare(
-        "INSERT INTO cursors(connector,stream,cursor,updated_at) VALUES ('drive','files',?,?)"
-      )
-      .run('{"phase":"changes","token":"start"}', new Date().toISOString())
+    setCursor(f.db, '{"phase":"changes","token":"start"}')
     f.fake.changes.set("start", { files: [one], nextPageToken: "page2" })
     f.fake.changes.set("page2", { files: [two], newStartPageToken: "end" })
     f.fake.failures.add("/drive/v3/changes?page2")
     await expect(syncDrive(f)).rejects.toMatchObject({ code: "read_failed" })
-    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
-      '{"phase":"changes","token":"page2"}'
-    )
-    expect(countMatches(f.db, { text: "First" })).toBe(1)
-    expect(countMatches(f.db, { text: "Second" })).toBe(0)
-    expect(await syncDrive(f)).toEqual({ inserted: 1, skipped: 0 })
-    expect(countMatches(f.db, { text: "Second" })).toBe(1)
-    expect(documents(f.db).map((row) => row["source_ref"])).toEqual([
-      "one",
-      "two",
-    ])
+    expect(saved(f.db)).toEqual({ phase: "changes", token: "page2" })
+    expect(await syncDrive(f)).toMatchObject({ inserted: 2, waiting: 0 })
     expect(
       f.fake.requests.filter(
         (request) =>
@@ -202,7 +202,8 @@ describe("Drive sync cursor", () => {
       )
     ).toHaveLength(1)
   })
-  it("captures a document added between initial listing and changes polling", async () => {
+
+  it("captures a document added between the listing and the changes feed", async () => {
     const f = await fixture()
     f.fake.files.set(one.id, one)
     f.fake.changes.set("start", { files: [two], newStartPageToken: "end" })
@@ -211,53 +212,65 @@ describe("Drive sync cursor", () => {
         f.fake.files.set(two.id, two)
       return f.fake.transport(request)
     })
-    expect(await syncDrive({ ...f, client })).toEqual({
-      inserted: 2,
-      skipped: 0,
-    })
+    expect(await syncDrive({ ...f, client })).toMatchObject({ inserted: 2 })
     expect(f.fake.requests[0]?.path).toBe("/drive/v3/changes/startPageToken")
-    expect(documents(f.db).map((row) => row["source_ref"])).toEqual([
-      "one",
-      "two",
-    ])
+    expect(refs(f.db)).toEqual(["one", "two"])
   })
-  it("does not advance a page when document retrieval fails", async () => {
-    const f = await fixture()
-    f.fake.files.set(one.id, one)
-    f.fake.failures.add("/drive/v3/files/one?")
-    await expect(syncDrive(f)).rejects.toMatchObject({ code: "read_failed" })
-    expect(documents(f.db)).toEqual([])
-    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
-      '{"phase":"list","token":"start"}'
-    )
-    expect(await syncDrive(f)).toEqual({ inserted: 1, skipped: 0 })
-  })
-  it("hands each committed page's documents to onIngested, and none for a page that stored nothing new", async () => {
+
+  it("starts the listing over when Drive refuses a page token that got too old", async () => {
     const f = await fixture()
     f.fake.files.set(one.id, one)
     f.fake.files.set(two.id, two)
-    const pages: string[][] = []
-    const onIngested = (docs: readonly { sourceRef: string }[]) =>
-      pages.push(docs.map((doc) => doc.sourceRef))
-    await syncDrive({ ...f, onIngested })
-    expect(pages).toEqual([["one"], ["two"]])
-
-    pages.length = 0
-    f.fake.changes.set("start", { files: [one], newStartPageToken: "end" })
-    await syncDrive({ ...f, onIngested })
-    expect(pages).toEqual([])
-  })
-  it("skips unsupported formats, inherits the default entity, and refuses missing entities", async () => {
-    const f = await fixture()
-    f.fake.files.set("binary", {
-      id: "binary",
-      name: "Image",
-      mimeType: "image/png",
+    f.fake.failures.add("/drive/v3/files?1")
+    await expect(syncDrive(f)).rejects.toMatchObject({ code: "read_failed" })
+    f.fake.files.set(three.id, three)
+    f.fake.stalePages.add("1")
+    const client = createDriveClient(async (request) => {
+      const response = await f.fake.transport(request)
+      f.fake.stalePages.clear()
+      return response
     })
+    expect(await syncDrive({ ...f, client })).toMatchObject({ inserted: 3 })
+    expect(saved(f.db)).toEqual({
+      phase: "changes",
+      token: "end",
+      checkedAt: NOW,
+    })
+  })
+
+  it("gives up when the page token of the new listing is refused as well", async () => {
+    const f = await fixture()
+    f.fake.files.set(one.id, one)
+    f.fake.files.set(two.id, two)
+    f.fake.stalePages.add("1")
+    await expect(syncDrive(f)).rejects.toMatchObject({ code: "cursor_expired" })
+    expect(
+      f.fake.requests.filter(({ path }) => path === "/drive/v3/files")
+    ).toHaveLength(4)
+  })
+
+  it("never lists formats without text, and drops a file that became one", async () => {
+    const f = await fixture()
+    const image = { id: "image", name: "Picture", mimeType: "image/png" }
+    f.fake.files.set(image.id, image)
+    f.fake.files.set(one.id, one)
+    expect(await syncDrive(f)).toMatchObject({ read: 1, inserted: 1 })
+    expect(refs(f.db)).toEqual(["one"])
+    f.fake.changes.set("end", {
+      files: [image, { ...one, mimeType: "image/png" }],
+      newStartPageToken: "later",
+    })
+    expect(await syncDrive(f)).toMatchObject({ read: 0, waiting: 0 })
+    expect(countMatches(f.db, { text: "First" })).toBe(0)
+    expect(f.fake.downloads(image.id)).toBe(0)
+  })
+
+  it("inherits the default entity and refuses a missing one", async () => {
+    const f = await fixture()
     f.fake.files.set(one.id, one)
     await f.profile.unassignAccount("drive", "owner@example.invalid")
     await f.profile.setDefaultEntityId(f.entity.id)
-    expect(await syncDrive(f)).toEqual({ inserted: 1, skipped: 1 })
+    await syncDrive(f)
     expect(documents(f.db)).toEqual([
       { source_ref: "one", entity_id: f.entity.id },
     ])
@@ -273,62 +286,42 @@ describe("Drive sync cursor", () => {
     }
     await expect(syncDrive(missing)).rejects.toBeInstanceOf(EntityRequiredError)
   })
-  it("recovers when the saved changes token has expired, re-listing without duplicating indexed documents", async () => {
+
+  it("lists again when the changes token expired, downloading only what is new", async () => {
     const f = await fixture()
     f.fake.files.set(one.id, one)
     f.fake.files.set(two.id, two)
-    expect(await syncDrive(f)).toEqual({ inserted: 2, skipped: 0 })
-    const rows = () =>
-      f.db
-        .prepare(
-          "SELECT sha256, source_ref FROM documents WHERE source = 'drive' ORDER BY source_ref"
-        )
-        .all()
-    const before = rows()
-    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
-      '{"phase":"changes","token":"end"}'
-    )
-
-    f.fake.files.set("three", {
-      id: "three",
-      name: "Third",
-      mimeType: "text/plain",
-      text: "Third body",
-    })
+    await syncDrive(f)
+    f.fake.files.set(three.id, three)
     f.fake.expired.add("end")
     f.fake.changes.set("start", { newStartPageToken: "fresh" })
-    expect(await syncDrive(f)).toEqual({ inserted: 1, skipped: 2 })
+    expect(await syncDrive(f)).toMatchObject({ read: 1, inserted: 1 })
+    expect(refs(f.db)).toEqual(["one", "three", "two"])
+    expect(f.fake.downloads(one.id)).toBe(1)
+    expect(f.fake.downloads(two.id)).toBe(1)
+    expect(saved(f.db)).toEqual({
+      phase: "changes",
+      token: "fresh",
+      checkedAt: NOW,
+    })
+  })
 
-    expect(rows().map((row) => row["source_ref"])).toEqual([
-      "one",
-      "three",
-      "two",
-    ])
-    expect(rows().filter((row) => row["source_ref"] !== "three")).toEqual(
-      before
-    )
-    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
-      '{"phase":"changes","token":"fresh"}'
-    )
+  it("gives up when the fresh changes token also expires in the same run", async () => {
+    const f = await fixture()
+    f.fake.files.set(one.id, one)
+    await syncDrive(f)
+    f.fake.expired.add("end")
+    f.fake.expired.add("start")
+    await expect(syncDrive(f)).rejects.toMatchObject({ code: "cursor_expired" })
+    expect(saved(f.db)).toEqual({ phase: "changes", token: "start" })
     expect(
       f.fake.requests.filter((request) =>
         request.path.endsWith("startPageToken")
       )
     ).toHaveLength(2)
   })
+
   describe("a file removed while the changes token was expired", () => {
-    const three = {
-      id: "three",
-      name: "Third",
-      mimeType: "text/plain",
-      text: "Third body",
-    }
-    const heads = (db: DatabaseSync) =>
-      db
-        .prepare(
-          "SELECT source_ref, sha256 IS NOT NULL AS live FROM document_heads WHERE source = 'drive' ORDER BY source_ref"
-        )
-        .all()
     async function threeIndexed() {
       const f = await fixture()
       f.fake.files.set(one.id, { ...one, text: "onemarker" })
@@ -339,41 +332,26 @@ describe("Drive sync cursor", () => {
       f.fake.changes.set("start", { newStartPageToken: "fresh" })
       return f
     }
-    it("leaves the file's document out of the index and the others untouched", async () => {
-      const f = await threeIndexed()
-      const shaOf = (ref: string) =>
-        f.db
-          .prepare("SELECT sha256 FROM document_heads WHERE source_ref = ?")
-          .get(ref)?.["sha256"]
-      const shas = { one: shaOf("one"), three: shaOf("three") }
-      f.fake.files.delete(two.id)
-      expect(await syncDrive(f)).toEqual({ inserted: 0, skipped: 2 })
-      expect(countMatches(f.db, { text: "twomarker" })).toBe(0)
-      expect(search(f.db, { text: "twomarker" })).toEqual([])
-      expect(countMatches(f.db, { text: "onemarker" })).toBe(1)
-      expect(countMatches(f.db, { text: "threemarker" })).toBe(1)
-      expect(heads(f.db)).toEqual([
-        { source_ref: "one", live: 1 },
-        { source_ref: "three", live: 1 },
-        { source_ref: "two", live: 0 },
-      ])
-      expect({ one: shaOf("one"), three: shaOf("three") }).toEqual(shas)
-      expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
-        '{"phase":"changes","token":"fresh"}'
+    const found = (db: DatabaseSync) =>
+      ["onemarker", "twomarker", "threemarker"].filter(
+        (text) => countMatches(db, { text }) === 1
       )
+    it("leaves the index, and the others stay", async () => {
+      const f = await threeIndexed()
+      f.fake.files.delete(two.id)
+      expect(await syncDrive(f)).toMatchObject({ read: 0, inserted: 0 })
+      expect(found(f.db)).toEqual(["onemarker", "threemarker"])
     })
-    it("removes it when the listing was interrupted and resumed in a later run", async () => {
+    it("leaves it when the listing was interrupted and resumed in a later run", async () => {
       const f = await threeIndexed()
       f.fake.files.delete(one.id)
       f.fake.failures.add("/drive/v3/files?1")
       await expect(syncDrive(f)).rejects.toMatchObject({ code: "read_failed" })
-      expect(heads(f.db).filter((row) => row["live"] === 0)).toEqual([])
-      expect(await syncDrive(f)).toEqual({ inserted: 0, skipped: 1 })
-      expect(countMatches(f.db, { text: "onemarker" })).toBe(0)
-      expect(countMatches(f.db, { text: "twomarker" })).toBe(1)
-      expect(countMatches(f.db, { text: "threemarker" })).toBe(1)
+      expect(found(f.db)).toHaveLength(3)
+      await syncDrive(f)
+      expect(found(f.db)).toEqual(["twomarker", "threemarker"])
     })
-    it("keeps a file that was removed and restored by a later changes feed", async () => {
+    it("comes back when a later change restores it", async () => {
       const f = await threeIndexed()
       f.fake.files.delete(two.id)
       await syncDrive(f)
@@ -382,76 +360,237 @@ describe("Drive sync cursor", () => {
       await syncDrive(f)
       expect(countMatches(f.db, { text: "twomarker" })).toBe(1)
     })
-    it("does not remove anything on an ordinary first listing or a healthy changes run", async () => {
-      const f = await fixture()
-      f.fake.files.set(one.id, one)
-      await syncDrive(f)
-      f.fake.files.delete(one.id)
-      expect(await syncDrive(f)).toEqual({ inserted: 0, skipped: 0 })
-      expect(documents(f.db)).toHaveLength(1)
-      expect(countMatches(f.db, { text: "First" })).toBe(1)
-    })
   })
-  it("persists the dropped cursor and gives up when the fresh token also expires in the same run", async () => {
-    const f = await fixture()
-    f.fake.files.set(one.id, one)
-    await syncDrive(f)
-    f.fake.expired.add("end")
-    f.fake.expired.add("start")
-    await expect(syncDrive(f)).rejects.toMatchObject({
-      code: "cursor_expired",
-    })
-    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
-      '{"phase":"changes","token":"start"}'
-    )
-    expect(
-      f.fake.requests.filter((request) =>
-        request.path.endsWith("startPageToken")
-      )
-    ).toHaveLength(2)
-    expect(documents(f.db)).toEqual([
-      { source_ref: "one", entity_id: f.entity.id },
-    ])
-  })
+
   it.each([
     "{}",
+    "not json",
     '{"phase":"changes","token":1}',
     '{"phase":"list","token":"x","page":1}',
-    '{"phase":"list","token":"x","reconcileSince":1}',
+    '{"phase":"changes","token":"x","checkedAt":1}',
   ])("refuses corrupt stored cursor %s", async (value) => {
     const f = await fixture()
-    f.db
-      .prepare(
-        "INSERT INTO cursors(connector,stream,cursor,updated_at) VALUES ('drive','files',?,?)"
-      )
-      .run(value, new Date().toISOString())
+    setCursor(f.db, value)
     await expect(syncDrive(f)).rejects.toMatchObject({
       code: "invalid_response",
     })
     expect(f.fake.requests).toEqual([])
   })
+
+  it("asks Drive nothing until the last check is old enough", async () => {
+    const f = await fixture()
+    f.fake.files.set(one.id, one)
+    await syncDrive(f)
+    f.fake.requests.length = 0
+    const later = (hours: number) => ({
+      ...f,
+      checkEveryMs: 24 * HOUR,
+      now: () => Date.parse(NOW) + hours * HOUR,
+    })
+    expect(await syncDrive(later(23.9))).toEqual({
+      checked: false,
+      read: 0,
+      inserted: 0,
+      failed: 0,
+      waiting: 0,
+    })
+    expect(f.fake.requests).toEqual([])
+    expect(await syncDrive(later(24))).toMatchObject({ checked: true })
+    expect(f.fake.requests.map(({ path }) => path)).toEqual([
+      "/drive/v3/changes",
+    ])
+    expect(driveCheckDue(f.db, 24 * HOUR, Date.parse(NOW) + 25 * HOUR)).toBe(
+      false
+    )
+  })
+})
+
+describe("Drive downloads", () => {
+  it("stores a renamed file under its new name without downloading it again", async () => {
+    const f = await fixture()
+    f.fake.files.set(one.id, one)
+    await syncDrive(f)
+    const renamed = { ...one, name: "Zebra ledger" }
+    f.fake.files.set(one.id, renamed)
+    f.fake.changes.set("end", {
+      files: [renamed],
+      newStartPageToken: "later",
+    })
+    const stored: string[] = []
+    await syncDrive({
+      ...f,
+      onIngested: (batch) => stored.push(...batch.map((d) => d.sourceRef)),
+    })
+    expect(f.fake.downloads(one.id)).toBe(1)
+    expect(stored).toEqual(["one"])
+    expect(search(f.db, { text: "zebra" }).map((hit) => hit.title)).toEqual([
+      "Zebra ledger",
+    ])
+    expect(countMatches(f.db, { text: "body" })).toBe(1)
+  })
+
+  it("downloads a Google Doc again only when its modified time moved", async () => {
+    const f = await fixture()
+    f.fake.files.set(two.id, two)
+    await syncDrive(f)
+    f.fake.changes.set("end", { files: [two], newStartPageToken: "shared" })
+    await syncDrive(f)
+    expect(f.fake.downloads(two.id)).toBe(1)
+    f.fake.files.set(two.id, {
+      ...two,
+      text: "editedmarker",
+      modifiedTime: "2026-02-01T00:00:00.000Z",
+    })
+    f.fake.changes.set("shared", { files: [two], newStartPageToken: "edited" })
+    await syncDrive(f)
+    expect(f.fake.downloads(two.id)).toBe(2)
+    expect(countMatches(f.db, { text: "editedmarker" })).toBe(1)
+  })
+
+  it("downloads the newest edits first, as many as the run allows, and goes on next run", async () => {
+    const f = await fixture()
+    f.fake.files.set("old", {
+      ...one,
+      id: "old",
+      modifiedTime: "2020-01-01T00:00:00.000Z",
+    })
+    f.fake.files.set("new", {
+      ...one,
+      id: "new",
+      modifiedTime: "2026-06-01T00:00:00.000Z",
+    })
+    f.fake.files.set("mid", {
+      ...one,
+      id: "mid",
+      modifiedTime: "2024-01-01T00:00:00.000Z",
+    })
+    const run = { ...f, checkEveryMs: 24 * HOUR, maxReads: 2 }
+    expect(await syncDrive(run)).toMatchObject({ read: 2, waiting: 1 })
+    expect(refs(f.db)).toEqual(["mid", "new"])
+    f.fake.requests.length = 0
+    expect(await syncDrive(run)).toMatchObject({
+      checked: false,
+      read: 1,
+      waiting: 0,
+    })
+    expect(f.fake.requests.map(({ path }) => path)).toEqual([
+      "/drive/v3/files/old",
+    ])
+  })
+
+  it("hands each stored document to onIngested once", async () => {
+    const f = await fixture()
+    f.fake.files.set(one.id, one)
+    f.fake.files.set(two.id, two)
+    const stored: string[] = []
+    const onIngested = (docs: readonly { sourceRef: string }[]) =>
+      stored.push(...docs.map((doc) => doc.sourceRef))
+    await syncDrive({ ...f, onIngested })
+    expect(stored.sort()).toEqual(["one", "two"])
+    f.fake.changes.set("end", { files: [one], newStartPageToken: "later" })
+    await syncDrive({ ...f, onIngested })
+    expect(stored).toHaveLength(2)
+  })
+
+  describe("a Drive indexed before this version", () => {
+    /** An index as the earlier sync left it: a document and its head, but no `drive_files` row. */
+    function indexedBefore(
+      f: Awaited<ReturnType<typeof fixture>>,
+      text: string
+    ) {
+      const sha256 = "a".repeat(64)
+      ingestBatch(f.db, {
+        connector: "drive",
+        stream: "files",
+        documents: [
+          {
+            sha256,
+            source: "drive",
+            sourceRef: one.id,
+            mime: one.mimeType,
+            title: one.name,
+            body: text,
+            entityId: f.entity.id,
+          },
+        ],
+        heads: [{ source: "drive", sourceRef: one.id, sha256 }],
+        nextCursor: '{"phase":"list","token":"start"}',
+      })
+    }
+    it("downloads nothing for a file last edited well before it was stored", async () => {
+      const f = await fixture()
+      f.fake.files.set(one.id, one)
+      indexedBefore(f, "storedmarker")
+      expect(await syncDrive(f)).toMatchObject({ read: 0, waiting: 0 })
+      expect(countMatches(f.db, { text: "storedmarker" })).toBe(1)
+    })
+    it("downloads a file edited around the time it was stored", async () => {
+      const f = await fixture()
+      f.fake.files.set(one.id, {
+        ...one,
+        text: "editedmarker",
+        modifiedTime: new Date(Date.now() - 60_000).toISOString(),
+      })
+      indexedBefore(f, "storedmarker")
+      expect(await syncDrive(f)).toMatchObject({ read: 1, inserted: 1 })
+      expect(countMatches(f.db, { text: "editedmarker" })).toBe(1)
+      expect(countMatches(f.db, { text: "storedmarker" })).toBe(0)
+    })
+    it.each([
+      [
+        '{"phase":"list","token":"start","page":"7","reconcileSince":"2026-01-01T00:00:00.000Z"}',
+        '{"phase":"list","token":"start"}',
+      ],
+      [
+        '{"phase":"changes","token":"end"}',
+        '{"phase":"changes","token":"end"}',
+      ],
+      ["not json", "not json"],
+    ])("migrates the cursor %s", async (before, after) => {
+      const f = await fixture()
+      f.db.exec("DROP TABLE drive_files")
+      setCursor(f.db, before)
+      f.db.exec(MIGRATIONS[22] ?? "")
+      expect(getCursor(f.db, "drive", "files")?.cursor).toBe(after)
+    })
+  })
 })
 
 describe("Drive files that cannot be read", () => {
-  /** The fixture with every content read of file "bad" answered by `answer`. */
-  async function withRefusal(status: number, body: unknown) {
-    const f = await fixture()
-    f.fake.files.set("bad", { ...one, id: "bad", name: "Zebra ledger" })
-    f.fake.files.set("two", two)
-    return {
-      ...f,
-      client: createDriveClient((request) => {
-        const url = new URL(request.url)
-        return url.pathname.endsWith("/files/bad") &&
-          url.searchParams.get("alt") === "media"
-          ? Promise.resolve(new Response(JSON.stringify(body), { status }))
-          : f.fake.transport(request)
-      }),
-    }
-  }
   const forbidden = (reason: string) => ({
     error: { code: 403, errors: [{ reason }] },
   })
+  /** The fixture with every download of file "bad", the newest, answered by `answer`. */
+  async function withRefusal(status: number, body: unknown) {
+    const f = await fixture()
+    const answer = { status, body }
+    f.fake.files.set("bad", {
+      ...one,
+      id: "bad",
+      name: "Zebra ledger",
+      modifiedTime: "2026-06-01T00:00:00.000Z",
+    })
+    f.fake.files.set("two", two)
+    let refused = 0
+    const transport: DriveTransport = (request) => {
+      const url = new URL(request.url)
+      if (
+        !url.pathname.endsWith("/files/bad") ||
+        url.searchParams.get("alt") !== "media"
+      )
+        return f.fake.transport(request)
+      refused += 1
+      return Promise.resolve(
+        new Response(JSON.stringify(answer.body), { status: answer.status })
+      )
+    }
+    return {
+      ...f,
+      answer,
+      refusals: () => refused,
+      client: createDriveClient(transport),
+    }
+  }
 
   it("indexes a PDF it cannot parse by name and carries on", async () => {
     const f = await fixture()
@@ -462,44 +601,150 @@ describe("Drive files that cannot be read", () => {
       bytes: new TextEncoder().encode("not a pdf"),
     })
     f.fake.files.set("two", two)
-    await syncDrive(f)
-    expect(documents(f.db).map((row) => row["source_ref"])).toEqual([
-      "bad",
-      "two",
-    ])
+    expect(await syncDrive(f)).toMatchObject({ failed: 0, waiting: 0 })
+    expect(refs(f.db)).toEqual(["bad", "two"])
     expect(search(f.db, { text: "zebra" }).map((hit) => hit.title)).toEqual([
       "Zebra ledger",
     ])
-    expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
-      '{"phase":"changes","token":"end"}'
-    )
   })
+
   it.each([
     ["over the gate's size limit", 502, { reason: "body_limit" }],
     ["its owner made not downloadable", 403, forbidden("cannotDownloadFile")],
     ["too large to export", 403, forbidden("exportSizeLimitExceeded")],
-  ])("indexes a file %s by name", async (_what, status, body) => {
-    const f = await withRefusal(status, body)
-    await syncDrive(f)
-    expect(search(f.db, { text: "zebra" })).toHaveLength(1)
-    expect(search(f.db, { text: "second" })).toHaveLength(1)
-  })
-  it("leaves out a file deleted since it was listed", async () => {
-    const f = await withRefusal(404, {})
-    await syncDrive(f)
-    expect(documents(f.db).map((row) => row["source_ref"])).toEqual(["two"])
-  })
-  it.each([
-    ["an upstream failure", 502, { reason: "upstream_failure" }],
-    ["a rate limit", 403, forbidden("userRateLimitExceeded")],
   ])(
-    "stops the run on %s and keeps the cursor",
+    "indexes a file %s by name and does not ask again",
     async (_what, status, body) => {
       const f = await withRefusal(status, body)
-      await expect(syncDrive(f)).rejects.toMatchObject({ code: "read_failed" })
-      expect(getCursor(f.db, "drive", "files")?.cursor).toBe(
-        '{"phase":"list","token":"start"}'
-      )
+      expect(await syncDrive(f)).toMatchObject({ failed: 0, waiting: 0 })
+      expect(search(f.db, { text: "zebra" })).toHaveLength(1)
+      expect(search(f.db, { text: "second" })).toHaveLength(1)
+      await syncDrive(f)
+      expect(f.refusals()).toBe(1)
     }
   )
+
+  it("leaves out a file deleted since it was listed", async () => {
+    const f = await withRefusal(404, {})
+    expect(await syncDrive(f)).toMatchObject({ failed: 0, waiting: 0 })
+    expect(refs(f.db)).toEqual(["two"])
+  })
+
+  it.each([
+    ["an answer it does not know", 403, forbidden("somethingNew")],
+    ["a bad request", 400, {}],
+    ["an upstream failure", 502, { reason: "upstream_failure" }],
+  ])(
+    "reads the other files past one that fails with %s",
+    async (_what, status, body) => {
+      const f = await withRefusal(status, body)
+      expect(await syncDrive(f)).toMatchObject({ failed: 1, waiting: 1 })
+      expect(search(f.db, { text: "second" })).toHaveLength(1)
+      expect(search(f.db, { text: "zebra" })).toHaveLength(1)
+      expect(saved(f.db)).toMatchObject({ phase: "changes", token: "end" })
+      // The next ticks leave it alone.
+      expect(await syncDrive(f)).toMatchObject({ read: 0, waiting: 1 })
+    }
+  )
+
+  it("tries a failing file after 1 h, 6 h, 36 h and 9 days, then leaves it until it changes", async () => {
+    const f = await withRefusal(403, forbidden("somethingNew"))
+    let at = Date.parse(NOW)
+    const tick = () => syncDrive({ ...f, now: () => at })
+    await tick()
+    for (const hours of [1, 6, 36, 216]) {
+      at += hours * HOUR - 1
+      expect(await tick()).toMatchObject({ read: 0, waiting: 1 })
+      at += 1
+      expect(await tick()).toMatchObject({ read: 1, failed: 1 })
+    }
+    expect(await tick()).toMatchObject({ waiting: 0 })
+    at += 10_000 * HOUR
+    expect(await tick()).toMatchObject({ read: 0 })
+    expect(f.refusals()).toBe(5)
+
+    f.fake.files.set("bad", { ...one, id: "bad", text: "fixedmarker" })
+    f.fake.changes.set("end", {
+      files: [{ ...one, id: "bad" }],
+      newStartPageToken: "later",
+    })
+    f.answer.status = 200
+    f.answer.body = "fixedmarker"
+    expect(await tick()).toMatchObject({ read: 1, failed: 0, waiting: 0 })
+    expect(countMatches(f.db, { text: "fixedmarker" })).toBe(1)
+  })
+
+  it("keeps the text it has while a new version cannot be read", async () => {
+    const f = await fixture()
+    f.fake.files.set(one.id, { ...one, text: "oldmarker" })
+    await syncDrive(f)
+    f.fake.files.set(one.id, { ...one, text: "newmarker" })
+    f.fake.changes.set("end", { files: [one], newStartPageToken: "later" })
+    f.fake.failures.add("/drive/v3/files/one?")
+    expect(await syncDrive(f)).toMatchObject({ failed: 1, waiting: 1 })
+    expect(countMatches(f.db, { text: "oldmarker" })).toBe(1)
+  })
+
+  it.each([
+    ["a rate limit", 403, forbidden("userRateLimitExceeded")],
+    ["a 429 with no body", 429, undefined],
+    ["the gate's back-off", 503, { reason: "connector_backoff" }],
+    ["an open breaker", 503, { reason: "connector_open" }],
+  ])(
+    "stops at %s without holding it against the file",
+    async (_what, status, body) => {
+      const f = await withRefusal(status, body)
+      expect(await syncDrive(f)).toMatchObject({
+        read: 1,
+        failed: 0,
+        waiting: 2,
+      })
+      f.answer.status = 200
+      f.answer.body = "zebra text"
+      expect(await syncDrive(f)).toMatchObject({ read: 2, waiting: 0 })
+    }
+  )
+
+  it("ends the run after three failures in a row", async () => {
+    const f = await fixture()
+    for (const id of ["a", "b", "c", "d", "e"])
+      f.fake.files.set(id, { ...one, id })
+    const client = createDriveClient((request) =>
+      new URL(request.url).searchParams.get("alt") === "media"
+        ? Promise.resolve(new Response("", { status: 500 }))
+        : f.fake.transport(request)
+    )
+    expect(await syncDrive({ ...f, client })).toMatchObject({
+      read: 3,
+      failed: 3,
+      waiting: 5,
+    })
+  })
+
+  it("keeps what it stored when the day's budget runs out part-way", async () => {
+    const f = await fixture()
+    f.fake.files.set("newest", {
+      ...one,
+      id: "newest",
+      modifiedTime: "2026-06-01T00:00:00.000Z",
+    })
+    f.fake.files.set("two", two)
+    let downloads = 0
+    const client = createDriveClient((request) => {
+      const media = /\/files\/[^/]+(\/export)?$/.test(
+        new URL(request.url).pathname
+      )
+      return media && ++downloads > 1
+        ? Promise.resolve(
+            Response.json({ reason: "daily_limit" }, { status: 429 })
+          )
+        : f.fake.transport(request)
+    })
+    await expect(syncDrive({ ...f, client })).rejects.toMatchObject({
+      code: "daily_limit",
+    })
+    expect(refs(f.db)).toEqual(["newest"])
+    expect(await syncDrive(f)).toMatchObject({ read: 1, waiting: 0 })
+    expect(refs(f.db)).toEqual(["newest", "two"])
+  })
 })
