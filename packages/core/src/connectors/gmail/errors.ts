@@ -6,6 +6,7 @@ export type GmailErrorCode =
   | "grant_revoked"
   | "history_expired"
   | "not_found"
+  | "too_large"
   | "no_recipients"
   | "gate_unavailable"
   | "upstream_error"
@@ -57,6 +58,13 @@ export async function errorFromResponse(
     )
   if (response.status === 404)
     return new GmailError("not_found", "Gmail has no such item", 404)
+  // The gate's egress proxy answers this for a response over its size limit.
+  if (field(body, "reason") === "body_limit")
+    return new GmailError(
+      "too_large",
+      "the Gmail response is over the gate's size limit",
+      response.status
+    )
   return new GmailError(
     "upstream_error",
     `Gmail request failed with status ${response.status}`,

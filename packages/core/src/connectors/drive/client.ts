@@ -1,4 +1,5 @@
 import { DriveError } from "./errors"
+import type { DriveErrorCode } from "./errors"
 export { DriveError } from "./errors"
 import { pdfText } from "./pdf"
 import { asObject, optionalString } from "../gmail/json"
@@ -45,6 +46,35 @@ export function createDriveTransport(options: {
     }
   }
 }
+/** Google's reasons for a 403 that no retry changes: the file itself cannot be downloaded. */
+const NOT_DOWNLOADABLE = new Set([
+  "cannotDownloadFile",
+  "cannotDownloadAbusiveFile",
+  "exportSizeLimitExceeded",
+  "fileNotDownloadable",
+])
+
+async function failureCode(response: Response): Promise<DriveErrorCode> {
+  if (response.status === 410) return "cursor_expired"
+  if (response.status === 404) return "not_found"
+  let body: unknown
+  try {
+    body = await response.json()
+  } catch {
+    return "read_failed"
+  }
+  // The gate's egress proxy answers `{ reason: "body_limit" }` for a response over its size limit.
+  if (asObject(body)?.["reason"] === "body_limit") return "too_large"
+  const errors = asObject(asObject(body)?.["error"])?.["errors"]
+  const reason: unknown = Array.isArray(errors)
+    ? asObject(errors[0])?.["reason"]
+    : undefined
+  return response.status === 403 &&
+    typeof reason === "string" &&
+    NOT_DOWNLOADABLE.has(reason)
+    ? "not_downloadable"
+    : "read_failed"
+}
 export function createDriveClient(transport: DriveTransport) {
   async function get(
     path: string,
@@ -54,10 +84,7 @@ export function createDriveClient(transport: DriveTransport) {
     for (const [key, value] of Object.entries(query))
       if (value !== undefined) url.searchParams.set(key, value)
     const response = await transport({ method: "GET", url: url.href })
-    if (!response.ok)
-      throw new DriveError(
-        response.status === 410 ? "cursor_expired" : "read_failed"
-      )
+    if (!response.ok) throw new DriveError(await failureCode(response))
     return response
   }
   async function json(
