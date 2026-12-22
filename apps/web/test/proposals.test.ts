@@ -173,6 +173,10 @@ describe("proposedMessage", () => {
 })
 
 describe("rejectionMessage", () => {
+  test("says when eido has no way to do it", () => {
+    expect(rejectionMessage("no_writer")).toBe("Eido isn't set up to do this.")
+  })
+
   test("words the ambiguous-connector reason", () => {
     expect(rejectionMessage("ambiguous_operation")).toBe(
       "Eido couldn't tell which mail connector to use for this email."

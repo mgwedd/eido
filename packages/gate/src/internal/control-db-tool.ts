@@ -12,7 +12,7 @@ import type { AuditRow } from "./test-fixtures"
 export function seedControlDb(path: string): void {
   const db = openControlDb(path)
   try {
-    signedPin(db, manifest("mail", MAIL_OPS), "owner")
+    signedPin(db, manifest("gmail", MAIL_OPS), "owner")
   } finally {
     db.close()
   }

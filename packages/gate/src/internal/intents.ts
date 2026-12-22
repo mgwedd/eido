@@ -23,6 +23,7 @@ import {
   escalateProactive,
   escalateRemote,
   intentTier,
+  kindTier,
 } from "./policy"
 import { intentBindings } from "./connectors"
 import type { Policy, Tier, TierDecision } from "./policy"
@@ -789,6 +790,32 @@ export function propose(
     payloadHash: checked.hash,
     ...(waiting === undefined ? {} : { duplicate: true as const }),
     ...(autoHeld === undefined ? {} : { autoHeld }),
+  }
+}
+
+/**
+ * Rejects every pending intent whose kind has no writer in this gate, as `no_writer`: signing it
+ * could only end in a refusal. Runs when the policy loads, since writers depend on the gate's
+ * settings (#1409).
+ */
+export function rejectWithoutWriter(db: DatabaseSync, policy: Policy): void {
+  const rows = db
+    .prepare("SELECT id, payload_json FROM intents WHERE state = 'pending'")
+    .all()
+  for (const row of rows) {
+    const checked = check(JSON.parse(String(row["payload_json"])))
+    if (!checked.ok) continue
+    const { intent } = checked
+    const decision = kindTier(
+      db,
+      policy,
+      intent.kind,
+      "connector" in intent ? intent.connector : undefined
+    )
+    if (decision.tier === "forbidden" && decision.reason === "no_writer")
+      decidePending(db, String(row["id"]), "rejected", "system", {
+        reason: "no_writer",
+      })
   }
 }
 

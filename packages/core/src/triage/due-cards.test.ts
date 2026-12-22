@@ -10,8 +10,7 @@ import { CONFIG, NOW } from "./triage.test-support"
 // Vitest's asymmetric matchers return any; nested expected values remain unknown.
 const containing = (value: Record<string, unknown>): unknown =>
   expect.objectContaining(value)
-const containingText = (value: string): unknown =>
-  expect.stringContaining(value)
+const calendar = () => Promise.resolve("cal-home")
 
 describe("ledger due-date cards", () => {
   test("scan and tick propose schema-valid all-day events from the ledger", async () => {
@@ -29,7 +28,7 @@ describe("ledger due-date cards", () => {
       const gate = fakeGate()
       await scanLedgerEvents(db, NOW, CONFIG)
       await triageTick(
-        { db, gate, cards: createCardBuilders(db, NOW, CONFIG) },
+        { db, gate, cards: createCardBuilders(db, NOW, CONFIG, calendar) },
         NOW,
         CONFIG
       )
@@ -40,30 +39,26 @@ describe("ledger due-date cards", () => {
         {
           origin: "proactive",
           intent: {
-            kind: "calendar.create",
+            kind: "apple.event_create",
             args: {
-              entity: entityId,
+              calendarId: "cal-home",
               title: "Submit the property report",
-              description: containingText(doc),
-              start: "2026-11-02T00:00:00.000Z",
-              end: "2026-11-02T23:59:59.999Z",
+              start: "2026-11-02T00:00:00Z",
+              end: "2026-11-03T00:00:00Z",
               allDay: true,
-              guests: [],
             },
           },
         },
         {
           origin: "proactive",
           intent: {
-            kind: "calendar.create",
+            kind: "apple.event_create",
             args: {
-              entity: entityId,
+              calendarId: "cal-home",
               title: "Renew the inspection",
-              description: containingText(doc),
-              start: "2026-11-05T00:00:00.000Z",
-              end: "2026-11-05T23:59:59.999Z",
+              start: "2026-11-05T00:00:00Z",
+              end: "2026-11-06T00:00:00Z",
               allDay: true,
-              guests: [],
             },
           },
         },
@@ -87,14 +82,14 @@ describe("ledger due-date cards", () => {
       for (const now of [NOW, new Date("2026-11-05T12:00:00.000Z")]) {
         await scanLedgerEvents(db, now, CONFIG)
         await triageTick(
-          { db, gate, cards: createCardBuilders(db, now, CONFIG) },
+          { db, gate, cards: createCardBuilders(db, now, CONFIG, calendar) },
           now,
           CONFIG
         )
       }
       expect(gate.proposals).toHaveLength(1)
       expect(gate.proposals[0]?.intent).toMatchObject({
-        kind: "calendar.create",
+        kind: "apple.event_create",
         args: { title: "Send the quarterly report" },
       })
     } finally {
@@ -103,12 +98,17 @@ describe("ledger due-date cards", () => {
   })
 
   test.each([
-    ["America/Denver", "2026-11-01T05:30:00.000Z", "2026-10-31"],
-    ["Europe/Zurich", "2026-03-28T23:30:00.000Z", "2026-03-29"],
-    ["Pacific/Kiritimati", "2026-11-01T12:30:00.000Z", "2026-11-02"],
+    ["America/Denver", "2026-11-01T05:30:00.000Z", "2026-10-31", "2026-11-01"],
+    ["Europe/Zurich", "2026-03-28T23:30:00.000Z", "2026-03-29", "2026-03-30"],
+    [
+      "Pacific/Kiritimati",
+      "2026-11-01T12:30:00.000Z",
+      "2026-11-02",
+      "2026-11-03",
+    ],
   ])(
-    "uses the local due date in %s while preserving the writer's date markers",
-    async (timezone, instant, dueAt) => {
+    "uses the local due date in %s and ends the day after",
+    async (timezone, instant, dueAt, dayAfter) => {
       const { db, entityId } = await fixture()
       try {
         const now = new Date(instant)
@@ -121,7 +121,7 @@ describe("ledger due-date cards", () => {
         const gate = fakeGate()
         await scanLedgerEvents(db, now, cfg)
         await triageTick(
-          { db, gate, cards: createCardBuilders(db, now, cfg) },
+          { db, gate, cards: createCardBuilders(db, now, cfg, calendar) },
           now,
           cfg
         )
@@ -129,10 +129,10 @@ describe("ledger due-date cards", () => {
           expect.objectContaining({
             origin: "proactive",
             intent: containing({
-              kind: "calendar.create",
+              kind: "apple.event_create",
               args: containing({
-                start: `${dueAt}T00:00:00.000Z`,
-                end: `${dueAt}T23:59:59.999Z`,
+                start: `${dueAt}T00:00:00Z`,
+                end: `${dayAfter}T00:00:00Z`,
                 allDay: true,
               }),
             }),
@@ -167,7 +167,7 @@ describe("ledger due-date cards", () => {
           change === "past" ? new Date("2026-11-03T12:00:00.000Z") : NOW
         const gate = fakeGate()
         await triageTick(
-          { db, gate, cards: createCardBuilders(db, now, CONFIG) },
+          { db, gate, cards: createCardBuilders(db, now, CONFIG, calendar) },
           now,
           CONFIG
         )
@@ -177,4 +177,60 @@ describe("ledger due-date cards", () => {
       }
     }
   )
+
+  test("names the document the date came from", async () => {
+    const { db, entityId } = await fixture()
+    try {
+      const doc = putDoc(db, entityId, "titled-source", NOW.toISOString())
+      db.prepare(
+        "INSERT INTO document_text (sha256, title, body) VALUES (?, 'Permit renewal', 'x')"
+      ).run(doc)
+      await putObligation(db, entityId, doc, {
+        action: "Renew the permit",
+        dueAt: "2026-11-02",
+      })
+      const gate = fakeGate()
+      await scanLedgerEvents(db, NOW, CONFIG)
+      await triageTick(
+        { db, gate, cards: createCardBuilders(db, NOW, CONFIG, calendar) },
+        NOW,
+        CONFIG
+      )
+      expect(gate.proposals[0]?.intent).toMatchObject({
+        args: { notes: "From: Permit renewal" },
+      })
+    } finally {
+      db.close()
+    }
+  })
+
+  test("with no calendar to write to, the date reaches the digest instead of a card", async () => {
+    const { db, entityId } = await fixture()
+    try {
+      const doc = putDoc(db, entityId, "no-calendar", NOW.toISOString())
+      await putObligation(db, entityId, doc, {
+        action: "Renew the permit",
+        dueAt: "2026-11-02",
+      })
+      const gate = fakeGate()
+      await scanLedgerEvents(db, NOW, CONFIG)
+      await triageTick(
+        {
+          db,
+          gate,
+          cards: createCardBuilders(db, NOW, CONFIG, () =>
+            Promise.resolve(undefined)
+          ),
+        },
+        NOW,
+        CONFIG
+      )
+      expect(gate.proposals).toEqual([])
+      expect(db.prepare("SELECT disposition FROM events").all()).toEqual([
+        { disposition: "digest" },
+      ])
+    } finally {
+      db.close()
+    }
+  })
 })

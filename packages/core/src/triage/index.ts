@@ -17,5 +17,6 @@ export type {
 } from "./store"
 export { scanLedgerEvents } from "./scan"
 export { confirmFieldProposal, createCardBuilders } from "./cards"
+export type { EventCalendar } from "./cards"
 export { triageTick } from "./tick"
 export type { CardBuilder, TriageDeps, TriageResult } from "./tick"

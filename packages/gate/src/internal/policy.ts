@@ -150,6 +150,8 @@ export function createStoredAttendeesReader(
   }
 }
 
+export type HasWriter = (kind: string, connector: string) => boolean
+
 export type PolicyOptions = {
   /** The gate's data dir; the overlay is `permissions.json` in it. */
   dataDir: string
@@ -161,6 +163,11 @@ export type PolicyOptions = {
   ownerConfigPath?: string
   /** The calendar's stored attendees; without it every calendar edit and delete needs approval. */
   storedAttendees?: StoredAttendees
+  /**
+   * Whether the gate registered a writer for a connector's kind. A kind without one is forbidden,
+   * so the owner is never asked to sign what cannot run (#1409). Absent: every kind has one.
+   */
+  hasWriter?: HasWriter
   /** The shipped default table; tests point this at a fixture. */
   shippedPath?: string | URL
   /** The shipped sensitivity config; tests point this at a fixture. */
@@ -174,6 +181,7 @@ export type Policy = {
   allowedRoots: readonly string[]
   ownerConfigHash?: string
   storedAttendees: StoredAttendees | undefined
+  hasWriter?: HasWriter
   sensitivity: SensitivityConfig
 }
 
@@ -184,6 +192,7 @@ export type ForbiddenReason =
   | "manifest_forbidden"
   | "root_not_allowed"
   | "connector_disabled"
+  | "no_writer"
   | "event_not_found"
   | MessagesSendRefusalCode
 
@@ -219,7 +228,7 @@ function forbidden(reason: ForbiddenReason): TierDecision {
 }
 
 type OperationLookup =
-  | { status: "ok"; operation: ConnectorOperation }
+  | { status: "ok"; operation: ConnectorOperation; connector: string }
   | { status: "none" | "ambiguous" | "disabled" }
 
 function lookupOperation(
@@ -250,7 +259,7 @@ function lookupOperation(
   const operation = pinnedOperation(db, binding.connector, binding.operation)
   return operation === undefined
     ? { status: "disabled" }
-    : { status: "ok", operation }
+    : { status: "ok", operation, connector: binding.connector }
 }
 
 /**
@@ -341,6 +350,8 @@ export function kindTier(
   if (operation.defaultTier === "forbidden") {
     return forbidden("manifest_forbidden")
   }
+  if (policy.hasWriter?.(kind, lookup.connector) === false)
+    return forbidden("no_writer")
   // Trash restoration is a separate externally visible write, so it always needs fresh approval.
   if (kind === "email.untrash") return { tier: "approval" }
   const configured: ConfigTier =
@@ -964,6 +975,9 @@ export function loadPolicy(
     allowedRoots: [...allowedRoots],
     ...(ownerConfigHash === undefined ? {} : { ownerConfigHash }),
     storedAttendees: options.storedAttendees,
+    ...(options.hasWriter === undefined
+      ? {}
+      : { hasWriter: options.hasWriter }),
     sensitivity,
   }
   if (previous === undefined)

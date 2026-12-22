@@ -1,5 +1,5 @@
 import type { GateIntentHistory } from "@eido/schemas"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import {
   buildCard,
   historyRows,
@@ -89,6 +89,65 @@ describe("buildCard", () => {
   test("text that is not an intent payload gives no card", () => {
     expect(buildCard("email.send", "not json")).toBeUndefined()
     expect(buildCard("email.send", "[1,2]")).toBeUndefined()
+  })
+})
+
+describe("readable values", () => {
+  const fields = (kind: string, args: Record<string, unknown>) =>
+    Object.fromEntries(
+      (buildCard(kind, JSON.stringify({ kind, args }))?.fields ?? []).map(
+        (field) => [field.label, field.value]
+      )
+    )
+
+  test("an all-day Apple event shows its last day, not the day after", () => {
+    expect(
+      fields("apple.event_create", {
+        start: "2026-12-23T00:00:00Z",
+        end: "2026-12-24T00:00:00Z",
+        allDay: true,
+      })
+    ).toEqual({
+      Starts: "Wed, Dec 23, 2026",
+      Ends: "Wed, Dec 23, 2026",
+      "All day": "Yes",
+    })
+  })
+
+  test("an all-day invitation's end date is already its last day, and no guests reads None", () => {
+    expect(
+      fields("calendar.create", {
+        start: "2026-12-23T00:00:00.000Z",
+        end: "2026-12-24T23:59:59.999Z",
+        allDay: true,
+        guests: [],
+      })
+    ).toEqual({
+      Starts: "Wed, Dec 23, 2026",
+      Ends: "Thu, Dec 24, 2026",
+      "All day": "Yes",
+      Guests: "None",
+    })
+  })
+
+  test("a time is shown in the device's zone, with the zone named", () => {
+    vi.stubEnv("TZ", "America/Denver")
+    try {
+      const shown = fields("apple.reminder_create", {
+        due: "2026-12-23T01:30:00Z",
+      })
+      expect(shown["Due"]?.replace(/\s/g, " ")).toBe(
+        "Tue, Dec 22, 2026, 6:30 PM MST"
+      )
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  test("a date that cannot be read is shown as the payload has it", () => {
+    expect(fields("apple.reminder_create", { due: "soon" })).toEqual({
+      Due: "soon",
+    })
   })
 })
 
@@ -260,6 +319,14 @@ describe("card titles", () => {
     ["calendar.create", {}, "Create event"],
     ["calendar.edit", { title: "Lunch" }, "Change event: Lunch"],
     ["calendar.edit", {}, "Change event"],
+    ["apple.event_create", { title: "Lunch" }, "Create event: Lunch"],
+    ["apple.event_update", { title: "Lunch" }, "Change event: Lunch"],
+    ["apple.reminder_create", { title: "Call" }, "Create reminder: Call"],
+    [
+      "apple.reminder_complete",
+      { id: "r" },
+      "Apple Reminders · Complete reminder",
+    ],
     ["calendar.delete", { eventUid: "u" }, "Cancel event"],
     ["reminder.create", { title: "Call" }, "Create reminder: Call"],
     ["reminder.create", {}, "Create reminder"],
@@ -279,7 +346,7 @@ describe("card titles", () => {
       })
     )
     expect(card?.fields).toEqual([
-      { label: "All day", value: "true" },
+      { label: "All day", value: "Yes" },
       { label: "Guests", value: "a, b" },
       { label: "count", value: "2" },
       { label: "nested", value: '{"k":1}' },

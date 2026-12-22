@@ -119,6 +119,7 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   manifest_forbidden: "The pinned connector manifest forbids it.",
   root_not_allowed: "The path is outside the allowed folders.",
   connector_disabled: "Its connector is disabled.",
+  no_writer: "Its connector is not set up to do this.",
 }
 
 export function reasonLabel(reason: string | undefined): string | null {

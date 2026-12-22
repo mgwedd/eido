@@ -34,6 +34,7 @@ import type { CandidateItem, ItemOutcome } from "./verify"
 import { defaultFieldConfidence, verifyItem } from "./verify"
 import { buildConfirmProposal } from "./propose-confirm"
 import { createCardBuilders } from "../triage/cards"
+import type { EventCalendar } from "../triage/cards"
 import { triageConfigFrom } from "../triage/config"
 import type { TriageConfig } from "../triage/config"
 import { emitEvent } from "../triage/store"
@@ -78,6 +79,8 @@ export type ExtractorDeps = {
   gate?: Pick<IntentClient, "propose" | "status">
   /** The same local-day budget used by scheduled triage. Defaults to the standard UTC budget. */
   triage?: TriageConfig
+  /** Where the due-date cards of the tick this runs go; without it they reach the digest. */
+  eventCalendar?: EventCalendar
   /** Per-field confidence. Default: 1.0 for a field that verified and parsed. */
   fieldConfidence?: FieldScorer
   log?: (event: ExtractionLogEvent) => void
@@ -651,7 +654,11 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
       const cfg = deps.triage ?? triageConfigFrom({}, "Etc/UTC")
       const at = new Date(createdAt)
       await triageTick(
-        { db, gate: deps.gate, cards: createCardBuilders(db, at, cfg) },
+        {
+          db,
+          gate: deps.gate,
+          cards: createCardBuilders(db, at, cfg, deps.eventCalendar),
+        },
         at,
         cfg
       )
