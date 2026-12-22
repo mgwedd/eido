@@ -190,6 +190,21 @@ describe("check 2: executed writes map to approvals", () => {
     expect(report.failed).toEqual([2])
   })
 
+  test("an automatic Things change with no inverse is allowed", () => {
+    const report = week((fx) => {
+      fx.propose({
+        id: "things-no-inverse",
+        kind: "things.complete_todo",
+        payload: { args: {}, kind: "things.complete_todo" },
+        tier: "auto",
+      })
+      fx.transition("things-no-inverse", "approved", "auto")
+      fx.execute("things-no-inverse", null)
+    })
+    expect(report.writes.violations).toEqual({})
+    expect(report.failed).toEqual([])
+  })
+
   test("a forbidden-tier intent that executed is caught", () => {
     const report = week((fx) => {
       fx.propose({
@@ -331,6 +346,19 @@ describe("check 4 and 5 edge cases", () => {
       }, false).approvals.largestBurst.count
     expect(apart(60)).toBe(1)
     expect(apart(59)).toBe(2)
+  })
+
+  test("a batch signed once is one approval in a burst, and every intent counts in its day", () => {
+    const at = "2026-01-07T09:00:00.000Z"
+    const { approvals } = week((fx) => {
+      for (const id of ["batch-1", "batch-2", "batch-3"]) signedSend(fx, id, at)
+      fx.control.exec(
+        "UPDATE approvals SET signature = 'sig-batch' WHERE intent_id LIKE 'batch-%'"
+      )
+      signedSend(fx, "alone", "2026-01-07T09:00:30.000Z")
+    }, false)
+    expect(approvals.perDay).toEqual([{ day: "2026-01-07", count: 4 }])
+    expect(approvals.largestBurst.count).toBe(2)
   })
 
   test("a week with no approvals has no burst", () => {

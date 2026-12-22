@@ -178,7 +178,10 @@ function executedRows(db: DatabaseSync): ExecutedRow[] {
     }))
 }
 
-/** Check 2: an executed write maps to a signed approval, or to an auto action with an inverse. */
+/**
+ * Check 2: an executed write maps to a signed approval, or to an auto action with an inverse. A
+ * Things change may run by itself with none: some prior states cannot be put back (ADR 0019).
+ */
 function writeViolations(db: DatabaseSync, rows: readonly ExecutedRow[]) {
   const violations: Record<string, number> = {}
   for (const row of rows) {
@@ -193,7 +196,11 @@ function writeViolations(db: DatabaseSync, rows: readonly ExecutedRow[]) {
     if (row.tier === "forbidden") bump(violations, "forbidden_tier")
     if (row.tier === "approval" && !(row.decision === "approved" && row.signed))
       bump(violations, "no_approval")
-    if (row.tier === "auto" && row.inverse === null)
+    if (
+      row.tier === "auto" &&
+      row.inverse === null &&
+      row.kind?.startsWith("things.") !== true
+    )
       bump(violations, "auto_without_inverse")
   }
   const unrecorded = db
@@ -299,12 +306,15 @@ function densest(times: readonly number[], windowMs: number) {
   return best
 }
 
+/** Days count approved intents. A burst counts signatures: a batch approves several with one. */
 function approvalsReport(db: DatabaseSync): Report["approvals"] {
   const days = new Map<string, number>()
-  const times: number[] = []
+  const signedAt = new Map<unknown, number>()
   let undated = 0
   for (const r of db
-    .prepare("SELECT decided_at FROM approvals WHERE decision = 'approved'")
+    .prepare(
+      "SELECT decided_at, signature FROM approvals WHERE decision = 'approved'"
+    )
     .all()) {
     // The day is rebuilt from the parsed time, so no stored text is ever printed.
     const at = Date.parse(toText(r["decided_at"]) ?? "")
@@ -312,11 +322,11 @@ function approvalsReport(db: DatabaseSync): Report["approvals"] {
       undated++
       continue
     }
-    times.push(at)
+    signedAt.set(r["signature"], at)
     const day = new Date(at).toISOString().slice(0, 10)
     days.set(day, (days.get(day) ?? 0) + 1)
   }
-  times.sort((a, b) => a - b)
+  const times = [...signedAt.values()].sort((a, b) => a - b)
   const best = densest(times, BURST_WINDOW_SECONDS * 1000)
   return {
     perDay: [...days.entries()]
