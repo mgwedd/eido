@@ -301,6 +301,46 @@ describe("syncSimpleFin", () => {
     ).toEqual({ n: 0 })
   })
 
+  it("gives a new account the default entity, and never moves one the owner assigned", async () => {
+    const db = ledger()
+    assign(db, { acc_chk: "ent_home" })
+    db.exec("INSERT INTO default_entity (id, entity_id) VALUES (1, 'ent_shop')")
+    const result = await syncSimpleFin({
+      db,
+      client: stubClient(() => ACCOUNT_SET),
+      now: () => NOW_MS,
+    })
+    expect(
+      db.prepare("SELECT id, entity_id FROM accounts ORDER BY id").all()
+    ).toEqual([
+      { id: "acc_biz", entity_id: "ent_shop" },
+      { id: "acc_chk", entity_id: "ent_home" },
+      { id: "acc_sav", entity_id: "ent_shop" },
+    ])
+    expect(
+      transactions(db).map((row) => [row["id"], row["entity_id"]])
+    ).toEqual([
+      ["acc_biz:tx_8", "ent_shop"],
+      ["acc_chk:tx_1", "ent_home"],
+      ["acc_chk:tx_2", "ent_home"],
+      ["acc_sav:tx_9", "ent_shop"],
+    ])
+    expect(result.unassignedAccounts).toBe(0)
+  })
+
+  it("gives a new account the only entity when no default is set", async () => {
+    const db = ledger()
+    db.exec("DELETE FROM entities WHERE id = 'ent_shop'")
+    await syncSimpleFin({
+      db,
+      client: stubClient(() => ACCOUNT_SET),
+      now: () => NOW_MS,
+    })
+    expect(db.prepare("SELECT DISTINCT entity_id FROM accounts").all()).toEqual(
+      [{ entity_id: "ent_home" }]
+    )
+  })
+
   it("re-reading the same window creates no duplicates and starts from the cursor less the overlap", async () => {
     const db = assigned()
     const client = stubClient(() => CLEAN_SET)

@@ -75,6 +75,7 @@ import {
   DRIVE_SYNC_INTERVAL_MS,
   THINGS_SYNC_INTERVAL_MS,
   TRIAGE_TICK_INTERVAL_MS,
+  FIRST_ENTITY_RETRY_INTERVAL_MS,
   derivedRepliesConfig,
 } from "./main"
 import type { DataPlaneConfig } from "./main"
@@ -762,10 +763,10 @@ describe("runDataPlane", () => {
       .trim()
       .split("\n")
       .map((line): unknown => JSON.parse(line))
-      // The Things sync reports an unreachable gate on its own; this test is about start and stop.
+      // The Things sync and the first entity report an unreachable gate on their own; this test is about start and stop.
       .filter(
         (line) =>
-          !/^(things_|messages_|assistant_work\.)/.test(
+          !/^(things_|messages_|first_entity_|assistant_work\.)/.test(
             String(field(line, "event"))
           )
       )
@@ -2584,7 +2585,10 @@ describe("holdUntilStopped", () => {
       .split("\n")
       .map((line) => field(JSON.parse(line), "event"))
       .filter(
-        (event) => !/^(things_|messages_|assistant_work\.)/.test(String(event))
+        (event) =>
+          !/^(things_|messages_|first_entity_|assistant_work\.)/.test(
+            String(event)
+          )
       )
     expect(events).toEqual([
       "started",
@@ -2615,6 +2619,12 @@ describe("holdUntilStopped", () => {
     try {
       const env = servedEnv({ EIDO_GATE_SOCKET: socketPath })
       const config = dataPlaneConfig(env)
+      // The owner has an entity already, so the held audit is the write's, not the first entity's.
+      mkdirSync(env.EIDO_DATA_DIR, { recursive: true })
+      const seed = openDataDb(config.dbPath)
+      seed.exec(`INSERT INTO entities (id, kind, name, tag, created_at)
+        VALUES ('ent-m', 'personal', 'M', 'm', '2030-01-01T00:00:00Z')`)
+      seed.close()
       const plane = runDataPlane(config, env)
       const api = await serveDataPlane(plane, config.api)
       const signals = new EventEmitter()
@@ -2636,10 +2646,10 @@ describe("holdUntilStopped", () => {
       const reopened = new DatabaseSync(config.dbPath)
       expect(
         reopened
-          .prepare("SELECT name FROM entities")
+          .prepare("SELECT name FROM entities ORDER BY name")
           .all()
           .map((r) => r["name"])
-      ).toEqual(["N"])
+      ).toEqual(["M", "N"])
       reopened.close()
     } finally {
       gate.closeAllConnections()
@@ -3339,13 +3349,29 @@ describe("runDataPlane Things sync", () => {
 
   type Health = { name: string; health: string; consecutiveFailures: number }
   async function withGate(
-    state: { todos: GateThingsTodoItem[]; health: Health[] },
+    state: {
+      todos: GateThingsTodoItem[]
+      health: Health[]
+      /** A new install: no entity stored, and the gate answers audit writes with this status. */
+      fresh?: { auditStatus: number }
+    },
     run: (env: Record<string, string>, requests: string[]) => Promise<void>
   ): Promise<void> {
     const requests: string[] = []
     const gate = createHttpServer((request, response) => {
       const url = request.url ?? ""
       requests.push(url.split("?")[0] ?? url)
+      if (url === "/audit" && state.fresh !== undefined) {
+        const status = state.fresh.auditStatus
+        request.resume()
+        response.writeHead(status, { "content-type": "application/json" })
+        response.end(
+          JSON.stringify(
+            status === 201 ? { seq: 1 } : { code: "internal", message: "n/a" }
+          )
+        )
+        return
+      }
       const body = url.startsWith("/connector-health")
         ? { connectors: state.health }
         : url.startsWith("/things/lists/")
@@ -3365,19 +3391,21 @@ describe("runDataPlane Things sync", () => {
       EIDO_GATE_SOCKET: socketPath,
     }
     mkdirSync(env.EIDO_DATA_DIR, { recursive: true })
-    const seed = openDataDb(join(env.EIDO_DATA_DIR, DATA_DB_FILE))
-    seed
-      .prepare(
-        `INSERT INTO entities (id, kind, name, tag, created_at)
+    if (state.fresh === undefined) {
+      const seed = openDataDb(join(env.EIDO_DATA_DIR, DATA_DB_FILE))
+      seed
+        .prepare(
+          `INSERT INTO entities (id, kind, name, tag, created_at)
          VALUES ('entity-default', 'personal', 'Ipsum', 'ipsum', datetime('now'))`
-      )
-      .run()
-    seed
-      .prepare(
-        "INSERT INTO default_entity (id, entity_id) VALUES (1, 'entity-default')"
-      )
-      .run()
-    seed.close()
+        )
+        .run()
+      seed
+        .prepare(
+          "INSERT INTO default_entity (id, entity_id) VALUES (1, 'entity-default')"
+        )
+        .run()
+      seed.close()
+    }
     try {
       await run(env, requests)
     } finally {
@@ -3408,6 +3436,64 @@ describe("runDataPlane Things sync", () => {
         await vi.waitFor(() => expect(todoIds(plane)).toEqual(["t-1", "t-2"]), {
           timeout: 5000,
         })
+      } finally {
+        await plane.close()
+      }
+    })
+  }, 30_000)
+
+  it("stores the first sync's to-dos on a new install, with no owner step", async () => {
+    // No timer fires, so only the sync that runs at start can store them.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const state = {
+      todos: [thingsTodo("t-1")],
+      health: ALL_PINNED as Health[],
+      fresh: { auditStatus: 201 },
+    }
+    await withGate(state, async (env) => {
+      const plane = runDataPlane(dataPlaneConfig(env), env)
+      try {
+        await vi.waitFor(() => expect(todoIds(plane)).toEqual(["t-1"]), {
+          timeout: 5000,
+          interval: 10,
+        })
+        expect(await plane.profile.listEntities()).toMatchObject([
+          { kind: "personal", name: "Personal" },
+        ])
+      } finally {
+        await plane.close()
+      }
+    })
+  }, 30_000)
+
+  it("tries again to create the first entity after the gate refused its audit row", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    const state = {
+      todos: [],
+      health: ALL_PINNED as Health[],
+      fresh: { auditStatus: 500 },
+    }
+    await withGate(state, async (env) => {
+      const config = dataPlaneConfig(env)
+      const plane = runDataPlane(config, env)
+      try {
+        await vi.waitFor(
+          () =>
+            expect(readFileSync(config.logPath, "utf8")).toContain(
+              '"event":"first_entity_failed"'
+            ),
+          { timeout: 5000 }
+        )
+        expect(await plane.profile.listEntities()).toEqual([])
+        state.fresh.auditStatus = 201
+        vi.advanceTimersByTime(FIRST_ENTITY_RETRY_INTERVAL_MS)
+        await vi.waitFor(
+          async () =>
+            expect(await plane.profile.listEntities()).toMatchObject([
+              { name: "Personal" },
+            ]),
+          { timeout: 5000 }
+        )
       } finally {
         await plane.close()
       }

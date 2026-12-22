@@ -46,6 +46,12 @@ export interface ProfileStore {
   updateProfile(input: unknown): Promise<Profile>
   listEntities(): Promise<Entity[]>
   createEntity(input: unknown): Promise<Entity>
+  /**
+   * Creates a personal entity and makes it the default, when none exists and none ever did, so
+   * the connectors can store what they read before the owner sets anything up. Returns it, or null
+   * when there was nothing to do: an entity the owner deleted does not come back.
+   */
+  ensureFirstEntity(): Promise<Entity | null>
   updateEntity(id: string, patch: unknown): Promise<Entity>
   deleteEntity(id: string): Promise<void>
   assignAccount(input: unknown): Promise<AccountAssignment>
@@ -292,27 +298,49 @@ export function createProfileStore(
   async function createEntity(input: unknown): Promise<Entity> {
     const value = ensure(validateProfileEntityInput(input))
     const { name, tag } = cleanNameAndTag(value.name, value.tag)
-    return transaction(async () => {
-      const entity: Entity = {
-        id: randomUUID(),
-        kind: value.kind,
-        name,
-        tag,
-        createdAt: now(),
-      }
-      checkUnique(name, tag, entity.id)
-      run(
-        "INSERT INTO entities (id, kind, name, tag, created_at) VALUES (?, ?, ?, ?, ?)",
-        entity.id,
-        entity.kind,
-        entity.name,
-        entity.tag,
-        entity.createdAt
-      )
-      record("entity.create", null, entity)
-      await audit("entity.create", entity.id, null, entity)
-      return entity
+    return transaction(() => insertEntity(value.kind, name, tag))
+  }
+
+  /** Runs inside a transaction. */
+  async function insertEntity(
+    kind: EntityKind,
+    name: string,
+    tag: string
+  ): Promise<Entity> {
+    const entity: Entity = {
+      id: randomUUID(),
+      kind,
+      name,
+      tag,
+      createdAt: now(),
+    }
+    checkUnique(name, tag, entity.id)
+    run(
+      "INSERT INTO entities (id, kind, name, tag, created_at) VALUES (?, ?, ?, ?, ?)",
+      entity.id,
+      entity.kind,
+      entity.name,
+      entity.tag,
+      entity.createdAt
+    )
+    record("entity.create", null, entity)
+    await audit("entity.create", entity.id, null, entity)
+    return entity
+  }
+
+  async function ensureFirstEntity(): Promise<Entity | null> {
+    const known = one(
+      `SELECT 1 FROM entities
+       UNION ALL SELECT 1 FROM profile_history WHERE field = 'entity.create' LIMIT 1`
+    )
+    if (known !== undefined) return null
+    const entity = await transaction(async () => {
+      const created = await insertEntity("personal", "Personal", "PERSONAL")
+      await writeDefaultEntityId(created.id)
+      return created
     })
+    activateLedgerFor(entity.id)
+    return entity
   }
 
   async function updateEntity(
@@ -375,25 +403,35 @@ export function createProfileStore(
     })
   }
 
+  /** Runs inside a transaction. */
+  async function writeDefaultEntityId(
+    id: string | null
+  ): Promise<string | null> {
+    const before = readDefaultEntityId(db)
+    if (id === before) return before
+    if (id === null) {
+      run("DELETE FROM default_entity WHERE id = 1")
+    } else {
+      if (!entityById(id)) throw new ProfileError("not_found", "no such entity")
+      run(
+        `INSERT INTO default_entity (id, entity_id) VALUES (1, ?)
+         ON CONFLICT(id) DO UPDATE SET entity_id = excluded.entity_id`,
+        id
+      )
+    }
+    record("profile.defaultEntityId", before, id)
+    await audit("defaultEntity", id ?? before, before, id)
+    return id
+  }
+
   async function setDefaultEntityId(id: string | null): Promise<string | null> {
-    const result = await transaction(async () => {
-      const before = readDefaultEntityId(db)
-      if (id === before) return before
-      if (id === null) {
-        run("DELETE FROM default_entity WHERE id = 1")
-      } else {
-        if (!entityById(id))
-          throw new ProfileError("not_found", "no such entity")
-        run(
-          `INSERT INTO default_entity (id, entity_id) VALUES (1, ?)
-           ON CONFLICT(id) DO UPDATE SET entity_id = excluded.entity_id`,
-          id
-        )
-      }
-      record("profile.defaultEntityId", before, id)
-      await audit("defaultEntity", id ?? before, before, id)
-      return id
-    })
+    const result = await transaction(() => writeDefaultEntityId(id))
+    if (result !== null) activateLedgerFor(result)
+    return result
+  }
+
+  /** Applies the ledger schema that waited for a default entity to give to stored documents. */
+  function activateLedgerFor(defaultEntityId: string): void {
     const ledgerExists =
       one(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ledger_schema'"
@@ -401,10 +439,9 @@ export function createProfileStore(
     const unassignedDocuments =
       one("SELECT 1 FROM documents WHERE entity_id IS NULL LIMIT 1") !==
       undefined
-    if (result !== null && !ledgerExists && unassignedDocuments) {
-      activateDataLedger(db, { defaultEntityId: result })
+    if (!ledgerExists && unassignedDocuments) {
+      activateDataLedger(db, { defaultEntityId })
     }
-    return result
   }
 
   /** The id of the owner's only entity, or null when there are none or several. */
@@ -485,6 +522,7 @@ export function createProfileStore(
       all("SELECT * FROM entities ORDER BY name COLLATE NOCASE").map(toEntity)
     ),
     createEntity: serialized(createEntity),
+    ensureFirstEntity: serialized(ensureFirstEntity),
     updateEntity: serialized(updateEntity),
     deleteEntity: serialized(deleteEntity),
     assignAccount: serialized(assignAccount),
