@@ -46,7 +46,7 @@ import {
 // connector, audits the connect with hashes only, and this prints the connector's health. Things
 // Apple Calendar & Reminders and Messages take no credential: for them the command only asks the
 // gate to turn the connector on and check it (on a first run the gate pins it from its reviewed manifest,
-// #1218). The runbook is infra/connectors.md.
+// #1218). `connect all` goes through every connector (#1385). The runbook is infra/connectors.md.
 
 /** The command's name for Gmail's read client; the gate checks it as the `gmail` connector. */
 const GMAIL_READ_TARGET = "gmail-read"
@@ -90,7 +90,9 @@ export const MESSAGES_NO_ACCESS_HINT =
 export const MESSAGES_READY_LINE =
   "The Messages reader can read. Now choose the conversations Eido may read in the app; until you do, nothing is read."
 type Target = (typeof TARGETS)[number]
-const USAGE = `usage: pnpm --filter @eido/gate connect <${TARGETS.join("|")}>`
+/** The argument that goes through every connector in turn. */
+const ALL = "all"
+const USAGE = `usage: pnpm --filter @eido/gate connect <${ALL}|${TARGETS.join("|")}>`
 /** How long the browser sign-in may take before the command stops waiting. */
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000
 
@@ -360,7 +362,98 @@ function selectVault(
   return undefined
 }
 
-/** Connects one connector. Returns the process exit status: 0 only when it ends healthy. */
+/**
+ * What `connect all` goes through, in order: the ones with nothing to type first, Messages last
+ * because it ends in the app. Both Gmail grants are the one `gmail` connector. The APNs key is no
+ * connector and is left out.
+ */
+const EVERY_CONNECTOR = [
+  { name: THINGS_CONNECTOR, targets: [THINGS_CONNECTOR] },
+  { name: APPLE_CONNECTOR, targets: [APPLE_CONNECTOR] },
+  { name: GMAIL_CONNECTOR, targets: [GMAIL_CONNECTOR, GMAIL_READ_TARGET] },
+  { name: DRIVE_CONNECTOR, targets: [DRIVE_CONNECTOR] },
+  { name: SIMPLEFIN_CONNECTOR, targets: [SIMPLEFIN_CONNECTOR] },
+  { name: PROTON_CONNECTOR, targets: [PROTON_CONNECTOR] },
+  { name: PROTON_CALENDAR_CONNECTOR, targets: [PROTON_CALENDAR_CONNECTOR] },
+  { name: MESSAGES_CONNECTOR, targets: [MESSAGES_CONNECTOR] },
+] as const
+
+const NOT_SET_UP: Readonly<Partial<Record<string, string>>> = {
+  [APPLE_CONNECTOR]: "run pnpm install:eventkit-helper",
+  [SIMPLEFIN_CONNECTOR]:
+    "put EIDO_GATE_SIMPLEFIN=1 in stack.env and restart the stack",
+  [MESSAGES_CONNECTOR]: "run pnpm install:messages-reader",
+}
+
+/** A connector's health in a few words; `healthy` is the only pass. */
+async function healthOf(name: string, client: ConnectClient): Promise<string> {
+  const { connectors } = await client.connected(name)
+  const row = connectors.find((connector) => connector.name === name)
+  if (row?.unavailable !== undefined) return `not reached (${row.unavailable})`
+  if (row === undefined || row.health === "healthy")
+    return row?.health ?? "unknown"
+  return `${row.health}${row.lastError === undefined ? "" : ` (${row.lastError})`}`
+}
+
+/**
+ * Goes through every connector: a healthy one is left alone, one the gate has no settings for is
+ * named, and any other is connected as `connect <name>` does, after Return for those that need a
+ * credential, because a failed check can also be a service that is down. One that fails does not
+ * stop the next.
+ */
+async function connectAll(
+  client: ConnectClient,
+  vault: Vault,
+  io: ConnectIo,
+  deps: ConnectDeps
+): Promise<number> {
+  const summary: string[] = []
+  let failed = false
+  for (const { name, targets } of EVERY_CONNECTOR) {
+    let result: string
+    try {
+      result = await healthOf(name, client)
+      if (result !== "healthy") {
+        io.out(`${name}: ${result}`)
+        const answer = NO_CREDENTIAL.includes(name)
+          ? ""
+          : await io.prompt(
+              `Press Return to connect ${name}, or type s and Return to skip it: `
+            )
+        if (answer?.trim() === "") {
+          for (const target of targets)
+            await storeCredential(target, client, vault, io, deps)
+          result =
+            (await checkConnector(name, client, io)) === 0
+              ? "healthy"
+              : "not connected; what to do is above"
+        } else result = `skipped, ${result}`
+      }
+    } catch (error) {
+      if (!(error instanceof GateRequestError)) {
+        io.err(`The gate stopped answering at ${name}. Run this again.`)
+        return 1
+      }
+      // No probe for it: this gate has no settings for the connector.
+      if (error.status === 503 && error.code === "unavailable") {
+        const hint = NOT_SET_UP[name] ?? "see infra/connectors.md"
+        summary.push(`${name}: not set up on this Mac; ${hint}`)
+        continue
+      }
+      result = `could not be checked: ${error.message}`
+    }
+    failed ||= result !== "healthy"
+    summary.push(`${name}: ${result}`)
+  }
+  io.out("")
+  for (const line of summary) io.out(line)
+  return failed ? 1 : 0
+}
+
+/**
+ * Connects one connector, or with `all` each one that is not healthy. Returns the process exit
+ * status: 0 only when it, or with `all` every one set up on this Mac, ends healthy.
+ */
 export async function connect(
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
@@ -368,7 +461,11 @@ export async function connect(
   deps: ConnectDeps = {}
 ): Promise<number> {
   const [target, ...rest] = args
-  if (target === undefined || rest.length > 0 || !isTarget(target)) {
+  if (
+    target === undefined ||
+    rest.length > 0 ||
+    !(target === ALL || isTarget(target))
+  ) {
     io.err(USAGE)
     return 2
   }
@@ -381,7 +478,7 @@ export async function connect(
     io.err(`${CONTROL_SOCKET_ENV} is not set`)
     return 2
   }
-  const google = googleClient(target)
+  const google = target === ALL ? undefined : googleClient(target)
   // The connector the gate pins and checks: both Gmail clients are the `gmail` connector.
   const name = google?.connector ?? target
   const noCredential = NO_CREDENTIAL.includes(target)
@@ -404,20 +501,41 @@ export async function connect(
     )
     return 1
   }
-  const stored: Step =
-    google !== undefined
-      ? await connectGoogle(google, client, io, deps)
-      : noCredential
-        ? { ok: true }
-        : vault === undefined
-          ? { ok: false as const, status: 2 }
-          : target === SIMPLEFIN_CONNECTOR
-            ? await connectSimpleFin(vault, io, deps)
-            : await connectBridge(vault, io)
+  if (target === ALL)
+    return vault === undefined ? 2 : await connectAll(client, vault, io, deps)
+  const stored = await storeCredential(target, client, vault, io, deps)
   if (!stored.ok) return stored.status
+  return await checkConnector(name, client, io, stored.health)
+}
+
+/** Takes the target's credential, if it has one, and stores it. */
+async function storeCredential(
+  target: Exclude<Target, typeof APNS_TARGET>,
+  client: ConnectClient,
+  vault: Vault | undefined,
+  io: ConnectIo,
+  deps: ConnectDeps
+): Promise<Step> {
+  const google = googleClient(target)
+  if (google !== undefined) return connectGoogle(google, client, io, deps)
+  if (NO_CREDENTIAL.includes(target)) return { ok: true }
+  if (vault === undefined) return { ok: false, status: 2 }
+  return target === SIMPLEFIN_CONNECTOR
+    ? connectSimpleFin(vault, io, deps)
+    : connectBridge(vault, io)
+}
+
+/** Has the gate check a connector and prints its health. Returns 0 only when it is healthy. */
+async function checkConnector(
+  name: string,
+  client: ConnectClient,
+  io: ConnectIo,
+  health?: GateConnectorHealth
+): Promise<number> {
+  const noCredential = NO_CREDENTIAL.includes(name)
   try {
     // The gate checks a Google connector itself once the grant is stored.
-    const checked = stored.health ?? (await client.connected(name))
+    const checked = health ?? (await client.connected(name))
     const row = checked.connectors.find((connector) => connector.name === name)
     // A probe that reached nothing on the Mac leaves the breaker as it was (often healthy) and
     // only sets `unavailable`, so that mark is not a pass.
