@@ -614,6 +614,25 @@ describe("an extraction record per processed document", () => {
       model: row["model"],
     }))
 
+  test("mail the owner sent gets no model call and one processed_empty row", async () => {
+    const asked: string[] = []
+    h = await harness(INVOICE, [], {
+      deps: {
+        isOutgoing: (docSha256) => {
+          asked.push(docSha256)
+          return true
+        },
+      },
+    })
+    const result = await h.extractor.extractDocument(h.docId)
+    expect(result).toMatchObject({ status: "no_candidates", obligationIds: [] })
+    expect(asked).toEqual([h.docId])
+    expect(chatRequests(h.server)).toEqual([])
+    expect(extractionRows(h)).toMatchObject([
+      { status: "processed_empty", model: "none" },
+    ])
+  })
+
   test("no prefilter hits: zero model calls, no_candidates and one processed_empty row with model none", async () => {
     h = await harness("A friendly hello from Example Supply Co.", [
       NOTHING_FOUND,

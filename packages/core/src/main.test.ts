@@ -23,6 +23,7 @@ import type { GateThingsTodoItem, LogFields } from "@eido/schemas"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest"
 import type { CoreApi } from "./api/index"
+import { markSentComplete } from "./connectors/mail/sent"
 import { ingestBatch } from "./index/ingest"
 import { startStubModelServer } from "./inference/stub-server"
 import { openIndex } from "./index/schema"
@@ -84,6 +85,10 @@ import type { DataPlaneConfig } from "./main"
  * Closes a stub gate without waiting out keep-alive: the data plane's assistant work poll is
  * aborted at close, and on Node 24 the aborted connection holds `close` for the 5 s timeout.
  */
+/** A time that stays inside the reply recency limit whenever the test runs. */
+const daysAgo = (days: number): string =>
+  new Date(Date.now() - days * 86_400_000).toISOString()
+
 async function closeStubGate(gate: Server): Promise<void> {
   const closed = new Promise<void>((resolve) => gate.close(() => resolve()))
   gate.closeAllConnections()
@@ -905,6 +910,46 @@ describe("runDataPlane", () => {
       expect(model.completions()).toHaveLength(2)
     })
 
+    it("extracts nothing from a bill the owner sent from the configured account", async () => {
+      const { plane, model, bill, events, stop, config } = await startPlane(
+        [],
+        { EIDO_PROTON_USERNAME: "owner@example.com" }
+      )
+      const sent: IndexedDocument = {
+        ...bill,
+        sha256: "f".repeat(64),
+        sourceRef: "gm-sent-bill",
+        addresses: [
+          { role: "from", address: "owner@example.com" },
+          { role: "to", address: "vendor@example.invalid" },
+        ],
+      }
+      ingestBatch(plane.db, {
+        connector: "gmail",
+        stream: "SENT",
+        documents: [sent],
+        nextCursor: "c2",
+      })
+
+      plane.scheduleIngestedDocuments([sent])
+      await vi.waitFor(() =>
+        expect(events().map((e) => field(e, "event"))).toContain(
+          "document_extracted"
+        )
+      )
+      await stop()
+
+      const db = openDataDb(config.dbPath)
+      try {
+        expect(
+          db.prepare("SELECT status, model FROM extractions").all()
+        ).toEqual([{ status: "processed_empty", model: "none" }])
+      } finally {
+        db.close()
+      }
+      expect(model.completions()).toEqual([])
+    })
+
     it("extracts the same document once when it is ingested twice", async () => {
       const { plane, model, bill, events, stop, config } = await startPlane([
         TYPE_REPLY,
@@ -1317,7 +1362,8 @@ describe("Gmail sync runtime", () => {
         ],
       })
     )
-    expect(scheduleReplies).toHaveBeenCalledTimes(1)
+    // One committed batch for INBOX and one for SENT.
+    expect(scheduleReplies).toHaveBeenCalledTimes(2)
     expect(scheduleDigest).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "thread",
@@ -1428,6 +1474,7 @@ describe("Proton sync runtime", () => {
       { uid: 1, raw: plainMessage("p1", { subject: "First" }) },
       { uid: 2, raw: plainMessage("p2", { subject: "Second" }) },
     ])
+    source.addFolder("Sent", "7", [])
     return { db, profile, source }
   }
 
@@ -1465,6 +1512,7 @@ describe("Proton sync runtime", () => {
   it("reads a PDF attachment with the parser and hands the committed documents to onIngested", async () => {
     const { db, profile } = await setup()
     const source = new MemorySource()
+    source.addFolder("Sent", "7", [])
     source.addFolder("INBOX", "7", [
       {
         uid: 1,
@@ -1521,7 +1569,7 @@ describe("Proton sync runtime", () => {
 
     expect(
       source.calls.filter((call) => call.startsWith("folderState"))
-    ).toEqual(["folderState INBOX"])
+    ).toEqual(["folderState INBOX", "folderState Sent"])
     db.close()
   })
 
@@ -2448,8 +2496,8 @@ describe("starting the data plane", () => {
           mime: "message/rfc822",
           entityId: owner.id,
           title: "Startup",
-          body: "Please reply to me.",
-          occurredAt: "2026-01-01T00:00:00.000Z",
+          body: "Can you reply to me?",
+          occurredAt: daysAgo(6),
           headers: {
             messageId: "<startup@example.invalid>",
             threadId: "startup",
@@ -2462,6 +2510,7 @@ describe("starting the data plane", () => {
         },
       ],
     })
+    markSentComplete(seed, "gmail")
     await seedProfile.drain()
     seed.close()
     const config = dataPlaneConfig(env)
@@ -2481,8 +2530,8 @@ describe("starting the data plane", () => {
             mime: "message/rfc822",
             entityId: owner.id,
             title: "Batch",
-            body: "Please reply to this.",
-            occurredAt: "2026-01-02T00:00:00.000Z",
+            body: "Can you reply to this?",
+            occurredAt: daysAgo(5),
             headers: {
               messageId: "<batch@example.invalid>",
               threadId: "batch",
@@ -2531,8 +2580,8 @@ describe("starting the data plane", () => {
           mime: "message/rfc822",
           entityId: owner.id,
           title: "Triage",
-          body: "Please reply to me.",
-          occurredAt: "2026-01-01T00:00:00.000Z",
+          body: "Can you reply to me?",
+          occurredAt: daysAgo(6),
           headers: {
             messageId: "<triage@example.invalid>",
             threadId: "triage",
@@ -2545,6 +2594,7 @@ describe("starting the data plane", () => {
         },
       ],
     })
+    markSentComplete(seed, "gmail")
     await seedProfile.drain()
     seed.close()
     const plane = runDataPlane(dataPlaneConfig(env), env)
@@ -4177,6 +4227,7 @@ describe("runDataPlane reply tracking", () => {
         },
       ],
     })
+    markSentComplete(seed, "proton")
     seed.close()
     try {
       await run(env)

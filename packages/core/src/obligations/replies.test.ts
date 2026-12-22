@@ -2,12 +2,18 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { markSentComplete, recordSentSenders } from "../connectors/mail/sent"
 import { ingestBatch } from "../index/ingest"
+import { createObligationStateStore } from "../ledger/obligation-state"
 import { listObligations } from "../ledger/store"
 import { ledgerFixture, sha } from "../ledger/ledger.test-support"
 import type { LedgerFixture } from "../ledger/ledger.test-support"
 import { openDataDb } from "../ledger/db"
-import { detectReplies, syncReplyObligations } from "./replies"
+import {
+  detectReplies,
+  REPLY_RECENCY_DAYS,
+  syncReplyObligations,
+} from "./replies"
 import type { RepliesConfig } from "./replies"
 
 let fixture: LedgerFixture
@@ -19,6 +25,8 @@ const at = (day: number): string =>
 
 beforeEach(async () => {
   fixture = await ledgerFixture()
+  markSentComplete(fixture.db, "gmail")
+  markSentComplete(fixture.db, "proton")
   cfg = {
     db: fixture.db,
     me: [own, "alias@example.com"],
@@ -141,7 +149,7 @@ describe("reply obligations", () => {
     expect(detectReplies(new Date(Date.UTC(2026, 0, 3)), cfg)[0]?.dueAt).toBe(
       "2026-01-03T00:00:00.000Z"
     )
-    expect(await run(3)).toEqual({ created: 1, resolved: 0 })
+    expect(await run(3)).toEqual({ created: 1, resolved: 0, dismissed: 0 })
     expect((await run(4)).created).toBe(0)
     mail({
       id: "incoming",
@@ -180,7 +188,7 @@ describe("reply obligations", () => {
       at: at(1),
       from: other,
       to: [own],
-      body: "Please reply.",
+      body: "Can you reply?",
     }
     mail({ ...base, ...extras })
     expect((await run(8)).created).toBe(0)
@@ -204,7 +212,7 @@ describe("reply obligations", () => {
       replyTo: "<request@example.com>",
       refs: ["<request@example.com>"],
     })
-    expect(await run(4)).toEqual({ created: 0, resolved: 1 })
+    expect(await run(4)).toEqual({ created: 0, resolved: 1, dismissed: 0 })
     expect(listObligations(fixture.db)[0]).toMatchObject({
       status: "done",
       resolutionReason: "replied",
@@ -217,7 +225,7 @@ describe("reply obligations", () => {
       at: at(1),
       from: other,
       to: [own],
-      body: "Please review.",
+      body: "Can you review?",
     })
     await run(4)
     mail({
@@ -262,7 +270,7 @@ describe("reply obligations", () => {
       at: at(2),
       from: other,
       to: [own],
-      body: "Please reply.",
+      body: "Can you reply?",
     })
     await run(4)
     mail({
@@ -308,7 +316,7 @@ describe("reply obligations", () => {
       replyTo: "<sent@example.com>",
       refs: ["<sent@example.com>"],
     })
-    expect(await run(6)).toEqual({ created: 0, resolved: 1 })
+    expect(await run(6)).toEqual({ created: 0, resolved: 1, dismissed: 0 })
     expect(listObligations(fixture.db)[0]).toMatchObject({
       status: "done",
       direction: "waiting",
@@ -322,7 +330,7 @@ describe("reply obligations", () => {
       at: at(1),
       from: other,
       to: [own],
-      body: "Please reply.",
+      body: "Can you reply?",
     })
     expect(
       (
@@ -360,7 +368,7 @@ describe("reply obligations", () => {
       at: at(1),
       from: other,
       to: [own],
-      body: "Please reply.",
+      body: "Can you reply?",
     })
     await run(4)
     fixture.db.prepare("UPDATE obligations SET status = 'dismissed'").run()
@@ -391,7 +399,7 @@ describe("reply obligations", () => {
           mime: "message/rfc822",
           entityId: "restart-entity",
           title: "Restart",
-          body: "Please reply.",
+          body: "Can you reply?",
           occurredAt: at(1),
           headers: { messageId: "<restart@example.com>", threadId: "restart" },
           addresses: [
@@ -403,6 +411,7 @@ describe("reply obligations", () => {
         },
       ],
     })
+    markSentComplete(db, "gmail")
     const restartedConfig = { ...cfg, db, ownerEntityId: "restart-entity" }
     expect(
       (
@@ -431,7 +440,7 @@ describe("reply obligations", () => {
       at: at(1),
       from: other,
       to: [own],
-      body: "Please reply.",
+      body: "Can you reply?",
     })
     fixture.db.exec("BEGIN")
     await expect(run(4)).rejects.toThrow(
@@ -449,7 +458,7 @@ describe("reply obligations", () => {
       at: at(1),
       from: other,
       to: [own],
-      body: "Please reply.",
+      body: "Can you reply?",
     })
     mail({
       id: "second",
@@ -457,7 +466,7 @@ describe("reply obligations", () => {
       at: at(1),
       from: other,
       to: [own],
-      body: "Please reply.",
+      body: "Can you reply?",
       entity: fixture.company.id,
     })
     expect((await run(4)).created).toBe(2)
@@ -470,7 +479,7 @@ describe("reply obligations", () => {
       at: at(1),
       from: other,
       to: [own],
-      body: "Please reply.",
+      body: "Can you reply?",
     })
     mail({
       id: "native-last",
@@ -478,7 +487,7 @@ describe("reply obligations", () => {
       at: at(2),
       from: other,
       to: [own],
-      body: "Following up.",
+      body: "Can you reply today?",
     })
     expect((await run(4)).created).toBe(1)
     expect(listObligations(fixture.db)[0]?.anchorMessageId).toBe(
@@ -494,7 +503,7 @@ describe("reply obligations", () => {
       at: at(1),
       from: other,
       to: [own],
-      body: "Please reply.",
+      body: "Can you reply?",
     })
     mail({
       id: "account-two",
@@ -503,7 +512,7 @@ describe("reply obligations", () => {
       at: at(1),
       from: other,
       to: [own],
-      body: "Please reply.",
+      body: "Can you reply?",
     })
     expect((await run(4)).created).toBe(2)
   })
@@ -522,7 +531,7 @@ describe("reply obligations", () => {
           sourceRef: "legacy",
           mime: "message/rfc822",
           entityId: fixture.property.id,
-          body: "Please reply.",
+          body: "Can you reply?",
           occurredAt: at(1),
           headers: { messageId: "<legacy@example.com>", threadId: "legacy" },
           addresses: [
@@ -544,7 +553,7 @@ describe("reply obligations", () => {
           sourceRef: "legacy",
           mime: "message/rfc822",
           entityId: fixture.property.id,
-          body: "Please reply.",
+          body: "Can you reply?",
           occurredAt: at(1),
           headers: { messageId: "<legacy@example.com>", threadId: "legacy" },
           addresses: [
@@ -557,5 +566,216 @@ describe("reply obligations", () => {
       ],
     })
     expect((await run(4)).created).toBe(1)
+  })
+})
+
+describe("sent mail that is still being read", () => {
+  const ask = () =>
+    mail({
+      id: "ask",
+      at: at(1),
+      from: other,
+      to: [own],
+      body: "Can you send the quote?",
+    })
+
+  test("creates nothing until every synced mail account has read its sent mail", async () => {
+    fixture.db.exec("DELETE FROM cursors")
+    ask()
+    mail({
+      id: "other-account",
+      at: at(1),
+      from: other,
+      to: [own],
+      body: "Can you call me?",
+      source: "proton",
+    })
+    expect((await run(5)).created).toBe(0)
+    markSentComplete(fixture.db, "gmail")
+    // The other account may hold the answer.
+    expect((await run(5)).created).toBe(0)
+    markSentComplete(fixture.db, "proton")
+    expect((await run(5)).created).toBe(2)
+  })
+
+  test("dismisses nothing until then, though a reply already stored still resolves", async () => {
+    ask()
+    mail({
+      id: "second",
+      at: at(1),
+      from: other,
+      to: [own],
+      body: "Can you call me?",
+    })
+    expect((await run(5)).created).toBe(2)
+    fixture.db.exec("DELETE FROM cursors WHERE stream = 'sent-complete'")
+    mail({
+      id: "answer",
+      at: at(4),
+      from: own,
+      to: [other],
+      body: "Sent.",
+      replyTo: "<ask@example.com>",
+      refs: ["<ask@example.com>"],
+    })
+    // Long past the recency limit, so both rows would otherwise be retired or resolved.
+    expect(await run(60)).toEqual({ created: 0, resolved: 1, dismissed: 0 })
+  })
+})
+
+describe("who a reply is owed to", () => {
+  const bulk = "Can you confirm your choice?"
+
+  test.each([
+    ["a known correspondent who asks nothing", other, "Here it is.", true, 1],
+    [
+      "a known correspondent at a role address",
+      "billing@example.com",
+      "Here it is.",
+      true,
+      1,
+    ],
+    [
+      "a stranger who asks something",
+      "sam@example.com",
+      "Could you call me?",
+      false,
+      1,
+    ],
+    ["a stranger who asks nothing", "sam@example.com", "Here it is.", false, 0],
+    ["a notifications mailbox", "notifications@example.com", bulk, false, 0],
+    ["a billing mailbox", "billing@example.com", bulk, false, 0],
+    [
+      "a support mailbox with a plus tag",
+      "support+t123@example.com",
+      bulk,
+      false,
+      0,
+    ],
+    ["an info mailbox", "info@example.com", bulk, false, 0],
+    ["a receipts mailbox", "receipts@example.com", bulk, false, 0],
+    ["an auto-confirm mailbox", "auto-confirm@example.com", bulk, false, 0],
+    ["an order-update mailbox", "order-update@example.com", bulk, false, 0],
+    ["a bulk-sending subdomain", "sam@em4421.example.com", bulk, false, 0],
+    [
+      "a question only in quoted text",
+      "sam@example.com",
+      "Thanks.\n\nOn Monday, Owner wrote:\n> Can you help?",
+      false,
+      0,
+    ],
+    [
+      "a question mark only inside a link",
+      "sam@example.com",
+      "Open https://example.com/a?utm=1",
+      false,
+      0,
+    ],
+  ])("%s", async (_name, from, body, known, created) => {
+    if (known)
+      mail({
+        id: "earlier",
+        at: at(1),
+        from: own,
+        to: [from],
+        body: "Hello.",
+      })
+    mail({ id: "incoming", at: at(2), from, to: [own], body })
+    expect((await run(5)).created).toBe(created)
+  })
+
+  test("takes an address sent mail was seen from as the owner's", async () => {
+    const alias = "second-self@example.com"
+    mail({
+      id: "request",
+      at: at(1),
+      from: other,
+      to: [own],
+      body: "Can you send the quote?",
+    })
+    expect((await run(4)).created).toBe(1)
+    mail({
+      id: "from-alias",
+      at: at(4),
+      from: alias,
+      to: [other],
+      body: "Attached.",
+      replyTo: "<request@example.com>",
+      refs: ["<request@example.com>"],
+    })
+    recordSentSenders(fixture.db, "gmail", [
+      { addresses: [{ role: "from", address: alias }] },
+    ])
+    expect((await run(5)).resolved).toBe(1)
+  })
+})
+
+describe("the recency limit", () => {
+  const status = (): unknown[] =>
+    listObligations(fixture.db).map((o) => o.status)
+  const request = (id = "request") =>
+    mail({
+      id,
+      at: at(1),
+      from: other,
+      to: [own],
+      body: "Can you send the quote?",
+    })
+  // The mail is from day 1, so this is the first day past the limit.
+  const stale = 2 + REPLY_RECENCY_DAYS
+
+  test("creates nothing from mail older than the limit, owed or waiting", async () => {
+    request()
+    mail({
+      id: "unanswered",
+      at: at(1),
+      from: own,
+      to: [other],
+      body: "Can you confirm?",
+    })
+    expect((await run(stale)).created).toBe(0)
+    expect((await run(stale - 2)).created).toBe(2)
+  })
+
+  test("dismisses an open row once its mail is too old, and only once", async () => {
+    request()
+    await run(5)
+    expect((await run(stale - 2)).dismissed).toBe(0)
+    expect((await run(stale)).dismissed).toBe(1)
+    expect(status()).toEqual(["dismissed"])
+    expect((await run(stale + 1)).dismissed).toBe(0)
+  })
+
+  test("leaves a row the owner reopened open", async () => {
+    request()
+    await run(5)
+    const [row] = listObligations(fixture.db)
+    const owner = createObligationStateStore(fixture.db, {
+      audit: () => Promise.resolve(),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await owner.change(row?.id ?? 0, "done")
+    await owner.change(row?.id ?? 0, "reopen")
+    expect((await run(stale + 1)).dismissed).toBe(0)
+    expect((await run(stale + 2)).dismissed).toBe(0)
+    expect(status()).toEqual(["open"])
+  })
+
+  test("never touches a row the owner completed or dismissed, even with a reply", async () => {
+    request("done")
+    request("dropped")
+    await run(5)
+    const [first, second] = listObligations(fixture.db)
+    const set = fixture.db.prepare(
+      "UPDATE obligations SET status = ? WHERE id = ?"
+    )
+    set.run("done", first?.id ?? 0)
+    set.run("dismissed", second?.id ?? 0)
+    expect(await run(stale)).toEqual({
+      created: 0,
+      resolved: 0,
+      dismissed: 0,
+    })
+    expect(status().sort()).toEqual(["dismissed", "done"])
   })
 })

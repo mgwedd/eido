@@ -55,6 +55,7 @@ describe("health-aware connector sync integration", () => {
     const protonConfig = resolveConfig({ username: "assistant@example.com" })
     const first = plainMessage("proton-one")
     const second = plainMessage("proton-two")
+    proton.addFolder("Sent", "7", [])
     proton.addFolder("INBOX", "7", [
       { uid: 1, raw: first },
       { uid: 2, raw: second },
@@ -123,6 +124,7 @@ describe("health-aware connector sync integration", () => {
     if (recovered.status !== "synced") throw new Error("probe should have run")
     expect(recovered.result).toMatchObject([
       { folder: "INBOX", inserted: 1, resynced: false },
+      { folder: "Sent", inserted: 0, resynced: false },
     ])
     expect(getCursor(db, "proton", "INBOX")?.cursor).toBe("3")
     expect(

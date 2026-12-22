@@ -25,13 +25,13 @@ const unusedIntents: IntentClient = {
 }
 
 describe("config", () => {
-  test("defaults to the inbox in batches of 50, at most 500 on a full sync", () => {
+  test("defaults to the inbox and sent mail in batches of 50, at most 500 on a full sync", () => {
     expect(resolveGmailConfig()).toEqual({
-      labels: ["INBOX"],
+      labels: ["INBOX", "SENT"],
       batchSize: 50,
       fullSyncLimit: 500,
     })
-    expect(GMAIL_DEFAULTS.labels).toEqual(["INBOX"])
+    expect(GMAIL_DEFAULTS.labels).toEqual(["INBOX", "SENT"])
   })
 
   test("takes overrides", () => {

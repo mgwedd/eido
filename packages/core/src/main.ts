@@ -103,6 +103,7 @@ import { createDigestService } from "./digest/service"
 import { protonMailOrigin } from "./digest/origin"
 import type { DigestService } from "./digest/service"
 import { scheduleIngestedDigests } from "./digest/ingest"
+import { isOutgoingMail } from "./connectors/mail/sent"
 import type { IndexedDocument } from "./index/ingest"
 import { DEFAULT_SECTION_TOKENS } from "./digest/types"
 import { secureDataDir, secureDataFiles } from "./data-perms"
@@ -1259,13 +1260,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             queue,
             modelId,
             config: { sectionTokens: config.api.digest.sectionTokens },
-            origin: (subject) =>
-              protonMailOrigin(
-                db,
-                subject,
-                (config.api.replies ?? derivedRepliesConfig(accounts.list()))
-                  ?.me ?? []
-              ),
+            origin: (subject) => protonMailOrigin(db, subject, ownAccounts()),
             onError: (error) =>
               log("digest_build_failed", {
                 reason:
@@ -1292,6 +1287,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       })
     }
   }
+  /** The owner's addresses: the replies override, else the configured mail accounts. */
+  const ownAccounts = (): readonly string[] =>
+    (config.api.replies ?? derivedRepliesConfig(accounts.list()))?.me ?? []
   let replyScheduling = Promise.resolve()
   const scheduleReplies = (): void => {
     // The env is an override; otherwise the owner's addresses are the configured mail accounts.
@@ -1304,10 +1302,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         const result = await writeQueueFor(db).run(() =>
           syncReplyObligations(new Date(), { ...repliesConfig, db })
         )
-        if (result.created > 0 || result.resolved > 0)
+        if (result.created + result.resolved + result.dismissed > 0)
           log("reply_obligations_synced", {
             created: String(result.created),
             resolved: String(result.resolved),
+            dismissed: String(result.dismissed),
           })
       } catch (error) {
         log("reply_obligations_sync_failed", {
@@ -1384,6 +1383,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         config.api.triage ?? {},
         profileRow?.timezone ?? "Etc/UTC"
       ),
+      isOutgoing: (docId) => isOutgoingMail(db, docId, ownAccounts()),
       log: (event) => log(event.event, { docId: event.docId }),
     })
   }
@@ -1468,7 +1468,12 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     scheduleExtraction(documents)
     digestScheduling = digestScheduling.then(async () => {
       try {
-        scheduleIngestedDigests(db, await getDigestService(), documents)
+        scheduleIngestedDigests(
+          db,
+          await getDigestService(),
+          documents,
+          (sha256) => isOutgoingMail(db, sha256, ownAccounts())
+        )
       } catch (error) {
         log("digest_schedule_failed", {
           reason: error instanceof Error ? error.message : "unknown error",

@@ -161,10 +161,10 @@ describe("policy reads the pinned manifest, never tool annotations", () => {
 })
 
 describe("config", () => {
-  test("defaults mirror INBOX in batches of 50", () => {
+  test("defaults mirror the inbox and sent mail in batches of 50", () => {
     expect(resolveConfig({ username: "assistant@example.com" })).toEqual({
       username: "assistant@example.com",
-      folders: ["INBOX"],
+      folders: ["INBOX", "Sent"],
       batchSize: 50,
     })
   })

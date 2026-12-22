@@ -78,6 +78,8 @@ export type ExtractorDeps = {
   gate?: Pick<IntentClient, "propose" | "status">
   /** The same local-day budget used by scheduled triage. Defaults to the standard UTC budget. */
   triage?: TriageConfig
+  /** Whether a document is mail the owner sent: what it asks is not work for them. */
+  isOutgoing?: (docSha256: string) => boolean
   /** Per-field confidence. Default: 1.0 for a field that verified and parsed. */
   fieldConfidence?: FieldScorer
   log?: (event: ExtractionLogEvent) => void
@@ -332,6 +334,35 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
       const result = {
         docId,
         status: "already_processed" as const,
+        proposed: 0,
+        verified: 0,
+        needsConfirmation: 0,
+        dropped: 0,
+        passagesRead: 0,
+        passagesTotal: 0,
+      }
+      return {
+        ...result,
+        summary: summarize(result),
+        confirmations: [],
+        obligationIds: [],
+        injectionReasons: [],
+      }
+    }
+    if (deps.isOutgoing?.(docId) === true) {
+      // Recorded as read, so the backfill does not pick it up again and no model sees it.
+      await writeQueueFor(db).run(() =>
+        insertExtraction(db, {
+          docId,
+          schema: EXTRACTION_SCHEMA,
+          status: "processed_empty",
+          model: "none",
+          createdAt: now().toISOString(),
+        })
+      )
+      const result = {
+        docId,
+        status: "no_candidates" as const,
         proposed: 0,
         verified: 0,
         needsConfirmation: 0,

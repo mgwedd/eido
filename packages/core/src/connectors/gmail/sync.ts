@@ -7,6 +7,11 @@ import { writeQueueFor } from "../../db/write-queue"
 import type { IngestAccount } from "../ingest-entity"
 import { isPdfMime, attachmentText, parseMessage } from "../mail/parse"
 import { pdfAttachmentText } from "../mail/pdf-text"
+import {
+  GMAIL_SENT_LABEL,
+  markSentComplete,
+  recordSentSenders,
+} from "../mail/sent"
 import type { Parser } from "../../parsers/index"
 import { extractAddresses } from "../reply-target"
 import type { GmailClient, RawMessage } from "./client"
@@ -239,6 +244,12 @@ async function commitBatch(
       stream: label,
       documents,
       nextCursor: JSON.stringify(nextCursor),
+      ...(label === GMAIL_SENT_LABEL
+        ? {
+            beforeCommit: () =>
+              recordSentSenders(db, GMAIL_CONNECTOR, documents),
+          }
+        : {}),
     })
   )
   totals.inserted += result.inserted
@@ -377,10 +388,14 @@ export async function syncGmail(
   options: SyncOptions = {}
 ): Promise<LabelSyncResult[]> {
   const results: LabelSyncResult[] = []
-  for (const label of config.labels)
+  for (const label of config.labels) {
     results.push(
       await syncGmailLabel(db, client, label, config, account, options)
     )
+    // A label that returns has been read through, up to the full sync limit.
+    if (label === GMAIL_SENT_LABEL)
+      await writeQueueFor(db).run(() => markSentComplete(db, GMAIL_CONNECTOR))
+  }
   return results
 }
 

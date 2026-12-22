@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
+import { ownerAddresses, sentPassPending } from "../connectors/mail/sent"
 import { insertObligation } from "../ledger/store"
 import type { ObligationDirection } from "../ledger/types"
+import { looksLikeRoleSender } from "./senders"
 
 export type ReplyCandidate = {
   threadId: string
@@ -46,8 +48,11 @@ const number = (row: Row, key: string): number | null =>
   typeof row[key] === "number" ? row[key] : null
 const lower = (address: string): string => address.trim().toLowerCase()
 const dayMs = 86_400_000
+/** A mail older than this asks for nothing any more: no row is created, and an open one is retired. */
+export const REPLY_RECENCY_DAYS = 30
+// A question mark inside a link (`?utm=`) is followed by more of the link, so it does not count.
 const askPattern =
-  /\?|\b(let me know|please confirm|please send|could you|can you|would you|please let me know|when can you|what do you think)\b/i
+  /\?(?![\p{L}\p{N}=&%_#/])|\b(let me know|please confirm|please send|could you|can you|would you|please let me know|when can you|what do you think)\b/iu
 
 /** The rows of a per-mail table grouped by mail, in the query's order. */
 function bySha<T>(
@@ -216,12 +221,27 @@ function groupedMessages(messages: readonly Message[]): Map<string, Message[]> {
   return groups
 }
 
+/** Where the text the sender quoted from an earlier mail starts. */
+const quoteStart =
+  /^[ \t]*(?:-{2,}[ \t]*(?:original|forwarded) message[ \t]*-{2,}|on\b[^\n]*(?:\n[^\n]*)?\bwrote:[ \t]*$)/im
+
+/**
+ * The body without quoted text, so a question someone else asked is not read as this mail's. Every
+ * remaining character keeps its offset.
+ */
+function ownText(body: string): string {
+  const cut = quoteStart.exec(body)?.index ?? body.length
+  return body
+    .slice(0, cut)
+    .replace(/^[ \t]*>.*$/gm, (line) => " ".repeat(line.length))
+}
+
 function sourceSpan(
   body: string,
   ask: boolean
 ): { start: number; end: number } | null {
   if (ask) {
-    const match = askPattern.exec(body)
+    const match = askPattern.exec(ownText(body))
     if (match === null) return null
     let start = body.lastIndexOf("\n", match.index) + 1
     let end = body.indexOf("\n", match.index)
@@ -259,19 +279,119 @@ function automated(message: Message, sender: string): boolean {
   )
 }
 
+const fromOf = (message: Message): string | undefined =>
+  message.addresses.find((address) => address.role === "from")?.address
+
+/** Every address the owner has written to. */
+function writtenTo(
+  messages: Iterable<Message>,
+  own: ReadonlySet<string>
+): Set<string> {
+  const written = new Set<string>()
+  for (const message of messages) {
+    const sender = fromOf(message)
+    if (sender === undefined || !own.has(lower(sender))) continue
+    for (const { role, address } of message.addresses)
+      if (role === "to" || role === "cc" || role === "bcc")
+        written.add(lower(address))
+  }
+  return written
+}
+
+/**
+ * What one mail could ask of whom, from its headers and date alone. `asks` says the body must
+ * still be asking something.
+ */
+type Expectation = {
+  direction: ObligationDirection
+  days: number
+  party: string
+  asks: boolean
+}
+
+function expectation(
+  message: Message,
+  now: Date,
+  cfg: RepliesConfig,
+  own: ReadonlySet<string>,
+  written: ReadonlySet<string>
+): Expectation | null {
+  const sender = fromOf(message)
+  if (sender === undefined) return null
+  if (now.getTime() - message.occurred > REPLY_RECENCY_DAYS * dayMs) return null
+  const isMine = own.has(lower(sender))
+  const direction: ObligationDirection = isMine ? "waiting" : "owed"
+  let asks = isMine
+  if (isMine) {
+    // An automatic answer of the owner's own, such as an away note, waits for nothing.
+    if (message.autoSubmitted !== null && lower(message.autoSubmitted) !== "no")
+      return null
+  } else {
+    // Legacy records have no facts row. Unknown delivery headers never count as clean mail.
+    if (message.listUnsubscribe === null || automated(message, sender))
+      return null
+    const addressed = message.addresses.some(
+      (address) =>
+        (address.role === "to" || address.role === "cc") &&
+        own.has(lower(address.address))
+    )
+    if (!addressed) return null
+    // Someone the owner has written to is a person. A stranger must not look like a service
+    // and must be asking for something.
+    if (!written.has(lower(sender))) {
+      if (looksLikeRoleSender(sender)) return null
+      asks = true
+    }
+  }
+  const other = party(message.addresses, direction, own)
+  if (
+    other === null ||
+    cfg.excludeSenders.some((pattern) => new RegExp(pattern, "i").test(other))
+  )
+    return null
+  return {
+    direction,
+    days: isMine ? cfg.waitingOn.afterDays : cfg.repliesOwed.afterDays,
+    party: other,
+    asks,
+  }
+}
+
+type Text = { title: string; body: string }
+
+/** The subject and body of the named mails, in one query. */
+function textsOf(
+  db: DatabaseSync,
+  shas: readonly string[]
+): ReadonlyMap<string, Text> {
+  const rows = db
+    .prepare(
+      "SELECT sha256, title, body FROM document_text WHERE sha256 IN (SELECT value FROM json_each(?))"
+    )
+    .all(JSON.stringify(shas))
+  return new Map(
+    rows.map((row: Row) => [
+      string(row, "sha256") ?? "",
+      {
+        title: string(row, "title") ?? "",
+        body: string(row, "body") ?? "",
+      },
+    ])
+  )
+}
+
+const asksSomething = (body: string): boolean => askPattern.test(ownText(body))
+
 function candidates(
   now: Date,
   cfg: RepliesConfig,
   grouped: ReadonlyMap<string, Message[]>,
+  own: ReadonlySet<string>,
+  written: ReadonlySet<string>,
   /** Anchors that already have an obligation, by `anchorKey`; their mail is not read again. */
   tracked: ReadonlySet<string>
 ): Candidate[] {
-  const own = new Set(cfg.me.map(lower))
-  const excluded = cfg.excludeSenders.map((pattern) => new RegExp(pattern, "i"))
-  const text = cfg.db.prepare(
-    "SELECT title, body FROM document_text WHERE sha256 = ?"
-  )
-  const result: Candidate[] = []
+  const due: { key: string; last: Message; expected: Expectation }[] = []
   for (const [key, group] of grouped) {
     const eligible = group.filter(
       (message) => message.occurred <= now.getTime()
@@ -284,46 +404,33 @@ function candidates(
     )
     const last = eligible.at(-1)
     if (last === undefined) continue
-    const senders = last.addresses
-      .filter((address) => address.role === "from")
-      .map((address) => address.address)
-    const sender = senders[0]
-    if (sender === undefined) continue
-    const isMine = own.has(lower(sender))
-    let direction: ObligationDirection
-    let days: number
-    if (isMine) {
-      direction = "waiting"
-      days = cfg.waitingOn.afterDays
-    } else {
-      // Legacy records have no facts row. Unknown delivery headers never count as clean mail.
-      if (last.listUnsubscribe === null || automated(last, sender)) continue
-      const recipients = last.addresses
-        .filter((address) => address.role === "to" || address.role === "cc")
-        .map((address) => lower(address.address))
-      if (!recipients.some((recipient) => own.has(recipient))) continue
-      direction = "owed"
-      days = cfg.repliesOwed.afterDays
-    }
-    const other = party(last.addresses, direction, own)
-    if (other === null || excluded.some((pattern) => pattern.test(other)))
+    const expected = expectation(last, now, cfg, own, written)
+    if (expected === null) continue
+    if (tracked.has(anchorKey(last.entity, expected.direction, last.messageId)))
       continue
-    if (tracked.has(anchorKey(last.entity, direction, last.messageId))) continue
-    if (now.getTime() - last.occurred < days * dayMs) continue
-    const stored: Row = text.get(last.sha) ?? {}
-    const span = sourceSpan(
-      string(stored, "body") ?? "",
-      direction === "waiting"
-    )
+    if (now.getTime() - last.occurred < expected.days * dayMs) continue
+    due.push({ key, last, expected })
+  }
+  const texts = textsOf(
+    cfg.db,
+    due.map(({ last }) => last.sha)
+  )
+  const result: Candidate[] = []
+  for (const { key, last, expected } of due) {
+    const stored = texts.get(last.sha)
+    if (stored === undefined) continue
+    if (expected.asks && !asksSomething(stored.body)) continue
+    // A waiting row cites the question itself, an owed row the mail's first line.
+    const span = sourceSpan(stored.body, expected.direction === "waiting")
     if (span === null) continue
     result.push({
-      title: string(stored, "title") ?? "",
+      title: stored.title,
       threadId: key,
-      direction,
+      direction: expected.direction,
       anchorMessageId: last.messageId,
-      party: other,
+      party: expected.party,
       entityId: last.entity,
-      dueAt: new Date(last.occurred + days * dayMs).toISOString(),
+      dueAt: new Date(last.occurred + expected.days * dayMs).toISOString(),
       source: { docSha256: last.sha, messageId: last.messageId, ...span },
     })
   }
@@ -331,13 +438,22 @@ function candidates(
 }
 
 export function detectReplies(now: Date, cfg: RepliesConfig): ReplyCandidate[] {
-  return candidates(now, cfg, groupedMessages(getMessages(cfg)), new Set())
+  const threads = groupedMessages(getMessages(cfg))
+  const own = ownerAddresses(cfg.db, cfg.me)
+  return candidates(
+    now,
+    cfg,
+    threads,
+    own,
+    writtenTo([...threads.values()].flat(), own),
+    new Set()
+  )
 }
 
 export async function syncReplyObligations(
   now: Date,
   cfg: RepliesConfig
-): Promise<{ created: number; resolved: number }> {
+): Promise<{ created: number; resolved: number; dismissed: number }> {
   if (cfg.db.isTransaction) {
     throw new Error(
       "reply obligation sync deferred while a ledger transaction is active"
@@ -358,20 +474,36 @@ export async function syncReplyObligations(
         )
       )
   )
-  const found = candidates(now, cfg, threads, tracked)
+  const own = ownerAddresses(cfg.db, cfg.me)
+  const written = writtenTo([...threads.values()].flat(), own)
+  // Until sent mail has been read through, an answered thread looks unanswered: nothing is
+  // created or retired. What a reply already stored settles is still settled.
+  const pending = sentPassPending(cfg.db)
+  const found = pending
+    ? []
+    : candidates(now, cfg, threads, own, written, tracked)
   const threadOf = new Map<string, Message[]>()
   for (const group of threads.values())
     for (const message of group)
       threadOf.set(`${message.entity}\u0000${message.messageId}`, group)
-  const own = new Set(cfg.me.map(lower))
   // Resolve independently from qualification and delay: even a plain acknowledgment closes the
-  // prior expectation as soon as it arrives. Dismissed obligations are never touched.
+  // prior expectation as soon as it arrives. Only rows still as they were created are touched:
+  // one the owner dismissed or completed is not open, and one they reopened carries a later
+  // change time than its document.
   const openRows = cfg.db
     .prepare(
-      "SELECT id, entity_id, direction, thread_id, anchor_message_id, doc_id FROM obligations WHERE status = 'open' AND direction IS NOT NULL"
+      `SELECT o.id, o.entity_id, o.direction, o.anchor_message_id, o.doc_id
+       FROM obligations o JOIN documents d ON d.sha256 = o.doc_id
+       WHERE o.status = 'open' AND o.direction IS NOT NULL
+         AND o.resolution_reason IS NULL AND o.updated_at IS d.ingested_at`
     )
     .all()
   let resolved = 0
+  const unanswered: {
+    id: number
+    direction: string
+    anchor: Message
+  }[] = []
   for (const row of openRows) {
     const entity = string(row, "entity_id")
     const direction = string(row, "direction")
@@ -398,9 +530,11 @@ export async function syncReplyObligations(
         (direction === "owed" && isMine) || (direction === "waiting" && !isMine)
       )
     })
-    if (replied) {
-      const id = number(row, "id")
-      if (id === null) continue
+    const id = number(row, "id")
+    if (id === null || direction === null) continue
+    if (!replied) {
+      unanswered.push({ id, direction, anchor: anchorMessage })
+    } else {
       resolved += Number(
         cfg.db
           .prepare(
@@ -408,6 +542,29 @@ export async function syncReplyObligations(
           )
           .run(id).changes
       )
+    }
+  }
+  // Retires rows that today's rules would not create: the mail is too old, or nobody is waiting.
+  let dismissed = 0
+  if (!pending) {
+    const judged = unanswered.map((row) => ({
+      ...row,
+      expected: expectation(row.anchor, now, cfg, own, written),
+    }))
+    const texts = textsOf(
+      cfg.db,
+      judged.map(({ anchor }) => anchor.sha)
+    )
+    const dismiss = cfg.db.prepare(
+      "UPDATE obligations SET status = 'dismissed' WHERE id = ? AND status = 'open'"
+    )
+    for (const { id, direction, anchor, expected } of judged) {
+      if (
+        expected?.direction === direction &&
+        (!expected.asks || asksSomething(texts.get(anchor.sha)?.body ?? ""))
+      )
+        continue
+      dismissed += Number(dismiss.run(id).changes)
     }
   }
   let created = 0
@@ -436,5 +593,5 @@ export async function syncReplyObligations(
     })
     created++
   }
-  return { created, resolved }
+  return { created, resolved, dismissed }
 }

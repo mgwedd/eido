@@ -119,4 +119,50 @@ describe("ingested digest triggers", () => {
 
     expect(scheduleDigest).not.toHaveBeenCalled()
   })
+
+  it("digests no outgoing document, and no thread made only of outgoing mail", async () => {
+    fixture = await ledgerFixture()
+    const sent = testDoc("sent", {
+      entityId: fixture.property.id,
+      pages: [{ page: 1, text: "sent page" }],
+      headers: { threadId: "own-only", messageId: "sent@example.invalid" },
+    })
+    const answer = testDoc("answer", {
+      entityId: fixture.property.id,
+      headers: { threadId: "answered", messageId: "answer@example.invalid" },
+    })
+    const question = testDoc("question", {
+      entityId: fixture.property.id,
+      headers: { threadId: "answered", messageId: "question@example.invalid" },
+    })
+    ingestBatch(fixture.db, {
+      connector: "gmail",
+      stream: "SENT",
+      documents: [sent, question, answer],
+      nextCursor: "c1",
+    })
+    const scheduleDigest = vi.fn<(subject: DigestSubject) => void>()
+    const outgoing = new Set([sent.sha256, answer.sha256])
+
+    scheduleIngestedDigests(
+      fixture.db,
+      { scheduleDigest },
+      [sent, answer],
+      (sha256) => outgoing.has(sha256)
+    )
+
+    // The answered thread holds someone else's message, so it is still rebuilt, answer included.
+    expect(scheduleDigest.mock.calls.map(([subject]) => subject)).toMatchObject(
+      [
+        {
+          kind: "thread",
+          threadId: JSON.stringify(["gmail", fixture.property.id, "answered"]),
+          messages: [
+            { id: "answer@example.invalid" },
+            { id: "question@example.invalid" },
+          ],
+        },
+      ]
+    )
+  })
 })

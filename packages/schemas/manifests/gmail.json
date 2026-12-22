@@ -1,6 +1,6 @@
 {
   "name": "gmail",
-  "version": 1,
+  "version": 2,
   "description": "Gmail through the Gmail REST API: core reads through the gate's egress proxy and proposes intents; the gate's executor writes.",
   "auth": {
     "type": "oauth2",
@@ -236,6 +236,11 @@
     {
       "kind": "poll",
       "stream": "INBOX",
+      "intervalSeconds": 60
+    },
+    {
+      "kind": "poll",
+      "stream": "SENT",
       "intervalSeconds": 60
     }
   ],

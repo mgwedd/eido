@@ -17,6 +17,11 @@ import { pdfAttachmentText } from "../mail/pdf-text"
 import type { Parser } from "../../parsers/index"
 import { extractAddresses } from "../reply-target"
 import { computeMailSignals } from "../mail/phishing"
+import {
+  PROTON_SENT_FOLDER,
+  markSentComplete,
+  recordSentSenders,
+} from "../mail/sent"
 import { callSource } from "./source"
 import type { ProtonMailSource } from "./source"
 import { healthAwareSyncRunner } from "../health-aware-sync"
@@ -98,7 +103,11 @@ async function toDocuments(
   const parsed = await parseMessage(raw)
   // Chosen once the Message-ID is known, so a message the sync skips never costs a PDF parse.
   const parser = parserFor(parsed.messageId)
-  const mailSignals = computeMailSignals(parsed, { knownDomains })
+  // The owner's own mail is not checked: a reply quoting a phishing mail would be flagged as one.
+  const mailSignals =
+    folder === PROTON_SENT_FOLDER
+      ? []
+      : computeMailSignals(parsed, { knownDomains })
   const contentHash = sha256(raw)
   // The Message-ID is the stable identity; a UID is only unique within one UIDVALIDITY epoch.
   const key = parsed.messageId ?? `proton:${folder}:${uidValidity}:${uid}`
@@ -301,6 +310,11 @@ export async function syncFolder(
         documents,
         nextCursor: String(last),
         uidvalidity: state.uidValidity,
+        ...(folder === PROTON_SENT_FOLDER
+          ? {
+              beforeCommit: () => recordSentSenders(db, CONNECTOR, documents),
+            }
+          : {}),
       })
     )
     if (
@@ -343,10 +357,14 @@ export async function syncProton(
 ): Promise<FolderSyncResult[]> {
   const account: IngestAccount = { accountRef: config.username, entities }
   const results: FolderSyncResult[] = []
-  for (const folder of config.folders)
+  for (const folder of config.folders) {
     results.push(
       await syncFolder(db, source, folder, config.batchSize, account, options)
     )
+    // A folder that returns has been read through to its last UID.
+    if (folder === PROTON_SENT_FOLDER)
+      await writeQueueFor(db).run(() => markSentComplete(db, CONNECTOR))
+  }
   return results
 }
 
