@@ -8,18 +8,44 @@ A row is made only from mail that is 30 days old or newer, and only when the las
 
 An open row that no longer meets these rules is dismissed. A row the owner reopened, completed or dismissed is left as it is.
 
+## What counts as a text owed
+
+Only conversations on the owner's signed list are indexed, so no other conversation is looked at (ADR 0017). The rules are in `packages/core/src/obligations/texts.ts`, use no model, and run with or without a mail account.
+
+A conversation owes a reply when a text in it meets all of these:
+
+- It came after the owner's last message in that conversation. A photo, or a message whose code was redacted, counts as an answer too: core keeps only that it was sent, and when.
+- It asks something: a question mark, or wording such as "can you", "let me know", "lmk" or "please send". "ok", "thanks", an emoji and a link do not. A question stays owed when the same person then writes "thanks". It is dropped when they write "never mind".
+- It is at most 3 days old and at least 10 minutes old, so a conversation going on now makes no row.
+- Its sender can be a person: a full phone number, or a mail address that is not a role or no-reply mailbox. Short codes, alphanumeric senders and wording such as "Reply YES to confirm" do not count. `excludeSenders` applies.
+- In a group, it uses the owner's first name or answers one of the owner's own messages.
+
+One conversation has at most one open row, on the newest text that asks when the row was made. The row is due the day after that text. The owner's later message completes it. It is dismissed when the text is unsent, deleted or edited, when the conversation leaves the signed list, or when the 3 days are over. An edited text that still asks gets a new row. A row the owner reopened, completed or dismissed is left as it is.
+
+Not known: tapbacks, which the reader does not return, and whether a message of the owner's was delivered. A reply that failed to send still counts as an answer.
+
 ## Prepared replies
 
 After each reply sync, core prepares every open owed reply on the local model, urgent rows first and then the newest, at most 10 threads per run. Answered, dismissed and waiting-on rows are not prepared. A preparation holds a one to three sentence summary, what is asked, a deadline when the mail states one, related items and one to three drafts. A plain question gets one draft; a mail that needs a decision gets two or three with different outcomes.
 
 - The task kind is `reply.prepare`. It is not on the remote-eligible list, so no signed assignment can send it off the Mac (ADR 0012).
 - Code sets the recipient and the thread from the mail headers. The model only writes text.
-- Related items come from the index, from the same entity, and each says why it is listed: `same_reference`, `same_subject`, `same_person` or `search_match`. Messages are listed but never used to write a draft.
+- Related items come from the index, from the same entity, and each says why it is listed: `same_reference`, `same_subject`, `same_person` or `search_match`. A person's mail and texts are matched by the same address, or by a phone number written in their mail. Messages are listed for a mail reply but never used to write a mail draft.
 - A draft is refused when it holds a link, or an address, number or day that is not in the material. Something the owner must fill in is marked `[[what is needed]]`.
 - A refused answer is asked for once more. After that the thread shows as failed with a reason and is tried again after 15 minutes and then after 2 hours, three attempts in all. New mail in the thread starts the count again.
 - New mail in the thread marks the preparation out of date until the new one replaces it. A preparation is deleted when its reply is no longer owed, or when any document it was written from is purged.
 
+A text conversation is prepared the same way and holds the same fields, with these differences:
+
+- The model is given the newest 30 messages at most, not the whole conversation, and may use related mail, documents and texts.
+- A draft is a short text in the tone of the owner's own messages in that conversation. One with an email greeting or sign-off, or over 600 characters, is refused. That check knows English wording only.
+- `subject` is null. `to` is the other person's handle, or null for a group.
+- `copyOnly` says why a draft can only be copied: `group`, or `service` when the conversation is not on iMessage or SMS.
+- Mail waits until the sent mail has been read once; texts do not.
+
 `GET /replies/prepared` returns them; `?ids=1,2` limits it to those obligations. Each row is `ready`, `preparing` or `failed`. `POST /replies/draft` with `obligationId` and `body` proposes that text as one draft, with no model call. A blank body, or one that still holds a `[[gap]]`, is refused with an error on `body`. While the thread has a live draft, another text is refused with `draft_exists`; reject or discard that draft first. Without `body`, the local model writes the draft as before, or the live one is returned. Nothing is proposed before the owner picks.
+
+For a text conversation `body` is required, and becomes one `messages.send` that waits for the owner's passkey. The conversation, recipient and service come from the synced messages. A group, or a conversation on another service, is refused with the reason (ADR 0017, decision 9). Once a text was sent and its reply is closed, a later question in the same conversation can be answered with a new one.
 
 ## Settings
 

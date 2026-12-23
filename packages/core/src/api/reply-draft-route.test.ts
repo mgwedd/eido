@@ -7,6 +7,14 @@ import {
   validateCoreApiReplyDraftResponse,
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
+import {
+  GROUP_CHAT,
+  MIRA,
+  MIRA_CHAT,
+  own,
+  syncTexts,
+  text,
+} from "../connectors/messages/messages.test-support"
 import { mail, sha } from "../context/context.test-support"
 import { threadKeyOf, threadSubjectId } from "../digest/thread"
 import { createModelClient } from "../inference/client"
@@ -15,6 +23,7 @@ import { startStubModelServer } from "../inference/stub-server"
 import type { StubModelServer } from "../inference/stub-server"
 import { addDocs, ledgerFixture, testDoc } from "../ledger/ledger.test-support"
 import { insertObligation } from "../ledger/store"
+import { syncTextObligations } from "../obligations/texts"
 import { writePreparation } from "../prepared/store"
 import { createProposalLimiter } from "../propose/limiter"
 import { fakeGate } from "../propose/propose.test-support"
@@ -877,5 +886,167 @@ describe("POST /replies/draft with the owner's text", () => {
     const response = await post(handle, { obligationId: id, body: TEXT })
     expect((await errorOf(response)).code).toBe("no_draft")
     expect(gate.proposals).toEqual([])
+  })
+})
+
+describe("POST /replies/draft for a text conversation", () => {
+  const TEXT = "Sure, will do"
+  const sync = async (messages: Parameters<typeof syncTexts>[2]) => {
+    await syncTexts(db, entityId, messages)
+    await syncTextObligations(new Date("2030-03-01T12:00:00.000Z"), {
+      db,
+      ownerName: "Bram Oster",
+      excludeSenders: [],
+    })
+  }
+  const openId = (): number =>
+    Number(
+      db.prepare("SELECT id FROM obligations WHERE status = 'open'").get()?.[
+        "id"
+      ]
+    )
+  const setup = async (
+    script: GateAnswer[] = [],
+    over: Parameters<typeof text>[3] = {}
+  ) => {
+    await sync([
+      text("q", "2030-03-01T10:00:00Z", "Bram, can you bring it?", over),
+    ])
+    const gate = gateWith(script)
+    const handle = handlerFor(await drafterDeps([], gate))
+    return { id: openId(), gate, handle }
+  }
+
+  test("a pick proposes one messages.send to the person and service of the synced conversation", async () => {
+    const { id, gate, handle } = await setup([], { service: "SMS" })
+    const response = await post(handle, { obligationId: id, body: TEXT })
+    expect(response.status).toBe(201)
+    expect(await response.json()).toMatchObject({
+      tier: "approval",
+      state: "pending",
+      created: true,
+    })
+    expect(gate.proposals.map(({ intent }) => intent)).toEqual([
+      {
+        kind: "messages.send",
+        args: {
+          conversation: MIRA_CHAT,
+          to: MIRA,
+          service: "SMS",
+          text: TEXT,
+        },
+      },
+    ])
+    expect(gate.proposals[0]?.origin).toBe("reactive")
+    expect(server?.completions()).toEqual([])
+  })
+
+  test("a group is refused with the reason, and the gate is not asked", async () => {
+    const { id, gate, handle } = await setup([], { chat: GROUP_CHAT })
+    const response = await post(handle, { obligationId: id, body: TEXT })
+    expect(response.status).toBe(422)
+    expect(await errorOf(response)).toEqual({
+      code: "no_draft",
+      message: "a group conversation cannot be sent to; copy the text",
+    })
+    expect(gate.proposals).toEqual([])
+  })
+
+  test("a conversation on RCS is refused with the reason", async () => {
+    const { id, gate, handle } = await setup([], { service: "RCS" })
+    const response = await post(handle, { obligationId: id, body: TEXT })
+    expect((await errorOf(response)).message).toBe(
+      "only iMessage and SMS conversations can be sent to; copy the text"
+    )
+    expect(gate.proposals).toEqual([])
+  })
+
+  test("without a pick nothing is proposed and no model is asked", async () => {
+    const { id, gate, handle } = await setup()
+    const response = await post(handle, { obligationId: id })
+    expect(response.status).toBe(422)
+    expect(await response.json()).toMatchObject({
+      error: { code: "invalid", fields: [{ field: "body" }] },
+    })
+    expect(gate.proposals).toEqual([])
+    expect(server?.completions()).toEqual([])
+  })
+
+  test("a second pick is refused while the first waits for approval", async () => {
+    const { id, gate, handle } = await setup()
+    await post(handle, { obligationId: id, body: TEXT })
+    gate.states.set("int_1", "pending")
+    const response = await post(handle, { obligationId: id, body: "No" })
+    expect(response.status).toBe(409)
+    expect((await errorOf(response)).code).toBe("draft_exists")
+    expect(gate.proposals).toHaveLength(1)
+  })
+
+  test("a later question in the conversation can be answered once the first text was sent", async () => {
+    const { id, gate, handle } = await setup()
+    await post(handle, { obligationId: id, body: TEXT })
+    gate.states.set("int_1", "executed")
+    const again = await post(handle, { obligationId: id, body: TEXT })
+    expect((await errorOf(again)).code).toBe("draft_exists")
+    await sync([
+      own("sent", "2030-03-01T10:30:00Z", TEXT),
+      text("q2", "2030-03-01T11:00:00Z", "What time?"),
+    ])
+    expect(openId()).not.toBe(id)
+    const next = await post(handle, { obligationId: openId(), body: "At 5" })
+    expect(next.status).toBe(201)
+    expect(gate.proposals[1]?.intent).toMatchObject({ args: { text: "At 5" } })
+  })
+
+  test("a text unsent since the page was opened is refused", async () => {
+    const { id, gate, handle } = await setup()
+    await syncTexts(db, entityId, [
+      text("q", "2030-03-01T10:00:00Z", { kind: "unsent" }),
+    ])
+    const response = await post(handle, { obligationId: id, body: TEXT })
+    expect((await errorOf(response)).message).toBe(
+      "the conversation is no longer indexed"
+    )
+    expect(gate.proposals).toEqual([])
+  })
+
+  const rejected = (reason: string): GateAnswer => ({
+    id: "int_1",
+    tier: "forbidden",
+    state: "rejected",
+    reason,
+  })
+  test.each<[GateAnswer, string, string]>([
+    [
+      rejected("connector_disabled"),
+      "connector_paused",
+      "the Messages connector is paused",
+    ],
+    [
+      rejected("conversation_not_allowed"),
+      "no_draft",
+      "the conversation is not on the approved list",
+    ],
+    [
+      rejected("participants_changed"),
+      "no_draft",
+      "the people in the conversation have changed",
+    ],
+    [rejected("other"), "no_draft", "the gate refused the draft"],
+    [
+      new GateRequestError(503, "unavailable", "down"),
+      "no_draft",
+      "the Messages reader is not available",
+    ],
+    [
+      new GateRequestError(400, "invalid", "no"),
+      "no_draft",
+      "the gate refused the draft",
+    ],
+  ])("says why the gate refused: %j", async (answer, code, message) => {
+    const { id, handle } = await setup([answer])
+    const response = await post(handle, { obligationId: id, body: TEXT })
+    expect(await errorOf(response)).toEqual({ code, message })
+    expect(storedDrafts()).toEqual([])
   })
 })

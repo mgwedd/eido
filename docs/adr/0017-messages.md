@@ -69,3 +69,13 @@ Not confirmed, and not relied on: the `chat.style` values for direct (45) and gr
 - There is no bridge journal of idempotency keys. The executor's claim before the send is the once-only guard, and a send whose outcome is unknown is never retried.
 
 `pnpm stack:doctor` checks the reader on this stack too. It cannot see the Automation grant; a refused one fails the send as `automation_denied`.
+
+## Amendment: prepared replies to texts
+
+#1420. Core finds approved conversations that wait for the owner's answer and prepares drafts for them (`docs/reply-tracking.md`). This applies the decisions above and changes none.
+
+- **Local only (7).** The task kind is `reply.prepare`, which is not on the remote-eligible list, and message text is fenced as `"message"`. A mail draft can leave the Mac, so message text is still kept out of the prompt that writes one.
+- **Sending (8).** A prepared draft is text in eido-data.db. The owner's pick is the asking: only then is one `messages.send` proposed, at the approval tier, with its conversation, recipient and service from the synced messages. The gate's checks and the passkey are unchanged.
+- **Groups (9).** A group's drafts are for copying. Core refuses to propose one.
+- **Deletion (6).** A preparation records every message it was written from, and is deleted when one of them is unsent, deleted or edited, or its conversation leaves the signed list. The owner's messages without text are kept as a guid, a conversation and a time, under the same rule for the signed list.
+- **Remote assistant.** `reply_tracking` (ADR 0018) counts and lists mail only.

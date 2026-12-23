@@ -2,8 +2,14 @@ import type { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
 import { validateCoreApiPreparedReplies } from "@eido/schemas"
 import type { CoreApiPreparedReplies } from "@eido/schemas"
+import {
+  MIRA,
+  syncTexts,
+  text,
+} from "../connectors/messages/messages.test-support"
 import { mail, sha } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
+import { syncTextObligations } from "../obligations/texts"
 import { prepareReplies } from "../prepared/prepare"
 import {
   PLAIN_REPLY,
@@ -107,6 +113,37 @@ describe("GET /replies/prepared", () => {
       state: "preparing",
       preparation: { ...ready?.preparation, outOfDate: true },
     })
+  })
+
+  test("a conversation is served the same way, and is out of date once another text comes in", async () => {
+    await syncTexts(db, entityId, [
+      text("q", "2030-03-01T10:00:00Z", "Can we renew the lease?"),
+    ])
+    await syncTextObligations(new Date("2030-03-01T12:00:00Z"), {
+      db,
+      ownerName: "",
+      excludeSenders: [],
+    })
+    await prepare([
+      {
+        json: {
+          ...PLAIN_REPLY,
+          options: [{ outcome: "Answer", body: "Yes let's" }],
+        },
+      },
+    ])
+    expect(await replies()).toMatchObject([
+      {
+        state: "ready",
+        preparation: { to: MIRA, subject: null, outOfDate: false },
+      },
+    ])
+    await syncTexts(db, entityId, [
+      text("more", "2030-03-01T10:05:00Z", "For a year"),
+    ])
+    expect(await replies()).toMatchObject([
+      { state: "preparing", preparation: { outOfDate: true } },
+    ])
   })
 
   test("shows a failure with its reason and whether it is tried again", async () => {

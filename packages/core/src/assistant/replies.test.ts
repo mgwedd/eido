@@ -70,6 +70,18 @@ const mail = (
 })
 
 describe("replyTracking", () => {
+  test("says nothing about a text conversation, not even that one waits", async () => {
+    await obligation(
+      "text",
+      { source: "messages", occurredAt: "2026-03-18T09:00:00Z" },
+      "owed"
+    )
+    expect(replyTracking(db, NOW)).toMatchObject({
+      owed: { count: 0 },
+      threads: [],
+    })
+  })
+
   test("counts open replies per direction, oldest first, with the counterparty's name and the subject", async () => {
     await obligation(
       "a",

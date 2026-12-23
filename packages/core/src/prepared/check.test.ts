@@ -149,3 +149,46 @@ describe("checkReply", () => {
     })
   })
 })
+
+describe("checkReply for a text", () => {
+  const text = (body: string) =>
+    checkReply(
+      JSON.stringify({ ...GOOD, ...option(body) }),
+      PROMPT,
+      MAILS,
+      "Bram Oster",
+      "text"
+    )
+
+  test.each([
+    "Yes, works for me",
+    "Thanks, see you Monday",
+    "Hi res photos are on the drive",
+    "Sure!\nBring the keys please",
+  ])("accepts %j", (body) => {
+    expect(text(body).ok).toBe(true)
+  })
+
+  test.each([
+    "Hi Cleo,\nYes, that works.",
+    "Dear Cleo, yes.",
+    "Hello! Yes, that works.",
+    "Yes, that works.\nBest regards,\nBram",
+    "Yes, that works. Kind regards",
+    "Yes, that works.\nCheers,\nB",
+    "Yes, that works.\nBram",
+    "Yes, that works.\n- Bram Oster",
+  ])("refuses the greeting or sign-off in %j", (body) => {
+    expect(text(body)).toEqual({
+      ok: false,
+      failures: ["greeting_or_sign_off_in_a_text"],
+    })
+    expect(check(option(body)).ok).toBe(true)
+  })
+
+  test("refuses a text as long as a letter", () => {
+    const long = "yes ".repeat(160)
+    expect(text(long)).toEqual({ ok: false, failures: ["text_too_long"] })
+    expect(check(option(long)).ok).toBe(true)
+  })
+})

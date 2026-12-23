@@ -315,10 +315,16 @@ export function findRelated(
 
     // Mail that gives the phone number the owner is texting with.
     const tail = person.includes("@") ? undefined : phoneTail(person)
+    // It is indexed in the groups it was written in, or whole when it was written in one piece.
+    const digits = digitsOf(person)
     if (tail !== undefined)
-      for (const item of matches(tail.slice(-4)))
-        if (item?.source !== "messages" && phonesIn(item?.body ?? "").has(tail))
-          add(item, "same_person", person)
+      for (const part of new Set([tail.slice(-4), digits.slice(-10), digits]))
+        for (const item of matches(part))
+          if (
+            item?.source !== "messages" &&
+            phonesIn(item?.body ?? "").has(tail)
+          )
+            add(item, "same_person", person)
   }
 
   const words =
