@@ -11,6 +11,7 @@ import {
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
+import { sweepDeletedMessages } from "../connectors/messages/sync"
 import { mail, sha } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { syncTextObligations } from "../obligations/texts"
@@ -280,6 +281,27 @@ describe("a text that goes away", () => {
     expect(stored()).toContain("ladder")
     await syncTexts(db, entityId, [question({ content: { kind: "unsent" } })])
     expect(stored()).toBe("[]")
+  })
+
+  test("deleted in Messages: its preparation and its row's text go with it", async () => {
+    await store([question()])
+    await prepare()
+    await sweepDeletedMessages({
+      db,
+      client: {
+        sync: () => Promise.reject(new Error("not asked")),
+        present: () => Promise.resolve({ present: [] }),
+      },
+    })
+    expect(stored()).toBe("[]")
+    expect(
+      db
+        .prepare(
+          `SELECT t.body FROM obligations o JOIN document_text t ON t.sha256 = o.doc_id`
+        )
+        .all()
+        .map((left) => left["body"])
+    ).toEqual([""])
   })
 
   test("an older text of the conversation: the preparation written from it goes too", async () => {

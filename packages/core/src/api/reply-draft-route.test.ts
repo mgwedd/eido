@@ -5,6 +5,7 @@ import type { GateIntentStatus } from "@eido/schemas"
 import {
   validateCoreApiError,
   validateCoreApiReplyDraftResponse,
+  validateGateIntentProposal,
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
 import {
@@ -937,6 +938,8 @@ describe("POST /replies/draft for a text conversation", () => {
         },
       },
     ])
+    // The gate reads the proposal with this schema.
+    expect(validateGateIntentProposal(gate.proposals[0]).ok).toBe(true)
     expect(gate.proposals[0]?.origin).toBe("reactive")
     expect(server?.completions()).toEqual([])
   })
