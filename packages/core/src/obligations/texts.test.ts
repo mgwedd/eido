@@ -129,7 +129,7 @@ describe("what is owed", () => {
     ["an acknowledgment", text("q", HOUR_AGO, "ok thanks")],
     [
       "a redacted code",
-      text("q", HOUR_AGO, { kind: "redacted", reason: "one_time_code" }),
+      text("q", HOUR_AGO, { kind: "redacted", reason: "verification-code" }),
     ],
     [
       "a short code",

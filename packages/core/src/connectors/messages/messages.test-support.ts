@@ -38,8 +38,9 @@ export function own(
   body: string | MessagesMessage["content"],
   over: Partial<MessagesMessage> = {}
 ): MessagesMessage {
-  const { sender: _sender, ...message } = text(guid, sentAt, body, over)
-  return { ...message, fromMe: true }
+  const message = { ...text(guid, sentAt, body, over), fromMe: true }
+  delete message.sender
+  return message
 }
 
 /** Syncs one page of messages, with these conversations on the owner's signed list. */

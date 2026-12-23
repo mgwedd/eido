@@ -184,7 +184,7 @@ describe("syncMessages", () => {
     await sync([
       page([
         mine("photo", { kind: "none" }),
-        mine("code", { kind: "redacted", reason: "one_time_code" }),
+        mine("code", { kind: "redacted", reason: "verification-code" }),
         mine("words", { kind: "text", text: "On my way" }),
         mine("other", { kind: "none" }, CHAT_B),
         message("theirs", { kind: "none" }),
