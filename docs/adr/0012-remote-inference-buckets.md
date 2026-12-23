@@ -7,18 +7,18 @@ Related: ADR 0001, 0003, 0005; #281 (fence), #304 (sensitivity), #471 (outbound 
 
 The owner wants to choose, per kind of task, whether the local model or a remote vendor answers, for work that is not privacy sensitive. Today nothing can leave: `loopbackBaseUrl` (`packages/core/src/inference/client.ts`) refuses any non-loopback host and "Inference is local" is an invariant. Every model call goes through one `ModelClient` on the inference queue (`packages/core/src/inference/queue.ts`). The call sites today:
 
-| Task kind                  | Call site and lane                                                              | What the prompt holds                                   | Remote                             |
-| -------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------- |
-| `ask.plan`                 | `ask/ask.ts` step 1, foreground                                                 | today's date and the owner's typed question             | candidate                          |
-| `ask.answer`               | `ask/ask.ts` step 2, foreground                                                 | context pack: mail, documents, digests, history         | local only: fenced material        |
-| `conversation.compact`     | `conversation/compact.ts`, foreground (Ask) or background (digest)              | earlier turns, including answers built from material    | local only: derived from material  |
-| `digest.summarize`         | `digest/build.ts`, `runBatched`, background                                     | mail threads                                            | local only: mail                   |
-| `extraction.fields`        | `extraction/pipeline.ts` through `queuedModelClient`, background                | document and attachment passages                        | local only: files                  |
-| `extraction.document_type` | `extraction/document-type.ts`, background                                       | document text                                           | local only: files                  |
-| `propose.intents`          | `propose/propose.ts`, foreground; reply drafts (`api/reply-draft-route.ts`) too | owner's text, context pack, calendar, to-dos, reminders | local only: calendar and mail      |
-| `propose.sensitivity`      | `propose/sensitivity.ts`, from the Things and Apple facades                     | the text of a proposed write                            | local only: it is the guard (#304) |
-| `choice.resolve`           | `choice/choose.ts`, foreground, from `propose/propose.ts` (mail connector)      | request text, option labels, email recipients, subject  | local only: mail                   |
-| `reply.prepare`            | `prepared/prepare.ts`, background                                               | the owner's mail thread, related mail and documents     | local only: mail                   |
+| Task kind                  | Call site and lane                                                              | What the prompt holds                                                           | Remote                             |
+| -------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------- |
+| `ask.plan`                 | `ask/ask.ts` step 1, foreground                                                 | today's date and the owner's typed question                                     | candidate                          |
+| `ask.answer`               | `ask/ask.ts` step 2, foreground                                                 | context pack: mail, documents, digests, history                                 | local only: fenced material        |
+| `conversation.compact`     | `conversation/compact.ts`, foreground (Ask) or background (digest)              | earlier turns, including answers built from material                            | local only: derived from material  |
+| `digest.summarize`         | `digest/build.ts`, `runBatched`, background                                     | mail threads                                                                    | local only: mail                   |
+| `extraction.fields`        | `extraction/pipeline.ts` through `queuedModelClient`, background                | document and attachment passages                                                | local only: files                  |
+| `extraction.document_type` | `extraction/document-type.ts`, background                                       | document text                                                                   | local only: files                  |
+| `propose.intents`          | `propose/propose.ts`, foreground; reply drafts (`api/reply-draft-route.ts`) too | owner's text, context pack, calendar, to-dos, reminders                         | local only: calendar and mail      |
+| `propose.sensitivity`      | `propose/sensitivity.ts`, from the Things and Apple facades                     | the text of a proposed write                                                    | local only: it is the guard (#304) |
+| `choice.resolve`           | `choice/choose.ts`, foreground, from `propose/propose.ts` (mail connector)      | request text, option labels, email recipients, subject                          | local only: mail                   |
+| `reply.prepare`            | `prepared/prepare.ts`, background                                               | the owner's mail thread or text conversation, related mail, documents and texts | local only: mail and messages      |
 
 Triage and the brief call no model. The eval runners (`eval/`) use fixtures and stay local.
 

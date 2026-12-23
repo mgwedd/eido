@@ -188,6 +188,29 @@ function insertFacts(
   )
 }
 
+/** Keeps which of the owner's messages without text were sent, for approved conversations only. */
+function recordAnswers(
+  db: DatabaseSync,
+  messages: Iterable<MessagesMessage>,
+  approved: readonly string[]
+): void {
+  const add = db.prepare(
+    "INSERT OR REPLACE INTO message_answers (guid, chat, sent_at) VALUES (?, ?, ?)"
+  )
+  const drop = db.prepare("DELETE FROM message_answers WHERE guid = ?")
+  for (const message of messages)
+    if (
+      message.fromMe &&
+      message.content.kind !== "unsent" &&
+      messageText(message) === null
+    )
+      add.run(message.guid, message.chat, message.sentAt)
+    else drop.run(message.guid)
+  db.prepare(
+    "DELETE FROM message_answers WHERE chat NOT IN (SELECT value FROM json_each(?))"
+  ).run(JSON.stringify(approved))
+}
+
 /** Guids indexed from conversations that are not in `approved`. */
 function droppedGuids(db: DatabaseSync, approved: readonly string[]): string[] {
   return db
@@ -246,6 +269,7 @@ function ingestPage(
         removed += purgeSourceRef(db, MESSAGES_CONNECTOR, guid)
       for (const guid of droppedGuids(db, page.conversations))
         removed += purgeSourceRef(db, MESSAGES_CONNECTOR, guid)
+      recordAnswers(db, current.values(), page.conversations)
     },
   })
   return { ingested: result.inserted, removed }

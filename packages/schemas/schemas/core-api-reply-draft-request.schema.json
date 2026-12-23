@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiReplyDraftRequest",
-  "description": "Request body for POST /replies/draft (#540): draft one reply for the thread of an open owed-reply obligation (a Replies owed row from GET /obligations). With body, the owner's chosen text is proposed as it is and no model is called; without it, the model writes the draft.",
+  "description": "Request body for POST /replies/draft (#540): draft one reply for the thread of an open owed-reply obligation (a Replies owed row from GET /obligations). With body, the owner's chosen text is proposed as it is and no model is called; without it, the model writes the draft. A text conversation takes only a body, and becomes one messages.send that waits for the owner's approval (#1420).",
   "type": "object",
   "properties": {
     "obligationId": {

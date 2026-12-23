@@ -121,8 +121,8 @@ export function readPreparation(
 
 /**
  * Stores a preparation over the thread's row and clears its failure. `sources` are the documents it
- * was written from. False, with nothing stored, when a related document's text was purged while the
- * model worked: the preparation would outlive it.
+ * was written from. False, with nothing stored, when the text of one was purged while the model
+ * worked: the preparation would outlive it.
  */
 export function writePreparation(
   db: DatabaseSync,
@@ -131,15 +131,15 @@ export function writePreparation(
   sources: readonly string[]
 ): Promise<boolean> {
   return writeQueueFor(db).run(() => {
-    const emptied = db.prepare(
-      "SELECT 1 FROM document_text WHERE sha256 = ? AND body = ''"
-    )
-    if (
-      stored.preparation.related.some(
-        ({ documentId }) => emptied.get(documentId) !== undefined
+    // Only messages are ever purged; a mail may have no text of its own.
+    const purged = db
+      .prepare(
+        `SELECT 1 FROM document_text t JOIN documents d ON d.sha256 = t.sha256
+         WHERE d.source = 'messages' AND t.body = ''
+           AND t.sha256 IN (SELECT value FROM json_each(?))`
       )
-    )
-      return false
+      .get(JSON.stringify(sources))
+    if (purged !== undefined) return false
     db.prepare(
       `INSERT OR REPLACE INTO reply_preparations
          (thread_ref, fingerprint, prepared_key, result_json, sources_json)

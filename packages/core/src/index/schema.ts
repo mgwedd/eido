@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 23
+export const SCHEMA_VERSION = 24
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -465,6 +465,15 @@ CREATE INDEX drive_files_unread ON drive_files(modified_at) WHERE read_revision 
 UPDATE cursors SET cursor = json_object('phase', 'list', 'token', json_extract(cursor, '$.token'))
 WHERE connector = 'drive' AND stream = 'files'
   AND CASE WHEN json_valid(cursor) THEN json_extract(cursor, '$.phase') = 'list' ELSE 0 END;
+`,
+  // v24: the owner's messages that have no text to index (#1420): a photo, or a message whose code
+  // was redacted. They still answer a conversation, so only that they were sent, and when, is kept.
+  `
+CREATE TABLE message_answers (
+  guid TEXT PRIMARY KEY,
+  chat TEXT NOT NULL CHECK (length(chat) > 0),
+  sent_at TEXT NOT NULL
+);
 `,
 ]
 

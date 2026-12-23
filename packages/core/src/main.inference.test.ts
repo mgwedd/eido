@@ -5,6 +5,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { InferenceBucket } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  MIRA,
+  syncTexts,
+  text,
+} from "./connectors/messages/messages.test-support"
 import { markSentComplete } from "./connectors/mail/sent"
 import { ingestBatch } from "./index/ingest"
 import { startFakeHelper } from "./inference/fake-on-device-helper.test-support"
@@ -375,6 +380,75 @@ describe("prepared replies", () => {
                 preparation: {
                   to: "cleo.varn@example.invalid",
                   options: [{ body: "I will send it." }],
+                },
+              },
+            ],
+          })
+        },
+        { timeout: 20_000, interval: 50 }
+      )
+    } finally {
+      await api.close()
+    }
+    expect(gate.seen).not.toContain("POST /inference/remote")
+    expect(gate.seen.filter((line) => line.includes("intents"))).toEqual([])
+  }, 30_000)
+
+  it("of a text conversation are made by the local model only, with no mail account", async () => {
+    gate = await startFakeGate([
+      {
+        name: "replies",
+        kinds: ["reply.prepare"],
+        provider: { vendor: "anthropic", model: "model-a" },
+      },
+    ])
+    const local = await startLocalModel([
+      JSON.stringify({
+        summary: ["Mira asks for the ladder."],
+        ask: { text: "Bring the ladder", cite: "m1" },
+        deadline: null,
+        options: [{ outcome: "Say yes", body: "Sure, will do" }],
+      }),
+    ])
+    model = local.model
+    const env = {
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: local.port,
+    }
+    const config = dataPlaneConfig({
+      EIDO_DATA_DIR: join(dir, "data"),
+      EIDO_CORE_PORT: "0",
+      ...env,
+    })
+    plane = runDataPlane(config, env)
+    const { db } = plane
+    db.prepare(
+      "INSERT INTO entities (id, kind, name, tag, created_at) VALUES (?, 'personal', ?, 'ME', ?)"
+    ).run("entity-test", "Test Personal", "2030-01-01T00:00:00.000Z")
+    await syncTexts(db, "entity-test", [
+      text(
+        "q",
+        new Date(Date.now() - 3_600_000).toISOString(),
+        "Can you bring the ladder?"
+      ),
+    ])
+    const api = await serveDataPlane(plane, config.api)
+    try {
+      plane.scheduleReplyObligations()
+      await vi.waitFor(
+        async () => {
+          const response = await fetch(
+            `http://127.0.0.1:${String(api.port)}/replies/prepared`
+          )
+          expect(await response.json()).toMatchObject({
+            replies: [
+              {
+                state: "ready",
+                preparation: {
+                  to: MIRA,
+                  subject: null,
+                  options: [{ body: "Sure, will do" }],
                 },
               },
             ],

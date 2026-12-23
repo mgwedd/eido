@@ -73,6 +73,10 @@ function draftsDb(rows: [string, string][]): DatabaseSync {
   db.exec(
     "CREATE TABLE reply_drafts (thread_key TEXT PRIMARY KEY, obligation_id INTEGER NOT NULL, intent_id TEXT NOT NULL, created_at TEXT NOT NULL)"
   )
+  db.exec(
+    `CREATE TABLE documents (sha256 TEXT, source TEXT);
+     CREATE TABLE obligations (id INTEGER, doc_id TEXT, status TEXT)`
+  )
   const insert = db.prepare(
     "INSERT INTO reply_drafts VALUES (?, 1, ?, '2026-01-01T00:00:00Z')"
   )
@@ -119,5 +123,27 @@ describe("threadsWithLiveDraft", () => {
     expect(
       await threadsWithLiveDraft(db, { status }, ["live", "rejected", "down"])
     ).toEqual(new Set(["live", "down"]))
+  })
+
+  test.each<[string, string, IntentStatus["state"], boolean]>([
+    ["sent, and the text it answered is closed", "messages", "executed", false],
+    ["still waiting for approval", "messages", "pending", true],
+    ["a mail draft, whose reply is closed", "gmail", "executed", true],
+  ])("%s", async (_name, source, state, live) => {
+    const db = draftsDb([["t", "int_1"]])
+    db.prepare("INSERT INTO documents VALUES ('doc', ?)").run(source)
+    db.exec("INSERT INTO obligations VALUES (1, 'doc', 'done')")
+    expect((await threadsWithLiveDraft(db, gate({ state }), ["t"])).size).toBe(
+      live ? 1 : 0
+    )
+  })
+
+  test("a sent text holds its thread while the reply is still open", async () => {
+    const db = draftsDb([["t", "int_1"]])
+    db.exec("INSERT INTO documents VALUES ('doc', 'messages')")
+    db.exec("INSERT INTO obligations VALUES (1, 'doc', 'open')")
+    expect(
+      await threadsWithLiveDraft(db, gate({ state: "executed" }), ["t"])
+    ).toEqual(new Set(["t"]))
   })
 })

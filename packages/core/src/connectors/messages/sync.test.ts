@@ -159,6 +159,48 @@ describe("syncMessages", () => {
     })
   })
 
+  test("the owner's messages without text are kept as sent, until unsent or their conversation leaves the list", async () => {
+    const mine = (
+      guid: string,
+      content: MessagesMessage["content"],
+      chat = CHAT_A
+    ): MessagesMessage => {
+      const m = message(guid, content, { fromMe: true, chat })
+      delete m.sender
+      return m
+    }
+    const kept = (): unknown[] =>
+      db
+        .prepare(
+          "SELECT guid, chat, sent_at FROM message_answers ORDER BY guid"
+        )
+        .all()
+        .map((row) => ({ ...row }))
+    const answer = (guid: string, chat = CHAT_A) => ({
+      guid,
+      chat,
+      sent_at: "2026-11-02T09:00:00Z",
+    })
+    await sync([
+      page([
+        mine("photo", { kind: "none" }),
+        mine("code", { kind: "redacted", reason: "verification-code" }),
+        mine("words", { kind: "text", text: "On my way" }),
+        mine("other", { kind: "none" }, CHAT_B),
+        message("theirs", { kind: "none" }),
+      ]),
+    ])
+    expect(kept()).toEqual([
+      answer("code"),
+      answer("other", CHAT_B),
+      answer("photo"),
+    ])
+    await sync([
+      page([mine("photo", { kind: "unsent" })], { conversations: [CHAT_A] }),
+    ])
+    expect(kept()).toEqual([answer("code")])
+  })
+
   test("a repeated page changes nothing", async () => {
     const p = page([message("g-1", "Bring the blue folder")])
     await sync([p])
