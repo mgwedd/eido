@@ -1,8 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError } from "@eido/gate"
-import type { ProposeResult, IntentClient } from "@eido/gate"
+import type { IntentClient, IntentProposal, ProposeResult } from "@eido/gate"
 import type { CoreApiError, CoreApiReplyDraftResponse } from "@eido/schemas"
 import { GMAIL_CONNECTOR } from "../connectors/gmail/routes"
+import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { CONNECTOR_NAME as PROTON_MANIFEST_NAME } from "../connectors/proton/manifest"
 import { assembleContext } from "../context/assemble"
 import { writeQueueFor } from "../db/write-queue"
@@ -10,14 +11,16 @@ import { threadKeyOf, threadSubjectId } from "../digest/thread"
 import { INJECTION_REASONS } from "../inference/fence"
 import type { InferenceQueue } from "../inference/queue"
 import { hasGapMarker } from "../prepared/check"
+import { isConversation, textTarget } from "../prepared/conversation"
 import { readPreparation } from "../prepared/store"
 import { owedThreads, replyTarget, threadMails } from "../prepared/thread"
-import type { ReplyTarget } from "../prepared/thread"
+import type { OwedThread } from "../prepared/thread"
 import { emptyContextPack } from "../propose/empty-pack"
 import type { ProposalLimiter } from "../propose/limiter"
 import { proposeIntents } from "../propose/propose"
 import type { ProposalResult, ProposedIntent } from "../propose/propose"
 import {
+  answeredConversations,
   draftStateIsLive,
   liveDraftStatus,
   storedDraftIntentIds,
@@ -32,6 +35,10 @@ import {
 // With a `body` (#1417) the owner picked a prepared option: that text is proposed as it stands, to
 // the sender the thread's headers name, and no model is asked. While the thread has a live draft it
 // is refused: only the owner can withdraw that one, and returning it would pass off other text as the pick.
+//
+// A text conversation (#1420) takes a picked text only. It becomes one `messages.send`, whose
+// conversation, recipient and service come from the synced messages, and which always waits for the
+// owner's passkey (ADR 0017, decision 8). A group is refused: its drafts are for copying.
 
 export const REPLY_DRAFT_PATH = "/replies/draft"
 
@@ -41,11 +48,13 @@ export const REPLY_DRAFT_REQUEST_TEXT =
 
 /**
  * The gate's pinned connector name to put on the intent, by the document source of the thread's
- * anchor message. Mail from any other source has no draft writer.
+ * anchor message. Mail from any other source has no draft writer. A `messages.send` carries no
+ * connector: the gate has one Messages account.
  */
 const DRAFT_CONNECTORS: Readonly<Record<string, string>> = {
   gmail: GMAIL_CONNECTOR,
   proton: PROTON_MANIFEST_NAME,
+  [MESSAGES_CONNECTOR]: MESSAGES_CONNECTOR,
 }
 
 const CREATE_TABLE = `
@@ -127,7 +136,12 @@ async function liveDraft(
   const id = storedDraftIntentIds(deps.db, [threadKey]).get(threadKey)
   if (id === undefined) return null
   const status = await liveDraftStatus(deps.gate, id)
-  if (status === null) return null
+  if (
+    status === null ||
+    (status.state === "executed" &&
+      answeredConversations(deps.db, [threadKey]).has(threadKey))
+  )
+    return null
   return {
     intentId: status.id,
     tier: status.tier,
@@ -207,45 +221,96 @@ async function modelDraft(
   )
 }
 
-/** The open thread an obligation is on, with who its reply goes to. */
-function chosenTarget(
+/** The open thread an obligation is on. */
+function openThread(
   deps: ReplyDraftDeps,
   seed: string
-): { ref: string; seed: string; target: ReplyTarget } | undefined {
+): OwedThread | undefined {
   const key = threadKeyOf(deps.db, seed)
   if (key === undefined) return undefined
   const ref = threadSubjectId(key)
-  const thread = owedThreads(deps.db, deps.now?.() ?? new Date()).find(
+  return owedThreads(deps.db, deps.now?.() ?? new Date()).find(
     (owed) => owed.ref === ref
   )
-  if (thread === undefined) return undefined
-  const target = replyTarget(threadMails(deps.db, key), thread.anchorSha256)
-  return target === undefined
-    ? undefined
-    : { ref, seed: thread.anchorSha256, target }
 }
 
-/** The owner's chosen text, as one `email.draft`. Recipient, subject and thread come from headers. */
+const refusal = (message: string): NoDraft => ({
+  ok: false,
+  code: "no_draft",
+  message,
+})
+
+/** The chosen text as one intent. Who it goes to comes from the stored thread, never from a model. */
+function chosenIntent(
+  deps: ReplyDraftDeps,
+  thread: OwedThread | undefined,
+  connector: string,
+  body: string
+): IntentProposal["intent"] | NoDraft {
+  if (thread !== undefined && isConversation(thread.key)) {
+    const target = textTarget(deps.db, thread)
+    if (target.copyOnly === "group")
+      return refusal("a group conversation cannot be sent to; copy the text")
+    if (target.to === null || target.service === null)
+      return refusal(
+        "only iMessage and SMS conversations can be sent to; copy the text"
+      )
+    return {
+      kind: "messages.send",
+      args: {
+        conversation: target.conversation,
+        to: target.to,
+        service: target.service,
+        text: body,
+      },
+    }
+  }
+  if (connector === MESSAGES_CONNECTOR)
+    return refusal("the conversation is no longer indexed")
+  const target =
+    thread === undefined
+      ? undefined
+      : replyTarget(threadMails(deps.db, thread.key), thread.anchorSha256)
+  if (target === undefined)
+    return refusal("the thread names no address to reply to")
+  return {
+    kind: "email.draft",
+    args: {
+      to: [target.to],
+      subject: target.subject,
+      body,
+      inReplyToMessageId: target.inReplyToMessageId,
+    },
+    connector,
+  }
+}
+
+/** Why the gate would not take a text, by its reason code (ADR 0017, decision 8). */
+const SEND_REFUSALS: Readonly<Record<string, string>> = {
+  conversation_not_allowed: "the conversation is not on the approved list",
+  conversation_not_found: "Messages no longer has this conversation",
+  conversation_not_direct:
+    "a group conversation cannot be sent to; copy the text",
+  participants_changed: "the people in the conversation have changed",
+  service_changed: "the conversation has moved to another service",
+}
+
+/** The owner's chosen text, as one proposal. */
 async function chosenDraft(
   deps: ReplyDraftDeps,
   obligation: Obligation,
   connector: string,
   body: string
 ): Promise<Stored | NoDraft> {
-  const chosen = chosenTarget(deps, obligation.seed)
-  if (chosen === undefined)
-    return {
-      ok: false,
-      code: "no_draft",
-      message: "the thread names no address to reply to",
-    }
+  const thread = openThread(deps, obligation.seed)
+  const intent = chosenIntent(deps, thread, connector, body)
+  if ("ok" in intent) return intent
   if (!deps.limiter.tryAcquire())
     return { ok: false, code: "busy", message: "too many drafts this hour" }
-  const { target } = chosen
   const assembled = await assembleContext(
     deps.db,
     {
-      seed: chosen.seed,
+      seed: thread?.anchorSha256 ?? obligation.seed,
       task: "propose",
       budgetTokens: deps.budgetTokens(),
     },
@@ -258,22 +323,16 @@ async function chosenDraft(
       : assembled
   const found = new Set<string>([
     ...pack.members.flatMap((member) => member.injectionReasons),
-    ...(readPreparation(deps.db, chosen.ref).stored?.injectionReasons ?? []),
+    ...((thread === undefined
+      ? undefined
+      : readPreparation(deps.db, thread.ref).stored
+    )?.injectionReasons ?? []),
   ])
   const reasons = INJECTION_REASONS.filter((reason) => found.has(reason))
   let proposed: ProposeResult
   try {
     proposed = await deps.gate.propose({
-      intent: {
-        kind: "email.draft",
-        args: {
-          to: [target.to],
-          subject: target.subject,
-          body,
-          inReplyToMessageId: target.inReplyToMessageId,
-        },
-        connector,
-      },
+      intent,
       origin: "reactive",
       sources: {
         contextPackId: pack.id,
@@ -283,11 +342,11 @@ async function chosenDraft(
     })
   } catch (error) {
     if (!(error instanceof GateRequestError)) throw error
-    return {
-      ok: false,
-      code: "no_draft",
-      message: "the gate refused the draft",
-    }
+    return refusal(
+      connector === MESSAGES_CONNECTOR && error.status === 503
+        ? "the Messages reader is not available"
+        : "the gate refused the draft"
+    )
   }
   if (draftStateIsLive(proposed.state))
     return {
@@ -299,9 +358,14 @@ async function chosenDraft(
     ? {
         ok: false,
         code: "connector_paused",
-        message: "the mail connector is paused",
+        message:
+          connector === MESSAGES_CONNECTOR
+            ? "the Messages connector is paused"
+            : "the mail connector is paused",
       }
-    : { ok: false, code: "no_draft", message: "the gate refused the draft" }
+    : refusal(
+        SEND_REFUSALS[proposed.reason ?? ""] ?? "the gate refused the draft"
+      )
 }
 
 async function draft(
@@ -320,6 +384,14 @@ async function draft(
           code: "draft_exists",
           message: "the thread already has a draft",
         }
+
+  if (body === undefined && connector === MESSAGES_CONNECTOR)
+    return {
+      ok: false,
+      code: "invalid",
+      message: "pick one of the prepared texts",
+      fields: [{ field: "body", message: "required for a text conversation" }],
+    }
 
   const stored =
     body === undefined
@@ -352,7 +424,7 @@ async function draft(
 /**
  * The POST /replies/draft work. The body names an open owed-reply obligation; the reply is
  * drafted from its anchor message's thread. Errors: not_found (no such obligation), invalid (not
- * an owed reply, mail no draft writer handles, or a text that is blank or still has a gap to
+ * an owed reply, a text conversation with no text picked, mail no draft writer handles, or a text that is blank or still has a gap to
  * fill), invalid_transition (the obligation is not
  * open), draft_exists (a text was sent while the thread has a live draft), connector_paused,
  * no_draft, and busy when the hourly draft limit is reached.

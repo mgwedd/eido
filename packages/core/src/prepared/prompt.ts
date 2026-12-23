@@ -21,10 +21,10 @@ import type { ReplyTarget, ThreadMail } from "./thread"
 export const REPLY_PREPARATION_VERSION = "reply-prepare-v1"
 
 export const MAX_OPTIONS = 3
-const MAX_SHORT_OPTIONS = 2
+export const MAX_SHORT_OPTIONS = 2
 const REPLY_TOKENS = 900
 /** The share of the budget the thread may use; related items get what is left. */
-const THREAD_SHARE = 0.7
+export const THREAD_SHARE = 0.7
 
 export const REPLY_SYSTEM = [
   [
@@ -108,8 +108,8 @@ export interface ReplyPromptOptions {
 
 export interface ReplyPrompt {
   request: InferenceRequest
-  /** The mail each ref the model was shown stands for. */
-  refs: ReadonlyMap<string, ThreadMail>
+  /** The mail or text each ref the model was shown stands for. */
+  refs: ReadonlyMap<string, { sha256: string; body: string }>
   /** Everything the reply may take a fact from, as the model saw it. */
   shown: string
   injectionReasons: InjectionReason[]
@@ -120,7 +120,7 @@ const RELATED_SOURCES: Readonly<Record<string, MaterialSource>> = {
   proton: "mail",
 }
 
-const tokensOf = (parts: readonly PromptPart[]): number =>
+export const tokensOf = (parts: readonly PromptPart[]): number =>
   estimateTokens(plainContent(parts, ESTIMATE_BOUNDARY))
 
 function mailBlock(mail: ThreadMail, ref: string, limit?: number): FencedBlock {
@@ -139,26 +139,100 @@ function mailBlock(mail: ThreadMail, ref: string, limit?: number): FencedBlock {
   )
 }
 
-/** The newest mails that fit, oldest first; the newest is always in, cut when it is too long. */
-function newestThatFit(
-  mails: readonly ThreadMail[],
-  budget: number
-): { ref: string; mail: ThreadMail; block: FencedBlock }[] {
-  const kept: { ref: string; mail: ThreadMail; block: FencedBlock }[] = []
+/** The newest items that fit, oldest first; the newest is always in, cut when it is too long. */
+export function newestThatFit<T>(
+  items: readonly T[],
+  budget: number,
+  blockOf: (item: T, ref: string, limit?: number) => FencedBlock
+): { ref: string; item: T; block: FencedBlock }[] {
+  const kept: { ref: string; item: T; block: FencedBlock }[] = []
   let used = 0
-  for (const [index, mail] of [...mails.entries()].reverse()) {
+  for (const [index, item] of [...items.entries()].reverse()) {
     const ref = `m${String(index + 1)}`
-    let block = mailBlock(mail, ref)
+    let block = blockOf(item, ref)
     let tokens = tokensOf([block])
     if (used + tokens > budget) {
       if (kept.length > 0) break
-      block = mailBlock(mail, ref, budget * DEFAULT_CHARS_PER_TOKEN)
+      block = blockOf(item, ref, budget * DEFAULT_CHARS_PER_TOKEN)
       tokens = tokensOf([block])
     }
-    kept.unshift({ ref, mail, block })
+    kept.unshift({ ref, item, block })
     used += tokens
   }
   return kept
+}
+
+/** The related items that fit in `budget`, each under its ref. */
+export function relatedBlocks(
+  related: readonly RelatedItem[],
+  budget: number,
+  sources: Readonly<Record<string, MaterialSource>>
+): FencedBlock[] {
+  const blocks: FencedBlock[] = []
+  let left = budget
+  for (const [index, item] of related.entries()) {
+    // Without a source of its own, message text is not for this prompt.
+    if (item.source === "messages" && sources["messages"] === undefined)
+      continue
+    const block = fence(
+      toMaterial(
+        [item.title ?? "", item.date ?? "", item.excerpt].join(" | "),
+        {
+          source: sources[item.source] ?? "document",
+          ref: `r${String(index + 1)}`,
+        }
+      )
+    )
+    const tokens = tokensOf([block])
+    if (tokens > left) break
+    left -= tokens
+    blocks.push(block)
+  }
+  return blocks
+}
+
+/** What the model is told about a second try. */
+export const retryNotes = (
+  options: ReplyPromptOptions,
+  shorter: string
+): string[] => [
+  ...(options.short
+    ? [
+        `Keep it short: at most ${String(MAX_SHORT_OPTIONS)} options, ${shorter}.`,
+      ]
+    : []),
+  ...(options.refused.length === 0
+    ? []
+    : [
+        `Your previous reply was refused for: ${options.refused.join(", ")}. Fix that and reply again.`,
+      ]),
+]
+
+/** The request and what its answer is checked against. `reasons` come from outside the blocks. */
+export function replyPrompt(input: {
+  system: string
+  parts: PromptPart[]
+  blocks: readonly FencedBlock[]
+  refs: ReplyPrompt["refs"]
+  reasons: Iterable<InjectionReason>
+  short: boolean
+}): ReplyPrompt {
+  const reasons = new Set(input.reasons)
+  for (const block of input.blocks)
+    for (const reason of block.reasons) reasons.add(reason)
+  return {
+    request: {
+      kind: "reply.prepare",
+      system: input.system,
+      messages: [{ role: "user", content: input.parts }],
+      jsonSchema: replySchema(input.short ? MAX_SHORT_OPTIONS : MAX_OPTIONS),
+      maxTokens: REPLY_TOKENS,
+      temperature: 0,
+    },
+    refs: input.refs,
+    shown: plainContent(input.blocks, ESTIMATE_BOUNDARY),
+    injectionReasons: [...reasons],
+  }
 }
 
 /** The one request that prepares a reply, with what is needed to check its answer. */
@@ -168,8 +242,8 @@ export function buildReplyPrompt(
 ): ReplyPrompt {
   const { mails, target } = input
   const threadBudget = Math.floor(options.budgetTokens * THREAD_SHARE)
-  let kept = newestThatFit(mails, threadBudget)
-  const refs = new Map(kept.map(({ ref, mail }) => [ref, mail]))
+  let kept = newestThatFit(mails, threadBudget, mailBlock)
+  const refs = new Map(kept.map(({ ref, item }) => [ref, item]))
   const blocks: FencedBlock[] = []
   const parts: PromptPart[] = []
   const reasons = new Set<InjectionReason>()
@@ -195,7 +269,7 @@ export function buildReplyPrompt(
         { source: "summary" }
       )
     )
-    kept = newestThatFit(mails, threadBudget - tokensOf([digest]))
+    kept = newestThatFit(mails, threadBudget - tokensOf([digest]), mailBlock)
     refs.clear()
     for (const [index, mail] of mails.entries())
       refs.set(`m${String(index + 1)}`, mail)
@@ -216,28 +290,15 @@ export function buildReplyPrompt(
   }
   for (const { block } of kept) show(block)
 
-  let left = options.budgetTokens - tokensOf(parts)
-  let first = true
-  for (const [index, item] of input.related.entries()) {
-    // Message text stays on this Mac (ADR 0017), and a reply is mail: the item is listed for the
-    // owner, but nothing in a draft may come from it.
-    if (item.source === "messages") continue
-    const block = fence(
-      toMaterial(
-        [item.title ?? "", item.date ?? "", item.excerpt].join(" | "),
-        {
-          source: RELATED_SOURCES[item.source] ?? "document",
-          ref: `r${String(index + 1)}`,
-        }
-      )
-    )
-    const tokens = tokensOf([block])
-    if (tokens > left) break
-    if (first) parts.push("\n\nOn the same matter:")
-    first = false
-    left -= tokens
-    show(block)
-  }
+  // Message text stays on this Mac (ADR 0017), and a reply is mail: a related text is listed for
+  // the owner, but nothing in a draft may come from it, so it has no source here.
+  const related = relatedBlocks(
+    input.related,
+    options.budgetTokens - tokensOf(parts),
+    RELATED_SOURCES
+  )
+  if (related.length > 0) parts.push("\n\nOn the same matter:")
+  for (const block of related) show(block)
 
   const targetRef = `m${String(mails.findIndex((mail) => mail.sha256 === target.sha256) + 1)}`
   parts.push(
@@ -245,33 +306,17 @@ export function buildReplyPrompt(
       "",
       "",
       `The owner is ${input.ownerName === "" ? "the person this mail was sent to" : input.ownerName}. The reply goes to the sender of ${targetRef}.`,
-      ...(options.short
-        ? [
-            `Keep it short: at most ${String(MAX_SHORT_OPTIONS)} options, each body at most three sentences.`,
-          ]
-        : []),
-      ...(options.refused.length === 0
-        ? []
-        : [
-            `Your previous reply was refused for: ${options.refused.join(", ")}. Fix that and reply again.`,
-          ]),
+      ...retryNotes(options, "each body at most three sentences"),
       "Prepare the reply.",
     ].join("\n")
   )
 
-  for (const block of blocks)
-    for (const reason of block.reasons) reasons.add(reason)
-  return {
-    request: {
-      kind: "reply.prepare",
-      system: REPLY_SYSTEM,
-      messages: [{ role: "user", content: parts }],
-      jsonSchema: replySchema(options.short ? MAX_SHORT_OPTIONS : MAX_OPTIONS),
-      maxTokens: REPLY_TOKENS,
-      temperature: 0,
-    },
+  return replyPrompt({
+    system: REPLY_SYSTEM,
+    parts,
+    blocks,
     refs,
-    shown: plainContent(blocks, ESTIMATE_BOUNDARY),
-    injectionReasons: [...reasons],
-  }
+    reasons,
+    short: options.short,
+  })
 }

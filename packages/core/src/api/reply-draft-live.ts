@@ -57,6 +57,30 @@ export function storedDraftIntentIds(
 }
 
 /**
+ * The conversations among these whose stored text was made for an obligation that is closed by now.
+ * A sent mail draft stays the thread's draft, but a sent text is over once it is answered for: the
+ * conversation goes on, and the next question in it needs its own.
+ */
+export function answeredConversations(
+  db: DatabaseSync,
+  threadKeys: readonly string[]
+): Set<string> {
+  if (storedDraftIntentIds(db, threadKeys).size === 0) return new Set()
+  return new Set(
+    db
+      .prepare(
+        `SELECT r.thread_key FROM reply_drafts r
+         JOIN obligations o ON o.id = r.obligation_id
+         JOIN documents d ON d.sha256 = o.doc_id
+         WHERE d.source = 'messages' AND o.status <> 'open'
+           AND r.thread_key IN (SELECT value FROM json_each(?))`
+      )
+      .all(JSON.stringify(threadKeys))
+      .map((row) => String(row["thread_key"]))
+  )
+}
+
+/**
  * The threads among these whose stored draft is still live (see liveDraftStatus). When the gate
  * cannot answer for a stored draft (unreachable, or an error other than 404), the draft counts
  * as live: it was live when stored, and a list read must not fail because the gate is down.
@@ -67,10 +91,15 @@ export async function threadsWithLiveDraft(
   threadKeys: readonly string[]
 ): Promise<Set<string>> {
   const stored = [...storedDraftIntentIds(db, threadKeys)]
+  const answered = answeredConversations(db, threadKeys)
   const live = await Promise.all(
-    stored.map(async ([, intentId]) => {
+    stored.map(async ([thread, intentId]) => {
       try {
-        return (await liveDraftStatus(gate, intentId)) !== null
+        const status = await liveDraftStatus(gate, intentId)
+        return (
+          status !== null &&
+          !(status.state === "executed" && answered.has(thread))
+        )
       } catch {
         return true
       }

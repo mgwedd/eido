@@ -7,7 +7,8 @@ import type { ReplyDirection } from "../index/counterparty"
 // Core's answer to the gate's reply_tracking job (#1337, ADR 0018 amendment): counts and ages of
 // the open reply obligations (obligations/replies.ts), and the oldest threads with the other
 // party's display name and the subject. Never an address, a body or an attachment: a name or
-// subject that holds one (by the gate's detector, which the gate applies again) is dropped.
+// subject that holds one (by the gate's detector, which the gate applies again) is dropped. A text
+// conversation is not counted or listed: nothing about the owner's texts leaves the Mac (ADR 0017).
 
 export const MAX_THREADS = 25
 const MAX_SUBJECT = 200
@@ -46,6 +47,7 @@ export function replyTracking(
        JOIN documents d ON d.sha256 = o.doc_id
        LEFT JOIN document_text dt ON dt.sha256 = d.sha256
        WHERE o.status = 'open' AND o.direction IN ('owed', 'waiting')
+         AND d.source <> 'messages'
        ORDER BY dt.occurred_at ASC NULLS LAST, o.id ASC`
     )
     .all()

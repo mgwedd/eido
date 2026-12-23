@@ -21,6 +21,7 @@ const MAX_SENTENCES = 3
 const MAX_SENTENCE = 500
 const MAX_OUTCOME = 80
 const MAX_BODY = 4000
+const MAX_TEXT_BODY = 600
 const MAX_GAP = 200
 const MAX_GAPS = 20
 
@@ -34,6 +35,28 @@ const DAY_WORDS = new Set(
     " "
   )
 )
+
+const GREETING =
+  /^(?:dear\b|(?:hi|hey|hello|good (?:morning|afternoon|evening))(?:[ \t]+[\p{L}'-]+){0,2}[ \t]*(?:[,!]|\n))/iu
+const FORMAL_CLOSE =
+  /\b(?:(?:kind|best|warm|kindest|warmest) (?:regards|wishes)|regards|sincerely|yours (?:truly|faithfully))\b[^\n]{0,20}(?:\n[^\n]{0,60}){0,2}$/iu
+const CASUAL_CLOSE =
+  /\n[ \t]*(?:best|cheers|thanks|thank you|many thanks)[ \t]*(?:,|[,.!]?[ \t]*\n)[^\n]{0,60}$/iu
+
+/** Whether a text opens or closes the way a mail does. */
+function readsLikeMail(body: string, ownerName: string): boolean {
+  const lines = body.split("\n").map((line) => tokenize(line).join(" "))
+  const name = tokenize(ownerName)
+  const last = lines.length > 1 ? lines.at(-1) : undefined
+  return (
+    GREETING.test(body) ||
+    FORMAL_CLOSE.test(body) ||
+    CASUAL_CLOSE.test(body) ||
+    (last !== undefined &&
+      last !== "" &&
+      (last === name.join(" ") || last === name[0]))
+  )
+}
 
 /** Whether a text still holds a gap marker, whole or broken. */
 export const hasGapMarker = (body: string): boolean =>
@@ -77,8 +100,10 @@ function factsAreShown(body: string, shown: string): boolean {
 export function checkReply(
   text: string,
   prompt: Pick<ReplyPrompt, "refs" | "shown">,
-  mails: readonly ThreadMail[],
-  ownerName: string
+  /** The people of the thread: a body may name no other address. */
+  mails: readonly Pick<ThreadMail, "from" | "to">[],
+  ownerName: string,
+  form: "mail" | "text" = "mail"
 ): ReplyCheck {
   let parsed: unknown
   try {
@@ -107,7 +132,9 @@ export function checkReply(
   if (sentences.some((sentence) => sentence.length > MAX_SENTENCE))
     failures.add("text_too_long")
 
-  const cited = (value: unknown): { text: string; mail: ThreadMail } | null => {
+  const cited = (
+    value: unknown
+  ): { text: string; mail: { sha256: string; body: string } } | null => {
     if (value === null || value === undefined) return null
     const words = isRecord(value) ? clean(value["text"]) : undefined
     const cite = isRecord(value) ? value["cite"] : undefined
@@ -143,8 +170,13 @@ export function checkReply(
   for (const { outcome, body } of options) {
     if (outcome === "") failures.add("empty_outcome")
     if (body === "") failures.add("empty_body")
-    if (outcome.length > MAX_OUTCOME || body.length > MAX_BODY)
+    if (
+      outcome.length > MAX_OUTCOME ||
+      body.length > (form === "text" ? MAX_TEXT_BODY : MAX_BODY)
+    )
       failures.add("text_too_long")
+    if (form === "text" && readsLikeMail(body, ownerName))
+      failures.add("greeting_or_sign_off_in_a_text")
     outcomes.add(tokenize(outcome).join(" "))
     bodies.add(squeeze(body))
     const gaps = gapsOf(body)

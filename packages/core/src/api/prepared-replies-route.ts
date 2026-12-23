@@ -1,13 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiPreparedReplies } from "@eido/schemas"
 import { validateCoreApiPreparedReplies } from "@eido/schemas"
+import { currentFingerprint } from "../prepared/conversation"
 import { readPreparation } from "../prepared/store"
-import {
-  owedThreads,
-  replyFingerprint,
-  replyTarget,
-  threadMails,
-} from "../prepared/thread"
+import { owedThreads } from "../prepared/thread"
 import type { OwedThread } from "../prepared/thread"
 import { MAX_LIMIT, param } from "./obligations-route"
 
@@ -33,11 +29,7 @@ function stateOf(
   db: DatabaseSync,
   thread: OwedThread
 ): Omit<PreparedReply, "obligationId"> {
-  const mails = threadMails(db, thread.key)
-  const fingerprint = replyFingerprint(
-    mails,
-    replyTarget(mails, thread.anchorSha256)
-  )
+  const fingerprint = currentFingerprint(db, thread)
   const { stored, failure } = readPreparation(db, thread.ref)
   if (stored?.fingerprint === fingerprint)
     return { state: "ready", failure: null, preparation: stored.preparation }

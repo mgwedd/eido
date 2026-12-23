@@ -167,6 +167,7 @@ import {
 } from "./connectors/proton/index"
 import type { ProtonMailSource } from "./connectors/proton/index"
 import { syncReplyObligations } from "./obligations/replies"
+import { syncTextObligations } from "./obligations/texts"
 import {
   BACKFILL_TICK_INTERVAL_MS,
   DEFAULT_BACKFILL_CONFIG,
@@ -1394,26 +1395,53 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     // The env is an override; otherwise the owner's addresses are the configured mail accounts.
     const repliesConfig =
       config.api.replies ?? derivedRepliesConfig(accounts.list())
-    if (repliesConfig === undefined) return
     replyScheduling = replyScheduling.then(async () => {
       await new Promise<void>((resolve) => setImmediate(resolve))
-      try {
-        const result = await writeQueueFor(db).run(() =>
-          syncReplyObligations(new Date(), { ...repliesConfig, db })
-        )
-        if (result.created + result.resolved + result.dismissed > 0)
-          log("reply_obligations_synced", {
-            created: String(result.created),
-            resolved: String(result.resolved),
-            dismissed: String(result.dismissed),
-          })
-      } catch (error) {
-        log("reply_obligations_sync_failed", {
-          reason: error instanceof Error ? error.message : "unknown error",
-        })
-      }
+      await syncOwedTexts(repliesConfig?.excludeSenders ?? [])
+      if (repliesConfig !== undefined) await syncOwedMail(repliesConfig)
       replyPreparer?.schedule()
     })
+  }
+  // Texts need no mail account: the conversations on the signed list are the owner's own.
+  const syncOwedTexts = async (
+    excludeSenders: readonly string[]
+  ): Promise<void> => {
+    if (!hasEvents) return
+    try {
+      const ownerName = (await profile.getProfile())?.displayName ?? ""
+      const result = await writeQueueFor(db).run(() =>
+        syncTextObligations(new Date(), { db, ownerName, excludeSenders })
+      )
+      if (result.created + result.resolved + result.dismissed > 0)
+        log("text_obligations_synced", {
+          created: String(result.created),
+          resolved: String(result.resolved),
+          dismissed: String(result.dismissed),
+        })
+    } catch (error) {
+      log("text_obligations_sync_failed", {
+        reason: error instanceof Error ? error.message : "unknown error",
+      })
+    }
+  }
+  const syncOwedMail = async (
+    repliesConfig: Omit<RepliesConfig, "db">
+  ): Promise<void> => {
+    try {
+      const result = await writeQueueFor(db).run(() =>
+        syncReplyObligations(new Date(), { ...repliesConfig, db })
+      )
+      if (result.created + result.resolved + result.dismissed > 0)
+        log("reply_obligations_synced", {
+          created: String(result.created),
+          resolved: String(result.resolved),
+          dismissed: String(result.dismissed),
+        })
+    } catch (error) {
+      log("reply_obligations_sync_failed", {
+        reason: error instanceof Error ? error.message : "unknown error",
+      })
+    }
   }
   // Only ledger-backed confirmation and due-date cards are proposed; other kinds reach the brief.
   let triageScheduling = Promise.resolve()

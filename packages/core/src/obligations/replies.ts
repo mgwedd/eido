@@ -51,7 +51,7 @@ const dayMs = 86_400_000
 /** A mail older than this asks for nothing any more: no row is created, and an open one is retired. */
 export const REPLY_RECENCY_DAYS = 30
 // A question mark inside a link (`?utm=`) is followed by more of the link, so it does not count.
-const askPattern =
+export const askPattern =
   /\?(?![\p{L}\p{N}=&%_#/])|\b(let me know|please confirm|please send|could you|can you|would you|please let me know|when can you|what do you think)\b/iu
 
 /** The rows of a per-mail table grouped by mail, in the query's order. */

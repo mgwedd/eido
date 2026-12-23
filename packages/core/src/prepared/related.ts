@@ -3,7 +3,7 @@ import type { CoreApiReplyPreparation } from "@eido/schemas"
 import { compactMessage } from "../context/compact"
 import type { ThreadKey } from "../digest/thread"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import { search } from "../index/search"
+import { countMatches, search } from "../index/search"
 import { normalize, tokenize } from "../index/text"
 import type { ThreadMail } from "./thread"
 
@@ -29,6 +29,15 @@ const MAX_REFERENCES = 5
 const MAX_SEARCH_WORDS = 4
 const MIN_WORD = 4
 const SEARCH_LIMIT = 50
+const PHONE_DIGITS = 9
+const PHONE = /\+?\(?\d[\d ().-]{7,20}\d/gu
+const MAX_WORDS_WEIGHED = 20
+/** Words a text uses without saying what it is about. */
+const COMMON_WORDS = new Set(
+  "about after again another anyone anything around because before being bring could doing every everyone going gonna great having hello leave maybe might morning never nothing okay other please possible really right should since someone something sorry still sure thank thanks their there these thing things think those today tomorrow tonight until wanna wanted where which while would yeah yesterday".split(
+    " "
+  )
+)
 const EXCERPT_CHARS = 300
 const MAX_TITLE = 300
 const MAX_DETAIL = 200
@@ -127,12 +136,57 @@ function excerptOf(item: Candidate, near: string): string {
   return flat.slice(start, start + EXCERPT_CHARS)
 }
 
-/** Up to five related items, strongest reason first. `person` is the address the reply goes to. */
+const digitsOf = (value: string): string => value.replace(/\D/gu, "")
+
+/** The end of a phone number, which is the same with and without its country code. */
+const phoneTail = (value: string): string | undefined => {
+  const digits = digitsOf(value)
+  return digits.length < PHONE_DIGITS ? undefined : digits.slice(-PHONE_DIGITS)
+}
+
+/** The ends of the phone numbers written in a text, such as a signature. */
+const phonesIn = (value: string): Set<string> =>
+  new Set(
+    [...value.matchAll(PHONE)].flatMap((match) => phoneTail(match[0]) ?? [])
+  )
+
+/**
+ * The words that say what a text is about, for a conversation has no subject: the two that the
+ * fewest indexed documents use, out of those at least one other document can share.
+ */
+export function rareWords(db: DatabaseSync, body: string): string[] {
+  const words = [...new Set(tokenize(body))].filter(
+    (word) =>
+      word.length > MIN_WORD && !/\d/u.test(word) && !COMMON_WORDS.has(word)
+  )
+  return words
+    .slice(0, MAX_WORDS_WEIGHED)
+    .map((word) => ({
+      word,
+      uses: countMatches(db, { text: word, fuzzy: false }),
+    }))
+    .filter(({ uses }) => uses > 1)
+    .sort((a, b) => a.uses - b.uses)
+    .slice(0, 2)
+    .map(({ word }) => word)
+}
+
+/** What related items are looked up from: a mail thread's mails, or a conversation's texts. */
+export type RelatedSubject = Pick<
+  ThreadMail,
+  "sourceRef" | "messageId" | "title" | "from" | "body"
+>
+
+/**
+ * Up to five related items, strongest reason first. `person` is the address or phone number the
+ * reply goes to, null for a group. `about` are the words to search for, the subject's by default.
+ */
 export function findRelated(
   db: DatabaseSync,
   key: ThreadKey,
-  mails: readonly ThreadMail[],
-  person: string
+  mails: readonly RelatedSubject[],
+  person: string | null,
+  about?: readonly string[]
 ): RelatedItem[] {
   const read = reader(db, key.entityId)
   const own = {
@@ -204,22 +258,74 @@ export function findRelated(
       if (bareSubject(item?.title ?? "") === subject)
         add(item, "same_subject", subject)
 
-  const fromPerson = db
-    .prepare(
-      `SELECT DISTINCT a.sha256, t.occurred_at FROM mail_addresses a
-       JOIN documents d ON d.sha256 = a.sha256
-       JOIN document_text t ON t.sha256 = a.sha256
-       WHERE lower(a.address) = ? AND d.entity_id IS ?
-         AND NOT (d.source = ? AND t.thread_id IS ?)
-       ORDER BY t.occurred_at DESC, a.sha256 LIMIT ?`
-    )
-    .all(person, key.entityId, key.source, key.threadId, SEARCH_LIMIT)
-  for (const row of fromPerson)
-    add(read(String(row["sha256"])), "same_person", person)
+  if (person !== null) {
+    const fromPerson = db
+      .prepare(
+        `SELECT DISTINCT a.sha256, t.occurred_at FROM mail_addresses a
+         JOIN documents d ON d.sha256 = a.sha256
+         JOIN document_text t ON t.sha256 = a.sha256
+         WHERE lower(a.address) = ? AND d.entity_id IS ?
+           AND NOT (d.source = ? AND t.thread_id IS ?)
+         ORDER BY t.occurred_at DESC, a.sha256 LIMIT ?`
+      )
+      .all(
+        person.toLowerCase(),
+        key.entityId,
+        key.source,
+        key.threadId,
+        SEARCH_LIMIT
+      )
+      .map((row) => String(row["sha256"]))
+    for (const sha256 of fromPerson) add(read(sha256), "same_person", person)
 
-  const words = [...new Set(tokenize(subject))]
-    .filter((word) => word.length >= MIN_WORD && !/\d/u.test(word))
-    .slice(0, MAX_SEARCH_WORDS)
+    // Their texts, by the same address or by a phone number they wrote in a mail of the thread.
+    const phones = phonesIn(
+      mails
+        .filter((mail) => mail.from.toLowerCase() === person.toLowerCase())
+        .map((mail) => mail.body)
+        .join("\n")
+    )
+    const handles = db
+      .prepare(
+        "SELECT DISTINCT sender FROM message_facts WHERE from_me = 0 AND sender IS NOT NULL"
+      )
+      .all()
+      .map((row) => String(row["sender"]))
+      .filter((handle) => {
+        const tail = handle.includes("@") ? undefined : phoneTail(handle)
+        return (
+          handle.toLowerCase() === person.toLowerCase() ||
+          (tail !== undefined && phones.has(tail))
+        )
+      })
+    const texts = db
+      .prepare(
+        `SELECT f.sender, f.sha256 FROM message_facts f
+         JOIN document_text t ON t.sha256 = f.sha256
+         WHERE f.sender IN (SELECT value FROM json_each(?)) AND f.chat <> ?
+         ORDER BY t.occurred_at DESC, f.sha256 LIMIT ?`
+      )
+      .all(
+        JSON.stringify(handles),
+        key.threadId.replace(/^messages:/u, ""),
+        SEARCH_LIMIT
+      )
+    for (const row of texts)
+      add(read(String(row["sha256"])), "same_person", String(row["sender"]))
+
+    // Mail that gives the phone number the owner is texting with.
+    const tail = person.includes("@") ? undefined : phoneTail(person)
+    if (tail !== undefined)
+      for (const item of matches(tail.slice(-4)))
+        if (item?.source !== "messages" && phonesIn(item?.body ?? "").has(tail))
+          add(item, "same_person", person)
+  }
+
+  const words =
+    about ??
+    [...new Set(tokenize(subject))]
+      .filter((word) => word.length >= MIN_WORD && !/\d/u.test(word))
+      .slice(0, MAX_SEARCH_WORDS)
   if (words.length >= 2)
     for (const item of matches(words.join(" ")))
       add(item, "search_match", words.join(" "))
