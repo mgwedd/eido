@@ -1,3 +1,4 @@
+import { REPLY_PREPARATIONS_SQL } from "../prepared/schema"
 import { BRIEF_SCHEMA_SQL } from "../brief/schema"
 import {
   ASK_LEANINGS_RESET_SQL,
@@ -296,6 +297,8 @@ BEGIN SELECT RAISE(ABORT, 'links are immutable'); END;
   CONVERSATION_TURN_ROUTE_SQL,
   // When the owner last reset Ask's leanings (#1298).
   ASK_LEANINGS_RESET_SQL,
+  // The prepared reply of each thread with an open owed reply (#1417).
+  REPLY_PREPARATIONS_SQL,
 ]
 
 export const LEDGER_SCHEMA_VERSION = LEDGER_MIGRATIONS.length

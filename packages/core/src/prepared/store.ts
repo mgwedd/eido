@@ -1,0 +1,204 @@
+import type { DatabaseSync } from "node:sqlite"
+import type {
+  CoreApiPreparedReplies,
+  CoreApiReplyPreparation,
+} from "@eido/schemas"
+import { validateCoreApiReplyPreparation } from "@eido/schemas"
+import { writeQueueFor } from "../db/write-queue"
+import { sha256Hex } from "../digest/fingerprint"
+import { INJECTION_REASONS } from "../inference/fence"
+import type { InjectionReason } from "../inference/fence"
+import { REPLY_PREPARATION_VERSION } from "./prompt"
+
+export type FailureReason = NonNullable<
+  CoreApiPreparedReplies["replies"][number]["failure"]
+>["reason"]
+
+const FAILURE_REASONS: readonly FailureReason[] = [
+  "no_reply_address",
+  "cut_short",
+  "refused_by_checks",
+  "model_error",
+]
+
+/** How often one thread content is tried before it is left as failed. */
+export const MAX_ATTEMPTS = 3
+const RETRY_AFTER_MS = [15 * 60_000, 2 * 60 * 60_000]
+
+export interface StoredPreparation {
+  preparation: CoreApiReplyPreparation
+  /** What the fence found in the material it was written from, for the approval card. */
+  injectionReasons: InjectionReason[]
+  /** The thread content it was written for. */
+  fingerprint: string
+  /** `preparationKey` of the content, prompt version and model that made it. */
+  key: string
+}
+
+export interface StoredFailure {
+  key: string
+  fingerprint: string
+  failures: number
+  reason: FailureReason
+  /** When it is tried again, or null when it is not. */
+  retryAt: string | null
+}
+
+export interface PreparationRow {
+  stored?: StoredPreparation
+  failure?: StoredFailure
+}
+
+export const preparationKey = (fingerprint: string, modelId: string): string =>
+  sha256Hex(JSON.stringify([fingerprint, REPLY_PREPARATION_VERSION, modelId]))
+
+function parseResult(
+  value: unknown
+): Pick<StoredPreparation, "preparation" | "injectionReasons"> | undefined {
+  if (typeof value !== "string") return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    return undefined
+  }
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    !("preparation" in parsed) ||
+    !("injectionReasons" in parsed) ||
+    !Array.isArray(parsed.injectionReasons)
+  )
+    return undefined
+  const checked = validateCoreApiReplyPreparation(parsed.preparation)
+  if (!checked.ok) return undefined
+  const found: unknown[] = parsed.injectionReasons
+  return {
+    preparation: checked.value,
+    injectionReasons: INJECTION_REASONS.filter((reason) =>
+      found.includes(reason)
+    ),
+  }
+}
+
+/** The stored row of a thread. A preparation that no longer parses counts as none. */
+export function readPreparation(
+  db: DatabaseSync,
+  threadRef: string
+): PreparationRow {
+  const row = db
+    .prepare("SELECT * FROM reply_preparations WHERE thread_ref = ?")
+    .get(threadRef)
+  if (row === undefined) return {}
+  const result = parseResult(row["result_json"])
+  const reason = FAILURE_REASONS.find(
+    (known) => known === row["failure_reason"]
+  )
+  return {
+    ...(result === undefined
+      ? {}
+      : {
+          stored: {
+            ...result,
+            fingerprint: String(row["fingerprint"]),
+            key: String(row["prepared_key"]),
+          },
+        }),
+    ...(reason === undefined
+      ? {}
+      : {
+          failure: {
+            key: String(row["failed_key"]),
+            fingerprint: String(row["failed_fingerprint"]),
+            failures: Number(row["failures"]),
+            reason,
+            retryAt:
+              typeof row["retry_at"] === "string" ? row["retry_at"] : null,
+          },
+        }),
+  }
+}
+
+/**
+ * Stores a preparation over the thread's row and clears its failure. `sources` are the documents it
+ * was written from. False, with nothing stored, when a related document's text was purged while the
+ * model worked: the preparation would outlive it.
+ */
+export function writePreparation(
+  db: DatabaseSync,
+  threadRef: string,
+  stored: StoredPreparation,
+  sources: readonly string[]
+): Promise<boolean> {
+  return writeQueueFor(db).run(() => {
+    const emptied = db.prepare(
+      "SELECT 1 FROM document_text WHERE sha256 = ? AND body = ''"
+    )
+    if (
+      stored.preparation.related.some(
+        ({ documentId }) => emptied.get(documentId) !== undefined
+      )
+    )
+      return false
+    db.prepare(
+      `INSERT OR REPLACE INTO reply_preparations
+         (thread_ref, fingerprint, prepared_key, result_json, sources_json)
+       VALUES (?, ?, ?, ?, ?)`
+    ).run(
+      threadRef,
+      stored.fingerprint,
+      stored.key,
+      JSON.stringify({
+        preparation: stored.preparation,
+        injectionReasons: stored.injectionReasons,
+      }),
+      JSON.stringify(sources)
+    )
+    return true
+  })
+}
+
+/** Records a failed attempt beside the last good preparation, which stays. */
+export function writeFailure(
+  db: DatabaseSync,
+  threadRef: string,
+  failed: { key: string; fingerprint: string; reason: FailureReason },
+  now: Date
+): Promise<void> {
+  return writeQueueFor(db).run(() => {
+    const before = readPreparation(db, threadRef).failure
+    const failures = before?.key === failed.key ? before.failures + 1 : 1
+    const wait =
+      // Nothing about the thread changes who wrote it, so asking again would not help.
+      failed.reason === "no_reply_address" || failures >= MAX_ATTEMPTS
+        ? undefined
+        : RETRY_AFTER_MS[failures - 1]
+    db.prepare(
+      `INSERT INTO reply_preparations
+         (thread_ref, failed_key, failed_fingerprint, failures, failure_reason, retry_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (thread_ref) DO UPDATE SET failed_key = excluded.failed_key,
+         failed_fingerprint = excluded.failed_fingerprint, failures = excluded.failures,
+         failure_reason = excluded.failure_reason, retry_at = excluded.retry_at`
+    ).run(
+      threadRef,
+      failed.key,
+      failed.fingerprint,
+      failures,
+      failed.reason,
+      wait === undefined ? null : new Date(now.getTime() + wait).toISOString()
+    )
+  })
+}
+
+/** Drops the rows of threads with no open owed reply: answered, dismissed or gone. */
+export function prunePreparations(
+  db: DatabaseSync,
+  owedRefs: readonly string[]
+): Promise<void> {
+  return writeQueueFor(db).run(() => {
+    db.prepare(
+      "DELETE FROM reply_preparations WHERE thread_ref NOT IN (SELECT value FROM json_each(?))"
+    ).run(JSON.stringify(owedRefs))
+  })
+}

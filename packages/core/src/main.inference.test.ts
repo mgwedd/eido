@@ -4,7 +4,8 @@ import type { Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { InferenceBucket } from "@eido/schemas"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { markSentComplete } from "./connectors/mail/sent"
 import { ingestBatch } from "./index/ingest"
 import { startFakeHelper } from "./inference/fake-on-device-helper.test-support"
 import type { FakeHelper } from "./inference/fake-on-device-helper.test-support"
@@ -296,6 +297,97 @@ describe("the data plane's inference queue", () => {
       await new Promise<void>((resolve) => refusing.close(() => resolve()))
     }
   })
+})
+
+describe("prepared replies", () => {
+  it("are made unasked by the local model, never through a signed vendor bucket, and proposed to nobody", async () => {
+    gate = await startFakeGate([
+      {
+        name: "replies",
+        kinds: ["reply.prepare"],
+        provider: { vendor: "anthropic", model: "model-a" },
+      },
+    ])
+    const local = await startLocalModel([
+      JSON.stringify({
+        summary: ["Cleo asks for the paperwork."],
+        ask: { text: "The paperwork", cite: "m1" },
+        deadline: null,
+        options: [{ outcome: "Send", body: "I will send it." }],
+      }),
+    ])
+    model = local.model
+    const env = {
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: local.port,
+      EIDO_REPLIES_CONFIG: JSON.stringify({
+        me: ["owner@example.invalid"],
+      }),
+    }
+    const config = dataPlaneConfig({
+      EIDO_DATA_DIR: join(dir, "data"),
+      EIDO_CORE_PORT: "0",
+      ...env,
+    })
+    plane = runDataPlane(config, env)
+    const { db } = plane
+    db.prepare(
+      "INSERT INTO entities (id, kind, name, tag, created_at) VALUES (?, 'personal', ?, 'ME', ?)"
+    ).run("entity-test", "Test Personal", "2030-01-01T00:00:00.000Z")
+    ingestBatch(db, {
+      connector: "gmail",
+      stream: "INBOX",
+      documents: [
+        {
+          sha256: "b".repeat(64),
+          source: "gmail",
+          sourceRef: "gm-2",
+          mime: "message/rfc822",
+          entityId: "entity-test",
+          title: "Paperwork",
+          body: "Could you send me the paperwork?",
+          occurredAt: new Date(Date.now() - 5 * 86_400_000).toISOString(),
+          headers: { messageId: "<gm-2@example.invalid>", threadId: "t" },
+          addresses: [
+            { role: "from", address: "cleo.varn@example.invalid" },
+            { role: "to", address: "owner@example.invalid" },
+          ],
+          mailFacts: { listUnsubscribe: false },
+          mailboxId: "owner@example.invalid",
+        },
+      ],
+      nextCursor: "{}",
+    })
+    markSentComplete(db, "gmail")
+    const api = await serveDataPlane(plane, config.api)
+    try {
+      plane.scheduleReplyObligations()
+      await vi.waitFor(
+        async () => {
+          const response = await fetch(
+            `http://127.0.0.1:${String(api.port)}/replies/prepared`
+          )
+          expect(await response.json()).toMatchObject({
+            replies: [
+              {
+                state: "ready",
+                preparation: {
+                  to: "cleo.varn@example.invalid",
+                  options: [{ body: "I will send it." }],
+                },
+              },
+            ],
+          })
+        },
+        { timeout: 20_000, interval: 50 }
+      )
+    } finally {
+      await api.close()
+    }
+    expect(gate.seen).not.toContain("POST /inference/remote")
+    expect(gate.seen.filter((line) => line.includes("intents"))).toEqual([])
+  }, 30_000)
 })
 
 describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {

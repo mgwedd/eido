@@ -1,12 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiReplyDraftRequest",
-  "description": "Request body for POST /replies/draft (#540): draft one reply for the thread of an open owed-reply obligation (a Replies owed row from GET /obligations).",
+  "description": "Request body for POST /replies/draft (#540): draft one reply for the thread of an open owed-reply obligation (a Replies owed row from GET /obligations). With body, the owner's chosen text is proposed as it is and no model is called; without it, the model writes the draft.",
   "type": "object",
   "properties": {
     "obligationId": {
       "type": "integer",
       "minimum": 1
+    },
+    "body": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20000,
+      "description": "The text of a prepared option from GET /replies/prepared, edited or not. Refused while it still holds a [[gap]], and with draft_exists while the thread has a live draft."
     }
   },
   "required": ["obligationId"],

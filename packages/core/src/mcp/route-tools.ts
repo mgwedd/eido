@@ -35,6 +35,7 @@ const TASK_KIND_SET: Readonly<Record<InferenceTaskKind, true>> = {
   "extraction.document_type": true,
   "propose.intents": true,
   "propose.sensitivity": true,
+  "reply.prepare": true,
   "voice.turn": true,
 }
 

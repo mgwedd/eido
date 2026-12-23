@@ -88,6 +88,10 @@ import { CONFIRM_CARD_PATH } from "./confirm-card-route"
 import type { ConfirmCardResolver } from "./confirm-card-route"
 import { PROPOSALS_PATH } from "./proposal-route"
 import type { ProposalOutcome, Proposer } from "./proposal-route"
+import {
+  PREPARED_REPLIES_PATH,
+  preparedRepliesRoute,
+} from "./prepared-replies-route"
 import { REPLY_DRAFT_PATH } from "./reply-draft-route"
 import type { ReplyDraftResult, ReplyDrafter } from "./reply-draft-route"
 import {
@@ -175,7 +179,7 @@ export interface ApiDeps {
   ) => Promise<AskResult>
   /**
    * Drafts one reply for an owed-reply obligation (`createReplyDrafter`). When absent (no model
-   * configured), `/replies/draft` is not served.
+   * configured), `/replies/draft` and `/replies/prepared` are not served.
    */
   draftReply?: ReplyDrafter
   /**
@@ -243,6 +247,7 @@ const STATUS: Record<ErrorCode, number> = {
   gate_unavailable: 503,
   gate_refused: 422,
   connector_paused: 409,
+  draft_exists: 409,
   no_draft: 422,
   unauthenticated: 401,
   forbidden: 403,
@@ -695,7 +700,10 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       let result: ReplyDraftResult
       try {
-        result = await deps.draftReply(validation.value.obligationId)
+        result = await deps.draftReply(
+          validation.value.obligationId,
+          validation.value.body
+        )
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "drafting is temporarily unavailable")
@@ -703,6 +711,22 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       if (result.ok) return json(result.body, result.status)
       const { code, message, fields } = result
       return failure(code, message, fields ? { fields } : {})
+    }
+
+    // Preparations are made only with a local model, like the drafts.
+    if (
+      path === PREPARED_REPLIES_PATH &&
+      deps.draftReply !== undefined &&
+      deps.documents !== undefined
+    ) {
+      if (method !== "GET") return notAllowed("GET")
+      const result = preparedRepliesRoute(
+        deps.documents.db,
+        url.searchParams,
+        new Date()
+      )
+      if (result.ok) return json(result.body)
+      return failure(result.code, result.message, { fields: result.fields })
     }
 
     if (path === PROPOSALS_PATH && deps.proposeFromText !== undefined) {

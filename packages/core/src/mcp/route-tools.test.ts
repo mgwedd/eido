@@ -109,6 +109,7 @@ describe("inference_routes_read", () => {
         "extraction.fields",
         "extraction.document_type",
         "propose.sensitivity",
+        "reply.prepare",
         "voice.turn",
       ],
     }

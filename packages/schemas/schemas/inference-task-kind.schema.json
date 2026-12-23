@@ -16,6 +16,7 @@
     "extraction.document_type",
     "propose.intents",
     "propose.sensitivity",
+    "reply.prepare",
     "voice.turn"
   ]
 }

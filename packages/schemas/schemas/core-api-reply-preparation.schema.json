@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiReplyPreparation",
+  "description": "What core prepared for one owed reply (#1417): a summary, what is asked, related items and one to three drafts for the owner to pick from.",
+  "type": "object",
+  "properties": {
+    "preparedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "outOfDate": {
+      "type": "boolean",
+      "description": "True when the thread changed after it was prepared."
+    },
+    "to": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 320,
+      "description": "The recipient, set by code from the thread's headers."
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "summary": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      }
+    },
+    "ask": {
+      "description": "What the other person wants, or null when they ask for nothing.",
+      "oneOf": [
+        {
+          "title": "CoreApiReplyAsk",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "documentId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "The message of the thread it came from."
+            }
+          },
+          "required": ["text", "documentId"],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "deadline": {
+      "description": "A deadline in the words of the message, or null when none is stated.",
+      "oneOf": [
+        {
+          "title": "CoreApiReplyDeadline",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "documentId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "The message of the thread it came from."
+            }
+          },
+          "required": ["text", "documentId"],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "options": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+        "title": "CoreApiReplyOption",
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "gaps": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "What the owner must fill in: the text of each [[gap]] in body, in order."
+          }
+        },
+        "required": ["outcome", "body", "gaps"],
+        "additionalProperties": false
+      }
+    },
+    "related": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "title": "CoreApiReplyRelated",
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "title": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "date": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "same_reference",
+              "same_subject",
+              "same_person",
+              "search_match"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "What matched: the reference, the subject, the address or the search words."
+          }
+        },
+        "required": [
+          "documentId",
+          "source",
+          "title",
+          "date",
+          "reason",
+          "detail"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "injectionSuspected": {
+      "type": "boolean",
+      "description": "The mail it was written from looked like an attempt to steer the assistant."
+    }
+  },
+  "required": [
+    "preparedAt",
+    "outOfDate",
+    "to",
+    "subject",
+    "summary",
+    "ask",
+    "deadline",
+    "options",
+    "related",
+    "injectionSuspected"
+  ],
+  "additionalProperties": false
+}
