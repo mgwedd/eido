@@ -247,6 +247,7 @@ const STATUS: Record<ErrorCode, number> = {
   gate_unavailable: 503,
   gate_refused: 422,
   connector_paused: 409,
+  draft_exists: 409,
   no_draft: 422,
   unauthenticated: 401,
   forbidden: 403,

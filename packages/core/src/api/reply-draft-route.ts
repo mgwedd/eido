@@ -30,7 +30,8 @@ import {
 // time, so the second sees the first one's draft. A discarded draft (#549) no longer counts.
 //
 // With a `body` (#1417) the owner picked a prepared option: that text is proposed as it stands, to
-// the sender the thread's headers name, and no model is asked.
+// the sender the thread's headers name, and no model is asked. While the thread has a live draft it
+// is refused: only the owner can withdraw that one, and returning it would pass off other text as the pick.
 
 export const REPLY_DRAFT_PATH = "/replies/draft"
 
@@ -311,7 +312,14 @@ async function draft(
   body: string | undefined
 ): Promise<ReplyDraftResult> {
   const live = await liveDraft(deps, obligation.threadKey)
-  if (live !== null) return { ok: true, status: 200, body: live }
+  if (live !== null)
+    return body === undefined
+      ? { ok: true, status: 200, body: live }
+      : {
+          ok: false,
+          code: "draft_exists",
+          message: "the thread already has a draft",
+        }
 
   const stored =
     body === undefined
@@ -346,7 +354,8 @@ async function draft(
  * drafted from its anchor message's thread. Errors: not_found (no such obligation), invalid (not
  * an owed reply, mail no draft writer handles, or a text that is blank or still has a gap to
  * fill), invalid_transition (the obligation is not
- * open), connector_paused, no_draft, and busy when the hourly draft limit is reached.
+ * open), draft_exists (a text was sent while the thread has a live draft), connector_paused,
+ * no_draft, and busy when the hourly draft limit is reached.
  */
 export function createReplyDrafter(deps: ReplyDraftDeps): ReplyDrafter {
   // Per thread, the tail of the calls running for it: a call starts once the one before settled.

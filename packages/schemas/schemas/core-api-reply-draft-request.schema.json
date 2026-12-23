@@ -12,7 +12,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 20000,
-      "description": "The text of a prepared option from GET /replies/prepared, edited or not. Refused while it still holds a [[gap]]."
+      "description": "The text of a prepared option from GET /replies/prepared, edited or not. Refused while it still holds a [[gap]], and with draft_exists while the thread has a live draft."
     }
   },
   "required": ["obligationId"],

@@ -729,16 +729,19 @@ describe("POST /replies/draft with the owner's text", () => {
     ])
   })
 
-  test("a second pick returns the live draft", async () => {
+  test("a second pick is refused while the first draft is live, and proposed once that is rejected", async () => {
     const { id, gate, handle } = await setup()
     await post(handle, { obligationId: id, body: TEXT })
-    const again = await post(handle, { obligationId: id, body: "No, sorry." })
-    expect(again.status).toBe(200)
-    expect(await again.json()).toMatchObject({
-      intentId: "int_1",
-      created: false,
-    })
+    const second = { obligationId: id, body: "No, sorry." }
+    const refused = await post(handle, second)
+    expect(refused.status).toBe(409)
+    expect((await errorOf(refused)).code).toBe("draft_exists")
     expect(gate.proposals).toHaveLength(1)
+    gate.states.set("int_1", "rejected")
+    expect((await post(handle, second)).status).toBe(201)
+    expect(gate.proposals[1]?.intent).toMatchObject({
+      args: { body: "No, sorry." },
+    })
   })
 
   test.each([

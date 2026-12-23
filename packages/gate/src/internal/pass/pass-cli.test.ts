@@ -7,6 +7,9 @@ import type { FakePass } from "./fake-pass-cli.test-support"
 import { createPassCli, PASS_TOKEN_KEY, PassError } from "./pass-cli"
 import type { PassCli } from "./pass-cli"
 
+// Each call starts a real process, which is slow on a loaded machine.
+vi.setConfig({ testTimeout: 30_000 })
+
 const SECRET = "key-secret-value-0123456789"
 const REFERENCE = { shareId: "share-1", itemId: "item-1", field: "password" }
 
