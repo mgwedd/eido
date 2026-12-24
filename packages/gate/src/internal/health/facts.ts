@@ -63,6 +63,8 @@ export type HealthSources = {
     checksSending: boolean
     /** A relay is set, so Claude can be linked. */
     assistant: boolean
+    /** Calls to AI companies go through the owner's own Headroom. */
+    headroom: boolean
   }
   log: Log
   now: () => Date
@@ -195,7 +197,9 @@ export async function healthFacts(input: HealthSources): Promise<Fact[]> {
         now: at,
       })
     ),
-    area("companies", () => companyFacts(db, stored, seen)),
+    area("companies", () =>
+      companyFacts(db, stored, seen, configured.headroom)
+    ),
     area("inbox", () => inboxFacts(db, configured.gmail.write)),
     area("claude", () => claudeFacts(seen, configured.assistant)),
     area("access", () => accessFacts(db, configured.assistant)),

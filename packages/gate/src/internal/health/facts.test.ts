@@ -76,6 +76,7 @@ const sources = ({ configured, ...more }: More = {}): HealthSources => ({
     apns: false,
     checksSending: false,
     assistant: false,
+    headroom: false,
     ...configured,
   },
   log: (event, fields) => logged.push([event, fields]),

@@ -26,7 +26,8 @@ export type AssistantStatus = {
 }
 
 /** How a model vendor answered the last call. */
-export type VendorAnswer = "ok" | "key_refused" | "no_credit" | "failed"
+export type VendorAnswer =
+  "ok" | "key_refused" | "no_credit" | "no_such_model" | "failed"
 
 export type DriveSeen = {
   outcome: DriveFailure | "ok"
@@ -50,6 +51,8 @@ export type Seen = {
   /** The last read of each vendor's key from the owner's password manager. */
   pass: Map<InferenceVendor, PassFailure | "ok" | "not_a_key">
   vendors: Map<InferenceVendor, VendorAnswer>
+  /** Whether the owner's Headroom took the last call it was meant for. */
+  headroom?: boolean
   /** What the last alert to the owner's devices came to. */
   alert?: AlertResult
   /** Whether Apple took the key of the last alert to the native app. */

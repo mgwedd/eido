@@ -44,6 +44,7 @@ import { factsOf } from "../assistant/shown"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { decideItem } from "../decisions/places"
+import type { VendorAnswer } from "../health/seen"
 import { apiError } from "../http"
 import type { Log, Reply } from "../http"
 import { choiceInForce } from "../messages/scope"
@@ -364,6 +365,12 @@ export type OutsideInferenceOptions = {
   now?: () => number
   /** How long one try may take, and the whole of it. */
   limits?: { tryMs: number; wholeMs: number }
+  /** Told how each vendor answered, and whether Headroom took the call, for the doctor. */
+  onVendor?: (
+    vendor: InferenceVendor,
+    answer: VendorAnswer,
+    headroom: HeadroomUse
+  ) => void
 }
 
 /** Handles one parsed `POST /inference/outside` body. `closed` aborts when core stopped waiting. */
@@ -540,6 +547,14 @@ export function createOutsideInference(
         maySendAgain: () => basis().hash === rules.hash,
       }
     )
+    // A call that the owner ended says nothing of the vendor.
+    const { result } = outcome
+    if (result.ok || (result.reason !== "not_open" && !gone()))
+      options.onVendor?.(
+        vendor,
+        result.ok ? "ok" : (result.owner ?? "failed"),
+        outcome.headroom
+      )
     const end = {
       startedSeq,
       headroom: outcome.headroom,

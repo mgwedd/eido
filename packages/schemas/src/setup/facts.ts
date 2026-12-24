@@ -24,7 +24,9 @@ export const fact = <const Id extends CheckId>(
 export const CHECK_SOURCE = {
   "access.defaults": "gate",
   "activity.chain": "gate",
+  "ai-companies.headroom": "gate",
   "ai-companies.keys": "gate",
+  "ai-companies.model": "gate",
   "ai-companies.rules": "gate",
   "alerts.delivery": "gate",
   "alerts.devices": "gate",

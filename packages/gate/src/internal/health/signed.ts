@@ -6,10 +6,12 @@ import type {
   GateMessagesSetup,
   InferenceVendor,
 } from "@eido/schemas"
+import { accessState } from "../access/layers"
 import { getConnectorState } from "../connectors"
 import { ControlStateError } from "../control-checkpoint"
 import { approvedFileRoots } from "../files/file-roots"
-import { approvedInferenceRoutes } from "../inference/assignments"
+import { endedRoutes } from "../inference/ended"
+import { outsideModel } from "../inference/models"
 import { vendorKeyEntry } from "../inference/vendor-key"
 import { approvedMessagesAllowlist } from "../messages/allowlist"
 import { MESSAGES_CONNECTOR } from "../messages/destinations"
@@ -22,8 +24,9 @@ import { linkFor, storedLinks } from "../proton-drive/links"
 import type { DriveFailure } from "../proton-drive/reader"
 import { driveSettings } from "../proton-drive/settings"
 import type { Vault } from "../vault/vault"
+import { readsSomething } from "./access"
 import { dayOf } from "./safety"
-import type { AssistantLinkState, DriveSeen, Seen } from "./seen"
+import type { AssistantLinkState, DriveSeen, Seen, VendorAnswer } from "./seen"
 import type { Stored } from "./stored"
 
 // Facts about what the owner picked and signed: folders, conversations, Proton Drive links, keys in
@@ -197,6 +200,16 @@ const VENDORS = Object.keys(COMPANIES).filter((name): name is InferenceVendor =>
   Object.hasOwn(COMPANIES, name)
 )
 
+/** The party of an ended route as the owner knows it: a company, or Apple's model on this Mac. */
+const partyName = (party: string): string =>
+  VENDORS.flatMap((vendor) => (vendor === party ? COMPANIES[vendor] : []))[0] ??
+  "Apple's model"
+
+const listed = (names: readonly string[]): string =>
+  names.length < 2
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`
+
 const DAY_MS = 24 * 60 * 60_000
 /** A token this close to its end is worth replacing; the page warns at the same time. */
 const TOKEN_WARNING_DAYS = 14
@@ -286,60 +299,89 @@ export async function passFacts(input: {
   return facts
 }
 
+/** The companies eido can ask with the owner's key, and what the rules let each one read. */
 export async function companyFacts(
   db: DatabaseSync,
   stored: Pick<Stored, "has">,
-  seen: Pick<Seen, "vendors">
+  seen: Pick<Seen, "vendors" | "headroom">,
+  headroom: boolean
 ): Promise<Fact[]> {
-  const routes = signed(() => approvedInferenceRoutes(db).buckets)
-  if (routes === "unsigned") return [fact("ai-companies.rules", "unsigned")]
-  const chosen = new Set(
-    routes.value.flatMap(({ provider, escalateTo }) =>
-      [provider, ...(escalateTo ?? [])].flatMap((step) =>
-        typeof step === "string" ? [] : step.vendor
-      )
-    )
-  )
+  const rules = accessState(db)
   const picked = signed(() =>
     passSettings.approved(db).keys.map(({ vendor }) => vendor)
   )
   const inManager: readonly InferenceVendor[] =
     picked === "unsigned" ? [] : picked.value
-  const held = new Map<InferenceVendor, boolean | undefined>()
-  for (const vendor of VENDORS)
-    held.set(
-      vendor,
-      inManager.includes(vendor) || (await stored.has(vendorKeyEntry(vendor)))
-    )
-  const first = (
-    test: (vendor: InferenceVendor) => boolean
-  ): string | undefined => {
-    const vendor = VENDORS.find(test)
-    return vendor === undefined ? undefined : COMPANIES[vendor]
-  }
-  const usable = (vendor: InferenceVendor) =>
-    chosen.has(vendor) || held.get(vendor) === true
-  const missing = first((v) => chosen.has(v) && held.get(v) === false)
-  const refused = first(
-    (v) => usable(v) && seen.vendors.get(v) === "key_refused"
+  const companies = await Promise.all(
+    VENDORS.map(async (vendor) => ({
+      name: COMPANIES[vendor],
+      // Rules that could not be checked let nothing leave the Mac.
+      open: rules.verified && readsSomething(rules, vendor),
+      // Undefined while the vault cannot be read, which is no sign that a key is missing.
+      key:
+        inManager.includes(vendor) ||
+        (await stored.has(vendorKeyEntry(vendor))),
+      model: outsideModel(db, vendor) !== undefined,
+      last: seen.vendors.get(vendor),
+    }))
   )
-  const broke = first((v) => usable(v) && seen.vendors.get(v) === "no_credit")
-  const quiet = first((v) => usable(v) && seen.vendors.get(v) === "failed")
+  const usable = companies.filter(({ open, key }) => open || key === true)
   return [
-    fact("ai-companies.rules", chosen.size === 0 ? "off" : "signed"),
-    missing !== undefined
-      ? fact("ai-companies.keys", "missing", missing)
-      : refused !== undefined
-        ? fact("ai-companies.keys", "refused", refused)
-        : broke !== undefined
-          ? fact("ai-companies.keys", "no-credit", broke)
-          : quiet !== undefined
-            ? fact("ai-companies.keys", "not-answering", quiet)
-            : fact(
-                "ai-companies.keys",
-                VENDORS.some(usable) ? "working" : "none"
-              ),
+    // `access.defaults` says it when the rules cannot be checked.
+    ...(rules.verified ? [rulesFact(companies, db)] : []),
+    keyFact(companies, usable),
+    modelFact(usable),
+    fact(
+      "ai-companies.headroom",
+      !headroom ? "off" : seen.headroom === false ? "not-answering" : "on"
+    ),
   ]
+}
+
+type Company = {
+  name: string
+  open: boolean
+  key: boolean | undefined
+  model: boolean
+  last: VendorAnswer | undefined
+}
+
+/** An older list that ended is told until a rule opens something again, or the owner puts it away. */
+function rulesFact(all: readonly Company[], db: DatabaseSync): Fact {
+  if (all.some(({ open }) => open)) return fact("ai-companies.rules", "signed")
+  const ended = [...new Set(endedRoutes(db).flatMap(({ to }) => to))]
+  return ended.length === 0
+    ? fact("ai-companies.rules", "off")
+    : fact("ai-companies.rules", "ended", listed(ended.map(partyName)))
+}
+
+function keyFact(all: readonly Company[], usable: readonly Company[]): Fact {
+  const missing = all.find(({ open, key }) => open && key === false)
+  if (missing !== undefined)
+    return fact("ai-companies.keys", "missing", missing.name)
+  for (const [answer, code] of [
+    ["key_refused", "refused"],
+    ["no_credit", "no-credit"],
+    ["failed", "not-answering"],
+  ] as const) {
+    const company = usable.find(({ last }) => last === answer)
+    if (company !== undefined)
+      return fact("ai-companies.keys", code, company.name)
+  }
+  return fact("ai-companies.keys", usable.length > 0 ? "working" : "none")
+}
+
+function modelFact(usable: readonly Company[]): Fact {
+  const missing = usable.find(({ open, model }) => open && !model)
+  if (missing !== undefined)
+    return fact("ai-companies.model", "missing", missing.name)
+  const gone = usable.find(({ last }) => last === "no_such_model")
+  if (gone !== undefined) return fact("ai-companies.model", "gone", gone.name)
+  if (usable.length === 0) return fact("ai-companies.model", "none")
+  return fact(
+    "ai-companies.model",
+    usable.some(({ model }) => model) ? "picked" : "not-picked"
+  )
 }
 
 const LINKS: Readonly<

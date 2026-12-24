@@ -373,9 +373,15 @@
     "title": "Give eido a key from the company"
   },
   {
-    "step": "ai-companies/rules",
+    "step": "ai-companies/model",
     "version": 1,
-    "title": "Choose which questions may go there"
+    "title": "Pick which of its models to ask"
+  },
+  {
+    "step": "ai-companies/rules",
+    "version": 2,
+    "title": "Choose what the company may read",
+    "changed": "Your list of questions for AI companies has ended. Your rules now say what each may read, and nothing goes there until one opens something."
   },
   {
     "step": "password-managers/vault",

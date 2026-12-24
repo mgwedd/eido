@@ -2,7 +2,6 @@ import { validateSetupFacts } from "@eido/schemas"
 import type {
   Fact,
   GateAuditAction,
-  GateInferenceRoutes,
   GateMessagesAllowlist,
   InferenceVendor,
   PassManager,
@@ -10,10 +9,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { append } from "../audit"
 import { canonicalize } from "../canonical"
-import {
-  prepareInferenceRoutes,
-  setInferenceRoutes,
-} from "../inference/assignments"
+import { dismissEndedRoutes, oldRoutes } from "../inference/ended"
 import { vendorKeyEntry } from "../inference/vendor-key"
 import {
   prepareMessagesAllowlist,
@@ -30,6 +26,7 @@ import {
   controlAuthorization,
   manifest,
   setup,
+  signedAccess,
   signedFileRoots,
   THINGS_OPS,
 } from "../test-fixtures"
@@ -470,84 +467,154 @@ describe("passFacts", () => {
 })
 
 describe("companyFacts", () => {
-  const TO_CLAUDE: GateInferenceRoutes = {
-    buckets: [
-      {
-        name: "planner",
-        kinds: ["ask.plan"],
-        maxInputTokens: 4000,
-        provider: {
-          vendor: "anthropic",
-          model: "example-model",
-          headroomProxy: false,
-        },
-      },
-    ],
-  }
-  const route = () =>
-    setInferenceRoutes(
-      s.db,
-      TO_CLAUDE,
-      controlAuthorization(s.db, prepareInferenceRoutes(s.db, TO_CLAUDE))
-    )
-  const read = async (from: Vault = vault) =>
+  /** The owner's rules let `party` read their mail. */
+  const letRead = (...parties: InferenceVendor[]) =>
+    signedAccess(s.db, {
+      edition: 2,
+      lines: parties.map((party) => ({
+        party,
+        thing: "area:email",
+        see: 100,
+        hide: [],
+      })),
+    })
+  const read = async (from: Vault = vault, headroom = false) =>
     codes(
       await companyFacts(
         s.db,
         createStored(from, () => NOW),
-        seen
+        seen,
+        headroom
       )
     )
   const hold = (vendor: InferenceVendor) =>
     vault.set(vendorKeyEntry(vendor), "a-key")
+  const pick = (vendor: InferenceVendor) =>
+    s.db
+      .prepare("INSERT INTO outside_models (vendor, model) VALUES (?, 'one')")
+      .run(vendor)
+  /** What the owner signed before their rules decided it. */
+  const oldRoute = () => {
+    const value = {
+      buckets: [
+        {
+          name: "plans",
+          kinds: ["ask.plan"],
+          provider: { vendor: "openai" },
+          escalateTo: ["apple-on-device" as const, { vendor: "gemini" }],
+        },
+      ],
+    }
+    oldRoutes.set(
+      s.db,
+      value,
+      controlAuthorization(s.db, {
+        ...oldRoutes.prepare(s.db, value),
+        purpose: "policy.set",
+        target: "inference-routes",
+        payload: canonicalize(value),
+      })
+    )
+  }
 
-  it("is off with no question for a company and no key", async () => {
+  it("is off with nothing open to a company and no key", async () => {
     expect(await read()).toEqual({
       "ai-companies.rules": "off",
       "ai-companies.keys": "none",
+      "ai-companies.model": "none",
+      "ai-companies.headroom": "off",
     })
   })
 
-  it("names the company whose key is missing, unless the vault cannot say", async () => {
-    route()
-    expect(await read()).toEqual({
+  it("names the company whose key or model is missing, unless the vault cannot say", async () => {
+    letRead("anthropic")
+    expect(await read()).toMatchObject({
       "ai-companies.rules": "signed",
       "ai-companies.keys": "missing (Anthropic)",
+      "ai-companies.model": "missing (Anthropic)",
     })
     expect((await read(locked))["ai-companies.keys"]).toBe("working")
+    await hold("anthropic")
+    pick("anthropic")
+    expect(await read()).toMatchObject({
+      "ai-companies.keys": "working",
+      "ai-companies.model": "picked",
+    })
+  })
+
+  it("says that an older list ended, until the owner has rules of their own", async () => {
+    oldRoute()
+    await hold("openai")
+    expect(await read()).toMatchObject({
+      "ai-companies.rules": "ended (OpenAI, Apple's model and Google)",
+      "ai-companies.model": "not-picked",
+    })
+    letRead("openai")
+    expect((await read())["ai-companies.rules"]).toBe("signed")
+  })
+
+  it("says no more of an older list once the owner put it away", async () => {
+    oldRoute()
+    dismissEndedRoutes(s.db)
+    expect((await read())["ai-companies.rules"]).toBe("off")
+  })
+
+  it("asks for no model while a key alone opens nothing", async () => {
+    await hold("openai")
+    expect(await read()).toMatchObject({
+      "ai-companies.rules": "off",
+      "ai-companies.keys": "working",
+      "ai-companies.model": "not-picked",
+    })
   })
 
   it("takes a key in a password manager for a key", async () => {
-    route()
+    letRead("anthropic")
     signPass({ token: "set", vendors: ["anthropic"] })
     expect((await read())["ai-companies.keys"]).toBe("working")
   })
 
   it.each([
-    ["ok", "working"],
-    ["key_refused", "refused (Anthropic)"],
-    ["no_credit", "no-credit (Anthropic)"],
-    ["failed", "not-answering (Anthropic)"],
+    ["ok", "working", "picked"],
+    ["key_refused", "refused (Anthropic)", "picked"],
+    ["no_credit", "no-credit (Anthropic)", "picked"],
+    ["failed", "not-answering (Anthropic)", "picked"],
+    ["no_such_model", "working", "gone (Anthropic)"],
   ] as const)(
     "says how the company answered last: %s",
-    async (answer, said) => {
-      route()
+    async (answer, keys, model) => {
+      letRead("anthropic")
       await hold("anthropic")
+      pick("anthropic")
       seen.vendors.set("anthropic", answer)
-      expect((await read())["ai-companies.keys"]).toBe(said)
+      expect(await read()).toMatchObject({
+        "ai-companies.keys": keys,
+        "ai-companies.model": model,
+      })
     }
   )
 
-  it("says nothing of a company that is neither chosen nor has a key", async () => {
+  it("says nothing of a company that may read nothing and has no key", async () => {
     await hold("openai")
     seen.vendors.set("gemini", "key_refused")
     expect((await read())["ai-companies.keys"]).toBe("working")
   })
 
-  it("says when the rules do not match their signature", async () => {
-    route()
-    tamper("approved_inference_routes")
-    expect(await read()).toEqual({ "ai-companies.rules": "unsigned" })
+  it("leaves rules that do not match their signature to the rules' own check", async () => {
+    letRead("anthropic")
+    tamper("approved_access_rules")
+    const facts = await read()
+    expect(facts).not.toHaveProperty("ai-companies.rules")
+    // They open nothing now, so nothing is missing either.
+    expect(facts["ai-companies.keys"]).toBe("none")
+  })
+
+  it("says that Headroom did not take the last call", async () => {
+    expect((await read(vault, true))["ai-companies.headroom"]).toBe("on")
+    seen.headroom = false
+    expect((await read(vault, true))["ai-companies.headroom"]).toBe(
+      "not-answering"
+    )
   })
 })
 

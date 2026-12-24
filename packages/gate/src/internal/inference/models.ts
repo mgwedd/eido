@@ -13,6 +13,7 @@ import type {
 } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
+import type { Seen } from "../health/seen"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { passVendors } from "../pass/vendor-keys"
@@ -79,6 +80,8 @@ type ModelState = {
   vault?: Vault
   /** Finds a vendor's key for one call. */
   vendorKey?: (vendor: InferenceVendor) => Promise<string | undefined>
+  /** What the doctor remembers of the last calls. */
+  seen?: Pick<Seen, "vendors">
 }
 
 /**
@@ -211,6 +214,8 @@ export async function setInferenceModel(
       detailHash: payloadHash(body),
     })
   })
+  // How the model before it answered says nothing of this one.
+  state.seen?.vendors.delete(body.vendor)
   return { status: 200, body }
 }
 

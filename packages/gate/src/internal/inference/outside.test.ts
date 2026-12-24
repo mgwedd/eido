@@ -124,6 +124,8 @@ function rig(options: RigOptions = {}) {
     )
   const sent: Sent[] = []
   const logged: string[] = []
+  /** What the doctor was told of each call. */
+  const told: string[][] = []
   const keys = options.keys ?? VENDORS
   /** The vendors whose key was read. */
   const read: InferenceVendor[] = []
@@ -159,10 +161,11 @@ function rig(options: RigOptions = {}) {
         answer.then(resolve, reject)
       })
     },
+    onVendor: (...what) => told.push(what),
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.limits === undefined ? {} : { limits: options.limits }),
   })
-  return { db, sent, logged, read, call }
+  return { db, sent, logged, told, read, call }
 }
 
 const rows = (db: DatabaseSync) =>
@@ -907,12 +910,13 @@ describe("while the key is being read", () => {
 
 it("a question the owner stops once it was sent ends the request", async () => {
   const stop = new AbortController()
-  const { call, db } = rig({
+  const { call, db, told } = rig({
     rules: allMail("openai"),
     answer: () => new Promise<Response>(() => undefined),
     sending: () => void setTimeout(() => stop.abort(), 10),
   })
   expect((await call(ask("openai"), stop.signal)).status).toBe(504)
+  expect(told).toEqual([])
   expect(outcomes(db)).toEqual(["started", "failed:stopped"])
 })
 
@@ -1331,6 +1335,35 @@ describe("a provider that fails", () => {
     }
   })
 
+  it.each([
+    [401, "", "key_refused"],
+    [403, "", "key_refused"],
+    [400, '{"error":{"status":"API_KEY_INVALID"}}', "key_refused"],
+    [402, "", "no_credit"],
+    [429, '{"error":{"code":"insufficient_quota"}}', "no_credit"],
+    [400, "Your credit balance is too low to use the API.", "no_credit"],
+    [404, '{"error":{"code":"model_not_found"}}', "no_such_model"],
+    [429, "slow down", "failed"],
+    [400, "bad request", "failed"],
+    [503, "", "failed"],
+  ])(
+    "tells the doctor what only the owner can put right: %i %s",
+    async (status, text, said) => {
+      const { call, told } = failing(() => new Response(text, { status }))
+      await call(ask("openai"))
+      expect(told).toEqual([["openai", said, "off"]])
+    }
+  )
+
+  it("tells the doctor that it answered, and nothing of a call that never went", async () => {
+    const without = rig({ rules: allMail("openai"), keys: [] })
+    await without.call(ask("openai"))
+    expect(without.told).toEqual([])
+    const { call, told } = rig({ rules: allMail("openai") })
+    await call(ask("openai"))
+    expect(told).toEqual([["openai", "ok", "off"]])
+  })
+
   it("joins the text blocks of an Anthropic reply and skips others", async () => {
     const { call } = rig({
       rules: allMail("anthropic"),
@@ -1399,11 +1432,12 @@ describe("with Headroom", () => {
   })
 
   it("goes direct when it does not answer", async () => {
-    const { call, sent, db } = rig({
+    const { call, sent, db, told } = rig({
       rules: allMail("anthropic"),
       headroom: await closedPort(),
     })
     expect((await call(ask("anthropic"))).status).toBe(200)
+    expect(told).toEqual([["anthropic", "ok", "unavailable"]])
     expect(sent).toHaveLength(1)
     expect(ends(db)).toMatchObject([{ headroom: "unavailable" }])
   })
@@ -1447,7 +1481,7 @@ describe("with Headroom", () => {
 
   it("invariant: is not followed by a direct try once the owner closed something", async () => {
     let close = () => {}
-    const { call, sent, db } = await through((request) => {
+    const { call, sent, db, told } = await through((request) => {
       if (request.method === "GET") close()
       return request.method === "GET"
         ? { status: 404, body: "{}" }
@@ -1461,6 +1495,7 @@ describe("with Headroom", () => {
     ])
     expect(sent).toEqual([])
     expect(outcomes(db)).toEqual(["started", "failed:not_open"])
+    expect(told).toEqual([])
   })
 
   it("is held with the direct try after it to one limit", async () => {

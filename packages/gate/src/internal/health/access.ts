@@ -5,6 +5,7 @@ import {
   fact,
   KIND_ACCESS,
   parseThing,
+  widest,
 } from "@eido/schemas"
 import type { Fact, Intent } from "@eido/schemas"
 import { accessState, offeredToNobody, partiesIn } from "../access/layers"
@@ -18,6 +19,12 @@ import {
 
 // Facts about who gets what (ADR 0023), worked out from the rules in force by the same functions
 // that decide. Which rules there are, and for whom, is never said.
+
+/** Whether the rules let a party read anything at all, if only from one person or about one topic. */
+export const readsSomething = (
+  { layers }: AccessState,
+  party: string
+): boolean => ACCESS_AREAS.some((area) => widest(layers, area, party).see > 0)
 
 /** Whether the rules let the assistant get or change anything at all. */
 const getsSomething = ({ layers }: AccessState): boolean =>

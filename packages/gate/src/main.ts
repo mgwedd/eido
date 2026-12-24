@@ -1427,7 +1427,10 @@ export async function runGate(
     const outside = createOutsideInference({
       db: gate.db,
       vendorKey: findKey,
-      onVendor: (vendor, answer) => seen.vendors.set(vendor, answer),
+      onVendor: (vendor, answer, headroom) => {
+        seen.vendors.set(vendor, answer)
+        if (headroom !== "off") seen.headroom = headroom === "used"
+      },
       sensitivity: () => gate.policy.sensitivity,
       headroom: config.headroom,
       log,
@@ -1459,6 +1462,7 @@ export async function runGate(
           apns: push?.apns !== undefined,
           checksSending: messagesScripts,
           assistant: config.assistant !== undefined,
+          headroom: config.headroom !== undefined,
         },
         log,
         now,
