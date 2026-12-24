@@ -24,6 +24,10 @@ import { createFilesFacade } from "./connectors/files/reads"
 import { createProtonDriveSync } from "./connectors/proton-drive/sync"
 import { createMessagesSyncRuntime } from "./connectors/messages"
 import type { FilesFacade } from "./connectors/files/reads"
+import {
+  FILES_TICK_INTERVAL_MS,
+  createScheduledFiles,
+} from "./connectors/files/scheduled"
 import { createSimpleFinClient } from "./connectors/simplefin/client"
 import {
   SIMPLEFIN_TICK_INTERVAL_MS,
@@ -225,6 +229,7 @@ export const DATA_PLANE_ENV = [
   "EIDO_FILES_SYNC",
   "EIDO_DRIVE_PROXY_URL",
   "EIDO_DRIVE_CHECK_HOURS",
+  "EIDO_THINGS_SYNC_MINUTES",
   "EIDO_SIMPLEFIN_PROXY_URL",
   "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",
   "EIDO_SIMPLEFIN_SYNC_TIME",
@@ -266,8 +271,21 @@ export const PROPOSAL_INTENTS_PER_REQUEST = 5
 export const GMAIL_SYNC_INTERVAL_MS = 5 * 60_000
 export const PROTON_SYNC_INTERVAL_MS = 5 * 60_000
 export const APPLE_CALENDAR_SYNC_INTERVAL_MS = 5 * 60_000
-/** The Things manifest's poll trigger (`intervalSeconds: 60`). */
-export const THINGS_SYNC_INTERVAL_MS = 60_000
+/**
+ * How often core looks whether a read of Things is due (the manifest's `intervalSeconds: 60`). When
+ * none is, nothing is sent to Things: a read starts five scripts on the Mac and writes five audit rows.
+ */
+export const THINGS_TICK_INTERVAL_MS = 60_000
+/** How often Things is read, unless `EIDO_THINGS_SYNC_MINUTES` says otherwise. */
+export const DEFAULT_THINGS_SYNC_MINUTES = 10
+/** A question, a request or the morning brief reads Things first when the last read is older than this. */
+export const THINGS_FRESH_MS = 2 * 60_000
+/** How long a question or a request waits for that read. It goes on after the answer has started. */
+export const THINGS_ASK_WAIT_MS = 3000
+/** How long the morning brief waits for that read. */
+export const THINGS_BRIEF_WAIT_MS = 30_000
+/** A longer gap between two ticks means the Mac slept, so Things is read at once. */
+const THINGS_WAKE_GAP_MS = 3 * 60_000
 export const MESSAGES_SYNC_INTERVAL_MS = 60_000
 /** How long a background sync waits for the gate's connector health before the run fails. */
 const SYNC_HEALTH_TIMEOUT_MS = 30_000
@@ -369,6 +387,8 @@ export type DataPlaneConfig = {
   gateSocket: string
   api: CoreApiConfig
   filesSync?: boolean
+  /** How often Things is read (`EIDO_THINGS_SYNC_MINUTES`). */
+  thingsSyncMs: number
   /** SimpleFIN sync settings (#51); sync is off when `EIDO_SIMPLEFIN_PROXY_URL` is unset. */
   simplefin?: SimpleFinPlaneConfig
   /** Drive sync through the gate's egress proxy (#945); sync is off when `EIDO_DRIVE_PROXY_URL` is unset. */
@@ -649,6 +669,10 @@ export function dataPlaneConfig(env: Env): DataPlaneConfig {
     env["EIDO_APPLE_CALENDARS"]
   )
   const onDeviceSocket = onDeviceSocketPath(env)
+  const thingsMinutes = positiveInteger(
+    env["EIDO_THINGS_SYNC_MINUTES"] || String(DEFAULT_THINGS_SYNC_MINUTES),
+    "EIDO_THINGS_SYNC_MINUTES"
+  )
   return {
     dataDir,
     dbPath: join(dataDir, DATA_DB_FILE),
@@ -656,6 +680,7 @@ export function dataPlaneConfig(env: Env): DataPlaneConfig {
     gateSocket,
     api: coreApiConfig(env),
     ...(filesSync === "1" ? { filesSync: true } : {}),
+    thingsSyncMs: thingsMinutes * 60_000,
     ...(simplefin === undefined ? {} : { simplefin }),
     ...(drive === undefined ? {} : { drive }),
     ...(appleCalendars === undefined ? {} : { appleCalendars }),
@@ -684,8 +709,11 @@ export type DataPlane = {
   close: () => Promise<void>
   stopGmailSync: () => void
   stopProtonSync: () => void
-  /** Checks Drive before a question is answered, for a bounded time; absent when Drive sync is off. */
-  freshenDrive?: () => Promise<void>
+  /**
+   * Reads Drive and Things before a question or a request is answered, when their last read is not
+   * recent, for a bounded time.
+   */
+  freshen: () => Promise<void>
   /** Opens the confirm card for a deferred extraction line (#852), proposing it through the gate. */
   confirmCard: ConfirmCardResolver
   /** The gate's connector health, with core's SimpleFIN messages (accounts needing an entity) and next sync. */
@@ -902,7 +930,16 @@ export function createAppleCalendarSyncRuntime(
             reason: "calendar_disabled",
             retired: String(calendar.retired),
           })
-        if (run.result.calendars.some((c) => c.status === "synced"))
+        // Most runs find every event as it was, and then no reply or due date can have changed.
+        const { calendars, disabled } = run.result
+        if (
+          calendars.some(
+            (c) =>
+              (c.status === "synced" && c.ingested > 0) ||
+              (c.status !== "failed" && c.retired > 0)
+          ) ||
+          disabled.some((c) => c.retired > 0)
+        )
           onBatchCommitted?.()
       } catch {
         log("apple_calendar_sync_failed", { reason: "run_failed" })
@@ -919,30 +956,63 @@ type ThingsSyncRuntime = {
   gate: ConnectorHealthReader
   client: ThingsClient
   entities: IngestEntities
+  /** How old the last read may be before a tick reads Things again. */
+  readEveryMs: number
   onBatchCommitted?: () => void
   syncStatus?: SyncStatusRecorder
   log: DataPlane["log"]
+  now?: () => number
+}
+
+export type ThingsSync = {
+  /** One tick: a read when it is due, or when the Mac has slept since the last tick. */
+  tick: () => Promise<void>
+  /**
+   * A read now when the last is older than `THINGS_FRESH_MS`. Resolves when it ends or after
+   * `waitMs`, whichever is first; the read itself goes on.
+   */
+  freshen: (waitMs: number) => Promise<void>
+  /** Resolves once no run is in progress. */
+  idle: () => Promise<void>
+}
+
+/** Resolves when `work` settles or after `waitMs`, whichever is first. */
+async function waitAtMost(work: Promise<void>, waitMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    work,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, waitMs)
+    }),
+  ])
+  clearTimeout(timer)
 }
 
 /**
  * One Things to-do sync run at a time. The gate's connector health decides whether a run may read
  * Things: while the connector is open, disabled or waiting for its probe (the session bridge is
  * down, Automation was denied), the run is skipped without a request. A failure logs a fixed
- * reason, never the error text, and the next tick tries again.
+ * reason, never the error text. Only a finished read counts as one, so after a skipped or failed run
+ * the next tick tries again.
  */
-export function createThingsSyncRuntime(
-  input: ThingsSyncRuntime
-): () => Promise<void> {
-  const { gate, log, onBatchCommitted, syncStatus, ...options } = input
+export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
+  const { gate, log, onBatchCommitted, syncStatus, readEveryMs, ...options } =
+    input
+  const now = input.now ?? Date.now
   let running: Promise<void> | undefined
-  return async () => {
-    if (running !== undefined) return running
-    running = (async () => {
+  let readAt: number | undefined
+  let tickAt: number | undefined
+  const olderThan = (ms: number): boolean =>
+    readAt === undefined || now() - readAt >= ms
+  const read = (): Promise<void> => {
+    running ??= (async () => {
+      const startedAt = now()
       try {
         const run = await healthAwareSyncRunner(gate)(THINGS_CONNECTOR, () =>
           syncThingsTodos(options)
         )
         if (run.status === "skipped") return
+        readAt = startedAt
         syncStatus?.synced(THINGS_CONNECTOR)
         const { itemsIngested, itemsRetired, lookupFailed } = run.result
         if (lookupFailed) log("things_lookup_failed")
@@ -962,6 +1032,20 @@ export function createThingsSyncRuntime(
       }
     })()
     return running
+  }
+  return {
+    tick: async () => {
+      if (tickAt !== undefined && now() - tickAt > THINGS_WAKE_GAP_MS)
+        readAt = undefined
+      tickAt = now()
+      if (olderThan(readEveryMs)) await read()
+    },
+    freshen: async (waitMs) => {
+      if (olderThan(THINGS_FRESH_MS)) await waitAtMost(read(), waitMs)
+    },
+    idle: async () => {
+      await running
+    },
   }
 }
 
@@ -1078,14 +1162,7 @@ export function createDriveSyncRuntime(
         // An unreadable cursor is the next tick's to report; the question goes on.
         return
       }
-      let timer: ReturnType<typeof setTimeout> | undefined
-      await Promise.race([
-        start(everyMs),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, waitMs)
-        }),
-      ])
-      clearTimeout(timer)
+      await waitAtMost(start(everyMs), waitMs)
     },
     idle: async () => {
       await running
@@ -1754,18 +1831,17 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     driveTimer = startSyncTimer(drive.tick, DRIVE_TICK_INTERVAL_MS)
   }
   const thingsClient = createThingsClient({ socketPath: config.gateSocket })
-  const thingsTimer = startSyncTimer(
-    createThingsSyncRuntime({
-      db,
-      gate: syncGate,
-      client: thingsClient,
-      entities: profile,
-      onBatchCommitted,
-      syncStatus: syncStatus.recorder,
-      log,
-    }),
-    THINGS_SYNC_INTERVAL_MS
-  )
+  const things = createThingsSyncRuntime({
+    db,
+    gate: syncGate,
+    client: thingsClient,
+    entities: profile,
+    readEveryMs: config.thingsSyncMs,
+    onBatchCommitted,
+    syncStatus: syncStatus.recorder,
+    log,
+  })
+  const thingsTimer = startSyncTimer(things.tick, THINGS_TICK_INTERVAL_MS)
   const messagesTimer =
     process.platform === "darwin"
       ? startSyncTimer(
@@ -1799,24 +1875,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     simplefin === undefined
       ? undefined
       : startSyncTimer(simplefin.sync, SIMPLEFIN_TICK_INTERVAL_MS)
-  let fileSyncRunning: Promise<void> | undefined
   const fileTimer = config.filesSync
-    ? startSyncTimer(() => {
-        if (fileSyncRunning !== undefined) return fileSyncRunning
-        fileSyncRunning = (async () => {
-          try {
-            for (const { id } of (await files.roots()).roots) {
-              const result = await files.sync(id)
-              onIngested(result.documents)
-            }
-          } catch {
-            log("files_sync_failed", { reason: "files_unavailable" })
-          } finally {
-            fileSyncRunning = undefined
-          }
-        })()
-        return fileSyncRunning
-      }, 60_000)
+    ? startSyncTimer(
+        createScheduledFiles({ files, onIngested, log }),
+        FILES_TICK_INTERVAL_MS
+      )
     : undefined
   // Asks the gate for the signed folders each time; with none signed it does nothing more.
   const protonDrive = createProtonDriveSync({
@@ -1854,6 +1917,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       timezone: (await profile.getProfile())?.timezone ?? "Etc/UTC",
     }),
     {
+      beforeBrief: () => things.freshen(THINGS_BRIEF_WAIT_MS),
       onError: (error) =>
         log("brief_failed", {
           reason: error instanceof Error ? error.message : "unknown error",
@@ -1889,7 +1953,6 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     },
     log,
   })
-  const freshen = drive?.freshen
   log("started", {
     dataDir: config.dataDir,
     db: config.dbPath,
@@ -1913,9 +1976,12 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     log,
     stopGmailSync,
     stopProtonSync,
-    ...(freshen === undefined
-      ? {}
-      : { freshenDrive: () => freshen(DRIVE_ASK_WAIT_MS) }),
+    freshen: async () => {
+      await Promise.all([
+        drive?.freshen(DRIVE_ASK_WAIT_MS),
+        things.freshen(THINGS_ASK_WAIT_MS),
+      ])
+    },
     connectorHealth:
       simplefin === undefined
         ? gate.getConnectorHealth
@@ -1961,7 +2027,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       await gmailTimer?.inFlight()
       await protonTimer?.inFlight()
       await appleCalendarTimer?.inFlight()
-      await thingsTimer.inFlight()
+      await things.idle()
       await messagesTimer?.inFlight()
       await drive?.idle()
       await simplefinTimer?.inFlight()
@@ -2017,7 +2083,7 @@ export async function serveDataPlane(
             if (question.trim() === "/compact") {
               return compactAskResult("Nothing to compact yet")
             }
-            await plane.freshenDrive?.()
+            await plane.freshen()
             return askPipeline(question, plane.db, await getQueue(), {
               digest: await getDigestService(),
               settings,
@@ -2056,7 +2122,7 @@ export async function serveDataPlane(
           if (command.handled) {
             return compactAskResult(command.reply)
           }
-          await plane.freshenDrive?.()
+          await plane.freshen()
           const priorTurns = conversation.getTurns(conversationId)
           const digest = conversation.getConversationDigest(conversationId)
           await conversation.appendTurn(conversationId, {
@@ -2114,7 +2180,7 @@ export async function serveDataPlane(
     modelBaseUrl === undefined
       ? undefined
       : async (transcript: string, caller: VoiceTurnCaller) => {
-          await plane.freshenDrive?.()
+          await plane.freshen()
           return runVoiceTurn(transcript, caller, {
             db: plane.db,
             queue: await getQueue(),
@@ -2241,7 +2307,15 @@ export async function serveDataPlane(
     ...(ask === undefined ? {} : { ask }),
     ...(voiceTurn === undefined ? {} : { voiceTurn }),
     ...(draftReply === undefined ? {} : { draftReply }),
-    ...(proposeFromText === undefined ? {} : { proposeFromText }),
+    ...(proposeFromText === undefined
+      ? {}
+      : {
+          // The request box; Ask's own propose route has freshened already.
+          proposeFromText: async (text, picks) => {
+            await plane.freshen()
+            return proposeFromText(text, picks)
+          },
+        }),
     confirmCard: plane.confirmCard,
     propose: plane.gate.propose,
     intentStatus: plane.gate.status,
