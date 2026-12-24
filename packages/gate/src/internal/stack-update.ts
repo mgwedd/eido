@@ -16,7 +16,7 @@ import type { Clock } from "./sessions"
 import type { SupervisorClient } from "./supervisor-client"
 import { sha256 } from "./webauthn"
 
-// An app update the owner approves (ADR 0024). The stack supervisor makes the offer and installs
+// An app update the owner approves (ADR 0025). The stack supervisor makes the offer and installs
 // it; the gate only prepares the ceremony, verifies the signature and writes the audit rows. An
 // approval changes no signed value and none of its actions is one of the checkpoint's
 // CONTROL_ACTIONS, so the control state stays as it was and the version before can still open the

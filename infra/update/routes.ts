@@ -1,4 +1,4 @@
-// The supervisor's update routes (ADR 0024) and its once-a-minute turn:
+// The supervisor's update routes (ADR 0025) and its once-a-minute turn:
 //   GET  /update        what runs, what can be approved, the update that runs, how the last one ended
 //   POST /update/look   asks GitHub now; the answer comes with GET /update
 //   POST /update/again  offers the version eido went back from once more, because the owner asks

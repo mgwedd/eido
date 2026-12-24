@@ -1,4 +1,4 @@
-# 0024: eido installs its own updates, on the owner's signature
+# 0025: eido installs its own updates, on the owner's signature
 
 Status: accepted.
 Built in: `infra/update/` (the offer and the runner), `packages/gate/src/internal/stack-update.ts`, `packages/gate/src/internal/phone/update.ts`, `packages/gate/src/internal/control-assertion.ts`, `packages/gate/src/internal/trial.ts`, `packages/core/src/trial.ts`.

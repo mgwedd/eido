@@ -31,7 +31,7 @@ import {
   runTrial,
 } from "./main"
 
-// The trial start (ADR 0024). A live start of core, step by step: re-runs itself with only its own
+// The trial start (ADR 0025). A live start of core, step by step: re-runs itself with only its own
 // variables, reads the settings, makes the parser's scratch directory, opens and migrates the
 // database, makes the stores' own tables (conversations, context packs, reply drafts, confirm
 // cards, failed proposals) and the conversation search file, asks the gate for the first entity,

@@ -1,4 +1,4 @@
-// Keeps whats-new/ and the guided setup's declarations true (ADR 0024).
+// Keeps whats-new/ and the guided setup's declarations true (ADR 0025).
 // `--write` writes whats-new/steps.json: every setup step with its version, so an update can say
 // what it will ask of the person before any of the new version's code runs. Without it, this fails when
 //   - that file is not what packages/schemas/src/setup declares now;

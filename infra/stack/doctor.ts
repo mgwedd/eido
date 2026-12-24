@@ -1,4 +1,4 @@
-// `pnpm stack:doctor` and the checks before a start (ADR 0024). What a person reads comes from the
+// `pnpm stack:doctor` and the checks before a start (ADR 0025). What a person reads comes from the
 // features' own declarations in @eido/schemas, the same words the app shows; this file adds only
 // how a terminal says them. The facts come from this Mac (facts/) and, when the gate answers on its
 // control socket, from the gate and core. It works with nothing running, and it changes nothing

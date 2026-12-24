@@ -1425,7 +1425,7 @@ describe("setup", () => {
       serve: false,
       flags: { details: false, json: false, fix: true },
     })
-    // What `stack update` hands over to a checkout's own code (ADR 0024); the doctor is that already.
+    // What `stack update` hands over to a checkout's own code (ADR 0025); the doctor is that already.
     expect(parseArgs(["doctor", "--here"])).toMatchObject({ serve: true })
     expect(parseArgs(["doctor", "--background"])).toBeUndefined()
     expect(parseArgs(["gate", "connect", "gmail"])).toEqual({
@@ -1648,7 +1648,7 @@ describe("bootstrap (#648)", () => {
   })
 })
 
-describe("an installed version (ADR 0024)", () => {
+describe("an installed version (ADR 0025)", () => {
   const COMMIT = "c".repeat(40)
   const ROOT = `/s/app/versions/${COMMIT}`
   /** The same Mac with the code in a version's own directory. */
@@ -1705,7 +1705,7 @@ describe("an installed version (ADR 0024)", () => {
   })
 })
 
-describe("while an update is on its way (ADR 0024)", () => {
+describe("while an update is on its way (ADR 0025)", () => {
   const STARTS = [
     ["prod", "--background"],
     ["dev"],

@@ -1,5 +1,5 @@
 // `stack trial`: what the update runs from a version it has just built, before that version gets to
-// run eido (ADR 0024). It starts gate, core and web with EIDO_TRIAL=1: they open and migrate their
+// run eido (ADR 0025). It starts gate, core and web with EIDO_TRIAL=1: they open and migrate their
 // databases, check them, answer, and do nothing else. The version starts itself because only it
 // knows its own settings. `--check` runs the checks a start makes and starts nothing. Only the
 // update runs this: the journal has to say so.

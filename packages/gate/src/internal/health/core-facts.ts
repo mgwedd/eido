@@ -4,7 +4,7 @@ import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { invalid, jsonBody } from "../phone/shared"
 
-// What core tells the gate about its own syncs (ADR 0024), kept in memory for the doctor and used
+// What core tells the gate about its own syncs (ADR 0025), kept in memory for the doctor and used
 // for nothing else. Core reads content from outside, so what it says is not trusted: only checks
 // that are core's, only answers eido has words for, and a detail only when it is a count.
 

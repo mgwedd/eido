@@ -271,7 +271,7 @@ export const DATA_PLANE_ENV = [
   "EIDO_APPLE_CALENDARS",
   "EIDO_PARSER_SOCKET",
   "EIDO_ON_DEVICE_SOCKET",
-  // Set by the updater alone (ADR 0024). They are listed because core re-runs itself with only
+  // Set by the updater alone (ADR 0025). They are listed because core re-runs itself with only
   // these names: a trial that lost its own would start live.
   "EIDO_TRIAL",
   "EIDO_RUNNING_COMMIT",
@@ -2277,7 +2277,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
 }
 
 /**
- * Core's trial start (ADR 0024, `EIDO_TRIAL=1`): checks the settings, opens and migrates
+ * Core's trial start (ADR 0025, `EIDO_TRIAL=1`): checks the settings, opens and migrates
  * eido-data.db, answers `GET /trial` on core's own port, and starts nothing else.
  */
 export async function runTrial(

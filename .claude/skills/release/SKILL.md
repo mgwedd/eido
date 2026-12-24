@@ -32,7 +32,7 @@ Builds with `cargo build --release --locked`, copies the binary into a directory
 
 ## 4. Deploy (owner, on the Mac; `infra/README.md`)
 
-1. Install it from the update card in the app, or run `git pull` on `main` and `pnpm stack:update`. Both build beside the running eido, try the new version on the databases and go back when it does not work (ADR 0024).
+1. Install it from the update card in the app, or run `git pull` on `main` and `pnpm stack:update`. Both build beside the running eido, try the new version on the databases and go back when it does not work (ADR 0025).
 2. `pnpm stack:doctor` (read-only; exits 1 when something stops eido). Do what its `Next:` line says; `--fix` runs the safe repairs.
 3. If the serve routes changed: `pnpm --filter @eido/infra serve-routes plan`, then `apply`, then `check`.
 4. If backup code changed, re-render the backup LaunchAgent (`infra/README.md`, Backup, one-time setup step 3).

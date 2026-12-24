@@ -1,4 +1,4 @@
-// `pnpm stack:update` (ADR 0024): installs the commit this checkout is at, through the same runner
+// `pnpm stack:update` (ADR 0025): installs the commit this checkout is at, through the same runner
 // the app uses. Whoever has a terminal on the Mac can change eido anyway, so there is no passkey
 // and no question to GitHub. The runner works in a process of its own; this shows what it says and
 // waits, so closing the window, or Ctrl-C once eido is being replaced, interrupts nothing.

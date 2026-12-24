@@ -31,7 +31,7 @@ Its last line is `Open https://<host>.ts.net:8443/enroll on your phone and type 
 
 Once a passkey exists, `stack:bootstrap` issues no code. A new phone or a lost one is `pnpm stack:gate enrol-code` (recovery), or the Passkeys and devices card.
 
-Everything after the first passkey is the guided setup in the app (ADR 0024): the model, connectors, alerts, backups and the connection to Claude, each step with what it opens and why. Nothing there has to be done before the rest works. The stack starts without a model; inference is off until one is downloaded. On Windows and Linux there is no login agent (ADR 0013): start the stack again with `pnpm stack:prod --background` after a restart.
+Everything after the first passkey is the guided setup in the app (ADR 0025): the model, connectors, alerts, backups and the connection to Claude, each step with what it opens and why. Nothing there has to be done before the rest works. The stack starts without a model; inference is off until one is downloaded. On Windows and Linux there is no login agent (ADR 0013): start the stack again with `pnpm stack:prod --background` after a restart.
 
 `pnpm stack:setup` alone (step 3, what still stops eido, and where to go on) and the commands below remain for later runs.
 
@@ -73,7 +73,7 @@ The plist is `~/Library/LaunchAgents/com.eido.stack.plist` and the supervisor lo
 
 The "Is eido healthy" card can turn start at login on and off too (#664), through the supervisor's `GET` and `POST /login-item` (a step-up to turn it on, a tap to turn it off). On writes the same plist as `stack:install` but does not load it, so launchd runs it at the next login and no second supervisor starts beside the running one; `stack:status` then reads "installed but not loaded". Off removes the plist and boots the agent out, unless the loaded agent is the supervisor answering, which keeps running until logout. Off macOS the supervisor refuses with `unsupported` and the gate answers 501 `unsupported_platform`.
 
-### Updates (ADR 0024)
+### Updates (ADR 0025)
 
 There are two ways to a new version, and both run the same code (`infra/update/`):
 

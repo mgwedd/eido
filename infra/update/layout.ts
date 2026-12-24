@@ -1,4 +1,4 @@
-// Where eido's own versions live on macOS and Linux (ADR 0024): `<stackDir>/app/` holds a bare
+// Where eido's own versions live on macOS and Linux (ADR 0025): `<stackDir>/app/` holds a bare
 // mirror of the public repository, one directory per version and a `current` link to the one that
 // runs. Changing version is one rename of that link, so there is never a moment without a whole
 // version. Pure paths and the checks made before any of them is trusted.

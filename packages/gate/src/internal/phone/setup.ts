@@ -23,7 +23,7 @@ import type { SupervisorClient } from "../supervisor-client"
 import { invalid, jsonBody } from "./shared"
 import type { PhoneState } from "./types"
 
-// The guided setup and the doctor on the phone listener (ADR 0024). The page is composed here from
+// The guided setup and the doctor on the phone listener (ADR 0025). The page is composed here from
 // what the stack supervisor knows of the Mac, what the gate knows and what core told the gate. The
 // three changes are relayed to the supervisor, which checks them again: a ticked step, a setting
 // that one of eido's own declarations names, and a repair that is safe to run twice. A repair starts

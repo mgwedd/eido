@@ -1,7 +1,7 @@
 import type { HealthClient } from "@eido/gate"
 import type { Fact, Logger } from "@eido/schemas"
 
-// Core's side of the doctor (ADR 0024): what core knows about its own syncs, as codes, sent to the
+// Core's side of the doctor (ADR 0025): what core knows about its own syncs, as codes, sent to the
 // gate when it changes and every few minutes so the gate can tell a quiet core from a stopped one.
 
 /** How often core looks whether something changed. */

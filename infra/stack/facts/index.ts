@@ -1,4 +1,4 @@
-// Everything this Mac knows about eido with none of eido's processes asked (ADR 0024): one fact for
+// Everything this Mac knows about eido with none of eido's processes asked (ADR 0025): one fact for
 // each check that is the Mac's. The terminal doctor, the start and the supervisor's GET /setup all
 // come through here, so they cannot disagree.
 import { buildStackConfig, planeOf, type StackConfig } from "../config.ts"

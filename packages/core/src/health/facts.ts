@@ -13,7 +13,7 @@ import { SIMPLEFIN_CONNECTOR } from "../connectors/simplefin/config"
 import type { SyncRecord } from "../connectors/sync-status"
 import { THINGS_CONNECTOR } from "../connectors/things/sync"
 
-// What core knows about itself, as codes from eido's own declarations (ADR 0024). Counts at most:
+// What core knows about itself, as codes from eido's own declarations (ADR 0025). Counts at most:
 // never an address, a file, an account or a word of what was read.
 
 /** This many failed runs in a row are a problem; one or two are a bad moment. */

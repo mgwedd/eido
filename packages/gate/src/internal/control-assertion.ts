@@ -13,7 +13,7 @@ import type { CeremonyFailure, WebAuthnConfig } from "./webauthn"
 
 // The one check that says "the owner's device signed exactly this control change". The gate uses
 // it at every signed change, and the stack supervisor uses it again before it installs an update
-// (ADR 0024), so the two can never disagree about what a good signature is. It is pure: it reads no
+// (ADR 0025), so the two can never disagree about what a good signature is. It is pure: it reads no
 // database, so its caller must refuse a revoked key, a used approval and a stale one itself.
 
 /** The key that signed, as the `credentials` table stores it. */

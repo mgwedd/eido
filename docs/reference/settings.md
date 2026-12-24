@@ -14,7 +14,7 @@ How a setting is changed depends on where the process that reads it gets its env
 
 - **`stack.env`**: a file of `KEY=value` lines in the stack directory (mode 0600). It is written by `pnpm stack:setup`, by `llama use <id>` and by the supervisor settings endpoint; you can also edit it by hand. Only allowlisted keys are accepted, and an environment variable of the same name wins over the file. `pnpm stack:setup` repairs a file that cannot be read, and keeps a copy of it. Secrets never go in it: client secrets, the Bridge password and tokens stay in the gate vault, and the Auth0 values stay in `apps/web/.env.local`. A change applies when the process that reads it restarts.
 - **Supervisor settings endpoint**: `GET /settings` and `POST /settings` on the supervisor's local socket. A write must carry the current `expectedSha256` (otherwise `409 stale_settings`), each key is validated, and an empty value removes the key. No page in the web app writes settings in general. The gate reads the file for the Ask panel through `GET /settings/stack` on its data-plane listener: each key as set or unset, and a value only for a port, a flag, a count, a time of day or a fixed word (ADR 0015). The only gate caller is the Bridge pin flow, which writes `EIDO_BRIDGE_CERT_SHA256` after a signed approval.
-- **Refused by the API**: these keys can be written only by the local setup command, never through the settings endpoint: `EIDO_EVENTKIT_HELPER`, `EIDO_EVENTKIT_HELPER_SHA256`, `EIDO_PASS_CLI_PATH`, `EIDO_PASS_CLI_SHA256`, `EIDO_DEV_VAULT`, `EIDO_GATE_VAULT_FILE`, `EIDO_STACK_PLANE`, `EIDO_CORE_ROLE_PUBLIC_KEY`, and the five that say what the signature on an update is checked against (ADR 0024): `EIDO_GATE_DATA_DIR`, `EIDO_GATE_CONTROL_SOCKET`, `EIDO_TAILNET_HOST`, `EIDO_WEBAUTHN_ORIGIN` and `EIDO_WEBAUTHN_RP_ID`. Moving the gate between login and plane daemons is a host change, and the core role key decides who may write to core.
+- **Refused by the API**: these keys can be written only by the local setup command, never through the settings endpoint: `EIDO_EVENTKIT_HELPER`, `EIDO_EVENTKIT_HELPER_SHA256`, `EIDO_PASS_CLI_PATH`, `EIDO_PASS_CLI_SHA256`, `EIDO_DEV_VAULT`, `EIDO_GATE_VAULT_FILE`, `EIDO_STACK_PLANE`, `EIDO_CORE_ROLE_PUBLIC_KEY`, and the five that say what the signature on an update is checked against (ADR 0025): `EIDO_GATE_DATA_DIR`, `EIDO_GATE_CONTROL_SOCKET`, `EIDO_TAILNET_HOST`, `EIDO_WEBAUTHN_ORIGIN` and `EIDO_WEBAUTHN_RP_ID`. Moving the gate between login and plane daemons is a host change, and the core role key decides who may write to core.
 - **Shell environment only**: names that are not in the `stack.env` allowlist are read from the environment of the process that runs the code. The login agent passes only `PATH` and `EIDO_STACK_DIR`, so these work only for a stack or tool started from a shell that exports them.
 - **Set by the stack**: the stack computes the value and passes it to the child process; you do not set it.
 
@@ -87,7 +87,7 @@ The directory under `apps/web` the web app is served from.
 
 ### `EIDO_RUNNING_COMMIT`
 
-The commit the running web app was started from, shown in "Is eido healthy". A build whose files did not change comes from a cache, so the commit baked into it can be older than what runs. During an update the gate and core get it too, and name it in their answer to `GET /trial` (ADR 0024).
+The commit the running web app was started from, shown in "Is eido healthy". A build whose files did not change comes from a cache, so the commit baked into it can be older than what runs. During an update the gate and core get it too, and name it in their answer to `GET /trial` (ADR 0025).
 
 - Default: set by the stack, from the commit it records at each start.
 - Values: a git commit.
@@ -96,7 +96,7 @@ The commit the running web app was started from, shown in "Is eido healthy". A b
 
 ### `EIDO_TRIAL`
 
-`1` starts the gate or core as a trial of a new version (ADR 0024): it opens and migrates its database, checks its settings, answers `GET /trial` on its own loopback port with 503 to everything else, and does nothing more.
+`1` starts the gate or core as a trial of a new version (ADR 0025): it opens and migrates its database, checks its settings, answers `GET /trial` on its own loopback port with 503 to everything else, and does nothing more.
 
 - Default: unset, a live start.
 - Values: `1` or unset. Any other value stops the start, so a misspelled trial never goes live.

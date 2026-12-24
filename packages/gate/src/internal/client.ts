@@ -326,7 +326,7 @@ export function createAuditClient(options: IntentClientOptions): AuditClient {
   }
 }
 
-/** Tells the gate how core's own syncs are going, for the setup and the doctor (ADR 0024). */
+/** Tells the gate how core's own syncs are going, for the setup and the doctor (ADR 0025). */
 export type HealthClient = { report: (facts: readonly Fact[]) => Promise<void> }
 
 export function createHealthClient(options: IntentClientOptions): HealthClient {

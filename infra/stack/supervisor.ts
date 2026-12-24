@@ -10,7 +10,7 @@
 //   POST /models/fetch                    download a profile's model as a task GET /jobs reports
 //   GET  /settings, POST /settings        stack.env, with the file's SHA-256 a write must name
 //   GET  /login-item, POST /login-item    start at login: the login agent's plist, macOS only (#664)
-//   GET  /update, POST /update/look|again|start|seen   the update card (update/routes.ts, ADR 0024)
+//   GET  /update, POST /update/look|again|start|seen   the update card (update/routes.ts, ADR 0025)
 // Every other route is 404. Starts, stops and fetches run after the reply (202); GET /jobs shows
 // their progress. It parents nothing: core runs from its pid file as `pnpm stack:*` starts it, and
 // llama-server is launchd's job.

@@ -163,7 +163,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 ## Setup and the doctor
 
-- One list of declarations (`packages/schemas/src/setup/`, ADR 0024) says what each feature needs, how eido can tell that a step is done, and what is wrong and how to fix it. The Setup and Health pages, `pnpm stack:doctor`, `stack:gate connect` and Claude's `connector_health` all take their words from it.
+- One list of declarations (`packages/schemas/src/setup/`, ADR 0025) says what each feature needs, how eido can tell that a step is done, and what is wrong and how to fix it. The Setup and Health pages, `pnpm stack:doctor`, `stack:gate connect` and Claude's `connector_health` all take their words from it.
 - Three parts of eido answer its checks: the stack supervisor (the Mac, its programs and the network), the gate (sign-ins, signatures, keys, alerts) and Core (whether what was read went in). The answers are fixed codes with at most a count, a day or a company's name, never an address, a subject, a file or a folder.
 - Looking changes nothing and asks no outside service. The gate says how its last call to each one went, so after a restart it says nothing about a service until the first call.
 - One failed read is not reported. Three in a row are, and so is a sync that has not finished for more than twice its usual pace and an hour while the Mac was awake. When one cause explains several problems, only the cause is shown.
@@ -202,7 +202,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 ## Updates of eido
 
-- An update starts only when you approve it with a passkey, for the exact version the card shows. The approval runs out with the offer, after 30 minutes, and works once. Neither Ask nor Claude has a tool for it (`docs/adr/0024-in-app-updates.md`).
+- An update starts only when you approve it with a passkey, for the exact version the card shows. The approval runs out with the offer, after 30 minutes, and works once. Neither Ask nor Claude has a tool for it (`docs/adr/0025-in-app-updates.md`).
 - The gate checks your signature, and the supervisor that installs the update checks it again itself.
 - Before the new version goes live it is tried on eido's own databases, after a copy was made. During a trial it reads nothing from your accounts, sends nothing and takes no sign-in, so the app cannot reach it for about a minute. If the trial fails, the copy is put back and the old version starts. The copy is deleted as soon as the new version runs.
 - A version that eido went back from is offered again only when you press "Try it again".

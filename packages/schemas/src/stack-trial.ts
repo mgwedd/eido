@@ -1,6 +1,6 @@
 import type { StackTrial } from "./generated/types"
 
-// A trial start (ADR 0024): the updater starts the gate and core of a new version with
+// A trial start (ADR 0025): the updater starts the gate and core of a new version with
 // `EIDO_TRIAL=1` before it goes live. Each opens and migrates its database, checks its settings and
 // answers one question on its own loopback port. Nothing else of it runs.
 

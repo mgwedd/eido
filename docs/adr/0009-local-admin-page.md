@@ -91,7 +91,7 @@ A small process in `infra/stack` that runs as the owner. The gate runs no repo s
 
 - **What it owns.** The doctor checks (#625), model profiles (#628: list, use, and fetch as a tracked job), start, stop and restart, start at login (#629), and writes to `stack.env`.
 - **Its socket.** A Unix socket at mode 0600 in a 0700 directory that the owner owns. On Windows, a named pipe with an owner-only ACL (#455). No TCP.
-- **Its calls.** A fixed RPC set, HTTP over the socket. Bodies are validated on both sides with schemas from `@eido/schemas`: `stack-setup` (ADR 0024, in place of the first `stack-doctor-report`), `stack-job-status`, `stack-model-list` and `stack-settings`. Every other route is 404.
+- **Its calls.** A fixed RPC set, HTTP over the socket. Bodies are validated on both sides with schemas from `@eido/schemas`: `stack-setup` (ADR 0025, in place of the first `stack-doctor-report`), `stack-job-status`, `stack-model-list` and `stack-settings`. Every other route is 404.
 - **The gate is only a client.** It checks the tier, audits, calls the supervisor and returns the result. The supervisor never receives a token, a password or a vault handle. A compromised supervisor can lie about status or stop the stack. It cannot reach a credential or add authority.
 - **Jobs.** The supervisor is the `com.eido.stack` job, which already parents core and web through `supervise.ts`. `com.eido.gate` is its own job. **Stop** stops core and llama, and leaves the gate, the supervisor and web running, so the admin page stays reachable. Start and Restart reverse it.
 - **Settings.** Writes go through the supervisor with the file's SHA-256 as read: a changed file is refused. The gate audits first, with key names and a hash, never values. Secrets never go to `stack.env`.

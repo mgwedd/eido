@@ -29,7 +29,7 @@ import {
 } from "./signed"
 import type { Stored } from "./stored"
 
-// What the gate knows about its own state, for the guided setup and the doctor (ADR 0024): ids and
+// What the gate knows about its own state, for the guided setup and the doctor (ADR 0025): ids and
 // codes from eido's own declarations. It reads what the gate already has (health rows, signed
 // values, what it met since it started) and whether the vault holds a secret; it calls nobody, so
 // opening the page changes nothing and works while the internet is away.

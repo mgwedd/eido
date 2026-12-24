@@ -37,7 +37,7 @@ Read it with `@eido/schemas/vectors/approval-challenge-vectors.json`.
 
 ## Control challenge
 
-`control-challenge-vectors.json` holds the challenge the device signs for a signed control change (ADR 0005): a policy, a connector pin, an enrolment code or an app update (ADR 0024).
+`control-challenge-vectors.json` holds the challenge the device signs for a signed control change (ADR 0005): a policy, a connector pin, an enrolment code or an app update (ADR 0025).
 
 - `payload` is the RFC 8785 canonical JSON text the device was shown; `payloadHash` is its lowercase hex SHA-256.
 - `message` is the canonical JSON array `["eido.control.v1", purpose, target, approvalId, payloadHash, nonce]`.

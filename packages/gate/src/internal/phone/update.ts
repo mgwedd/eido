@@ -18,7 +18,7 @@ import type { SupervisorClient } from "../supervisor-client"
 import { invalid, jsonBody } from "./shared"
 import type { PhoneState } from "./types"
 
-// The update card's routes (ADR 0024). Reading, looking and closing the news need the session.
+// The update card's routes (ADR 0025). Reading, looking and closing the news need the session.
 // Installing needs the owner's signature over the exact offer: the gate verifies and audits it,
 // then hands it on, and the supervisor verifies it again before it starts anything.
 

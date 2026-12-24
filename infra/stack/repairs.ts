@@ -1,4 +1,4 @@
-// What eido can put right by itself (ADR 0024): each repair is safe to run twice and opens nothing.
+// What eido can put right by itself (ADR 0025): each repair is safe to run twice and opens nothing.
 // The app and `pnpm stack:doctor --fix` run one when asked. The supervisor's minute timer runs two
 // without asking: a crashed process (`heal`, cli.ts) and old versions. Serve routes that are gone wait
 // for the button, since nothing tells a route Tailscale lost from one the owner took away. None runs

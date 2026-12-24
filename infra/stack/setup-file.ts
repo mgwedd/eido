@@ -1,5 +1,5 @@
 // `setup.json` in the stack dir: what the person did about each setup step, and what eido repaired by
-// itself (ADR 0024). The supervisor and the terminal doctor write it; the gate only sees it through
+// itself (ADR 0025). The supervisor and the terminal doctor write it; the gate only sees it through
 // the supervisor's GET /setup. It holds ids, versions and times, never a value the person typed.
 // A file that cannot be read is moved aside, not fatal: steps a check can prove are noticed again,
 // and the rest are asked once more.

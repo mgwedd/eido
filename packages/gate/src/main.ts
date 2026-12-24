@@ -840,7 +840,7 @@ function policySource(config: GateConfig): {
 }
 
 /**
- * The gate's trial start (ADR 0024, `EIDO_TRIAL=1`): checks what a live start needs, answers
+ * The gate's trial start (ADR 0025, `EIDO_TRIAL=1`): checks what a live start needs, answers
  * `GET /trial` on the phone port, and does nothing else. It throws only when there is no port to
  * answer on.
  */

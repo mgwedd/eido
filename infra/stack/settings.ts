@@ -182,7 +182,7 @@ export const API_REFUSED_KEYS: ReadonlySet<string> = new Set([
   // Trusting a replacement key or clearing it changes who may write to core.
   "EIDO_CORE_ROLE_PUBLIC_KEY",
   // The supervisor holds an update's signature to the key in this database and to this address
-  // (ADR 0024), and asks the new gate over this socket whether its checkpoint holds.
+  // (ADR 0025), and asks the new gate over this socket whether its checkpoint holds.
   "EIDO_GATE_DATA_DIR",
   "EIDO_WEBAUTHN_ORIGIN",
   "EIDO_WEBAUTHN_RP_ID",

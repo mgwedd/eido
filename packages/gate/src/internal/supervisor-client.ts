@@ -80,7 +80,7 @@ export type SupervisorClient = {
   updateSeen: () => Promise<StackUpdate>
   /** Resolves on 202 once the supervisor has checked the owner's signature itself and begun. */
   startUpdate: (start: StackUpdateStart) => Promise<StackUpdate>
-  /** What the Mac knows by itself, for the guided setup and the doctor (ADR 0024). */
+  /** What the Mac knows by itself, for the guided setup and the doctor (ADR 0025). */
   setup: () => Promise<StackSetup>
   recordSetup: (record: SetupRecordRequest) => Promise<StackSetup>
   /** Resolves on 202: what reads the settings is started again afterwards. */

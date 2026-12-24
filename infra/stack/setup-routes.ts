@@ -1,4 +1,4 @@
-// The supervisor's part of the guided setup and the doctor (ADR 0024). The gate relays these for a
+// The supervisor's part of the guided setup and the doctor (ADR 0025). The gate relays these for a
 // signed-in owner and checks them first; they are checked again here, because this is where they act:
 //   GET  /setup           what this Mac knows by itself, what the person did, what eido repaired
 //   POST /setup/records   the person did a step, or left it for later

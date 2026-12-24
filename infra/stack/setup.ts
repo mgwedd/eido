@@ -1,4 +1,4 @@
-// The part of the first setup only a terminal can do (#625, ADR 0024), safe to run again at any
+// The part of the first setup only a terminal can do (#625, ADR 0025), safe to run again at any
 // point: eido's own keychain, and `stack.env` with what eido can work out by itself. It asks one
 // thing, the keychain's password, and only while eido cannot open the keychain by itself. Everything
 // else is a step in the app. The password goes from the terminal to `security` and never passes

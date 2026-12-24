@@ -26,7 +26,7 @@
 //              It puts no serve routes back that the owner took away (`routesMark`)
 //   heal       what the agent runs every minute after that: it starts again whatever crashed (a pid
 //              file whose process is gone; stop removes them), waiting longer after each try
-// `pnpm stack:update` (infra/update, ADR 0024): after a git pull, puts this checkout's commit in
+// `pnpm stack:update` (infra/update, ADR 0025): after a git pull, puts this checkout's commit in
 //   `<stackDir>/app/versions`, tries it, and only then changes over; going back is automatic. From
 //   then on every command here runs the installed version's code (update/hand-over.ts).
 //   restart    stops the installed version and starts it again on the build it has. In split mode and

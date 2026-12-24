@@ -58,7 +58,7 @@ export type { InferenceClient } from "./internal/inference/client"
 export { containsAddress, normalizeText } from "./internal/address"
 // How long the gate waits for core's answer to a remote question; core stops its work by then.
 export { ASK_TIMEOUT_MS } from "./internal/assistant/answers"
-// The stack supervisor checks an update's signature itself, with the gate's own check (ADR 0024).
+// The stack supervisor checks an update's signature itself, with the gate's own check (ADR 0025).
 export { verifyControlAssertion } from "./internal/control-assertion"
 export type {
   ControlAssertionFailure,

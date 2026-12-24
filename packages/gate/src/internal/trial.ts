@@ -25,7 +25,7 @@ import type { Vault } from "./vault/vault"
 import { checkWebAuthnConfig } from "./webauthn"
 import type { WebAuthnConfig } from "./webauthn"
 
-// The gate's trial start (ADR 0024). The updater runs it on the real database while the old
+// The gate's trial start (ADR 0025). The updater runs it on the real database while the old
 // version is stopped, and may put that database back afterwards, so a trial keeps nothing but the
 // migrations: every check is a read, or runs in a transaction that is rolled back. The live
 // start's parts that reach out (sockets, the egress proxy, the executor, push, the assistant link,

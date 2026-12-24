@@ -26,7 +26,7 @@ export const offerAgain = (): Promise<GateOutcome<unknown>> =>
 export const markSeen = (): Promise<GateOutcome<unknown>> =>
   callGate("/update/seen", anyJson, { body: {} })
 
-/** The control ceremony that approves one install (ADR 0024). */
+/** The control ceremony that approves one install (ADR 0025). */
 export const UPDATE_TARGET = "stack_update:install"
 
 export const isExpired = (offer: UpdateOffer, now: number): boolean =>

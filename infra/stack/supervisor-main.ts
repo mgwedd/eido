@@ -4,7 +4,7 @@
 // so launchd tries again after its throttle. Every minute after that it starts again whatever
 // crashed and makes the repairs that need nobody (`tend`, supervisor.ts); a stack stopped with
 // `stack:stop` stays stopped. An update that was cut off is finished before anything is started
-// (infra/update, ADR 0024).
+// (infra/update, ADR 0025).
 import { unlinkSync } from "node:fs"
 import { join } from "node:path"
 

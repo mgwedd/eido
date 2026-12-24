@@ -103,7 +103,7 @@ export type GateState = {
   messages?: MessagesReader
   /** The stack supervisor's client (ADR 0009); `GET /settings/stack` reads through it. */
   supervisor?: SupervisorClient
-  /** The gate's facts and core's, for the terminal's doctor (ADR 0024). */
+  /** The gate's facts and core's, for the terminal's doctor (ADR 0025). */
   facts?: () => Promise<readonly Fact[]>
   /** Keeps what core reports about its syncs. */
   coreFacts?: CoreFacts

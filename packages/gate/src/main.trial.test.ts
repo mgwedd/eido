@@ -48,7 +48,7 @@ import {
   runTrial,
 } from "./main"
 
-// The trial start (ADR 0024). A live start of the gate, step by step: unlocks the keychain, opens
+// The trial start (ADR 0025). A live start of the gate, step by step: unlocks the keychain, opens
 // and migrates the database, verifies the audit chain, holds the database to the protected
 // checkpoint (or writes the first one), loads the policy (audit rows), rejects waiting changes
 // with no writer and fails unstarted emails, makes the profile-audit and push keys, copies the

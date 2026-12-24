@@ -1,4 +1,4 @@
-// The update itself (ADR 0024), as steps over a Mac that is passed in (effects.ts has the real
+// The update itself (ADR 0025), as steps over a Mac that is passed in (effects.ts has the real
 // one). Three rules hold wherever it is cut off:
 // - The journal says what is about to happen before it happens, so the next run knows the worst.
 // - `current` and the databases belong together before anything is started. Until the new version

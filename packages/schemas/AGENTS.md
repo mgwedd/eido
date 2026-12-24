@@ -10,7 +10,7 @@
 
 ## Adding a feature to the setup and the doctor
 
-`src/setup` says once what each feature needs and what can go wrong (ADR 0024). The setup, health and update cards, the terminal doctor and the iPhone app all draw from it, so a feature brings no wizard, no "is it set up?" screen and no troubleshooting text of its own.
+`src/setup` says once what each feature needs and what can go wrong (ADR 0025). The setup, health and update cards, the terminal doctor and the iPhone app all draw from it, so a feature brings no wizard, no "is it set up?" screen and no troubleshooting text of its own.
 
 1. Write `src/setup/features/<feature>.ts` with `defineFeature`; `proton-mail.ts` is a full example. Add one line to `features/index.ts`, in the place a person should meet it.
 2. Say in `facts.ts` (`CHECK_SOURCE`) which part answers each check, and report it there with `fact("<check>", "<code>")`. A code without words does not compile. A connection uses `connection()` and `sync()` from `features/shared.ts`, so the gate and core report it like every other.

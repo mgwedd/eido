@@ -45,7 +45,7 @@ export default defineConfig({
         ...(process.platform === "win32"
           ? [
               "backup/**/*.ts", // macOS-only backup via launchd/Keychain (#629)
-              "update/**/*.ts", // Windows updates in place: no versions, links or runner there (ADR 0024)
+              "update/**/*.ts", // Windows updates in place: no versions, links or runner there (ADR 0025)
               "stack/supervisor-server.ts", // Unix domain sockets not supported on Windows (ADR 0003)
             ]
           : []),

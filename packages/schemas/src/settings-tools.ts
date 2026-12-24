@@ -1,7 +1,7 @@
 /**
  * Settings toolkit capabilities that never exist, whatever is configured or signed (ADR 0015;
  * ADR 0009 keeps permission-override writes off the phone listener, ADR 0023 lets no tool change
- * who gets what, ADR 0024 lets only the owner's passkey install an update of eido, and the
+ * who gets what, ADR 0025 lets only the owner's passkey install an update of eido, and the
  * invariants rule out money movement and permanent deletes). This is what
  * the owner is shown; `isForbiddenSettingsTool` refuses every other name for the same things.
  */

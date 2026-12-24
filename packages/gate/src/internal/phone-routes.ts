@@ -161,7 +161,7 @@ import type { PhoneState } from "./phone/types"
 // 404 before any session check, so the control socket's routes (policy; #78) and the data
 // plane's routes do not exist here, signed in or not. Revoking a passkey here (#1229) is a signed
 // control change, and never revokes the last passkey: that stays on the control socket. The stack admin routes (`/admin/*`,
-// #659) relay the stack supervisor; see admin-routes.ts. App updates (`/update/*`, ADR 0024) are offered and
+// #659) relay the stack supervisor; see admin-routes.ts. App updates (`/update/*`, ADR 0025) are offered and
 // installed by the supervisor, and only for the owner's signature. Issuing an enrolment code from the
 // web app (`/admin/enrolment-codes`, #660) is a signed control change. The one
 // exception is the allowed-folder list (`GET /file-roots`, #574), served beside the signed
@@ -649,7 +649,7 @@ function route(
             now
           )
       )
-    // App updates (ADR 0024): the supervisor's offer, and one signature that installs it.
+    // App updates (ADR 0025): the supervisor's offer, and one signature that installs it.
     case "/update":
       return updateRoute(state)
     case "/update/look":

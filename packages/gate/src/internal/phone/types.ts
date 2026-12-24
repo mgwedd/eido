@@ -66,7 +66,7 @@ export type PhoneState = {
   passCommands?: PassCommandStates
   /** Reads the owner's signed Proton Drive folders (ADR 0022). */
   drive?: DriveReader
-  /** What the gate has met since it started, for the doctor (ADR 0024). */
+  /** What the gate has met since it started, for the doctor (ADR 0025). */
   seen?: Seen
   /** The gate's facts and core's, for the guided setup and the doctor. */
   facts?: () => Promise<readonly Fact[]>

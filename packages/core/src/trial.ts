@@ -7,7 +7,7 @@ import type { LoopbackHost } from "./api/listen"
 import { createApiServer } from "./api/server"
 import { dataSchemaVersion } from "./ledger/db"
 
-// Core's trial start (ADR 0024). The updater runs it on the real database while the old version is
+// Core's trial start (ADR 0025). The updater runs it on the real database while the old version is
 // stopped, and may put that database back afterwards. It opens and migrates the index and the
 // ledger and checks the settings. The data plane itself (`runDataPlane`: connectors, timers, model
 // calls, the assistant's jobs, the stores that make their own tables) is not started at all.

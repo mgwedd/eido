@@ -185,7 +185,7 @@ function connect(gate: FakeGate, fenced = false) {
 }
 
 describe("gate settings toolkit", () => {
-  it("offers Ask no tool that can look for, approve or start an update of eido (ADR 0024)", async () => {
+  it("offers Ask no tool that can look for, approve or start an update of eido (ADR 0025)", async () => {
     const tools = await connect(fakeGate({})).listTools()
     expect(tools.map((tool) => tool.name)).toContain("stack_settings_read")
     expect(JSON.stringify(tools)).not.toMatch(
