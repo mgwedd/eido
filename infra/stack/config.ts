@@ -155,6 +155,8 @@ export const PASS_THROUGH = {
     "EIDO_EXTRACTION_BACKFILL_CONFIG",
     // How many hours apart core asks Google Drive what changed (ADR 0014).
     "EIDO_DRIVE_CHECK_HOURS",
+    // How many minutes apart core reads Things.
+    "EIDO_THINGS_SYNC_MINUTES",
     // SimpleFIN read window in days and the local HH:MM daily sync time. They act only once
     // EIDO_SIMPLEFIN_PROXY_URL is set, which the stack does when EIDO_GATE_SIMPLEFIN=1 (#936).
     "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",

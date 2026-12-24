@@ -422,6 +422,15 @@ How many hours apart core asks Google Drive what changed. A question to Ask also
 - Change: `stack.env` (restart).
 - Risk: low. One check is one request for up to 1,000 changes.
 
+### `EIDO_THINGS_SYNC_MINUTES`
+
+How many minutes apart core reads your Things to-dos. The morning brief, a question to Ask and the request box also read them first when the last read is over 2 minutes old, and so does the Mac waking up.
+
+- Default: 10.
+- Values: a positive integer.
+- Change: `stack.env` (restart).
+- Risk: low. One read starts five scripts on the Mac and writes five audit rows.
+
 ### `EIDO_SIMPLEFIN_PROXY_URL`
 
 Where core reaches the SimpleFIN read proxy. SimpleFIN sync and its settings act only once this is set.
