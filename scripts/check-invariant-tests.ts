@@ -175,7 +175,7 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   ],
   [
     "packages/gate/src/internal/access/carried.test.ts",
-    "invariant: ends once the owner has rules of their own, signed or taken from nothing on offer",
+    "invariant: ends once the owner signs rules, and not because they took nothing on offer",
   ],
   [
     "packages/gate/src/internal/access/upgrade.test.ts",

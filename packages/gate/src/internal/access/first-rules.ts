@@ -178,7 +178,7 @@ export type FirstRules = {
   rules: GateAccessRules
   /**
    * The to-do changes that did more than their line can say, each with what it did. The owner set
-   * every tool apart, and none of that is lost before they choose (`decisions/places.ts`).
+   * every tool apart, and none of that is lost before they sign rules (`decisions/places.ts`).
    */
   carried: CarriedActs
 }
