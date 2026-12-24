@@ -38,8 +38,7 @@ describeStates("What eido did: the record", [
     state: "empty",
     render: list({ status: "ready", entries: [], cursor: null, more: "idle" }),
     role: "status",
-    message:
-      "Nothing done yet. Turn on Show what it read to see what eido looked at.",
+    message: "Nothing done yet.",
   },
   {
     state: "empty with reads shown",

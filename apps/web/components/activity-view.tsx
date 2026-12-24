@@ -395,9 +395,7 @@ function ActivityBody({
   if (state.entries.length === 0)
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        {view === "all"
-          ? "Nothing yet."
-          : "Nothing done yet. Turn on Show what it read to see what eido looked at."}
+        {view === "all" ? "Nothing yet." : "Nothing done yet."}
       </p>
     )
   return (

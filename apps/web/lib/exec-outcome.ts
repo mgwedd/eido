@@ -91,7 +91,7 @@ export const isAltered = (item: { code?: string }): boolean =>
 /** One line per outcome where the reply gives no reason; the list of what did not run says more (`not-run-copy.ts`). */
 export const OUTCOME_TEXT: Readonly<Record<NotRun, string>> = {
   refused: "The gate refused it. Nothing was sent.",
-  failed: "It did not go through. Activity says why and what to do.",
+  failed: "It did not go through. What eido did says why and what to do.",
   unknown:
     "Eido can't tell whether this went through. Check the service it was sent to. Eido won't send it again.",
 }
