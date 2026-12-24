@@ -36,12 +36,16 @@ describe("cleanDetails", () => {
   })
 
   it("gives one person one number, by full or first name", () => {
-    const [dana] = find("Dana Whitlock called. I asked Dana to wait.")
+    const [dana] = find("Then Dana Whitlock called. I asked Dana to wait.")
     expect(dana).toMatchObject({ n: 1, value: "Dana Whitlock" })
     expect(dana?.spans).toEqual([
-      { from: 0, to: 13 },
-      { from: 30, to: 34 },
+      { from: 5, to: 18 },
+      { from: 35, to: 39 },
     ])
+    const names = [{ type: "Person" as const, value: "Dana Whitlock" }]
+    expect(
+      find("Dana Whitlock called. I asked Dana to wait.", { names })
+    ).toHaveLength(1)
   })
 
   it("hides a name everywhere once it is found, also at the start of a sentence", () => {
@@ -182,6 +186,7 @@ describe("cleanDetails", () => {
     for (const text of [
       "I met Dana Whitlock today. We sat near Dana.",
       "I think Robin Vale is in. I am staying at Robin Vale's house.",
+      "I saw Dana. I stayed near Dana Whitlock last week.",
     ]) {
       const found = find(text)
       expect(found.filter((one) => one.type === "Place")).toEqual([])
@@ -189,6 +194,20 @@ describe("cleanDetails", () => {
         /Dana|Robin/
       )
     }
+  })
+
+  it("does not take the start of a sentence for a part of a name", () => {
+    for (const text of [
+      "Told Dana about the boat. I think Dana will pay.",
+      "Meeting Dana was good. I like Dana.",
+      "Dana Point is nice. I asked Dana.",
+    ])
+      expect(find(text).at(-1)?.value).toBe("Dana")
+  })
+
+  it("hides the same words at once, whatever they were found as", () => {
+    const found = find("Account 555-0142 is mine. Call 555-0142.")
+    expect(new Set(found.map((one) => one.at)).size).toBe(1)
   })
 
   it("reads many names that are one name to it quickly", () => {

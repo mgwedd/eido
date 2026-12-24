@@ -20,17 +20,39 @@ const HOST =
  * character codes or with "\" inside it is only there to get past a check like this one.
  */
 const ACTIVE: readonly RegExp[] = [
-  /<[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?[\s/][^<>]*=/iu,
   /<(?:script|style|form|svg|math|base|link|meta|iframe|object|embed|template|xmp|!\[|\?)/iu,
-  /=[^\n]{0,300}?\b(?:image|hyperlink|webservice|import(?:xml|html|data|feed|range))\s{0,20}\(/iu,
+  /\b(?:hyperlink|webservice|encodeurl|import(?:xml|html|data|feed|range))\s{0,20}\(/iu,
   /&(?:colon|sol|period|commat|bsol|num|quest|equals|percnt|tab|newline|lpar|rpar|lsqb|lbrack|rsqb|rbrack|lcub|lbrace|rcub|rbrace|lowbar|dash|hyphen)\b/iu,
   /\\[:@]|:\\?\/\\\/|:\\\/\//u,
 ]
+const TAG = /<[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?(?=[\s/])/giu
+const IMAGE = /\bimage\s{0,20}\(/iu
+/** A cell that starts with a sign is a formula to a spreadsheet. */
+const FORMULA = /(?:^|[\t\n,;|"'])[ \t]{0,20}[=+@-](?=\S)/u
+
+/** Whether some tag has an attribute: a "=" before the tag's end, whatever stands between. */
+function hasAttributes(text: string): boolean {
+  let equals = -1
+  let end = -1
+  for (const { index } of text.matchAll(TAG)) {
+    if (equals < index) equals = text.indexOf("=", index)
+    if (equals === -1) return false
+    if (end !== Infinity && end < index) {
+      const next = text.indexOf(">", index)
+      end = next === -1 ? Infinity : next
+    }
+    if (equals < end) return true
+  }
+  return false
+}
+
 const CODE = /&#(?:x([0-9a-f]{1,8})|(\d{1,8}))/giu
 
 function isActive(text: string): boolean {
   return (
     ACTIVE.some((pattern) => pattern.test(text)) ||
+    hasAttributes(text) ||
+    (IMAGE.test(text) && FORMULA.test(text)) ||
     [...text.matchAll(CODE)].some(([, hex, decimal]) => {
       const code = hex === undefined ? Number(decimal) : parseInt(hex, 16)
       // Quotes, dashes and the signs that a page must write as codes are ordinary.
@@ -147,41 +169,66 @@ function zonesOf(text: string): Zone[] {
 /** What stands before a place, back to the last space; undefined when that is too far. */
 function wordBefore(text: string, at: number): string | undefined {
   for (let from = at; ; from--) {
-    if (from === 0 || /[\t\n\r ]/.test(text.charAt(from - 1)))
+    if (from === 0 || /[\t\n ]/.test(text.charAt(from - 1)))
       return text.slice(from, at)
     if (at - from > RUN) return undefined
   }
 }
 
 const PLAIN_TAG = /^[\s\S]*<\/?[a-z][a-z0-9]{0,20}\/?>/iu
-/** A mail address is over at a sign that lists use, unless a web address runs through it. */
-const MAIL_OVER = /^[^/\\?]*@[\p{L}\p{N}.-]{1,253}["|;,<]/u
+/** A mail address in a list or a table, with the sign that ends it still to come. */
+const LISTED_MAIL =
+  /(?:^|["|;,({[<>])([\p{L}\p{N}._+-]{1,64})@[\p{L}\p{N}.-]{1,253}(?=["|;,<\])])/u
+
+/** Whether an address has started in what stands before a detail and still goes on there. */
+function startsAddress(before: string): boolean {
+  let left = before
+  const isAddress = (one: string) =>
+    [one, unescaped(one)].some(
+      (form) =>
+        /[\p{L}\p{N}]@|:[/\\]|[/\\]{2}|www\.|%[0-9A-F]{2}/iu.test(form) ||
+        SCHEME.test(form) ||
+        HOST.test(form)
+    )
+  // Each mail address that a list has ended is over, as long as no address ran into it.
+  for (;;) {
+    const mail = LISTED_MAIL.exec(left)
+    if (mail === null) return isAddress(left)
+    const name = mail[1] ?? ""
+    const start = mail.index + mail[0].indexOf(`${name}@`)
+    if (isAddress(left.slice(0, start)) || /^www\./iu.test(name)) return true
+    left = left.slice(mail.index + mail[0].length)
+  }
+}
+
+/** How much of what stands after a detail is read. A word that goes on past it is refused. */
+const AFTER = 300
 
 /** Whether what stands against a detail makes an address of the two. */
 function makesAddress(before: string, after: string): boolean {
-  const left = plainForm(before).replace(PLAIN_TAG, "").replace(MAIL_OVER, "")
-  // Only letters, digits and a few signs right after a detail can be one address with it.
+  if (startsAddress(plainForm(before).replace(PLAIN_TAG, ""))) return true
+  // Only letters, digits and the signs of a mail name right after a detail can join it.
   const right = plainForm(after)
-  const [joined = ""] = /^[\p{L}\p{N}._%+~-]*/u.exec(right) ?? []
-  const next = right.slice(joined.length)
+  const [name = ""] = (before.endsWith("<")
+    ? /^[^\s@<>"(),:;[\\\]]*/u
+    : /^[\p{L}\p{N}._%+~!#$&'*/=?^`{}-]*/u
+  ).exec(right) ?? [""]
+  const next = right.slice(name.length)
+  const [site = ""] = /^[\p{L}\p{N}._%+~-]*/u.exec(right) ?? []
   return (
-    [left, unescaped(left)].some(
-      (one) =>
-        /[\p{L}\p{N}]@|:[/\\]|[/\\]{2}|www\.|%[0-9A-F]{2}/iu.test(one) ||
-        SCHEME.test(one) ||
-        HOST.test(one)
-    ) ||
+    name.length > AFTER - 20 ||
     /^(?:\\?@[\p{L}\p{N}[]|:\/\/)/u.test(next) ||
-    /%[0-9A-F]{2}/iu.test(joined) ||
+    /%[0-9A-F]{2}/iu.test(name) ||
     // "Dana.He left" lacks a space; "Dana.evil.example" is a site.
     /\.[\p{L}\p{N}-]{1,63}\.(?:\p{L}{2}|xn--)|[\p{L}\p{N}_-]\.(?:\p{L}{2}|xn--)/iu.test(
-      joined.replace(/^\.(?=\p{L}+$)/u, "")
+      site.replace(/^\.(?=\p{L}+$)/u, "")
     )
   )
 }
 
-const WHOLE_BEFORE = new RegExp(`(?:^|[(<["'|])${SCHEMES}:$`, "iu")
-const WHOLE_AFTER = /^(?:$|[\s)>"'\]|]|[.,;](?:\s|$))/u
+/** "mailto:" right before a detail, with nothing but a bracket or a quote before that. */
+const WHOLE_BEFORE = /(?:^|[(<["'|])((?:mailto|tel|sms):)$/iu
+const WHOLE_AFTER = /^[)>"'\]|.,;]{0,8}(?:[\t\n ]|\r\n|$)/u
 
 /** Answers, for places given in order, whether each is part of an address. */
 export function inAddresses(
@@ -196,13 +243,27 @@ export function inAddresses(
   return places.map(({ from, to }) => {
     const before = wordBefore(text, from)
     if (before === undefined) return true
-    // "mailto:" and one detail: the address is the owner's own, whole, and tells nobody else.
-    if (WHOLE_BEFORE.test(before) && WHOLE_AFTER.test(text.slice(to, to + 2)))
-      return false
+    const after = text.slice(to, to + AFTER)
+    // "mailto:" and one detail: the address is the owner's own, whole, and tells nobody else. It is
+    // that only when no other address holds it and nothing else stands in its brackets.
+    const [, scheme] = WHOLE_BEFORE.exec(before) ?? []
+    if (scheme !== undefined && WHOLE_AFTER.test(after)) {
+      const start = from - scheme.length
+      if (
+        !startsAddress(plainForm(before.slice(0, -scheme.length))) &&
+        zones.every(
+          (zone) =>
+            zone.to <= from ||
+            zone.from >= from ||
+            (zone.from === start && zone.to <= to + 1)
+        )
+      )
+        return false
+    }
     for (let zone = zones[next]; zone !== undefined && zone.from < from;) {
       reach = Math.max(reach, zone.to)
       zone = zones[++next]
     }
-    return reach > from || makesAddress(before, text.slice(to, to + 300))
+    return reach > from || makesAddress(before, after)
   })
 }

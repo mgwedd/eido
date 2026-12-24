@@ -31,13 +31,23 @@ export function newLetters(
   pick: (below: number) => number
 ): string | undefined {
   const upper = text.toUpperCase()
+  // Every combination that is a taken one, or one letter away from it.
+  const near = new Set(
+    taken.flatMap((other) =>
+      [0, 1, 2].flatMap((at) =>
+        [...ALPHABET].map(
+          (letter) => other.slice(0, at) + letter + other.slice(at + 1)
+        )
+      )
+    )
+  )
   const free: string[] = []
   const unsaid: string[] = []
   for (const a of ALPHABET)
     for (const b of ALPHABET)
       for (const c of ALPHABET) {
         const letters = a + b + c
-        if (taken.some((other) => lettersApart(letters, other) < 2)) continue
+        if (near.has(letters)) continue
         free.push(letters)
         if (!upper.includes(letters)) unsaid.push(letters)
       }

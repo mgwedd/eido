@@ -62,6 +62,7 @@ const ACCOUNT_WORD =
   /^(?:account|acct|card|policy|routing|iban|member|membership)\b/iu
 const IBAN = /^[A-Z]{2}\d{2}[ ]?[A-Z0-9]{4}/u
 const PLACE_BEFORE = /\b(?:in|at|near|outside|behind)\s$/iu
+const STARTS_SENTENCE = /(?:^|[.!?\n]["')\]]{0,3}\s{0,4})$/u
 const STARTS_CAPITAL = /^\p{Lu}/u
 const DATE_WORD =
   /^(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|today|tonight|tomorrow|yesterday|this|next|last)/iu
@@ -312,9 +313,8 @@ function asPeople(raw: string, pieces: readonly Piece[]): Piece[] {
       for (const key of keysOf(piece)) people.set(key, piece)
   return pieces.map((piece) => {
     if (piece.loose === undefined) return piece
-    const same = keysOf(piece).map((key) => people.get(key))
-    const [first] = same
-    return first !== undefined && same.every((one) => one !== undefined)
+    const [first] = keysOf(piece).flatMap((key) => people.get(key) ?? [])
+    return first !== undefined
       ? { ...piece, kind: "people", type: first.type }
       : piece
   })
@@ -412,11 +412,22 @@ export function cleanDetails(
 
   // "Dana" is "Dana Whitlock" when only one full name in the text fits.
   const full = new Map<string, Map<string, string>>()
+  const confirmed = new Set(
+    (options.names ?? []).map((name) => fold(name.value))
+  )
   for (const piece of all) {
     if (piece.type !== "Person") continue
     const value = raw.slice(piece.from, piece.to).replace(/\s+/gu, " ")
     if (!value.includes(" ")) continue
     const key = fold(value)
+    // "Told Dana" at the start of a sentence looks like a full name and is none.
+    if (
+      STARTS_SENTENCE.test(
+        raw.slice(Math.max(0, piece.from - 8), piece.from)
+      ) &&
+      !confirmed.has(key)
+    )
+      continue
     for (const word of key.split(" ")) {
       const held = full.get(word) ?? new Map<string, string>()
       full.set(word, held.set(key, value))
@@ -483,5 +494,13 @@ export function cleanDetails(
       detail.at = index * 100 + Math.ceil(((i + 1) * 100) / own.length)
     })
   })
+  // The same words found as two kinds are hidden together, so neither gives the other away.
+  const first = new Map<string, number>()
+  for (const { kind, value, at } of details)
+    if (kind !== "secret" && kind !== "sensitive")
+      first.set(fold(value), Math.min(at, first.get(fold(value)) ?? at))
+  for (const detail of details)
+    if (detail.kind !== "secret" && detail.kind !== "sensitive")
+      detail.at = first.get(fold(detail.value)) ?? detail.at
   return details
 }
