@@ -471,7 +471,7 @@ describe("the email rules", () => {
     expect(state).toBe("pending")
     expect(m.gmail.sent).toEqual([])
     expect(m.note(id)).toContain(
-      "Eido hasn't asked you about a domain it goes to before."
+      "Check that Business or Personal is right for each domain, and choose Edit if it isn't. Eido keeps your answer when you approve. You haven't confirmed how Eido counts a domain it goes to."
     )
     expect(next).not.toMatch(/approved an email|first|rule/)
     expect(JSON.stringify(await m.status(id))).not.toContain("first")
@@ -547,7 +547,7 @@ describe("the email rules", () => {
     )
     if (!edited.ok) throw new Error(edited.code)
     // The reason it waited may not hold for the edited one.
-    expect(m.note(edited.intentId)).not.toContain("Check that business")
+    expect(m.note(edited.intentId)).not.toContain("You haven't confirmed")
     m.approve(edited.intentId)
     await m.execute(edited.intentId)
     expect(m.gmail.sent).toHaveLength(1)
@@ -778,7 +778,7 @@ describe("how eido counts a domain", () => {
     const m = await made("rules", { business: "any" })
     const first = await m.email()
     expect(first.state).toBe("pending")
-    expect(m.note(first.id)).toContain("Check that business or personal")
+    expect(m.note(first.id)).toContain("You haven't confirmed how")
     // Neither a card that only waits nor one they turned down is an answer.
     expect((await m.email({ subject: "Two" })).state).toBe("pending")
     decidePending(m.s.db, first.id, "rejected", "approver", {})
@@ -843,7 +843,6 @@ describe("how eido counts a domain", () => {
     } as const
     for (const [kinds, args] of [
       [{ ...shown, "gmail.com": "business" }, {}],
-      [{ ...shown, "gmail.com": "personal" }, {}],
       [{ ...shown, "example.com": "provider" }, {}],
       [{ ...shown, "example.org": "business" }, {}],
       [{ ...shown, "example.org": "business" }, { to: ["ada@example.org"] }],
@@ -890,6 +889,104 @@ describe("how eido counts a domain", () => {
     if (!own.ok) throw new Error(own.code)
     m.approve(own.intentId)
     expect(confirmedDomains(m.s.db).size).toBe(0)
+  })
+
+  it("does not let a card changed before the correction undo it", async () => {
+    const m = await made("rules", { business: "any" })
+    const flipped = editedId(
+      correct(
+        m,
+        editedId(
+          correct(m, (await m.email({ subject: "A" })).id, {
+            "example.com": "personal",
+          })
+        ),
+        { "example.com": "business" }
+      )
+    )
+    m.approve(
+      editedId(
+        correct(m, (await m.email({ subject: "B" })).id, {
+          "example.com": "personal",
+        })
+      )
+    )
+    m.approve(flipped)
+    expect([...confirmedDomains(m.s.db)]).toEqual([["example.com", "personal"]])
+  })
+
+  it("goes by the order the owner answered in, not by the clock", async () => {
+    const m = await made("rules", { business: "any" })
+    m.approve((await m.email({ subject: "A" })).id)
+    vi.setSystemTime(START - 5 * HOUR)
+    m.approve(
+      editedId(
+        correct(m, (await m.email({ ...EMAIL, bcc: ["bea@gmail.com"] })).id, {
+          "example.com": "personal",
+        })
+      )
+    )
+    expect(confirmedDomains(m.s.db).get("example.com")).toBe("personal")
+  })
+
+  it("takes a personal domain's subdomains with it, until the owner says otherwise of one", async () => {
+    const m = await made("rules", { business: "any" })
+    const sub = ["ada@mail.example.com"]
+    m.approve((await m.email({ to: sub })).id)
+    expect((await m.email({ to: sub, subject: "Two" })).state).toBe("executed")
+    m.approve(
+      editedId(correct(m, (await m.email()).id, { "example.com": "personal" }))
+    )
+    const held = await m.email({ to: sub, subject: "Three" })
+    expect(held.state).toBe("pending")
+    expect(domains(m, held.id)).toEqual([
+      { domain: "mail.example.com", kind: "personal" },
+    ])
+    m.approve(editedId(correct(m, held.id, { "mail.example.com": "business" })))
+    expect((await m.email({ to: sub, subject: "Four" })).state).toBe("executed")
+    expect((await m.email({ subject: "Five" })).state).toBe("pending")
+  })
+
+  it("sends an email the owner moved to another domain, or took the copies off", async () => {
+    const m = await made()
+    const { id } = await m.email({ cc: ["bea@example.com"] })
+    const moved = editedId(
+      correct(m, id, {}, { to: ["ada@example.org"], cc: [], bcc: [] })
+    )
+    m.approve(moved)
+    expect(await m.execute(moved)).toMatchObject({ ok: true })
+    expect(m.gmail.sent[0]).toContain("To: ada@example.org")
+    expect(m.gmail.sent[0]).not.toContain("bea@example.com")
+  })
+
+  it("knows an email again after the owner changed how its domain counts, and tells nobody", async () => {
+    const m = await made()
+    const waiting = await m.email({ subject: "Waits" })
+    const lost = await m.email()
+    m.gmail.answer = () => new Response("", { status: 503 })
+    m.approve(lost.id)
+    await m.execute(lost.id)
+    m.approve(
+      editedId(
+        correct(m, (await m.email({ subject: "Other" })).id, {
+          "example.com": "personal",
+        })
+      )
+    )
+    expect(await m.email()).toMatchObject({ id: lost.id, duplicate: true })
+    expect(await m.email({ subject: "Waits" })).toMatchObject({
+      id: waiting.id,
+      duplicate: true,
+    })
+  })
+
+  it("says on every card with a new domain that approving answers for it", async () => {
+    const m = await made()
+    const note = "Eido keeps your answer when you approve."
+    const first = await m.email()
+    expect(m.note(first.id)).toContain(note)
+    m.approve(first.id)
+    expect(m.note((await m.email({ subject: "Two" })).id)).not.toContain(note)
   })
 
   it("reads an answer only from a payload the signature covers", async () => {

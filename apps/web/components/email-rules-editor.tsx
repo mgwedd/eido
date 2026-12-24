@@ -90,9 +90,9 @@ export function EmailRulesEditor({
             </p>
           ) : null}
           <FieldDescription>
-            A domain Eido hasn&apos;t shown you waits. The first email there
-            says whether Eido counts it as business or personal, and you can
-            change that before you approve.
+            A domain you haven&apos;t confirmed waits, unless you list it under
+            Always OK. The first email there says whether Eido counts it as
+            business or personal, and you can change that before you approve.
           </FieldDescription>
         </Field>
         <Field orientation="horizontal" className="min-h-11">

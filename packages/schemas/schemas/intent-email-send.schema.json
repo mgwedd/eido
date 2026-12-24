@@ -35,6 +35,7 @@
           "kind": {
             "type": "string",
             "enum": ["business", "personal", "provider"],
+            "maxLength": 20,
             "description": "`provider` is a mail provider, or a name eido cannot read: always personal, and the owner cannot change it."
           }
         },

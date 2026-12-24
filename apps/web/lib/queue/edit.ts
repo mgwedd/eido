@@ -459,19 +459,20 @@ export function buildEditedIntent(
     if (text === "" && removedWhenEmpty(field)) delete args[field.key]
     else args[field.key] = convert(field, text, { args: parsed.args, allDay })
   }
-  if (parsed.whole["recipientDomains"] === undefined)
-    return { ...parsed.whole, ...account, args }
-  const domains = stillUsed(
-    recipientDomains(parsed.whole["recipientDomains"]),
-    args
-  ).map((entry) => {
+  const { recipientDomains: shown, ...whole } = parsed.whole
+  const domains = stillUsed(recipientDomains(shown), args).map((entry) => {
     const picked = values[`${DOMAIN_KEY}${entry.domain}`]
     return entry.kind !== "provider" &&
       (picked === "business" || picked === "personal")
       ? { ...entry, kind: picked }
       : entry
   })
-  return { ...parsed.whole, ...account, recipientDomains: domains, args }
+  return {
+    ...whole,
+    ...account,
+    ...(domains.length === 0 ? {} : { recipientDomains: domains }),
+    args,
+  }
 }
 
 /** True when the field's value differs from what the card shows. */

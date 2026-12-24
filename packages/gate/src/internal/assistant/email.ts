@@ -184,31 +184,33 @@ export async function proposeEmail(
   const { args, account } = draftOf(rawArgs)
   const sender = chosenSender((await context.mailSenders?.()) ?? [], account)
   if ("outcome" in sender) return sender
-  const intent = {
+  const counted = () => ({
     kind: "email.send" as const,
     connector: sender.connector,
     from: sender.address,
     recipientDomains: recipientDomains(context.db, args),
     args,
-  }
-  const hash = payloadHash(intent)
+  })
   if (sender.connector === GMAIL_CONNECTOR) {
     // The executor sends only a message that reads back as exactly what was signed, so one that
     // would not is refused now and not after the owner approved it.
-    const built = await gmailSendWriter.buildRequest(intent)
+    const written = counted()
+    const built = await gmailSendWriter.buildRequest(written)
     const back = await gmailSendWriter
       .intentFromRequest(built, sender.connector)
       .catch(() => undefined)
-    if (back === undefined || payloadHash(back) !== hash)
+    if (back === undefined || payloadHash(back) !== payloadHash(written))
       return {
         outcome: "refused",
         message:
           "this text cannot be sent exactly as written; use simpler characters or shorter lines",
       }
   }
+  // Counted again now: nothing waits between here and storing it, so the owner's answer holds.
+  const intent = counted()
   const twin = recentRemoteTwin(
     context.db,
-    hash,
+    intent,
     new Date(context.now() - DAY_MS).toISOString()
   )
   if (twin !== undefined)

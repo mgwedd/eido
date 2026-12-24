@@ -17,7 +17,9 @@ import type {
 import {
   decidedBefore,
   HOLD_WORDS,
+  NEW_DOMAIN_NOTE,
   domainsProblem,
+  hasNewDomain,
   recipientDomains,
   judgeEmail,
   withoutHold,
@@ -584,17 +586,43 @@ export function remoteIntentStatus(
   }
 }
 
-/** The oldest pending remote intent with this payload hash. */
+/**
+ * What makes a proposal the same as another. How eido counts an email's domains is the owner's
+ * answer and not part of what was proposed, so a changed answer makes no second email of it.
+ */
+function proposalHash(intent: Intent): string {
+  if (intent.kind !== "email.send") return payloadHash(intent)
+  const { kind, connector, from, sensitivity, args } = intent
+  return payloadHash({
+    kind,
+    ...(connector === undefined ? {} : { connector }),
+    ...(from === undefined ? {} : { from }),
+    ...(sensitivity === undefined ? {} : { sensitivity }),
+    args,
+  })
+}
+
+/** Whether a row, with its payload, holds the same proposal. */
+const isSameProposal = (intent: Intent) => {
+  const hash = proposalHash(intent)
+  return (row: Record<string, unknown>) => {
+    const other = validateIntent(JSON.parse(String(row["payload_json"])))
+    return other.ok && proposalHash(other.value) === hash
+  }
+}
+
+/** The oldest pending remote intent that is the same proposal. */
 function pendingRemoteDuplicate(
   db: DatabaseSync,
-  hash: string
+  intent: Intent
 ): StoredIntent | undefined {
   const rows = db
     .prepare(
-      "SELECT id FROM intents WHERE state = 'pending' AND payload_hash = ? ORDER BY rowid ASC"
+      "SELECT id, payload_json FROM intents WHERE state = 'pending' AND kind = ? ORDER BY rowid ASC"
     )
-    .all(hash)
+    .all(intent.kind)
   const id = rows
+    .filter(isSameProposal(intent))
     .map((row) => String(row["id"]))
     .find((candidate) => isRemoteIntent(db, candidate))
   return id === undefined ? undefined : stored(db, id)
@@ -668,6 +696,30 @@ function remoteMode(input: ProposeInput, kind: string): RemoteMode {
 }
 
 /**
+ * An email without its empty Cc, Bcc and domains: a message has no empty header, so one that was
+ * signed with them would not read back as what was signed, and would not be sent.
+ */
+function withoutEmptyLists(value: unknown): unknown {
+  if (
+    !isRecord(value) ||
+    (value["kind"] !== "email.send" && value["kind"] !== "email.draft") ||
+    !isRecord(value["args"])
+  )
+    return value
+  const kept = (record: Record<string, unknown>, names: readonly string[]) =>
+    Object.fromEntries(
+      Object.entries(record).filter(
+        ([name, held]) =>
+          !names.includes(name) || !Array.isArray(held) || held.length > 0
+      )
+    )
+  return {
+    ...kept(value, ["recipientDomains"]),
+    args: kept(value["args"], ["cc", "bcc"]),
+  }
+}
+
+/**
  * How eido counts the domains is the gate's to say, and only on a remote assistant's email: what
  * the owner approves there becomes a rule, so no caller may word it.
  */
@@ -704,7 +756,11 @@ export function propose(
     !("sensitivity" in rawIntent)
       ? { ...rawIntent, sensitivity: "sensitive" }
       : rawIntent
-  const validated = domainsAsCounted(db, input, check(intentToValidate))
+  const validated = domainsAsCounted(
+    db,
+    input,
+    check(withoutEmptyLists(intentToValidate))
+  )
   const checked = validated.ok ? bindConnector(db, validated) : validated
   if (!checked.ok) {
     append(db, {
@@ -770,7 +826,7 @@ export function propose(
     // notifying again.
     const waiting =
       input.remote === true && decision.tier !== "forbidden"
-        ? pendingRemoteDuplicate(db, checked.hash)
+        ? pendingRemoteDuplicate(db, checked.intent)
         : undefined
     if (waiting !== undefined) {
       append(db, {
@@ -800,11 +856,17 @@ export function propose(
       // The owner reads on the card why their rules did not let an email go. The assistant is not
       // told: it would learn what to leave out.
       rationale:
-        verdict?.go === false
-          ? [input.rationale, HOLD_WORDS[verdict.hold]]
-              .filter((part) => part !== undefined)
-              .join(" ")
-          : (input.rationale ?? null),
+        [
+          input.rationale,
+          verdict?.go !== true &&
+          checked.intent.kind === "email.send" &&
+          hasNewDomain(db, checked.intent)
+            ? NEW_DOMAIN_NOTE
+            : undefined,
+          verdict?.go === false ? HOLD_WORDS[verdict.hold] : undefined,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" ") || null,
       injectionJson:
         input.injection === undefined ? null : JSON.stringify(input.injection),
       editedFrom: null,
@@ -906,27 +968,27 @@ export function propose(
 }
 
 /**
- * The newest remote proposal with this payload hash that was sent after `after`, or that was let go
+ * The newest remote proposal that is the same as this one and was sent after `after`, or that was let go
  * at any time and has no known end. A remote client that lost an answer asks again; for an email
  * that would send it twice.
  */
 export function recentRemoteTwin(
   db: DatabaseSync,
-  hash: string,
+  intent: Intent,
   after: string
 ): { id: string; state: IntentState } | undefined {
   const rows = db
     .prepare(
-      `SELECT id, state FROM intents i WHERE payload_hash = ?
+      `SELECT id, state, payload_json FROM intents i WHERE kind = ?
          AND (state = 'approved' OR (state = 'executed' AND EXISTS (
            SELECT 1 FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq
            WHERE e.intent_id = i.id AND e.to_state = 'executed' AND a.ts > ?)))
        ORDER BY rowid DESC`
     )
-    .all(hash, after)
-  const row = rows.find((candidate) =>
-    isRemoteIntent(db, String(candidate["id"]))
-  )
+    .all(intent.kind, after)
+  const row = rows
+    .filter(isSameProposal(intent))
+    .find((candidate) => isRemoteIntent(db, String(candidate["id"])))
   return row === undefined
     ? undefined
     : { id: String(row["id"]), state: toState(row["state"]) }
@@ -989,7 +1051,7 @@ export function editIntent(
   actor: Actor
 ): EditResult {
   const original = stored(db, originalId)
-  const validated = check(newIntent)
+  const validated = check(withoutEmptyLists(newIntent))
   const checked = validated.ok ? bindConnector(db, validated) : validated
   const newHash = checked.ok ? checked.hash : null
   const refuse = (
