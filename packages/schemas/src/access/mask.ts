@@ -194,8 +194,10 @@ const WHEN: readonly RegExp[] = [
   /(?<=\b(?:in|at|near|from|to|outside|behind)\s)\p{Lu}[\p{L}'\u2019-]{1,60}(?:\s{1,20}\p{Lu}[\p{L}'\u2019-]{1,60}){0,3}/gu,
 ]
 
+/** Amounts and dates that are no code. "CAD 482913" can be one, so that takes a separator. */
 const PLAIN_FIGURES: readonly RegExp[] = [
-  MONEY,
+  /(?<!\p{L})[$\u20AC\u00A3\u00A5\u20B9]\s?-?\d[\d.,]{0,20}\d?(?:\s?(?:k|m|bn|million|billion|thousand))?\b/giu,
+  /\b(?:usd|eur|gbp|cad|aud|us\$)\s?-?\d{1,3}(?:[.,]\d{1,3}){0,6}(?:\s?(?:k|m|bn|million|billion|thousand))?\b/giu,
   new RegExp(
     `\\b(?:${MONTH})\\.?\\s{1,20}\\d{1,2}(?:st|nd|rd|th)?,?\\s{1,20}\\d{4}\\b|\\b\\d{1,2}\\s{1,20}(?:${MONTH})\\s{1,20}\\d{4}\\b`,
     "giu"

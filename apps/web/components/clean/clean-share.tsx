@@ -36,6 +36,8 @@ function Paste({ cleaner }: { cleaner: Cleaner }) {
     >
       <Textarea
         aria-label="Text to clean"
+        autoComplete="off"
+        spellCheck={false}
         placeholder="Paste a text"
         value={draft}
         maxLength={40_000}
@@ -197,6 +199,8 @@ export function CleanShare({
       >
         <Input
           aria-label="Hide another word"
+          autoComplete="off"
+          spellCheck={false}
           placeholder="Hide another word"
           value={word}
           maxLength={200}

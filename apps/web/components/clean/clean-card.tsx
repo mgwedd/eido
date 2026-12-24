@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { flushSync } from "react-dom"
 import type { GateCleanShare } from "@eido/schemas"
 import {
   Tabs,
@@ -29,8 +30,26 @@ export default function CleanCard() {
   React.useEffect(refresh, [refresh])
   useRefreshOnReturn(refresh)
 
+  // A browser can keep a page that was left, to show it again on Back: not with a private text on it.
+  const [visit, setVisit] = React.useState(0)
+  const leave = React.useEffectEvent(() => {
+    flushSync(() => {
+      cleaner.clear()
+      setVisit((n) => n + 1)
+    })
+  })
+  React.useEffect(() => {
+    const left = () => {
+      leave()
+    }
+    window.addEventListener("pagehide", left)
+    return () => {
+      window.removeEventListener("pagehide", left)
+    }
+  }, [])
+
   return (
-    <Tabs defaultValue="share" className="@container gap-4">
+    <Tabs key={visit} defaultValue="share" className="@container gap-4">
       <TabsList>
         <TabsTrigger value="share">Clean</TabsTrigger>
         <TabsTrigger value="answer">Bring back</TabsTrigger>

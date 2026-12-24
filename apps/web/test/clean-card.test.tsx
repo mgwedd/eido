@@ -106,6 +106,36 @@ async function start(text = TEXT) {
   await until("Copy clean text")
 }
 
+describe("a private text on the page", () => {
+  test(
+    "is gone when the page is left, so Back never shows it again",
+    async () => {
+      await start()
+      await press("Bring back")
+      await type("Answer", "[Person WXV1] agreed")
+      await press("Clean")
+      act(() => {
+        window.dispatchEvent(new Event("pagehide"))
+      })
+      expect(field("Text to clean").value).toBe("")
+      await press("Bring back")
+      expect(field("Answer").value).toBe("")
+      expect(says("Dana")).toBe(false)
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test("goes with the page when the session is over", async () => {
+    const replace = vi
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => undefined)
+    stub.instead.set("/clean/find", { status: 401, body: {} })
+    await type("Text to clean", TEXT)
+    await press("Find the details")
+    expect(replace).toHaveBeenCalledOnce()
+  })
+})
+
 describe("cleaning a text", () => {
   test(
     "slides details out and back, and copies exactly what is on the screen",

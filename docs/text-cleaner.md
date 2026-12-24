@@ -11,18 +11,18 @@ The owner pastes any text, slides one dial, and private details become stand-ins
 
 ## Where things are kept
 
-| What                                        | Where                                                                              | How long                                       |
-| ------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------- |
-| The pasted text, the clean text, the answer | The open screen only                                                               | Until it closes                                |
-| Which stand-in replaced which detail        | `eido-clean.db` beside the control database, sealed with a key from the gate vault | 1, 7 or 30 days, or until deleted              |
-| The letters and dates of a deleted text     | The same file                                                                      | 90 days, so eido can say "deleted December 12" |
+| What                                        | Where                                                                              | How long                                              |
+| ------------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| The pasted text, the clean text, the answer | The open screen only                                                               | Until it closes, the page is left or the session ends |
+| Which stand-in replaced which detail        | `eido-clean.db` beside the control database, sealed with a key from the gate vault | 1, 7 or 30 days, or until deleted                     |
+| The letters and dates of a deleted text     | The same file                                                                      | 90 days, so eido can say "deleted December 12"        |
 
 The file is not in the backup (`infra/backup/config.ts` copies named files), so no backup brings a deleted text back. Deleted rows are overwritten in the file. A copy that Time Machine made of the disk, or a piece the disk has not reused yet, can still hold the old row, sealed with a key that stays in the keychain. Every signed-in device reads the same saved texts from the gate; nothing is copied between devices, and none keeps them offline.
 
 ## What must stay true
 
 - A password or a sign-in code is hidden at every setting, is never sent back by the finder, and is never saved, also not inside a saved sentence.
-- Nothing is put back inside a link, an image, a tag or a mail address (`addresses.ts`): showing or opening it would send the detail to whoever owns the address. The check reads the answer with the details in it, as the most lenient app would. Restored text is shown as plain text.
+- Nothing is put back inside a link, an image, a tag or a mail address (`addresses.ts`): showing or opening it would send the detail to whoever owns the address. The check reads the answer with the details in it, as the most lenient app would. It puts nothing at all into an answer that holds a formula or code that could send a detail on. Restored text is shown as plain text.
 - The routes are on the gate's phone listener, behind the owner's session. No assistant tool and no data-plane route reaches them. Core's `/clean/names` is the owner's alone and always uses the local model (`clean.names` is on no list of kinds a vendor may take).
 - No text, detail or answer is logged. An audit row holds a hash of the letters.
 

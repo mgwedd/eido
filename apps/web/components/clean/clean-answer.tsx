@@ -181,6 +181,8 @@ export function CleanAnswer({
     <div className="flex flex-col gap-4">
       <Textarea
         aria-label="Answer"
+        autoComplete="off"
+        spellCheck={false}
         placeholder="Paste the answer"
         value={answer}
         maxLength={40_000}

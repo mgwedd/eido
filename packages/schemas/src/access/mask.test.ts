@@ -95,6 +95,35 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["The password is lantern, moss", "moss"],
     ["The seed phrase is:\n1. lantern\n2. moss\n3. tide", "tide"],
     ["The password is !!ab!! so\nuse !!ab!! twice", "!!ab!!"],
+    ["The password is wasp", "wasp"],
+    ["The password is island ok", "island"],
+    ["PIN: isle", "isle"],
+    ["The password is\u200Bkestrel ok", "kestrel"],
+    ["Secret: wasabi", "wasabi"],
+    ["The password is never-mind-the-gap", "never-mind"],
+    ["The password is something-borrowed", "something-borrowed"],
+    ["The password is secure!horse", "secure!horse"],
+    ["The password is strong.harbor", "strong.harbor"],
+    ["Token: never-mind", "never-mind"],
+    ["password: wrong", "wrong"],
+    ["Guest pass: Harbor9kestrel", "Harbor9kestrel"],
+    ["Wifi guest pass: velvet harbor", "velvet harbor"],
+    ["Hall pass = Velvet7", "Velvet7"],
+    ["Password reset: velvet harbor lamp", "velvet harbor lamp"],
+    ["The password manager = kestrel vault", "kestrel vault"],
+    ["Your code for the $25 482913 payment", "482913"],
+    ["Your code 2024-11-03/482913", "482913"],
+    ["Door code 2024-11-03-kestrel", "kestrel"],
+    ["login 12:30pm-harbor", "harbor"],
+    ["Your code is US$482913", "482913"],
+    ["Your code is CAD 482913", "482913"],
+    ["https://site.example/reset/abcdefghijklmnopqrstuv#step1", "abcdefgh"],
+    ["https://site.example/reset#abcdefghijklmnopqrst1", "abcdefgh"],
+    [`Password:\n${" ".repeat(30)}kestrel`, "kestrel"],
+    [`PIN:${" ".repeat(30)}kestrel`, "kestrel"],
+    ["\u60A8\u7684pin: kestrel", "kestrel"],
+    ["The password is ab|kestrel", "kestrel"],
+    [`https://${SIGN_IN}@a.example/ and lanternmoss again`, "lanternmoss"],
   ])("%s", (text, secret) => {
     const shown = mask(text)
     expect(shown).not.toContain(secret)
@@ -126,6 +155,8 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
 
   it.each([
     "The password is wrong.",
+    "The password isn't working today.",
+    "Dana had password issues again.",
     "Your code came with the bill, $4,200?",
     "The code came on March 3, 2027 at 10:15 AM.",
     "Email Dana the password tomorrow",
@@ -135,9 +166,7 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     "I set a new password yesterday. Dana did too.",
     "The password was working yesterday but now the site says no.",
     "The password is something I would like to talk about.",
-    "Password reset: click the button.",
     "Please reset your password to continue.",
-    "Password policy: change it every year.",
     "Boarding pass: seat near the window.",
   ])("does not take part of this for a password: %s", (text) => {
     expect(mask(text)).toBe(text)
@@ -232,6 +261,13 @@ describe("maskText hides what the owner chose, and only that", () => {
     ])
   })
 
+  it("trims a key with a long tail quickly", () => {
+    const text = `sk-${"-".repeat(120_000)}at`
+    const started = performance.now()
+    mask(text, ACCESS_HIDES)
+    expect(performance.now() - started).toBeLessThan(SOON)
+  })
+
   it("reads forty thousand different passwords' worth of text quickly", () => {
     const text = Array.from(
       { length: 1_900 },
@@ -260,6 +296,11 @@ describe("maskText hides what the owner chose, and only that", () => {
     "\nAb" + " ".repeat(5_000) + "x",
     "account" + " ".repeat(5_000),
     "Tax Pier" + "x".repeat(1_000) + " ",
+    "sk-\u200B",
+    "sk-",
+    "password: x" + "-".repeat(4_000),
+    "code $1 ",
+    "is pin",
   ])("reads forty thousand characters of %j quickly", (piece) => {
     const text = piece.repeat(Math.floor(40_000 / piece.length))
     const started = performance.now()

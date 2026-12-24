@@ -148,7 +148,8 @@ function typed(
       return piece("Phone", 6)
     case "numbers": {
       // "account 4471 2290": the word stays, the number goes.
-      const label = /^\p{L}[^\d]*?(?=[^\s]*\d)/u.exec(value)?.[0] ?? ""
+      const label =
+        /^\p{L}[^\d]{0,60}?(?=[^\s\d]{0,40}\d)/u.exec(value)?.[0] ?? ""
       const labelled = /\s$/u.test(label) || /[:#]\s*$/u.test(label)
       if (labelled) {
         const [start] = trimmed(raw, a + label.length, b)

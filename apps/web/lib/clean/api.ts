@@ -12,37 +12,48 @@ import {
   type GateCleanShares,
 } from "@eido/schemas"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
+import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { tracedFetch } from "@/lib/traced-fetch"
 
 // The text cleaner's calls. Finding, saving and restoring run in the gate on the Mac, so every
 // device the owner signs in on shows the same saved texts. Nothing here is logged or kept.
 
+/** Once the session is over the page goes, and the private text on it with it. */
+const callCleaner: typeof callGate = async (path, validate, init) => {
+  const outcome = await callGate(path, validate, init)
+  if (outcome.kind === "expired")
+    window.location.replace(
+      expiredUnlockUrl(window.location.pathname + window.location.search)
+    )
+  return outcome
+}
+
 export const findDetails = (
   body: GateCleanFindRequest,
   signal?: AbortSignal
 ): Promise<GateOutcome<GateCleanFound>> =>
-  callGate("/clean/find", validateGateCleanFound, { body, signal })
+  callCleaner("/clean/find", validateGateCleanFound, { body, signal })
 
 export const loadSaved = (
   signal?: AbortSignal
 ): Promise<GateOutcome<GateCleanShares>> =>
-  callGate("/clean/saved", validateGateCleanShares, { signal })
+  callCleaner("/clean/saved", validateGateCleanShares, { signal })
 
 export const saveClean = (
   body: GateCleanSaveRequest
 ): Promise<GateOutcome<GateCleanShares>> =>
-  callGate("/clean/save", validateGateCleanShares, { body })
+  callCleaner("/clean/save", validateGateCleanShares, { body })
 
 export const deleteSaved = (
   letters: string
 ): Promise<GateOutcome<GateCleanShares>> =>
-  callGate("/clean/delete", validateGateCleanShares, { body: { letters } })
+  callCleaner("/clean/delete", validateGateCleanShares, { body: { letters } })
 
 export const restoreAnswer = (
   body: GateCleanRestoreRequest,
   signal?: AbortSignal
 ): Promise<GateOutcome<GateCleanRestored>> =>
-  callGate("/clean/restore", validateGateCleanRestored, { body, signal })
+  callCleaner("/clean/restore", validateGateCleanRestored, { body, signal })
 
 /** The names core's index and local model see in the text, or undefined when core can't say. */
 export async function findNames(
