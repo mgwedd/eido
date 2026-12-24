@@ -418,6 +418,9 @@ export const REJECT_REASONS: readonly {
 const SWIPE_COMMIT_PX = 110
 const SWIPE_LABEL_PX = 40
 
+/** How far a press must move sideways, in px, before it is a swipe and no longer a click. */
+export const SWIPE_START_PX = 8
+
 /**
  * The card's transform while a finger drags it. It follows the finger and tilts dx/24 degrees,
  * then springs back over 200ms. With reduced motion it only follows the finger: no tilt and
