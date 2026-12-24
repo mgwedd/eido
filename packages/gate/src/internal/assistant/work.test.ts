@@ -79,15 +79,13 @@ const ASK: WorkJob = {
 describe("the owner's rules on each poll", () => {
   const layers = [{ edition: 1, dial: 2, groups: [], lines: [] }]
 
-  it("go with every answer, read anew: with jobs, with none, and once the gate stops", async () => {
-    let dial = 2
-    const work = createAssistantWork({
-      pollWaitMs: 5,
-      access: () =>
-        workAccess([{ edition: 1, dial, groups: [], lines: [] }], {
-          health: ["scan"],
-        }),
+  const told = (dial = 2) =>
+    workAccess([{ edition: 1, dial, groups: [], lines: [] }], {
+      health: ["scan"],
     })
+
+  it("go with every answer, with jobs or with none", async () => {
+    const work = createAssistantWork({ pollWaitMs: 5, access: () => told() })
     const asked = work.ask({ kind: "reply_tracking" }).catch(() => undefined)
     const heard = async () =>
       (await routed(work, request("GET", "/assistant/work"))).body
@@ -95,17 +93,43 @@ describe("the owner's rules on each poll", () => {
       jobs: [{ job: { kind: "reply_tracking" } }],
       access: { layers, terms: [{ subject: "health", words: ["scan"] }] },
     })
-    dial = 3
-    expect(await heard()).toMatchObject({
-      jobs: [],
-      access: { layers: [{ dial: 3 }] },
-    })
+    expect(await heard()).toEqual({ jobs: [], access: told() })
     work.stop()
     await asked
-    expect(await heard()).toMatchObject({
-      jobs: [],
-      access: { layers: [{ dial: 3 }] },
+    // Nothing is read once the gate stops.
+    expect(await heard()).toEqual({ jobs: [] })
+  })
+
+  it("reach a core that just started, or that they changed for, without the wait", async () => {
+    let dial = 2
+    const work = createAssistantWork({
+      pollWaitMs: 60_000,
+      access: () => told(dial),
     })
+    const poller = (id: string) =>
+      routed(
+        work,
+        request(
+          "GET",
+          "/assistant/work",
+          undefined,
+          new URLSearchParams({ poller: id })
+        )
+      )
+    expect((await poller("core-a")).body).toEqual({ jobs: [], access: told(2) })
+    expect((await poller("core-b")).body).toEqual({ jobs: [], access: told(2) })
+    dial = 3
+    expect((await poller("core-a")).body).toEqual({ jobs: [], access: told(3) })
+    // Told once, it waits like any other poll.
+    let answered = false
+    const waiting = poller("core-a").then((reply) => {
+      answered = true
+      return reply
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(answered).toBe(false)
+    work.stop()
+    expect((await waiting).body).toEqual({ jobs: [] })
   })
 
   it("leave out words the schema cannot take, so core still gets its jobs", () => {
