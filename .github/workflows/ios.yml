@@ -25,8 +25,24 @@ concurrency:
 
 jobs:
   test:
+    name: ${{ matrix.part }}
+    # Apple silicon runners have waited for hours. The app is the same on an Intel simulator.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: tests
+            only: -only-testing:EidoTests
+          - part: light
+            only: -only-testing:EidoUITests/PictureTests/testLight
+          - part: dark
+            only: -only-testing:EidoUITests/PictureTests/testDark
+          - part: large text
+            only: -only-testing:EidoUITests/PictureTests/testLargeText
+          - part: accessibility
+            only: -only-testing:EidoUITests/AccessibilityTests -only-testing:EidoUITests/StorePictureTests
     defaults:
       run:
         working-directory: apps/ios
@@ -34,15 +50,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Show the tools
-        run: |
-          xcodebuild -version
-          ls -d /Applications/Xcode*.app
-          xcrun simctl list devices available | grep iPhone
       - name: Generate the project
         run: |
-          command -v xcodegen || brew install xcodegen
+          xcodebuild -version
+          command -v xcodegen || brew install --quiet xcodegen
           xcodegen
+      - name: Start the simulator
+        # It boots while the app builds.
+        run: xcrun simctl boot 'iPhone 17'
       - name: Build
         id: build
         run: |
@@ -51,45 +66,38 @@ jobs:
             -project Eido.xcodeproj -scheme Eido \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath build/derived CODE_SIGN_IDENTITY=- -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
-            | tee build.log | grep -E "error:|warning: .*\.swift|\*\* " || { tail -60 build.log; exit 1; }
-      - name: Test
+            | tee build.log | grep --line-buffered -E "error:|warning: .*\.swift|\*\* " || { tail -60 build.log; exit 1; }
+      - name: Wait for the simulator
         timeout-minutes: 15
-        run: |
-          set -o pipefail
-          xcodebuild test-without-building \
-            -project Eido.xcodeproj -scheme Eido -only-testing:EidoTests \
-            -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -derivedDataPath build/derived CODE_SIGN_IDENTITY=- 2>&1 \
-            | tee test.log | grep -E "error:|failed|✘|\*\* |Executed|Test run" || { tail -80 test.log; exit 1; }
-      - name: Walk through the demo
-        # A failed unit test should not hide how the screens look.
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: xcrun simctl bootstatus 'iPhone 17' -b
+      - name: Test
         timeout-minutes: 35
         run: |
           set -o pipefail
           xcodebuild test-without-building \
-            -project Eido.xcodeproj -scheme Eido -only-testing:EidoUITests \
+            -project Eido.xcodeproj -scheme Eido ${{ matrix.only }} \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 480 \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 1500 \
             -derivedDataPath build/derived -resultBundlePath build/Eido.xcresult CODE_SIGN_IDENTITY=- 2>&1 \
-            | tee ui.log | grep -E "error:|failed|passed|AUDIT|\*\* |Executed" || { tail -80 ui.log; exit 1; }
+            | tee test.log | grep --line-buffered -E "error:|failed|✘|AUDIT|\*\* |Executed|Test (Case|run)" || { tail -80 test.log; exit 1; }
       - name: Gather the pictures
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part != 'tests' }}
         run: |
-          test -d build/Eido.xcresult || exit 0
-          xcrun xcresulttool export attachments --path build/Eido.xcresult --output-path build/exported
           mkdir -p build/pictures
+          xcrun xcresulttool export attachments --path build/Eido.xcresult --output-path build/exported
           # Each picture goes by the name its test gave it, not the id the result bundle uses.
           jq -r '.[].attachments[] | select(.exportedFileName | endswith(".png")) | [.exportedFileName, .suggestedHumanReadableName] | @tsv' \
             build/exported/manifest.json | while IFS=$'\t' read -r file name; do
             cp "build/exported/$file" "build/pictures/${name%%_*}.png"
           done
           ls build/pictures
-      - name: Keep the pictures
-        if: ${{ !cancelled() }}
+      - name: Keep the pictures and the log
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: iphone-pictures
-          path: apps/ios/build/pictures
+          name: iphone ${{ matrix.part }}
+          path: |
+            apps/ios/build/pictures
+            apps/ios/test.log
           if-no-files-found: ignore
           retention-days: 14
