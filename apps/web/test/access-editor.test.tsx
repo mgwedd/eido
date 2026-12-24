@@ -231,9 +231,7 @@ describe("the main dial", () => {
   test("it names the lines that go further than it, and opens one", async () => {
     render()
     await click(node("area:texts"))
-    expect(document.body.textContent).toContain(
-      "One exception goes further than the dial:"
-    )
+    expect(document.body.textContent).toContain("Open further than the dial:")
     await click(button("Boats"))
     expect(title()).toBe("Boats → Claude")
   })
@@ -253,7 +251,7 @@ describe("saving", () => {
     expect(onSave.mock.calls).toEqual([
       [{ rules: opened, replaces: ACCESS_HASH }, "passkey"],
     ])
-    expect(bar()?.textContent).toBe("Opened with your passkey. It’s in force.")
+    expect(bar()?.textContent).toBe("Opened.")
     // The next change is made from the new rules.
     key(slider("Main dial"), "Home")
     expect(confirm().textContent).toBe("Close now")
@@ -867,7 +865,7 @@ describe("the test", () => {
     render(undefined, { start: { thing: "group:rowan-hale", party: "claude" } })
     await settle()
     expect(lastTry().who).toBe("Rowan Hale <rowan@example.com>")
-    await click(button("This is an example. Try your own"))
+    await click(button("Example. Try your own"))
     type(field("Text"), "My own words")
     await settle()
     expect(lastTry().text).toBe("My own words")

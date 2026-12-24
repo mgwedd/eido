@@ -613,10 +613,12 @@ export const sourceWords = (
   rules: GateAccessRules,
   from: string,
   thing: string
-): string =>
+): string | null =>
   from === thing
     ? "Set here"
-    : `From ${from === "dial" ? "the main dial" : nameOf(rules, from)}`
+    : from === "dial"
+      ? null
+      : `From ${nameOf(rules, from)}`
 
 /** "Boats sets reading, Email sets acting." or "Email decides this." */
 export function decidedBy(

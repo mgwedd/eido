@@ -220,7 +220,7 @@ export function outcomeMessage(outcome: ToolLimitOutcome): {
     case "saved":
       return { role: "status", text: "Signed and saved." }
     case "closed":
-      return { role: "status", text: "Done. It took effect at once." }
+      return { role: "status", text: "Done." }
     case "opens":
       return {
         role: "alert",
