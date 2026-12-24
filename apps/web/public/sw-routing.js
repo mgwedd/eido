@@ -37,6 +37,8 @@ var SENSITIVE_SEGMENTS = [
   "proton-drive",
   // Which items hold a password someone wrote down (ADR 0023).
   "password-notice",
+  // What eido remembers about the owner: a kept copy would outlive a deleted one (ADR 0026).
+  "memories",
   "push",
   "approve",
   "sign",
