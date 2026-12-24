@@ -47,6 +47,17 @@ export const claude = defineFeature({
       },
     },
     {
+      id: "access",
+      version: 1,
+      title: "Choose what Claude may see and do",
+      tip: "Do this before you link the two, so Claude starts with your list and not with eido's suggestion.",
+      opens: [
+        "What you turn on here goes to Claude when it asks, and so to Anthropic, the company that runs it.",
+      ],
+      action: access,
+      done: { check: "claude.tools", codes: ["chosen"] },
+    },
+    {
       id: "point",
       version: 1,
       title: "Tell eido to use the relay",
@@ -74,16 +85,6 @@ export const claude = defineFeature({
       only: { platform: "darwin" },
       action: newLink,
       done: { check: "claude.link", codes: ["connected", "not-answering"] },
-    },
-    {
-      id: "access",
-      version: 1,
-      title: "Choose what Claude may see and do",
-      opens: [
-        "What you turn on here goes to Claude when it asks, and so to Anthropic, the company that runs it.",
-      ],
-      action: access,
-      done: { check: "claude.tools", codes: ["chosen"] },
     },
     {
       id: "add",

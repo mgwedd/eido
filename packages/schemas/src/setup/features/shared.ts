@@ -148,6 +148,8 @@ export function sync<const Id extends string>(input: {
   what: string
   /** Where the person says whose this account is; their profile when left out. */
   owner?: SetupAction
+  /** The check that says whether it can be reached; `<id>.connection` when left out. */
+  reached?: string
 }) {
   const { id, name, what } = input
   const codes = {
@@ -180,7 +182,7 @@ export function sync<const Id extends string>(input: {
   } as const satisfies Record<string, CheckWords>
   return {
     id: `${id}.sync` as const,
-    after: ["profile.person", `${id}.connection`],
+    after: ["profile.person", input.reached ?? `${id}.connection`],
     codes,
   } as {
     id: `${Id}.sync`

@@ -111,6 +111,11 @@ export const protonDrive = defineFeature({
         },
       },
     },
-    sync({ id: "proton-drive", name: "Proton Drive", what: "files" }),
+    sync({
+      id: "proton-drive",
+      name: "Proton Drive",
+      what: "files",
+      reached: "proton-drive.links",
+    }),
   ],
 })

@@ -293,6 +293,11 @@
     }
   },
   {
+    "step": "claude/access",
+    "version": 1,
+    "title": "Choose what Claude may see and do"
+  },
+  {
     "step": "claude/point",
     "version": 1,
     "title": "Tell eido to use the relay",
@@ -307,11 +312,6 @@
     "only": {
       "platform": "darwin"
     }
-  },
-  {
-    "step": "claude/access",
-    "version": 1,
-    "title": "Choose what Claude may see and do"
   },
   {
     "step": "claude/add",
