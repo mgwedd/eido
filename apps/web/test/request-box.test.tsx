@@ -2,8 +2,6 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import QueuePage from "../app/(shell)/queue/page"
-import { QueueWorkspace } from "../components/queue-workspace"
 import { RequestBox, refusedMessage } from "../components/request-box"
 import { takeAskSeed } from "../lib/ask-seed"
 import { clearTextDrafts, readTextDraft } from "../lib/text-draft"
@@ -446,43 +444,6 @@ describe("RequestBox when the gate refuses the proposal", () => {
       expect(takeAskSeed()).toBeUndefined()
       await flush(() => root.render(<div />))
     }
-  })
-})
-
-describe("Queue page with the request box", () => {
-  const gate = (urls: string[]) =>
-    vi.fn((url: string) => {
-      urls.push(url)
-      if (url.endsWith("/proposals"))
-        return Promise.resolve(Response.json(proposedTwo))
-      if (url.endsWith("/approvals"))
-        return Promise.resolve(Response.json({ intents: [] }))
-      return Promise.resolve(new Response(null, { status: 404 }))
-    })
-
-  test("a proposal reloads the waiting list", async () => {
-    const urls: string[] = []
-    vi.stubGlobal("fetch", gate(urls))
-    await flush(() => root.render(<QueueWorkspace />))
-    const loads = () => urls.filter((url) => url.endsWith("/approvals")).length
-    expect(loads()).toBe(1)
-    await type("Remind me to call the plumber")
-    await submit()
-    expect(urls.filter((url) => url.endsWith("/proposals"))).toHaveLength(1)
-    expect(loads()).toBe(2)
-  })
-
-  test("the page puts the box above the queue's own heading", async () => {
-    vi.stubGlobal("fetch", gate([]))
-    const page = await QueuePage({ searchParams: Promise.resolve({}) })
-    await flush(() => root.render(page))
-    const form = container.querySelector("form")
-    const heading = container.querySelector("h1")
-    if (!form || !heading) throw new Error("Form or heading missing")
-    expect(heading.textContent).toBe("Queue")
-    expect(
-      form.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).not.toBe(0)
   })
 })
 

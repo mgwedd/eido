@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { QueueCountProvider, useQueueCount } from "../components/queue-count"
 import WaitingCard from "../components/things/waiting"
 import {
   OpenThingProvider,
@@ -25,6 +26,13 @@ vi.mock(
     signApproval,
   })
 )
+
+vi.mock("next/navigation", () => ({ usePathname: () => "/" }))
+
+/** What the chip over the question box reads. */
+function Count() {
+  return <output>{JSON.stringify(useQueueCount())}</output>
+}
 
 let container: HTMLElement
 let root: Root
@@ -202,6 +210,25 @@ describe(
       expect(
         decided.map((item) => item.querySelector("[role=status]") !== null)
       ).toEqual([false, true])
+    })
+
+    test("a decision counts what waits again", async () => {
+      signApproval.mockResolvedValue({ ok: true, value: {} })
+      stubBatchGate({ intents: batchQueue })
+      await step(() =>
+        root.render(
+          <QueueCountProvider>
+            <Count />
+            <WaitingCard params={{}} size="card" />
+          </QueueCountProvider>
+        )
+      )
+      const count = () => container.querySelector("output")?.textContent
+      await waitUntil(() => ready(container, "Add to-do"), "never ready")
+      expect(count()).toBe('{"status":"ready","count":3}')
+      stubBatchGate({ intents: batchQueue.slice(1) })
+      await step(() => press(container, "Add to-do"))
+      expect(count()).toBe('{"status":"ready","count":2}')
     })
 
     test("turning down a change to the owner's own things says nothing changed", async () => {
