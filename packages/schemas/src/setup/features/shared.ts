@@ -38,6 +38,21 @@ type ConnectionCode =
   | "review"
   | "turned-off"
 
+/**
+ * The answers that prove a connection was made, a passing trouble included: the doctor speaks of
+ * that, and nobody is asked to connect again because the internet was away.
+ */
+export const CONNECTED = [
+  "healthy",
+  "not-answering",
+  "retrying",
+  "offline",
+  "slowed",
+  "daily-limit",
+  "signed-out",
+  "review",
+] as const satisfies readonly ConnectionCode[]
+
 export function connection<
   const Id extends string,
   const Extra extends string = never,

@@ -28,7 +28,7 @@ export const protonDrive = defineFeature({
         label: "Open Proton Drive",
         url: "https://drive.proton.me",
       },
-      done: { check: "proton-drive.folders", codes: ["some"] },
+      done: { check: "proton-drive.folders", codes: ["some", "no-link"] },
     },
     {
       id: "add",
@@ -36,7 +36,7 @@ export const protonDrive = defineFeature({
       title: "Give eido the link",
       opens: ["eido can read every file in that folder and the ones in it."],
       action: { ...open, label: "Add a folder" },
-      done: { check: "proton-drive.folders", codes: ["some"] },
+      done: { check: "proton-drive.folders", codes: ["some", "no-link"] },
     },
   ],
   checks: [

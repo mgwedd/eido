@@ -1,5 +1,5 @@
 import { defineFeature } from "../model"
-import { connection, openConnection, sync } from "./shared"
+import { CONNECTED, connection, openConnection, sync } from "./shared"
 
 const lost = "No new Proton mail reaches eido."
 
@@ -92,7 +92,7 @@ export const protonMail = defineFeature({
       },
       done: {
         check: "proton-mail.account",
-        codes: ["set", "not-trusted"],
+        codes: ["set", "not-trusted", "not-read"],
       },
     },
     {
@@ -113,7 +113,7 @@ export const protonMail = defineFeature({
         "eido can read all your Proton mail on this Mac. It sends only what you approve.",
       ],
       action: enterPassword,
-      done: { check: "proton-mail.connection", codes: ["healthy"] },
+      done: { check: "proton-mail.connection", codes: CONNECTED },
     },
   ],
   checks: [

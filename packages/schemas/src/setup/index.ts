@@ -1,4 +1,4 @@
-import { FEATURES } from "./features/index"
+import type { FEATURES } from "./features/index"
 import type { Fact } from "./model"
 
 export * from "./model"

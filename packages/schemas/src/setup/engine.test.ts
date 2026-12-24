@@ -1,0 +1,424 @@
+import { describe, expect, test } from "vitest"
+
+import { featureViews, forYou, newlyProved, problems } from "./engine"
+import type {
+  Fact,
+  SetupAction,
+  SetupFeature,
+  SetupStep,
+  StepRecord,
+} from "./model"
+
+const MAC = { platform: "darwin", plane: "single" } as const
+const AT = "2026-12-24T10:00:00.000Z"
+const LATER = "2026-12-24T11:00:00.000Z"
+
+const card: SetupAction = { kind: "open", label: "Open", thing: "connections" }
+
+const step = (id: string, change: Partial<SetupStep> = {}): SetupStep => ({
+  id,
+  version: 1,
+  title: `Do ${id}`,
+  action: card,
+  ...change,
+})
+
+/** eido needs `core`: one step a check proves, one the person ticks. */
+const core: SetupFeature = {
+  id: "core",
+  title: "Core",
+  group: "start",
+  needed: true,
+  tip: "Needed.",
+  steps: [
+    step("start", { done: { check: "core.agent", codes: ["on"] } }),
+    step("key"),
+  ],
+  checks: [
+    {
+      id: "core.running",
+      symptom: true,
+      codes: {
+        yes: { level: "ok", says: "Runs." },
+        no: { level: "stop", says: "Does not run.", fix: card },
+      },
+    },
+    {
+      id: "core.agent",
+      codes: {
+        on: { level: "ok", says: "Starts by itself." },
+        off: { level: "warn", says: "Does not start by itself.", fix: card },
+        broken: { level: "stop", says: "Cannot start.", fix: card },
+      },
+    },
+  ],
+}
+
+const app = step("app", { done: { check: "mail.app", codes: ["there"] } })
+const password = step("password", {
+  done: { check: "mail.connection", codes: ["healthy", "offline"] },
+})
+
+/** `mail` is a choice: two steps in a row, then an optional one. */
+const mail: SetupFeature = {
+  id: "mail",
+  title: "Mail",
+  group: "mail",
+  tip: "A choice.",
+  steps: [app, password, step("extra", { optional: true })],
+  checks: [
+    {
+      id: "mail.app",
+      codes: {
+        there: { level: "ok", says: "Installed." },
+        missing: { level: "off", says: "Not installed." },
+      },
+    },
+    {
+      id: "mail.connection",
+      codes: {
+        healthy: { level: "ok", says: "Connected." },
+        off: { level: "off", says: "Not connected." },
+        offline: { level: "note", says: "Away." },
+        refused: {
+          level: "warn",
+          says: "Refused {detail} times.",
+          means: "No mail. It ends on {detail}.",
+          fix: card,
+        },
+      },
+    },
+  ],
+}
+
+const features = [core, mail]
+
+const facts = (codes: Record<string, string>): Fact[] =>
+  Object.entries(codes).map(([check, code]) => ({ check, code }))
+
+const FRESH = facts({
+  "core.running": "yes",
+  "core.agent": "off",
+  "mail.app": "missing",
+  "mail.connection": "off",
+})
+const SET_UP = facts({
+  "core.running": "yes",
+  "core.agent": "on",
+  "mail.app": "there",
+  "mail.connection": "healthy",
+})
+
+const record = (key: string, change: Partial<StepRecord> = {}): StepRecord => ({
+  step: key,
+  version: 1,
+  state: "done",
+  at: AT,
+  ...change,
+})
+
+const EVERY = [
+  record("core/start"),
+  record("core/key"),
+  record("mail/app"),
+  record("mail/password"),
+]
+
+const look = (
+  all: readonly SetupFeature[],
+  now: readonly Fact[],
+  records: readonly StepRecord[]
+) => {
+  const views = featureViews(all, now, records, MAC)
+  return {
+    states: Object.fromEntries(
+      views.flatMap(({ id, steps }) =>
+        steps.map(({ id: name, state }) => [`${id}/${name}`, state])
+      )
+    ),
+    features: Object.fromEntries(views.map(({ id, state }) => [id, state])),
+    next: Object.fromEntries(views.map(({ id, next }) => [id, next])),
+    forYou: forYou(views, records).map(
+      ({ feature, step: { id } }) => `${feature.id}/${id}`
+    ),
+  }
+}
+
+/** `mail` with one step replaced or added. */
+const mailWith = (steps: readonly SetupStep[]): SetupFeature[] => [
+  core,
+  { ...mail, steps },
+]
+
+describe("where a person stands", () => {
+  test("a fresh install is asked only for what eido needs", () => {
+    expect(look(features, FRESH, [])).toEqual({
+      states: {
+        "core/start": "todo",
+        "core/key": "todo",
+        "mail/app": "todo",
+        "mail/password": "todo",
+        "mail/extra": "todo",
+      },
+      features: { core: "off", mail: "off" },
+      next: { core: "start", mail: "app" },
+      forYou: ["core/start", "core/key"],
+    })
+  })
+
+  test("an install from before the setup is asked nothing its checks can prove", () => {
+    const seen = look(features, SET_UP, [])
+    expect(seen.features).toEqual({ core: "part", mail: "on" })
+    // `key` has no check, so it is the one thing eido has to ask.
+    expect(seen.forYou).toEqual(["core/key"])
+
+    const written = newlyProved(features, SET_UP, [], MAC, AT)
+    expect(written).toEqual([
+      record("core/start"),
+      record("mail/app"),
+      record("mail/password"),
+    ])
+    expect(newlyProved(features, SET_UP, written, MAC, LATER)).toEqual([])
+  })
+
+  test("a setup left halfway goes on at the step where it stopped", () => {
+    const now = facts({ "mail.app": "there", "mail.connection": "off" })
+    const seen = look(features, now, [
+      record("core/start"),
+      record("core/key"),
+      record("mail/app"),
+    ])
+    expect(seen.features).toEqual({ core: "on", mail: "part" })
+    expect(seen.next["mail"]).toBe("password")
+    expect(seen.forYou).toEqual(["mail/password"])
+  })
+
+  test("a feature turned on later joins once its first step is done", () => {
+    const core = [record("core/start"), record("core/key")]
+    const before = facts({ "core.agent": "on", "mail.app": "missing" })
+    expect(look(features, before, core).forYou).toEqual([])
+    const after = facts({ "core.agent": "on", "mail.app": "there" })
+    expect(look(features, after, core).forYou).toEqual(["mail/password"])
+    expect(newlyProved(features, after, core, MAC, LATER)).toEqual([
+      record("mail/app", { at: LATER }),
+    ])
+  })
+
+  test("a step for another kind of computer is not shown or written down", () => {
+    const only = { platform: "darwin", plane: "single" } as const
+    const linux = { platform: "linux", plane: "single" } as const
+    const split = { platform: "darwin", plane: "split" } as const
+    const macOnly = mailWith([{ ...app, only }])
+    const shown = (install: Parameters<typeof featureViews>[3]) =>
+      featureViews(macOnly, SET_UP, [], install).map(({ id }) => id)
+    expect(shown(MAC)).toEqual(["core", "mail"])
+    expect(shown(linux)).toEqual(["core"])
+    expect(shown(split)).toEqual(["core"])
+    expect(newlyProved(macOnly, SET_UP, [], linux, AT)).toEqual([
+      record("core/start"),
+    ])
+  })
+})
+
+describe("after an update", () => {
+  test("a raised version brings back that step, and its check does not settle it", () => {
+    const raised = mailWith([
+      app,
+      { ...password, version: 2, changed: "The app was replaced." },
+    ])
+    const seen = look(raised, SET_UP, EVERY)
+    expect(seen.states).toMatchObject({
+      "mail/app": "done",
+      "mail/password": "changed",
+    })
+    expect(seen.features).toEqual({ core: "on", mail: "on" })
+    expect(seen.next["mail"]).toBe("password")
+    expect(seen.forYou).toEqual(["mail/password"])
+    expect(newlyProved(raised, SET_UP, EVERY, MAC, LATER)).toEqual([])
+
+    const view = featureViews(raised, SET_UP, EVERY, MAC)[1]?.steps[1]
+    expect(view).toMatchObject({
+      changed: "The app was replaced.",
+      ticks: true,
+    })
+    const looked = [
+      ...EVERY,
+      record("mail/password", { version: 2, at: LATER }),
+    ]
+    expect(look(raised, SET_UP, looked).forYou).toEqual([])
+  })
+
+  test("someone new gets the raised step once, without the note on what changed", () => {
+    const raised = mailWith([{ ...app, version: 3, changed: "Moved." }])
+    const view = featureViews(raised, FRESH, [], MAC)[1]?.steps[0]
+    expect(view).toMatchObject({ state: "todo", ticks: false })
+    expect(view).not.toHaveProperty("changed")
+    expect(newlyProved(raised, SET_UP, [], MAC, AT)).toContainEqual(
+      record("mail/app", { version: 3 })
+    )
+  })
+
+  test("a new step in a feature in use is shown, an optional one only offered", () => {
+    const added = mailWith([...mail.steps, step("choose")])
+    expect(look(added, SET_UP, EVERY).forYou).toEqual(["mail/choose"])
+    expect(look(added, FRESH, []).forYou).toEqual(["core/start", "core/key"])
+    const offered = look(features, SET_UP, EVERY)
+    expect(offered.states["mail/extra"]).toBe("todo")
+    expect(offered.next["mail"]).toBe("extra")
+    expect(offered.forYou).toEqual([])
+  })
+
+  test("going back to an older version undoes no step", () => {
+    const newer = EVERY.map((done) => ({ ...done, version: 2 }))
+    const seen = look(features, SET_UP, newer)
+    expect(seen.forYou).toEqual([])
+    expect(seen.states["core/key"]).toBe("done")
+    expect(newlyProved(features, SET_UP, newer, MAC, LATER)).toEqual([])
+  })
+})
+
+describe("steps left for later", () => {
+  const skipped = record("mail/password", { state: "skipped" })
+  const records = [...EVERY.slice(0, 3), skipped]
+  const now = facts({
+    "core.agent": "on",
+    "mail.app": "there",
+    "mail.connection": "off",
+  })
+
+  test("a skipped step is offered in its feature and never counted as open", () => {
+    const seen = look(features, now, records)
+    expect(seen.states["mail/password"]).toBe("skipped")
+    expect(seen.features["mail"]).toBe("on")
+    expect(seen.forYou).toEqual([])
+  })
+
+  test("raising its version does not bring it back", () => {
+    const raised = mailWith([
+      app,
+      { ...password, version: 2, changed: "Moved." },
+    ])
+    expect(look(raised, now, records).forYou).toEqual([])
+  })
+
+  test("doing it anyway counts, and is written down", () => {
+    expect(look(features, SET_UP, records).states["mail/password"]).toBe("done")
+    expect(newlyProved(features, SET_UP, records, MAC, LATER)).toEqual([
+      record("mail/password", { at: LATER }),
+    ])
+  })
+
+  test("a feature with every step skipped is off", () => {
+    const none = ["mail/app", "mail/password"].map((key) =>
+      record(key, { state: "skipped" })
+    )
+    expect(look(features, FRESH, none).features["mail"]).toBe("off")
+  })
+})
+
+describe("when something stops working", () => {
+  test("a step whose check says no is not done, and is a problem instead of news", () => {
+    const now = facts({
+      "core.agent": "off",
+      "mail.app": "there",
+      "mail.connection": "refused",
+    })
+    const seen = look(features, now, EVERY)
+    expect(seen.states).toMatchObject({
+      "core/start": "todo",
+      "mail/password": "todo",
+    })
+    expect(seen.next["mail"]).toBe("password")
+    expect(seen.forYou).toEqual([])
+    expect(problems(features, now).map(({ check }) => check)).toEqual([
+      "core.agent",
+      "mail.connection",
+    ])
+  })
+
+  test("a passing trouble the step allows for takes nothing back", () => {
+    const now = facts({ "mail.app": "there", "mail.connection": "offline" })
+    expect(look(features, now, EVERY).states["mail/password"]).toBe("done")
+  })
+
+  test("a check that did not answer takes nothing back either", () => {
+    const seen = look(features, [], EVERY)
+    expect(seen.features).toEqual({ core: "on", mail: "on" })
+    expect(seen.forYou).toEqual([])
+  })
+})
+
+describe("problems", () => {
+  test("what blocks comes first, then what eido needs, causes before symptoms", () => {
+    const now = facts({
+      "mail.connection": "refused",
+      "core.running": "no",
+      "core.agent": "broken",
+      "mail.app": "nonsense",
+    })
+    expect(
+      problems([mail, core], now).map(({ check, level }) => [check, level])
+    ).toEqual([
+      ["core.agent", "stop"],
+      ["core.running", "stop"],
+      ["mail.app", "warn"],
+      ["mail.connection", "warn"],
+    ])
+    const softer = facts({
+      "mail.connection": "offline",
+      "core.agent": "off",
+    })
+    expect(problems([mail, core], softer).map(({ level }) => level)).toEqual([
+      "warn",
+      "note",
+    ])
+  })
+
+  test("what works or was never turned on is not a problem", () => {
+    expect(
+      problems(
+        features,
+        facts({
+          "core.running": "yes",
+          "mail.app": "missing",
+          "mail.connection": "off",
+          "nobody.knows": "this-check",
+        })
+      )
+    ).toEqual([])
+  })
+
+  test.each(["never-heard-of", "constructor"])(
+    "an answer without words (%s) is said plainly, with a next step",
+    (code) => {
+      expect(problems(features, facts({ "mail.app": code }))).toEqual([
+        {
+          check: "mail.app",
+          code,
+          feature: "mail",
+          title: "Mail",
+          level: "warn",
+          says: "One part of eido gave an answer this version does not know.",
+          means: "Parts of eido may be on different versions.",
+          fix: {
+            kind: "terminal",
+            label: "Bring them together",
+            command: "pnpm stack:update",
+          },
+        },
+      ])
+    }
+  )
+
+  test("the detail goes into the words, and a sentence without its detail is left out", () => {
+    const refused = { check: "mail.connection", code: "refused" }
+    expect(problems(features, [{ ...refused, detail: "3" }])[0]).toMatchObject({
+      says: "Refused 3 times.",
+      means: "No mail. It ends on 3.",
+    })
+    expect(problems(features, [refused])[0]).toMatchObject({
+      says: "Refused unknown times.",
+      means: "No mail.",
+    })
+  })
+})

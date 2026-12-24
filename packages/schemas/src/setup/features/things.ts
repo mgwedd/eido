@@ -1,5 +1,5 @@
 import { defineFeature } from "../model"
-import { connection, openConnection, sync } from "./shared"
+import { CONNECTED, connection, openConnection, sync } from "./shared"
 
 const lost = "Your to-dos in eido are out of date."
 const connect = openConnection("Connect Things", "things")
@@ -20,7 +20,7 @@ export const things = defineFeature({
         "eido can read your to-dos. It adds or changes one when you approve it, or by the rules you signed.",
       ],
       action: connect,
-      done: { check: "things.connection", codes: ["healthy"] },
+      done: { check: "things.connection", codes: CONNECTED },
     },
   ],
   checks: [

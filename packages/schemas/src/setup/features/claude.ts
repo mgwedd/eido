@@ -41,7 +41,10 @@ export const claude = defineFeature({
         label: "Open the relay's guide",
         url: "https://github.com/mgwedd/mac-mcp-relay",
       },
-      done: { check: "claude.relay", codes: ["answering"] },
+      done: {
+        check: "claude.relay",
+        codes: ["answering", "not-answering", "not-the-relay"],
+      },
     },
     {
       id: "point",
@@ -70,7 +73,7 @@ export const claude = defineFeature({
       tip: "The command prints a code for the relay. The guide says where the relay takes it.",
       only: { platform: "darwin" },
       action: newLink,
-      done: { check: "claude.link", codes: ["connected"] },
+      done: { check: "claude.link", codes: ["connected", "not-answering"] },
     },
     {
       id: "access",

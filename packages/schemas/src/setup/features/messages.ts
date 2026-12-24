@@ -36,7 +36,10 @@ export const messages = defineFeature({
       tip: "It is part of eido and is built on this Mac. The command opens the next setting and waits for you.",
       only: { platform: "darwin" },
       action: installReader,
-      done: { check: "messages.reader", codes: ["ready", "no-access"] },
+      done: {
+        check: "messages.reader",
+        codes: ["ready", "no-access", "not-running", "older", "new-layout"],
+      },
     },
     {
       id: "access",
@@ -48,7 +51,10 @@ export const messages = defineFeature({
         "The reader can open your files on this Mac. It is made to open only the Messages history.",
       ],
       action: fullDiskAccess,
-      done: { check: "messages.reader", codes: ["ready"] },
+      done: {
+        check: "messages.reader",
+        codes: ["ready", "not-running", "new-layout"],
+      },
     },
     {
       id: "conversations",

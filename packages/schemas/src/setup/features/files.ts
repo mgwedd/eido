@@ -45,7 +45,7 @@ export const files = defineFeature({
         "It can add, rename and move files there by itself. You can undo each, and it asks before it removes one.",
       ],
       action: choose,
-      done: { check: "files.folders", codes: ["some"] },
+      done: { check: "files.folders", codes: ["some", "moved"] },
     },
     {
       id: "reading",

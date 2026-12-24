@@ -1,5 +1,5 @@
 import { defineFeature } from "../model"
-import { connection, openConnection, sync } from "./shared"
+import { CONNECTED, connection, openConnection, sync } from "./shared"
 
 const lost = "New bank transactions do not reach eido."
 const enterToken = openConnection("Enter a setup token", "simplefin")
@@ -25,7 +25,7 @@ export const simplefin = defineFeature({
       tip: "Then make a setup token there and copy it. It works once.",
       opens: ["SimpleFIN sees the accounts you connect there."],
       action: bridge,
-      done: { check: "simplefin.connection", codes: ["healthy"] },
+      done: { check: "simplefin.connection", codes: CONNECTED },
     },
     {
       id: "turn-on",
@@ -46,7 +46,7 @@ export const simplefin = defineFeature({
         "eido can read balances and transactions of those accounts, and nothing else.",
       ],
       action: enterToken,
-      done: { check: "simplefin.connection", codes: ["healthy"] },
+      done: { check: "simplefin.connection", codes: CONNECTED },
     },
     {
       id: "accounts",
@@ -54,7 +54,10 @@ export const simplefin = defineFeature({
       title: "Say whose each account is",
       tip: "eido keeps no transaction of an account until you say whether it is yours or a company's.",
       action: assign,
-      done: { check: "simplefin.accounts", codes: ["assigned"] },
+      done: {
+        check: "simplefin.accounts",
+        codes: ["assigned", "bank-problem"],
+      },
     },
   ],
   checks: [

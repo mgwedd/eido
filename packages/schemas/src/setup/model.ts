@@ -112,6 +112,8 @@ export type CheckWords = {
 
 export type SetupCheck = {
   id: string
+  /** It tells what follows from other problems, so among equal ones it comes after their causes. */
+  symptom?: true
   /** Every answer the check can give. A producer cannot send another: `fact` is typed from these. */
   codes: Readonly<Record<string, CheckWords>>
 }
