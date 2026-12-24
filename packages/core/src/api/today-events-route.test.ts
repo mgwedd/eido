@@ -46,11 +46,13 @@ afterEach(() => {
 const index = (specs: EventSpec[]): void =>
   indexEvents(db, specs, fixture.company.id)
 
-const request = (method = "GET"): Promise<Response> =>
-  handle(new Request("http://core.test/api/core/today/events", { method }))
+const request = (method = "GET", query = ""): Promise<Response> =>
+  handle(
+    new Request(`http://core.test/api/core/today/events${query}`, { method })
+  )
 
-async function today(): Promise<CoreApiTodayEvents> {
-  const response = await request()
+async function today(query = ""): Promise<CoreApiTodayEvents> {
+  const response = await request("GET", query)
   expect(response.status).toBe(200)
   const checked = validateCoreApiTodayEvents(await response.json())
   if (!checked.ok) throw new Error(checked.errors.join("; "))
@@ -280,6 +282,121 @@ describe("GET /today/events", () => {
   })
 })
 
+describe("GET /today/events?day=", () => {
+  test("lists the named day's events, not today's, and answers with that date", async () => {
+    index([
+      timed("today", at("09:00"), at("10:00")),
+      timed("asked", at("09:00", "2030-03-20"), at("10:00", "2030-03-20")),
+      timed("after", at("00:00", "2030-03-21"), at("01:00", "2030-03-21")),
+    ])
+    const body = await today("?day=2030-03-20")
+    expect(body.date).toBe("2030-03-20")
+    expect(ids(body)).toEqual(["asked"])
+  })
+
+  test("the named day is a day in the owner's time zone", async () => {
+    await profile.updateProfile({
+      displayName: "Example Owner",
+      timezone: "Pacific/Auckland",
+    })
+    // Auckland is at UTC+13 on 10 March 2030: the day is 11:00Z on the 9th to 11:00Z on the 10th.
+    index([
+      timed("before", at("10:30", "2030-03-09"), at("10:45", "2030-03-09")),
+      timed("first", at("11:00", "2030-03-09"), at("11:30", "2030-03-09")),
+      timed("last", at("10:30", "2030-03-10"), at("10:45", "2030-03-10")),
+      timed("after", at("11:00", "2030-03-10"), at("11:30", "2030-03-10")),
+    ])
+    const body = await today("?day=2030-03-10")
+    expect(body).toMatchObject({
+      timezone: "Pacific/Auckland",
+      date: "2030-03-10",
+    })
+    expect(ids(body)).toEqual(["first", "last"])
+  })
+
+  test.each([
+    // Berlin's local day of 31 March 2030 is 23 hours: 23:00Z to 22:00Z.
+    {
+      day: "2030-03-31",
+      first: "2030-03-30T23:00:00.000Z",
+      last: "2030-03-31T21:59:00.000Z",
+      after: "2030-03-31T22:00:00.000Z",
+    },
+    // Its local day of 27 October 2030 is 25 hours: 22:00Z to 23:00Z.
+    {
+      day: "2030-10-27",
+      first: "2030-10-26T22:00:00.000Z",
+      last: "2030-10-27T22:59:00.000Z",
+      after: "2030-10-27T23:00:00.000Z",
+    },
+  ])(
+    "the clock-change day $day keeps its own length",
+    async ({ day, first, last, after }) => {
+      await profile.updateProfile({
+        displayName: "Example Owner",
+        timezone: "Europe/Berlin",
+      })
+      index([
+        timed("first", first, first),
+        timed("last", last, last),
+        timed("after", after, after),
+      ])
+      expect(ids(await today(`?day=${day}`))).toEqual(["first", "last"])
+    }
+  )
+
+  test.each([
+    ["empty", "?day="],
+    ["not a date", "?day=tomorrow"],
+    ["a date that does not exist", "?day=2030-02-30"],
+    ["a date without leading zeros", "?day=2030-3-1"],
+    ["a date with a time", "?day=2030-03-01T00:00:00Z"],
+    ["a date with a space around it", "?day=%202030-03-01"],
+    ["given twice", "?day=2030-03-01&day=2030-03-02"],
+  ])("a day that is %s is refused", async (_name, query) => {
+    const response = await request("GET", query)
+    const body = (await response.json()) as CoreApiError
+    expect(response.status).toBe(422)
+    expect(body.error).toMatchObject({
+      code: "invalid",
+      fields: [
+        { field: "day", message: "must be one date, written YYYY-MM-DD" },
+      ],
+    })
+  })
+
+  // 366 days before and after 1 March 2030.
+  test.each(["2029-02-28", "2031-03-02"])(
+    "%s, 366 days from today, is answered",
+    async (day) => {
+      expect((await today(`?day=${day}`)).date).toBe(day)
+    }
+  )
+
+  test.each(["2029-02-27", "2031-03-03"])(
+    "%s, further from today than that, is refused",
+    async (day) => {
+      const response = await request("GET", `?day=${day}`)
+      const body = (await response.json()) as CoreApiError
+      expect(response.status).toBe(422)
+      expect(body.error.fields).toEqual([
+        { field: "day", message: "must be within 366 days of today" },
+      ])
+    }
+  )
+
+  test("the range is counted from the owner's local date", async () => {
+    await profile.updateProfile({
+      displayName: "Example Owner",
+      timezone: "Pacific/Auckland",
+    })
+    // 2 March 2030 in Auckland, 1 March in UTC.
+    now = new Date("2030-03-01T23:30:00.000Z")
+    expect((await today("?day=2031-03-03")).date).toBe("2031-03-03")
+    expect((await request("GET", "?day=2029-02-28")).status).toBe(422)
+  })
+})
+
 describe("GET /today/events availability", () => {
   type Health = GateConnectorHealth["connectors"]
 
@@ -446,19 +563,22 @@ describe("GET /today/events after a calendar sync", () => {
 
   function sync(
     selection: Parameters<typeof syncAppleCalendars>[0]["selection"],
-    listed: GateAppleCalendarList = CALENDARS
+    listed: GateAppleCalendarList = CALENDARS,
+    failing?: string
   ): Promise<unknown> {
     return syncAppleCalendars({
       db,
       client: {
         listCalendars: () => Promise.resolve(listed),
         listEvents: ({ calendarId }) =>
-          Promise.resolve({
-            events:
-              calendarId === "cal-a"
-                ? [eventOf("a-1", "cal-a")]
-                : [eventOf("b-1", "cal-b")],
-          }),
+          calendarId === failing
+            ? Promise.reject(new Error("read failed"))
+            : Promise.resolve({
+                events:
+                  calendarId === "cal-a"
+                    ? [eventOf("a-1", "cal-a")]
+                    : [eventOf("b-1", "cal-b")],
+              }),
       },
       entities: {
         entityForAccount: () => Promise.resolve(null),
@@ -472,6 +592,125 @@ describe("GET /today/events after a calendar sync", () => {
   test("events of every synced calendar are listed", async () => {
     await sync({ kind: "all" })
     expect(ids(await today())).toEqual(["a-1", "b-1"])
+  })
+
+  // The sync at noon on 1 March reads 14 days back and 180 ahead: noon on 15 February to noon on
+  // 28 August. The first and last whole days in it are 16 February and 27 August.
+  test.each(["2030-02-16", "2030-03-20", "2030-08-27"])(
+    "%s, a synced day without events, is an empty day",
+    async (day) => {
+      await sync({ kind: "all" })
+      expect(await today(`?day=${day}`)).toEqual({
+        timezone: "Etc/UTC",
+        date: day,
+        appleCalendarAvailable: true,
+        events: [],
+      })
+    }
+  )
+
+  test.each(["2029-06-01", "2030-02-15", "2030-08-28", "2031-01-01"])(
+    "%s, a day the sync did not read in full, is not_synced",
+    async (day) => {
+      await sync({ kind: "all" })
+      expect(await today(`?day=${day}`)).toEqual({
+        timezone: "Etc/UTC",
+        date: day,
+        appleCalendarAvailable: false,
+        unavailableCause: "not_synced",
+        events: [],
+      })
+    }
+  )
+
+  test("a day that has left the sync window still lists the events kept from it", async () => {
+    await sync({ kind: "all" })
+    now = new Date("2030-04-01T12:00:00.000Z")
+    await sync({ kind: "all" })
+    const body = await today("?day=2030-03-01")
+    expect(body).toMatchObject({ unavailableCause: "not_synced" })
+    expect(ids(body)).toEqual(["a-1", "b-1"])
+  })
+
+  test("what counts is the last read that worked, not the window it would have now", async () => {
+    await sync({ kind: "all" })
+    now = new Date("2030-03-05T12:00:00.000Z")
+    expect(await today("?day=2030-08-30")).toMatchObject({
+      unavailableCause: "not_synced",
+    })
+    await sync({ kind: "all" })
+    expect((await today("?day=2030-08-30")).appleCalendarAvailable).toBe(true)
+  })
+
+  test("one calendar whose reads fail makes the days only the others reach not_synced", async () => {
+    await sync({ kind: "all" })
+    now = new Date("2030-03-05T12:00:00.000Z")
+    await sync({ kind: "all" }, CALENDARS, "cal-b")
+    expect(await today("?day=2030-08-30")).toMatchObject({
+      unavailableCause: "not_synced",
+    })
+    expect((await today("?day=2030-08-27")).appleCalendarAvailable).toBe(true)
+  })
+
+  test("a calendar the owner left out does not hold back the days the others cover", async () => {
+    await sync({ kind: "all" })
+    now = new Date("2030-03-05T12:00:00.000Z")
+    await sync({ kind: "ids", ids: ["cal-a"] })
+    expect((await today("?day=2030-08-30")).appleCalendarAvailable).toBe(true)
+  })
+
+  test("synced calendars that hold no events at all give empty days", async () => {
+    await syncAppleCalendars({
+      db,
+      client: {
+        listCalendars: () => Promise.resolve(CALENDARS),
+        listEvents: () => Promise.resolve({ events: [] }),
+      },
+      entities: {
+        entityForAccount: () => Promise.resolve(null),
+        getDefaultEntityId: () => Promise.resolve(fixture.company.id),
+      },
+      selection: { kind: "all" },
+      now: () => now,
+    })
+    expect((await today("?day=2030-03-20")).appleCalendarAvailable).toBe(true)
+    expect(await today("?day=2030-08-28")).toMatchObject({
+      unavailableCause: "not_synced",
+    })
+  })
+
+  test("before the first sync a named day is not_synced, and today without one is unchanged", async () => {
+    expect(await today("?day=2030-03-01")).toMatchObject({
+      unavailableCause: "not_synced",
+    })
+    expect((await today()).appleCalendarAvailable).toBe(true)
+  })
+
+  test("a refused calendar is named before a day that was not synced", async () => {
+    await sync({ kind: "all" })
+    const handler = createApiHandler({
+      profile,
+      allowedHosts: ["core.test"],
+      basePath: "/api/core",
+      documents: { db },
+      now: () => now,
+      connectorHealth: () =>
+        Promise.resolve([
+          {
+            name: "apple-eventkit",
+            health: "open",
+            consecutiveFailures: 3,
+            lastError: "auth_failed",
+          },
+        ]),
+    })
+    const response = await handler(
+      new Request("http://core.test/api/core/today/events?day=2031-01-01")
+    )
+    expect(await response.json()).toMatchObject({
+      date: "2031-01-01",
+      unavailableCause: "access_refused",
+    })
   })
 
   test("a calendar left out of the selection disappears after the next sync", async () => {

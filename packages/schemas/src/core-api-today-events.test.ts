@@ -20,7 +20,7 @@ describe("Today events API schema", () => {
     expect(validateCoreApiTodayEvents({ ...day, events: [] }).ok).toBe(true)
   })
 
-  test.each(["access_refused", "degraded", "open"])(
+  test.each(["access_refused", "degraded", "open", "not_synced"])(
     "an unavailable calendar with cause %s and no events is valid",
     (unavailableCause) => {
       expect(

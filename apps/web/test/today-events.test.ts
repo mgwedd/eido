@@ -6,6 +6,7 @@ import {
   hasEnded,
   loadTodayEvents,
   orderEvents,
+  unavailableMessage,
   type TodayEvent,
 } from "../lib/today-events"
 import { eventsReply } from "./fixtures/today-events"
@@ -147,4 +148,10 @@ test("an all-day event never counts as ended during its day", () => {
 test("the summary pluralises", () => {
   expect(eventsSummary(1)).toBe("1 event today")
   expect(eventsSummary(3)).toBe("3 events today")
+})
+
+test("a day the calendar sync has not read is not called an empty day", () => {
+  expect(unavailableMessage("not_synced")).toBe(
+    "Eido hasn't read this day from Apple Calendar."
+  )
 })

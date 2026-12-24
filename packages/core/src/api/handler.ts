@@ -1075,14 +1075,15 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       } catch {
         // No health to read: report the calendar as available.
       }
-      return json(
-        todayEventsRoute(
-          deps.documents.db,
-          timezone,
-          deps.now?.() ?? new Date(),
-          appleCalendarCause(connectors)
-        )
+      const result = todayEventsRoute(
+        deps.documents.db,
+        url.searchParams,
+        timezone,
+        deps.now?.() ?? new Date(),
+        appleCalendarCause(connectors)
       )
+      if (result.ok) return json(result.body)
+      return failure(result.code, result.message, { fields: result.fields })
     }
 
     const briefMatch = BRIEF_PATH.exec(path)

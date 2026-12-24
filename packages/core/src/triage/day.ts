@@ -22,12 +22,16 @@ export function firstInstantOf(date: string, timezone: string): number {
   return low * MINUTE_MS
 }
 
-/** The local calendar day containing `now`: its date and its [start, end) instants as ISO strings. */
-export function localDay(
-  now: Date,
-  timezone: string
-): { date: string; start: string; end: string } {
-  const { date } = localParts(now, timezone)
+/** A local calendar day: its date and its [start, end) instants as ISO strings. */
+export type LocalDay = { date: string; start: string; end: string }
+
+/** The local calendar day containing `now`. */
+export function localDay(now: Date, timezone: string): LocalDay {
+  return dayOf(localParts(now, timezone).date, timezone)
+}
+
+/** The local calendar day `date` (YYYY-MM-DD) in `timezone`. */
+export function dayOf(date: string, timezone: string): LocalDay {
   return {
     date,
     start: new Date(firstInstantOf(date, timezone)).toISOString(),
