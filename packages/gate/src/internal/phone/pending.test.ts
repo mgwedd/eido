@@ -14,12 +14,18 @@ const text = (args: Record<string, string>): string =>
   })
 
 describe("recipientOf", () => {
+  it("keeps a right-to-left name from moving the number after it", () => {
+    expect(recipientOf("messages.send", text({ name: "דנה" }))).toEqual({
+      subtitle: "\u2068דנה\u2069 (+15555550101)",
+    })
+  })
+
   it("shows the handle, after the name when the gate found one", () => {
     expect(recipientOf("messages.send", text({}))).toEqual({
       subtitle: "+15555550101",
     })
     expect(recipientOf("messages.send", text({ name: "Sam Rivera" }))).toEqual({
-      subtitle: "Sam Rivera (+15555550101)",
+      subtitle: "\u2068Sam Rivera\u2069 (+15555550101)",
     })
   })
 

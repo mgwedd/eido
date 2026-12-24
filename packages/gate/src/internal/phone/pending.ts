@@ -45,8 +45,9 @@ export function displayOf(
 }
 
 /**
- * Who a waiting text goes to: the handle, after the name when there is one. Left out when it is too
- * long for a list, never cut: a shortened handle could be read as another person's.
+ * Who a waiting text goes to: the handle, after the name when there is one. The name is isolated, so
+ * that one written right to left cannot move the number after it. Left out when it is too long for a
+ * list, never cut: a shortened handle could be read as another person's.
  */
 export function recipientOf(
   intentKind: string,
@@ -61,7 +62,7 @@ export function recipientOf(
   }
   if (!checked.ok || checked.value.kind !== "messages.send") return {}
   const { name, to } = checked.value.args
-  const subtitle = name === undefined ? to : `${name} (${to})`
+  const subtitle = name === undefined ? to : `\u2068${name}\u2069 (${to})`
   return subtitle.length > MAX_TITLE_CHARS ? {} : { subtitle }
 }
 
