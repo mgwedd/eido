@@ -272,6 +272,18 @@ export {
   validateStackLoginItem,
   validateStackLoginItemRequest,
   validateStackModelList,
+  validateGateSetup,
+  validateGateUpdateCompletion,
+  validateGateUpdatePrepare,
+  validateSetupFacts,
+  validateSetupRecordRequest,
+  validateSetupRepairRequest,
+  validateSetupSettingsRequest,
+  validateStackSetup,
+  validateStackTrial,
+  validateStackUpdate,
+  validateStackUpdateStart,
+  validateWhatsNew,
   validateStackModelRequest,
   validateStackSettings,
   validateStackSettingsWrite,
@@ -363,3 +375,4 @@ export type {
   LoggerOptions,
   RecordOptions,
 } from "./log/record"
+export * from "./setup/index"

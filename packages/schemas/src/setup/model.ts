@@ -1,0 +1,149 @@
+// How a feature says what it needs and what can go wrong, once. The guided setup, "what's new" and
+// the doctor (in the app and in the terminal) are all drawn from these declarations. Adding a
+// feature is one file in `features/`, one line in `features/index.ts`, and a producer for its facts.
+// Pure data: no text here is ever read from the owner's mail, files or any other content.
+
+export type SetupGroup =
+  | "start"
+  | "safety"
+  | "mail"
+  | "calendar"
+  | "todos"
+  | "files"
+  | "money"
+  | "texts"
+  | "ai"
+  | "devices"
+
+/** A System Settings pane on the Mac that only the owner can change. */
+export type MacPane =
+  | "automation"
+  | "calendars"
+  | "reminders"
+  | "full-disk-access"
+  | "login-items"
+  | "filevault"
+
+/** Repairs eido can make by itself: each is safe to run twice and can be undone (infra/stack/repairs.ts). */
+export const REPAIRS = [
+  "start-core",
+  "start-model",
+  "apply-routes",
+  "start-relay-agent",
+  "clean-old-versions",
+] as const
+export type Repair = (typeof REPAIRS)[number]
+
+/** What the person does, or presses, for one step or one fix. */
+export type SetupAction =
+  /** Opens a card in the app, by its kind in `apps/web/lib/things.ts`. */
+  | {
+      kind: "open"
+      label: string
+      thing: string
+      params?: Readonly<Record<string, string>>
+    }
+  /** Something only Terminal on the Mac can do. One command, copied with one press. */
+  | { kind: "terminal"; label: string; command: string }
+  /** A System Settings pane. `where` names the row to switch on, exactly as macOS shows it. */
+  | { kind: "mac"; label: string; pane: MacPane; where: string }
+  /** A page on another site. */
+  | { kind: "link"; label: string; url: string }
+  /** eido writes this setting itself, after a passkey, and restarts what reads it. */
+  | { kind: "setting"; label: string; settings: readonly SettingField[] }
+  /** eido does it itself. */
+  | { kind: "repair"; label: string; repair: Repair }
+
+/** One value the person types or picks. `value` fixes it: then nothing is asked. */
+export type SettingField = {
+  key: string
+  ask?: string
+  hint?: string
+  value?: string
+}
+
+/** Limits a step to the installs it is for. All that are given must hold. */
+export type SetupFor = {
+  platform?: "darwin"
+  plane?: "single" | "split"
+}
+
+export type SetupStep = {
+  id: string
+  /**
+   * Starts at 1. Raise it only when the person must look at this step again, and say why in
+   * `changed`: everyone who did the earlier version gets this one step back, and nothing else.
+   */
+  version: number
+  changed?: string
+  /** An act, starting with a verb: "Sign in to Proton Bridge". */
+  title: string
+  /** For the tooltip. Never something the person must know before signing: that is `opens`. */
+  tip?: string
+  /** Always visible, next to the button: what this lets eido, Claude or a company read or do. */
+  opens?: readonly string[]
+  /** The feature works without it. */
+  optional?: true
+  only?: SetupFor
+  action: SetupAction
+  /**
+   * The check, and the codes that prove the step is done, so it is never asked again. Leave it out
+   * only when nothing can prove it; then the person ticks it.
+   */
+  done?: { check: string; codes: readonly string[] }
+}
+
+/**
+ * stop: eido, or the whole feature, does not work. warn: something is missing or will stop soon.
+ * note: worth knowing, nothing is wrong. off: not set up, which is a choice and not a problem.
+ */
+export type CheckLevel = "ok" | "off" | "note" | "warn" | "stop"
+
+/** The words for one answer of a check. `{detail}` is replaced by the fact's detail. */
+export type CheckWords = {
+  level: CheckLevel
+  /** What is so, in one plain sentence. */
+  says: string
+  /** What it means for the person; left out when `says` already tells them. */
+  means?: string
+  /** The one next step. Every warn and stop has one. */
+  fix?: SetupAction
+}
+
+export type SetupCheck = {
+  id: string
+  /** Every answer the check can give. A producer cannot send another: `fact` is typed from these. */
+  codes: Readonly<Record<string, CheckWords>>
+}
+
+export type SetupFeature = {
+  id: string
+  title: string
+  group: SetupGroup
+  /** eido is not usable without it: its steps come first, and its problems too. */
+  needed?: true
+  /** One or two sentences for the tooltip. */
+  tip: string
+  steps: readonly SetupStep[]
+  checks: readonly SetupCheck[]
+}
+
+/** What a producer reports: the check, one of its codes, and at most one short plain detail. */
+export type Fact = {
+  check: string
+  code: string
+  detail?: string
+}
+
+/** What the person did about a step, and at which version. Kept in `setup.json` on the Mac. */
+export type StepRecord = {
+  /** `<feature>/<step>` */
+  step: string
+  version: number
+  state: "done" | "skipped"
+  at: string
+}
+
+/** Keeps the literal ids and codes, so facts and steps are checked by the compiler. */
+export const defineFeature = <const F extends SetupFeature>(feature: F): F =>
+  feature

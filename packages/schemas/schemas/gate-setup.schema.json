@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateSetup",
+  "description": "Response of GET /setup on the phone listener: every feature with its steps, what is wrong with the next step for each, what to look at after an update, and what eido repaired by itself. The words are final: a client only draws them.",
+  "type": "object",
+  "properties": {
+    "mac": {
+      "type": "string",
+      "enum": ["answering", "not-answering"]
+    },
+    "features": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "title": "GateSetupFeature",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "start",
+              "safety",
+              "mail",
+              "calendar",
+              "todos",
+              "files",
+              "money",
+              "texts",
+              "ai",
+              "devices"
+            ]
+          },
+          "needed": {
+            "type": "boolean"
+          },
+          "tip": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "state": {
+            "type": "string",
+            "enum": ["on", "part", "off"]
+          },
+          "next": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "steps": {
+            "type": "array",
+            "maxItems": 24,
+            "items": {
+              "title": "GateSetupStep",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 48
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "state": {
+                  "type": "string",
+                  "enum": ["done", "changed", "todo", "skipped"]
+                },
+                "tip": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "opens": {
+                  "type": "array",
+                  "maxItems": 6,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 220
+                  }
+                },
+                "changed": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 220
+                },
+                "optional": {
+                  "type": "boolean"
+                },
+                "action": {
+                  "$ref": "setup-action.schema.json"
+                },
+                "ticks": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "version",
+                "title",
+                "state",
+                "optional",
+                "action",
+                "ticks"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["id", "title", "group", "needed", "tip", "state", "steps"],
+        "additionalProperties": false
+      }
+    },
+    "problems": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "title": "GateSetupProblem",
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "feature": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "level": {
+            "type": "string",
+            "enum": ["stop", "warn", "note"]
+          },
+          "says": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "means": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "fix": {
+            "$ref": "setup-action.schema.json"
+          }
+        },
+        "required": ["check", "code", "feature", "title", "level", "says"],
+        "additionalProperties": false
+      }
+    },
+    "forYou": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 96,
+        "pattern": "^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*$"
+      }
+    },
+    "repaired": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "says": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["says", "at"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["mac", "features", "problems", "forYou", "repaired"],
+  "additionalProperties": false
+}

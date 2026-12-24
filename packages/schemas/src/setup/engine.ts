@@ -1,0 +1,262 @@
+// Works out what to show from the features, what is true now (facts) and what the person already
+// did (records). The same function serves a first install, a feature turned on later and the days
+// after an update; there is no separate wizard state to get out of step with the Mac.
+import type {
+  CheckWords,
+  Fact,
+  SetupAction,
+  SetupFeature,
+  SetupFor,
+  SetupStep,
+  StepRecord,
+} from "./model"
+
+/**
+ * done: proved by a check, or ticked. changed: done before, at an older version. todo: not done.
+ * skipped: left for later by the person; it is offered in the feature and never counted as open.
+ */
+export type StepState = "done" | "changed" | "todo" | "skipped"
+
+export type StepView = {
+  id: string
+  version: number
+  title: string
+  state: StepState
+  tip?: string
+  opens?: readonly string[]
+  changed?: string
+  optional: boolean
+  action: SetupAction
+  /** The person says when it is done: nothing can prove it, or it changed and has to be looked at. */
+  ticks: boolean
+}
+
+export type FeatureView = {
+  id: string
+  title: string
+  group: SetupFeature["group"]
+  needed: boolean
+  tip: string
+  /** on: every step that is not optional is done. part: some are. off: none is. */
+  state: "on" | "part" | "off"
+  /** The step to do now: the first changed one, else the first that is not done. */
+  next?: string
+  steps: StepView[]
+}
+
+export type Problem = {
+  check: string
+  code: string
+  feature: string
+  title: string
+  level: "stop" | "warn" | "note"
+  says: string
+  means?: string
+  fix?: SetupAction
+}
+
+export type SetupInstall = {
+  platform: "darwin" | "win32" | "linux"
+  plane: "single" | "split"
+}
+
+const stepKey = (feature: string, step: string): string => `${feature}/${step}`
+
+const fits = (only: SetupFor | undefined, install: SetupInstall): boolean =>
+  (only?.platform === undefined || only.platform === install.platform) &&
+  (only?.plane === undefined || only.plane === install.plane)
+
+const proved = (step: SetupStep, facts: ReadonlyMap<string, Fact>): boolean => {
+  const code =
+    step.done === undefined ? undefined : facts.get(step.done.check)?.code
+  return code !== undefined && step.done?.codes.includes(code) === true
+}
+
+function stateOf(
+  step: SetupStep,
+  record: StepRecord | undefined,
+  isProved: boolean
+): StepState {
+  // An older record always brings the step back, even when its check passes: a version is raised
+  // only when the person has to look again.
+  if (
+    record !== undefined &&
+    record.version < step.version &&
+    record.state === "done"
+  )
+    return "changed"
+  if (isProved) return "done"
+  if (record === undefined || record.version < step.version) return "todo"
+  if (record.state === "skipped") return "skipped"
+  // Ticked by hand and nothing can prove it. A step with a check that fails now is not done.
+  return step.done === undefined ? "done" : "todo"
+}
+
+const byCheck = (facts: readonly Fact[]): Map<string, Fact> =>
+  new Map(facts.map((fact) => [fact.check, fact]))
+
+export function featureViews(
+  features: readonly SetupFeature[],
+  facts: readonly Fact[],
+  records: readonly StepRecord[],
+  install: SetupInstall
+): FeatureView[] {
+  const known = byCheck(facts)
+  const did = new Map(records.map((record) => [record.step, record]))
+  return features.flatMap((feature) => {
+    const steps = feature.steps
+      .filter((step) => fits(step.only, install))
+      .map((step): StepView => {
+        const state = stateOf(
+          step,
+          did.get(stepKey(feature.id, step.id)),
+          proved(step, known)
+        )
+        return {
+          id: step.id,
+          version: step.version,
+          title: step.title,
+          state,
+          ...(step.tip === undefined ? {} : { tip: step.tip }),
+          ...(step.opens === undefined ? {} : { opens: step.opens }),
+          ...(state === "changed" && step.changed !== undefined
+            ? { changed: step.changed }
+            : {}),
+          optional: step.optional === true,
+          action: step.action,
+          ticks: step.done === undefined || state === "changed",
+        }
+      })
+    if (steps.length === 0) return []
+    const must = steps.filter((step) => !step.optional)
+    const counted = must.length === 0 ? steps : must
+    const done = counted.filter(
+      (step) => step.state === "done" || step.state === "changed"
+    ).length
+    const state =
+      done === counted.length ? "on" : done === 0 ? "off" : ("part" as const)
+    const next =
+      steps.find((step) => step.state === "changed") ??
+      must.find((step) => step.state === "todo") ??
+      steps.find((step) => step.state === "todo")
+    return [
+      {
+        id: feature.id,
+        title: feature.title,
+        group: feature.group,
+        needed: feature.needed === true,
+        tip: feature.tip,
+        state,
+        ...(next === undefined ? {} : { next: next.id }),
+        steps,
+      },
+    ]
+  })
+}
+
+/**
+ * The steps to write down as done without asking: proved by a check and never recorded. That is how
+ * an install from before the guided setup is taken over, and how a step done in Terminal is noticed.
+ */
+export function newlyProved(
+  features: readonly SetupFeature[],
+  facts: readonly Fact[],
+  records: readonly StepRecord[],
+  install: SetupInstall,
+  at: string
+): StepRecord[] {
+  const known = byCheck(facts)
+  const did = new Map(records.map((record) => [record.step, record]))
+  return features.flatMap((feature) =>
+    feature.steps
+      .filter((step) => fits(step.only, install) && proved(step, known))
+      .flatMap((step): StepRecord[] => {
+        const key = stepKey(feature.id, step.id)
+        const record = did.get(key)
+        const settled =
+          record !== undefined &&
+          (record.state === "done" || record.version > step.version)
+        return settled
+          ? []
+          : [{ step: key, version: step.version, state: "done", at }]
+      })
+  )
+}
+
+/** What the person has to look at after an update: changed steps, and new steps of features they use. */
+export function forYou(views: readonly FeatureView[]): {
+  feature: FeatureView
+  step: StepView
+}[] {
+  return views.flatMap((feature) =>
+    feature.steps
+      .filter(
+        (step) =>
+          step.state === "changed" ||
+          (step.state === "todo" &&
+            !step.optional &&
+            (feature.needed || feature.state === "part"))
+      )
+      .map((step) => ({ feature, step }))
+  )
+}
+
+const LEVELS = { stop: 0, warn: 1, note: 2 } as const
+
+const fill = (text: string, detail: string | undefined): string =>
+  text.replaceAll("{detail}", detail ?? "unknown")
+
+/** An answer from a newer or older part of eido, for which this version has no words. */
+const UNKNOWN: CheckWords = {
+  level: "warn",
+  says: "One part of eido gave an answer this version does not know.",
+  means: "Parts of eido may be on different versions.",
+  fix: {
+    kind: "terminal",
+    label: "Check in Terminal",
+    command: "pnpm stack:doctor",
+  },
+}
+
+/** The problems, the ones that block the person first; then what eido needs, then the list's order. */
+export function problems(
+  features: readonly SetupFeature[],
+  facts: readonly Fact[]
+): Problem[] {
+  const known = byCheck(facts)
+  const found: { rank: readonly number[]; problem: Problem }[] = []
+  for (const [order, feature] of features.entries())
+    for (const check of feature.checks) {
+      const fact = known.get(check.id)
+      if (fact === undefined) continue
+      const words = Object.hasOwn(check.codes, fact.code)
+        ? (check.codes[fact.code] ?? UNKNOWN)
+        : UNKNOWN
+      const { level } = words
+      if (level === "ok" || level === "off") continue
+      found.push({
+        rank: [LEVELS[level], feature.needed === true ? 0 : 1, order],
+        problem: {
+          check: check.id,
+          code: fact.code,
+          feature: feature.id,
+          title: feature.title,
+          level,
+          says: fill(words.says, fact.detail),
+          ...(words.means === undefined
+            ? {}
+            : { means: fill(words.means, fact.detail) }),
+          ...(words.fix === undefined ? {} : { fix: words.fix }),
+        },
+      })
+    }
+  return found
+    .sort((a, b) => {
+      for (const [index, left] of a.rank.entries()) {
+        const right = b.rank[index] ?? 0
+        if (left !== right) return left - right
+      }
+      return 0
+    })
+    .map(({ problem }) => problem)
+}

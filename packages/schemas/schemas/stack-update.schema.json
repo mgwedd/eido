@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StackUpdate",
+  "description": "Response of the supervisor's GET /update: the version that runs, an update that can be approved, the update that runs now, and how the last one ended.",
+  "type": "object",
+  "properties": {
+    "running": {
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "since": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["commit"],
+      "additionalProperties": false
+    },
+    "daily": {
+      "type": "boolean"
+    },
+    "lookedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "looking": {
+      "type": "boolean"
+    },
+    "lookProblem": {
+      "type": "string",
+      "enum": [
+        "offline",
+        "github_refused",
+        "checks_waiting",
+        "checks_failed",
+        "not_on_main"
+      ]
+    },
+    "blocked": {
+      "type": "string",
+      "enum": [
+        "split_plane",
+        "no_login_agent",
+        "no_running_version",
+        "newer_node_needed",
+        "disk_full",
+        "unsupported"
+      ]
+    },
+    "offer": {
+      "title": "StackUpdateOffer",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "commit": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "news": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["new", "better", "fixed"]
+              }
+            },
+            "required": ["title", "text", "kind"],
+            "additionalProperties": false
+          }
+        },
+        "details": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "more": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "databaseChanges": {
+          "type": "boolean"
+        },
+        "macSteps": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 220
+          }
+        },
+        "testsNotRun": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        }
+      },
+      "required": [
+        "id",
+        "from",
+        "expiresAt",
+        "commit",
+        "news",
+        "details",
+        "more",
+        "databaseChanges",
+        "macSteps",
+        "testsNotRun"
+      ],
+      "additionalProperties": false
+    },
+    "run": {
+      "title": "StackUpdateRun",
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "getting",
+            "building",
+            "stopping",
+            "copying",
+            "trying",
+            "starting",
+            "going-back"
+          ]
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["commit", "phase", "startedAt"],
+      "additionalProperties": false
+    },
+    "last": {
+      "title": "StackUpdateLast",
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "commit": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "result": {
+          "type": "string",
+          "enum": ["installed", "went_back", "nothing_changed", "stuck"]
+        },
+        "why": {
+          "type": "string",
+          "enum": [
+            "download_failed",
+            "build_failed",
+            "mac_restarted",
+            "did_not_start",
+            "database_failed",
+            "did_not_answer",
+            "disk_full",
+            "unknown"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "news": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["new", "better", "fixed"]
+              }
+            },
+            "required": ["title", "text", "kind"],
+            "additionalProperties": false
+          }
+        },
+        "seen": {
+          "type": "boolean"
+        }
+      },
+      "required": ["from", "commit", "result", "at", "news", "seen"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["daily", "looking"],
+  "additionalProperties": false
+}
