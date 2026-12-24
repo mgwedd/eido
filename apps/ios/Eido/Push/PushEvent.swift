@@ -7,6 +7,8 @@ enum PushCategory: String, Equatable, Sendable {
     case recoveryStarted = "recovery_started"
     case executionNotRun = "execution_not_run"
     case connectorStopped = "connector_stopped"
+    case routineResult = "routine_result"
+    case routineNotRun = "routine_not_run"
 }
 
 /// A push the gate sent: a category and an opaque id, and nothing else. For a waiting approval the

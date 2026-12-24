@@ -170,6 +170,7 @@ final class PushCoordinator {
         case .recoveryStarted: show(origin, "/settings/recovery")
         case .executionNotRun: show(origin, "/activity")
         case .connectorStopped: show(origin, "/connectors")
+        case .routineResult, .routineNotRun: show(origin, "/")
         case .approvalWaiting: await openApproval(event, origin: origin)
         }
     }
