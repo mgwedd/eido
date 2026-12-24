@@ -14,7 +14,7 @@ How a setting is changed depends on where the process that reads it gets its env
 
 - **`stack.env`**: a file of `KEY=value` lines in the stack directory (mode 0600). It is written by `pnpm stack:setup`, by `llama use <id>` and by the supervisor settings endpoint; you can also edit it by hand. Only allowlisted keys are accepted, and an environment variable of the same name wins over the file. Secrets never go in it: client secrets, the Bridge password and tokens stay in the gate vault, and the Auth0 values stay in `apps/web/.env.local`. A change applies when the process that reads it restarts.
 - **Supervisor settings endpoint**: `GET /settings` and `POST /settings` on the supervisor's local socket. A write must carry the current `expectedSha256` (otherwise `409 stale_settings`), each key is validated, and an empty value removes the key. No page in the web app writes settings in general. The gate reads the file for the Ask panel through `GET /settings/stack` on its data-plane listener: each key as set or unset, and a value only for a port, a flag, a count, a time of day or a fixed word (ADR 0015). The only gate caller is the Bridge pin flow, which writes `EIDO_BRIDGE_CERT_SHA256` after a signed approval.
-- **Refused by the API**: these keys can be written only by the local setup command, never through the settings endpoint: `EIDO_EVENTKIT_HELPER`, `EIDO_EVENTKIT_HELPER_SHA256`, `EIDO_DEV_VAULT`, `EIDO_GATE_VAULT_FILE`, `EIDO_STACK_PLANE` and `EIDO_CORE_ROLE_PUBLIC_KEY`. Moving the gate between login and plane daemons is a host change, and the core role key decides who may write to core.
+- **Refused by the API**: these keys can be written only by the local setup command, never through the settings endpoint: `EIDO_EVENTKIT_HELPER`, `EIDO_EVENTKIT_HELPER_SHA256`, `EIDO_PASS_CLI_PATH`, `EIDO_PASS_CLI_SHA256`, `EIDO_DEV_VAULT`, `EIDO_GATE_VAULT_FILE`, `EIDO_STACK_PLANE`, `EIDO_CORE_ROLE_PUBLIC_KEY`, and the five that say what the signature on an update is checked against (ADR 0024): `EIDO_GATE_DATA_DIR`, `EIDO_GATE_CONTROL_SOCKET`, `EIDO_TAILNET_HOST`, `EIDO_WEBAUTHN_ORIGIN` and `EIDO_WEBAUTHN_RP_ID`. Moving the gate between login and plane daemons is a host change, and the core role key decides who may write to core.
 - **Shell environment only**: names that are not in the `stack.env` allowlist are read from the environment of the process that runs the code. The login agent passes only `PATH` and `EIDO_STACK_DIR`, so these work only for a stack or tool started from a shell that exports them.
 - **Set by the stack**: the stack computes the value and passes it to the child process; you do not set it.
 
@@ -55,7 +55,7 @@ The MagicDNS name of the Mac on the tailnet. The web proxy uses it for `allowedD
 
 - Default: read from `tailscale status --json`.
 - Values: a host name.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: a wrong value breaks passkeys and phone access. Use `example.invalid` style names in examples only.
 
 ### `EIDO_EDGE_PORT`
@@ -203,7 +203,7 @@ The gate's data directory: the control database, the audit log and the files tha
 
 - Default: `<stack dir>/gate`. Required by the gate.
 - Values: an absolute directory.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: high. Moving it hides the audit log and approvals from the gate; nothing is migrated.
 
 ### `EIDO_GATE_SOCKET`
@@ -221,7 +221,7 @@ The gate's control socket for signed control changes (`docs/gate-signed-control-
 
 - Default: `<run dir>/gate-control.sock`. Required by the gate.
 - Values: an absolute path.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: medium; the socket carries signed control requests only.
 
 ### `EIDO_DATA_DIR`
@@ -1002,7 +1002,7 @@ The WebAuthn relying party id for passkeys.
 
 - Default: the tailnet host. Required by the gate.
 - Values: a host name.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: high. Changing it makes every enrolled passkey unusable until you enrol again (`pnpm stack:gate enrol-code`; the code is single-use and expires after ten minutes).
 
 ### `EIDO_WEBAUTHN_ORIGIN`
@@ -1011,7 +1011,7 @@ The origin the browser sees when it signs in with a passkey.
 
 - Default: `https://<tailnet host>:<edge port>`. Required by the gate.
 - Values: an `https` origin.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: high; same effect as `EIDO_WEBAUTHN_RP_ID`.
 
 ## Backup
