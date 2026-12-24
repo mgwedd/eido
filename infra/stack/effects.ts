@@ -11,7 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, uptime } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { pathToFileURL } from "node:url"
@@ -26,6 +26,7 @@ import type { RunResult } from "./ports.ts"
 import { processControl } from "./process-control.ts"
 import { diskLogFile } from "./log-file.ts"
 import { stackLog } from "./log-lines.ts"
+import { webBuild } from "./web-build.ts"
 import { stableNodePath } from "../node-path.ts"
 
 const repoRoot = join(import.meta.dirname, "..", "..")
@@ -158,7 +159,9 @@ export function stackEffects(): Deps {
         child.once("exit", (code) => resolve(code ?? 1))
         child.once("error", () => resolve(1))
       }),
+    webBuild: webBuild(join(repoRoot, "apps", "web")),
     launch,
+    bootedAt: () => Date.now() - uptime() * 1000,
     fetch: (url) =>
       fetch(url, { redirect: "manual", signal: AbortSignal.timeout(5_000) }),
     clock: { now: () => Date.now(), sleep: (ms) => sleep(ms) },

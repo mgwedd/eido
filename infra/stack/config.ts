@@ -12,6 +12,7 @@ import {
   MESSAGES_READER_UID_ENV,
 } from "../host/messages-reader.ts"
 import { parsePort } from "../tailscale/serve-routes.ts"
+import { WEB_LIVE_DIR } from "./web-build.ts"
 import {
   EVENTKIT_AGENT_DIR,
   eventKitHelperSocket,
@@ -155,6 +156,8 @@ export const PASS_THROUGH = {
     "EIDO_EXTRACTION_BACKFILL_CONFIG",
     // How many hours apart core asks Google Drive what changed (ADR 0014).
     "EIDO_DRIVE_CHECK_HOURS",
+    // How many minutes apart core reads Things.
+    "EIDO_THINGS_SYNC_MINUTES",
     // SimpleFIN read window in days and the local HH:MM daily sync time. They act only once
     // EIDO_SIMPLEFIN_PROXY_URL is set, which the stack does when EIDO_GATE_SIMPLEFIN=1 (#936).
     "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",
@@ -605,6 +608,8 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
     // none of stack.env, so web is told where it listens (apps/web/lib/auth/web-session.ts).
     env: {
       EIDO_TAILNET_HOST: tailnetHost,
+      // Prod serves a copy of the build, so a later build never empties what it serves (web-build.ts).
+      ...(mode === "prod" ? { EIDO_WEB_DIST_DIR: WEB_LIVE_DIR } : {}),
       ...(plane === "split"
         ? {
             EIDO_GATE_PHONE_HOST: LOOPBACK,

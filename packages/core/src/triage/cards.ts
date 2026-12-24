@@ -3,6 +3,7 @@ import type { IntentProposal } from "@eido/gate"
 import { validateGateIntentProposal, validateIntent } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import { localParts } from "../brief/local-time"
+import { THINGS_CONNECTOR } from "../connectors/things/sync"
 import { loadStoredText } from "../extraction/stored-text"
 import { lookupOffset } from "../parsers/offsets"
 import { fence, toMaterial } from "../inference/fence"
@@ -156,6 +157,7 @@ function nextDay(date: string): string {
 /**
  * An all-day event on the due date, on the owner's own Apple calendar: it invites nobody and needs
  * no mail account. With no calendar to write to there is no card, and the item goes to the digest.
+ * So does a Things to-do: the owner already gave it its date in Things.
  */
 async function dueCard(
   db: DatabaseSync,
@@ -168,10 +170,11 @@ async function dueCard(
   const row = db
     .prepare(
       `SELECT o.action, o.due_at, t.title FROM obligations o
+     JOIN documents d ON d.sha256 = o.doc_id AND d.source != ?
      LEFT JOIN document_text t ON t.sha256 = o.doc_id
      WHERE o.id = ? AND o.status = 'open' AND o.direction IS NULL`
     )
-    .get(event.ref.slice(4))
+    .get(THINGS_CONNECTOR, event.ref.slice(4))
   if (row === undefined || typeof row["due_at"] !== "string") return undefined
   const date = row["due_at"]
   if (

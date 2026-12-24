@@ -80,6 +80,7 @@ const FORM: Record<SettingKey, ValueForm | "hidden"> = {
   EIDO_TRIAGE_CONFIG: "hidden",
   EIDO_EXTRACTION_BACKFILL_CONFIG: "hidden",
   EIDO_DRIVE_CHECK_HOURS: "count",
+  EIDO_THINGS_SYNC_MINUTES: "count",
   EIDO_SIMPLEFIN_MAX_RANGE_DAYS: "count",
   EIDO_SIMPLEFIN_SYNC_TIME: "time",
   EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES: "count",

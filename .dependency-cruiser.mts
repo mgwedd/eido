@@ -172,7 +172,7 @@ const config: IConfiguration = {
   options: {
     doNotFollow: { path: "node_modules" },
     exclude: {
-      path: "(^|/)((\\.next|dist|coverage|\\.turbo)/|eslint\\.config\\.js$)",
+      path: "(^|/)((\\.next[^/]*|dist|coverage|\\.turbo)/|eslint\\.config\\.js$)",
     },
     tsPreCompilationDeps: true,
     tsConfig: { fileName: "tsconfig.json" },
