@@ -41,6 +41,7 @@ export type {
 } from "./internal/client"
 export { createAssistantWorkClient } from "./internal/work-client"
 export type {
+  AssistantWorkAccess,
   AssistantWorkAnswer,
   AssistantWorkClient,
   AssistantWorkJob,
