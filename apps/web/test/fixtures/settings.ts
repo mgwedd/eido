@@ -4,7 +4,6 @@ import type {
   GateAuditChainStatus,
   GateBackupStatus,
   GatePasskeyList,
-  GatePermissionList,
 } from "@eido/schemas"
 
 const activePasskey: GatePasskeyList["passkeys"][number] = {
@@ -34,20 +33,6 @@ const deviceKey: GatePasskeyList["passkeys"][number] = {
   revokedAt: null,
   current: false,
   kind: "device",
-}
-
-const permissions: GatePermissionList = {
-  tiers: [
-    { kind: "reminder.create", tier: "auto", default: null },
-    { kind: "email.send", tier: "approval", default: "approval" },
-    {
-      kind: "file.delete",
-      tier: "forbidden",
-      default: "approval",
-      reason: "manifest_forbidden",
-    },
-  ],
-  forbiddenKinds: ["file.delete"],
 }
 
 const chainOk: GateAuditChainStatus = { ok: true, rows: 42 }
@@ -83,6 +68,5 @@ export {
   chainOk,
   deviceKey,
   chainOneRow,
-  permissions,
   revokedPasskey,
 }

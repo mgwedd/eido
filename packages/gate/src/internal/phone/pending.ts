@@ -1,8 +1,8 @@
 import { validateIntent } from "@eido/schemas"
 import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
-import { BATCH_KINDS } from "../batch-kinds"
-import { pendingIntents } from "../intents"
+import { plansKind } from "../batch-kinds"
+import { isRemoteIntent, pendingIntents, putUpAgain } from "../intents"
 
 type Summary = GatePendingIntentList["intents"][number]
 
@@ -19,14 +19,14 @@ function titleOf(args: Intent["args"]): string | undefined {
 
 /**
  * What a list may call one stored intent: the title in its payload and the to-do it is about, only
- * for the owner's own to-dos, reminders and events (`BATCH_KINDS`). None when the payload no longer
+ * for the owner's own to-dos, reminders and events (`plansKind`). None when the payload no longer
  * checks out.
  */
 export function displayOf(
   intentKind: string,
   payloadJson: string
 ): Pick<Summary, "title" | "thingsTodoId"> {
-  if (!BATCH_KINDS.has(intentKind)) return {}
+  if (!plansKind(intentKind)) return {}
   let checked: ReturnType<typeof validateIntent>
   try {
     checked = validateIntent(JSON.parse(payloadJson))
@@ -44,23 +44,62 @@ export function displayOf(
   }
 }
 
+/** When a proposed new event would be; nothing for any other kind, or a payload that no longer checks out. */
+function eventOf(payloadJson: string): Pick<Summary, "event"> {
+  let checked: ReturnType<typeof validateIntent>
+  try {
+    checked = validateIntent(JSON.parse(payloadJson))
+  } catch {
+    return {}
+  }
+  if (
+    !checked.ok ||
+    (checked.value.kind !== "apple.event_create" &&
+      checked.value.kind !== "calendar.create")
+  )
+    return {}
+  const { start, end, allDay } = checked.value.args
+  return { event: { start, end, allDay } }
+}
+
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
- * (`BATCH_KINDS`), the title in the payload and the id of the to-do it is about, so a list says
- * what waits. Only the phone listener adds them: its session can already read each full payload.
+ * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
+ * what waits, when a new event would be, and the hash of each payload, which a tap on several names;
+ * and, for any kind, that a remote assistant proposed it. Only the phone listener adds them: its
+ * session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {
   const payloads = new Map(
     db
-      .prepare("SELECT id, payload_json FROM intents WHERE state = 'pending'")
+      .prepare(
+        "SELECT id, payload_json, payload_hash FROM intents WHERE state = 'pending'"
+      )
       .all()
-      .map((row) => [String(row["id"]), String(row["payload_json"])])
+      .map((row) => [
+        String(row["id"]),
+        {
+          json: String(row["payload_json"]),
+          hash: String(row["payload_hash"]),
+        },
+      ])
   )
   return pendingIntents(db).map((summary) => {
     const payload = payloads.get(summary.id)
-    return payload === undefined
-      ? summary
-      : { ...summary, ...displayOf(summary.kind, payload) }
+    return {
+      ...summary,
+      ...(isRemoteIntent(db, summary.id)
+        ? { rationaleFrom: "gate" as const }
+        : {}),
+      ...(putUpAgain(db, summary.id) ? { confirm: "passkey" as const } : {}),
+      ...(payload === undefined
+        ? {}
+        : {
+            ...displayOf(summary.kind, payload.json),
+            ...eventOf(payload.json),
+            payloadHash: payload.hash,
+          }),
+    }
   })
 }

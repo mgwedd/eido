@@ -26,6 +26,7 @@ test("an update that runs comes before anything else", () => {
   expect(notices(stopped, update({ run: run("building") }))).toEqual({
     text: "eido is updating",
     thing: "update",
+    mark: "busy",
   })
 })
 
@@ -34,6 +35,7 @@ test("an update that did not go in is told once", () => {
   expect(notices(stopped, update({ last: went }))).toEqual({
     text: "The last update did not go in",
     thing: "update",
+    mark: "waits",
   })
   expect(notices(settled, update({ last: { ...went, seen: true } }))).toBeNull()
 })
@@ -42,6 +44,7 @@ test("what stops eido, with how much else is wrong", () => {
   expect(notices(stopped, update({ last: last() }))).toEqual({
     text: "Example mail: It is down. (1 more)",
     thing: "health",
+    mark: "stopped",
   })
 })
 
@@ -49,6 +52,7 @@ test("without the part that runs eido, silence is not taken for health", () => {
   expect(notices(setup({ mac: "not-answering" }), undefined)).toEqual({
     text: "Part of eido is not answering",
     thing: "health",
+    mark: "stopped",
   })
 })
 
@@ -59,10 +63,12 @@ test("after an update: what to look at, else that it is in", () => {
   expect(notices(changed, update({ last: last({ seen: true }) }))).toEqual({
     text: "One thing to look at after the update",
     thing: "setup",
+    mark: "waits",
   })
   expect(notices(warned, update({ last: last() }))).toEqual({
     text: "eido is updated. See what's new",
     thing: "update",
+    mark: "so",
   })
 })
 
@@ -73,9 +79,11 @@ test("then what is broken, a newer version, and what is left to set up", () => {
   expect(notices(fresh, update({ offer: offer() }))).toEqual({
     text: "A newer eido is ready",
     thing: "update",
+    mark: "waits",
   })
   expect(notices(fresh, undefined)).toEqual({
     text: "Four steps left to set up",
     thing: "setup",
+    mark: "waits",
   })
 })

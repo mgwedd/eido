@@ -1,23 +1,28 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
+import type { StackJobStatus } from "@eido/schemas"
 import {
+  actable,
   actingMessage,
+  healthTitle,
+  inOrder,
+  isStopped,
   jobRefusal,
-  loadProcesses,
-  loadStatus,
+  loadLoginItem,
+  partList,
+  partsLine,
   requestJob,
-  runningSummary,
   setLoginItem,
-  transitMessage,
+  stopEffect,
 } from "../lib/admin/status"
+import { llamaOnly, running, starting, stopped } from "./fixtures/admin-status"
 import {
-  llamaOnly,
-  running,
-  stackAvailable,
-  stackUnavailable,
-  starting,
-  stopped,
-  stopping,
-} from "./fixtures/admin-status"
+  backupFresh,
+  backupNeverRun,
+  backupStale,
+  chainBroken,
+  chainOk,
+} from "./fixtures/settings"
+import { problem, setup } from "./fixtures/setup"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -42,105 +47,30 @@ function route(table: Record<string, () => Response>) {
   return fetchMock
 }
 
-describe("loadStatus", () => {
-  test("reads the stack and the login item", async () => {
-    route({
-      "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/login-item": () => Response.json({ enabled: true }),
-    })
-    expect(await loadStatus()).toEqual({
-      status: "ready",
-      processes: running,
-      loginItem: { kind: "ready", enabled: true },
-    })
-  })
+describe("loadLoginItem", () => {
+  const read = () => loadLoginItem(new AbortController().signal)
 
-  test("a supervisor that is down on the stack route is down, without reading the rest", async () => {
-    const fetchMock = route({
-      "/admin/stack": () => Response.json(stackUnavailable),
-    })
-    expect(await loadStatus()).toEqual({ status: "down" })
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
-  test("a supervisor that goes down between the reads is down", async () => {
-    route({
-      "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/login-item": () => apiError(503, "supervisor_unavailable"),
-    })
-    expect(await loadStatus()).toEqual({ status: "down" })
-  })
-
-  test("a platform without a login item reads as unsupported", async () => {
-    route({
-      "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/login-item": () => apiError(501, "unsupported_platform"),
-    })
-    const result = await loadStatus()
-    expect(result).toMatchObject({
-      status: "ready",
-      loginItem: { kind: "unsupported" },
-    })
-  })
-
-  test("a failed login read is shown as failed in its own card", async () => {
-    route({
-      "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/login-item": () => apiError(502, "supervisor_failed"),
-    })
-    expect(await loadStatus()).toMatchObject({
-      status: "ready",
-      loginItem: { kind: "failed" },
-    })
-  })
-
-  test("a gate that does not answer is unreachable", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.reject(new TypeError("network")))
-    )
-    expect(await loadStatus()).toEqual({ status: "unreachable" })
-  })
-
-  test("a 401 is expired, from the stack read and from a later read", async () => {
-    route({ "/admin/stack": () => apiError(401, "unauthenticated") })
-    expect(await loadStatus()).toEqual({ status: "expired" })
-    route({
-      "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/login-item": () => apiError(401, "unauthenticated"),
-    })
-    expect(await loadStatus()).toEqual({ status: "expired" })
-  })
-
-  test("an error or a malformed stack answer is an error", async () => {
-    route({ "/admin/stack": () => apiError(500, "internal") })
-    expect(await loadStatus()).toEqual({ status: "error" })
-    route({ "/admin/stack": () => Response.json({ supervisor: "maybe" }) })
-    expect(await loadStatus()).toEqual({ status: "error" })
-  })
-})
-
-describe("loadProcesses", () => {
-  test("returns the processes while the supervisor answers", async () => {
-    route({ "/admin/stack": () => Response.json(stackAvailable(starting)) })
-    expect(await loadProcesses()).toEqual(starting)
-  })
-
-  test("returns nothing when the supervisor is down or the read fails", async () => {
-    route({ "/admin/stack": () => Response.json(stackUnavailable) })
-    expect(await loadProcesses()).toBeUndefined()
-    route({ "/admin/stack": () => apiError(500, "internal") })
-    expect(await loadProcesses()).toBeUndefined()
+  test.each([
+    [
+      () => Response.json({ enabled: true }),
+      { kind: "ready" as const, enabled: true },
+    ],
+    [() => apiError(501, "unsupported_platform"), { kind: "unsupported" }],
+    [() => apiError(502, "supervisor_failed"), { kind: "failed" }],
+    [() => Response.json({ enabled: "yes" }), { kind: "failed" }],
+  ])("%s", async (answer, item) => {
+    route({ "/admin/login-item": answer })
+    expect(await read()).toEqual(item)
   })
 })
 
 describe("requests", () => {
-  test("a job posts both controllable names to its verb's path", async () => {
+  test("a job posts the named parts to its verb's path", async () => {
     const fetchMock = route({
       "/admin/stack/restart": () =>
         Response.json({ processes: starting, tasks: [] }, { status: 202 }),
     })
-    const outcome = await requestJob("restart")
+    const outcome = await requestJob("restart", ["core", "llama"])
     expect(outcome).toMatchObject({ kind: "ok", status: 202 })
     const [url, init] = fetchMock.mock.calls[0] ?? []
     expect(url).toBe("/api/gate/admin/stack/restart")
@@ -162,41 +92,113 @@ describe("requests", () => {
   })
 })
 
-describe("messages", () => {
-  test("acting names the verb and both processes", () => {
-    expect(actingMessage("start")).toBe("Starting core and llama…")
-    expect(actingMessage("stop")).toBe("Stopping core and llama…")
-    expect(actingMessage("restart")).toBe("Restarting core and llama…")
+describe("the words", () => {
+  test("one part goes by its name, more by their number", () => {
+    expect(partList(["core"])).toBe("Mail, calendar and files")
+    expect(partList(["core", "llama"])).toBe("2 parts")
+    expect(actingMessage("start", ["core"])).toBe(
+      "Starting Mail, calendar and files…"
+    )
+    expect(actingMessage("restart", ["core", "llama"])).toBe(
+      "Restarting 2 parts…"
+    )
   })
 
-  test("transit names only the processes on their way", () => {
-    expect(transitMessage(starting)).toBe("Starting core and llama…")
-    expect(transitMessage(stopping)).toBe("Stopping core and llama…")
-    expect(transitMessage(running)).toBeUndefined()
-    expect(transitMessage(stopped)).toBeUndefined()
+  test("refusals have their own words, others fall back to the verb and the part", () => {
+    expect(jobRefusal("stop", ["core"], "busy")).toBe(
+      "Something else is starting or stopping."
+    )
+    expect(jobRefusal("start", ["core"], "stack_not_running")).toBe(
+      "eido is not running on the Mac."
+    )
+    expect(jobRefusal("start", ["core"], "supervisor_unavailable")).toBe(
+      "eido cannot start or stop its parts right now."
+    )
+    expect(jobRefusal("stop", ["core"], "unreachable")).toBe(
+      "eido did not answer. Nothing changed."
+    )
+    expect(jobRefusal("restart", ["llama"], "supervisor_failed")).toBe(
+      "Could not restart AI on this Mac."
+    )
+  })
+
+  test("turning the model off costs less than turning the reader off", () => {
+    expect(stopEffect(["llama"])).not.toContain("sync")
+    expect(stopEffect(["core", "llama"])).toContain("no sync")
+  })
+
+  test("the line says what is not running, and counts from two", () => {
+    const only = (
+      name: "core" | "web",
+      state: StackJobStatus["processes"][number]["state"]
+    ) => partsLine([{ name, state, controllable: false }])
+    expect(partsLine(running)).toBe("All parts are running")
+    expect(partsLine(stopped)).toBe("2 parts are not running")
+    expect(only("web", "stopping")).toBe("This app is stopping")
+    expect(only("core", "stopped")).toBe("Mail, calendar and files is off")
+  })
+
+  test("the parts come in one order, whatever order the Mac lists them in", () => {
+    expect(inOrder([...running].reverse()).map(({ name }) => name)).toEqual([
+      "gate",
+      "web",
+      "core",
+      "llama",
+    ])
+  })
+})
+
+describe("what can be turned on or off", () => {
+  test("a running part can stop, a stopped one can start, others neither", () => {
+    expect(actable("stop", running)).toEqual(["core", "llama"])
+    expect(actable("start", running)).toEqual([])
+    expect(actable("start", stopped)).toEqual(["core", "llama"])
+    expect(actable("restart", llamaOnly)).toEqual(["core"])
+    expect(actable("start", llamaOnly)).toEqual([])
+    expect(actable("stop", starting)).toEqual([])
+  })
+
+  test("a Core the Mac itself runs is left alone", () => {
     expect(
-      transitMessage([
-        { name: "core", state: "starting", controllable: true },
-        { name: "llama", state: "stopping", controllable: true },
+      actable("stop", [
+        { name: "core", state: "running", controllable: false },
+        { name: "llama", state: "running", controllable: true },
       ])
-    ).toBe("Starting core… Stopping llama…")
+    ).toEqual(["llama"])
   })
 
-  test("the running summary states each process, so a partial stack is not called running", () => {
-    expect(runningSummary(running)).toBe("core running, llama running.")
-    expect(runningSummary(llamaOnly)).toBe("core running, llama unavailable.")
+  test("only both parts off leave eido without any answer", () => {
+    expect(isStopped(stopped)).toBe(true)
+    expect(isStopped(llamaOnly)).toBe(false)
+  })
+})
+
+describe("the title", () => {
+  test("healthy needs every part on, no problem, a backup that is not old and a whole record", () => {
+    expect(healthTitle(setup(), running, {})).toBe("eido is healthy")
+    expect(
+      healthTitle(setup(), running, { backup: backupFresh, chain: chainOk })
+    ).toBe("eido is healthy")
+    expect(healthTitle(setup(), llamaOnly, {})).toBe("Part of eido is off")
+    expect(healthTitle(setup({ mac: "not-answering" }), [], {})).toBe(
+      "Part of eido is off"
+    )
+    expect(healthTitle(setup({ problems: [problem()] }), running, {})).toBe(
+      "eido needs a look"
+    )
+    expect(healthTitle(setup(), running, { backup: backupStale })).toBe(
+      "eido needs a look"
+    )
+    expect(healthTitle(setup(), running, { chain: chainBroken })).toBe(
+      "eido needs a look"
+    )
   })
 
-  test("refusals have their own words, others fall back to the verb", () => {
-    expect(jobRefusal("stop", "busy")).toBe("Another stack job is running.")
-    expect(jobRefusal("stop", "stack_not_running")).toBe(
-      "Core and llama are not running."
-    )
-    expect(jobRefusal("start", "supervisor_unavailable")).toBe(
-      "The stack supervisor is not answering."
-    )
-    expect(jobRefusal("restart", "supervisor_failed")).toBe(
-      "Could not restart core and llama."
-    )
+  test("a note, or a backup nobody set up, does not make it unwell", () => {
+    expect(
+      healthTitle(setup({ problems: [problem({ level: "note" })] }), running, {
+        backup: backupNeverRun,
+      })
+    ).toBe("eido is healthy")
   })
 })

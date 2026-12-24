@@ -66,12 +66,16 @@ export function proposeAnswer(outcome: ProposalOutcome): {
   }
 }
 
-/** Runs the proposer on the owner's question and answers with what reached the approval queue. */
+/**
+ * Runs the proposer on the owner's question and answers with what reached the approval queue. The
+ * outcome itself goes along, so the chat can ask which account or list to use.
+ */
 export async function proposeTurn(
   question: string,
   propose: AskProposer
 ): Promise<AskResult> {
-  const { status, answer, reason } = proposeAnswer(await propose(question))
+  const outcome = await propose(question)
+  const { status, answer, reason } = proposeAnswer(outcome)
   return {
     status,
     answer,
@@ -90,6 +94,7 @@ export async function proposeTurn(
     droppedTags: [],
     possiblyTruncated: false,
     route: "propose",
+    ...("body" in outcome ? { proposalResult: outcome.body } : {}),
     ...(reason === undefined ? {} : { reason }),
   }
 }

@@ -114,14 +114,17 @@ export async function preparePassRoute(
   const parsed = await jsonBody(request)
   if (!parsed.ok) return parsed.reply
   try {
-    const { value, ...ceremony } = passSettings.prepare(state.db, parsed.value)
-    if (switchesWithoutToken(state, value))
+    const prepared = passSettings.prepare(state.db, parsed.value)
+    if (switchesWithoutToken(state, prepared.value))
       return apiError(400, "invalid_request", NEEDS_TOKEN)
     const body: GatePassPrepared = {
-      ...ceremony,
+      id: prepared.id,
       purpose: "policy.set",
       target: PASS_TARGET,
-      settings: value,
+      payloadHash: prepared.payloadHash,
+      nonce: prepared.nonce,
+      challenge: prepared.challenge,
+      settings: prepared.value,
     }
     return { status: 200, body }
   } catch (error) {
@@ -180,29 +183,43 @@ export async function completePassRoute(
       return apiError(400, "invalid_request", error.message)
     return apiError(409, "already_decided", "the change was refused")
   }
+  try {
+    await settleToken(state, settings, token)
+  } catch {
+    // The page reads `tokenSet` again, so the owner sees what the vault holds now.
+    return apiError(503, "unavailable", "the vault did not take the change")
+  }
+  const body: GatePassSaved = { saved: true }
+  return { status: 200, body }
+}
+
+/**
+ * Does to the stored tokens what the settings now in force say: only the chosen manager keeps one,
+ * `token` when a new one came with the settings. Every step is tried, so one that fails leaves no
+ * other manager's token or session behind; then it throws.
+ */
+export async function settleToken(
+  { vault, pass, seen }: Pick<PassRouteState, "vault" | "pass" | "seen">,
+  settings: GatePassSettings,
+  token?: string
+): Promise<void> {
   // What a manager answered was about the settings and the token of before.
-  state.seen?.pass.clear()
-  // Every step is tried, so one that fails leaves no other manager's token or session behind.
+  seen?.pass.clear()
   let failures = 0
   const attempt = (step: () => Promise<unknown> | undefined) =>
     Promise.resolve()
       .then(step)
       .catch(() => (failures += 1))
-  const { vault, pass } = state
-  for (const other of PASS_MANAGER_NAMES) {
-    const key = passTokenKey(other)
-    const kept = other === manager && settings.token !== "remove"
-    if (!kept) await attempt(() => vault.delete(key))
-    else if (token !== undefined) await attempt(() => vault.set(key, token))
+  for (const manager of PASS_MANAGER_NAMES) {
+    const key = passTokenKey(manager)
+    const kept = manager === managerOf(settings) && settings.token !== "remove"
+    if (!kept) await attempt(() => vault?.delete(key))
+    else if (token !== undefined) await attempt(() => vault?.set(key, token))
     // The next read signs in with the new token, and a removed one leaves no session behind.
     if (!kept || token !== undefined)
-      await attempt(() => pass?.[other].forget())
+      await attempt(() => pass?.[manager].forget())
   }
-  // The page reads `tokenSet` again, so the owner sees what the vault holds now.
-  if (failures > 0)
-    return apiError(503, "unavailable", "the vault did not take the change")
-  const body: GatePassSaved = { saved: true }
-  return { status: 200, body }
+  if (failures > 0) throw new Error("the vault did not take the change")
 }
 
 const failed = (manager: PassManager, error: unknown) => {

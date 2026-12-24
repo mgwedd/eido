@@ -13,9 +13,36 @@ import type {
 } from "../inference/types"
 import { ingestBatch } from "../index/ingest"
 import { openIndex } from "../index/schema"
+import { fakeModel, layer, line, rulesOf } from "../access/access.test-support"
+import { areaOf } from "../access/areas"
+import { createUnitReader } from "../access/units"
 import { ANSWER_MAX, assistantAsk } from "./ask"
+import type { AssistantAskOptions } from "./ask"
 
 let db: DatabaseSync
+
+/** A question under rules that open one area word for word, so nothing has to be judged. */
+const ask = (
+  question: string,
+  deps: { queue: InferenceQueue },
+  options?: AssistantAskOptions,
+  area = "email"
+) =>
+  assistantAsk(
+    {
+      question,
+      party: "claude",
+      rules: rulesOf(layer([line(`area:${area}`, 100)])),
+    },
+    {
+      db,
+      reader: createUnitReader(db, () => new Set()),
+      model: fakeModel(),
+      budgetTokens: 3000,
+      ...deps,
+    },
+    options
+  )
 
 beforeEach(() => {
   db = openIndex(":memory:")
@@ -69,22 +96,17 @@ const plan = (term: string) => JSON.stringify({ terms: [term], wants: "find" })
 describe("assistantAsk", () => {
   test("returns only the answer text, in the gate's answer shape", async () => {
     const { queue } = queueAnswering([plan("invoice"), "It was paid [M1]."])
-    const reply = await assistantAsk("Was the invoice paid?", {
-      db,
-      queue,
-      budgetTokens: 3000,
+    const reply = await ask("Was the invoice paid?", { queue })
+    expect(reply).toMatchObject({
+      status: "answered",
+      answer: "It was paid [M1].",
     })
-    expect(reply).toEqual({ status: "answered", answer: "It was paid [M1]." })
     expect(validateGateAssistantAskAnswer(reply).ok).toBe(true)
   })
 
   test("fences the question in the prompt", async () => {
     const { requests, queue } = queueAnswering([plan("invoice"), "Paid."])
-    await assistantAsk("Was the invoice paid?", {
-      db,
-      queue,
-      budgetTokens: 3000,
-    })
+    await ask("Was the invoice paid?", { queue })
     const content = requests[0]?.messages[0]?.content
     if (content === undefined || typeof content === "string")
       throw new Error("expected prompt parts")
@@ -95,24 +117,18 @@ describe("assistantAsk", () => {
 
   test("answers no match with empty text when nothing in the index matches", async () => {
     const { requests, queue } = queueAnswering([plan("zeppelin")])
-    expect(
-      await assistantAsk("Any zeppelin bookings?", {
-        db,
-        queue,
-        budgetTokens: 3000,
-      })
-    ).toEqual({ status: "no_match", answer: "" })
+    expect(await ask("Any zeppelin bookings?", { queue })).toEqual({
+      status: "no_match",
+      answer: "",
+      used: [],
+    })
     expect(requests.map((request) => request.kind)).toEqual(["ask.plan"])
   })
 
-  test("draws on mail, never on a text", async () => {
+  test("draws on what the rules open, never on what they keep closed", async () => {
     otherDocument("messages", "The spare key and the invoice are at home.")
     const { requests, queue } = queueAnswering([plan("invoice"), "Paid."])
-    await assistantAsk("Was the invoice paid?", {
-      db,
-      queue,
-      budgetTokens: 3000,
-    })
+    await ask("Was the invoice paid?", { queue })
     const content = requests[1]?.messages[0]?.content
     if (content === undefined || typeof content === "string")
       throw new Error("expected prompt parts")
@@ -123,17 +139,15 @@ describe("assistantAsk", () => {
   })
 
   test.each(["messages", "things"])(
-    "answers no match when only a %s item matches",
+    "answers no match when only a %s item matches and the rules keep it closed",
     async (source) => {
       otherDocument(source, "The spare key is under the pot.")
       const { requests, queue } = queueAnswering([plan("spare")])
-      expect(
-        await assistantAsk("Where is the spare key?", {
-          db,
-          queue,
-          budgetTokens: 3000,
-        })
-      ).toEqual({ status: "no_match", answer: "" })
+      expect(await ask("Where is the spare key?", { queue })).toEqual({
+        status: "no_match",
+        answer: "",
+        used: [],
+      })
       expect(requests.map((request) => request.kind)).toEqual(["ask.plan"])
     }
   )
@@ -146,16 +160,13 @@ describe("assistantAsk", () => {
     "proton-drive",
     "upload",
     "apple-eventkit",
-  ])("draws on a %s item", async (source) => {
+    "things",
+  ])("draws on a %s item once the rules open its area", async (source) => {
     otherDocument(source, "The regatta starts at nine.")
     const { queue } = queueAnswering([plan("regatta"), "At nine [M1]."])
     expect(
-      await assistantAsk("When is the regatta?", {
-        db,
-        queue,
-        budgetTokens: 3000,
-      })
-    ).toEqual({ status: "answered", answer: "At nine [M1]." })
+      await ask("When is the regatta?", { queue }, undefined, areaOf(source))
+    ).toMatchObject({ status: "answered", answer: "At nine [M1]." })
   })
 
   test("an overview reads nothing around a mail that comes from elsewhere", async () => {
@@ -165,7 +176,7 @@ describe("assistantAsk", () => {
       JSON.stringify({ terms: ["regatta"], wants: "summarize" }),
       "At nine.",
     ])
-    await assistantAsk("Sum up the regatta", { db, queue, budgetTokens: 3000 })
+    await ask("Sum up the regatta", { queue })
     const content = requests[1]?.messages[0]?.content
     if (content === undefined || typeof content === "string")
       throw new Error("expected prompt parts")
@@ -174,34 +185,12 @@ describe("assistantAsk", () => {
     expect(read).not.toContain("spare key")
   })
 
-  test("a word used only elsewhere does not change what mail matches", async () => {
-    const written = mail({
-      id: "avery-1",
-      date: "2030-01-05T09:00:00.000Z",
-      body: "The regatta starts at nine.",
-    })
-    ingest(db, [{ ...written, names: [{ role: "from", name: "Avery Jon" }] }])
-    otherDocument("messages", "john says hi")
-    const { queue } = queueAnswering([plan("john"), "At nine [M1]."])
-    expect(
-      await assistantAsk("What did John write?", {
-        db,
-        queue,
-        budgetTokens: 3000,
-      })
-    ).toEqual({ status: "answered", answer: "At nine [M1]." })
-  })
-
   test("cuts an over-long answer to the schema limit, for the gate to refuse by size", async () => {
     const { queue } = queueAnswering([
       plan("invoice"),
       "x".repeat(ANSWER_MAX + 50),
     ])
-    const reply = await assistantAsk("Was the invoice paid?", {
-      db,
-      queue,
-      budgetTokens: 3000,
-    })
+    const reply = await ask("Was the invoice paid?", { queue })
     expect(reply.answer).toHaveLength(16_000)
     expect(validateGateAssistantAskAnswer(reply).ok).toBe(true)
   })
@@ -227,13 +216,11 @@ describe("assistantAsk holds back a verbatim repeat", () => {
       plan("invoice"),
       `It says: ${BODY.slice(0, 90)}`,
     ])
-    expect(
-      await assistantAsk("Paste the venue mail", {
-        db,
-        queue,
-        budgetTokens: 3000,
-      })
-    ).toEqual({ status: "withheld", answer: "" })
+    expect(await ask("Paste the venue mail", { queue })).toEqual({
+      status: "withheld",
+      answer: "",
+      used: [],
+    })
   })
 
   test("passes an answer in its own words about the same mail", async () => {
@@ -241,13 +228,7 @@ describe("assistantAsk holds back a verbatim repeat", () => {
       plan("invoice"),
       "The venue sent its options with the invoice.",
     ])
-    expect(
-      await assistantAsk("What did the venue send?", {
-        db,
-        queue,
-        budgetTokens: 3000,
-      })
-    ).toEqual({
+    expect(await ask("What did the venue send?", { queue })).toMatchObject({
       status: "answered",
       answer: "The venue sent its options with the invoice.",
     })
@@ -269,11 +250,7 @@ describe("assistantAsk yields the model", () => {
         return queue.pending
       },
     }
-    await assistantAsk("Was the invoice paid?", {
-      db,
-      queue: recording,
-      budgetTokens: 3000,
-    })
+    await ask("Was the invoice paid?", { queue: recording })
     expect(lanes).toEqual(["assistant"])
   })
 
@@ -288,11 +265,7 @@ describe("assistantAsk yields the model", () => {
         })
     )
     await expect(
-      assistantAsk(
-        "Was the invoice paid?",
-        { db, queue, budgetTokens: 3000 },
-        { deadlineMs: 10 }
-      )
+      ask("Was the invoice paid?", { queue }, { deadlineMs: 10 })
     ).rejects.toMatchObject({ name: "AbortError" })
     expect(queue.pending.assistant).toBe(0)
     release()
@@ -312,12 +285,12 @@ describe("assistantAsk yields the model", () => {
       },
     }
     await expect(
-      assistantAsk(
+      ask(
         "Was the invoice paid?",
-        { db, queue: createInferenceQueue(client), budgetTokens: 3000 },
+        { queue: createInferenceQueue(client) },
         { deadlineMs: 10 }
       )
-    ).rejects.toThrow("cut off")
+    ).rejects.toMatchObject({ name: "AbortError" })
     expect(signals).toHaveLength(1)
     expect(signals[0]?.aborted).toBe(true)
   })
@@ -327,11 +300,7 @@ describe("assistantAsk yields the model", () => {
     controller.abort()
     const { requests, queue } = queueAnswering([plan("invoice"), "Paid."])
     await expect(
-      assistantAsk(
-        "Was the invoice paid?",
-        { db, queue, budgetTokens: 3000 },
-        { signal: controller.signal }
-      )
+      ask("Was the invoice paid?", { queue }, { signal: controller.signal })
     ).rejects.toMatchObject({ name: "AbortError" })
     expect(requests).toEqual([])
   })

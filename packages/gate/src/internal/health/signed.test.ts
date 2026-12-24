@@ -6,8 +6,6 @@ import type {
   PassManager,
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { prepareAssistantAccess, setAssistantAccess } from "../assistant/access"
-import { ASSISTANT_TOOLS } from "../assistant/tools"
 import { canonicalize } from "../canonical"
 import {
   prepareInferenceRoutes,
@@ -492,31 +490,17 @@ describe("companyFacts", () => {
 })
 
 describe("claudeFacts", () => {
-  const read = () => codes(claudeFacts(s.db, seen, ["status", "things"]))
+  const read = () => codes(claudeFacts(seen, true))
   const link = (state: AssistantLinkState, lastCallAt?: number) => {
     seen.assistant = () => ({
       state,
       ...(lastCallAt === undefined ? {} : { lastCallAt }),
     })
   }
-  const allow = (enabled: boolean) => {
-    const table = {
-      tools: ASSISTANT_TOOLS.map(({ name }) => ({
-        name,
-        enabled: enabled && name === "things_list",
-      })),
-    }
-    setAssistantAccess(
-      s.db,
-      table,
-      controlAuthorization(s.db, prepareAssistantAccess(s.db, table))
-    )
-  }
 
   it("is off while Claude is not set up", () => {
-    expect(codes(claudeFacts(s.db, seen, undefined))).toEqual({
-      "claude.link": "off",
-    })
+    link("connected", NOW)
+    expect(codes(claudeFacts(seen, false))).toEqual({ "claude.link": "off" })
   })
 
   it.each([
@@ -535,15 +519,5 @@ describe("claudeFacts", () => {
   it("says the day Claude last asked for something", () => {
     link("connected", NOW)
     expect(read()["claude.last-call"]).toBe("called (Monday, March 1)")
-  })
-
-  it("tells a table nobody signed from one that lets Claude do nothing or something", () => {
-    expect(read()["claude.tools"]).toBe("suggested")
-    allow(false)
-    expect(read()["claude.tools"]).toBe("none")
-    allow(true)
-    expect(read()["claude.tools"]).toBe("chosen")
-    tamper("approved_assistant_access")
-    expect(read()["claude.tools"]).toBe("unsigned")
   })
 })

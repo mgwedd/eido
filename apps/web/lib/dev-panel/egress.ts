@@ -6,17 +6,17 @@
  */
 export const EGRESS_HINTS = {
   connector_unknown:
-    "The connector is not pinned in the gate. Connect it on /connectors; the gate pins its reviewed manifest when it does.",
+    "The connector is not pinned in the gate. Connect it in Connections; the gate pins its reviewed manifest when it does.",
   connector_disabled:
-    "The gate turned the connector off, usually after its manifest changed. Re-pin it on /connectors.",
+    "The gate turned the connector off, usually after its manifest changed. Approve the change in Connections.",
   connector_open:
     "The gate stopped reads after repeated failures. It retries on its own after the backoff.",
   connector_backoff:
     "The connector is backing off after a failure. The next read waits for the retry time.",
   credential_missing:
-    "The gate holds no credential for this connector. Connect it in Admin → Connectors.",
+    "The gate holds no credential for this connector. Connect it in Connections.",
   credential_invalid:
-    "The stored credential is unusable. Reconnect the connector in Admin → Connectors.",
+    "The stored credential is unusable. Reconnect the connector in Connections.",
   grant_revoked:
     "The provider refused the stored grant. Reconnect the connector to grant access again.",
   token_refresh_failed:

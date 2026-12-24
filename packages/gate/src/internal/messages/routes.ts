@@ -28,11 +28,11 @@ import {
 import type { ConnectorProbe } from "../connector-connect"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
+import { OwnerTableInvalid } from "../owner-table"
 import { invalid, jsonBody } from "../phone/shared"
 import type { WebAuthnConfig } from "../webauthn"
 import {
   approvedMessagesAllowlist,
-  MessagesAllowlistInvalid,
   prepareMessagesAllowlist,
   setMessagesAllowlist,
 } from "./allowlist"
@@ -352,11 +352,11 @@ export async function prepareMessagesConversationsRoute(
       payloadHash: prepared.payloadHash,
       nonce: prepared.nonce,
       challenge: prepared.challenge,
-      allowlist: prepared.allowlist,
+      allowlist: prepared.value,
     }
     return { status: 200, body: reply }
   } catch (error) {
-    if (error instanceof MessagesAllowlistInvalid)
+    if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
     return apiError(
       503,
@@ -389,7 +389,7 @@ export async function completeMessagesConversationsRoute(
     })
     return { status: 200, body: { saved: true } }
   } catch (error) {
-    if (error instanceof MessagesAllowlistInvalid)
+    if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
     return apiError(
       409,

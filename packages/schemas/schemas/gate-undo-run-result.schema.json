@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateUndoRunResult",
+  "description": "Response 200 of POST /executions/undo: how each change stands, in the order asked. They are undone one after another, newest first, whatever order they were asked in, and the reply does not wait past a fixed time.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "title": "GateUndoRunOutcome",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "undone",
+              "already_undone",
+              "cannot",
+              "unavailable",
+              "unknown",
+              "running"
+            ],
+            "description": "cannot: eido has no way back for it, or it was changed since. unavailable: it was not undone, and another try may work. unknown: it may have been undone, and is never tried again. running: still under way or waiting its turn."
+          }
+        },
+        "required": ["id", "outcome"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["items"],
+  "additionalProperties": false
+}

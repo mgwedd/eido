@@ -166,12 +166,15 @@ export async function prepareDriveRoute(
   const parsed = await jsonBody(request)
   if (!parsed.ok) return parsed.reply
   try {
-    const { value, ...ceremony } = driveSettings.prepare(state.db, parsed.value)
+    const prepared = driveSettings.prepare(state.db, parsed.value)
     const body: GateProtonDrivePrepared = {
-      ...ceremony,
+      id: prepared.id,
       purpose: "policy.set",
       target: DRIVE_TARGET,
-      settings: value,
+      payloadHash: prepared.payloadHash,
+      nonce: prepared.nonce,
+      challenge: prepared.challenge,
+      settings: prepared.value,
     }
     return { status: 200, body }
   } catch (error) {
@@ -232,6 +235,21 @@ export async function completeDriveRoute(
   }
   const body: GateProtonDriveSaved = { saved: true }
   return { status: 200, body }
+}
+
+/** Closes the reader and forgets the links of folders that are no longer in force. */
+export async function settleLinks(
+  state: Pick<DriveRouteState, "vault" | "drive">,
+  settings: GateProtonDriveSettings
+): Promise<void> {
+  state.drive?.close()
+  if (state.vault === undefined) return
+  const { links } = nextLinks(
+    settings.folders,
+    await storedLinks(state.vault),
+    []
+  )
+  await saveLinks(state.vault, links)
 }
 
 async function listRoute(

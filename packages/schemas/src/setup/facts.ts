@@ -22,6 +22,7 @@ export const fact = <const Id extends CheckId>(
  * core. A check that is not here does not compile, and the gate takes from core only core's own.
  */
 export const CHECK_SOURCE = {
+  "access.defaults": "gate",
   "activity.chain": "gate",
   "ai-companies.keys": "gate",
   "ai-companies.rules": "gate",
@@ -94,6 +95,7 @@ export const CHECK_SOURCE = {
   "simplefin.connection": "gate",
   "simplefin.setting": "gate",
   "simplefin.sync": "core",
+  "things.claude": "gate",
   "things.connection": "gate",
   "things.sync": "core",
   "updates.daily": "mac",

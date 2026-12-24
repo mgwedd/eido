@@ -7,13 +7,12 @@ ones. When a step fails, open a `bug` issue with the step number, what you saw
 and the matching log lines from `~/Library/Logs/eido-dev`.
 
 Setup follows the one-command flow in `infra/README.md` (#648), then the first
-passkey, then the Admin pages (#646) for the model, the connectors and the
-doctor checks. The Mac needs a terminal for two steps only: bootstrap and
+passkey, then the AI model, Connections and "Is eido healthy" cards for the model, the
+connectors and the doctor checks. The Mac needs a terminal for two steps only: bootstrap and
 passkey revocation. Everything else happens on the phone.
 
-Where a step is only a phone route, the route is spelled out: the phone tab
-bar is Today, Queue, Ask, Ledger and Activity. Connectors, Settings, Profile
-and Admin are reached from Today, and Admin from Settings.
+The app is one chat. A step that says to open something means its chip above the
+question box, or its row in Everything.
 
 ## Mac setup (once)
 
@@ -76,15 +75,14 @@ code: <code>`. If a passkey already exists it prints instead where to go
 8. Connect one test mail account.
    1. Connect it; the gate pins its reviewed manifest on the first connect. For
       Google, first give eido the client ID in the guided setup (or put
-      `EIDO_GOOGLE_CLIENT_ID` in `stack.env`). In Admin, Connectors (`/admin/connectors`), tap "Connect
+      `EIDO_GOOGLE_CLIENT_ID` in `stack.env`). On the Connections card (`/?open=connections`), tap "Connect
       with Google" on the Gmail card and approve in Google. Gmail needs both
       the `gmail` and the `gmail-read` connectors; the `drive` card works the
       same way. For Proton Mail, enter the Bridge password and tap "Seal and
       connect". The Google redirect URI and the Proton Bridge setup are in
       `infra/connectors.md`.
 
-   Pass: the Admin card badge reads "Connected" and `/connectors` shows
-   "Healthy" with a "Last sync" time. That time is the last successful probe,
+   Pass: the connector reads "Connected" and "Healthy" with a "Last sync" time. That time is the last successful probe,
    not proof the index is complete: the real check is step 9, and if Ask finds
    nothing, wait for a sync and retry.
 
@@ -99,39 +97,40 @@ containing a question (for example "Can you confirm Friday?"). The owed-reply
 list only picks up a thread whose last message is from the other party and
 asks something.
 
-9. **Ask:** open Ask, type "What did the test sender ask?" in "Your question"
-   and tap "Send question". Pass: the "Answer" card describes the email and
+9. **Ask:** type "What did the test sender ask?" in the question box
+   and tap "Send". Pass: the "Answer" card describes the email and
    the "Sources" card lists it by title and source. Sources are not links; open
-   Documents from Today to read the message. A message with phishing signals
+   Documents to read the message. A message with phishing signals
    shows a "Possible phishing" chip.
-10. **Draft:** open Ledger, then "Replies owed", find the first thread and tap
+10. **Draft:** open "Replies you owe", find the first thread and tap
     "Draft reply". Pass: the button shows "Drafting…" and then a "Draft saved"
-    link to Activity, and a new card appears in Queue.
-11. **Approve:** open Queue and tap "Approve" on that card, confirming with
-    Face ID. Pass: the card status says "Approved", the Activity page lists
+    link to What eido did, and the draft appears in Waiting for you.
+11. **Approve:** open Waiting for you and tap "Approve" on that card. A draft tells
+    nobody and can be undone, so it takes a tap and no Face ID (ADR 0023).
+    Pass: the card status says "Approved", What eido did lists
     the approval and the execution with a hash, and a draft appears in the
     Drafts folder of the test mail account. An approved `email.draft` creates a
     draft; it does not send anything, so no reply reaches the other address.
 12. **Reject:** repeat step 10 on the second thread (a thread holds one live
-    draft at a time), then in Queue tap "Reject" and then "Skip" on "Why? You
-    can skip this.". Pass: the status says "Rejected", Activity lists the
+    draft at a time), then in Waiting for you tap "Reject" and then "Skip" on "Why? You
+    can skip this.". Pass: the status says "Rejected", What eido did lists the
     entry, and no new draft appears in the Drafts folder.
-13. **Push:** open Today, then Settings, then Notifications, and switch on
+13. **Push:** open "Look, alerts and shortcuts" and switch on
     "Push on this device". It needs the app opened from the Home Screen icon
     (otherwise the status reads "Add to Home Screen first"). Pass: the status
-    reads "Subscribed". Open Ledger, then "Replies owed", tap "Draft reply" on
+    reads "Subscribed". Open "Replies you owe", tap "Draft reply" on
     the third thread and lock the phone at once. The draft is made on the Mac,
     so the approval card is created while the phone is locked. Pass: a
-    notification arrives; tapping it opens `/queue`. Notifications carry only
+    notification arrives; tapping it opens Waiting for you. Notifications carry only
     a count of waiting cards. Reject that card afterwards as in step 12.
 
 ## Teardown
 
-14. Sign out on the phone. From Today open Profile and tap "Sign out". Pass:
-    opening `/queue` sends you to `/unlock`.
+14. Sign out on the phone. Open Everything and tap "Sign out". Pass:
+    opening `/` sends you to `/unlock`.
 15. Revoke the test passkey on the Mac. `pnpm stack:gate passkeys` lists them
-    as `<fingerprint>  enrolled <time>  active`; Settings, "Devices and
-    passkeys" on the phone shows the same short fingerprint next to the "This
+    as `<fingerprint>  enrolled <time>  active`; "Passkeys and devices"
+    on the phone shows the same short fingerprint next to the "This
     device" badge. Revoke with at least the first 8 hex characters:
 
     ```bash
@@ -147,9 +146,8 @@ asks something.
 
 ## Not in the app
 
-The app has no page for the first passkey or for revoking one. Both are Mac
-commands: the enrolment code (#78, `pnpm stack:gate enrol-code`) and the
-revoke (#419, `pnpm stack:gate passkeys revoke`). Settings, "Devices and
-passkeys" is read-only. Admin, Devices can issue an enrolment code for a
-further phone, but only with an existing passkey, so the first code comes from
+The app has no page for the first passkey or for revoking the last one. Both
+are Mac commands: the enrolment code (#78, `pnpm stack:gate enrol-code`) and
+the revoke (#419, `pnpm stack:gate passkeys revoke`). "Passkeys and
+devices" revokes any other, and can issue an enrolment code for a further phone, but only with an existing passkey, so the first code comes from
 bootstrap.

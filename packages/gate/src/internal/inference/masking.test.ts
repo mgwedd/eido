@@ -469,11 +469,55 @@ describe("hostile input", () => {
     ["street starts", "1 A "],
     ["times", "1:1"],
     ["currency", "$ 1 "],
+    ["addresses written out", "a at b dot "],
+    ["bracketed addresses", "a [at] b"],
+    ["spaced addresses", "a @ b . "],
+    ["letters before a long gap", `${"a".repeat(64)}${" ".repeat(5_000)}`],
+    ["a letter that folding widens", "\u00bd "],
   ])("masks a long text of %s in time", { timeout: 30_000 }, (_, unit) => {
     const text = `${unit.repeat(Math.ceil(SIZE / unit.length))}!`
     const start = performance.now()
     const { texts, restore } = maskTexts([text], [], PATTERNS)
     expect(performance.now() - start).toBeLessThan(2_000)
+    expect(restore(texts[0] ?? "")).toBe(text)
+  })
+})
+
+describe("what every other hiding finds too", () => {
+  it.each([
+    ["The wifi password is hunterhunter, ok?", "hunterhunter"],
+    ["Your sign-in code is 4829.", "4829"],
+    ["Password: correct horse battery", "horse"],
+  ])("invariant: a password or a code never goes: %s", (text, secret) => {
+    const { texts, restore } = mask(text)
+    expect(texts[0]).not.toContain(secret)
+    expect(texts[0]).toMatch(/CODE_[A-Z]{6}/)
+    expect(restore(texts[0] ?? "")).toBe(text)
+  })
+
+  it("takes an address however it is written, and gives it back as it was", () => {
+    for (const address of [
+      "dana [at] yard [dot] example",
+      "dana at yard dot com",
+      "dana\uff20yard.example",
+      "dana\u200b@yard.example",
+    ]) {
+      const { texts, restore } = mask(`Write to ${address} soon`)
+      expect(texts[0]).toMatch(/^Write to EMAIL_[A-Z]{6} soon$/)
+      expect(restore(texts[0] ?? "")).toBe(`Write to ${address} soon`)
+    }
+  })
+
+  it("keeps the words that only may be private, since a summary needs them", () => {
+    const text = "Lunch with Avery Quinn on Tuesday for $20, my sister says."
+    expect(only(text)).toBe(text)
+  })
+
+  it("gives back every character as it was, whatever folding would change", () => {
+    const text =
+      "Cafe\u0301 \u1112\u1161 \uff76\uff9e \u00bd\u00a0h: \uff14\uff18\uff12\uff11\uff13\uff13, \ufb01n"
+    const { texts, restore } = mask(text)
+    expect(texts[0]).toMatch(/NUMBER_[A-Z]{6}, \ufb01n$/)
     expect(restore(texts[0] ?? "")).toBe(text)
   })
 })

@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiObligationList",
+  "description": "Response of GET /obligations. `amount` is what the obligation asks for, a positive number in the minor unit of `currency`; absent when its document gives none, or several and not which is its own. `source.occurredAt` is the date of the document it was read from, absent when the document says none.",
   "type": "object",
   "properties": {
     "obligations": {
@@ -41,9 +42,19 @@
             "properties": {
               "documentId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
               "span": { "$ref": "source-span.schema.json" },
-              "title": { "type": "string" }
+              "title": { "type": "string" },
+              "occurredAt": { "type": "string" }
             },
             "required": ["documentId", "span"],
+            "additionalProperties": false
+          },
+          "amount": {
+            "type": "object",
+            "properties": {
+              "amountCents": { "type": "integer", "minimum": 1 },
+              "currency": { "type": "string", "minLength": 1 }
+            },
+            "required": ["amountCents", "currency"],
             "additionalProperties": false
           },
           "looksPaid": { "$ref": "core-api-looks-paid.schema.json" }

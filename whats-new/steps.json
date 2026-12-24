@@ -1,5 +1,10 @@
 [
   {
+    "step": "access/defaults",
+    "version": 1,
+    "title": "Choose who gets what"
+  },
+  {
     "step": "mac/file-vault",
     "version": 1,
     "title": "Turn on FileVault",
@@ -206,6 +211,12 @@
     "only": {
       "platform": "darwin"
     }
+  },
+  {
+    "step": "things/claude",
+    "version": 1,
+    "title": "Let Claude change your to-dos without asking",
+    "optional": true
   },
   {
     "step": "messages/reader",

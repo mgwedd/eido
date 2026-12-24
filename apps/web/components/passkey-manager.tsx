@@ -1,6 +1,6 @@
 "use client"
 
-import { KeyRound } from "lucide-react"
+import { Plus } from "lucide-react"
 import * as React from "react"
 
 import {
@@ -8,12 +8,11 @@ import {
   validateGatePasskeyRevokePrepared,
 } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { CodePanel, useEnrolmentCode } from "@/components/admin-devices-view"
 import { useAdmin } from "@/components/admin-step-up"
+import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { prepareControl, submitControl } from "@/lib/admin/control"
-import { formatDateTime } from "@/lib/connectors"
 import {
   isRevoked,
   revocable,
@@ -36,13 +35,14 @@ const NOT_SIGNED = "Not revoked: the passkey signature was refused."
 const NOT_ANSWERED =
   "Not revoked: the gate did not answer as expected. Nothing changed."
 
-function badgeOf(passkey: Passkey): {
-  label: string
-  variant: "destructive" | "secondary" | "outline"
-} {
-  if (isRevoked(passkey)) return { label: "Revoked", variant: "destructive" }
-  if (passkey.current) return { label: "This device", variant: "secondary" }
-  return { label: "Active", variant: "outline" }
+/** "Oct 2, 2026", in the owner's own locale. */
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" })
+
+/** What the owner calls a key: this browser, the iPhone app, or a passkey somewhere else. */
+function nameOf(passkey: Passkey): string {
+  if (passkey.current) return "This device"
+  return passkey.kind === "device" ? "iPhone app" : "Passkey"
 }
 
 /** The line a refused revoke shows: the gate's own reason when it gave one. */
@@ -62,36 +62,26 @@ function PasskeyRow({
   busy: boolean
   onRevoke: () => void
 }) {
-  const badge = badgeOf(passkey)
   const short = shortFingerprint(passkey.fingerprint)
+  const revoked = isRevoked(passkey)
   return (
-    <li className="flex min-h-11 items-center justify-between gap-3 py-2">
-      <div className="flex min-w-0 flex-col">
-        <span className="font-mono text-sm">{short}</span>
-        <span className="text-xs text-muted-foreground">
-          Created{" "}
-          <time dateTime={passkey.createdAt}>
-            {formatDateTime(passkey.createdAt)}
-          </time>
-          {passkey.revokedAt ? (
-            <>
-              {", revoked "}
-              <time dateTime={passkey.revokedAt}>
-                {formatDateTime(passkey.revokedAt)}
-              </time>
-            </>
-          ) : null}
-        </span>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {passkey.kind === "device" ? (
-          <Badge variant="outline">Device key</Badge>
-        ) : null}
-        <Badge variant={badge.variant}>{badge.label}</Badge>
+    <li>
+      <ThingRow
+        mark={<Dot mark={revoked ? "past" : "so"} />}
+        title={nameOf(passkey)}
+        detail={
+          <>
+            {revoked ? "Revoked " : "Added "}
+            <time dateTime={passkey.revokedAt ?? passkey.createdAt}>
+              {day(passkey.revokedAt ?? passkey.createdAt)}
+            </time>
+            , key <span className="font-mono">{short}</span>
+          </>
+        }
+      >
         {canRevoke ? (
           <Button
             variant="outline"
-            size="sm"
             disabled={busy}
             aria-label={`Revoke ${passkey.kind === "device" ? "device key" : "passkey"} ${short}`}
             onClick={onRevoke}
@@ -100,12 +90,12 @@ function PasskeyRow({
             Revoke
           </Button>
         ) : null}
-      </div>
+      </ThingRow>
     </li>
   )
 }
 
-/** "Add a passkey": issues one enrolment code under a signed ceremony, as the Devices page does. */
+/** "Add a device": issues one enrolment code under a signed ceremony. */
 function AddPasskey() {
   const { state, issue, done } = useEnrolmentCode()
   if (state.status === "code")
@@ -136,8 +126,8 @@ function AddPasskey() {
           "Waiting for your passkey…"
         ) : (
           <>
-            <KeyRound aria-hidden />
-            Add a passkey
+            <Plus aria-hidden />
+            Add a device
           </>
         )}
       </Button>
@@ -155,11 +145,19 @@ function AddPasskey() {
 
 /**
  * The owner's passkeys and device keys, with a signed Revoke on each key the phone listener may
- * revoke, and "Add a passkey". Revoking the key that opened this session ends it.
+ * revoke, and "Add a device". Revoking the key that opened this session ends it.
  */
-function PasskeyManager({ initial }: { initial: Passkey[] }) {
+function PasskeyManager({
+  passkeys,
+  shown = passkeys,
+  onPasskeys: setPasskeys,
+}: {
+  passkeys: Passkey[]
+  /** The ones to list, when not all: which key may go still depends on every key. */
+  shown?: Passkey[]
+  onPasskeys: (passkeys: Passkey[]) => void
+}) {
   const admin = useAdmin()
-  const [passkeys, setPasskeys] = React.useState(initial)
   const [state, setState] = React.useState<RevokeState>({ status: "idle" })
   const mounted = React.useRef(true)
   React.useEffect(() => {
@@ -206,9 +204,12 @@ function PasskeyManager({ initial }: { initial: Passkey[] }) {
           action: `Revoke ${kind}`,
           fields: [
             ["Key", `${kind} ${shortFingerprint(fingerprint)}`],
-            ...(passkey.current
-              ? ([["Effect", "Signs you out on this device"]] as const)
-              : []),
+            [
+              "Effect",
+              passkey.current
+                ? "Signs you out on this device"
+                : "It can no longer sign in or approve",
+            ],
           ],
           payloadHash: prepared.value.payloadHash,
         },
@@ -248,7 +249,7 @@ function PasskeyManager({ initial }: { initial: Passkey[] }) {
           setState({ status: "refused", message: NOT_ANSWERED })
       }
     },
-    [admin]
+    [admin, setPasskeys]
   )
 
   const signing = state.status === "signing"
@@ -260,8 +261,8 @@ function PasskeyManager({ initial }: { initial: Passkey[] }) {
           No passkey is enrolled.
         </p>
       ) : (
-        <ul className="flex flex-col divide-y divide-border">
-          {passkeys.map((passkey) => (
+        <ThingRows aria-label="Passkeys">
+          {shown.map((passkey) => (
             <PasskeyRow
               key={passkey.fingerprint}
               passkey={passkey}
@@ -270,7 +271,7 @@ function PasskeyManager({ initial }: { initial: Passkey[] }) {
               onRevoke={() => void revoke(passkey)}
             />
           ))}
-        </ul>
+        </ThingRows>
       )}
       {signing ? (
         <p role="status" className="sr-only">

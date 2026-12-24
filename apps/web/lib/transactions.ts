@@ -157,20 +157,6 @@ export async function loadTransactions(
   }
 }
 
-/** The page's own URL for a filter choice; the filters live in the query string. */
-export function transactionsPageUrl(entity: string, account: string): string {
-  const params = new URLSearchParams()
-  if (entity && entity !== "all") params.set("entity", entity)
-  if (account && account !== "all") params.set("account", account)
-  const query = params.toString()
-  return query ? `/ledger/transactions?${query}` : "/ledger/transactions"
-}
-
-/** Where a transaction's linked obligation opens: the ledger's Obligations tab, on that row. */
-export function linkedObligationUrl(obligationId: number): string {
-  return `/ledger?${new URLSearchParams({ obligation: String(obligationId) }).toString()}`
-}
-
 const MONTHS = [
   "Jan",
   "Feb",

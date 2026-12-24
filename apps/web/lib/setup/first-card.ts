@@ -1,0 +1,37 @@
+import { forPerson, loadSteps } from "@/lib/setup/setup"
+
+// Which card a new chat starts with. The first time on a device with setup left to do, that is the
+// guided setup; after that it is the day, and one line at the top says what is left.
+
+const KEY = "eido.setup-shown"
+/** A Mac that is slow to answer does not keep the chat empty. */
+const WAIT_MS = 4_000
+
+export function setupWasShown(): boolean {
+  try {
+    return localStorage.getItem(KEY) !== null
+  } catch {
+    // Without storage it would open at every visit.
+    return true
+  }
+}
+
+function remember(): void {
+  try {
+    localStorage.setItem(KEY, "1")
+  } catch {
+    // Read as shown anyway.
+  }
+}
+
+export async function firstCard(): Promise<"setup" | "day"> {
+  try {
+    const answer = await loadSteps(AbortSignal.timeout(WAIT_MS))
+    // Nobody answered: the next visit asks again.
+    if (answer.kind !== "ok") return "day"
+    remember()
+    return forPerson(answer.value).length > 0 ? "setup" : "day"
+  } catch {
+    return "day"
+  }
+}

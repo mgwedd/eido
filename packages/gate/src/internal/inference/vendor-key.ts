@@ -24,8 +24,9 @@ import type { GateRequest, Reply } from "../http"
 import type { Vault, VaultKey } from "../vault/vault"
 import type { WebAuthnConfig } from "../webauthn"
 
-// Vendor API keys (#1056, ADR 0012 decision 6). The owner's passkey signs a payload naming the
-// action and the vendor, the same ceremony as the connector secrets (#661, connector-secrets.ts).
+// Vendor API keys (#1056, ADR 0012 decision 6). To set one, the owner's passkey signs a payload
+// naming the action and the vendor, the same ceremony as the connector secrets (#661,
+// connector-secrets.ts). Removing one only closes something, so it takes no passkey (ADR 0023).
 // The key is only in the request body: it goes to the gate vault and is never sent back, logged,
 // or hashed into an audit row. Core never sees it; only `proxy.ts` reads it, per call.
 
@@ -49,11 +50,11 @@ const target = (vendor: InferenceVendor) => `inference_key:${vendor}`
  * covers it: the unpaid tier trains on input and lets reviewers read it, and the gate cannot
  * see which tier a key is on (ADR 0012, decision 9).
  */
-function payload(action: "set" | "remove", vendor: InferenceVendor) {
+function payload(vendor: InferenceVendor) {
   return {
-    action: `inference.key.${action}`,
+    action: "inference.key.set",
     vendor,
-    ...(action === "set" && vendor === "gemini"
+    ...(vendor === "gemini"
       ? { notice: "use a billing-enabled (paid tier) key" }
       : {}),
   }
@@ -62,13 +63,14 @@ function payload(action: "set" | "remove", vendor: InferenceVendor) {
 function audit(
   db: DatabaseSync,
   action: GateAuditAction,
-  vendor: InferenceVendor
+  vendor: InferenceVendor,
+  outcome: "approved" | "removed"
 ): number {
   return append(db, {
     actor: "owner",
     action,
     target: vendor,
-    detailHash: payloadHash({ outcome: "approved" }),
+    detailHash: payloadHash({ outcome }),
   }).seq
 }
 
@@ -82,7 +84,6 @@ const NO_WEBAUTHN = () =>
 /** Consumes the signed ceremony and audits the approval; throws when it does not verify. */
 function approve(
   db: DatabaseSync,
-  action: "set" | "remove",
   vendor: InferenceVendor,
   authorization: ControlAuthorization
 ): void {
@@ -90,11 +91,11 @@ function approve(
     db,
     "policy.set",
     target(vendor),
-    payloadHash(payload(action, vendor)),
+    payloadHash(payload(vendor)),
     authorization,
     () => ({
       result: undefined,
-      auditSeq: audit(db, `inference.key.${action}`, vendor),
+      auditSeq: audit(db, "inference.key.set", vendor, "approved"),
     })
   )
 }
@@ -122,7 +123,7 @@ async function readJson(
 const BAD_BODY = (what: string) =>
   apiError(400, "invalid_request", `the request must contain ${what}`)
 
-/** Prepare: the ceremony the passkey signs for setting or removing one vendor's key. */
+/** Prepare: the ceremony the passkey signs for setting one vendor's key. */
 export async function prepareVendorKey(
   request: GateRequest,
   state: InferenceKeyState
@@ -131,12 +132,12 @@ export async function prepareVendorKey(
   if (!parsed.ok) return parsed.reply
   const checked = validateGateInferenceKeyPrepare(parsed.value)
   if (!checked.ok) return BAD_BODY("a vendor and an action")
-  const { vendor, action } = checked.value
+  const { vendor } = checked.value
   const prepared = prepareControlApproval(
     state.db,
     "policy.set",
     target(vendor),
-    payload(action, vendor)
+    payload(vendor)
   )
   const body: GateControlPrepared = {
     ...prepared,
@@ -162,7 +163,7 @@ export async function setVendorKey(
   if (state.webAuthn === undefined) return NO_WEBAUTHN()
   const { vendor, key, authorization } = checked.value
   try {
-    approve(state.db, "set", vendor, {
+    approve(state.db, vendor, {
       config: state.webAuthn,
       request: authorization,
     })
@@ -175,7 +176,7 @@ export async function setVendorKey(
   return { status: 200, body }
 }
 
-/** Deletes the key from the vault, only inside a verified, single-use remove ceremony. */
+/** Deletes the key from the vault. */
 export async function removeVendorKey(
   request: GateRequest,
   state: InferenceKeyState
@@ -183,20 +184,12 @@ export async function removeVendorKey(
   const parsed = await readJson(request)
   if (!parsed.ok) return parsed.reply
   const checked = validateGateInferenceKeyRemove(parsed.value)
-  if (!checked.ok) return BAD_BODY("a vendor and authorization")
+  if (!checked.ok) return BAD_BODY("a vendor")
   if (state.vault === undefined) return NO_VAULT()
-  if (state.webAuthn === undefined) return NO_WEBAUTHN()
-  const { vendor, authorization } = checked.value
-  try {
-    approve(state.db, "remove", vendor, {
-      config: state.webAuthn,
-      request: authorization,
-    })
-  } catch {
-    return REFUSED()
-  }
+  const { vendor } = checked.value
   await state.vault.delete(vendorKeyEntry(vendor))
   state.seen?.vendors.delete(vendor)
+  audit(state.db, "inference.key.remove", vendor, "removed")
   const body: GateInferenceKeySaved = { vendor, action: "remove" }
   return { status: 200, body }
 }

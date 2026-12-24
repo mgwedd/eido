@@ -40,7 +40,7 @@ import {
 // or reconnect a connector (#98). Gmail's compose client, Gmail's read client (`gmail-read`,
 // #529) and Drive's read client (#516) sign in through Google in the browser: the running gate
 // starts the flow over its control socket and holds the PKCE verifier, and Google redirects to
-// the gate's own callback on the tailnet name (#662), the same flow the Admin page uses. The
+// the gate's own callback on the tailnet name (#662), the same flow the web app uses. The
 // command prompts for the client secret only when the gate's vault has none, opens the consent
 // page and waits for the gate's outcome. The Proton connectors take the Bridge password at a
 // no-echo prompt. SimpleFIN (#51) takes a setup token at a no-echo prompt and claims the access

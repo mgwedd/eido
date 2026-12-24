@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GatePermissionList",
-  "description": "Kind-level permission tiers with shipped defaults, signed overrides and the effective tier from active pinned connectors. Payload-specific guards can still raise a tier or forbid an individual intent.",
+  "description": "What eido itself may do with each kind of change: as shipped, and the effective tier under the owner's access rules and the active pinned connectors. Payload-specific guards can still raise a tier or forbid an individual intent.",
   "type": "object",
   "properties": {
     "tiers": {
@@ -39,6 +39,7 @@
               "connector_disabled",
               "no_writer",
               "event_not_found",
+              "closed",
               "conversation_not_allowed",
               "conversation_not_found",
               "conversation_not_direct",

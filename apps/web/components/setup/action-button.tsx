@@ -10,7 +10,7 @@ import { cn } from "@eido/ui/lib/utils"
 import { SettingForm } from "@/components/setup/setting-form"
 import { TerminalCommand } from "@/components/setup/terminal-command"
 import { askRepair, refusalLine } from "@/lib/setup/setup"
-import { thingHref } from "@/lib/setup/thing"
+import { isThingKind, thingHref } from "@/lib/things"
 
 type Of<K extends SetupActionView["kind"]> = Extract<
   SetupActionView,
@@ -110,7 +110,8 @@ function ActionButton({
   )
   switch (action.kind) {
     case "open":
-      return (
+      // The gate can be a version ahead for a moment and name a card this page has not got.
+      return isThingKind(action.thing) ? (
         <Link
           href={thingHref(
             action.thing,
@@ -122,7 +123,7 @@ function ActionButton({
         >
           {action.label}
         </Link>
-      )
+      ) : null
     case "link":
       // Only a real web address becomes a link, whatever sent it.
       return action.url.startsWith("https://") ? (

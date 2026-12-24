@@ -189,7 +189,7 @@ intents (`apple.event_create`, `apple.event_update`, `apple.reminder_create`,
 the scratch calendar and a scratch Reminders list named `Eido synthetic`:
 
 1. Ask for a new event in the scratch calendar, approve it with the passkey. Pass:
-   the event appears in Calendar.app, and `/activity` lists the executed intent
+   the event appears in Calendar.app, and What eido did lists the executed intent
    (its audit row).
 2. Ask to change that event's time, approve. Pass: Calendar.app shows the new time.
 3. Ask for a reminder in the scratch list, approve, then ask to complete it and

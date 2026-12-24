@@ -15,6 +15,7 @@ import {
   setDocumentType,
 } from "./index"
 import type { IndexedDocument } from "./index"
+import { prepareSearch } from "./search"
 import { soundex, tokenize, withinOneEdit } from "./text"
 import { MIGRATIONS } from "./schema"
 
@@ -123,6 +124,38 @@ describe("schema", () => {
         .get()?.["sha256"]
     ).toBeNull()
     migrated.close()
+  })
+
+  test("migration reads sent mail through again, and nothing else", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "sent.db")
+    const before = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 27)) before.exec(migration)
+    before.exec("PRAGMA user_version = 27")
+    const put = before.prepare(
+      "INSERT INTO cursors (connector, stream, cursor, updated_at) VALUES (?, ?, '9', 'now')"
+    )
+    const kept = [
+      ["gmail", "INBOX"],
+      ["gmail", "sent-complete"],
+      ["proton", "INBOX"],
+      ["proton", "sent-from:owner@example.net"],
+    ]
+    for (const [connector = "", stream = ""] of [
+      ...kept,
+      ["gmail", "SENT"],
+      ["proton", "Sent"],
+    ])
+      put.run(connector, stream)
+    before.close()
+
+    const after = openIndex(path)
+    expect(
+      after
+        .prepare("SELECT connector, stream FROM cursors ORDER BY 1, 2")
+        .all()
+        .map((row) => [row["connector"], row["stream"]])
+    ).toEqual(kept)
+    after.close()
   })
 
   test("current Drive heads and tombstones survive restart", () => {
@@ -834,6 +867,91 @@ describe("typo matching", () => {
     expect(search(db, { text: "invoce", fuzzy: false })).toHaveLength(0)
   })
 
+  // Every one-edit spelling, at the first and last letters too, and nothing further away.
+  test.each([
+    [
+      "harbor",
+      [
+        "arbor",
+        "barbor",
+        "charbor",
+        "ahrbor",
+        "harbro",
+        "harbo",
+        "harbour",
+        "harbors",
+      ],
+    ],
+    ["zoé9", ["zoe", "zoe8", "zoe99", "oze9"]],
+    ["ストア店", ["ストア", "スト店", "ストア本", "ストア店舗"]],
+  ])("the near spellings of %s", (term, near) => {
+    const far = [
+      "harb",
+      "harborxx",
+      "rahbor",
+      "hxrbxr",
+      "zebra",
+      "ストアア店舗",
+    ]
+    ingest([
+      doc("near", { body: near.join(" ") }),
+      doc("far", { body: far.join(" ") }),
+    ])
+    const { terms } = prepareSearch(db, { text: term })
+    expect([...terms].sort()).toEqual(
+      [tokenize(term).join(""), ...near.flatMap(tokenize)].sort()
+    )
+  })
+
+  test("finds the spellings a look at every indexed term finds, in the same order", () => {
+    let seed = 11
+    const pick = (max: number): number =>
+      (seed = (seed * 48_271) % 2_147_483_647) % max
+    const word = (): string =>
+      Array.from({ length: 3 + pick(4) }, () => "abcé7"[pick(5)]).join("")
+    ingest(
+      Array.from({ length: 40 }, (_, i) =>
+        doc(`r${String(i)}`, {
+          body: Array.from({ length: 30 }, word).join(" "),
+        })
+      )
+    )
+    const vocabulary = db
+      .prepare("SELECT term FROM document_vocab")
+      .all()
+      .map((row) => String(row["term"]))
+    const queries = Array.from({ length: 40 }, word).filter(
+      (w) => w.length >= 4
+    )
+    const expected = queries.map((q) => {
+      const term = tokenize(q)[0] ?? ""
+      return [
+        term,
+        ...vocabulary.filter((v) => v !== term && withinOneEdit(term, v)),
+      ]
+    })
+    expect(
+      queries.map((text) => [...prepareSearch(db, { text }).terms])
+    ).toEqual(expected)
+  })
+
+  test("a prepared query ranks, counts and names its terms as separate searches do", () => {
+    const prepared = prepareSearch(db, { text: "invoce" })
+    const [hit] = search(db, { text: "invoce" })
+    const { snippets, ...ranked } = hit ?? { snippets: [] }
+    expect(snippets).toHaveLength(1)
+    expect(prepared.ranked()).toEqual([ranked])
+    expect(prepared.count()).toBe(1)
+    expect(prepared.terms).toEqual(new Set(["invoce", "invoice"]))
+    const empty = prepareSearch(db, { text: "?!" })
+    expect([
+      empty.ranked(),
+      empty.hits(),
+      empty.count(),
+      empty.terms.size,
+    ]).toEqual([[], [], 0, 0])
+  })
+
   test("two typos do not match", () => {
     expect(search(db, { text: "invxxce" })).toHaveLength(0)
   })
@@ -884,6 +1002,24 @@ describe("sound-alike names", () => {
     ).toEqual([sha("brown"), sha("smith")].sort())
     expect(search(db, { text: "Smyth lunch", source: "gmail" })).toHaveLength(1)
     expect(search(db, { text: "Smyth", after: "2030-01-01" })).toHaveLength(0)
+  })
+
+  test("a word used only in another source does not change what these match", () => {
+    ingest([
+      doc("text", { source: "files", body: "smithe says hi" }),
+      doc("mail", {
+        body: "The regatta starts at nine.",
+        names: [{ role: "from", name: "Avery Smyth" }],
+      }),
+    ])
+    const found = (sources?: string[]) =>
+      search(db, {
+        text: "smithe",
+        ...(sources === undefined ? {} : { sources }),
+      }).map((hit) => hit.sourceRef)
+    expect(found()).toEqual(["ref-text"])
+    expect(found(["gmail"])).toContain("ref-mail")
+    expect(found([])).toEqual([])
   })
 
   test("accented names are keyed", () => {

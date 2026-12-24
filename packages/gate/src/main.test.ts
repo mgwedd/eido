@@ -80,6 +80,8 @@ import {
 } from "./internal/test-fixtures"
 import { reloadPolicy } from "./internal/runtime"
 import { validateGatePrepareApproval, validateSetupFacts } from "@eido/schemas"
+import type { WorkAccess } from "./internal/assistant/work"
+import { createAssistantWorkClient } from "./internal/work-client"
 import { FileVault } from "./internal/vault/file-vault"
 import { InMemoryVault } from "./internal/vault/vault"
 import { vapidPublicKey } from "./internal/push-crypto"
@@ -727,6 +729,28 @@ describe("Web Push configuration", () => {
   })
 })
 
+describe.skipIf(process.platform === "win32")("the work channel", () => {
+  it("tells a core that just started the rules in force and the owner's private words", async () => {
+    const vaultPath = join(dir, "assistant-vault.json")
+    const c: GateConfig = {
+      ...config(),
+      vault: { kind: "file", path: vaultPath, devFlag: true },
+      assistant: { host: "127.0.0.1", port: 9, surfaces: ["status"] },
+    }
+    const gate = await runGate(c)
+    const told: WorkAccess[] = []
+    const client = createAssistantWorkClient({
+      socketPath: c.socketPath,
+      onAccess: (access) => told.push(access),
+    })
+    expect(await client.next()).toEqual([])
+    expect(told).toHaveLength(1)
+    expect(told[0]?.layers[0]?.dial).toBe(0)
+    expect(told[0]?.terms.map(({ subject }) => subject)).toContain("health")
+    await gate.close()
+  }, 60_000)
+})
+
 describe("assistant relay configuration (#1186)", () => {
   const BASE = {
     EIDO_GATE_DATA_DIR: "/d",
@@ -750,7 +774,7 @@ describe("assistant relay configuration (#1186)", () => {
     ).toThrow("The assistant relay needs EIDO_GATE_KEYCHAIN_PATH")
   })
 
-  it("leaves every surface to the signed access table by default and narrows to the ones named", () => {
+  it("leaves every surface to the access rules by default and narrows to the ones named", () => {
     expect(
       gateConfig({
         ...BASE,
@@ -770,6 +794,7 @@ describe("assistant relay configuration (#1186)", () => {
         "replies",
         "answers",
         "email",
+        "look",
       ],
     })
     expect(

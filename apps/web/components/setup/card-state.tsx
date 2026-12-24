@@ -1,7 +1,5 @@
 "use client"
 
-import { usePathname } from "next/navigation"
-
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
@@ -48,7 +46,6 @@ function CardFailed({
   why: LiveFailure
   onRetry: () => void
 }) {
-  const pathname = usePathname()
   return (
     <div className="flex flex-col gap-3">
       <p role="alert" className="text-sm">
@@ -56,7 +53,9 @@ function CardFailed({
       </p>
       {why === "expired" ? (
         <a
-          href={expiredUnlockUrl(pathname)}
+          href={expiredUnlockUrl(
+            window.location.pathname + window.location.search
+          )}
           className={cn(buttonVariants(), "h-11 self-start px-4")}
         >
           Sign in

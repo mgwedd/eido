@@ -6,7 +6,6 @@ import {
   draftFromSigned,
   emptyFolder,
   readDraft,
-  reviewsEditedList,
   saveDraft,
 } from "@/lib/file-roots-draft"
 import {
@@ -190,10 +189,4 @@ describe("the kept list", () => {
     clearDraft()
     expect(readDraft()).toBeUndefined()
   })
-})
-
-test("only ?list=edited reviews the edited list", () => {
-  expect(reviewsEditedList("?list=edited")).toBe(true)
-  expect(reviewsEditedList("")).toBe(false)
-  expect(reviewsEditedList("?list=signed")).toBe(false)
 })

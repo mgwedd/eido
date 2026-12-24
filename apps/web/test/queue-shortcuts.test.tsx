@@ -126,11 +126,9 @@ async function click(label: string) {
   await settle()
 }
 
-const position = () =>
-  document.querySelector("header p")?.textContent ?? "no position"
-const selectedRow = () =>
+const openRow = () =>
   document
-    .querySelector('[data-queue-row][aria-current="true"]')
+    .querySelector('[data-queue-row][aria-expanded="true"]')
     ?.getAttribute("data-queue-row")
 
 afterEach(() => {
@@ -143,17 +141,16 @@ afterEach(() => {
 describe("Queue shortcuts", () => {
   test("j moves to the next intent and k back, stopping at both ends", async () => {
     await render()
-    expect(position()).toBe("1 of 3")
+    expect(openRow()).toBe("intent-a")
     await press("k")
-    expect(position()).toBe("1 of 3")
+    expect(openRow()).toBe("intent-a")
     await press("j")
-    expect(position()).toBe("2 of 3")
-    expect(selectedRow()).toBe("intent-b")
+    expect(openRow()).toBe("intent-b")
     await press("j")
     await press("j")
-    expect(position()).toBe("3 of 3")
+    expect(openRow()).toBe("intent-c")
     await press("k")
-    expect(position()).toBe("2 of 3")
+    expect(openRow()).toBe("intent-b")
   })
 
   test("a starts the passkey signing for the shown intent and nothing else signs", async () => {
@@ -168,9 +165,7 @@ describe("Queue shortcuts", () => {
       intentId: "intent-a",
       payloadHash: HASH,
     })
-    expect(document.body.textContent).toContain(
-      "Signing cancelled · nothing was sent"
-    )
+    expect(document.body.textContent).toContain("Cancelled. Nothing was sent.")
   })
 
   test("a does not sign while the payload has not loaded", async () => {
@@ -190,36 +185,36 @@ describe("Queue shortcuts", () => {
     expect(signApproval).not.toHaveBeenCalled()
   })
 
-  test("r opens the reject sheet and a reason posts the rejection", async () => {
+  test("r asks why, and no reason still turns it down", async () => {
     await render()
     await press("r")
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
       "Why? You can skip this."
     )
-    await click("Reject without a reason")
+    await click("No reason")
     expect(calls).toContain("POST /api/gate/approvals/intent-a/decision")
-    expect(document.querySelector('[role="status"]')?.textContent).toBe(
-      "Rejected"
-    )
+    expect(
+      document.querySelector('[data-decided] [role="status"]')?.textContent
+    ).toBe("Turned down. Nothing was sent.")
   })
 
-  test("with the reject sheet open, a signs nothing and j does not move", async () => {
+  test("while it asks why, a signs nothing and j does not move", async () => {
     await render()
     await press("r")
     await press("a")
     await press("j")
     expect(signApproval).not.toHaveBeenCalled()
-    expect(position()).toBe("1 of 3")
+    expect(openRow()).toBe("intent-a")
   })
 
   test("s passes over the shown intent, and round to the first after the last", async () => {
     await render()
     await press("s")
-    expect(position()).toBe("2 of 3")
+    expect(openRow()).toBe("intent-b")
     expect(document.activeElement?.id).toBe("card-intent-b")
     await press("s")
     await press("s")
-    expect(position()).toBe("1 of 3")
+    expect(openRow()).toBe("intent-a")
     expect(calls).not.toContain("POST /api/gate/approvals/intent-a/decision")
   })
 
@@ -257,11 +252,11 @@ describe("Queue shortcuts", () => {
       const field = document.createElement("input")
       document.body.append(field)
       await press("j")
-      const before = position()
+      const before = openRow()
       await press(key, field)
       expect(signApproval).not.toHaveBeenCalled()
       expect(document.querySelector('[role="dialog"]')).toBeNull()
-      expect(position()).toBe(before)
+      expect(openRow()).toBe(before)
       expect(document.activeElement?.id).not.toBe("card-intent-b")
     }
   )
@@ -272,15 +267,57 @@ describe("Queue shortcuts", () => {
     expect(signApproval).not.toHaveBeenCalled()
   })
 
-  test("the action buttons show their keys", async () => {
+  test("the action buttons name their keys", async () => {
     await render()
-    const keysOf = (label: string) =>
+    const keyOf = (label: string) =>
       [...document.querySelectorAll("button")]
         .find((b) => b.textContent?.startsWith(label))
-        ?.querySelector("kbd")?.textContent
-    expect(keysOf("Approve")).toBe("a")
-    expect(keysOf("Reject")).toBe("r")
-    expect(keysOf("Skip")).toBe("s")
+        ?.getAttribute("aria-keyshortcuts")
+    expect(keyOf("Send")).toBe("a")
+    expect(keyOf("Edit")).toBe("e")
+    expect(keyOf("Turn down")).toBe("r")
+    expect(keyOf("Skip")).toBe("s")
+  })
+
+  test("with every row closed the action keys do nothing and j opens the first", async () => {
+    await render()
+    await click("Reply to")
+    expect(openRow()).toBeUndefined()
+    await press("a")
+    await press("r")
+    expect(signApproval).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    await press("j")
+    expect(openRow()).toBe("intent-a")
+  })
+})
+
+describe("Where a key counts", () => {
+  test("the root names the keys it takes", async () => {
+    await render()
+    expect(
+      document.querySelector("[data-card-keys]")?.getAttribute("data-card-keys")
+    ).toBe("j k a c e r s Enter Escape")
+  })
+
+  test("inside a full-size layer the keys still work, and Escape is the layer's; under another one they do not", async () => {
+    stubGate(intents)
+    const layer = document.createElement("div")
+    layer.setAttribute("role", "dialog")
+    document.body.append(layer)
+    const root = createRoot(layer)
+    roots.push(root)
+    act(() => root.render(<QueueView size="full" />))
+    await settle()
+    await press("j")
+    expect(openRow()).toBe("intent-b")
+    await press("Escape")
+    expect(document.activeElement).toBe(document.body)
+    const above = document.createElement("div")
+    above.setAttribute("role", "dialog")
+    document.body.append(above)
+    await press("j")
+    expect(openRow()).toBe("intent-b")
   })
 })
 
@@ -288,8 +325,7 @@ describe("Working through the queue", () => {
   test("Skip shows the next intent and leaves this one waiting", async () => {
     await render()
     await click("Skip")
-    expect(position()).toBe("2 of 3")
-    expect(selectedRow()).toBe("intent-b")
+    expect(openRow()).toBe("intent-b")
     expect(document.activeElement?.id).toBe("card-intent-b")
     expect(document.querySelectorAll("[data-queue-row]")).toHaveLength(3)
   })
@@ -297,23 +333,21 @@ describe("Working through the queue", () => {
   test("a decision goes on to the next intent, not back to the one skipped", async () => {
     await render()
     await click("Skip")
-    await click("Reject")
-    await click("Reject without a reason")
-    expect(selectedRow()).toBe("intent-c")
-    expect(position()).toBe("2 of 2")
+    await click("Turn down")
+    await click("No reason")
+    expect(openRow()).toBe("intent-c")
     expect(document.activeElement?.id).toBe("card-intent-c")
     // Nothing follows the last one, so the one passed over comes back.
-    await click("Reject")
-    await click("Reject without a reason")
-    expect(selectedRow()).toBe("intent-a")
-    expect(position()).toBe("1 of 1")
+    await click("Turn down")
+    await click("No reason")
+    expect(openRow()).toBe("intent-a")
     expect(document.querySelector('button[aria-keyshortcuts="s"]')).toBeNull()
   })
 
   test("with one intent waiting, s does nothing", async () => {
     await render([intents[0]])
     await press("s")
-    expect(position()).toBe("1 of 1")
+    expect(openRow()).toBe("intent-a")
     expect(document.activeElement?.id).not.toBe("card-intent-a")
   })
 })

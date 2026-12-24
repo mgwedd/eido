@@ -6,7 +6,6 @@ import type {
   Fact,
   InferenceVendor,
 } from "@eido/schemas"
-import { assistantAccessView } from "../assistant/access"
 import { ControlStateError } from "../control-checkpoint"
 import { approvedFileRoots } from "../files/file-roots"
 import { approvedInferenceRoutes } from "../inference/assignments"
@@ -24,7 +23,7 @@ import type { AssistantLinkState, DriveSeen, Seen } from "./seen"
 import type { Stored } from "./stored"
 
 // Facts about what the owner picked and signed: folders, conversations, Proton Drive links, keys in
-// a password manager, questions for AI companies and what Claude may do. Counts and company names only:
+// a password manager, questions for AI companies, and the link to Claude. Counts and company names only:
 // never a folder, a file, a conversation or an address.
 
 /**
@@ -324,28 +323,16 @@ const LINKS: Readonly<
   relay_unreachable: "not-answering",
 }
 
-/** `surfaces` is what the Mac's own setting allows; undefined while Claude is not set up. */
+/** `setUp`: whether the Mac's settings name a relay at all. */
 export function claudeFacts(
-  db: DatabaseSync,
   seen: Pick<Seen, "assistant">,
-  surfaces: readonly AssistantSurface[] | undefined
+  setUp: boolean
 ): Fact[] {
-  if (surfaces === undefined) return [fact("claude.link", "off")]
+  if (!setUp) return [fact("claude.link", "off")]
   const status = seen.assistant?.()
   const link = status === undefined ? undefined : LINKS[status.state]
-  const { verified, table, tools } = assistantAccessView(db, surfaces)
   return [
     ...(link === undefined ? [] : [fact("claude.link", link)]),
-    fact(
-      "claude.tools",
-      !verified
-        ? "unsigned"
-        : table.tools.length === 0
-          ? "suggested"
-          : tools.some(({ enabled, group }) => enabled && group !== "status")
-            ? "chosen"
-            : "none"
-    ),
     ...(status === undefined
       ? []
       : [

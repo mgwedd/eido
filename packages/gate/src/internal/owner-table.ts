@@ -2,18 +2,27 @@ import type { DatabaseSync } from "node:sqlite"
 import type { GateAuditAction, ValidationResult } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
-import { ControlStateError, withControlView } from "./control-checkpoint"
+import {
+  ControlStateError,
+  controlTransaction,
+  withControlView,
+} from "./control-checkpoint"
 import {
   approvedControlValue,
   controlApprovalChallenge,
   prepareControlApproval,
   withControlApproval,
 } from "./control-approvals"
-import type { ControlAuthorization } from "./control-approvals"
+import type {
+  ControlAuthorization,
+  PreparedControlApproval,
+} from "./control-approvals"
+import { latestSignature, storedNarrowing, storeNarrowing } from "./narrowing"
 
 // One owner-signed settings value: a single row, replaced whole by a signed policy.set ceremony on
-// its own target, and verified against that ceremony on every read (ADR 0005). Nothing outside a
-// ceremony can change what `approved` returns.
+// its own target, and verified against that ceremony on every read (ADR 0005). A setting that can
+// say what "less" means may also be narrowed without a signature (ADR 0023). Nothing else can
+// change what `approved` returns.
 
 /** A value the gate refuses to prepare or store. The message is safe to show the owner. */
 export class OwnerTableInvalid extends Error {
@@ -25,70 +34,145 @@ export class OwnerTableInvalid extends Error {
 
 /** A stored value that no longer matches its signed approval, so it is not used. */
 export class OwnerTableUnverified extends Error {
-  constructor(target: string) {
-    super(`the stored ${target} settings do not match their signed approval`)
+  constructor(name: string) {
+    super(`the stored ${name} do not match their signed approval`)
     this.name = "OwnerTableUnverified"
   }
 }
 
+/** A change that needs the passkey was asked for without one: it lets more through somewhere. */
+export class OpensAccess extends Error {
+  constructor(name: string) {
+    super(`the new ${name} open something, so they need your passkey`)
+    this.name = "OpensAccess"
+  }
+}
+
 export type OwnerTable<T> = {
+  /** Parses a value as `prepare` does; throws `OwnerTableInvalid`. */
+  checked: (value: unknown) => T
   /** Prepares the ceremony over exactly this value; it is the whole replacement. */
   prepare: (
     db: DatabaseSync,
     value: unknown
-  ) => {
-    id: string
-    payloadHash: string
-    nonce: string
-    challenge: string
-    value: T
-  }
+  ) => PreparedControlApproval & { challenge: string; value: T }
   /** Replaces the stored value only inside a verified, single-use approval of this exact value. */
   set: (
     db: DatabaseSync,
     value: unknown,
     authorization?: ControlAuthorization
   ) => T
-  /** The approved value, or `empty` when none was ever signed. Throws when it does not verify. */
+  /**
+   * The value in force: what the owner signed, or what they closed since. `empty` when nothing was
+   * ever signed or closed. Throws when it does not verify.
+   */
   approved: (db: DatabaseSync) => T
+  /** Replaces the value in force with one that lets through less. Needs no signature. */
+  narrow: (db: DatabaseSync, value: unknown) => T
 }
 
-export function ownerTable<T>(options: {
+export type OwnerTableOptions<T> = {
   /** The ceremony's target, also the audit row's. */
   target: string
   /** A fixed table name from `control-db.ts`, never input. */
   table: `approved_${string}`
   /** The audit row's action. */
   action: GateAuditAction
+  /** What messages call the value. */
+  name?: string
+  /** What the audit detail calls the value's hash: rows already written name it. */
+  hashName?: string
   validate: (value: unknown) => ValidationResult<T>
   /** The rules the schema cannot say; returns what is wrong, or undefined. */
   problem?: (value: T) => string | undefined
+  /** Runs inside the signing transaction, before the value is stored; throws to refuse it. */
+  current?: (db: DatabaseSync, value: T) => void
+  /** Whether `after` lets through no more than `before`. Without it only a signature changes it. */
+  narrower?: (before: T, after: T) => boolean
   empty: T
-}): OwnerTable<T> {
+}
+
+export function ownerTable<T>(options: OwnerTableOptions<T>): OwnerTable<T> {
   const { target, table, action } = options
+  const name = options.name ?? `${target} settings`
   const detail = (hash: string, approvalRefHash: string) =>
-    payloadHash({ settingsHash: hash, approvalRefHash })
+    payloadHash({ [options.hashName ?? "settingsHash"]: hash, approvalRefHash })
 
   function checked(value: unknown): T {
     const parsed = options.validate(value)
     if (!parsed.ok)
       throw new OwnerTableInvalid(
-        `invalid ${target} settings: ${parsed.errors.slice(0, 3).join("; ")}`
+        `invalid ${name}: ${parsed.errors.slice(0, 3).join("; ")}`
       )
     const problem = options.problem?.(parsed.value)
     if (problem !== undefined)
-      throw new OwnerTableInvalid(`invalid ${target} settings: ${problem}`)
+      throw new OwnerTableInvalid(`invalid ${name}: ${problem}`)
     return parsed.value
   }
 
+  function signed(
+    db: DatabaseSync,
+    anchored: (approvalId: string) => boolean
+  ): T {
+    const row = db
+      .prepare(
+        `SELECT payload_json, payload_hash, approval_id FROM ${table} WHERE singleton = 1`
+      )
+      .get()
+    const latest = latestSignature(db, target)?.id
+    // A deleted row is not a setting that was never signed: `empty` may allow more.
+    if (row === undefined && latest === undefined) return options.empty
+    const approvalId = String(row?.["approval_id"])
+    if (row === undefined || latest !== approvalId || !anchored(approvalId))
+      throw new OwnerTableUnverified(name)
+    const value = checked(JSON.parse(String(row["payload_json"])))
+    const hash = payloadHash(value)
+    if (
+      canonicalize(value) !== row["payload_json"] ||
+      hash !== row["payload_hash"] ||
+      !approvedControlValue(
+        db,
+        approvalId,
+        "policy.set",
+        target,
+        hash,
+        action,
+        (approvalRefHash) => detail(hash, approvalRefHash)
+      )
+    )
+      throw new OwnerTableUnverified(name)
+    return value
+  }
+
+  function approved(db: DatabaseSync): T {
+    return withControlView(db, (view) => {
+      try {
+        const value = signed(
+          db,
+          (id) => view === undefined || view.approvalAnchored(id)
+        )
+        const { narrower } = options
+        const stored =
+          narrower === undefined ? undefined : storedNarrowing(db, target)
+        if (narrower === undefined || stored === undefined) return value
+        const left = checked(stored)
+        if (!narrower(value, left)) throw new OwnerTableUnverified(name)
+        return left
+      } catch (error) {
+        if (error instanceof ControlStateError) throw error
+        throw new OwnerTableUnverified(name)
+      }
+    })
+  }
+
   return {
+    checked,
+
     prepare(db, value) {
       const parsed = checked(value)
       const prepared = prepareControlApproval(db, "policy.set", target, parsed)
       return {
-        id: prepared.id,
-        payloadHash: prepared.payloadHash,
-        nonce: prepared.nonce,
+        ...prepared,
         challenge: controlApprovalChallenge(prepared),
         value: parsed,
       }
@@ -104,6 +188,7 @@ export function ownerTable<T>(options: {
         hash,
         authorization,
         (approvalRefHash, approvalId) => {
+          options.current?.(db, parsed)
           db.prepare(
             `INSERT INTO ${table} (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET payload_json = excluded.payload_json, payload_hash = excluded.payload_hash, approval_id = excluded.approval_id`
           ).run(canonicalize(parsed), hash, approvalId)
@@ -118,45 +203,17 @@ export function ownerTable<T>(options: {
       )
     },
 
-    approved(db) {
-      return withControlView(db, (view) => {
-        const row = db
-          .prepare(
-            `SELECT payload_json, payload_hash, approval_id FROM ${table} WHERE singleton = 1`
-          )
-          .get()
-        if (row === undefined) return options.empty
-        const approvalId = String(row["approval_id"])
-        try {
-          if (view !== undefined && !view.approvalAnchored(approvalId))
-            throw new OwnerTableUnverified(target)
-          const value = checked(JSON.parse(String(row["payload_json"])))
-          const hash = payloadHash(value)
-          const latest = db
-            .prepare(
-              "SELECT id FROM control_approvals WHERE purpose = 'policy.set' AND target = ? AND used_at IS NOT NULL ORDER BY audit_seq DESC LIMIT 1"
-            )
-            .get(target)
-          if (
-            canonicalize(value) !== row["payload_json"] ||
-            hash !== row["payload_hash"] ||
-            latest?.["id"] !== approvalId ||
-            !approvedControlValue(
-              db,
-              approvalId,
-              "policy.set",
-              target,
-              hash,
-              action,
-              (approvalRefHash) => detail(hash, approvalRefHash)
-            )
-          )
-            throw new OwnerTableUnverified(target)
-          return value
-        } catch (error) {
-          if (error instanceof ControlStateError) throw error
-          throw new OwnerTableUnverified(target)
-        }
+    approved,
+
+    narrow(db, value) {
+      const parsed = checked(value)
+      if (canonicalize(approved(db) ?? null) === canonicalize(parsed))
+        return parsed
+      return controlTransaction(db, "narrowing", () => {
+        if (options.narrower?.(approved(db), parsed) !== true)
+          throw new OpensAccess(name)
+        storeNarrowing(db, target, parsed)
+        return parsed
       })
     },
   }

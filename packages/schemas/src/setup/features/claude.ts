@@ -161,24 +161,20 @@ export const claude = defineFeature({
     },
     {
       id: "claude.tools",
-      after: ["claude.link", "vault.checkpoint"],
+      after: ["claude.link", "access.defaults"],
       codes: {
-        chosen: { level: "ok", says: "You chose what Claude can do." },
+        chosen: {
+          level: "ok",
+          says: "You chose what Claude can see and do.",
+        },
+        // `access.defaults` says that the list waits.
         suggested: {
-          level: "note",
-          says: "Claude can do what eido suggests, and you have not looked at the list yet.",
-          means: "Everything it would change still waits for you.",
-          fix: access,
+          level: "ok",
+          says: "Claude can see and do what your earlier settings allowed.",
         },
         none: {
           level: "note",
-          says: "Claude is linked, and everything it could do is turned off.",
-          fix: access,
-        },
-        unsigned: {
-          level: "warn",
-          says: "eido cannot confirm what you allowed Claude.",
-          means: "Claude can do nothing until you sign the list again.",
+          says: "Claude is linked, and your rules give it nothing.",
           fix: access,
         },
       },

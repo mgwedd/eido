@@ -206,6 +206,21 @@ function billOf(row: Row, id: number, amount: Bill["amounts"][number]): Bill {
   }
 }
 
+/** The amount each of the obligations `ids` asks for, by id; no entry when it has none of its own. */
+export function billAmounts(
+  db: DatabaseSync,
+  ids: readonly number[]
+): Map<number, Bill["amounts"][number]> {
+  const asked = new Set(ids)
+  return new Map(
+    readBills(db).flatMap(({ id, exact, amounts: [amount] }) =>
+      exact && amount !== undefined && amount.minor > 0 && asked.has(id)
+        ? [[id, amount] as const]
+        : []
+    )
+  )
+}
+
 /** Exported for the test of its query plan. */
 export const TRANSACTIONS_SQL = `
   SELECT id, entity_id, posted_at, amount_cents, currency, description FROM transactions

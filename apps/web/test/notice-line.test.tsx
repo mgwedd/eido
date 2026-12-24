@@ -1,0 +1,111 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, test, vi } from "vitest"
+import { NoticeLine } from "@/components/setup/notice-line"
+import { firstCard, setupWasShown } from "@/lib/setup/first-card"
+import {
+  cardPerTest,
+  json,
+  offline,
+  refusal,
+  stubGate,
+  type Table,
+} from "./card-harness"
+import {
+  changed,
+  fresh,
+  offer,
+  problem,
+  run,
+  settled,
+  setup,
+  update,
+} from "./fixtures/setup"
+
+vi.mock("next/navigation", () => ({ usePathname: () => "/" }))
+beforeEach(() => localStorage.clear())
+
+const card = cardPerTest()
+const show = async (table: Table, active?: "setup" | "day") => {
+  const gate = stubGate(table)
+  await card.render(<NoticeLine active={active} />)
+  return gate
+}
+
+describe("the line at the chat's start", () => {
+  test("says one thing and opens the card that has the rest", async () => {
+    await show({ "/setup": json(fresh), "/update": json(update()) }, "day")
+    expect(card.region("notice")).toBe("Four steps left to set up")
+    expect(card.all("a").map((a) => a.getAttribute("href"))).toEqual([
+      "/?open=setup",
+    ])
+  })
+
+  test("says nothing the open card says already, nor when all is well", async () => {
+    const table = { "/setup": json(fresh), "/update": json(update()) }
+    await show(table, "setup")
+    expect(card.box().innerHTML).toBe("")
+    await show({ "/setup": json(settled), "/update": json(update()) })
+    expect(card.box().innerHTML).toBe("")
+  })
+
+  test("still speaks when only one of the two answers", async () => {
+    await show({
+      "/setup": offline,
+      "/update": json(update({ offer: offer() })),
+    })
+    expect(card.region("notice")).toBe("A newer eido is ready")
+  })
+
+  test("goes by itself once what it said is over", async () => {
+    vi.useFakeTimers()
+    const table: Table = {
+      "/setup": json(setup({ problems: [problem()] })),
+      "/update": json(update({ run: run("building") })),
+    }
+    await show(table)
+    expect(card.region("notice")).toBe("eido is updating")
+    table["/update"] = json(update())
+    await card.pass(5_000)
+    expect(card.region("notice")).toBe(
+      "Example mail: The bridge is not running."
+    )
+    table["/setup"] = json(settled)
+    await card.pass(60_000)
+    expect(card.box().innerHTML).toBe("")
+  })
+})
+
+describe("the first card of a new chat", () => {
+  test("is the guided setup, once on a device, while something is left", async () => {
+    stubGate({ "/setup": json(fresh) })
+    expect(setupWasShown()).toBe(false)
+    expect(await firstCard()).toBe("setup")
+    expect(setupWasShown()).toBe(true)
+  })
+
+  test("is the day when nothing is left", async () => {
+    stubGate({ "/setup": json(settled) })
+    expect(await firstCard()).toBe("day")
+    expect(setupWasShown()).toBe(true)
+  })
+
+  test.each([
+    ["away", offline],
+    ["refusing", () => refusal(401, "unauthenticated")],
+    ["half there", json({ ...changed, mac: "not-answering" })],
+  ])(
+    "is the day while the Mac is %s, and setup is tried again",
+    async (_, answer) => {
+      stubGate({ "/setup": answer })
+      expect(await firstCard()).toBe("day")
+      expect(setupWasShown()).toBe(false)
+    }
+  )
+
+  test("is the day where the browser keeps nothing, or it would open every time", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked")
+    })
+    expect(setupWasShown()).toBe(true)
+  })
+})

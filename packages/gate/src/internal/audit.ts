@@ -123,11 +123,37 @@ export function append<Actor extends string>(
   }
 }
 
+const walks = new WeakMap<DatabaseSync, { result?: VerifyResult }>()
+
+/**
+ * Runs a read that checks several signed values, each of which rests on the chain, so the log is
+ * walked once and not once per value. `work` runs to its end before anything else can, and must
+ * not write: a row it added would be missed.
+ */
+export function walkChainOnce<T>(db: DatabaseSync, work: () => T): T {
+  if (walks.has(db)) return work()
+  walks.set(db, {})
+  try {
+    return work()
+  } finally {
+    walks.delete(db)
+  }
+}
+
 /**
  * Walks the chain from seq 1, or its `last` rows only, each against the row before it.
  * `expectedHead` is the rowHash `append` returned for the newest row.
  */
 export function verifyChain(
+  db: DatabaseSync,
+  opts?: { expectedHead?: string; last?: number }
+): VerifyResult {
+  const walk = opts === undefined ? walks.get(db) : undefined
+  if (walk === undefined) return walkChain(db, opts)
+  return (walk.result ??= walkChain(db))
+}
+
+function walkChain(
   db: DatabaseSync,
   opts?: { expectedHead?: string; last?: number }
 ): VerifyResult {

@@ -549,12 +549,10 @@ describe("executor", () => {
       s.db
         .prepare("SELECT inverse_op FROM executions WHERE intent_id=?")
         .get(f.id)?.["inverse_op"]
-    ).toBeNull()
-    expect(await f.executor.undo(f.id)).toEqual({
-      ok: false,
-      code: "undo_not_allowed",
-    })
-    expect(f.transport).toHaveBeenCalledTimes(1)
+    ).toEqual(expect.any(String))
+    // A change that can be undone stays undoable after the owner approved it (ADR 0023).
+    expect(await f.executor.undo(f.id)).toMatchObject({ ok: true })
+    expect(f.transport).toHaveBeenCalledTimes(2)
   })
 
   it("refuses undo with no inverse and before execution", async () => {

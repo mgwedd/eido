@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { createRequire } from "node:module"
 import { readFileSync } from "node:fs"
 import {
+  INTENT_KINDS,
   validateGateBatchDecisionResult,
   validateGateNotRunList,
   validateGatePendingIntentList,
@@ -10,7 +11,7 @@ import type { ConnectorManifest, Intent } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { issueNonce } from "./approvals"
 import { verifyChain } from "./audit"
-import { BATCH_KINDS } from "./batch-kinds"
+import { batchEligible } from "./batch-kinds"
 import { createExecutor } from "./executor"
 import type { ExecutionResult } from "./executor"
 import type { GateRequest, Handler, Reply } from "./http"
@@ -197,7 +198,9 @@ describe("batch approval challenge", () => {
   })
 
   it("lists only to-do, reminder and event changes", () => {
-    expect([...BATCH_KINDS].sort()).toEqual([
+    expect(
+      INTENT_KINDS.filter((kind) => batchEligible(kind, null)).sort()
+    ).toEqual([
       "apple.event_create",
       "apple.event_update",
       "apple.reminder_complete",

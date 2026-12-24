@@ -131,7 +131,7 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/connectors\/simplefin\/assignments$/,
     anyOf: ["connector:update"],
   },
-  { methods: ["POST"], path: /^\/ask$/, anyOf: ["ask:query"] },
+  { methods: ["POST"], path: /^\/ask(\/stop)?$/, anyOf: ["ask:query"] },
   // Counts Ask's leanings again from now (#1298); no turn is deleted.
   {
     methods: ["POST"],
@@ -201,6 +201,18 @@ const ROUTE_PERMISSIONS: readonly {
     methods: ["POST"],
     path: /^\/uploads(\/[0-9a-f]{64}\/remove)?$/,
     anyOf: ["document:upload"],
+  },
+  // The access test bench and the password reminder are the owner's (ADR 0023): the bench holds a
+  // text and the rules being edited, the reminder names items with a password in them.
+  {
+    methods: ["POST"],
+    path: /^\/access\/try$/,
+    anyOf: ["approval:decide"],
+  },
+  {
+    methods: ["GET", "POST"],
+    path: /^\/password-notice$/,
+    anyOf: ["approval:decide"],
   },
   // An owner-only read: the names of the to-dos waiting approvals are about. Only the person who
   // decides approvals has a use for them, so the assistant role is refused.

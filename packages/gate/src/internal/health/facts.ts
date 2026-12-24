@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { errorFields, fact } from "@eido/schemas"
-import type { AssistantSurface, Fact } from "@eido/schemas"
+import type { Fact } from "@eido/schemas"
 import { ControlStateError } from "../control-checkpoint"
 import { SIMPLEFIN_KEY } from "../connector-secrets"
 import type { ReviewedManifestReader } from "../connector-connect"
@@ -9,6 +9,7 @@ import { vaultKey } from "../google-connect"
 import type { Log } from "../http"
 import type { PassCommandStates } from "../pass/routes"
 import type { Vault, VaultKey } from "../vault/vault"
+import { accessFacts } from "./access"
 import { connectionFacts } from "./connections"
 import type { CoreFacts } from "./core-facts"
 import {
@@ -52,8 +53,8 @@ export type HealthSources = {
     /** The key alerts are signed with; undefined without a contact address. */
     alertKey: VaultKey | undefined
     apns: boolean
-    /** Undefined while no relay is set. */
-    assistant: readonly AssistantSurface[] | undefined
+    /** A relay is set, so Claude can be linked. */
+    assistant: boolean
   }
   log: Log
   now: () => Date
@@ -167,7 +168,8 @@ export async function healthFacts(input: HealthSources): Promise<Fact[]> {
       })
     ),
     area("companies", () => companyFacts(db, stored, seen)),
-    area("claude", () => claudeFacts(db, seen, configured.assistant)),
+    area("claude", () => claudeFacts(seen, configured.assistant)),
+    area("access", () => accessFacts(db, configured.assistant)),
   ])
   return [
     ...areas.flat(),

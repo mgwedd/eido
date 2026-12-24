@@ -3,13 +3,18 @@
 import { ChevronDown } from "lucide-react"
 import * as React from "react"
 
-import type { GateAdminStack, GateSetup } from "@eido/schemas"
+import type { GateSetup } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@eido/ui/components/collapsible"
+import { AdminProvider } from "@/components/admin-step-up"
+import { Parts } from "@/components/health/parts"
+import { RecordRows, ThisVersion, useRecord } from "@/components/health/record"
+import { CHEVRON, Section } from "@/components/health/section"
+import { OpenFull, UnlockedFor } from "@/components/settings-parts"
 import { ActionButton } from "@/components/setup/action-button"
 import {
   CardFailed,
@@ -17,22 +22,19 @@ import {
   CheckInTerminal,
   NotHeard,
 } from "@/components/setup/card-state"
-import { Dot, Headline, type Mark } from "@/components/setup/marks"
-import { gentle, useLive, type Live } from "@/hooks/use-live"
-import { formatDateTime } from "@/lib/connectors"
+import { Headline } from "@/components/setup/marks"
 import {
-  askPart,
-  inOrder,
-  loadParts,
-  moving,
-  PART_NAME,
-  partsLine,
-  verbsFor,
-  type Part,
-  type PartVerb,
-} from "@/lib/setup/parts"
+  useThingTitle,
+  type ThingProps,
+  type ThingSize,
+} from "@/components/things/context"
+import { Dot, type Mark } from "@/components/things/marks"
+import { gentle, useLive } from "@/hooks/use-live"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
+import { healthTitle, loadParts, moving } from "@/lib/admin/status"
+import { formatDateTime } from "@/lib/connectors"
+import type { SectionLoad } from "@/lib/settings"
 import { loadSetup, sortProblems, type SetupProblem } from "@/lib/setup/setup"
-import type { ThingProps } from "@/lib/setup/thing"
 import { count } from "@/lib/setup/words"
 import { formatTime } from "@/lib/simplefin-sync"
 
@@ -41,9 +43,6 @@ const LEVEL_MARK: Record<SetupProblem["level"], Mark> = {
   warn: "waits",
   note: "so",
 }
-
-const chevron =
-  "size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open/row:rotate-180 motion-reduce:transition-none"
 
 /** One problem: what is so, then, opened, what it means and the one next step. */
 function ProblemRow({
@@ -68,7 +67,7 @@ function ProblemRow({
             </span>
             <span className="text-sm">{problem.says}</span>
           </span>
-          <ChevronDown aria-hidden className={chevron} />
+          <ChevronDown aria-hidden className={CHEVRON} />
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="flex flex-col gap-3 pb-3 pl-5">
@@ -115,148 +114,6 @@ function Problems({
   )
 }
 
-/** A quiet section that opens. */
-function Section({
-  title,
-  mark,
-  open = false,
-  children,
-}: {
-  title: string
-  mark: Mark
-  open?: boolean
-  children: React.ReactNode
-}) {
-  return (
-    <Collapsible defaultOpen={open} className="border-t pt-1">
-      <CollapsibleTrigger className="group/row flex min-h-11 w-full items-center gap-2.5 rounded-lg text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-        <Dot mark={mark} />
-        <span className="flex-1">{title}</span>
-        <ChevronDown aria-hidden className={chevron} />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="pb-2 pl-5">{children}</div>
-      </CollapsibleContent>
-    </Collapsible>
-  )
-}
-
-const PART_MARK: Record<Part["state"], Mark> = {
-  running: "so",
-  starting: "busy",
-  stopping: "busy",
-  stopped: "stopped",
-  unavailable: "stopped",
-}
-const PART_STATE: Record<Part["state"], string> = {
-  running: "Running",
-  starting: "Starting…",
-  stopping: "Stopping…",
-  stopped: "Stopped",
-  unavailable: "Not running",
-}
-const VERB: Record<PartVerb, string> = {
-  start: "Start",
-  stop: "Stop",
-  restart: "Restart",
-}
-
-function PartRow({
-  part,
-  busy,
-  onAsk,
-}: {
-  part: Part
-  busy: boolean
-  onAsk: (verb: PartVerb, name: Part["name"]) => void
-}) {
-  const verbs = verbsFor(part)
-  return (
-    <li className="flex flex-wrap items-center gap-x-2.5 py-0.5">
-      <span className="flex min-h-9 flex-1 basis-48 items-center gap-2.5 text-sm">
-        <Dot mark={PART_MARK[part.state]} />
-        <span className="flex-1">{PART_NAME[part.name]}</span>
-        <span className="text-muted-foreground">{PART_STATE[part.state]}</span>
-      </span>
-      {verbs.length === 0 ? null : (
-        <span className="ml-auto flex">
-          {verbs.map((verb) => (
-            <Button
-              key={verb}
-              variant={verb === "start" ? "outline" : "ghost"}
-              disabled={busy}
-              aria-label={`${VERB[verb]} ${PART_NAME[part.name]}`}
-              onClick={() => onAsk(verb, part.name)}
-              className="h-11 px-3"
-            >
-              {VERB[verb]}
-            </Button>
-          ))}
-        </span>
-      )}
-      {part.message === undefined ? null : (
-        <p className="line-clamp-3 basis-full pl-5 text-xs break-words text-muted-foreground">
-          {part.message}
-        </p>
-      )}
-    </li>
-  )
-}
-
-/** What runs on the Mac, with start, stop and restart for the two parts that can take it. */
-function Parts({
-  live,
-  full,
-  onAsked,
-}: {
-  live: Live<GateAdminStack>
-  full: boolean
-  onAsked: () => void
-}) {
-  const [busy, setBusy] = React.useState(false)
-  const [problem, setProblem] = React.useState<string | null>(null)
-  if (live.status !== "ready" || live.value.supervisor === "unavailable")
-    return null
-  const processes = inOrder(live.value.jobs.processes)
-  if (processes.length === 0) return null
-
-  async function ask(verb: PartVerb, name: Part["name"]) {
-    setBusy(true)
-    setProblem(null)
-    const outcome = await askPart(verb, name)
-    setBusy(false)
-    if (outcome.status === "failed") setProblem(outcome.message)
-    onAsked()
-  }
-
-  const well = processes.every(({ state }) => state === "running")
-  return (
-    <Section
-      // A part that stops opens the section by itself.
-      key={String(well)}
-      title={partsLine(processes)}
-      mark={well ? "so" : processes.some(moving) ? "busy" : "stopped"}
-      open={full || !well}
-    >
-      <ul aria-label="Parts" className="flex flex-col">
-        {processes.map((part) => (
-          <PartRow
-            key={part.name}
-            part={part}
-            busy={busy || processes.some(moving)}
-            onAsk={(verb, name) => void ask(verb, name)}
-          />
-        ))}
-      </ul>
-      {problem === null ? null : (
-        <p role="alert" className="pt-1 text-sm text-destructive">
-          {problem}
-        </p>
-      )}
-    </Section>
-  )
-}
-
 /** What the headline says about the problems found, or not found. */
 function headline(
   setup: GateSetup,
@@ -273,8 +130,10 @@ function headline(
     : { text: "Only half of eido is answering", mark: "stopped" }
 }
 
-/** The doctor: what is wrong and its one next step, what eido fixed by itself, what runs. */
-export default function HealthCard({ size }: ThingProps) {
+const valueOf = <T,>(load: SectionLoad<T> | null): T | undefined =>
+  load?.status === "ready" ? load.value : undefined
+
+function Health({ size }: { size: ThingSize }) {
   const setup = useLive(loadSetup, (now, tries) => {
     if (now.status === "failed")
       return now.why === "expired" ? null : gentle(tries)
@@ -294,10 +153,25 @@ export default function HealthCard({ size }: ThingProps) {
   )
   /** Pressed by the person; the reads the card makes by itself stay quiet. */
   const [looking, setLooking] = React.useState(false)
+  const { record, checking, check, read } = useRecord()
   const again = () => {
     setup.refresh()
     parts.refresh()
+    read()
   }
+  const tellOthers = useSettingsChanged(again)
+  const processes =
+    parts.live.status === "ready" && parts.live.value.supervisor === "available"
+      ? parts.live.value.jobs.processes
+      : []
+  useThingTitle(
+    setup.live.status === "ready"
+      ? healthTitle(setup.live.value, processes, {
+          backup: valueOf(record.backup),
+          chain: valueOf(record.chain),
+        })
+      : null
+  )
 
   if (setup.live.status === "loading")
     return <CardLoading label="Checking eido…" />
@@ -307,7 +181,8 @@ export default function HealthCard({ size }: ThingProps) {
   const { wrong, notes } = sortProblems(value)
   const top = headline(value, wrong)
   return (
-    <div className="@container flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
+      <UnlockedFor />
       <div className="flex min-h-11 items-center justify-between gap-2">
         <div role="status" data-region="health">
           <Headline mark={top.mark}>{top.text}</Headline>
@@ -353,9 +228,33 @@ export default function HealthCard({ size }: ThingProps) {
             </ul>
           </Section>
         )}
-        <Parts live={parts.live} full={size === "full"} onAsked={again} />
+        <Parts
+          live={parts.live}
+          size={size}
+          onAsked={() => {
+            again()
+            tellOthers()
+          }}
+        />
+        <div className="border-t pt-1">
+          <RecordRows record={record} checking={checking} onCheck={check} />
+        </div>
       </div>
+      {size === "full" ? (
+        <ThisVersion />
+      ) : (
+        <OpenFull kind="health">Start at login and version</OpenFull>
+      )}
       <NotHeard since={missedSince} />
     </div>
+  )
+}
+
+/** The doctor: what is wrong and its one next step, what eido fixed by itself, what runs. */
+export default function HealthCard({ size }: ThingProps) {
+  return (
+    <AdminProvider>
+      <Health size={size} />
+    </AdminProvider>
   )
 }

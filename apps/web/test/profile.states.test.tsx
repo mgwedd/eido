@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { act } from "react"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { ProfileBody } from "../components/profile-view"
 import type { ProfilePageData } from "../lib/profile"
 import {
@@ -15,9 +14,7 @@ import { describeStates } from "./render-states"
 
 type State = Parameters<typeof ProfileBody>[0]["state"]
 const body = (state: State) => () => (
-  <TooltipProvider>
-    <ProfileBody state={state} onRetry={() => undefined} />
-  </TooltipProvider>
+  <ProfileBody state={state} onRetry={() => undefined} />
 )
 const ready = (data: ProfilePageData): State => ({ status: "ready", data })
 
@@ -40,7 +37,7 @@ describeStates("Profile", [
     state: "loading",
     render: body({ status: "loading" }),
     role: "status",
-    message: "Loading profile…",
+    message: "Loading your profile…",
   },
   {
     state: "gate unreachable (data store down)",
@@ -53,14 +50,14 @@ describeStates("Profile", [
     render: body(ready(noEntities)),
     role: "status",
     selector: '[data-slot="entities-status"]',
-    message: "No entities yet.",
+    message: "No businesses yet.",
   },
   {
     state: "populated",
     render: body(ready(populated)),
     role: "status",
     selector: '[data-slot="entities-status"]',
-    message: "2 entities",
+    message: "2 businesses",
   },
   {
     state: "one entity",
@@ -73,7 +70,7 @@ describeStates("Profile", [
     ),
     role: "status",
     selector: '[data-slot="entities-status"]',
-    message: "1 entity",
+    message: "1 business",
   },
   {
     state: "unassigned account",
@@ -86,21 +83,21 @@ describeStates("Profile", [
     ),
     role: "status",
     selector: '[data-slot="unassigned"]',
-    message: "UnassignedDrive · sam@drive.example.invalid",
+    message: "Accounts of no businessDrive · sam@drive.example.invalid",
   },
   {
     state: "default entity: none set",
     render: body(ready(populated)),
     role: "status",
     selector: '[data-slot="default-entity-status"]',
-    message: "No default entity",
+    message: "No default business",
   },
   {
     state: "default entity: set",
     render: body(ready({ ...populated, defaultEntityId: personal.id })),
     role: "status",
     selector: '[data-slot="default-entity-status"]',
-    message: "Default entity: Personal",
+    message: "Default business: Personal",
   },
   {
     state: "default entity: saving",
@@ -108,7 +105,7 @@ describeStates("Profile", [
     interact: chooseRental,
     role: "status",
     selector: '[data-slot="default-entity-status"]',
-    message: "Saving default entity…",
+    message: "Saving default business…",
   },
   {
     state: "default entity: error",

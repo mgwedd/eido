@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { AskScreen, type AskState } from "../components/ask-view"
-import type { ThreadsProps } from "../components/ask-threads"
+import type { TranscriptState } from "../components/ask-threads"
 import { MAIN_THREAD, type Thread } from "../lib/ask-threads"
+import { AskScreenAt } from "./ask-screen"
 import { describeStates } from "./render-states"
 
 const rental: Thread = {
@@ -19,37 +19,8 @@ const archived: Thread = {
   lastActivityAt: "2029-03-02T08:00:00Z",
 }
 
-function render(
-  open: Thread,
-  transcript: ThreadsProps["transcript"],
-  state: AskState = { status: "idle" }
-) {
-  return (
-    <AskScreen
-      state={state}
-      proposals={{}}
-      offline={false}
-      input=""
-      busy={false}
-      onInput={() => {}}
-      onSubmit={() => {}}
-      onRetry={() => {}}
-      onCheck={() => {}}
-      onCancel={() => {}}
-      onPropose={() => {}}
-      onSign={() => {}}
-      onOpenSearch={() => {}}
-      onOpenLeanings={() => {}}
-      threads={{
-        list: [MAIN_THREAD, rental, archived],
-        open,
-        transcript,
-        now: new Date("2030-12-16T10:00:00Z"),
-        onSelect: () => {},
-        onRetryTranscript: () => {},
-      }}
-    />
-  )
+function render(thread: Thread, transcript: TranscriptState) {
+  return <AskScreenAt thread={thread} transcript={transcript} />
 }
 
 const stored = [

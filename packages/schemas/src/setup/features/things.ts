@@ -22,6 +22,24 @@ export const things = defineFeature({
       action: connect,
       done: { check: "things.connection", codes: CONNECTED },
     },
+    {
+      id: "claude",
+      version: 1,
+      title: "Let Claude change your to-dos without asking",
+      tip: "Set what Claude may do there to: Asks when it matters. Then confirm with your passkey.",
+      opens: [
+        "Claude can add, change, finish and cancel your to-dos and add projects, and eido does it at once.",
+        "Each change is in What eido did, and most can be undone there.",
+      ],
+      optional: true,
+      action: {
+        kind: "open",
+        label: "Open to-dos for Claude",
+        thing: "access",
+        params: { thing: "area:todos", party: "claude" },
+      },
+      done: { check: "things.claude", codes: ["runs"] },
+    },
   ],
   checks: [
     connection({
@@ -61,5 +79,18 @@ export const things = defineFeature({
       },
     }),
     sync({ id: "things", name: "Things", what: "to-dos" }),
+    {
+      id: "things.claude",
+      codes: {
+        runs: {
+          level: "ok",
+          says: "Claude changes your to-dos without asking, as you signed.",
+        },
+        asks: {
+          level: "off",
+          says: "Claude does not change your to-dos without asking.",
+        },
+      },
+    },
   ],
 })

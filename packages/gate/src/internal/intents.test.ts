@@ -1,17 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
+import type { Intent } from "@eido/schemas"
 import { APPLE_CONNECTOR } from "./apple/apple-routes"
 import { verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
 import { checkDrift } from "./connectors"
 import {
   editIntent,
+  expireAllClosed,
+  expireClosed,
   intentHistory,
   intentStatus,
+  partyOf,
   pendingIntents,
   propose,
   recordUndo,
   rejectWithoutWriter,
+  remoteIntentStatus,
   transition,
 } from "./intents"
 import type { IntentState, ProposeResult } from "./intents"
@@ -28,6 +33,7 @@ import {
   manifest,
   sample,
   setup,
+  signedAccess,
   signedFileRoots,
 } from "./test-fixtures"
 import type { Setup } from "./test-fixtures"
@@ -409,103 +415,226 @@ describe("proactive origin", () => {
   })
 })
 
-describe("remote proposals (#1186)", () => {
-  it("raises an auto-tier remote proposal to pending approval and audits why", () => {
+describe("proposals a connector makes (#1186, ADR 0023)", () => {
+  const rules = (s: Setup, act: 0 | 1 | 2) =>
+    signedAccess(s.db, {
+      lines: [
+        "area:email",
+        "area:calendar",
+        "area:todos",
+        "area:docs",
+        "area:texts",
+      ].map((thing) => ({ party: "claude", thing, act })),
+    })
+  const fromClaude = (s: Setup, intent: Intent, extra = {}) =>
+    propose(s.db, s.policy, {
+      intent,
+      origin: "reactive",
+      party: "claude",
+      ...extra,
+    })
+
+  it("stores nothing while the rules let it only look, and nothing for a party eido does not know", () => {
     const s = fresh()
-    const local = ok(proposeKind(s, sample("calendar.create")))
-    expect(local).toMatchObject({ tier: "auto", state: "approved" })
-    const remote = ok(
+    const before = auditRows(s.db).length
+    rules(s, 0)
+    expect(fromClaude(s, sample("things.add_todo"))).toMatchObject({
+      ok: false,
+      code: "closed",
+    })
+    signedAccess(s.db, { dial: 5 })
+    expect(
       propose(s.db, s.policy, {
-        intent: sample("calendar.create"),
+        intent: sample("things.add_todo"),
         origin: "reactive",
-        remote: true,
+        party: "scout",
       })
-    )
-    expect(remote).toMatchObject({ tier: "approval", state: "pending" })
-    const escalated = auditRows(s.db).find(
-      (r) =>
-        r.target === remote.intentId && r.action === "intent.tier_escalated"
-    )
-    expect(escalated?.detail_hash).toBe(
-      payloadHash({
-        from: "auto",
-        to: "approval",
-        reason: "remote",
-        payload_hash: remote.payloadHash,
-        origin: "reactive",
-      })
-    )
+    ).toMatchObject({ ok: false, code: "closed" })
+    expect(s.db.prepare("SELECT id FROM intents").all()).toEqual([])
+    expect(
+      auditRows(s.db)
+        .slice(before)
+        .filter((row) => row.action.startsWith("intent."))
+    ).toEqual([])
   })
 
-  it("never lowers a tier and still refuses a forbidden remote proposal", () => {
+  it("waits at 'asks every time' where the same step of eido's own runs", () => {
     const s = fresh()
+    rules(s, 1)
+    expect(ok(proposeKind(s, sample("things.add_todo")))).toMatchObject({
+      tier: "auto",
+      state: "approved",
+    })
+    const waits = ok(fromClaude(s, sample("things.add_todo")))
+    expect(waits).toMatchObject({ tier: "approval", state: "pending" })
+    expect(partyOf(s.db, waits.intentId)).toBe("claude")
+  })
+
+  it("runs at 'asks when it matters' only a kind a connector may ever run, and audits it", () => {
+    const s = fresh()
+    rules(s, 2)
+    const ran = ok(fromClaude(s, sample("things.add_todo")))
+    expect(ran).toMatchObject({ tier: "auto", state: "approved" })
+    expect(
+      auditRows(s.db)
+        .filter((row) => row.target === ran.intentId)
+        .map((row) => row.action)
+    ).toContain("intent.remote_auto")
+    for (const kind of [
+      "email.send",
+      "email.archive",
+      "calendar.create",
+    ] as const)
+      expect(ok(fromClaude(s, sample(kind))).tier, kind).toBe("approval")
+    expect(
+      fromClaude(s, sample("file.delete", { root: "secrets" }))
+    ).toMatchObject({ ok: false, code: "forbidden" })
+  })
+
+  it("holds one from flagged material and one that nothing here can run, and lets private words go", () => {
+    const s = fresh()
+    rules(s, 2)
     expect(
       ok(
-        propose(s.db, s.policy, {
-          intent: sample("email.send"),
-          origin: "reactive",
-          remote: true,
+        fromClaude(s, sample("things.add_todo"), {
+          injection: { reasons: ["fence-tag"] },
         })
       ).tier
     ).toBe("approval")
     expect(
+      ok(fromClaude(s, sample("things.add_todo", { title: "Call the lawyer" })))
+        .tier
+    ).toBe("auto")
+    expect(
+      ok(
+        fromClaude(s, sample("things.add_todo", { title: "Buy rope" }), {
+          waits: true,
+        })
+      ).tier
+    ).toBe("approval")
+  })
+
+  it("remembers which party proposed it through an edit, and keeps the edit waiting", () => {
+    const s = fresh()
+    signedAccess(s.db, {
+      lines: [{ party: "scout", thing: "area:todos", act: 1 }],
+    })
+    const first = ok(
       propose(s.db, s.policy, {
-        intent: sample("file.delete", { root: "secrets" }),
+        intent: sample("things.add_todo"),
         origin: "reactive",
-        remote: true,
+        party: "scout",
       })
-    ).toMatchObject({ ok: false, code: "forbidden" })
+    )
+    const edited = editIntent(
+      s.db,
+      s.policy,
+      first.intentId,
+      sample("things.add_todo", { title: "Buy rope" }),
+      "approver"
+    )
+    if (!edited.ok) throw new Error(edited.code)
+    expect(edited.state).toBe("pending")
+    expect(partyOf(s.db, edited.intentId)).toBe("scout")
+    expect(remoteIntentStatus(s.db, first.intentId, "scout")).toEqual({
+      state: "pending",
+      edited: true,
+    })
+    // Another connection is told nothing of it.
+    expect(remoteIntentStatus(s.db, first.intentId, "claude")).toBeUndefined()
+  })
+
+  it("answers a repeat with the one that waits, but never with another party's", () => {
+    const s = fresh()
+    signedAccess(s.db, {
+      lines: ["claude", "scout"].map((party) => ({
+        party,
+        thing: "area:todos",
+        act: 1 as const,
+      })),
+    })
+    const by = (party: string) =>
+      ok(
+        propose(s.db, s.policy, {
+          intent: sample("things.add_todo"),
+          origin: "reactive",
+          party,
+        })
+      )
+    const first = by("claude")
+    expect(by("claude")).toMatchObject({
+      intentId: first.intentId,
+      duplicate: true,
+    })
+    expect(by("scout").intentId).not.toBe(first.intentId)
+  })
+
+  it("reads a proposal from before parties were stored as the remote assistant's", () => {
+    const s = fresh()
+    rules(s, 1)
+    const { intentId } = ok(fromClaude(s, sample("things.add_todo")))
+    s.db.prepare("UPDATE intents SET party = NULL WHERE id = ?").run(intentId)
+    expect(partyOf(s.db, intentId)).toBe("claude")
+    const own = ok(proposeKind(s, sample("things.complete_todo")))
+    s.db
+      .prepare("UPDATE intents SET party = 'claude' WHERE id = ?")
+      .run(own.intentId)
+    // The column alone makes nothing a connector's: the audit row does.
+    expect(partyOf(s.db, own.intentId)).toBe("eido")
   })
 })
 
-describe("remote proposals under the owner's policy approval (ADR 0019)", () => {
-  it("keeps an auto tier, audits that it did, and writes no escalation", () => {
-    const s = fresh()
-    const remote = ok(
-      propose(s.db, s.policy, {
-        intent: sample("calendar.create"),
-        origin: "reactive",
-        remote: true,
-        remoteApproval: "policy",
-      })
-    )
-    expect(remote).toMatchObject({ tier: "auto", state: "approved" })
-    const rows = auditRows(s.db).filter((r) => r.target === remote.intentId)
-    expect(rows.map((r) => r.action)).toContain("intent.remote_policy_tier")
-    expect(rows.map((r) => r.action)).not.toContain("intent.tier_escalated")
-    expect(
-      rows.find((r) => r.action === "intent.remote_policy_tier")?.detail_hash
-    ).toBe(payloadHash({ tier: "auto", payload_hash: remote.payloadHash }))
+describe("closing a line", () => {
+  const line = (act: 0 | 1, thing = "area:todos") => ({
+    lines: [{ party: "claude", thing, act }],
   })
+  const waiting = (s: Setup) =>
+    ok(
+      propose(s.db, s.policy, {
+        intent: sample("things.complete_todo"),
+        origin: "reactive",
+        party: "claude",
+      })
+    ).intentId
 
-  it("still waits for approval where the kind's tier or a floor says so, and still refuses what is forbidden", () => {
+  it("invariant: closing a line takes effect on something already waiting", () => {
     const s = fresh()
-    const input = (kind: Parameters<typeof sample>[0], extra = {}) => ({
-      intent: sample(kind, extra),
-      origin: "reactive" as const,
-      remote: true,
-      remoteApproval: "policy" as const,
+    signedAccess(s.db, line(1))
+    const id = waiting(s)
+    const own = ok(proposeKind(s, sample("things.complete_todo"))).intentId
+    expect(expireAllClosed(s.db)).toBe(0)
+    signedAccess(s.db, line(0))
+    expect(expireAllClosed(s.db)).toBe(1)
+    expect(intentStatus(s.db, id)?.state).toBe("rejected")
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({
+      state: "rejected",
+      reason: "closed",
     })
-    expect(ok(propose(s.db, s.policy, input("email.send"))).tier).toBe(
-      "approval"
-    )
-    expect(
-      propose(s.db, s.policy, input("file.delete", { root: "secrets" }))
-    ).toMatchObject({ ok: false, code: "forbidden" })
+    expect(intentStatus(s.db, own)?.state).toBe("pending")
   })
 
-  it("still raises a proposal the injection check flags", () => {
+  it("lets go only what the closed line covers", () => {
     const s = fresh()
-    const flagged = ok(
-      propose(s.db, s.policy, {
-        intent: sample("calendar.create"),
-        origin: "reactive",
-        remote: true,
-        remoteApproval: "policy",
-        injection: { reasons: ["fence-tag"] },
-      })
-    )
-    expect(flagged).toMatchObject({ tier: "approval", state: "pending" })
+    signedAccess(s.db, line(1))
+    const id = waiting(s)
+    signedAccess(s.db, {
+      lines: [...line(1).lines, ...line(0, "item:todos:other").lines],
+    })
+    expect(expireClosed(s.db, id)).toBe(false)
+    signedAccess(s.db, {
+      lines: [...line(1).lines, ...line(0, "item:todos:todo-1").lines],
+    })
+    expect(expireClosed(s.db, id)).toBe(true)
+  })
+
+  it("never takes the owner's own answer about a document away", () => {
+    const s = fresh()
+    const { intentId } = ok(proposeKind(s, sample("confirm.field")))
+    signedAccess(s.db, {
+      lines: [{ party: "eido", thing: "area:docs", act: 0 }],
+    })
+    expect(expireClosed(s.db, intentId)).toBe(false)
+    expect(ok(proposeKind(s, sample("confirm.field"))).state).toBe("pending")
   })
 })
 

@@ -5,8 +5,8 @@ import { tracedFetch } from "@/lib/traced-fetch"
 
 /** The default conversation core keeps when a question names no thread. */
 export const MAIN_THREAD_ID = "ask"
-export const MAIN_THREAD_NAME = "Main thread"
-const UNTITLED_THREAD_NAME = "Untitled thread"
+export const MAIN_THREAD_NAME = "Main chat"
+const UNTITLED_THREAD_NAME = "Untitled chat"
 const THREAD_PAGE_SIZE = 100
 const THREAD_PAGE_LIMIT = 5
 

@@ -15,7 +15,8 @@ export interface SearchQuery {
   collectionId?: string
 }
 
-export interface SearchHit {
+/** One ranked document, without its text. */
+export interface RankedHit {
   sha256: string
   source: string
   sourceRef: string
@@ -24,6 +25,9 @@ export interface SearchHit {
   title?: string
   occurredAt?: string
   score: number
+}
+
+export interface SearchHit extends RankedHit {
   snippets: {
     fromLine: number
     lines: { n: number; text: string; hit: boolean }[]
@@ -47,15 +51,42 @@ export const COLLECTION_MEMBER_CONDITION = `t.sha256 IN (
 
 const quote = (term: string): string => `"${term}"`
 
+/** Sorts after every character a term can hold. */
+const LAST = "\u{10FFFF}"
+
+/**
+ * The indexed terms one edit from `term`, in the vocabulary's own order. Reading the whole
+ * vocabulary makes FTS5 count every term's documents, so this walks its sorted terms instead: at
+ * each position it steps through the characters that really follow there and looks up the few
+ * spellings they allow.
+ */
 function expansions(db: DatabaseSync, term: string): string[] {
-  const rows = db
-    .prepare(
-      "SELECT term FROM document_vocab WHERE length(term) BETWEEN ? AND ?"
-    )
-    .all(term.length - 1, term.length + 1)
-  return rows
-    .map((r) => String(r["term"]))
-    .filter((t) => t !== term && withinOneEdit(term, t))
+  const nextTerm = db.prepare(
+    "SELECT term FROM document_vocab WHERE term >= ? ORDER BY term LIMIT 1"
+  )
+  const chars = [...term]
+  const spellings = new Set<string>()
+  for (let i = 0; i <= chars.length; i++) {
+    const before = chars.slice(0, i).join("")
+    const rest = chars.slice(i).join("")
+    const [here, after] = [chars[i], chars[i + 1]]
+    const left = chars.slice(i + 1).join("")
+    if (here !== undefined) spellings.add(before + left)
+    if (here !== undefined && after !== undefined)
+      spellings.add(before + after + here + chars.slice(i + 2).join(""))
+    let from = `${before}\u0001`
+    for (;;) {
+      const found = nextTerm.get(from)?.["term"]
+      if (typeof found !== "string" || !found.startsWith(before)) break
+      const [letter = ""] = found.slice(before.length)
+      spellings.add(before + letter + rest)
+      if (here !== undefined) spellings.add(before + letter + left)
+      from = before + letter + LAST
+    }
+  }
+  return [...spellings]
+    .filter((s) => s !== term && withinOneEdit(term, s) && hasExactTerm(db, s))
+    .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
 }
 
 const IN_SOURCES = "d.source IN (SELECT value FROM json_each(?))"
@@ -176,55 +207,92 @@ const FROM_WITH_MATCH = `FROM document_fts JOIN document_text t ON t.rowid = doc
 const FROM_NO_MATCH = `FROM document_text t JOIN documents d ON d.sha256 = t.sha256
   WHERE ${LIVE_DOCUMENT_PREDICATE}`
 
-/** Ranked search: BM25 (title weighted over body), ties by newest then sha256. */
-export function search(db: DatabaseSync, q: SearchQuery): SearchHit[] {
+/** One query ready to run: its near spellings are worked out once, whatever is then asked of it. */
+export interface PreparedSearch {
+  /** The best documents, best first: BM25 (title over body), ties by newest then sha256. */
+  ranked(limit?: number): RankedHit[]
+  /** `ranked`, with the lines around each match. */
+  hits(limit?: number): SearchHit[]
+  /** Number of documents matching the same filters, with no limit. */
+  count(): number
+  /**
+   * The normalized terms the query matches on, near spellings included: what `hits` marks in its
+   * snippets. Terms matched only by a phonetic name key are not included.
+   */
+  terms: ReadonlySet<string>
+}
+
+export function prepareSearch(
+  db: DatabaseSync,
+  q: SearchQuery
+): PreparedSearch {
   const p = plan(db, q)
-  if (p === null) return []
-  const limit = q.limit ?? DEFAULT_LIMIT
-  const select = `SELECT t.sha256, d.source, d.source_ref, t.title, t.occurred_at, t.body, t.attachment_of,`
-  const sql =
-    p.match === null
-      ? `${select} 0 AS score ${FROM_NO_MATCH}${p.where} ORDER BY t.occurred_at DESC, t.sha256 LIMIT ?`
-      : `${select} -bm25(document_fts, 5.0, 1.0) AS score ${FROM_WITH_MATCH}${p.where}
+  if (p === null)
+    return {
+      ranked: () => [],
+      hits: () => [],
+      count: () => 0,
+      terms: new Set(),
+    }
+
+  const rows = (limit: number, body: string): Record<string, unknown>[] => {
+    const select = `SELECT t.sha256, d.source, d.source_ref, t.title, t.occurred_at, t.attachment_of${body},`
+    return p.match === null
+      ? db
+          .prepare(
+            `${select} 0 AS score ${FROM_NO_MATCH}${p.where} ORDER BY t.occurred_at DESC, t.sha256 LIMIT ?`
+          )
+          .all(...p.params, limit)
+      : db
+          .prepare(
+            `${select} -bm25(document_fts, 5.0, 1.0) AS score ${FROM_WITH_MATCH}${p.where}
          ORDER BY score DESC, t.occurred_at DESC, t.sha256 LIMIT ?`
-  const params =
-    p.match === null ? [...p.params, limit] : [p.match, ...p.params, limit]
-  return db
-    .prepare(sql)
-    .all(...params)
-    .map((r) => {
-      const title = r["title"]
-      const occurredAt = r["occurred_at"]
-      const parentSourceRef = r["attachment_of"]
-      return {
-        sha256: String(r["sha256"]),
-        source: String(r["source"]),
-        sourceRef: String(r["source_ref"]),
-        ...(typeof parentSourceRef === "string" ? { parentSourceRef } : {}),
-        ...(typeof title === "string" ? { title } : {}),
-        ...(typeof occurredAt === "string" ? { occurredAt } : {}),
-        score: Number(r["score"]),
+          )
+          .all(p.match, ...p.params, limit)
+  }
+  return {
+    ranked: (limit = DEFAULT_LIMIT) => rows(limit, "").map(toRanked),
+    hits: (limit = DEFAULT_LIMIT) =>
+      rows(limit, ", t.body").map((r) => ({
+        ...toRanked(r),
         snippets: snippets(String(r["body"]), p.hitTerms),
-      }
-    })
+      })),
+    count: () => {
+      const row =
+        p.match === null
+          ? db
+              .prepare(`SELECT count(*) AS n ${FROM_NO_MATCH}${p.where}`)
+              .get(...p.params)
+          : db
+              .prepare(`SELECT count(*) AS n ${FROM_WITH_MATCH}${p.where}`)
+              .get(p.match, ...p.params)
+      return Number(row?.["n"] ?? 0)
+    },
+    terms: p.hitTerms,
+  }
+}
+
+function toRanked(r: Record<string, unknown>): RankedHit {
+  const title = r["title"]
+  const occurredAt = r["occurred_at"]
+  const parentSourceRef = r["attachment_of"]
+  return {
+    sha256: String(r["sha256"]),
+    source: String(r["source"]),
+    sourceRef: String(r["source_ref"]),
+    ...(typeof parentSourceRef === "string" ? { parentSourceRef } : {}),
+    ...(typeof title === "string" ? { title } : {}),
+    ...(typeof occurredAt === "string" ? { occurredAt } : {}),
+    score: Number(r["score"]),
+  }
+}
+
+/** Ranked search with snippets: `PreparedSearch.hits` of a query asked once. */
+export function search(db: DatabaseSync, q: SearchQuery): SearchHit[] {
+  return prepareSearch(db, q).hits(q.limit)
 }
 
 /** Number of documents matching the same filters, with no limit. */
 export function countMatches(db: DatabaseSync, q: SearchQuery): number {
-  const p = plan(db, q)
-  if (p === null) return 0
-  const sql =
-    p.match === null
-      ? `SELECT count(*) AS n ${FROM_NO_MATCH}${p.where}`
-      : `SELECT count(*) AS n ${FROM_WITH_MATCH}${p.where}`
-  const params = p.match === null ? p.params : [p.match, ...p.params]
-  return Number(db.prepare(sql).get(...params)?.["n"] ?? 0)
-}
-
-/**
- * The normalized terms a query matches on, fuzzy variants included: what `search` marks as hits
- * in its snippets. Terms matched only by a phonetic name key are not included.
- */
-export function matchTerms(db: DatabaseSync, q: SearchQuery): Set<string> {
-  return plan(db, q)?.hitTerms ?? new Set()
+  return prepareSearch(db, q).count()
 }

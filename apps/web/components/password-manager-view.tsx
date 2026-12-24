@@ -1,10 +1,9 @@
 "use client"
 
-import { ArrowLeft } from "lucide-react"
-import Link from "next/link"
 import * as React from "react"
 
 import type {
+  AccessConfirm,
   GatePassSettings,
   GatePassView,
   InferenceVendor,
@@ -13,17 +12,25 @@ import type {
 import { PASS_MANAGER_NAMES, validatePassManager } from "@eido/schemas"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { CardContent, CardHeader } from "@eido/ui/components/card"
 import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import {
   NativeSelect,
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { FlatCard as Card } from "@/components/flat-card"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
-import { outcomeMessage, type SettingsProposalState } from "@/lib/ask-settings"
+import {
+  closeSetting,
+  outcomeMessage,
+  type ToolLimitOutcome,
+} from "@/lib/ask-settings"
+import { changeStrength } from "@/lib/narrow"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { connectionsChanged } from "@/lib/connections"
 import type { ViewLoad } from "@/lib/owner-settings"
 import {
   checkLine,
@@ -65,13 +72,6 @@ function NoticeLine({ notice }: { notice: Notice | null }) {
       {notice.text}
     </p>
   )
-}
-
-function signingNotice(state: SettingsProposalState | undefined) {
-  if (state === undefined) return null
-  if (state.status === "signing")
-    return { role: "status", text: "Signing…" } as const
-  return outcomeMessage(state)
 }
 
 /**
@@ -129,9 +129,9 @@ function TokenCard({
   return (
     <Card role="group" aria-labelledby={`${id}-title`}>
       <CardHeader className="flex flex-row items-center justify-between gap-3">
-        <h2 id={`${id}-title`} className="text-base font-semibold">
+        <h3 id={`${id}-title`} className="text-base font-semibold">
           Access token
-        </h2>
+        </h3>
         <Badge variant={tokenSet ? "secondary" : "outline"}>
           {tokenSet ? "Stored" : "None"}
         </Badge>
@@ -186,19 +186,23 @@ function TokenCard({
             )}
           </Field>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy} className="min-h-11">
-              Sign and save token
-            </Button>
+            <ConfirmButton
+              type="submit"
+              strength="passkey"
+              action="Save token"
+              disabled={busy}
+              className="min-h-11"
+            />
             {tokenSet ? (
-              <Button
+              <ConfirmButton
                 type="button"
+                strength="tap"
+                action="Remove the token"
                 variant="outline"
                 disabled={busy}
                 className="min-h-11"
-                onClick={onRemove}
-              >
-                Remove the token
-              </Button>
+                onConfirm={onRemove}
+              />
             ) : null}
           </div>
           <NoticeLine
@@ -367,6 +371,7 @@ function PasswordManagerScreen({
   results,
   onManager,
   onSaveToken,
+  keysStrength,
   onRemoveToken,
   onChoose,
   onPick,
@@ -386,6 +391,8 @@ function PasswordManagerScreen({
   results: readonly PassCheckResult[] | null
   onManager: (manager: PassManager | null) => void
   onSaveToken: (read: () => string, expiresOn: string) => Promise<void>
+  /** How the picks as they are now would be confirmed. */
+  keysStrength: AccessConfirm
   onRemoveToken: () => void
   onChoose: () => void
   onPick: (vendor: InferenceVendor, next: PassDraft[InferenceVendor]) => void
@@ -429,12 +436,6 @@ function PasswordManagerScreen({
     view.tokenSet
   return (
     <>
-      <p className="text-sm text-muted-foreground">
-        eido can read a model vendor&apos;s API key from your password manager
-        each time it calls that vendor, instead of keeping a copy. Only the gate
-        sees the key; Claude never does, and eido never reads a website login.
-        Every change here is signed with your passkey.
-      </p>
       {view.verified ? null : (
         <p role="alert" className="text-sm text-destructive">
           The stored settings could not be verified, so nothing is read from
@@ -463,9 +464,9 @@ function PasswordManagerScreen({
       {manager === null || !inUse ? null : (
         <Card role="group" aria-labelledby={keysId}>
           <CardHeader>
-            <h2 id={keysId} className="text-base font-semibold">
+            <h3 id={keysId} className="text-base font-semibold">
               Model API keys
-            </h2>
+            </h3>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <p className="text-sm text-muted-foreground">
@@ -502,13 +503,13 @@ function PasswordManagerScreen({
               ))}
             </ul>
             <div className="flex flex-wrap gap-2">
-              <Button
+              <ConfirmButton
+                strength={keysStrength}
+                action="Save"
                 disabled={busy || !changed || incomplete}
                 className="min-h-11"
-                onClick={onSaveKeys}
-              >
-                Sign and save
-              </Button>
+                onConfirm={onSaveKeys}
+              />
               <Button
                 variant="outline"
                 disabled={
@@ -561,13 +562,17 @@ function usePasswordManager() {
   const [tokenNotice, setTokenNotice] = React.useState<Notice | null>(null)
   const [keysNotice, setKeysNotice] = React.useState<Notice | null>(null)
   const [attempt, setAttempt] = React.useState(0)
+  /** The gate said the picks open something after all, so they take the passkey. */
+  const [opened, setOpened] = React.useState(false)
 
   React.useEffect(() => {
     const controller = new AbortController()
     void loadPass(controller.signal)
       .then((next) => {
         if (next.status === "expired") {
-          window.location.replace(expiredUnlockUrl(window.location.pathname))
+          window.location.replace(
+            expiredUnlockUrl(window.location.pathname + window.location.search)
+          )
           return
         }
         if (next.status === "ready") {
@@ -586,19 +591,22 @@ function usePasswordManager() {
     return () => controller.abort()
   }, [attempt])
 
-  async function sign(
-    settings: GatePassSettings,
+  async function save(
+    run: () => Promise<ToolLimitOutcome>,
     show: (notice: Notice | null) => void,
-    readToken?: () => string
+    waiting = "Signing…"
   ) {
     setBusy(true)
     setTokenNotice(null)
     setKeysNotice(null)
     setResults(null)
-    show(signingNotice({ status: "signing" }))
-    const outcome = await signPass(settings, readToken)
-    show(signingNotice(outcome))
+    show({ role: "status", text: waiting })
+    const outcome = await run()
+    show(outcomeMessage(outcome))
     setBusy(false)
+    if (outcome.status === "opens") setOpened(true)
+    if (outcome.status === "saved" || outcome.status === "closed")
+      connectionsChanged()
     // A refusal can come after the signature was taken, when the vault did not answer.
     if (outcome.status !== "cancelled") setAttempt((n) => n + 1)
   }
@@ -623,6 +631,10 @@ function usePasswordManager() {
 
   const settings: GatePassSettings =
     load.status === "ready" ? load.view.settings : { token: "keep", keys: [] }
+  const next = keepToken(settings, draft)
+  const keysStrength = opened
+    ? "passkey"
+    : changeStrength("proton-pass", settings, next)
   return {
     load,
     manager,
@@ -644,23 +656,32 @@ function usePasswordManager() {
       if (manager === null) return
       // Another token can see other items.
       setItems(null)
-      await sign(
-        {
-          manager,
-          token: "set",
-          ...(expiresOn === "" ? {} : { tokenExpiresOn: expiresOn }),
-          // Another manager's items mean nothing to this one.
-          keys: manager === managerOf(settings) ? settings.keys : [],
-        },
-        setTokenNotice,
-        readToken
+      await save(
+        () =>
+          signPass(
+            {
+              manager,
+              token: "set",
+              ...(expiresOn === "" ? {} : { tokenExpiresOn: expiresOn }),
+              // Another manager's items mean nothing to this one.
+              keys: manager === managerOf(settings) ? settings.keys : [],
+            },
+            readToken
+          ),
+        setTokenNotice
       )
     },
     onRemoveToken: () => {
       setItems(null)
-      void sign(
-        { manager: managerOf(settings), token: "remove", keys: [] },
-        setTokenNotice
+      void save(
+        () =>
+          closeSetting("proton-pass", {
+            manager: managerOf(settings),
+            token: "remove",
+            keys: [],
+          }),
+        setTokenNotice,
+        "Removing…"
       )
     },
     onChoose: () =>
@@ -668,9 +689,18 @@ function usePasswordManager() {
     onPick: (vendor: InferenceVendor, next: PassDraft[InferenceVendor]) => {
       setKeysNotice(null)
       setResults(null)
+      setOpened(false)
       setDraft((current) => ({ ...current, [vendor]: next }))
     },
-    onSaveKeys: () => void sign(keepToken(settings, draft), setKeysNotice),
+    keysStrength,
+    onSaveKeys: () =>
+      void (keysStrength === "tap"
+        ? save(
+            () => closeSetting("proton-pass", next),
+            setKeysNotice,
+            "Saving…"
+          )
+        : save(() => signPass(next), setKeysNotice)),
     onCheck: () =>
       void read(checkPass, (checked) => setResults(checked.results)),
     onRetry: () => {
@@ -683,23 +713,9 @@ function usePasswordManager() {
 function PasswordManagerView() {
   const state = usePasswordManager()
   return (
-    <>
-      <header className="flex flex-col gap-1">
-        <Link
-          href="/settings"
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft aria-hidden className="size-4" />
-          Settings
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">
-          Password manager
-        </h1>
-      </header>
-      <div className="flex max-w-2xl flex-col gap-4">
-        <PasswordManagerScreen {...state} />
-      </div>
-    </>
+    <div className="flex max-w-2xl flex-col gap-4">
+      <PasswordManagerScreen {...state} />
+    </div>
   )
 }
 

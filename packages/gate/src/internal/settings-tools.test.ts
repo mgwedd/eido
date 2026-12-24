@@ -4,17 +4,20 @@ import { describe, expect, it } from "vitest"
 import { verifyChain } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import { openControlDb } from "./control-db"
-import { preparePolicyChange, setPolicyOverrides } from "./policy"
+import { OwnerTableInvalid, OwnerTableUnverified } from "./owner-table"
 import {
   SETTINGS_TOOLS_TARGET,
-  SettingsToolsInvalid,
-  SettingsToolsUnverified,
   approvedSettingsTools,
-  checkedSettingsTools,
+  settingsTools,
   prepareSettingsTools,
   setSettingsTools,
 } from "./settings-tools"
-import { auditRows, controlAuthorization } from "./test-fixtures"
+import {
+  auditRows,
+  controlAuthorization,
+  preparePolicyChange,
+  setPolicyOverrides,
+} from "./test-fixtures"
 
 const FIRST: GateSettingsTools = {
   tools: [
@@ -33,7 +36,7 @@ function signedSet(db: DatabaseSync, table: GateSettingsTools): void {
   setSettingsTools(db, table, controlAuthorization(db, prepared))
 }
 
-describe("checkedSettingsTools", () => {
+describe("settingsTools.checked", () => {
   it.each([
     ["an extra field", { tools: [], extra: 1 }],
     ["a missing list", {}],
@@ -46,12 +49,12 @@ describe("checkedSettingsTools", () => {
       { tools: [{ name: "Docs-Read", enabled: true, approval: "none" }] },
     ],
   ])("refuses %s", (_name, value) => {
-    expect(() => checkedSettingsTools(value)).toThrow(SettingsToolsInvalid)
+    expect(() => settingsTools.checked(value)).toThrow(OwnerTableInvalid)
   })
 
   it("refuses a tool listed twice", () => {
     expect(() =>
-      checkedSettingsTools({
+      settingsTools.checked({
         tools: [
           { name: "docs", enabled: true, approval: "none" },
           { name: "docs", enabled: false, approval: "none" },
@@ -70,7 +73,7 @@ describe("checkedSettingsTools", () => {
     "refuses the forbidden tool %s, so no signed table can turn it on",
     (name) => {
       expect(() =>
-        checkedSettingsTools({
+        settingsTools.checked({
           tools: [{ name, enabled: true, approval: "signed" }],
         })
       ).toThrow("a tool that is never offered is named")
@@ -92,7 +95,7 @@ describe("signed tool limits", () => {
       purpose: "policy.set",
       target: SETTINGS_TOOLS_TARGET,
       payloadHash: payloadHash(FIRST),
-      table: FIRST,
+      value: FIRST,
     })
     expect(approvedSettingsTools(db)).toEqual({ tools: [] })
     expect(auditRows(db)).toEqual([])
@@ -164,7 +167,7 @@ describe("signed tool limits", () => {
     db.prepare(
       "UPDATE approved_settings_tools SET payload_json = ?, payload_hash = ?"
     ).run(canonicalize(SECOND), payloadHash(SECOND))
-    expect(() => approvedSettingsTools(db)).toThrow(SettingsToolsUnverified)
+    expect(() => approvedSettingsTools(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 
@@ -177,7 +180,7 @@ describe("signed tool limits", () => {
     db.prepare(
       "UPDATE approved_settings_tools SET payload_json = ?, payload_hash = ?"
     ).run(canonicalize(forbidden), payloadHash(forbidden))
-    expect(() => approvedSettingsTools(db)).toThrow(SettingsToolsUnverified)
+    expect(() => approvedSettingsTools(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 
@@ -191,7 +194,7 @@ describe("signed tool limits", () => {
     db.prepare(
       "UPDATE approved_settings_tools SET payload_json = ?, payload_hash = ?, approval_id = ?"
     ).run(canonicalize(FIRST), payloadHash(FIRST), String(old?.["approval_id"]))
-    expect(() => approvedSettingsTools(db)).toThrow(SettingsToolsUnverified)
+    expect(() => approvedSettingsTools(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 
@@ -203,7 +206,7 @@ describe("signed tool limits", () => {
     db.prepare(
       "INSERT INTO approved_settings_tools (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?)"
     ).run(canonicalize(SECOND), payloadHash(SECOND), policy.id)
-    expect(() => approvedSettingsTools(db)).toThrow(SettingsToolsUnverified)
+    expect(() => approvedSettingsTools(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 })

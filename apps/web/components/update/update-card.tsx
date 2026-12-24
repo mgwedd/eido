@@ -1,6 +1,5 @@
 "use client"
 
-import { KeyRound } from "lucide-react"
 import * as React from "react"
 
 import {
@@ -10,6 +9,7 @@ import {
   type StackUpdate,
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InfoTip } from "@/components/info-tip"
 import { ActionButton } from "@/components/setup/action-button"
 import {
@@ -18,12 +18,18 @@ import {
   CheckInTerminal,
 } from "@/components/setup/card-state"
 import { Fold } from "@/components/setup/fold"
-import { Dot, Headline, StepLine, type Mark } from "@/components/setup/marks"
+import { Headline, StepLine } from "@/components/setup/marks"
+import {
+  useThingTitle,
+  type ThingProps,
+  type ThingSize,
+} from "@/components/things/context"
+import { Dot, type Mark } from "@/components/things/marks"
 import { useLate } from "@/hooks/use-live"
 import { useUpdate } from "@/hooks/use-update"
 import { formatDateTime } from "@/lib/connectors"
 import { refusalLine } from "@/lib/setup/setup"
-import { thingHref, type ThingProps } from "@/lib/setup/thing"
+import { thingHref } from "@/lib/things"
 import {
   approveUpdate,
   lookForUpdate,
@@ -41,10 +47,15 @@ import {
   shortVersion,
 } from "@/lib/update/words"
 
-type Size = ThingProps["size"]
 type Problem = GateSetup["problems"][number]
 
-function NewsList({ news, size }: { news: readonly UpdateNews[]; size: Size }) {
+function NewsList({
+  news,
+  size,
+}: {
+  news: readonly UpdateNews[]
+  size: ThingSize
+}) {
   return (
     <div className="flex flex-col gap-3">
       {newsGroups(news).map(({ title, items }) => (
@@ -77,7 +88,13 @@ function NewsList({ news, size }: { news: readonly UpdateNews[]; size: Size }) {
 /** In the chat the first few are enough to decide; the rest is one press away. */
 const NEWS_IN_CARD = 6
 
-function News({ news, size }: { news: readonly UpdateNews[]; size: Size }) {
+function News({
+  news,
+  size,
+}: {
+  news: readonly UpdateNews[]
+  size: ThingSize
+}) {
   if (news.length === 0) return null
   // In the order the groups show them, so the fold takes from the end.
   const ordered = newsGroups(news).flatMap(({ items }) => items)
@@ -128,7 +145,7 @@ function Following({
         <StepLine
           label={`Part ${String(place + 1)} of ${String(PHASES.length)}`}
           marks={PHASES.map((_, index) =>
-            index < place ? "so" : index === place ? "busy" : "off"
+            index < place ? "so" : index === place ? "busy" : "past"
           )}
         />
       )}
@@ -147,7 +164,7 @@ function Ending({
   onAsked,
 }: {
   last: UpdateLast
-  size: Size
+  size: ThingSize
   onAsked: () => void
 }) {
   const problem = lastUpdateProblem(last)
@@ -223,7 +240,7 @@ function Offer({
   children,
 }: {
   offer: UpdateOffer
-  size: Size
+  size: ThingSize
   /** The button, or why there is none. */
   children: React.ReactNode
 }) {
@@ -264,7 +281,7 @@ function Offer({
       )}
       <ul
         aria-label="Before you install"
-        className="flex flex-col gap-1.5 border-l-2 border-foreground/70 pl-3 text-sm"
+        className="flex flex-col gap-1.5 border-l-2 border-flow pl-3 text-sm"
       >
         <li>eido is away for about a minute while it restarts.</li>
         {offer.databaseChanges ? (
@@ -288,7 +305,7 @@ function standing(update: StackUpdate): { mark: Mark; text: string } | null {
     return { mark: "waits", text: "A newer eido is ready" }
   if (update.looking) return { mark: "busy", text: "Looking for updates…" }
   if (update.lookProblem !== undefined)
-    return { mark: "off", text: LOOK_PROBLEM[update.lookProblem] }
+    return { mark: "past", text: LOOK_PROBLEM[update.lookProblem] }
   return update.lookedAt === undefined
     ? null
     : { mark: "so", text: "eido is up to date" }
@@ -330,7 +347,7 @@ function Standing({
   onStale,
 }: {
   update: StackUpdate
-  size: Size
+  size: ThingSize
   /** Something above already says how eido stands. */
   quiet: boolean
   onLook: () => Promise<string | null>
@@ -417,16 +434,14 @@ function Standing({
               {lookButton(true)}
             </>
           ) : (
-            <Button
+            <ConfirmButton
+              strength="passkey"
+              action="Install"
+              busy={busy === "signing"}
               disabled={busy !== null}
-              onClick={() => void install(offer)}
+              onConfirm={() => install(offer)}
               className="h-11 self-start px-4"
-            >
-              <KeyRound aria-hidden />
-              {busy === "signing"
-                ? "Waiting for your passkey…"
-                : "Install with passkey"}
-            </Button>
+            />
           )}
         </Offer>
       )}
@@ -450,10 +465,10 @@ function Standing({
 /** The version that runs, a newer one with what it changes, and the update while it runs. */
 export default function UpdateCard({ size }: ThingProps) {
   const { live, watch, refresh, follow } = useUpdate(() =>
-    window.location.replace(
-      thingHref("update", size === "full" ? { full: "1" } : {})
-    )
+    window.location.replace(thingHref("update", {}, { full: size === "full" }))
   )
+  const following = watch.kind === "asked" || watch.kind === "running"
+  useThingTitle(following ? "eido is updating" : null)
   if (live.status === "loading") return <CardLoading label="Loading updates…" />
   if (live.status === "failed" && live.why === "expired")
     return <CardFailed why="expired" onRetry={refresh} />
@@ -470,7 +485,7 @@ export default function UpdateCard({ size }: ThingProps) {
   const update = live.value
   const ending = endingOf(watch, update)
   return (
-    <div className="@container flex flex-col gap-4">
+    <div className="flex flex-col gap-4">
       {ending === undefined ? null : (
         <Ending last={ending} size={size} onAsked={refresh} />
       )}

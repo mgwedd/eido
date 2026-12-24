@@ -178,13 +178,13 @@ export async function loadEntityChoice(
 
 export const FIELD_MESSAGES = {
   displayName: "Enter a name.",
-  timezone: "Choose a timezone from the list.",
+  timezone: "Choose a time zone from the list.",
   address: "Enter a full email address.",
   addressDuplicate: "This address is already listed.",
   name: "Enter a name on one line.",
-  nameDuplicate: "Another entity uses this name.",
+  nameDuplicate: "Another business uses this name.",
   tag: `Use 1 to ${MAX_TAG_LENGTH} characters, no brackets.`,
-  tagDuplicate: "Another entity uses this tag.",
+  tagDuplicate: "Another business uses this tag.",
   signature: "Keep the sign-off under 2000 characters.",
   generic: "Not saved. Retry.",
 } as const
@@ -390,7 +390,7 @@ export async function unassignAccount(
 const REFERENCE_LABELS: Readonly<Record<string, string>> = {
   documents: "documents",
   entity_assignments: "assigned accounts",
-  default_entity: "the default entity",
+  default_entity: "the default business",
   obligations: "ledger obligations",
 }
 
@@ -487,9 +487,4 @@ export function browserTimezone(): string {
   } catch {
     return "UTC"
   }
-}
-
-export function initialOf(name: string): string {
-  const first = [...name.trim()][0]
-  return first ? first.toUpperCase() : "?"
 }

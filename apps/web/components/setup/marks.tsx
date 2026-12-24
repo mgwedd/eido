@@ -1,38 +1,14 @@
 import { cn } from "@eido/ui/lib/utils"
+import { Dot, type Mark } from "@/components/things/marks"
 
-/**
- * One rule for every mark: solid neutral is so (and pulses while it is being done), dashed orange
- * waits for the person, red has stopped, an empty ring is not in use. The words beside a mark say the same, so it is hidden from
- * a screen reader.
- */
-export type Mark = "so" | "busy" | "waits" | "stopped" | "off"
-
-const PULSE = "animate-pulse motion-reduce:animate-none"
-
-const DOT: Record<Mark, string> = {
-  so: "bg-foreground/70",
-  busy: `bg-foreground/70 ${PULSE}`,
-  waits: "border border-dashed border-approval-foreground",
-  stopped: "bg-destructive",
-  off: "border border-muted-foreground/50",
-}
-
-function Dot({ mark }: { mark: Mark }) {
-  return (
-    <span
-      aria-hidden
-      data-mark={mark}
-      className={cn("inline-block size-2.5 shrink-0 rounded-full", DOT[mark])}
-    />
-  )
-}
+// The marks of the cards that show steps, by the same rule as every other card.
 
 const LINE: Record<Mark, string> = {
-  so: "border-t-2 border-foreground/70",
-  busy: `border-t-2 border-foreground/70 ${PULSE}`,
-  waits: "border-t-2 border-dashed border-approval-foreground",
+  so: "border-t-2 border-flow",
+  busy: "animate-pulse border-t-2 border-flow motion-reduce:animate-none",
+  waits: "border-t-2 border-dashed border-wait",
   stopped: "border-t-2 border-destructive",
-  off: "border-t-2 border-border",
+  past: "border-t-2 border-border",
 }
 
 /** A quiet line in pieces, one for each step. `label` says where it stands. */
@@ -53,11 +29,11 @@ function StepLine({ marks, label }: { marks: readonly Mark[]; label: string }) {
 /** The one sentence a card is about, with its mark. */
 function Headline({ mark, children }: { mark: Mark; children: string }) {
   return (
-    <h3 className="flex items-baseline gap-2.5 font-heading text-lg font-medium">
+    <h3 className="flex items-center gap-2.5 font-heading text-base font-medium">
       <Dot mark={mark} />
       {children}
     </h3>
   )
 }
 
-export { Dot, Headline, StepLine }
+export { Headline, StepLine }

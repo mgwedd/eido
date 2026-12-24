@@ -72,7 +72,7 @@ export interface AppleCalendarSyncOptions {
   entities: IngestEntities
   selection: AppleCalendarSelection
   now?: () => Date
-  /** Called for each enabled calendar the Helper lists, so the Profile page can assign it. */
+  /** Called for each enabled calendar the Helper lists, so the accounts card can assign it. */
   onCalendar?: (calendar: { id: string; title: string }) => void
 }
 

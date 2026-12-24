@@ -39,7 +39,8 @@ export function call(
   handler: Handler,
   path: string,
   cookie?: string,
-  method = "POST"
+  method = "POST",
+  body: unknown = {}
 ): Promise<Reply> {
   const [route = "", query = ""] = path.split("?")
   return Promise.resolve(
@@ -52,7 +53,7 @@ export function call(
         contentType: "application/json",
         ...(cookie ? { cookie } : {}),
       },
-      body: () => Promise.resolve({ ok: true, text: "{}" }),
+      body: () => Promise.resolve({ ok: true, text: JSON.stringify(body) }),
     })
   )
 }
@@ -112,9 +113,14 @@ export function recordExecuted(
   f: Pick<Setup, "db" | "policy">,
   intent: Intent,
   inverse: unknown,
-  result: unknown = null
+  result: unknown = null,
+  party?: string
 ): string {
-  const proposed = propose(f.db, f.policy, { intent, origin: "reactive" })
+  const proposed = propose(f.db, f.policy, {
+    intent,
+    origin: "reactive",
+    ...(party === undefined ? {} : { party }),
+  })
   if (!proposed.ok) throw new Error(proposed.code)
   const { seq } = append(f.db, {
     actor: "executor",
@@ -126,7 +132,12 @@ export function recordExecuted(
     .prepare(
       "INSERT INTO executions(intent_id,upstream_ref,result,inverse_op,audit_seq) VALUES (?,NULL,?,?,?)"
     )
-    .run(proposed.intentId, canonicalize(result), canonicalize(inverse), seq)
+    .run(
+      proposed.intentId,
+      canonicalize(result),
+      inverse === null ? null : canonicalize(inverse),
+      seq
+    )
   f.db
     .prepare("UPDATE intents SET state='executed' WHERE id=?")
     .run(proposed.intentId)

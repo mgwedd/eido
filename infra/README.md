@@ -29,7 +29,7 @@ It sets nothing by hand: no environment variable is exported. A step that is don
 
 Its last line is `Open https://<host>.ts.net:8443/enroll on your phone and type this code: <code>`. The code works once and expires after ten minutes. Whoever runs the command has a shell on the Mac, which is the proof of presence (ADR 0009, Decision 4); the gate adds no listener for it. The code is printed in the terminal rather than served on a localhost page, because a localhost page brings back the loopback listener and its port-shared cookie that ADR 0009 removed.
 
-Once a passkey exists, `stack:bootstrap` issues no code. A new phone or a lost one is `pnpm stack:gate enrol-code` (recovery), or the Admin page.
+Once a passkey exists, `stack:bootstrap` issues no code. A new phone or a lost one is `pnpm stack:gate enrol-code` (recovery), or the Passkeys and devices card.
 
 Everything after the first passkey is the guided setup in the app (ADR 0024): the model, connectors, alerts, backups and the connection to Claude, each step with what it opens and why. Nothing there has to be done before the rest works. The stack starts without a model; inference is off until one is downloaded. On Windows and Linux there is no login agent (ADR 0013): start the stack again with `pnpm stack:prod --background` after a restart.
 
@@ -71,7 +71,7 @@ The plist names `current`, a link to the version that runs, so an update does no
 
 The plist is `~/Library/LaunchAgents/com.eido.stack.plist` and the supervisor logs to `~/Library/Logs/eido-dev/stack.out.log` and `stack.err.log`. It passes on `PATH` and `EIDO_STACK_DIR` from the shell that ran `stack:install`; every other setting comes from `stack.env`, so run `stack:install` again after changing `PATH` or the stack dir. `pnpm stack:status` ends with the agent's state from `launchctl print`. `pnpm stack:stop` stops the stack while the agent stays loaded, and says that the next login or supervisor restart starts it again. Windows has no login agent (ADR 0013).
 
-The web Admin page can turn start at login on and off too (#664), through the supervisor's `GET` and `POST /login-item` (a step-up to change it). On writes the same plist as `stack:install` but does not load it, so launchd runs it at the next login and no second supervisor starts beside the running one; `stack:status` then reads "installed but not loaded". Off removes the plist and boots the agent out, unless the loaded agent is the supervisor answering, which keeps running until logout. Off macOS the supervisor refuses with `unsupported` and the gate answers 501 `unsupported_platform`.
+The "Is eido healthy" card can turn start at login on and off too (#664), through the supervisor's `GET` and `POST /login-item` (a step-up to turn it on, a tap to turn it off). On writes the same plist as `stack:install` but does not load it, so launchd runs it at the next login and no second supervisor starts beside the running one; `stack:status` then reads "installed but not loaded". Off removes the plist and boots the agent out, unless the loaded agent is the supervisor answering, which keeps running until logout. Off macOS the supervisor refuses with `unsupported` and the gate answers 501 `unsupported_platform`.
 
 ### Updates (ADR 0024)
 

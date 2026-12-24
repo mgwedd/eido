@@ -64,44 +64,6 @@ export function matchCountLabel(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? "match" : "matches"}`
 }
 
-/** Where the Ask page is: the question box, or search with an optional open conversation. */
-export type AskRoute = {
-  search: string | null
-  conversation: string | null
-  turn: string | null
-}
-export const ASK_ROUTE: AskRoute = {
-  search: null,
-  conversation: null,
-  turn: null,
-}
-
-export function isSearchRoute(route: AskRoute): boolean {
-  return route.search !== null || route.conversation !== null
-}
-
-export function parseRoute(queryString: string): AskRoute {
-  const params = new URLSearchParams(queryString)
-  const conversation = params.get("conversation")
-  return {
-    search: params.get("search"),
-    conversation: conversation === "" ? null : conversation,
-    turn:
-      conversation === null || conversation === "" ? null : params.get("turn"),
-  }
-}
-
-export function routeUrl(route: AskRoute): string {
-  const params = new URLSearchParams()
-  if (route.search !== null) params.set("search", route.search)
-  if (route.conversation) {
-    params.set("conversation", route.conversation)
-    if (route.turn) params.set("turn", route.turn)
-  }
-  const query = params.toString()
-  return query === "" ? "/ask" : `/ask?${query}`
-}
-
 export type SearchLoad =
   { status: "ready"; hits: SearchHit[] } | { status: "error" }
 

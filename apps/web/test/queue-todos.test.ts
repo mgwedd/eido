@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { aloneText, itemName, selectable } from "../lib/queue/batch"
+import {
+  aloneText,
+  canBatch,
+  canJoin,
+  itemName,
+  mostWith,
+  refusalText,
+  selectable,
+  togetherBy,
+} from "../lib/queue/batch"
 import { buildCard } from "../lib/queue/card"
 import { loadTodos, NO_TODOS } from "../lib/queue/todos"
 import type { PendingIntent } from "../lib/today"
@@ -56,19 +65,80 @@ const waiting = (
 })
 
 describe("batch words", () => {
-  test("Select all takes every eligible proposal up to the limit, but none already done in Things", () => {
+  test("Select all takes every step that takes a tap, but none already done in Things", () => {
     const todos = new Map([
       ["t2", { id: "t2", title: "Bins", status: "completed" as const }],
       ["t3", { id: "t3", title: "Ferns", status: "open" as const }],
     ])
     const intents = [
-      waiting("i1", { batchEligible: undefined }),
+      waiting("i1", { injection: { reasons: ["fence-tag"] } }),
       waiting("i2", { thingsTodoId: "t2" }),
       waiting("i3", { thingsTodoId: "t3" }),
       waiting("i4"),
-      waiting("i5"),
     ]
-    expect(selectable(intents, todos, 2)).toEqual(["i3", "i4"])
+    expect(selectable(intents, todos)).toEqual(["i3", "i4"])
+  })
+
+  const mail = waiting("mail", { kind: "email.send", batchEligible: undefined })
+  const event = (id: string) => waiting(id, { kind: "calendar.create" })
+  const draft = waiting("draft", {
+    kind: "email.draft",
+    batchEligible: undefined,
+  })
+
+  test("how each step may be approved with others", () => {
+    expect(togetherBy(waiting("a"))).toBe("tap")
+    expect(togetherBy(draft)).toBe("tap")
+    expect(togetherBy(event("e"))).toBe("passkey")
+    expect(togetherBy(mail)).toBeUndefined()
+    expect(
+      togetherBy(waiting("f", { injection: { reasons: ["fence-tag"] } }))
+    ).toBeUndefined()
+    expect(togetherBy(waiting("c", { kind: "confirm.field" }))).toBeUndefined()
+    expect(togetherBy(waiting("again", { confirm: "passkey" }))).toBe("passkey")
+  })
+
+  test("a step the gate only takes by tap never joins a signature", () => {
+    expect(canJoin(draft, [waiting("a")])).toBe(true)
+    expect(canJoin(event("e"), [waiting("a")])).toBe(true)
+    expect(canJoin(draft, [event("e")])).toBe(false)
+    expect(canJoin(draft, [waiting("a"), event("e")])).toBe(false)
+    expect(canJoin(mail, [])).toBe(false)
+  })
+
+  test("fifty go with a tap, ten with a passkey", () => {
+    const many = Array.from({ length: 60 }, (_, i) => waiting(`t${i}`))
+    expect(selectable(many, NO_TODOS)).toHaveLength(50)
+    expect(mostWith(many)).toBe(50)
+    expect(canJoin(event("e"), many.slice(0, 9))).toBe(true)
+    expect(canJoin(event("e"), many.slice(0, 10))).toBe(false)
+    const events = Array.from({ length: 12 }, (_, i) => event(`e${i}`))
+    expect(selectable(events, NO_TODOS)).toHaveLength(10)
+  })
+
+  test("Select all takes the taps when a signed step cannot go with them", () => {
+    expect(selectable([event("e"), waiting("a"), draft], NO_TODOS)).toEqual([
+      "a",
+      "draft",
+    ])
+    expect(selectable([event("e"), waiting("a")], NO_TODOS)).toEqual(["e", "a"])
+  })
+
+  test("there is nothing to choose where no two can go together", () => {
+    expect(canBatch([draft, event("e"), mail])).toBe(false)
+    expect(canBatch([draft, waiting("a")])).toBe(true)
+  })
+
+  test("a refused tap says what happened without speaking of a signature", () => {
+    expect(refusalText("changed", "Bins", "tap")).toBe(
+      "A proposal changed since you looked at it. Review it again. (Bins) Nothing was approved."
+    )
+    expect(refusalText("signature", undefined, "passkey")).toContain(
+      "Signature refused"
+    )
+    expect(refusalText(undefined, undefined, "tap")).toBe(
+      "The gate refused the approval. Nothing was approved."
+    )
   })
 
   test.each([

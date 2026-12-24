@@ -36,6 +36,7 @@ export {
   validateGateConnectorRemoved,
   validateGateConnectorSettings,
   validateGateControlDenyReason,
+  validateGateControlNarrow,
   validateGateControlPrepared,
   validateGateControlStatus,
   validateGateCredentialStatus,
@@ -44,10 +45,15 @@ export {
   validateGateBatchDecisionRequest,
   validateGateBatchDecisionResult,
   validateGateUndoResult,
+  validateGateUndoRunRequest,
+  validateGateUndoRunResult,
+  validateGateTapDecisionRequest,
   validateGateRetryResult,
   validateGateResolveRequest,
   validateGateResolveResult,
   validateGateNotRunList,
+  validateGateAlteredApproval,
+  validateGateAlteredDiscarded,
   validateGateKeychainResult,
   validateGateFileHelperRequest,
   validateGateFileHelperResponse,
@@ -79,6 +85,22 @@ export {
   validateGateEnrolOptionsRequest,
   validateGateEnrolRequest,
   validateGateEnrolled,
+  validateAccessArea,
+  validateAccessHide,
+  validateGateAccessRules,
+  validateAccessTopicMatches,
+  validateAccessTryAnswer,
+  validateAccessTryRequest,
+  validateGateAccessCompletion,
+  validateGateAccessPrepared,
+  validateGateAccessSuggestion,
+  validateGateAccessSuggestionAnswer,
+  validateGateAccessValue,
+  validateGateAccessView,
+  validateGateAssistantLookFacts,
+  validateGateAssistantLookTexts,
+  validatePasswordNotice,
+  validatePasswordNoticeAnswer,
   validateGateAssistantAskAnswer,
   validateGateAssistantLink,
   validateGateAssistantReplyTracking,
@@ -173,10 +195,6 @@ export {
   validateGateProtonDriveSettings,
   validateGateProtonDriveView,
   validateGateAssistantAccess,
-  validateGateAssistantAccessCompletion,
-  validateGateAssistantAccessPrepared,
-  validateGateAssistantAccessSaved,
-  validateGateAssistantAccessView,
   validateGateSettingsView,
   validateGateToolCallAuditRequest,
   validateGateMessagesConversations,
@@ -204,6 +222,7 @@ export {
   validateProfileUpdate,
   validateCoreApiAskRequest,
   validateCoreApiAskResponse,
+  validateCoreApiAskStopRequest,
   validateCoreApiVoiceTurnRequest,
   validateCoreApiVoiceTurnResponse,
   validateCoreApiDocumentList,
@@ -266,6 +285,7 @@ export {
   validateCoreApiProposalResponse,
   validateAskCoverage,
   validateAskCitation,
+  validateAskFound,
   validateStackError,
   validateStackJobRequest,
   validateStackJobStatus,
@@ -343,6 +363,7 @@ export {
 } from "./extraction/parse"
 export type { ParsedMoney, ParsedDate } from "./extraction/parse"
 export { validateExtractedFields } from "./extraction/validate"
+export { isDateTime } from "./validate"
 export type { JsonSchema, ValidationResult } from "./validate"
 export {
   DENIED_FIELDS,
@@ -392,4 +413,87 @@ export {
   trialReply,
   trialRequested,
 } from "./stack-trial"
+export {
+  ACCESS_AREAS,
+  ACCESS_DIAL,
+  ACCESS_EDITIONS,
+  ACCESS_HIDES,
+  ACCESS_PARTIES,
+  ASSISTANT_KINDS,
+  CLOSED_RULES,
+  KIND_ACCESS,
+  LATEST_EDITION,
+  SENDER_KINDS,
+  SUGGESTED_DIAL,
+  confirmFor,
+  dialLevel,
+  mostAct,
+} from "./access/model"
+export type {
+  AccessAct,
+  AccessConfirm,
+  AccessLevel,
+  AccessParty,
+  AccessZone,
+  DialTick,
+  KindAccess,
+  SenderKind,
+} from "./access/model"
+export {
+  TOPIC_CLOSES,
+  TOPIC_OPENS,
+  accessChanges,
+  accessRulesProblem,
+  areaThing,
+  decide,
+  groupThing,
+  itemThing,
+  joinReading,
+  noWider,
+  parseThing,
+  opensAccess,
+  widest,
+} from "./access/decide"
+export type {
+  AccessChange,
+  AccessDecision,
+  AccessMatch,
+  AccessPlace,
+  AccessThing,
+} from "./access/decide"
+export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
+export { TOPIC_UNJUDGED, groupsOf, matchEntry } from "./access/groups"
+export type { AccessFacts } from "./access/groups"
+export {
+  findPrivate,
+  foldText,
+  holdsPassword,
+  maskText,
+  maskedText,
+  sensitiveText,
+} from "./access/mask"
+export type {
+  AccessSegment,
+  HiddenKind,
+  MaskOptions,
+  PrivateStretch,
+} from "./access/mask"
+export { readsAsAddress } from "./access/exact"
+export type { PrivateLabel } from "./access/exact"
+export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
+export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
+export {
+  ACT_WORDS,
+  AREA_WORDS,
+  HIDE_WORDS,
+  dialName,
+  hideWords,
+  levelWords,
+  ruleSentence,
+  seeWords,
+  sentenceText,
+} from "./access/words"
+export type { RuleBlank, RulePart } from "./access/words"
+export { accessOffers, takeOffers } from "./access/review"
+export type { AccessOffer } from "./access/review"
 export * from "./setup/index"

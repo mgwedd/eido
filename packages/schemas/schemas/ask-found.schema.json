@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AskFound",
+  "description": "What a search turn found, best first, sent once in the Ask event stream before the answer's first word. An item whose text looks like an injection attempt has no title.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "documentId": { "type": "string", "minLength": 64, "maxLength": 64 },
+          "source": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "title": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time",
+            "maxLength": 40
+          }
+        },
+        "required": ["documentId", "source"],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 5
+    }
+  },
+  "required": ["items"],
+  "additionalProperties": false
+}

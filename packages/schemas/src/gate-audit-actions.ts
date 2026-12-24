@@ -42,6 +42,9 @@ const LABELS = {
   "undo.replayed": "Already undone, so not undone again",
   "undo.outcome_unknown": "Can't tell whether an undo went through",
   "alert.hash_mismatch": "Stopped a change that no longer matched its record",
+  "altered.resend_proposed":
+    "Put back what you approved, for you to approve again",
+  "altered.discarded": "You discarded a change that had been altered",
   "alert.approval_mismatch":
     "Stopped an approval that did not match what was shown",
   "approval.batch": "You approved several changes at once",
@@ -111,6 +114,8 @@ const LABELS = {
   "owner_config.rejected": "Your addresses and folders could not be read",
   "files.roots.changed": "You changed the folders eido may use",
   "drive.folders.changed": "You changed the Proton Drive folders",
+  "access.rules.changed": "You changed who gets what",
+  "access.narrowed": "You took some access away",
   "pass.settings.changed": "You changed the password manager settings",
   "messages.conversations.changed": "You changed the conversations eido reads",
   "inference.routes.changed": "You changed which AI models are used",
@@ -188,6 +193,8 @@ const FAMILIES = {
   "execute.failed.": "Did not work",
   "undo.refused.": "Not undone",
   "undo.failed.": "Undo did not work",
+  "altered.resend_refused.": "Did not put back what you approved",
+  "altered.discard_refused.": "Nothing to discard",
   "approval.refused.": "Your approval was refused",
   "approval.batch_refused.": "Approving several changes was refused",
   "approval.reject_refused.": "Your rejection was refused",
@@ -197,6 +204,7 @@ const FAMILIES = {
   "session.step_up_refused.": "A passkey confirmation was refused",
   "assistant.tool_call.": "Claude asked for something",
   "assistant.tool_call.withheld.": "Kept something private from Claude",
+  "assistant.looked.": "Claude looked at some of your data",
   "egress_allowed.failed.": "A connected service answered with an error",
 } as const
 
@@ -238,7 +246,9 @@ export type GateAuditAction =
 const REASONS: Readonly<Record<string, string>> = {
   auth_failed: "sign-in no longer works",
   automation_denied: "the Mac does not allow it",
+  asks_now: "your rules now ask you first",
   busy: "too many reads at once",
+  closed: "your rules no longer let it be done",
   connector_backoff: "waiting before trying again after errors",
   connector_disabled: "the connector is turned off",
   connector_misconfigured: "the connector is not set up",
@@ -246,6 +256,7 @@ const REASONS: Readonly<Record<string, string>> = {
   connector_unavailable: "the connector is turned off or not set up",
   item_changed: "the item changed in Things since eido changed it",
   missing_approval: "it was not approved",
+  needs_passkey: "it takes your passkey",
   no_full_disk_access: "the Mac does not allow it",
   outcome_unresolved: "an earlier try may have gone through",
   permission_denied: "the Mac does not allow it",

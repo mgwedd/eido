@@ -18,7 +18,7 @@ import { sha256 } from "./webauthn"
 // only, to enrol a phone for the first time or again after a revoke or a lost phone. The code is
 // 80 random bits in Crockford base32, shown once and stored only as a SHA-256 hash. It expires
 // after ten minutes, works once, and issuing a new one supersedes any earlier unused code.
-// Issuing, consuming and every refusal are audited with hashes only. The web Admin page issues
+// Issuing, consuming and every refusal are audited with hashes only. The web app issues
 // one too (#660, ADR 0009): a signed control change, since a new device is a new approver.
 
 export const ENROLMENT_CODE_TTL_MS = 10 * 60 * 1000

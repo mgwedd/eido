@@ -11,15 +11,28 @@ const PHONE_PATTERN =
   /\b(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/
 const LONG_DIGITS_PATTERN = /\b\d{12,}\b/
 
+/**
+ * Words that name a sensitive subject, by subject. The access test bench hides sentences by them
+ * until the gate has said the owner's own (ADR 0023).
+ */
+export const SENSITIVE_TERMS: Readonly<Record<string, readonly string[]>> = {
+  health: words(
+    "doctor|physician|hospital|clinic|patient|diagnosis|prescription|medication|treatment|disease|illness|psychiatrist|psychologist|therapy|therapist|surgery|medical|cardiology|oncology|biopsy|vaccine"
+  ),
+  legal: words(
+    "lawyer|attorney|lawsuit|litigation|court|subpoena|affidavit|plaintiff|defendant|settlement|contract|nda|legal|juror|verdict|indictment|prosecutor"
+  ),
+  money: words(
+    "salary|mortgage|ssn|social security|bank account|routing number|credit card|wire transfer|tax return|w-2|1099|financial aid|payroll"
+  ),
+}
+
+function words(list: string): string[] {
+  return list.split("|")
+}
+
 const SENSITIVE_TERMS_PATTERN = new RegExp(
-  "\\b(" +
-    // Health / Medical
-    "doctor|physician|hospital|clinic|patient|diagnosis|prescription|medication|treatment|disease|illness|psychiatrist|psychologist|therapy|therapist|surgery|medical|cardiology|oncology|biopsy|vaccine|" +
-    // Legal
-    "lawyer|attorney|lawsuit|litigation|court|subpoena|affidavit|plaintiff|defendant|settlement|contract|nda|legal|juror|verdict|indictment|prosecutor|" +
-    // Money / Financial / Identifiers
-    "salary|mortgage|ssn|social security|bank account|routing number|credit card|wire transfer|tax return|w-2|1099|financial aid|payroll" +
-    ")\\b",
+  `\\b(${Object.values(SENSITIVE_TERMS).flat().join("|")})\\b`,
   "i"
 )
 

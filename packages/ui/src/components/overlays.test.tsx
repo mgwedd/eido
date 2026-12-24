@@ -28,6 +28,14 @@ import {
   DropdownMenuTrigger,
 } from "./dropdown-menu"
 import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from "./popover"
+import {
   Select,
   SelectContent,
   SelectGroup,
@@ -156,4 +164,23 @@ test("tooltip renders its content when open", () => {
 test("toaster mounts", () => {
   mount(<Toaster />)
   expect(document.querySelector("section")).not.toBeNull()
+})
+
+test("popover is named by its title and described by its text", () => {
+  mount(
+    <Popover defaultOpen>
+      <PopoverTrigger>Help</PopoverTrigger>
+      <PopoverContent>
+        <PopoverHeader>
+          <PopoverTitle>Re-pin</PopoverTitle>
+          <PopoverDescription>Trusts this version</PopoverDescription>
+        </PopoverHeader>
+      </PopoverContent>
+    </Popover>
+  )
+  const popup = document.querySelector("[role=dialog]")
+  const said = (attribute: string) =>
+    document.getElementById(popup?.getAttribute(attribute) ?? "")?.textContent
+  expect(said("aria-labelledby")).toBe("Re-pin")
+  expect(said("aria-describedby")).toBe("Trusts this version")
 })

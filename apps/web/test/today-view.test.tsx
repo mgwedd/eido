@@ -3,6 +3,10 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { TodayView } from "../components/needs-you"
+import {
+  OpenThingProvider,
+  ThingTitleProvider,
+} from "../components/things/context"
 import { storeRegistration } from "./push-device"
 import { eventsReply } from "./fixtures/today-events"
 import {
@@ -10,9 +14,10 @@ import {
   confirmCardResponse,
   pendingIntents,
 } from "./fixtures/today"
+import { linksOf, sectionOf } from "./sections"
 
-const push = vi.fn()
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
+const open = vi.fn()
+const titles: (string | null)[] = []
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -27,6 +32,11 @@ function toUrlString(url: RequestInfo | URL): string {
   return url.url
 }
 
+const keepTitle = (title: string | null) => void titles.push(title)
+/** The title the card gave itself last; leaving it clears it first. */
+const title = () => titles.at(-1)
+const needsYou = () => sectionOf(container, "Needs you")
+
 beforeEach(() => {
   container = document.createElement("div")
   document.body.appendChild(container)
@@ -34,20 +44,27 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  push.mockClear()
+  open.mockReset()
+  titles.length = 0
   act(() => root.unmount())
   container.remove()
   vi.unstubAllGlobals()
 })
 
-async function render() {
+async function render(size: "card" | "full" = "full", entity?: string) {
   await act(async () => {
-    root.render(<TodayView />)
+    root.render(
+      <OpenThingProvider value={open}>
+        <ThingTitleProvider value={keepTitle}>
+          <TodayView size={size} entity={entity} />
+        </ThingTitleProvider>
+      </OpenThingProvider>
+    )
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
 
-test("lists pending intents from the gate, oldest first, and counts them in the header", async () => {
+test("lists pending intents from the gate, oldest first, and counts them", async () => {
   const fetchMock = vi.fn<typeof fetch>((url) => {
     const urlStr = toUrlString(url)
     if (urlStr.includes("/api/gate/approvals")) {
@@ -57,15 +74,12 @@ test("lists pending intents from the gate, oldest first, and counts them in the 
   })
   vi.stubGlobal("fetch", fetchMock)
   await render()
-  expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/gate/approvals")
-  const rows = [
-    ...container.querySelectorAll('[aria-labelledby="needs-you-heading"] li'),
-  ].map((li) => li.textContent)
+  const rows = [...(needsYou()?.querySelectorAll("li") ?? [])].map(
+    (li) => li.textContent
+  )
   expect(rows[0]).toContain("Calendar · Send invitation")
   expect(rows[1]).toContain("Email · Send")
-  expect(
-    container.querySelector("h1")?.nextElementSibling?.textContent
-  ).toContain("2 items need you")
+  expect(needsYou()?.textContent).toContain("2 items need you")
 })
 
 test("says how many more wait when the card does not show them all", async () => {
@@ -85,12 +99,11 @@ test("says how many more wait when the card does not show them all", async () =>
       )
     )
   )
-  const card = () =>
-    container.querySelector('[aria-labelledby="needs-you-heading"]')
-  const more = () => card()?.querySelector('a[href="/queue"]')?.textContent
+  const more = () =>
+    needsYou()?.querySelector('a[href="/?open=waiting"]')?.textContent
   await render()
-  expect(card()?.querySelectorAll("li")).toHaveLength(5)
-  expect(more()).toBe("2 more in the Queue")
+  expect(needsYou()?.querySelectorAll("li")).toHaveLength(5)
+  expect(more()).toBe("2 more")
   act(() => root.unmount())
   root = createRoot(container)
   intents = many(5)
@@ -98,7 +111,7 @@ test("says how many more wait when the card does not show them all", async () =>
   expect(more()).toBeUndefined()
 })
 
-test("changes that did not go through are one row to the Did not run section, counted once", async () => {
+test("changes that did not go through are one row to what eido did, counted once", async () => {
   const at = new Date(Date.now() - 60_000).toISOString()
   const items = [
     { id: "w-1", kind: "things.add_todo", outcome: "failed", code: "x", at },
@@ -118,14 +131,11 @@ test("changes that did not go through are one row to the Did not run section, co
     })
   )
   await render()
-  const links = container.querySelectorAll(
-    '[aria-labelledby="needs-you-heading"] li a'
-  )
-  expect(links).toHaveLength(1)
-  expect(links[0]?.getAttribute("href")).toBe("/activity#did-not-run")
-  expect(links[0]?.textContent).toContain("2 changes did not go through")
+  expect(linksOf(needsYou())).toEqual([
+    ["2 changes did not go throughSee why, and what to do", "/?open=done"],
+  ])
   expect(container.textContent).toContain("1 item needs you")
-  expect(container.textContent).not.toContain("Nothing")
+  expect(needsYou()?.textContent).not.toContain("Nothing")
 })
 
 test("abroad, the date and what is due follow the owner's own time zone", async () => {
@@ -167,11 +177,9 @@ test("abroad, the date and what is due follow the owner's own time zone", async 
       )
     )
     await render()
-    expect(
-      container.querySelector("h1")?.nextElementSibling?.textContent
-    ).toContain("Wednesday, December 23")
-    const due = container.querySelector('[aria-labelledby="due-soon-heading"]')
-    expect(due?.querySelector("ul li")?.textContent).toContain("Today")
+    expect(title()).toBe("Wednesday, December 23")
+    const due = sectionOf(container, "Due soon")
+    expect(due?.querySelector("li")?.textContent).toContain("Today")
     expect(due?.textContent).not.toContain("overdue")
   } finally {
     vi.useRealTimers()
@@ -188,11 +196,9 @@ test("a malformed response is an error, not a list", async () => {
   })
   vi.stubGlobal("fetch", fetchMock)
   await render()
-  expect(
-    container.querySelector(
-      '[aria-labelledby="needs-you-heading"] [role="alert"]'
-    )?.textContent
-  ).toBe("Couldn't load what needs you.")
+  expect(needsYou()?.querySelector('[role="alert"]')?.textContent).toBe(
+    "Couldn't load what needs you."
+  )
 })
 
 test("Retry asks the gate again and shows the list", async () => {
@@ -210,20 +216,16 @@ test("Retry asks the gate again and shows the list", async () => {
   })
   vi.stubGlobal("fetch", fetchMock)
   await render()
-  const retry = [
-    ...container.querySelectorAll<HTMLButtonElement>(
-      '[aria-labelledby="needs-you-heading"] button'
-    ),
-  ].find((b) => b.textContent === "Retry")
+  const retry = [...(needsYou()?.querySelectorAll("button") ?? [])].find(
+    (b) => b.textContent === "Retry"
+  )
   expect(retry).toBeDefined()
   await act(async () => {
     retry?.click()
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
   expect(gateMock).toHaveBeenCalledTimes(2)
-  expect(
-    container.querySelectorAll('[aria-labelledby="needs-you-heading"] li')
-  ).toHaveLength(2)
+  expect(needsYou()?.querySelectorAll("li")).toHaveLength(2)
 })
 
 test("coming back reads every card again, and one that cannot be read keeps its rows", async () => {
@@ -244,8 +246,6 @@ test("coming back reads every card again, and one that cannot be read keeps its 
   )
   await render()
   const firstReads = asked.splice(0).sort()
-  const list = '[aria-labelledby="needs-you-heading"]'
-
   gate = () => Promise.resolve(Response.json({ intents: [pendingIntents[0]] }))
   events = () => Promise.reject(new TypeError("network"))
   await act(async () => {
@@ -255,13 +255,10 @@ test("coming back reads every card again, and one that cannot be read keeps its 
   })
   vi.restoreAllMocks()
   expect(asked.sort()).toEqual(firstReads)
-  expect(container.querySelectorAll(`${list} li`)).toHaveLength(1)
+  expect(needsYou()?.querySelectorAll("li")).toHaveLength(1)
   expect(container.textContent).toContain("1 item needs you")
-  const shown = container.querySelector(
-    '[aria-labelledby="today-events-heading"]'
-  )
-  expect(shown?.querySelectorAll("li")).toHaveLength(3)
-  expect(shown?.querySelector('[role="alert"]')).toBeNull()
+  expect(container.textContent).toContain("Sit amet consectetur")
+  expect(container.textContent).not.toContain("Couldn't load today's events.")
 })
 
 test("a 401 sends the user to Unlock, remembering the page", async () => {
@@ -278,7 +275,7 @@ test("a 401 sends the user to Unlock, remembering the page", async () => {
   expect(container.querySelector("[role=alert]")).toBeNull()
 })
 
-test("renders confirm.field row with title, confidence subtitle, blue Confirm chip, all of it a link to its card", async () => {
+test("renders confirm.field row with title and confidence, all of it a link to its card", async () => {
   const confirmIntent = {
     id: "intent-confirm-1",
     kind: "confirm.field",
@@ -298,15 +295,12 @@ test("renders confirm.field row with title, confidence subtitle, blue Confirm ch
   })
   vi.stubGlobal("fetch", fetchMock)
   await render()
-  const row = container.querySelector(
-    '[aria-labelledby="needs-you-heading"] li'
-  )
+  const row = needsYou()?.querySelector("li")
   expect(row).not.toBeNull()
   expect(row?.textContent).toContain("Confirm Total: CHF 1,200.00")
   expect(row?.textContent).toContain("Read from a scan · 71% sure")
-  expect(row?.textContent).toContain("Confirm")
   const reviewLink = row?.querySelector(
-    'a[href="/queue?intent=intent-confirm-1"]'
+    'a[href="/?open=waiting&intent=intent-confirm-1"]'
   )
   expect(reviewLink).not.toBeNull()
   expect(reviewLink?.textContent).toContain("Confirm Total: CHF 1,200.00")
@@ -363,13 +357,11 @@ test("a row opens its own card and is named by the gate's title, or by what Thin
     })
   )
   await render()
-  const links = [
-    ...container.querySelectorAll('[aria-labelledby="needs-you-heading"] li a'),
-  ]
+  const links = [...(needsYou()?.querySelectorAll("li a") ?? [])]
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
-    "/queue?intent=i-add",
-    "/queue?intent=i-done",
-    "/queue?intent=i-gone",
+    "/?open=waiting&intent=i-add",
+    "/?open=waiting&intent=i-done",
+    "/?open=waiting&intent=i-gone",
   ])
   const text = links.map((link) => link.textContent)
   expect(text[0]).toMatch(/^Buy stampsThings · Add a to-do · Waiting/)
@@ -378,28 +370,10 @@ test("a row opens its own card and is named by the gate's title, or by what Thin
   expect(asked).toEqual(["/api/core/things/todos?ids=t%2F1,t-unknown"])
 })
 
-const EVENTS_SELECTOR = '[aria-labelledby="today-events-heading"]'
-
-test("lists the day's events from core, all day first then in start order", async () => {
-  const fetchMock = vi.fn<typeof fetch>((url) =>
-    Promise.resolve(
-      toUrlString(url) === "/api/core/today/events"
-        ? Response.json(eventsReply)
-        : new Response(null, { status: 404 })
-    )
+const eventRows = () =>
+  [...container.querySelectorAll("ol li:not([aria-current])")].map(
+    (li) => li.querySelector("[title]")?.textContent
   )
-  vi.stubGlobal("fetch", fetchMock)
-  await render()
-  expect(
-    [...container.querySelectorAll(`${EVENTS_SELECTOR} li`)].map(
-      (li) => li.textContent
-    )
-  ).toEqual([
-    "All dayAdipiscing elit",
-    "09:30–10:15Sit amet consectetur",
-    "14:00–15:00Lorem ipsum dolor",
-  ])
-})
 
 test("Retry asks core for the events again and shows them", async () => {
   const coreMock = vi
@@ -415,21 +389,16 @@ test("Retry asks core for the events again and shows them", async () => {
     )
   )
   await render()
-  expect(
-    container.querySelector(`${EVENTS_SELECTOR} [role="alert"]`)?.textContent
-  ).toBe("Couldn't load today's events.")
-  const retry = [
-    ...container.querySelectorAll<HTMLButtonElement>(
-      `${EVENTS_SELECTOR} button`
-    ),
-  ].find((b) => b.textContent === "Retry")
-  expect(retry).toBeDefined()
+  const problem = [...container.querySelectorAll('[role="alert"]')].find(
+    (alert) => alert.textContent === "Couldn't load today's events."
+  )
   await act(async () => {
-    retry?.click()
+    problem?.parentElement?.querySelector("button")?.click()
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
   expect(coreMock).toHaveBeenCalledTimes(2)
-  expect(container.querySelectorAll(`${EVENTS_SELECTOR} li`)).toHaveLength(3)
+  expect(eventRows()).toEqual(["Sit amet consectetur", "Lorem ipsum dolor"])
+  expect(container.querySelector("ul[aria-label='All day']")).not.toBeNull()
 })
 
 test("an event title is never logged, whether the load works or fails", async () => {
@@ -467,7 +436,7 @@ test("an event title is never logged, whether the load works or fails", async ()
   }
 })
 
-test("opening a deferred confirm card from the brief navigates in the app, not with a page load", async () => {
+test("opening a deferred confirm card from the brief opens it in the chat, not with a page load", async () => {
   const assign = vi.fn()
   vi.stubGlobal("location", { pathname: "/", search: "", assign })
   vi.stubGlobal(
@@ -498,39 +467,14 @@ test("opening a deferred confirm card from the brief navigates in the app, not w
   await render()
   await act(async () => {
     container
-      .querySelector<HTMLButtonElement>(
-        "section[aria-labelledby='morning-brief-deferred-heading'] button"
-      )
+      .querySelector<HTMLButtonElement>("[aria-label='Put off'] button")
       ?.click()
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
-  expect(push).toHaveBeenCalledExactlyOnceWith(
-    "/queue?intent=intent-extraction-fixture"
-  )
+  expect(open).toHaveBeenCalledExactlyOnceWith("waiting", {
+    intent: "intent-extraction-fixture",
+  })
   expect(assign).not.toHaveBeenCalled()
-})
-
-test("on a phone what needs you leads and the connector list ends the page", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof fetch>(() =>
-      Promise.resolve(new Response(null, { status: 404 }))
-    )
-  )
-  await render()
-  /** The place of a card on a phone: the order class of the grid item it is in. */
-  const place = (heading: string) => {
-    const item = container
-      .querySelector(`[aria-labelledby="${heading}"]`)
-      ?.closest('[class*="order-"]:not(.contents)')
-    return Number(/(?:^| )order-(\d)/.exec(item?.className ?? "")?.[1])
-  }
-  const headings = [
-    "needs-you-heading",
-    "morning-brief-heading",
-    "today-connectors-heading",
-  ]
-  expect(headings.map(place)).toEqual([1, 2, 3])
 })
 
 test("says when this phone's alerts stopped", async () => {

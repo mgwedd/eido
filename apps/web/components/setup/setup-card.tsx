@@ -14,7 +14,9 @@ import {
   NotHeard,
 } from "@/components/setup/card-state"
 import { Fold } from "@/components/setup/fold"
-import { Dot, Headline, StepLine, type Mark } from "@/components/setup/marks"
+import { Headline, StepLine } from "@/components/setup/marks"
+import { useThingTitle, type ThingProps } from "@/components/things/context"
+import { Dot, type Mark } from "@/components/things/marks"
 import { gentle, useLive } from "@/hooks/use-live"
 import {
   findStep,
@@ -31,13 +33,13 @@ import {
   type SetupFeature,
   type StepAt,
 } from "@/lib/setup/setup"
-import { thingHref, type ThingProps } from "@/lib/setup/thing"
 import { count } from "@/lib/setup/words"
+import { thingHref } from "@/lib/things"
 
 const FEATURE_MARK: Record<SetupFeature["state"], Mark> = {
   on: "so",
   part: "waits",
-  off: "off",
+  off: "past",
 }
 
 /** Nothing on the page moves by itself unless the Mac can prove the step. */
@@ -86,14 +88,14 @@ function StepView({
           <StepLine
             label={`Step ${String(place)} of ${String(total)}`}
             marks={feature.steps.map(({ id, state }) =>
-              state === "done" ? "so" : id === step.id ? "waits" : "off"
+              state === "done" ? "so" : id === step.id ? "waits" : "past"
             )}
           />
         ) : null}
       </div>
       <div className="flex flex-col gap-1.5">
         <div className="flex items-start gap-1">
-          <h3 id={title} className="font-heading text-lg font-medium">
+          <h3 id={title} className="font-heading text-base font-medium">
             {step.title}
           </h3>
           {step.tip === undefined ? null : (
@@ -109,7 +111,7 @@ function StepView({
       {step.opens === undefined ? null : (
         <ul
           aria-label="What this allows"
-          className="flex flex-col gap-1.5 border-l-2 border-foreground/70 pl-3 text-sm"
+          className="flex flex-col gap-1.5 border-l-2 border-flow pl-3 text-sm"
         >
           {step.opens.map((line) => (
             <li key={line}>{line}</li>
@@ -340,6 +342,14 @@ export default function SetupCard({ params, size }: ThingProps) {
       box.current?.focus()
   }, [shown])
 
+  const onScreen =
+    live.status === "ready" && position?.key != null
+      ? findStep(live.value, position.key)
+      : undefined
+  useThingTitle(
+    onScreen === undefined ? null : `Set up: ${onScreen.feature.title}`
+  )
+
   if (live.status === "failed")
     return <CardFailed why={live.why} onRetry={refresh} />
   if (live.status === "loading" || position === null)
@@ -374,11 +384,7 @@ export default function SetupCard({ params, size }: ThingProps) {
   }
 
   return (
-    <div
-      ref={box}
-      tabIndex={-1}
-      className="@container flex flex-col gap-3 outline-none"
-    >
+    <div ref={box} tabIndex={-1} className="flex flex-col gap-3 outline-none">
       <p role="status" data-region="setup" className="sr-only">
         {position.said}
       </p>

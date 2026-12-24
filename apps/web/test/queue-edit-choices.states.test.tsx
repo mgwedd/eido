@@ -12,6 +12,7 @@ const form = (payload: string) => () => (
   <QueueEditForm
     intentId="intent-a"
     payload={payload}
+    strength="passkey"
     busy={false}
     refusal={null}
     onSubmit={() => undefined}

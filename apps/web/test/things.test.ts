@@ -1,0 +1,100 @@
+import { describe, expect, test } from "vitest"
+import {
+  canOpen,
+  findThings,
+  openedThing,
+  thingAskedFor,
+  thingHref,
+  thingKey,
+  THINGS,
+} from "../lib/things"
+
+describe("a thing's address", () => {
+  test("carries its parameters and reads back as the same thing", () => {
+    const href = thingHref(
+      "bills",
+      { status: "overdue", entity: "a&b" },
+      { full: true }
+    )
+    expect(href).toBe("/?open=bills&status=overdue&entity=a%26b&full=1")
+    expect(openedThing(href.slice(1))).toEqual({
+      kind: "bills",
+      params: { entity: "a&b", status: "overdue" },
+      full: true,
+    })
+  })
+
+  test("a parameter the thing does not take is dropped", () => {
+    expect(openedThing("?open=day&intent=x&entity=7")?.params).toEqual({
+      entity: "7",
+    })
+  })
+
+  test.each(["", "?open=", "?open=toString", "?thread=x"])(
+    "%j opens nothing",
+    (search) => expect(openedThing(search)).toBeNull()
+  )
+})
+
+test("each document is its own card; every other kind has one", () => {
+  expect(thingKey("document", { id: "a" })).not.toBe(
+    thingKey("document", { id: "b" })
+  )
+  expect(thingKey("document", { id: "a", page: "2" })).toBe(
+    thingKey("document", { id: "a" })
+  )
+  expect(thingKey("bills", { status: "overdue" })).toBe(thingKey("bills", {}))
+})
+
+describe("thingAskedFor", () => {
+  test.each([
+    ["What's today?", "day"],
+    ["my day", "day"],
+    ["Who gets what", "access"],
+    ["SHOW MY BILLS!", "bills"],
+    ["what have you done, eido", "done"],
+  ])("%s asks for %s", (message, kind) =>
+    expect(thingAskedFor(message)).toBe(kind)
+  )
+
+  test.each([
+    "what's waiting at the dentist",
+    "add bills to my list",
+    "document",
+    "",
+  ])("%j is a question", (message) => expect(thingAskedFor(message)).toBeNull())
+
+  test("no phrase names two things", () => {
+    for (const thing of THINGS)
+      if ("phrases" in thing)
+        for (const phrase of thing.phrases)
+          expect(thingAskedFor(phrase), phrase).toBe(thing.kind)
+  })
+})
+
+describe("the Everything list", () => {
+  const kinds = (query: string, devPanel = false) =>
+    findThings(query, devPanel).flatMap(({ things }) =>
+      things.map((thing) => thing.kind)
+    )
+
+  test("finds by title, by phrase and by other words, whatever their order", () => {
+    expect(kinds("passkeys devices")).toEqual(["devices"])
+    expect(kinds("queue")).toEqual(["waiting"])
+    expect(kinds("spending")).toEqual(["money"])
+    expect(kinds("zzz")).toEqual([])
+  })
+
+  test("the developer panel is in it only where it is on", () => {
+    expect(canOpen("dev", false)).toBe(false)
+    expect(kinds("developer")).toEqual([])
+    expect(kinds("developer", true)).toEqual(["dev"])
+  })
+
+  test("has every thing that has a group once, and none that opens from another", () => {
+    const all = kinds("", true)
+    expect(all).toEqual([...new Set(all)])
+    expect(all).toHaveLength(THINGS.filter((thing) => "group" in thing).length)
+    expect(all).not.toContain("document")
+  })
+})

@@ -1,11 +1,10 @@
 "use client"
 
-import { KeyRound } from "lucide-react"
 import * as React from "react"
 
-import { Button } from "@eido/ui/components/button"
 import { Field, FieldError, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import {
   readFields,
   refusedField,
@@ -113,15 +112,14 @@ function SettingForm({
           </Field>
         )
       })}
-      <Button
+      <ConfirmButton
         type="submit"
+        strength="passkey"
+        action={action.label}
         variant={primary ? "default" : "outline"}
-        disabled={busy}
+        busy={busy}
         className="h-11 self-start px-4"
-      >
-        <KeyRound aria-hidden />
-        {action.label}
-      </Button>
+      />
       <p
         role="status"
         data-region="setting"
