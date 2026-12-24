@@ -192,7 +192,7 @@ const POLICY_SENTENCE =
   "The owner let this tool follow their permission tiers: a change of a kind they set to automatic runs at once without their passkey, and any other waits for their approval with it in eido. The answer says which happened."
 
 const AUTO_SENTENCE =
-  "The owner let this tool run without asking: a change runs at once without their passkey, unless eido holds it for their approval (for example an update that replaces the title, notes or tags, or more than 20 such changes in an hour). The answer says which happened."
+  "The owner let this tool run without asking: a change runs at once without their passkey, unless eido holds it for their approval (for example more than 20 such changes in an hour, or a kind of change their permissions keep on approval). The answer says which happened."
 
 const APPROVAL_SENTENCES: Readonly<Record<ProposalApproval, string>> = {
   each: EACH_SENTENCE,
@@ -673,8 +673,6 @@ const HELD_SENTENCES = {
   limit:
     "20 changes already ran without asking in the last hour, so this one was held.",
   owner_rule: "The owner's permissions keep this kind of change on approval.",
-  replaces_text:
-    "It replaces the title, notes or tags, and eido may not be able to put the old ones back.",
 } as const
 
 /** What a proposal that ran without a passkey is told, by who let it run. */
