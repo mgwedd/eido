@@ -28,7 +28,7 @@ Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with 
 - Cause: the gate's read proxy refused the request. The codes and what they mean:
   - `connector_unknown`: not pinned; connect it on `/connectors`, and the gate pins it.
   - `connector_disabled`: the gate turned it off, usually after a manifest change; review and re-pin it on `/connectors`.
-  - `connector_open`: the gate stopped reads after repeated failures; it retries on its own after the backoff. `connector_backoff` is the wait after one failure.
+  - `connector_open`: the gate stopped reads after repeated failures; it retries on its own after the backoff, and also when you approve or retry a write once the backoff is over. `connector_backoff` is the wait after one failure.
   - `credential_missing`, `credential_invalid`, `grant_revoked`, `token_refresh_failed`: the credential is absent, unusable, revoked by the provider, or could not be refreshed; reconnect the connector in Admin, Connectors (check the network first for `token_refresh_failed`).
   - `control_state_unverified`: the control checkpoint does not verify, so nothing is routed; see `infra/control-checkpoint.md`.
   - `global_host_denied`, `connector_host_denied`, `connector_route_denied`, `operation_route_denied`: the host, method or path is outside the allowlist or the pinned manifest; re-pin after a manifest change.
