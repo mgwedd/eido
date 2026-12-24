@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMailParty",
+  "description": "One person or sender named by a message (#1425).",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "The display name, untrusted text from the message, or null when it states none.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "address": {
+      "description": "The mail address, or a text sender's handle. Null when the message names none.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": ["name", "address"],
+  "additionalProperties": false
+}

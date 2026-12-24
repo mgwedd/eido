@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMailLiveIntent",
+  "description": "The intent a thread already has in the gate (#1425): the owner can sign or reject it while it is pending; executed means it was sent, or saved as a draft for email.draft.",
+  "type": "object",
+  "properties": {
+    "intentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "email.draft, email.reply or messages.send."
+    },
+    "tier": {
+      "$ref": "gate-tier.schema.json"
+    },
+    "state": {
+      "$ref": "gate-intent-state.schema.json"
+    }
+  },
+  "required": ["intentId", "kind", "tier", "state"],
+  "additionalProperties": false
+}

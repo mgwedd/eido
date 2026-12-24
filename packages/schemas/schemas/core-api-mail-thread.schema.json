@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMailThread",
+  "description": "Response of GET /mail/thread?doc=<sha256> (#1425): the thread or text conversation the document belongs to.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": ["mail", "text"]
+    },
+    "subject": {
+      "description": "Null for a text conversation.",
+      "oneOf": [
+        {
+          "type": "string",
+          "maxLength": 300
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "account": {
+      "description": "The id of the mailbox in accounts, or null for a text conversation and for mail whose mailbox is not known.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "How many messages the thread has. When messages holds fewer, the oldest were left out."
+    },
+    "messages": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "description": "Oldest first. A text conversation gives its newest messages only.",
+      "items": {
+        "title": "CoreApiMailMessage",
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "The message's document."
+          },
+          "fromOwner": {
+            "type": "boolean",
+            "description": "Whether the owner sent it."
+          },
+          "sender": {
+            "$ref": "core-api-mail-party.schema.json"
+          },
+          "to": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "core-api-mail-party.schema.json"
+            }
+          },
+          "cc": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "core-api-mail-party.schema.json"
+            }
+          },
+          "date": {
+            "description": "When it was sent.",
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 50000,
+            "description": "The plain text, untrusted. Render it as escaped text."
+          },
+          "textCut": {
+            "type": "boolean",
+            "description": "The text was longer and its end was left out."
+          },
+          "unread": {
+            "description": "Null when it is not known: a text, an account whose state was never read, or mail older than the state covers. Never show null as read.",
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attachments": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "title": "CoreApiMailAttachment",
+              "type": "object",
+              "properties": {
+                "documentId": {
+                  "description": "Null when its content is not indexed.",
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "description": "The attachment's document."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "mime": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["documentId", "name", "mime"],
+              "additionalProperties": false
+            }
+          },
+          "signals": {
+            "type": "array",
+            "maxItems": 100,
+            "description": "The phishing signals stored for it, as in GET /mail/:sha256/signals.",
+            "items": {
+              "$ref": "core-api-mail-signal.schema.json"
+            }
+          }
+        },
+        "required": [
+          "documentId",
+          "fromOwner",
+          "sender",
+          "to",
+          "cc",
+          "date",
+          "text",
+          "textCut",
+          "unread",
+          "attachments",
+          "signals"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["kind", "subject", "account", "total", "messages"],
+  "additionalProperties": false
+}

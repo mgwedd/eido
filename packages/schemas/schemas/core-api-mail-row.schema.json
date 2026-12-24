@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMailRow",
+  "description": "One thread or text conversation in the Mail list (#1425).",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": ["mail", "text"]
+    },
+    "documentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "The newest message of the thread: the doc of GET /mail/thread."
+    },
+    "sender": {
+      "$ref": "core-api-mail-party.schema.json"
+    },
+    "subject": {
+      "description": "The subject, or for a text conversation its newest line.",
+      "oneOf": [
+        {
+          "type": "string",
+          "maxLength": 300
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "date": {
+      "description": "When the newest message was sent.",
+      "oneOf": [
+        {
+          "type": "string",
+          "maxLength": 64
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "account": {
+      "description": "The id of the mailbox in accounts, or null for a text conversation and for mail whose mailbox is not known.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "messages": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "How many messages the thread has."
+    },
+    "unread": {
+      "description": "Null when it is not known: a text, an account whose state was never read, or mail older than the state covers. Never show null as read.",
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "attachment": {
+      "type": "boolean",
+      "description": "Whether a message of the thread has an attachment."
+    }
+  },
+  "required": [
+    "kind",
+    "documentId",
+    "sender",
+    "subject",
+    "date",
+    "account",
+    "messages",
+    "unread",
+    "attachment"
+  ],
+  "additionalProperties": false
+}
