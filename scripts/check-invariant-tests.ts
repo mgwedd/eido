@@ -308,6 +308,10 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: masking never leaves readable what it hid before",
   ],
   [
+    "packages/gate/src/internal/inference/masking-before.test.ts",
+    "invariant: nor what the masking of #1489 hid, asked to hide %j",
+  ],
+  [
     "packages/gate/src/internal/phone-routes.test.ts",
     "invariant: approves none where there is %s",
   ],
