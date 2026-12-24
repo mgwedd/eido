@@ -6,6 +6,7 @@
 - Add components with the shadcn CLI and keep them in `src/components`. Hand-roll only under `.claude/rules/shadcn-first.md`.
 - Test: `pnpm turbo run typecheck lint test --filter=@eido/ui`. 90% coverage is enforced; test logic, not markup glue.
 - No buttons, menu items or controls that do nothing.
+- `Tooltip` is for what a sighted mouse user could miss without loss: a tap does not open it and it is not read out. Help text goes in a `Popover` with `openOnHover` (`apps/web/components/info-tip.tsx`).
 
 ## Theme tokens
 
