@@ -184,14 +184,6 @@
     }
   },
   {
-    "step": "apple/allow",
-    "version": 1,
-    "title": "Let the helper see Calendar and Reminders",
-    "only": {
-      "platform": "darwin"
-    }
-  },
-  {
     "step": "apple/connect",
     "version": 1,
     "title": "Connect Calendar and Reminders",
