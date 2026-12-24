@@ -85,7 +85,7 @@ import {
   type Thread,
   type TranscriptLoad,
 } from "@/lib/ask-threads"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   activeCard,
   chatLog,
@@ -944,9 +944,7 @@ export function AskView() {
       const { proposalResult } = loaded.value
       if (proposalResult !== undefined) settle.current(asked, proposalResult)
     } else if (loaded.reason === "unauthenticated") {
-      window.location.replace(
-        expiredUnlockUrl(window.location.pathname + window.location.search)
-      )
+      goToUnlock()
     } else if (loaded.reason === "network") {
       // Kept for a reload until core is known to have it; the box itself stays empty.
       saveTextDraft("ask", asked)

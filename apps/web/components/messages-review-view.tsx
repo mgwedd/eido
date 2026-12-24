@@ -27,7 +27,7 @@ import {
   ServiceChip,
 } from "@/components/messages-parts"
 import { useOpenThing } from "@/components/things/context"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   authenticatorCopy,
   useAuthenticatorLabel,
@@ -65,11 +65,6 @@ type MessagesReviewState =
   | ({ status: "signed" } & ReviewList)
   | { status: "failed"; message: string; unreachable: boolean }
 
-const toUnlock = () =>
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
-
 /** Reads the conversations, prepares the edited list for signing, then signs on request. */
 function useMessagesReview(device?: MessagesDevice) {
   const [state, setState] = React.useState<MessagesReviewState>({
@@ -88,7 +83,7 @@ function useMessagesReview(device?: MessagesDevice) {
       if (draft === undefined) return settle({ status: "empty" })
       const load = await loadConversations(controller.signal)
       if (controller.signal.aborted) return
-      if (load.status === "expired") return toUnlock()
+      if (load.status === "expired") return goToUnlock()
       if (load.status === "no-access")
         return settle({
           status: "failed",
@@ -120,7 +115,7 @@ function useMessagesReview(device?: MessagesDevice) {
             prepared.value.prepared.allowlist
           ),
         })
-      else if (prepared.expired) toUnlock()
+      else if (prepared.expired) goToUnlock()
       else
         settle({
           status: "failed",
@@ -154,7 +149,7 @@ function useMessagesReview(device?: MessagesDevice) {
               ...review,
               strength: "passkey",
             })
-          else if (outcome.status === "expired") toUnlock()
+          else if (outcome.status === "expired") goToUnlock()
           else
             setState({
               status: "failed",
@@ -175,7 +170,7 @@ function useMessagesReview(device?: MessagesDevice) {
         clearMessagesDraft()
         setState({ status: "signed", ...review })
         connectionsChanged()
-      } else if (outcome.expired) toUnlock()
+      } else if (outcome.expired) goToUnlock()
       else if ("cancelled" in outcome)
         setState({ status: "review", refused: false, ...review })
       else if ("refused" in outcome)

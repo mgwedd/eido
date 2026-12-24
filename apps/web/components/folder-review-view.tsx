@@ -24,7 +24,7 @@ import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
 import { closeSetting, outcomeMessage } from "@/lib/ask-settings"
 import { changeStrength } from "@/lib/narrow"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   authenticatorCopy,
   useAuthenticatorLabel,
@@ -60,11 +60,6 @@ type FolderReviewState =
   | { status: "cancelled" }
   | { status: "failed"; message: string; unreachable: boolean }
 
-const toUnlock = () =>
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
-
 /**
  * Reads the list the editor kept, or the signed one, asks the Mac to identify each folder again,
  * then signs on request.
@@ -96,7 +91,7 @@ function useFolderReview(
         return void settle({ status: "empty", edited })
       const signed = await loadFileRoots(controller.signal)
       if (controller.signal.aborted) return undefined
-      if (signed.status === "unauthenticated") return void toUnlock()
+      if (signed.status === "unauthenticated") return void goToUnlock()
       if (draft !== undefined)
         // Without the list in force the change counts as one that opens something.
         return signed.status === "ready"
@@ -134,7 +129,7 @@ function useFolderReview(
             prepared.value.prepared.roots
           ),
         })
-      else if (prepared.expired) toUnlock()
+      else if (prepared.expired) goToUnlock()
       else
         settle({
           status: "failed",
@@ -165,7 +160,7 @@ function useFolderReview(
             saved()
           } else if (outcome.status === "opens")
             setState({ status: "review", folders, strength: "passkey" })
-          else if (outcome.status === "expired") toUnlock()
+          else if (outcome.status === "expired") goToUnlock()
           else
             setState({
               status: "failed",
@@ -183,7 +178,7 @@ function useFolderReview(
     ).then((outcome) => {
       if (outcome.ok) {
         saved()
-      } else if (outcome.expired) toUnlock()
+      } else if (outcome.expired) goToUnlock()
       else if ("cancelled" in outcome) setState({ status: "cancelled" })
       else
         setState({

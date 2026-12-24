@@ -467,7 +467,7 @@ export function AskSearchScreen({
                 key={filter.value}
                 value={filter.value}
                 disabled={offline}
-                className="min-h-11 px-4 aria-pressed:bg-foreground aria-pressed:text-background"
+                className="min-h-11 px-3 aria-pressed:bg-foreground aria-pressed:text-background @xs:px-4"
               >
                 {filter.label}
               </ToggleGroupItem>

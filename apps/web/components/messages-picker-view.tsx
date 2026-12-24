@@ -29,7 +29,7 @@ import {
   typeLabel,
 } from "@/components/messages-parts"
 import { useOpenThing } from "@/components/things/context"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import { onConnectionsChanged } from "@/lib/connections"
 import {
   allowlistFrom,
@@ -67,11 +67,6 @@ type PickerState =
       saved: boolean
     }
 
-const toUnlock = () =>
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
-
 /** Reads the conversations and the signed flags; the edited list is the one kept for review. */
 function useMessagesPicker(savedBefore: boolean) {
   const open = useOpenThing()
@@ -82,7 +77,7 @@ function useMessagesPicker(savedBefore: boolean) {
     const controller = new AbortController()
     void loadConversations(controller.signal).then((load) => {
       if (controller.signal.aborted) return
-      if (load.status === "expired") return toUnlock()
+      if (load.status === "expired") return goToUnlock()
       if (load.status !== "ready") return setState({ status: load.status })
       if (load.conversations.length === 0) return setState({ status: "empty" })
       const signed = signedGuids(load.conversations)

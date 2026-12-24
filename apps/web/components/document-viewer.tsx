@@ -27,7 +27,7 @@ import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { askAboutDocument } from "@/lib/ask-about"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   formatDocumentSource,
   formatIngestedDate,
@@ -400,9 +400,7 @@ export function DocumentViewer({
     ).then((next) => {
       if (controller.signal.aborted) return
       if (next.status === "unauthenticated") {
-        window.location.replace(
-          expiredUnlockUrl(window.location.pathname + window.location.search)
-        )
+        goToUnlock()
         return
       }
       setState(next)

@@ -15,7 +15,7 @@ import { Button } from "@eido/ui/components/button"
 import { Trace, TraceIcon, TraceLine } from "@eido/ui/components/trace"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { MODEL_DOWN_TEXT } from "@/lib/ask"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   proposalOutcome,
   proposedMessage,
@@ -258,7 +258,7 @@ function OutcomeBody({
     case "needs_connector":
       return (
         <ChoiceSuggestions
-          name="Choose a mail connector"
+          name="Choose a mail account"
           question="Which mail account?"
           options={(response.connectors ?? []).map((choice) => ({
             value: choice.connector,
@@ -357,9 +357,7 @@ export function useProposalRequest(
     lock.current = false
     if (controller.signal.aborted) return
     if (result.status === "unauthenticated") {
-      window.location.replace(
-        expiredUnlockUrl(window.location.pathname + window.location.search)
-      )
+      goToUnlock()
       return
     }
     setState({ status: "done", outcome: result })

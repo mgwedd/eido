@@ -26,7 +26,7 @@ vi.mock("next/link", () => ({
 }))
 
 const WHY =
-  'Eido couldn\'t make this request: "Email Sam". The gate refused email.send (ambiguous_operation). Which connector or setting is behind that, and how do I change it?'
+  'eido couldn\'t make this request: "Email Sam". The gate refused email.send (ambiguous_operation). Which connector or setting is behind that, and how do I change it?'
 const refusedTurn = {
   ...answered,
   answer: "Proposed 1 change for your approval: email.send.",

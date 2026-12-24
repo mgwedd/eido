@@ -18,7 +18,7 @@ import type { ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   browserPushDevice,
   loadPushStatus,
@@ -29,11 +29,6 @@ import {
   type PushStatus,
 } from "@/lib/push"
 import { legendGroups } from "@/lib/shortcuts"
-
-const toUnlock = () =>
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
 
 const subscribeNever = () => () => undefined
 
@@ -107,7 +102,7 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
     let live = true
     void loadPushStatus(push).then((next) => {
       if (!live) return
-      if (next.status === "unauthenticated") toUnlock()
+      if (next.status === "unauthenticated") goToUnlock()
       else
         setStatus((current) =>
           current === null ? next : keepShown<PushStatus>(next)(current)
@@ -141,7 +136,7 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
       if (result.ok) {
         setStatus(result.value)
         tellOthers()
-      } else if ("expired" in result) toUnlock()
+      } else if ("expired" in result) goToUnlock()
       else setProblem(result.message)
       setBusy(false)
     })
@@ -153,7 +148,7 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
     setTested(null)
     void sendTestAlert().then((result) => {
       if (result.ok) setTested(testLine(result.value))
-      else if ("expired" in result) toUnlock()
+      else if ("expired" in result) goToUnlock()
       else setProblem(result.message)
       setBusy(false)
     })
