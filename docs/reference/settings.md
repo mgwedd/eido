@@ -265,7 +265,7 @@ Turns on web push and names the sender in the VAPID header.
 - Default: unset, which means push is off. It needs a vault.
 - Values: `mailto:name@example.invalid` or an `https://` URL.
 - Change: `stack.env` (restart).
-- Risk: low. Pushes carry only a count of waiting cards. See `docs/push-reliability.md`.
+- Risk: low. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, or that a recovery started. They never say which or what. See `docs/push-reliability.md`.
 
 ### `EIDO_PUSH_WINDOW_MS`
 
@@ -1091,7 +1091,7 @@ A Theme choice: three buttons that set the theme on this device only. Pressing D
 
 ### Notifications
 
-A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes carry only a count of waiting cards.
+A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, or that a recovery started. They never say which or what.
 
 ### Devices and passkeys
 
