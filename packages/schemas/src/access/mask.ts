@@ -5,10 +5,23 @@ import {
   foldCase,
   joined,
   LABEL_KIND,
-  PLAIN,
+  mayHold,
+  nameWords,
 } from "./exact"
 import type { Found, PrivateLabel } from "./exact"
-import { findSecrets, saysPassword, spansOfAll } from "./passwords"
+import { findSecrets } from "./mask-secrets"
+import {
+  MONEY,
+  MONTH,
+  foldKeepingPlace,
+  foldText,
+  placesOf,
+  sentences,
+} from "./mask-text"
+import type { Span } from "./mask-text"
+
+export { holdsPassword } from "./mask-secrets"
+export { foldText, sentences } from "./mask-text"
 
 // Takes the hidden kinds out of a text before a reader outside the Mac gets it (ADR 0023). The
 // gate runs it on what leaves, and the owner's test bench runs the same function, so what they
@@ -34,93 +47,6 @@ export type MaskOptions = {
   patterns?: Readonly<Record<string, string>>
 }
 
-const INVISIBLE = /[\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u2064\uFEFF]/gu
-
-/** Folds look-alike characters, line breaks among them, and drops invisible ones, so neither hides
- * a match. */
-export function foldText(text: string): string {
-  return text
-    .normalize("NFKC")
-    .replace(/[\u2028\u2029]/gu, "\n")
-    .replace(INVISIBLE, "")
-}
-
-// Characters that can melt into the one before them when a text is folded: marks, the vowels and
-// final consonants of Hangul, and the halfwidth forms of both and of the voiced marks.
-const JOINS = "\\p{M}\\u1160-\\u11FF\\u3131-\\u318E\\uFF9E-\\uFFDC"
-const PIECE = new RegExp(`[^${JOINS}]?[${JOINS}]*`, "gu")
-
-/** A folded text, with the way from it to the text as given and back. */
-type Folded = {
-  text: string
-  /** The folded stretch that holds this stretch of the given text. */
-  fold: (start: number, end: number) => { start: number; end: number }
-  /** The stretch of the given text that became this stretch of the folded one. */
-  unfold: (start: number, end: number) => { start: number; end: number }
-}
-
-function foldKeepingPlace(raw: string): Folded {
-  const whole = foldText(raw)
-  if (whole === raw) {
-    const same = (start: number, end: number) => ({ start, end })
-    return { text: raw, fold: same, unfold: same }
-  }
-  let text = ""
-  // Where the piece each character belongs to starts and ends in the other text.
-  const rawStart: number[] = []
-  const rawEnd: number[] = []
-  const textStart: number[] = []
-  const textEnd: number[] = []
-  let read = 0
-  for (const { 0: piece } of raw.matchAll(PIECE)) {
-    const folded = foldText(piece)
-    for (let i = 0; i < folded.length; i++) {
-      rawStart.push(read)
-      rawEnd.push(read + piece.length)
-    }
-    for (let i = 0; i < piece.length; i++) {
-      textStart.push(text.length)
-      textEnd.push(text.length + folded.length)
-    }
-    text += folded
-    read += piece.length
-    // What is dropped goes with the character before it.
-    if (folded === "" && rawEnd.length > 0) rawEnd[rawEnd.length - 1] = read
-  }
-  return {
-    text,
-    fold: (start, end) => ({
-      start: textStart[start] ?? text.length,
-      end: textEnd[end - 1] ?? text.length,
-    }),
-    unfold: (start, end) => ({
-      start: rawStart[start] ?? raw.length,
-      end: rawEnd[end - 1] ?? raw.length,
-    }),
-  }
-}
-
-/** Sentences, each with the space after it. A title such as "Dr." does not end one. */
-export function sentences(text: string): { at: number; text: string }[] {
-  const found: { at: number; text: string }[] = []
-  const ends = /(?:(?<![.!?])[.!?]+["')\]]{0,8}\s+|\n+)/g
-  let start = 0
-  for (const end of text.matchAll(ends)) {
-    const stop = end.index + end[0].length
-    if (
-      /\b(?:Dr|Mr|Mrs|Ms|Prof|St|No|vs|e\.g|i\.e)$/i.test(
-        text.slice(Math.max(start, end.index - 8), end.index)
-      ) &&
-      end[0].startsWith(".")
-    )
-      continue
-    found.push({ at: start, text: text.slice(start, stop) })
-    start = stop
-  }
-  if (start < text.length) found.push({ at: start, text: text.slice(start) })
-  return found
-}
-
 /** The owner's words for sensitive subjects as one pattern, or undefined when there are none. */
 function termPattern(terms: MaskOptions["terms"]): RegExp | undefined {
   const words = Object.values(terms)
@@ -141,16 +67,16 @@ export function sensitiveText(
   text: string,
   terms: MaskOptions["terms"]
 ): boolean {
-  const pattern = termPattern(terms)
+  const about = termPattern(terms)
   // Dropping an invisible character can join a word to the next one, so both are read.
   return (
-    pattern !== undefined &&
-    (pattern.test(text) || pattern.test(foldText(text)))
+    about !== undefined &&
+    [text, foldText(text)].some((form) => about.test(form))
   )
 }
 
 const NUMBERS: readonly RegExp[] = [
-  /\b(?:account|acct|card|policy|case|booking|order|invoice|reference|ref|confirmation|member|membership|routing|iban|passport|licen[cs]e|vin|tracking|ending(?: in)?)\b(?:\s{1,20}(?:number|no\.?|id|code|ending(?: in)?|#))?\s{0,20}[:#]?\s{0,20}[A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}(?:[ ][A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}){0,8}/giu,
+  /\b(?:account|acct|card|policy|case|booking|order|invoice|reference|ref|confirmation|member|membership|routing|iban|passport|licen[cs]e|vin|tracking|ending(?: in)?)\b(?:\s+(?:number|no\.?|id|code|ending(?: in)?|#))?\s*(?:[:#]\s*)?[A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}(?:[ ][A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}){0,8}/giu,
   /\b[A-Z]{2}\d{2}[ ]?(?:[A-Z0-9]{4}[ ]?){2,7}[A-Z0-9]{0,4}\b/g,
   /(?<![\d$\u20AC\u00A3\u00A5.,])\d(?:[ .-]?\d){7,}(?![\d,])/g,
   /(?<![\d$\u20AC\u00A3\u00A5.,])\d{5,}(?![\d,])/g,
@@ -161,13 +87,10 @@ const CONTACT: readonly RegExp[] = [
   /\b[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9-]{1,62}){0,3}\.(?:com|org|net|io|co|us|uk|gov|edu|info|biz|app|dev|me|ai|invalid|example)\b(?:\/[^\s<>"']*)?/giu,
   /(?<![\d$\u20AC\u00A3\u00A5.,])(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]\d{3,4}[ .-]?\d{3,4}(?!\d)/g,
   /(?<!\d)\d{3}[ .-]\d{4}(?!\d)/g,
-  /\+\d[\d ().-]{6,20}\d/g,
 ]
 
 const CURRENCY =
   "usd|eur|gbp|cad|aud|nzd|chf|jpy|dollars?|euros?|pounds?|bucks|cents"
-const MONEY =
-  /(?:[$\u20AC\u00A3\u00A5\u20B9]|\b(?:usd|eur|gbp|cad|aud|us\$)\s?)\s?-?\d[\d.,]{0,20}\d?(?:\s?(?:k|m|bn|million|billion|thousand))?\b/giu
 const AMOUNTS: readonly RegExp[] = [
   MONEY,
   new RegExp(
@@ -179,31 +102,17 @@ const AMOUNTS: readonly RegExp[] = [
 
 const DAY =
   "mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?"
-const MONTH =
-  "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
 const WHEN: readonly RegExp[] = [
   new RegExp(`\\b(?:${DAY})s?\\b`, "giu"),
   new RegExp(
-    `\\b(?:${MONTH})\\.?\\s{1,20}\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s{1,20}\\d{4})?\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s{1,20}(?:of\\s{1,20})?(?:${MONTH})\\b(?:,?\\s{1,20}\\d{4})?|\\b(?:${MONTH})\\s{1,20}\\d{4}\\b`,
+    `\\b(?:${MONTH})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:${MONTH})\\b(?:,?\\s+\\d{4})?|\\b(?:${MONTH})\\s+\\d{4}\\b`,
     "giu"
   ),
   /\b\d{4}-\d{2}-\d{2}(?:T[\d:.]{4,12}(?:Z|[+-]\d{2}:?\d{2})?)?/g,
   /\b\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\b/g,
   /\b\d{1,2}(?::\d{2}){1,2}\s?(?:[ap]\.?m\.?)?|\b\d{1,2}\s?[ap]\.?m\b\.?/giu,
-  /\b(?:today|tonight|tomorrow|yesterday|(?:this|next|last)\s{1,20}(?:week(?:end)?|month|year|morning|afternoon|evening|spring|summer|fall|autumn|winter))\b/giu,
-  /(?<=\b(?:in|at|near|from|to|outside|behind)\s)\p{Lu}[\p{L}'\u2019-]{1,60}(?:\s{1,20}\p{Lu}[\p{L}'\u2019-]{1,60}){0,3}/gu,
-]
-
-/** Amounts and dates that are no code. "CAD 482913" can be one, so that takes a separator. */
-const PLAIN_FIGURES: readonly RegExp[] = [
-  /(?<!\p{L})[$\u20AC\u00A3\u00A5\u20B9]\s?-?\d[\d.,]{0,20}\d?(?:\s?(?:k|m|bn|million|billion|thousand))?\b/giu,
-  /\b(?:usd|eur|gbp|cad|aud|us\$)\s?-?\d{1,3}(?:[.,]\d{1,3}){0,6}(?:\s?(?:k|m|bn|million|billion|thousand))?\b/giu,
-  new RegExp(
-    `\\b(?:${MONTH})\\.?\\s{1,20}\\d{1,2}(?:st|nd|rd|th)?,?\\s{1,20}\\d{4}\\b|\\b\\d{1,2}\\s{1,20}(?:${MONTH})\\s{1,20}\\d{4}\\b`,
-    "giu"
-  ),
-  /\b(?:19|20)\d{2}-\d{2}-\d{2}\b/g,
-  /\b\d{1,2}:\d{2}\s?[ap]\.?m\b/giu,
+  /\b(?:today|tonight|tomorrow|yesterday|(?:this|next|last)\s+(?:week(?:end)?|month|year|morning|afternoon|evening|spring|summer|fall|autumn|winter))\b/giu,
+  /(?<=\b(?:in|at|near|from|to|outside|behind)\s)\p{Lu}[\p{L}'\u2019-]+(?:\s+\p{Lu}[\p{L}'\u2019-]+){0,3}/gu,
 ]
 
 // Day and month names are not people, apart from the few that also are (April, May, June, August).
@@ -213,36 +122,26 @@ const NOT_NAMES =
 const WORD = `(?!(?:${NOT_NAMES})s?\\b)\\p{Lu}[\\p{L}\\p{M}'\\u2019-]{1,60}`
 const PEOPLE: readonly RegExp[] = [
   new RegExp(
-    `\\b(?:Dr|Mr|Mrs|Ms|Mx|Prof|Rev|Judge|Officer|Aunt|Uncle)\\.?\\s{1,20}${WORD}(?:\\s{1,20}${WORD}){0,2}`,
+    `\\b(?:Dr|Mr|Mrs|Ms|Mx|Prof|Rev|Judge|Officer|Aunt|Uncle)\\.?\\s+${WORD}(?:\\s+${WORD}){0,2}`,
     "gu"
   ),
   /\b(?:mom|mum|mother|dad|father|wife|husband|partner|sister|brother|son|daughter|girlfriend|boyfriend|grandma|grandpa)\b/giu,
   // Two or three capitalised words together, or one that does not start a sentence.
-  new RegExp(
-    `${WORD}(?:\\s{1,20}(?:de|la|van|von|der|of)?\\s?${WORD}){1,2}`,
-    "gu"
-  ),
+  new RegExp(`${WORD}(?:\\s+(?:de|la|van|von|der|of)?\\s?${WORD}){1,2}`, "gu"),
   new RegExp(`(?<=[\\p{Ll}\\d,;:&]\\s)${WORD}`, "gu"),
   // A name alone on a line, as a greeting or a signature.
-  new RegExp(`(?<=^|\\n)\\s{0,8}${WORD}\\s{0,20},?\\s{0,20}(?=\\n|$)`, "gu"),
+  new RegExp(`(?<=^|\\n)\\s{0,8}${WORD}\\s*(?:,\\s*)?(?=\\n|$)`, "gu"),
 ]
 
 /** Only for words the text holds: an item may name hundreds of people. */
 function nameParts(names: readonly string[], text: string): RegExp[] {
   const folded = foldCase(text)
   const forms = names.flatMap((name) => {
-    const parts = foldText(name)
-      .split(/[^\p{L}\p{M}\p{N}'\u2019-]+/u)
-      .filter((part) => [...part].length >= 2)
-    return [parts.join(" "), ...parts]
+    const words = nameWords(name)
+    return [words.join(" "), ...words]
   })
-  const held = (part: string): boolean =>
-    part !== "" &&
-    part
-      .split(" ")
-      .every((word) => !PLAIN.test(word) || folded.includes(foldCase(word)))
   return [...new Set(forms)]
-    .filter(held)
+    .filter((part) => part !== "" && mayHold(folded, part.split(" ")))
     .map(
       (part) =>
         new RegExp(
@@ -252,14 +151,8 @@ function nameParts(names: readonly string[], text: string): RegExp[] {
     )
 }
 
-/**
- * Whether a text holds a password someone wrote down: what the password manager advice is shown
- * for. It answers yes or no and never hands the password on. A sign-in code that a site sent is
- * not one: it is gone in minutes.
- */
-export function holdsPassword(raw: string): boolean {
-  return saysPassword(foldText(raw))
-}
+/** Something found, of one kind. */
+type Mark = Span & { kind: HiddenKind }
 
 /** The kinds in the order a stretch is named when two of them cover it. */
 const FIRST: readonly HiddenKind[] = [
@@ -272,106 +165,114 @@ const FIRST: readonly HiddenKind[] = [
   "when",
 ]
 
-/** Where a detail stands. Places can overlap. */
-export type PrivatePlace = { kind: HiddenKind; from: number; to: number }
+/** Every guess of the kinds asked for, in one form of the text. They can overlap. */
+function guessesIn(text: string, options: MaskOptions): Mark[] {
+  const hidden = new Set<AccessHide>(options.hide)
+  const all = (kind: AccessHide, patterns: readonly RegExp[]): Mark[] =>
+    hidden.has(kind)
+      ? patterns.flatMap((pattern) =>
+          placesOf(text, pattern).map((place) => ({ ...place, kind }))
+        )
+      : []
+  const about = hidden.has("sensitive") ? termPattern(options.terms) : undefined
+  return [
+    about === undefined
+      ? []
+      : sentences(text)
+          .filter((part) => about.test(part.text))
+          .map((part) => ({
+            kind: "sensitive" as const,
+            start: part.at,
+            end: part.at + part.text.trimEnd().length,
+          })),
+    all("contact", CONTACT),
+    all("numbers", NUMBERS),
+    all("amounts", AMOUNTS),
+    all("when", WHEN),
+    all(
+      "people",
+      hidden.has("people") ? nameParts(options.names ?? [], text) : []
+    ),
+    all("people", PEOPLE),
+  ].flat()
+}
 
-/** Every detail of the kinds asked for, in the folded text. The broad finds can overlap. */
-function findMarks(
-  raw: string,
-  options: MaskOptions
-): { folded: Folded; broad: PrivatePlace[]; exact: Found[] } {
+/** Whether a stretch of a text stands whole in one of these. */
+function within(size: number, spans: readonly Span[]): (one: Span) => boolean {
+  // How far the furthest one that covers each character goes.
+  const reach = new Uint32Array(size)
+  for (const { start, end } of spans)
+    for (let i = start; i < end; i++) reach[i] = Math.max(reach[i] ?? 0, end)
+  return ({ start, end }) => (reach[start] ?? 0) >= end
+}
+
+/** All that is found in a text, in places of the folded one. */
+function findAll(raw: string, options: MaskOptions) {
   const folded = foldKeepingPlace(raw)
   const { text } = folded
-  const broad: PrivatePlace[] = []
-  const markAll = (kind: HiddenKind, patterns: readonly RegExp[]) => {
-    for (const { from, to } of spansOfAll(text, patterns))
-      broad.push({ kind, from, to })
-  }
-
-  const parts = sentences(text)
-  const secrets = findSecrets(
-    text,
-    foldText(options.under ?? ""),
-    parts,
-    spansOfAll(text, PLAIN_FIGURES)
-  )
-  for (const span of secrets) broad.push({ kind: "secret", ...span })
-
   const hidden = new Set<AccessHide>(options.hide)
-  const about = hidden.has("sensitive") ? termPattern(options.terms) : undefined
-  if (about !== undefined)
-    for (const part of parts)
-      if (about.test(part.text))
-        broad.push({
-          kind: "sensitive",
-          from: part.at,
-          to: part.at + part.text.trimEnd().length,
-        })
-  if (hidden.has("contact")) markAll("contact", CONTACT)
-  if (hidden.has("numbers")) markAll("numbers", NUMBERS)
-  if (hidden.has("amounts")) markAll("amounts", AMOUNTS)
-  if (hidden.has("when")) markAll("when", WHEN)
-  if (hidden.has("people"))
-    markAll("people", [...nameParts(options.names ?? [], text), ...PEOPLE])
-
+  const under = foldText(options.under ?? "")
   const find = exactFinder({
     hide: hidden,
     names: options.names ?? [],
     patterns: options.patterns ?? {},
   })
   // An amount is a kind of its own: with amounts shown, the digits of one are not a number.
-  const amounts = hidden.has("amounts")
-    ? []
-    : AMOUNTS.flatMap((pattern) =>
-        [...text.matchAll(pattern)].map(({ 0: match, index }) => ({
-          start: index,
-          end: index + match.length,
-        }))
-      )
-  const exact = joined([
-    ...find(text),
-    // Folding can join two things that stood apart, so the text as given is read too.
-    ...(text === raw
+  const inAmount = within(
+    text.length,
+    hidden.has("amounts")
       ? []
-      : find(raw).map((each) => ({
-          ...each,
-          ...folded.fold(each.start, each.end),
-        }))),
-    // Secrets are labelled only where nothing else in them has a finer label: their length is 0.
-    ...secrets.map(({ from, to }) => ({
-      start: from,
-      end: to,
-      label: "code" as const,
-      longest: 0,
-    })),
-  ]).filter(
-    ({ start, end, label }) =>
-      end > start &&
-      !(
-        LABEL_KIND[label] === "numbers" &&
-        amounts.some((amount) => amount.start <= start && end <= amount.end)
-      )
+      : AMOUNTS.flatMap((pattern) => placesOf(text, pattern))
   )
-  return { folded, broad, exact }
+  // Folding can join two things that stood apart, so the text as given is read too.
+  const both = <Place extends Span>(
+    read: (form: string) => Place[]
+  ): Place[] =>
+    text === raw
+      ? read(text)
+      : read(text).concat(
+          read(raw).map((each) => ({ ...each, ...folded.fold(each) }))
+        )
+  const exact = both(find)
+  return {
+    folded,
+    guesses: both((form) => guessesIn(form, options)),
+    secrets: both((form) => findSecrets(form, under)),
+    /** What has a label, whole; `more` is joined with what it overlaps. */
+    exact: (more: readonly Found[] = []) =>
+      joined([...exact, ...more]).filter(
+        (one) =>
+          one.end > one.start &&
+          !(LABEL_KIND[one.label] === "numbers" && inAmount(one))
+      ),
+  }
 }
 
-/** Every detail of the kinds asked for, with its place in the text as given. They can overlap. */
+/** Where a detail stands in the text as given. Places can overlap. */
+export type PrivatePlace = { kind: HiddenKind; from: number; to: number }
+
+/**
+ * Every detail of the kinds asked for, with its place in the text as given. No part of a password
+ * is given as anything else.
+ */
 export function privatePlaces(
   raw: string,
   options: MaskOptions
 ): PrivatePlace[] {
-  const { folded, broad, exact } = findMarks(raw, options)
-  return [
-    ...broad,
-    ...exact.map(({ start, end, label }) => ({
-      kind: LABEL_KIND[label],
-      from: start,
-      to: end,
-    })),
-  ].flatMap(({ kind, from, to }) => {
-    const { start, end } = folded.unfold(from, to)
-    return end > start ? [{ kind, from: start, to: end }] : []
-  })
+  const { folded, guesses, secrets, exact } = findAll(raw, options)
+  const inSecret = within(folded.text.length, secrets)
+  const places = new Map<string, PrivatePlace>()
+  for (const { kind, ...span } of [
+    ...secrets.map((each) => ({ ...each, kind: "secret" as const })),
+    ...guesses,
+    ...exact().map((each) => ({ ...each, kind: LABEL_KIND[each.label] })),
+  ]) {
+    if (span.end <= span.start || (kind !== "secret" && inSecret(span)))
+      continue
+    const { start: from, end: to } = folded.unfold(span)
+    places.set(`${kind} ${String(from)} ${String(to)}`, { kind, from, to })
+  }
+  return [...places.values()]
 }
 
 /** A stretch of a text that a reader does not get. `value` stays on the Mac. */
@@ -397,41 +298,44 @@ export function findPrivate(
   raw: string,
   options: MaskOptions
 ): { text: string; stretches: PrivateStretch[] } {
-  const { folded, broad, exact } = findMarks(raw, options)
+  const { folded, guesses, secrets, exact } = findAll(raw, options)
   const { text } = folded
-  const cover = new Array<HiddenKind | undefined>(text.length)
-  const mark = (kind: HiddenKind, from: number, to: number) => {
-    for (let i = from; i < to; i++) {
-      const held = cover[i]
-      if (held === undefined || FIRST.indexOf(kind) < FIRST.indexOf(held))
-        cover[i] = kind
-    }
+  // For each character, the rank of the first kind that covers it.
+  const cover = new Uint8Array(text.length).fill(FIRST.length)
+  const mark = ({ start, end }: Span, rank: number) => {
+    for (let i = start; i < end; i++)
+      if (rank < (cover[i] ?? 0)) cover[i] = rank
   }
-  for (const { kind, from, to } of broad) mark(kind, from, to)
-
+  for (const each of secrets) mark(each, FIRST.indexOf("secret"))
+  for (const each of guesses) mark(each, FIRST.indexOf(each.kind))
+  // Secrets are labelled only where nothing else in them has a finer label: their length is 0.
+  const whole = exact(
+    secrets.map((each) => ({ ...each, label: "code", longest: 0 }))
+  )
   // One of these is one stretch, of the first of the kinds that cover any of it.
-  const labels = new Array<number>(text.length).fill(0)
-  exact.forEach(({ start, end, label }, index) => {
-    mark(LABEL_KIND[label], start, end)
-    const kinds = new Set(cover.slice(start, end))
-    const first = FIRST.find((kind) => kinds.has(kind))
-    if (first !== undefined) mark(first, start, end)
-    labels.fill(index + 1, start, end)
+  const labels = new Uint32Array(text.length)
+  whole.forEach((each, index) => {
+    mark(each, FIRST.indexOf(LABEL_KIND[each.label]))
+    mark(
+      each,
+      cover.subarray(each.start, each.end).reduce((a, b) => Math.min(a, b))
+    )
+    labels.fill(index + 1, each.start, each.end)
   })
 
   const stretches: PrivateStretch[] = []
   for (let i = 0; i < text.length;) {
-    const kind = cover[i]
+    const kind = FIRST[cover[i] ?? FIRST.length]
     let end = i + 1
     while (
       end < text.length &&
-      cover[end] === kind &&
+      cover[end] === cover[i] &&
       labels[end] === labels[i]
     )
       end++
     if (kind !== undefined) {
-      const label = exact[(labels[i] ?? 0) - 1]?.label
-      const given = folded.unfold(i, end)
+      const label = whole[(labels[i] ?? 0) - 1]?.label
+      const given = folded.unfold({ start: i, end })
       stretches.push({
         at: i,
         kind,

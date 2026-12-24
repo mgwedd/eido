@@ -284,6 +284,7 @@ describe("cleanDetails", () => {
     ["at signs", "a@".repeat(20_000)],
     ["one name of many words", "A-".repeat(20_000)],
     ["apostrophes", "AB'".repeat(13_333)],
+    ["keys cut by signs that do not show", "sk-\u200B".repeat(10_000)],
   ])("answers forty thousand characters quickly: %s", (_, text) => {
     const names = Array.from({ length: 400 }, (_name, i) => ({
       type: "Person" as const,

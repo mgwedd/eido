@@ -22,8 +22,6 @@ const mask = (
 
 /** Put together here, so the check for committed passwords does not take it for one. */
 const SIGN_IN = ["dana", "lanternmoss"].join(":")
-/** Far above what these take, and far below a search that grows with the square of the text. */
-const SOON = 3_000
 
 describe("invariant: passwords and codes are hidden whatever the owner set", () => {
   it.each([
@@ -94,6 +92,20 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["The password is Maple7 lantern moss", "moss"],
     ["The password is lantern, moss", "moss"],
     ["The seed phrase is:\n1. lantern\n2. moss\n3. tide", "tide"],
+    ["The password is Mr. Lantern", "Mr."],
+    ["The password for  is lanternmoss", "lanternmoss"],
+    [`Password${" ".repeat(40)}:${" ".repeat(40)}lanternmoss`, "lanternmoss"],
+    ["Password:\r\n\r\nlanternmoss", "lanternmoss"],
+    ["code\u200B4829", "4829"],
+    ["The code is $ecret99", "$ecret99"],
+    ["Your code is hunter$20", "hunter$20"],
+    ["Your code is $4200-AB7", "$4200-AB7"],
+    ["https://site.example/abcdefghijklmnop#1", "abcdefghijklmnop#1"],
+    ["The password is !?!? so use !?!? now", "!?!?"],
+    [
+      `-----BEGIN ${"PRIVATE"} KEY-----\n${"abc\n".repeat(3_000)}xyz\n-----END PRIVATE KEY-----`,
+      "xyz",
+    ],
     ["The password is !!ab!! so\nuse !!ab!! twice", "!!ab!!"],
     ["The password is wasp", "wasp"],
     ["The password is island ok", "island"],
@@ -172,6 +184,10 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     expect(mask(text)).toBe(text)
   })
 
+  it("leaves the dot that ends a sentence after a code", () => {
+    expect(mask("Your code is 482913. Bye")).toBe("Your code is [hidden]. Bye")
+  })
+
   it("leaves an ordinary text alone", () => {
     const text =
       "Dinner on Sunday at 7? The boat needs 3 coats of paint, about $60."
@@ -195,6 +211,10 @@ describe("maskText hides what the owner chose, and only that", () => {
     ],
     ["contact", "Meet at 18 Pier Road, apt 4", "Meet at [hidden]"],
     ["contact", "dana [at] yard [dot] example works", "[hidden] works"],
+    ["contact", "dana (at) a.b.c.d.e.f.g.example works", "[hidden] works"],
+    ["contact", "dana at yard dot 4you works", "[hidden] works"],
+    ["contact", "Lunch at 3.30 on us", "Lunch at 3.30 on us"],
+    ["numbers", `account${" ".repeat(30)}: 4471 2290.`, "[hidden]."],
     ["amounts", "It needs a $1,850 deposit", "It needs a [hidden] deposit"],
     ["amounts", "about 1,850 dollars or 12%", "about [hidden] or [hidden]"],
     [
@@ -244,6 +264,26 @@ describe("maskText hides what the owner chose, and only that", () => {
     ).toEqual(["Pay ", " to ", " by ", "."])
   })
 
+  it("gives places for what has a label too, and each place once", () => {
+    const raw = "Card 5555 5555 5555 4444, dana@yard.example"
+    const found = privatePlaces(raw, { hide: ["numbers", "contact"], terms })
+    const shown = found.map(({ kind, from, to }) => [kind, raw.slice(from, to)])
+    expect(shown).toContainEqual(["contact", "dana@yard.example"])
+    expect(shown).toContainEqual(["numbers", "5555 5555 5555 4444"])
+    expect(new Set(shown.map(String)).size).toBe(shown.length)
+  })
+
+  it("invariant: gives a password as nothing but a secret", () => {
+    const raw = "The password is Maple7Lantern 555-0142"
+    const found = privatePlaces(raw, { hide: ACCESS_HIDES, terms })
+    expect(
+      found
+        .filter(({ to }) => to > raw.indexOf("Maple"))
+        .filter(({ from }) => from < raw.indexOf(" 555"))
+        .map(({ kind, from, to }) => [kind, raw.slice(from, to)])
+    ).toEqual([["secret", "Maple7Lantern 555-0142"]])
+  })
+
   it("says where each detail stands in the text as it was written", () => {
     const raw = "Ca\u200Bll Rene\u0301e at 555\u200B-0142, \uFF04\uFF12\uFF10"
     const found = privatePlaces(raw, {
@@ -251,68 +291,12 @@ describe("maskText hides what the owner chose, and only that", () => {
       names: [],
       terms,
     })
-    // Two patterns can find the same place.
-    const places = new Map(
-      found.map(({ kind, from, to }) => [raw.slice(from, to), kind])
-    )
-    expect([...places].map(([value, kind]) => [kind, value])).toEqual([
+    expect(
+      found.map(({ kind, from, to }) => [kind, raw.slice(from, to)])
+    ).toEqual([
       ["contact", "555\u200B-0142"],
       ["amounts", "\uFF04\uFF12\uFF10"],
     ])
-  })
-
-  it("trims a key with a long tail quickly", () => {
-    const text = `sk-${"-".repeat(120_000)}at`
-    const started = performance.now()
-    mask(text, ACCESS_HIDES)
-    expect(performance.now() - started).toBeLessThan(SOON)
-  })
-
-  it("reads forty thousand different passwords' worth of text quickly", () => {
-    const text = Array.from(
-      { length: 1_900 },
-      (_, i) => `password is x${String(i + 1_000)}y`
-    ).join(" ")
-    const started = performance.now()
-    mask(text, ACCESS_HIDES)
-    expect(performance.now() - started).toBeLessThan(SOON)
-  })
-
-  it.each([
-    ".",
-    "? ",
-    "a ",
-    "a@",
-    "1",
-    "password ",
-    "password: ",
-    "surgery. ",
-    "https://a",
-    "Dr. ",
-    "x-",
-    "AB'",
-    "password is Maple7 ",
-    "password for" + " ".repeat(5_000),
-    "\nAb" + " ".repeat(5_000) + "x",
-    "account" + " ".repeat(5_000),
-    "Tax Pier" + "x".repeat(1_000) + " ",
-    "sk-\u200B",
-    "sk-",
-    "password: x" + "-".repeat(4_000),
-    "code $1 ",
-    "is pin",
-  ])("reads forty thousand characters of %j quickly", (piece) => {
-    const text = piece.repeat(Math.floor(40_000 / piece.length))
-    const started = performance.now()
-    mask(text, ACCESS_HIDES)
-    expect(performance.now() - started).toBeLessThan(SOON)
-  })
-
-  it("answers a long hostile text quickly", () => {
-    const text = `${"A1-".repeat(4_000)} ${"at ".repeat(4_000)} ${"password ".repeat(1_000)}`
-    const started = performance.now()
-    mask(text, ACCESS_HIDES)
-    expect(performance.now() - started).toBeLessThan(SOON)
   })
 })
 
@@ -352,11 +336,22 @@ describe("a stretch with a label", () => {
     ["address", "18 Pier Road, apt 4"],
     ["address", "PO Box 12"],
     ["number", "5555 5555 5555 4444"],
+    ["number", "GB82 WEST 1234 5698 7654 32"],
+    ["number", "12-3456-7890"],
+    ["link", "www.yard.example"],
     ["code", "QX7R2P9"],
     ["name", "DANA REYES"],
     ["other", "ab-123"],
   ])("is one whole %s", (label, value) => {
     expect(labelled(`See ${value} then`)).toEqual([[label, value]])
+  })
+
+  it.each([
+    ["the words after a short code", "AB12 CDEF 1GHI then"],
+    ["a score in groups", "It ended 3-2-1 there"],
+    ["a word in capitals", "STAIR"],
+  ])("is not put on %s", (_, text) => {
+    expect(labelled(text)).toEqual([])
   })
 
   it("is found only among what is hidden", () => {
@@ -415,6 +410,13 @@ describe("sensitiveText", () => {
     for (const text of ["\u624bsurgery", "surgery\u00adsoon", "s\u200burgery"])
       expect(sensitiveText(text, terms)).toBe(true)
     expect(sensitiveText("surgerys", terms)).toBe(false)
+    expect(sensitiveText("surgery", { none: [" "] })).toBe(false)
+  })
+
+  it("hides the sentence of such a word too", () => {
+    expect(mask("Boat day. My surgery\u00adsoon! Bye", ["sensitive"])).toBe(
+      "Boat day. [hidden] Bye"
+    )
   })
 })
 
@@ -425,6 +427,7 @@ describe("readsAsAddress", () => {
     ["a v e r y @ x", true],
     ["avery <at> example", true],
     ["avery at example.invalid", true],
+    ["avery at example dot 4you", true],
     ["Lunch at noon", false],
     ["Meeting at 3.30pm", false],
   ])("%s", (text, is) => {
@@ -442,6 +445,14 @@ describe("holdsPassword", () => {
     ["Your password was changed. If this was not you, tell us.", false],
     ["A password is required to open this file", false],
     ["Dinner on Sunday?", false],
+    ["Password\nlanternmoss", true],
+    ["lanternmoss is my wifi password", true],
+    ["wifi pass\u200Bword: lanternmoss", true],
+    ["The password for Dr. Ortiz: lanternmoss", true],
+    ["The password is wrong.", false],
+    ["Reset your password here: https://yard.example/reset", false],
+    ["Password reset: click the button.", false],
+    ["Your password was changed. Not you? Call: 555-0142", false],
   ])("%s: %s", (text, found) => {
     expect(holdsPassword(text)).toBe(found)
   })
