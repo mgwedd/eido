@@ -61,6 +61,7 @@ describe("buildStackConfig in split mode", () => {
     expect(config.ports).toEqual({ web: 3000, core: 8789, gate: 9100 })
     expect(config.processes[0]?.env).toEqual({
       EIDO_TAILNET_HOST: HOST,
+      EIDO_WEB_DIST_DIR: ".next-live",
       EIDO_GATE_PHONE_HOST: "127.0.0.1",
       EIDO_GATE_PHONE_PORT: "9100",
     })
@@ -89,7 +90,10 @@ describe("buildStackConfig in split mode", () => {
     const config = buildStackConfig(input())
     expect(config.plane).toBe("single")
     expect(names(config)).toEqual(["gate", "core", "web"])
-    expect(config.processes[2]?.env).toEqual({ EIDO_TAILNET_HOST: HOST })
+    expect(config.processes[2]?.env).toEqual({
+      EIDO_TAILNET_HOST: HOST,
+      EIDO_WEB_DIST_DIR: ".next-live",
+    })
   })
 
   it("ignores EIDO_STACK_PLANE in its env: the plane generator still gets the gate and core", () => {

@@ -82,7 +82,20 @@ export type PidRecord = {
   pid: number
   marker: string
   mode: Mode
+  /** When the stack started it (epoch ms); absent in a file an older stack wrote. */
+  startedAt?: number
 }
+
+/** The clock can be set just after a boot, so a record this close to it is taken as started since. */
+const BOOT_SLACK_MS = 60_000
+
+/**
+ * Whether the record looks older than the last boot, so its pid may name something else now. A clock
+ * that was wrong at boot and set right later gives the same answer for a process that still runs, so
+ * this never overrules a live command line that carries the marker.
+ */
+const fromEarlierBoot = (record: PidRecord, bootedAt: number): boolean =>
+  record.startedAt !== undefined && record.startedAt < bootedAt - BOOT_SLACK_MS
 
 const NAMES: readonly string[] = ["gate", "core", "web"]
 
@@ -94,7 +107,10 @@ export function parsePidRecord(text: string): PidRecord | undefined {
     return undefined
   }
   if (typeof value !== "object" || value === null) return undefined
-  const { name, pid, marker, mode } = value as Record<string, unknown>
+  const { name, pid, marker, mode, startedAt } = value as Record<
+    string,
+    unknown
+  >
   if (
     typeof name !== "string" ||
     !NAMES.includes(name) ||
@@ -106,7 +122,15 @@ export function parsePidRecord(text: string): PidRecord | undefined {
     (mode !== "dev" && mode !== "prod")
   )
     return undefined
-  return { name: name as ProcessName, pid, marker, mode }
+  return {
+    name: name as ProcessName,
+    pid,
+    marker,
+    mode,
+    ...(typeof startedAt === "number" && Number.isFinite(startedAt)
+      ? { startedAt }
+      : {}),
+  }
 }
 
 export type Signal = "SIGTERM" | "SIGKILL"
@@ -120,6 +144,8 @@ export type StopDeps = {
   groupAlive?: (pid: number) => boolean
   /** Process-control adapter. Overrides signalGroup and groupAlive when supplied. */
   control?: Pick<ProcessControl, "isAlive" | "stop" | "kill">
+  /** When the machine booted (epoch ms). */
+  bootedAt: () => number
   clock: Clock
 }
 
@@ -147,7 +173,8 @@ async function waitGone(
 /**
  * Stops the process group a pid file names: SIGTERM, then SIGKILL after the grace period (or taskkill
  * on win32). A pid whose command line no longer carries the marker belongs to something else now and
- * is left alone. A group whose leader is gone but whose children remain is still stopped.
+ * is left alone. A group whose leader is gone but whose children remain is still stopped, unless the
+ * record is from before the last boot: no command line is left to tell whose group it is.
  */
 export async function stopRecord(
   record: PidRecord,
@@ -160,6 +187,7 @@ export async function stopRecord(
   const args = await deps.argsOf(record.pid)
   if (args === undefined) {
     if (!(await isAlive())) return "not running"
+    if (fromEarlierBoot(record, deps.bootedAt())) return "not ours"
   } else if (!args.includes(record.marker)) {
     return "not ours"
   }
