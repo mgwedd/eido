@@ -18,8 +18,11 @@ import { passSettings } from "./settings"
 // stand in for each other: once a vendor is read from the manager, a failure there means no key,
 // not an older one.
 
-/** The same rule as a key typed on the settings page: printable, no spaces. */
-const API_KEY = /^[!-~]{8,512}$/
+/**
+ * The same rule as a key typed on the settings page, printable and no spaces, and never the seed
+ * of a sign-in code, which a manager can keep in a field beside a key.
+ */
+const API_KEY = /^(?!otpauth:)[!-~]{8,512}$/i
 
 type CheckStatus = GatePassCheck["results"][number]["status"]
 

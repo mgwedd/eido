@@ -67,8 +67,9 @@ export function parseBitwardenServer(env: Env): BitwardenServer {
   const value = env[BWS_SERVER_URL_ENV] ?? ""
   if (value === "")
     return { hosts: ["api.bitwarden.com", "identity.bitwarden.com"] }
-  // pf opens 443 only, so a port is refused here and not left to time out.
-  if (!new RegExp(`^https://(?:${LABEL}\\.)+${LABEL}/?$`).test(value))
+  // pf opens 443 only, so a port is refused here and not left to time out. The last label starts
+  // with a letter, which no spelling of an IP address does.
+  if (!new RegExp(`^https://(?:${LABEL}\\.)+[a-z][a-z0-9-]*/?$`).test(value))
     throw new Error(
       `${BWS_SERVER_URL_ENV} must be https:// and a host name, with no port or path, not ${JSON.stringify(value)}`
     )

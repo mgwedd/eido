@@ -47,6 +47,8 @@ export function fakeCommand(
   const script = `#!${process.execPath}
 const fs = require("node:fs")
 const args = process.argv.slice(2)
+// macOS adds this to every process.
+delete process.env.__CF_USER_TEXT_ENCODING
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, env: process.env }) + "\\n")
 const token = process.env[${JSON.stringify(tokenEnv)}]
 const answer = JSON.parse(fs.readFileSync(${JSON.stringify(answers)}, "utf8"))[args.join(" ")]

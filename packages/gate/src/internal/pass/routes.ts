@@ -26,11 +26,15 @@ export type PassRouteState = {
   db: DatabaseSync
   vault?: Vault
   webAuthn?: WebAuthnConfig
-  /** The managers whose pinned command can run. */
+  /** A reader for each manager; undefined without a vault. */
   pass?: PassReaders
-  /** The managers the Mac names a command for, to tell "not set up" from "refused". */
-  passConfigured?: readonly PassManager[]
+  /** Whether each manager's pinned command can run; one that is absent is not set up. */
+  passCommands?: PassCommandStates
 }
+
+export type PassCommandStates = Readonly<
+  Partial<Record<PassManager, "ready" | "refused">>
+>
 
 const NAMES: Readonly<Record<PassManager, string>> = {
   proton_pass: "Proton Pass",
@@ -64,11 +68,7 @@ export async function getPass(state: PassRouteState): Promise<Reply> {
     verified = false
   }
   const command = (manager: PassManager) =>
-    state.pass?.[manager] !== undefined
-      ? "ready"
-      : state.passConfigured?.includes(manager) === true
-        ? "refused"
-        : "not_set_up"
+    state.passCommands?.[manager] ?? "not_set_up"
   try {
     const body: GatePassView = {
       commands: {
@@ -88,6 +88,21 @@ export async function getPass(state: PassRouteState): Promise<Reply> {
   }
 }
 
+/** Another manager starts with a token of its own: the last one's is deleted when it is signed. */
+function switchesWithoutToken(
+  state: PassRouteState,
+  settings: GatePassSettings
+): boolean {
+  if (settings.token !== "keep") return false
+  try {
+    return managerOf(passSettings.approved(state.db)) !== managerOf(settings)
+  } catch {
+    // Settings that do not verify name no manager to switch from.
+    return false
+  }
+}
+const NEEDS_TOKEN = "another password manager needs its own access token"
+
 /** `POST /pass/prepare`: parses the whole replacement and returns the ceremony the passkey signs. */
 export async function preparePassRoute(
   request: GateRequest,
@@ -97,6 +112,8 @@ export async function preparePassRoute(
   if (!parsed.ok) return parsed.reply
   try {
     const { value, ...ceremony } = passSettings.prepare(state.db, parsed.value)
+    if (switchesWithoutToken(state, value))
+      return apiError(400, "invalid_request", NEEDS_TOKEN)
     const body: GatePassPrepared = {
       ...ceremony,
       purpose: "policy.set",
@@ -137,6 +154,8 @@ export async function completePassRoute(
       "invalid_request",
       "a token is sent exactly when the settings set one"
     )
+  if (switchesWithoutToken(state, settings))
+    return apiError(400, "invalid_request", NEEDS_TOKEN)
   const manager = managerOf(settings)
   if (token !== undefined && !token.startsWith(TOKEN_START[manager]))
     return apiError(
@@ -165,7 +184,7 @@ export async function completePassRoute(
       if (!kept) await state.vault.delete(key)
       else if (token !== undefined) await state.vault.set(key, token)
       // The next read signs in with the new token, and a removed one leaves no session behind.
-      if (!kept || token !== undefined) await state.pass?.[other]?.forget()
+      if (!kept || token !== undefined) await state.pass?.[other].forget()
     }
   } catch {
     // The page reads `tokenSet` again, so the owner sees what the vault holds now.

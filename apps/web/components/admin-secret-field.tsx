@@ -6,6 +6,7 @@ import * as React from "react"
 import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
+import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 import type { SecretResult } from "@/lib/admin/connectors"
 
 /**
@@ -124,17 +125,12 @@ export function AdminSecretField({
     <form className="flex flex-col gap-3" onSubmit={submit}>
       {children}
       <Field>
+        <SavedAs name={`eido ${label.toLowerCase()}`} />
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         <Input
           ref={input}
           id={id}
-          type="password"
-          autoComplete="new-password"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          data-1p-ignore
-          data-lpignore="true"
+          {...SECRET_INPUT}
           disabled={busy !== "none"}
         />
       </Field>

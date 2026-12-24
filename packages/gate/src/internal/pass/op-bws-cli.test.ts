@@ -51,7 +51,11 @@ unix("1Password", () => {
   const REFERENCE = { shareId: "vault1", itemId: "item1", field: "credential" }
   const READ = "read --no-newline op://vault1/item1/credential"
   const VAULTS = "vault list --format=json"
-  const ITEMS = "item list --format=json"
+  const ITEMS = "item list --vault=vault1 --format=json"
+  const IN_VAULT = JSON.stringify([
+    { id: "vault1", name: "eido" },
+    { name: "odd" },
+  ])
 
   beforeEach(async () => {
     fake = fakeCommand("op", "OP_SERVICE_ACCOUNT_TOKEN", FAKE_OP_TOKEN)
@@ -76,9 +80,7 @@ unix("1Password", () => {
   it("is told only what it needs: the token, its own directory, no desktop app and no cache", async () => {
     vi.stubEnv("OP_CONNECT_TOKEN", "from the gate")
     await reader.read(REFERENCE, "why")
-    const { __CF_USER_TEXT_ENCODING: _macOnly, ...env } =
-      fake.calls()[0]?.env ?? {}
-    expect(env).toEqual({
+    expect(fake.calls()[0]?.env).toEqual({
       HOME: sessionDir,
       OP_CONFIG_DIR: sessionDir,
       OP_SERVICE_ACCOUNT_TOKEN: FAKE_OP_TOKEN,
@@ -112,20 +114,19 @@ unix("1Password", () => {
 
   it("lists titles with the field each kind of item keeps a key in", async () => {
     fake.setAnswers({
+      [VAULTS]: IN_VAULT,
       [ITEMS]: JSON.stringify([
         {
           id: "item1",
           title: "OpenAI",
           category: "API_CREDENTIAL",
-          vault: { id: "vault1", name: "eido" },
         },
         {
           id: "item2",
           title: " ",
           category: "LOGIN",
-          vault: { id: "vault1", name: "eido" },
         },
-        { id: "item3", title: "in no vault" },
+        { title: "with no id" },
       ]),
     })
     expect(await reader.items()).toEqual({
@@ -148,10 +149,10 @@ unix("1Password", () => {
     })
   })
 
-  it.each(["{", "{}", '[{"id":"a b","vault":{"id":"v"}}]'])(
+  it.each(["{", "{}", '[{"id":"a b"}]'])(
     "refuses the list %s",
     async (reply) => {
-      fake.setAnswers({ [ITEMS]: reply })
+      fake.setAnswers({ [VAULTS]: IN_VAULT, [ITEMS]: reply })
       expect(await failure(reader.items())).toBe("not_readable")
     }
   )
@@ -203,9 +204,10 @@ unix("Bitwarden", () => {
     vi.stubEnv("BWS_PROFILE", "from the gate")
     expect(await reader.read(REFERENCE, "why")).toBe(SECRET)
     expect(fake.calls().map((call) => call.args.join(" "))).toEqual([GET])
-    const { __CF_USER_TEXT_ENCODING: _macOnly, ...env } =
-      fake.calls()[0]?.env ?? {}
-    expect(env).toEqual({ HOME: sessionDir, BWS_ACCESS_TOKEN: FAKE_BWS_TOKEN })
+    expect(fake.calls()[0]?.env).toEqual({
+      HOME: sessionDir,
+      BWS_ACCESS_TOKEN: FAKE_BWS_TOKEN,
+    })
   })
 
   it("signs in to the server the owner named", async () => {

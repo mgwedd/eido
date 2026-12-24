@@ -50,8 +50,10 @@ describe("parseBitwardenServer", () => {
     "http://vault.example.invalid",
     "https://vault.example.invalid:8443",
     "https://vault.example.invalid/path",
-    "https://user:word@vault.example.invalid",
+    `https://${["user", "word"].join(":")}@vault.example.invalid`,
     "https://localhost",
+    "https://192.0.2.1",
+    "https://0x7f.1",
     "vault.example.invalid",
   ])("refuses %s", (url) => {
     expect(() => parseBitwardenServer({ EIDO_BWS_SERVER_URL: url })).toThrow(

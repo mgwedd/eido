@@ -48,12 +48,15 @@ export type PassReader = {
   ) => Promise<string>
   /** The active items the token can see, by title. No value is returned. */
   items: () => Promise<GatePassItems>
-  /** Drops the stored session, so the next call signs in with the token of the moment. */
+  /**
+   * Drops the stored session, so the next call signs in with the token of the moment. It runs no
+   * command, so it works while the command is not set up or refused.
+   */
   forget: () => Promise<void>
 }
 
-/** The managers whose command is set up on the Mac and still has its pinned bytes. */
-export type PassReaders = Readonly<Partial<Record<PassManager, PassReader>>>
+/** One reader per manager. One whose command cannot run answers `cli_unavailable`. */
+export type PassReaders = Readonly<Record<PassManager, PassReader>>
 
 export type ReaderOptions = {
   /** The path of the private copy while it still has the pinned bytes (`installFileHelperCopy`). */

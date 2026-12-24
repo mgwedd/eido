@@ -213,7 +213,7 @@ describe("the vendor keys", () => {
     })
     const field = () =>
       [...container.querySelectorAll("input")].find(
-        (input) => input.type === "text" || input.getAttribute("type") === null
+        (input) => input.type === "text" && !input.readOnly
       ) ?? null
     type(field(), "")
     expect(button("Sign and save").disabled).toBe(true)
@@ -299,6 +299,34 @@ describe("choosing the manager", () => {
     expect(sent(calls, "/pass/complete")).toMatchObject([
       { settings, token: OP_TOKEN },
     ])
+  })
+
+  test("shows what is signed after the gate took the signature but not the token", async () => {
+    const after: GatePassView = {
+      ...EMPTY,
+      commands: READY,
+      settings: { manager: "onepassword", token: "set", keys: [] },
+    }
+    const before: GatePassView = {
+      ...WITH_TOKEN,
+      commands: READY,
+      settings: { ...WITH_TOKEN.settings, keys: [LUMO] },
+    }
+    const views = [before, after]
+    await open(before, {
+      "/pass": () => json(200, views.shift() ?? after),
+      "/pass/complete": json(503, {
+        code: "unavailable",
+        message: "the vault did not take the change",
+      }),
+    })
+    type(manager(), "onepassword")
+    type(tokenField(), OP_TOKEN)
+    await press("Sign and save token")
+    expect(text()).toContain("the vault did not take the change")
+    expect(text()).not.toContain("eido reads Proton Pass now.")
+    expect(button("Choose from 1Password").disabled).toBe(true)
+    expect(text()).not.toContain("Lumo API")
   })
 
   test("shows a Bitwarden secret with no field to choose", async () => {

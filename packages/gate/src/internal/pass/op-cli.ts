@@ -1,6 +1,5 @@
 import {
   commandRunner,
-  isRecord,
   itemList,
   json,
   oneValue,
@@ -8,7 +7,7 @@ import {
   passTokenKey,
   records,
 } from "./reader"
-import type { PassReader, ReaderOptions } from "./reader"
+import type { FoundItem, PassReader, ReaderOptions } from "./reader"
 
 // 1Password, through its command `op` and a service account (ADR 0021). A service account reads
 // only the vaults it was made with, never the owner's Personal or Private one. `op` keeps no
@@ -54,26 +53,38 @@ export function createOpCli(options: ReaderOptions): PassReader {
         )
       ),
 
+    // Vault by vault: `op item` wants one named when a service account can read several.
     items: () =>
-      queued(async () =>
-        itemList(
-          records(json(await command(["item", "list", "--format=json"]))).map(
-            (item) => {
-              const inVault = isRecord(item["vault"]) ? item["vault"] : {}
-              return {
-                shareId: inVault["id"],
-                itemId: item["id"],
-                vault: inVault["name"],
-                title: item["title"],
-                field:
-                  item["category"] === "API_CREDENTIAL"
-                    ? "credential"
-                    : "password",
-              }
-            }
-          )
-        )
-      ),
+      queued(async () => {
+        const found: FoundItem[] = []
+        for (const inVault of records(
+          json(await command(["vault", "list", "--format=json"]))
+        )) {
+          const shareId = inVault["id"]
+          if (typeof shareId !== "string") continue
+          for (const item of records(
+            json(
+              await command([
+                "item",
+                "list",
+                `--vault=${shareId}`,
+                "--format=json",
+              ])
+            )
+          ))
+            found.push({
+              shareId,
+              itemId: item["id"],
+              vault: inVault["name"],
+              title: item["title"],
+              field:
+                item["category"] === "API_CREDENTIAL"
+                  ? "credential"
+                  : "password",
+            })
+        }
+        return itemList(found)
+      }),
 
     forget,
   }

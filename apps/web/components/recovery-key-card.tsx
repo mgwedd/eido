@@ -103,7 +103,6 @@ function RecoveryKeyCard({
 
           {/* Sending a form with a new password in it is what makes a manager offer to save it. */}
           <form
-            method="post"
             aria-label="Save in your password manager"
             className="flex flex-col gap-2"
             onSubmit={(event) => {

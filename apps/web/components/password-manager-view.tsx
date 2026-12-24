@@ -20,6 +20,7 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
+import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import { outcomeMessage, type SettingsProposalState } from "@/lib/ask-settings"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
@@ -156,19 +157,14 @@ function TokenCard({
             </p>
           ) : null}
           <Field data-invalid={problem !== null || undefined}>
+            <SavedAs name={`eido ${words.name} token`} />
             <FieldLabel htmlFor={`${id}-token`}>
               {tokenSet ? "New access token" : "Access token"}
             </FieldLabel>
             <Input
               ref={input}
               id={`${id}-token`}
-              type="password"
-              autoComplete="new-password"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              data-1p-ignore
-              data-lpignore="true"
+              {...SECRET_INPUT}
               disabled={busy}
               aria-invalid={problem !== null || undefined}
             />
@@ -553,6 +549,7 @@ function usePasswordManager() {
   >({ status: "loading" })
   const [now] = React.useState(() => Date.now())
   const [manager, setManager] = React.useState<PassManager | null>(null)
+  const signed = React.useRef<string | null>(null)
   const [draft, setDraft] = React.useState<PassDraft>({})
   const [items, setItems] = React.useState<readonly PassItem[] | null>(null)
   const [results, setResults] = React.useState<
@@ -572,7 +569,11 @@ function usePasswordManager() {
           return
         }
         if (next.status === "ready") {
-          setDraft(draftFromSettings(next.view.settings))
+          const now = JSON.stringify(next.view.settings)
+          // The picks stay after a change that was not signed, and go with the settings they were for.
+          if (now !== signed.current)
+            setDraft(draftFromSettings(next.view.settings))
+          signed.current = now
           setManager((shown) => shown ?? firstManager(next.view))
         }
         setLoad(next)
@@ -596,7 +597,8 @@ function usePasswordManager() {
     const outcome = await signPass(settings, readToken)
     show(signingNotice(outcome))
     setBusy(false)
-    if (outcome.status === "saved") setAttempt((n) => n + 1)
+    // A refusal can come after the signature was taken, when the vault did not answer.
+    if (outcome.status !== "cancelled") setAttempt((n) => n + 1)
   }
 
   /** Runs a read that may ask for the passkey, and shows why when it did not work. */
@@ -638,6 +640,8 @@ function usePasswordManager() {
     },
     onSaveToken: async (readToken: () => string, expiresOn: string) => {
       if (manager === null) return
+      // Another token can see other items.
+      setItems(null)
       await sign(
         {
           manager,

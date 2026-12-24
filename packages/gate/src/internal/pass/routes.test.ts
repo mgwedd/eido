@@ -3,7 +3,7 @@ import {
   validateGatePassPrepared,
   validateGatePassView,
 } from "@eido/schemas"
-import type { GatePassSettings } from "@eido/schemas"
+import type { GatePassSettings, PassManager } from "@eido/schemas"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -30,6 +30,7 @@ import {
 import { createOpCli } from "./op-cli"
 import { createPassCli } from "./pass-cli"
 import { passTokenKey } from "./reader"
+import type { PassReaders } from "./reader"
 import {
   completePassRoute,
   getPass,
@@ -92,20 +93,31 @@ beforeEach(() => {
     db: env.db,
     vault,
     webAuthn: WEBAUTHN,
-    passConfigured: ["proton_pass"],
-    pass: {
-      proton_pass: createPassCli({
-        binary: () => Promise.resolve(fake.path),
-        vault,
-        sessionDir: join(fake.dir, "session"),
-      }),
-    },
+    passCommands: { proton_pass: "ready" },
+    pass: readers(),
   }
 })
 afterEach(() => {
   env.cleanup()
   fake.cleanup()
 })
+
+/** Proton Pass from the stand-in; the others have no command until a test sets one up. */
+function readers(
+  binaries: Partial<Record<PassManager, string>> = { proton_pass: fake.path }
+): PassReaders {
+  const options = (manager: PassManager) => ({
+    binary: () => Promise.resolve(binaries[manager]),
+    vault,
+    sessionDir: sessionOf(manager),
+  })
+  return {
+    proton_pass: createPassCli(options("proton_pass")),
+    onepassword: createOpCli(options("onepassword")),
+    bitwarden: createBwsCli({ ...options("bitwarden"), server: {} }),
+  }
+}
+const sessionOf = (manager: PassManager) => join(fake.dir, manager, "session")
 
 /** Prepares and signs `settings` as the phone does, sending `token` beside them. */
 async function sign(
@@ -163,9 +175,9 @@ describe("before the owner signs anything", () => {
       verified: true,
       settings: { token: "keep", keys: [] },
     })
-    delete state.pass
+    state.passCommands = { proton_pass: "refused" }
     expect((await view()).commands.proton_pass).toBe("refused")
-    delete state.passConfigured
+    delete state.passCommands
     expect((await view()).commands.proton_pass).toBe("not_set_up")
   })
 })
@@ -322,8 +334,10 @@ describe("a vendor read from Pass", () => {
   it("never falls back to the key in the vault", async () => {
     fake.setFields({})
     expect(await vendorKey(state, "lumo")).toBeUndefined()
-    fake.setFields({ "share-1/item-1/password": "two words" })
-    expect(await vendorKey(state, "lumo")).toBeUndefined()
+    for (const value of ["two words", "otpauth://totp/x?secret=ABCDEFGH"]) {
+      fake.setFields({ "share-1/item-1/password": value })
+      expect(await vendorKey(state, "lumo")).toBeUndefined()
+    }
     delete state.pass
     expect(await vendorKey(state, "lumo")).toBeUndefined()
   })
@@ -371,7 +385,7 @@ describe("a vendor read from Pass", () => {
     expect(listed.status).toBe(200)
     expect(JSON.stringify(listed.body)).not.toContain(SECRET)
     await vault.set(PASS_TOKEN_KEY, "pst_other::0123456789")
-    await state.pass?.proton_pass?.forget()
+    await state.pass?.proton_pass.forget()
     expect(await passItemsRoute(state)).toEqual({
       status: 503,
       body: {
@@ -404,16 +418,8 @@ describe("another password manager", () => {
     op.setAnswers({
       "read --no-newline op://vault1/item1/credential": OLD_KEY,
       "vault list --format=json": "[]",
-      "item list --format=json": "[]",
     })
-    state.pass = {
-      ...state.pass,
-      onepassword: createOpCli({
-        binary: () => Promise.resolve(op.path),
-        vault,
-        sessionDir: join(op.dir, "session"),
-      }),
-    }
+    state.pass = readers({ proton_pass: fake.path, onepassword: op.path })
   })
   afterEach(() => {
     op.cleanup()
@@ -424,10 +430,10 @@ describe("another password manager", () => {
     async () => {
       await sign(SET, FAKE_TOKEN)
       expect(await vendorKey(state, "lumo")).toBe(SECRET)
-      expect(existsSync(join(fake.dir, "session"))).toBe(true)
+      expect(existsSync(sessionOf("proton_pass"))).toBe(true)
       expect(status(await sign(OP, FAKE_OP_TOKEN))).toBe(200)
       expect(await vault.get(PASS_TOKEN_KEY)).toBeUndefined()
-      expect(existsSync(join(fake.dir, "session"))).toBe(false)
+      expect(existsSync(sessionOf("proton_pass"))).toBe(false)
       expect(await vendorKey(state, "openai")).toBe(OLD_KEY)
       const before = fake.calls().length
       expect(await vendorKey(state, "lumo")).toBeUndefined()
@@ -437,9 +443,43 @@ describe("another password manager", () => {
     }
   )
 
+  unixIt(
+    "leaves no session of the last one behind, even when its command can no longer run",
+    async () => {
+      await sign(SET, FAKE_TOKEN)
+      await vendorKey(state, "lumo")
+      state.pass = readers({ onepassword: op.path })
+      await sign(OP, FAKE_OP_TOKEN)
+      expect(existsSync(sessionOf("proton_pass"))).toBe(false)
+      expect(
+        await vault.get({
+          connector: "proton-pass",
+          kind: "password",
+          client: "read",
+        })
+      ).toBeUndefined()
+    }
+  )
+
+  it("needs its own token: a change that keeps one is refused before it is signed", async () => {
+    await sign(SET, FAKE_TOKEN)
+    const reply = await preparePassRoute(
+      request({ ...OP, token: "keep" }),
+      state
+    )
+    expect(reply).toEqual({
+      status: 400,
+      body: {
+        code: "invalid_request",
+        message: "another password manager needs its own access token",
+      },
+    })
+    expect(await vault.get(PASS_TOKEN_KEY)).toBe(FAKE_TOKEN)
+  })
+
   it("never reads with another manager's command when its own is missing", async () => {
     await sign(SET, FAKE_TOKEN)
-    delete state.pass
+    state.pass = readers()
     await sign(OP, FAKE_OP_TOKEN)
     expect(await vendorKey(state, "openai")).toBeUndefined()
     expect((await passCheckRoute(state)).body).toEqual({
@@ -500,14 +540,7 @@ describe("another password manager", () => {
           value: SECRET,
         }),
       })
-      state.pass = {
-        bitwarden: createBwsCli({
-          binary: () => Promise.resolve(bws.path),
-          vault,
-          sessionDir: join(bws.dir, "session"),
-          server: {},
-        }),
-      }
+      state.pass = readers({ bitwarden: bws.path })
       const settings: GatePassSettings = {
         manager: "bitwarden",
         token: "set",

@@ -123,7 +123,7 @@ async function render(ui: React.ReactNode) {
 
 async function type(value: string) {
   const input = container.querySelector<HTMLInputElement>(
-    "input[name=password]"
+    "input[autocomplete$='password']"
   )
   if (input === null) throw new Error("no input")
   await act(async () => {
@@ -244,10 +244,9 @@ describe("RecoveryKeyCard", () => {
       "Accept the offer to save. If your password manager made none, copy the key and add it there yourself."
     )
     await type("something else")
-    expect(form?.querySelector("input[name=password]")).toHaveProperty(
-      "value",
-      KEY
-    )
+    expect(
+      form?.querySelector("input[autocomplete$='password']")
+    ).toHaveProperty("value", KEY)
   })
 
   it("does not take pressing Save as proof that the key was saved", async () => {
@@ -323,7 +322,8 @@ describe("RecoverView", () => {
   it("lets a password manager fill the key, and shows it only when asked", async () => {
     setup(start(() => json(200, recoveryFixtures.pending)))
     await render(<RecoverView />)
-    const field = () => container.querySelector("input[name=password]")
+    const field = () =>
+      container.querySelector("input[autocomplete$='password']")
     expect(field()?.getAttribute("autocomplete")).toBe("current-password")
     expect(field()?.hasAttribute("data-1p-ignore")).toBe(false)
     expect(
@@ -352,10 +352,9 @@ describe("RecoverView", () => {
     await type(KEY)
     await submit()
     expect(alertText()).toBe("Key not accepted. Check the key and try again.")
-    expect(container.querySelector("input[name=password]")).toHaveProperty(
-      "value",
-      KEY
-    )
+    expect(
+      container.querySelector("input[autocomplete$='password']")
+    ).toHaveProperty("value", KEY)
     expect(button("Start recovery")?.disabled).toBe(false)
   })
 

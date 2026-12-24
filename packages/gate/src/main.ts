@@ -144,11 +144,8 @@ import type { PassCommands } from "./internal/pass/install"
 import { createBwsCli } from "./internal/pass/bws-cli"
 import { createOpCli } from "./internal/pass/op-cli"
 import { createPassCli } from "./internal/pass/pass-cli"
-import type {
-  PassReader,
-  PassReaders,
-  ReaderOptions,
-} from "./internal/pass/reader"
+import type { PassReaders } from "./internal/pass/reader"
+import type { PassCommandStates } from "./internal/pass/routes"
 import { vendorKey } from "./internal/pass/vendor-keys"
 import { createDriveReader } from "./internal/proton-drive/reader"
 import type { DriveReader } from "./internal/proton-drive/reader"
@@ -1144,32 +1141,36 @@ export async function runGate(
     // Policy is read through the getter, so only routes that use it are denied while a gate that
     // started locked waits for its checkpoint to verify.
     const gate = runningGate()
-    const passReader = (
-      manager: PassManager,
-      create: (options: ReaderOptions) => PassReader
-    ): PassReaders => {
-      const copy = passCopies.get(manager)
-      return copy === undefined || secretVault === undefined
-        ? {}
+    // A manager with no copy still has its reader, which can run nothing but can drop a session.
+    const readerOptions = (manager: PassManager, vault: Vault) => ({
+      binary: async () => passCopies.get(manager)?.verified(),
+      vault,
+      sessionDir: join(config.dataDir, PASS_DIRS[manager], "session"),
+    })
+    const pass: PassReaders | undefined =
+      secretVault === undefined
+        ? undefined
         : {
-            [manager]: create({
-              binary: () => copy.verified(),
-              vault: secretVault,
-              sessionDir: join(config.dataDir, PASS_DIRS[manager], "session"),
+            proton_pass: createPassCli(
+              readerOptions("proton_pass", secretVault)
+            ),
+            onepassword: createOpCli(readerOptions("onepassword", secretVault)),
+            bitwarden: createBwsCli({
+              ...readerOptions("bitwarden", secretVault),
+              server:
+                config.bitwardenServerUrl === undefined
+                  ? {}
+                  : { url: config.bitwardenServerUrl },
             }),
           }
-    }
-    const bitwardenServer =
-      config.bitwardenServerUrl === undefined
-        ? {}
-        : { url: config.bitwardenServerUrl }
-    const pass: PassReaders = {
-      ...passReader("proton_pass", createPassCli),
-      ...passReader("onepassword", createOpCli),
-      ...passReader("bitwarden", (options) =>
-        createBwsCli({ ...options, server: bitwardenServer })
-      ),
-    }
+    const passCommands: PassCommandStates = Object.fromEntries(
+      PASS_MANAGER_NAMES.filter(
+        (manager) => config.passCommands?.[manager] !== undefined
+      ).map((manager) => [
+        manager,
+        passCopies.has(manager) ? "ready" : "refused",
+      ])
+    )
     // Starts no process until a signed folder is read (ADR 0022).
     drive =
       secretVault === undefined
@@ -1186,7 +1187,7 @@ export async function runGate(
           {
             db: gate.db,
             ...(secretVault === undefined ? {} : { vault: secretVault }),
-            pass,
+            ...(pass === undefined ? {} : { pass }),
           },
           vendor
         ),
@@ -1202,10 +1203,8 @@ export async function runGate(
       ...(google === undefined ? {} : { google }),
       ...(secretVault === undefined ? {} : { vault: secretVault }),
       ...(bridge === undefined ? {} : { bridge }),
-      pass,
-      passConfigured: PASS_MANAGER_NAMES.filter(
-        (manager) => config.passCommands?.[manager] !== undefined
-      ),
+      ...(pass === undefined ? {} : { pass }),
+      passCommands,
       ...(driveReader === undefined ? {} : { drive: driveReader }),
       fileHelper: nativeFiles,
       files: fileReads,

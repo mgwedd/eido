@@ -136,6 +136,9 @@ export function createPassCli(options: ReaderOptions): PassReader {
         return itemList(found)
       }),
 
-    forget,
+    forget: async () => {
+      await forget()
+      await vault.delete(PASS_SESSION_KEY)
+    },
   }
 }

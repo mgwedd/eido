@@ -10,6 +10,7 @@ import {
   InputGroupInput,
 } from "@eido/ui/components/input-group"
 import { Label } from "@eido/ui/components/label"
+import { SavedAs } from "@/components/secret-input"
 import { RECOVERY_KEY_ACCOUNT } from "@/lib/recovery"
 
 /**
@@ -30,15 +31,7 @@ function RecoveryKeyField({
   const [shown, setShown] = React.useState(false)
   return (
     <div className="flex flex-col gap-2">
-      <input
-        type="text"
-        name="username"
-        autoComplete="username"
-        value={RECOVERY_KEY_ACCOUNT}
-        readOnly
-        aria-hidden
-        className="hidden"
-      />
+      <SavedAs name={RECOVERY_KEY_ACCOUNT} />
       <Label htmlFor={id}>
         {purpose === "save" ? "For your password manager" : "Recovery key"}
       </Label>
@@ -46,7 +39,6 @@ function RecoveryKeyField({
         <InputGroupInput
           {...input}
           id={id}
-          name="password"
           type={shown ? "text" : "password"}
           autoComplete={
             purpose === "save" ? "new-password" : "current-password"
