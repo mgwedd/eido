@@ -839,10 +839,31 @@ describe("undo", () => {
 })
 
 describe("a connection that breaks", () => {
-  // Every command of a run, cut before and after Bridge acted on it.
-  const CUTS = ["drop-before", "drop-after"] as const
   const UNDONE = "done done done done: INBOX unread"
   const KEPT = "moved done done done: Archive Labels/Receipts read"
+  /** The commands that leave something behind; for any other, before and after are the same. */
+  const CHANGES_MAIL = /^UID (COPY|MOVE|STORE) /
+
+  /**
+   * Runs the same thing with the connection cut at each of its commands, before Bridge acts on it
+   * and, for one that changes something, after.
+   */
+  async function everyCut(
+    prepare: () => Promise<{ harness: Harness; run: () => Promise<unknown> }>
+  ) {
+    const calm = await prepare()
+    const { imapCommands } = calm.harness.fake
+    const start = imapCommands.length
+    const wanted = await calm.run()
+    for (const [at, command] of imapCommands.slice(start).entries())
+      for (const cut of ["drop-before", "drop-after"] as const) {
+        if (cut === "drop-after" && !CHANGES_MAIL.test(command)) continue
+        const { harness, run } = await prepare()
+        let seen = 0
+        harness.mishaps = () => (seen++ === at ? cut : undefined)
+        expect(await run(), `${cut} ${at}: ${command}`).toEqual(wanted)
+      }
+  }
 
   it.each(
     CHANGES.flatMap(([name, change]) =>
@@ -859,45 +880,22 @@ describe("a connection that breaks", () => {
   )(
     "ends the same at any point of: %s (%s)",
     async (_, __, change, restart) => {
-      const calm = await mixed()
-      const wanted = async (run: typeof calm) => {
-        const outcomes = await drive(run.harness, run.items, change, {
-          restart,
-        })
-        const after = run.messages.map((message) => truth(run.harness, message))
-        await driveBack(run.harness, outcomes, change, { restart })
-        const back = run.messages.map((message) => truth(run.harness, message))
-        return { outcomes, after, back }
-      }
-      const undisturbed = await wanted(calm)
-      const commands = calm.harness.fake.imapCommands.length
-      for (const cut of CUTS)
-        for (let at = 0; at < commands; at += 1) {
-          const run = await mixed()
-          let seen = 0
-          run.harness.mishaps = () => (seen++ === at ? cut : undefined)
-          expect(await wanted(run), `${cut} command ${at}`).toEqual(undisturbed)
+      await everyCut(async () => {
+        const { harness, messages, items } = await mixed()
+        const now = () => messages.map((message) => truth(harness, message))
+        return {
+          harness,
+          run: async () => {
+            const outcomes = await drive(harness, items, change, { restart })
+            const after = now()
+            await driveBack(harness, outcomes, change, { restart })
+            return { outcomes, after, back: now() }
+          },
         }
+      })
     },
-    120_000
+    30_000
   )
-
-  /** Every command of an undo, cut before and after Bridge acted on it. */
-  async function everyCut(
-    prepare: () => Promise<{ harness: Harness; undo: () => Promise<unknown> }>
-  ) {
-    const calm = await prepare()
-    const start = calm.harness.fake.imapCommands.length
-    const wanted = await calm.undo()
-    const commands = calm.harness.fake.imapCommands.length - start
-    for (const cut of CUTS)
-      for (let at = 0; at < commands; at += 1) {
-        const run = await prepare()
-        let seen = 0
-        run.harness.mishaps = () => (seen++ === at ? cut : undefined)
-        expect(await run.undo(), `${cut} command ${at}`).toEqual(wanted)
-      }
-  }
 
   it.each([
     ["goes on", false],
@@ -917,7 +915,7 @@ describe("a connection that breaks", () => {
           harness.fake.owner.move(raw, "INBOX")
         return {
           harness,
-          undo: async () => {
+          run: async () => {
             await driveBack(harness, outcomes, change, { restart })
             return messages.map((message) => truth(harness, message))
           },
@@ -936,7 +934,7 @@ describe("a connection that breaks", () => {
       const outcomes = await harness.sorter.apply(items, LABEL, () => undefined)
       return {
         harness,
-        undo: async () => {
+        run: async () => {
           let byHand = false
           const undone = await driveBack(harness, outcomes, LABEL, {
             restart: true,
@@ -1266,10 +1264,16 @@ describe("the session", () => {
   })
 
   it("is cut short by close, and the next call opens a new one", async () => {
-    const { harness, items } = await mixed({ fetchDelayMs: 300 })
+    const { harness, items } = await mixed({ fetchDelayMs: 50 })
+    const under = new Promise<void>((resolve) => {
+      harness.mishaps = (command) => {
+        if (command.startsWith("UID FETCH")) resolve()
+        return undefined
+      }
+    })
     const run = harness.sorter.apply(items, ARCHIVE, () => undefined)
     const ended = expect(run).rejects.toBeInstanceOf(MailSortUnreachable)
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    await under
     await harness.sorter.close()
     await ended
     expect(
@@ -1335,42 +1339,57 @@ describe("the session", () => {
   })
 })
 
-describe("five thousand messages", () => {
-  it("clears them and puts them back, reading each one a few times at most", async () => {
+describe("a large inbox", () => {
+  /** What Bridge is asked while `chunks` full chunks are cleared, and while they are put back. */
+  async function work(chunks: number) {
+    const size = chunks * PROTON_SORT_CHUNK
     const harness = await setup()
-    const messages = Array.from({ length: 5000 }, (_, n) =>
-      put(harness.inbox, idOf(n), { flags: n % 2 === 0 ? [] : [SEEN] })
+    const { fake, inbox } = harness
+    const messages = Array.from({ length: size }, (_, n) =>
+      put(inbox, idOf(n), { flags: n % 2 === 0 ? [] : [SEEN] })
     )
     const items = messages.map((message, n) => item(message, idOf(n)))
-    const chunks = Array.from({ length: Math.ceil(5000 / 150) }, (_, n) =>
-      items.slice(n * 150, (n + 1) * 150)
+    const parts = Array.from({ length: chunks }, (_, n) =>
+      items.slice(n * PROTON_SORT_CHUNK, (n + 1) * PROTON_SORT_CHUNK)
     )
-    const started = Date.now()
-    const outcomes: SortOutcome[] = []
-    for (const chunk of chunks)
-      outcomes.push(
-        ...(await harness.sorter.apply(chunk, TIDY, () => undefined))
-      )
-    expect(outcomes.filter((outcome) => outcome.done)).toHaveLength(5000)
-    expect(harness.inbox.messages).toEqual([])
-    const lines = harness.fake.imapCommands.length
+    const asked = () => [fake.imapCommands.length, fake.fetched.count] as const
+    const since = ([commands, fetched]: ReturnType<typeof asked>) => ({
+      commands: fake.imapCommands.length - commands,
+      fetched: fake.fetched.count - fetched,
+    })
+
+    const start = asked()
+    const outcomes: SortOutcome[][] = []
+    for (const part of parts)
+      outcomes.push(await harness.sorter.apply(part, TIDY, () => undefined))
+    expect(outcomes.flat().every((outcome) => outcome.done)).toBe(true)
+    expect(inbox.messages).toEqual([])
+    const applied = since(start)
+
     harness.restart()
-    harness.fake.news()
-    for (const chunk of chunks) {
-      const ids = new Set(chunk.map(({ id }) => id))
-      await driveBack(
-        harness,
-        outcomes.filter(({ id }) => ids.has(id)),
-        TIDY
-      )
-    }
-    expect(harness.inbox.messages).toHaveLength(5000)
-    expect(harness.fake.mailboxes.get("Labels/Receipts")?.messages).toEqual([])
+    fake.news()
+    const middle = asked()
+    for (const part of outcomes) await driveBack(harness, part, TIDY)
+    expect(inbox.messages).toHaveLength(size)
+    expect(fake.mailboxes.get("Labels/Receipts")?.messages).toEqual([])
     expect(messages.filter(({ flags }) => flags.includes(SEEN))).toHaveLength(
-      2500
+      size / 2
     )
-    // A few dozen commands a chunk, not one a message.
-    expect(lines).toBeLessThan(chunks.length * 30)
-    expect(Date.now() - started).toBeLessThan(60_000)
-  }, 120_000)
+    return { applied, undone: since(middle) }
+  }
+
+  // The same bounds for both sizes: a step that read all of a mailbox again for every chunk would
+  // go past them at the larger one.
+  it.each([2, 4])(
+    "is cleared and put back with a few reads per message: %i chunks",
+    async (chunks) => {
+      const { applied, undone } = await work(chunks)
+      expect(applied.commands / chunks).toBeLessThanOrEqual(22)
+      expect(undone.commands / chunks).toBeLessThanOrEqual(22)
+      const size = chunks * PROTON_SORT_CHUNK
+      expect(applied.fetched / size).toBeLessThanOrEqual(6)
+      expect(undone.fetched / size).toBeLessThanOrEqual(8)
+    },
+    30_000
+  )
 })

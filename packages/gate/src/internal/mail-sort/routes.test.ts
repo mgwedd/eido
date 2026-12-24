@@ -567,9 +567,11 @@ describe("deciding", () => {
   })
 
   it("approves two mailboxes with one passkey, and one that is away does not hold up the other", async () => {
-    w.box.at = (step) => {
-      if (step === "prepare") return never()
-    }
+    let back: (() => void) | undefined
+    w.box.at = (step) =>
+      step === "prepare"
+        ? new Promise<void>((resolve) => (back = resolve))
+        : undefined
     const first = proposed(w, twoGroups(45, 5))
     const second = proposed(
       w,
@@ -597,6 +599,7 @@ describe("deciding", () => {
         ],
       },
     })
+    back?.()
   })
 
   it("lists a refused batch, and runs it on a retry", async () => {

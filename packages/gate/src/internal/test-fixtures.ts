@@ -3,7 +3,7 @@ import type { KeyObject } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
+import { DatabaseSync } from "node:sqlite"
 import { validateIntent } from "@eido/schemas"
 import type {
   ConnectorManifest,
@@ -281,6 +281,29 @@ export function attendeeRecord(
  * A control DB with the mail, calendar, files and things fixtures pinned, and the policy loaded. The
  * sample event `evt-1` is stored with the owner as its only attendee.
  */
+const pinnedDbs = new Map<string, Uint8Array>()
+
+/**
+ * A new control database in memory with these connectors pinned. Migrating one and signing its pins
+ * takes longer than most tests, so each set of connectors is made once per file and copied.
+ */
+function pinnedDb(connectors: readonly ConnectorManifest[]): DatabaseSync {
+  const key = JSON.stringify(connectors)
+  let bytes = pinnedDbs.get(key)
+  if (bytes === undefined) {
+    const made = openControlDb(":memory:")
+    for (const connector of connectors) signedPin(made, connector)
+    bytes = made.serialize()
+    made.close()
+    pinnedDbs.set(key, bytes)
+  }
+  const db = new DatabaseSync(":memory:")
+  db.deserialize(bytes)
+  // The one setting of openControlDb that belongs to the connection and not to the database.
+  db.exec("PRAGMA foreign_keys = ON")
+  return db
+}
+
 export function setup(
   connectors: readonly ConnectorManifest[] = [
     manifest("mail", MAIL_OPS),
@@ -291,8 +314,7 @@ export function setup(
   storedAttendees: StoredAttendees = attendeeRecord({ "evt-1": [OWNER] })
 ): Setup {
   const dataDir = mkdtempSync(join(tmpdir(), "eido-gate-"))
-  const db = openControlDb(":memory:")
-  for (const connector of connectors) signedPin(db, connector)
+  const db = pinnedDb(connectors)
   const options: PolicyOptions = {
     dataDir,
     ownerAddresses: [OWNER],

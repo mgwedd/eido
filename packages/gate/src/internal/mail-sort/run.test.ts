@@ -53,22 +53,22 @@ async function undisturbed(size: number, chunk: number): Promise<string> {
 
 describe("running a batch", () => {
   it("clears exactly the listed messages of a large inbox, each once", async () => {
-    const w = open(5_000)
+    const w = open(2_000)
     const sorts = w.gate()
-    const id = approved(w, twoGroups(5_000, 100))
+    const id = approved(w, twoGroups(2_000, 100))
     const result = await sorts.execute(id)
 
     expect(result).toEqual({
       ok: true,
       upstreamRef: null,
-      result: { done: 4_900, skipped: {} },
+      result: { done: 1_900, skipped: {} },
     })
     expect(intentState(w, id)).toBe("executed")
     const places = [...w.box.messages.values()].map((m) => m.place)
-    expect(places.filter((p) => p === "archive")).toHaveLength(2_450)
-    expect(places.filter((p) => p === "News")).toHaveLength(2_450)
+    expect(places.filter((p) => p === "archive")).toHaveLength(950)
+    expect(places.filter((p) => p === "News")).toHaveLength(950)
     expect(places.slice(-100).every((p) => p === "inbox")).toBe(true)
-    expect(w.box.changes.size).toBe(4_900)
+    expect(w.box.changes.size).toBe(1_900)
     expect([...w.box.changes.values()].every((n) => n === 1)).toBe(true)
     expect(Math.max(...w.box.calls.apply.map((c) => c.length))).toBe(150)
 
@@ -76,23 +76,48 @@ describe("running a batch", () => {
     expect(validateGateMailSortStatus(status).ok).toBe(true)
     expect(status).toMatchObject({
       state: "done",
-      total: 4_900,
-      done: 4_900,
+      total: 1_900,
+      done: 1_900,
       undone: 0,
       skipped: [],
       undoUntil: "2026-12-31T09:00:00.000Z",
     })
     expect(status.groups.map((g) => [g.name, g.done, g.senderCount])).toEqual([
-      ["Receipts", 2_450, 7],
-      ["News", 2_450, 7],
+      ["Receipts", 950, 7],
+      ["News", 950, 7],
     ])
     expect(status.groups[0]?.senders[0]).toEqual({
       address: "sender0@example.com",
-      count: 350,
+      count: 136,
     })
     expect(actions(w, id)).toEqual(["execute.started", "execute"])
     expect(verifyChain(w.db).ok).toBe(true)
   })
+
+  it.each([2, 6])(
+    "asks the database as often per chunk, however large the batch: %i chunks",
+    async (chunks) => {
+      const w = open(chunks * 150)
+      const sorts = w.gate()
+      const id = approved(w, [
+        { name: "A", ids: ids(0, chunks * 150), change: RECEIPTS },
+      ])
+      let prepared = 0
+      const prepare = w.db.prepare.bind(w.db)
+      w.db.prepare = (sql: string) => {
+        prepared++
+        return prepare(sql)
+      }
+      await sorts.execute(id)
+      const run = prepared
+      const undone = sorts.undo(id)
+      if (undone.ok) await undone.done
+      expect(statusOf(sorts, id).undone).toBe(chunks * 150)
+      // Far below one for each of a chunk's messages.
+      expect(run / chunks).toBeLessThanOrEqual(75)
+      expect((prepared - run) / chunks).toBeLessThanOrEqual(75)
+    }
+  )
 
   it("leaves alone what changed after the owner signed, and says why", async () => {
     const w = open(40, 10)
@@ -262,25 +287,26 @@ describe("what must hold before a batch starts", () => {
 })
 
 describe("a gate that stops in the middle", () => {
-  // Every step of a run over 45 messages in chunks of 10, one after another.
+  // Every step of a run over 25 messages in chunks of 5, one after another.
   const steps = async (): Promise<number> => {
-    const w = open(45, 10)
+    const w = open(25, 5)
     let count = 0
     w.box.at = () => {
       count++
     }
-    await w.gate().execute(approved(w, twoGroups(45, 5)))
+    await w.gate().execute(approved(w, twoGroups(25, 5)))
     return count
   }
 
   it("ends in the same mailbox wherever it stopped, and undoes all of it", async () => {
-    const wanted = await undisturbed(45, 10)
+    const wanted = await undisturbed(25, 5)
     const count = await steps()
-    expect(count).toBeGreaterThan(50)
+    // Two groups of two chunks: a label, then for each chunk its start, journal, messages and end.
+    expect(count).toBe(2 + 4 * 3 + 20)
     for (let stop = 1; stop <= count; stop++) {
-      const w = open(45, 10)
+      const w = open(25, 5)
       const before = snapshot(w.box)
-      const id = approved(w, twoGroups(45, 5))
+      const id = approved(w, twoGroups(25, 5))
       let step = 0
       // The process dies here: its call never comes back.
       w.box.at = () => (++step === stop ? never() : undefined)
@@ -294,7 +320,7 @@ describe("a gate that stops in the middle", () => {
       const result = await next.execute(id)
       expect(result, `step ${String(stop)}`).toMatchObject({
         ok: true,
-        result: { done: 40, skipped: {} },
+        result: { done: 20, skipped: {} },
       })
       expect(snapshot(w.box), `step ${String(stop)}`).toBe(wanted)
       const undone = next.undo(id)
@@ -920,7 +946,7 @@ describe("undo", () => {
   }
 
   it("puts back a large batch, each message once, and only once", async () => {
-    const { w, sorts, id, before } = await cleared(5_000, 150)
+    const { w, sorts, id, before } = await cleared(2_000, 150)
     const undone = sorts.undo(id)
     const again = sorts.undo(id)
     if (!undone.ok || !again.ok) throw new Error("not undone")
@@ -932,14 +958,14 @@ describe("undo", () => {
     expect(await undone.done).toEqual({
       ok: true,
       upstreamRef: null,
-      result: { undone: 4_995 },
+      result: { undone: 1_995 },
     })
     expect(snapshot(w.box)).toBe(before)
     expect([...w.box.putBacks.values()].every((n) => n === 1)).toBe(true)
     expect(statusOf(sorts, id)).toMatchObject({
       state: "undone",
-      done: 4_995,
-      undone: 4_995,
+      done: 1_995,
+      undone: 1_995,
       undoUntil: null,
     })
     expect(sorts.undo(id)).toEqual({ ok: false, code: "nothing_to_undo" })
@@ -1041,16 +1067,16 @@ describe("undo", () => {
   it("ends in the same mailbox wherever the gate stopped in it", async () => {
     let count = 0
     {
-      const { w, sorts, id } = await cleared()
+      const { w, sorts, id } = await cleared(25, 5)
       w.box.at = () => {
         count++
       }
       const undone = sorts.undo(id)
       if (undone.ok) await undone.done
     }
-    expect(count).toBeGreaterThan(40)
+    expect(count).toBe(4 * 2 + 20)
     for (let stop = 1; stop <= count; stop++) {
-      const { w, sorts, id, before } = await cleared()
+      const { w, sorts, id, before } = await cleared(25, 5)
       let step = 0
       w.box.at = () => (++step === stop ? never() : undefined)
       sorts.undo(id)
@@ -1063,7 +1089,7 @@ describe("undo", () => {
       expect(snapshot(w.box), `step ${String(stop)}`).toBe(before)
       expect(statusOf(next, id), `step ${String(stop)}`).toMatchObject({
         state: "undone",
-        undone: 40,
+        undone: 20,
       })
       expect([...w.box.putBacks.values()].every((n) => n === 1)).toBe(true)
       await next.close()

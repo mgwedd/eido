@@ -101,6 +101,7 @@ type FakeState = Pick<
   | "smtpLines"
   | "sent"
   | "imapSessions"
+  | "fetched"
   | "proton"
   | "takenOutFirst"
 >
@@ -133,6 +134,8 @@ export type FakeBridge = {
   }
   /** IMAP sessions open now and the most that were open at once. */
   imapSessions: { open: number; peak: number }
+  /** How many messages the answers to FETCH named, over all sessions. */
+  fetched: { count: number }
   close: () => Promise<void>
 }
 
@@ -418,6 +421,7 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
       if (message.broken !== undefined && items.includes("BODY.PEEK["))
         return fail(session, tag, message.broken)
       const seq = at.get(message) ?? 0
+      fake.fetched.count += 1
       if (options.flagNews === true && fields !== undefined)
         write(
           session,
@@ -803,7 +807,11 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
 
   function receive(session: Session, chunk: Buffer) {
     session.buffer = Buffer.concat([session.buffer, chunk])
+    // One write for all that a command answers: a line each is a system call and a packet each.
+    const { socket } = session
+    socket.cork()
     drain(session)
+    socket.uncork()
   }
 
   return transportServer(options, (socket) => {
@@ -1039,6 +1047,7 @@ export async function startFakeBridge(
     smtpLines: [],
     sent: [],
     imapSessions: { open: 0, peak: 0 },
+    fetched: { count: 0 },
     proton: new Map(),
     takenOutFirst: [],
   }

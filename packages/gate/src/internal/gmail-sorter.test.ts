@@ -516,13 +516,19 @@ describe("a connection that breaks", () => {
         after,
         back,
         end: labelsOf(gmail),
-        calls: gmail.calls.length,
+        calls: gmail.calls,
       }
     }
     const { calls, ...calm } = await run(undefined, 0)
-    for (const cut of ["drop-before", "drop-after"] as const)
-      for (let at = 1; at <= calls; at += 1)
-        expect(await run(cut, at), `${String(cut)} ${at}`).toMatchObject(calm)
+    for (const [index, call] of calls.entries())
+      for (const cut of ["drop-before", "drop-after"] as const) {
+        // Gmail does nothing for a read, so before and after its answer are the same.
+        if (cut === "drop-after" && !call.startsWith("POST")) continue
+        expect(
+          await run(cut, index + 1),
+          `${cut} ${String(index + 1)}: ${call}`
+        ).toMatchObject(calm)
+      }
   })
 
   it("tells its own finished change from an owner's", async () => {
