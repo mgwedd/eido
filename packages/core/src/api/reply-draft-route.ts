@@ -16,6 +16,7 @@ import { writeQueueFor } from "../db/write-queue"
 import { threadKeyOf, threadSubjectId } from "../digest/thread"
 import { INJECTION_REASONS } from "../inference/fence"
 import type { InferenceQueue } from "../inference/queue"
+import type { PromptMemories } from "../memory/prompt"
 import { hasGapMarker } from "../prepared/check"
 import { isConversation, textTarget } from "../prepared/conversation"
 import { readPreparation } from "../prepared/store"
@@ -80,6 +81,8 @@ export interface ReplyDraftDeps {
   /** Context budget for the draft's pack, in estimated tokens. Read per call: it can depend on the model. */
   budgetTokens: () => number
   charsPerToken: number
+  /** What the owner told eido about how they like things, for the draft the model writes. */
+  memory?: PromptMemories
   now?: () => Date
 }
 
@@ -198,6 +201,7 @@ async function modelDraft(
         maxIntentsPerRequest: 1,
         charsPerToken: deps.charsPerToken,
       },
+      ...(deps.memory === undefined ? {} : { memory: deps.memory }),
       ...(deps.now === undefined ? {} : { now: deps.now }),
     }
   )

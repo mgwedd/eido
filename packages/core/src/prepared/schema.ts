@@ -2,7 +2,8 @@
  * Prepared replies (#1417): one row per connector thread with an open owed reply. The upper half is
  * the last good preparation, kept while a newer one is made; the failure columns belong to the
  * thread content, prompt version and model in `failed_key`. `sources_json` lists every document
- * the preparation was written from, so a purge of one removes the row.
+ * the preparation was written from, so a purge of one removes the row, and every memory that shaped
+ * it as `memory:<id>:<hash of its words>`, so a change to one does too.
  */
 export const REPLY_PREPARATIONS_SQL = `
 CREATE TABLE reply_preparations (
