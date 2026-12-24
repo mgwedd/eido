@@ -57,14 +57,19 @@ export function AccessCarried({
   async function end() {
     setBusy(true)
     setNotice(null)
-    const outcome = await onSave(
-      { rules: { ...rules, linesOnly: true }, replaces: hash },
-      "tap"
+    settle(
+      await onSave(
+        { rules: { ...rules, linesOnly: true }, replaces: hash },
+        "tap"
+      )
     )
+  }
+
+  function settle(outcome: AccessSave) {
     setBusy(false)
     if (outcome.status === "saved") return onEnded(outcome.view)
     if (outcome.status === "stale") onStale(outcome.view)
-    setNotice(noticeOf(outcome))
+    setNotice(noticeOf(outcome, settle))
   }
 
   return (

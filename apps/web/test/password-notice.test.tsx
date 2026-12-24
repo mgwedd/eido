@@ -63,7 +63,7 @@ test("it is one card for everything found, with a way to each item and never the
       passwordNotice({
         count: 2,
         items: [
-          { documentId: "doc/1", source: "gmail", title: "Boat papers" },
+          { documentId: "doc/1", source: "gmail", title: "Garden papers" },
           { documentId: "doc-2", source: "imessage" },
         ],
       })
@@ -79,7 +79,7 @@ test("it is one card for everything found, with a way to each item and never the
       link.textContent,
     ])
   ).toEqual([
-    ["/documents/doc%2F1?from=%2F", "Boat papers"],
+    ["/documents/doc%2F1?from=%2F", "Garden papers"],
     ["/documents/doc-2?from=%2F", "imessage"],
   ])
   expect(container.textContent).toContain(

@@ -54,7 +54,7 @@ export function QueueContextUsed({
   return (
     <Trace>
       <TraceCollapsible defaultOpen>
-        <TraceCollapsibleTrigger className="min-h-11 md:min-h-0">
+        <TraceCollapsibleTrigger className="min-h-11 md:pointer-fine:min-h-0">
           {line(`Context used · ${names.length} sources`)}
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>

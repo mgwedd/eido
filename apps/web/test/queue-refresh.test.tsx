@@ -143,7 +143,7 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     await comeBack()
     expect(openCard()).toBe("card-reminder-2")
     expect(container.textContent).toContain(
-      "That request is no longer waiting. Showing the oldest one that is."
+      "That change is no longer waiting. Showing the oldest one that is."
     )
   })
 
@@ -212,7 +212,7 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     await comeBack()
     expect(listReads).toBe(2)
     expect(openCard()).toBe("card-reminder-2")
-    expect(container.textContent).toContain("Signing cancelled")
+    expect(container.textContent).toContain("Cancelled.")
   })
 
   test("a list read before a decision cannot bring the decided card back", async () => {

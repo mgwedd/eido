@@ -1,6 +1,6 @@
 "use client"
 
-import { Layers, Undo2 } from "lucide-react"
+import { Layers } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@eido/ui/components/button"
@@ -12,144 +12,165 @@ import {
   TraceLine,
   TraceTitle,
 } from "@eido/ui/components/trace"
-import { formatSpan, type AuditRun } from "@/lib/activity"
-import { changesText, kindsText, partyName } from "@/lib/activity-runs"
-import { requestUndoRun, undoRunText, type ChangeUndo } from "@/lib/undo"
+import { StopTodos } from "@/components/stop-todos"
+import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import {
+  UndoManyButton,
+  UndoManyResult,
+  useUndoMany,
+} from "@/components/undo-many"
+import {
+  entryName,
+  formatSpan,
+  loadRun,
+  type AuditEntry,
+  type AuditRun,
+} from "@/lib/activity"
+import {
+  cannotUndoText,
+  changedTodosUnasked,
+  changesText,
+  kindsText,
+  partyName,
+} from "@/lib/activity-runs"
+import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 
-/** How long to wait before asking about changes still being undone, and how often to ask. */
-const ASK_AGAIN_MS = 1_500
-const ASK_AGAIN_MOST = 40
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const NO_ENTRIES: readonly AuditEntry[] = []
 
 /**
  * Undo for a whole run: one button that names how many changes it takes back, then what became of
- * them. `onSettled` runs after every answer so the caller reads the log again; what can still be
- * undone always comes from there.
+ * them, and Stop beside it where it changed to-dos without asking. `onSettled` runs after every
+ * answer so the caller reads the log again; what can still be undone always comes from there.
  */
 function UndoRun({
   run,
+  entries = NO_ENTRIES,
+  todos = NO_TODOS,
   onSettled,
   onSignedOut,
 }: {
   run: AuditRun
+  /** The run's rows, as far as they are loaded. */
+  entries?: readonly AuditEntry[]
+  /** What Things calls the to-dos the rows name by id. */
+  todos?: ThingsTodos
   onSettled: () => void
   onSignedOut: () => void
 }) {
-  const [busy, setBusy] = React.useState(false)
-  const [came, setCame] = React.useState<
-    ReadonlyMap<string, ChangeUndo> | "unconfirmed"
-  >()
-  // A second click can land before React re-renders the disabled button.
-  const inFlight = React.useRef(false)
-  const gone = React.useRef(false)
-  React.useEffect(() => {
-    gone.current = false
-    return () => {
-      gone.current = true
-    }
-  }, [])
-
-  const undo = async () => {
-    if (inFlight.current) return
-    inFlight.current = true
-    setBusy(true)
-    const known = new Map<string, ChangeUndo>()
-    let ask: readonly string[] = run.undoIds
-    for (let round = 0; ask.length > 0 && round < ASK_AGAIN_MOST; round++) {
-      if (round > 0) await wait(ASK_AGAIN_MS)
-      if (gone.current) return
-      const outcome = await requestUndoRun(ask)
-      if (outcome.status === "unauthenticated") return onSignedOut()
-      if (outcome.status === "unconfirmed") {
-        setCame("unconfirmed")
-        break
-      }
-      for (const { id, outcome: how } of outcome.items) known.set(id, how)
-      setCame(new Map(known))
-      ask = ask.filter((id) => known.get(id) === "running")
-    }
-    inFlight.current = false
-    setBusy(false)
-    onSettled()
-  }
-
-  const said =
-    came === undefined
-      ? undefined
-      : came === "unconfirmed"
-        ? {
-            text: "No answer. Some may be undone.",
-            attention: true,
-          }
-        : undoRunText([...came.values()])
+  const { busy, came, undo } = useUndoMany({ onSettled, onSignedOut })
   const count = run.undoIds.length
+  const fixed = cannotUndoText(run)
+  const nameOf = (id: string) => {
+    const entry = entries.find(({ target }) => target === id)
+    return entry && entryName(entry, todos)
+  }
   return (
-    <div className="flex flex-wrap items-center gap-x-3">
-      {count > 0 || busy ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={() => void undo()}
-          aria-label={
-            busy
-              ? undefined
-              : `Undo ${changesText(count)} by ${partyName(run.party)}`
-          }
-          className="-ml-2 min-h-11 md:min-h-7"
-        >
-          <Undo2 aria-hidden data-icon="inline-start" />
-          {busy ? (
-            <span role="status">Undoing…</span>
-          ) : count === run.changes ? (
-            `Undo all ${String(count)}`
-          ) : (
-            `Undo ${String(count)}`
-          )}
-        </Button>
-      ) : null}
-      {said === undefined ? null : (
-        <span
-          role={said.attention ? "alert" : "status"}
-          className={
-            said.attention
-              ? "text-xs text-destructive"
-              : "text-xs text-muted-foreground"
-          }
-        >
-          {said.text}
+    <div className="flex flex-col">
+      <div className="flex flex-wrap items-center gap-x-3">
+        {count > 0 || busy ? (
+          <UndoManyButton
+            count={count}
+            of={run.changes}
+            label={`Undo ${changesText(count)} by ${partyName(run.party)}`}
+            busy={busy}
+            onUndo={() => void undo(run.undoIds)}
+          />
+        ) : null}
+        <UndoManyResult came={came} nameOf={nameOf} />
+        {came === undefined && run.undone > 0 ? (
+          <span className="text-xs text-muted-foreground">
+            {run.undone === run.changes
+              ? "All undone"
+              : `${String(run.undone)} undone`}
+          </span>
+        ) : null}
+        {changedTodosUnasked(run, entries) ? (
+          <StopTodos party={run.party} />
+        ) : null}
+      </div>
+      {fixed === undefined ? null : (
+        <span className="text-xs break-words text-muted-foreground">
+          Can’t be undone: {fixed}
         </span>
       )}
-      {said === undefined && run.undone > 0 ? (
-        <span className="text-xs text-muted-foreground">
-          {run.undone === run.changes
-            ? "All undone"
-            : `${String(run.undone)} undone`}
-        </span>
-      ) : null}
-      {run.cannotUndo.length > 0 ? (
-        <span className="text-xs break-words text-muted-foreground">
-          Cannot be undone: {kindsText(run.cannotUndo)}
-        </span>
-      ) : null}
     </div>
   )
 }
 
+type Rows =
+  | { status: "loading" }
+  | { status: "error" }
+  | { status: "ready"; entries: readonly AuditEntry[] }
+
+/** Every change of an opened run, read again when one of them is undone. */
+function RunChanges({
+  run,
+  children,
+  onSignedOut,
+}: {
+  run: AuditRun
+  children: (entries: readonly AuditEntry[]) => React.ReactNode
+  onSignedOut: () => void
+}) {
+  const [rows, setRows] = React.useState<Rows>({ status: "loading" })
+  const [attempt, setAttempt] = React.useState(0)
+  const signedOut = React.useEffectEvent(onSignedOut)
+  const { id, changes, undone } = run
+  const left = run.undoIds.length
+  React.useEffect(() => {
+    const controller = new AbortController()
+    void loadRun(id, controller.signal).then((load) => {
+      if (controller.signal.aborted) return
+      if (load.status === "unauthenticated") return signedOut()
+      // A read that fails behind the rows leaves them on screen.
+      setRows((now) =>
+        load.status === "ready"
+          ? { status: "ready", entries: load.entries }
+          : now.status === "ready"
+            ? now
+            : { status: "error" }
+      )
+    })
+    return () => controller.abort()
+  }, [id, changes, undone, left, attempt])
+  if (rows.status === "loading") return <RunningLine label="Loading…" />
+  if (rows.status === "error")
+    return (
+      <div className="flex flex-wrap items-center gap-x-3">
+        <OutcomeLine role="alert">Could not load these changes.</OutcomeLine>
+        <Button
+          variant="outline"
+          className="min-h-11"
+          onClick={() => {
+            setRows({ status: "loading" })
+            setAttempt((n) => n + 1)
+          }}
+        >
+          Retry
+        </Button>
+      </div>
+    )
+  return <ul className="flex flex-col">{children(rows.entries)}</ul>
+}
+
 /**
  * What one party changed one after another, in one line: who, how many of what, when, and one Undo
- * for all of it. It opens to the loaded rows, each with its own Undo.
+ * for all of it. It opens to every one of its changes, each with its own Undo.
  */
 function ActivityRun({
   run,
+  entries,
+  todos,
   children,
   onSettled,
   onSignedOut,
 }: {
   run: AuditRun
-  /** The run's rows, as list items. */
-  children: React.ReactNode
+  /** The run's rows that the page around it has loaded. */
+  entries: readonly AuditEntry[]
+  todos: ThingsTodos
+  /** Its changes, as list items. */
+  children: (entries: readonly AuditEntry[]) => React.ReactNode
   onSettled: () => void
   onSignedOut: () => void
 }) {
@@ -175,11 +196,19 @@ function ActivityRun({
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
-          <ul className="flex flex-col">{children}</ul>
+          <RunChanges run={run} onSignedOut={onSignedOut}>
+            {children}
+          </RunChanges>
         </TraceCollapsibleContent>
       </TraceCollapsible>
       <div className="pl-6">
-        <UndoRun run={run} onSettled={onSettled} onSignedOut={onSignedOut} />
+        <UndoRun
+          run={run}
+          entries={entries}
+          todos={todos}
+          onSettled={onSettled}
+          onSignedOut={onSignedOut}
+        />
       </div>
     </li>
   )

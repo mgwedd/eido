@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { GateAccessLine } from "@eido/schemas"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
@@ -53,6 +54,12 @@ async function press(name: string) {
   await settle()
 }
 
+const NOTHING: Pick<GateAccessLine, "see" | "hide" | "act"> = {
+  see: 0,
+  hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+  act: 0,
+}
+
 test("closing goes to the gate in one request, over the rules on screen", async () => {
   const closed = accessView({ hash: "c".repeat(64) })
   const calls = stubOwnerGate({
@@ -60,29 +67,17 @@ test("closing goes to the gate in one request, over the rules on screen", async 
     "/access/close": json(200, closed),
   })
   await show()
-  await press("Close access")
-  await press("Close now")
-  expect(container.textContent).toContain("Done. It took effect at once.")
+  await press("Stop all email for Claude")
+  expect(container.textContent).toContain("Claude gets nothing from Email now.")
   const [close] = calls.filter((call) => call.path === "/access/close")
   expect(close?.body).toEqual({
     replaces: ACCESS_HASH,
     rules: accessRules({
       lines: [
         ...accessRules().lines,
-        {
-          party: "claude",
-          thing: "area:email",
-          see: 0,
-          hide: [
-            "numbers",
-            "sensitive",
-            "contact",
-            "amounts",
-            "people",
-            "when",
-          ],
-          act: 0,
-        },
+        // Garden's own rule would go on giving its mail, so it is closed there too.
+        { party: "claude", thing: "group:email/garden", ...NOTHING },
+        { party: "claude", thing: "area:email", ...NOTHING },
       ],
     }),
   })
@@ -106,13 +101,19 @@ test("a session that ended offers the way back here, and a draft stays on screen
   })
   act(() => root.render(<AccessView key="again" params={{}} />))
   await settle()
-  await press("Close access")
+  act(() => {
+    container
+      .querySelector('input[type="range"]')
+      ?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Home", bubbles: true })
+      )
+  })
   await press("Close now")
   expect(
     container.querySelector("[aria-label=Changes]")?.textContent
   ).toContain("Your session ended. Nothing changed.")
   expect(signIn()).toBe(back)
-  expect(container.textContent).toContain("Less for Claude in")
+  expect(container.textContent).toContain("Balanced → Closed")
 })
 
 test("Retry reads the rules again", async () => {
@@ -120,9 +121,9 @@ test("Retry reads the rules again", async () => {
   await show()
   stubOwnerGate({ "/access": json(200, accessView()) })
   await press("Retry")
-  expect(
-    container.querySelector('[aria-label="Selected line"] h2')?.textContent
-  ).toBe("Email → Claude")
+  expect(container.querySelector('[aria-label="Rule"] h2')?.textContent).toBe(
+    "Email for Claude"
+  )
 })
 
 test("the page the editor replaces sends an old link here", async () => {

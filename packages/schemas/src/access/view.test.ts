@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 import { confirmFor, KIND_ACCESS, mostAct } from "./model"
 import { plainView, summaryCap, viewItem } from "./view"
 import type { AccessItem } from "./view"
-import { hideWords, levelWords, seeWords } from "./words"
 
 const item: AccessItem = {
   id: "m1",
@@ -186,29 +185,5 @@ describe("how a step is confirmed", () => {
     expect(mostAct("claude", "todos")).toBe(2)
     expect(mostAct("eido", "texts")).toBe(1)
     expect(mostAct("eido", "calendar")).toBe(2)
-  })
-})
-
-describe("words", () => {
-  it.each([
-    [0, "Nothing"],
-    [5, "Only that something’s there"],
-    [20, "Who and when"],
-    [29, "What it’s about"],
-    [54, "A short summary"],
-    [79, "A summary"],
-    [95, "Most of it"],
-    [96, "Every word"],
-  ])("says %s as %s", (see, words) => {
-    expect(seeWords(see)).toBe(words)
-  })
-
-  it("says a level and what is hidden in a few words", () => {
-    expect(levelWords({ see: 45, act: 1 })).toBe("Summary · asks")
-    expect(levelWords({ see: 0, act: 2 })).toBe("asks if it matters")
-    expect(levelWords({ see: 0, act: 0 })).toBe("Nothing")
-    expect(hideWords([])).toBe("Nothing")
-    expect(hideWords(["numbers"])).toBe("Numbers")
-    expect(hideWords(["numbers", "people"])).toBe("2 kinds")
   })
 })

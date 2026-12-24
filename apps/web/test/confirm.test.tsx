@@ -230,7 +230,7 @@ test(
     await waitUntil(
       () =>
         container.textContent?.includes(
-          "This one takes your passkey. Nothing was done."
+          "This one needs your passkey. Nothing was done"
         ) === true,
       "never said why"
     )

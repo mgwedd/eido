@@ -61,7 +61,10 @@ export function DoneAutomaticallyCard({
           >
             Done automatically
           </h2>
-          <Link href="/activity" className="text-xs underline">
+          <Link
+            href="/activity"
+            className="-my-3 inline-flex min-h-11 items-center text-xs underline"
+          >
             Open Activity
           </Link>
         </div>
@@ -80,7 +83,11 @@ export function DoneAutomaticallyCard({
             <p role="alert" className="text-sm">
               Couldn&apos;t load automatic actions.
             </p>
-            <Button variant="outline" onClick={onRetry} className="self-start">
+            <Button
+              variant="outline"
+              onClick={onRetry}
+              className="min-h-11 self-start"
+            >
               Retry
             </Button>
           </>
@@ -111,6 +118,8 @@ export function DoneAutomaticallyCard({
                     </span>
                     <UndoRun
                       run={run.of}
+                      entries={run.entries}
+                      todos={todos}
                       onSettled={onUndoSettled}
                       onSignedOut={onSignedOut}
                     />

@@ -481,13 +481,18 @@ export {
 export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
 export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
 export {
-  ACT_WORDS,
   AREA_WORDS,
   HIDE_WORDS,
-  dialName,
+  actInWords,
+  actTip,
+  actWords,
+  areasInWords,
+  hideInWords,
   hideWords,
   levelWords,
+  possibleAreas,
   ruleSentence,
+  seeInWords,
   seeWords,
   sentenceText,
 } from "./access/words"

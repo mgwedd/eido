@@ -347,7 +347,7 @@ describe("Edit before approving", () => {
     await submit()
     expect(signApproval).not.toHaveBeenCalled()
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
-      "This change moves the request to a different approval tier, so it was not saved. Reject it and ask again instead."
+      "This edit needs another kind of approval, so it was not saved. Reject it and ask again."
     )
     expect(fieldValue("To")).toBe("someone@other.invalid")
     expect(submitButton()?.hasAttribute("disabled")).toBe(false)
@@ -363,7 +363,7 @@ describe("Edit before approving", () => {
     await submit()
     expect(signApproval).not.toHaveBeenCalled()
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
-      "You cannot edit this request."
+      "You can’t edit this one."
     )
     expect(submitButton()?.hasAttribute("disabled")).toBe(true)
     expect(
@@ -387,7 +387,7 @@ describe("Edit before approving", () => {
     expect(signApproval).not.toHaveBeenCalled()
     const alert = dialog()?.querySelector('[role="alert"]')
     expect(alert?.querySelector('[data-slot="alert-title"]')?.textContent).toBe(
-      "The gate could not accept these changes."
+      "Eido could not accept this edit."
     )
     expect(
       alert?.querySelector('[data-slot="alert-description"]')?.textContent
@@ -401,7 +401,7 @@ describe("Edit before approving", () => {
     await submit()
     expect(signApproval).not.toHaveBeenCalled()
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
-      "The gate is not reachable. Your changes are kept."
+      "No connection to your Mac. Your edit is kept."
     )
     expect(fieldValue("Subject")).toBe("Quote 2")
     act(() => {
@@ -426,7 +426,7 @@ describe("Edit before approving", () => {
     await type("Subject", "Quote 2")
     await submit()
     expect(document.querySelector('[role="status"]')?.textContent).toBe(
-      "Edit saved. The passkey prompt did not complete, so the edited intent is waiting in the queue."
+      "Edit saved. The passkey prompt did not complete, so the edited change still waits."
     )
     expect(document.querySelector("h2")?.id).toBe("card-intent-b")
     expect(document.activeElement?.id).toBe("card-intent-b")
@@ -453,14 +453,14 @@ describe("Edit before approving", () => {
   test("a passkey failure that is not a cancel shows the gate's reason on the saved edit", async () => {
     signApproval.mockResolvedValue({
       ok: false,
-      error: { code: "network", message: "The gate could not be reached." },
+      error: { code: "network", message: "No connection to your Mac." },
     })
     await render(OK)
     await press("e")
     await type("Subject", "Quote 2")
     await submit()
     expect(document.querySelector('[role="status"]')?.textContent).toBe(
-      "The gate could not be reached."
+      "No connection to your Mac."
     )
     expect(document.activeElement?.id).toBe("card-intent-b")
   })

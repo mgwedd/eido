@@ -124,7 +124,7 @@ describe("Queue offline", () => {
       "Offline. Approvals need a connection."
     )
     expect(document.body.textContent).toMatch(
-      /Cards below were loaded at \d\d:\d\d and cannot be signed until the Mac is reachable\./
+      /Cards below were loaded at \d\d:\d\d and can’t be approved until the Mac is reachable\./
     )
   })
 

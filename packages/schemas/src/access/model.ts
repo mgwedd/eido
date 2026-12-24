@@ -112,7 +112,7 @@ export const ACCESS_EDITIONS: readonly (readonly DialTick[])[] = [
     },
     {
       name: "Guarded",
-      says: "Who, when and what about. You approve each step.",
+      says: "Who, when and what about. You approve each change.",
       parties: {
         claude: {
           email: level(25, most, 1),
@@ -140,7 +140,7 @@ export const ACCESS_EDITIONS: readonly (readonly DialTick[])[] = [
     },
     {
       name: "Open",
-      says: "Most of it. It asks when a step matters.",
+      says: "Most of it. Some changes run without asking.",
       parties: {
         claude: {
           email: level(80, some, 2),

@@ -159,7 +159,7 @@ describe(
     test("a link to a proposal that is no longer waiting says so", async () => {
       await open("decided-long-ago")
       expect(container.textContent).toContain(
-        "That request is no longer waiting. Showing the oldest one that is."
+        "That change is no longer waiting. Showing the oldest one that is."
       )
       await step(() =>
         container

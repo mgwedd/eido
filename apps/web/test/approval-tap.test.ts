@@ -2,7 +2,11 @@ import { createHash } from "node:crypto"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import type { GatePrepareApproval } from "@eido/schemas"
 import { batchStrength, tapBatch } from "@/lib/approval/batch"
-import { strengthOf, tapApproval } from "@/lib/approval/sign"
+import {
+  strengthOf,
+  strengthOnceEdited,
+  tapApproval,
+} from "@/lib/approval/sign"
 import { json, stubOwnerGate } from "./owner-gate"
 
 const payload = '{"args":{"title":"Buy stamps"},"kind":"things.add_todo"}'
@@ -46,6 +50,20 @@ describe("how a step is confirmed", () => {
     expect(strengthOf({ kind: "email.draft" })).toBe("tap")
     expect(strengthOf({ kind: "email.draft", injection })).toBe("passkey")
     expect(strengthOf({ kind: "things.add_todo", injection })).toBe("tap")
+  })
+
+  test("the gate's own word goes first, and an edited step takes the passkey but for to-dos and drafts", () => {
+    expect(strengthOf({ kind: "file.rename", confirm: "passkey" })).toBe(
+      "passkey"
+    )
+    expect(strengthOf({ kind: "file.rename", editedFrom: "x" })).toBe("passkey")
+    expect(strengthOnceEdited({ kind: "file.rename" })).toBe("passkey")
+    expect(strengthOnceEdited({ kind: "email.label" })).toBe("passkey")
+    expect(strengthOnceEdited({ kind: "email.draft" })).toBe("tap")
+    expect(strengthOnceEdited({ kind: "things.update_todo" })).toBe("tap")
+    expect(strengthOnceEdited({ kind: "apple.reminder_create" })).toBe(
+      "passkey"
+    )
   })
 
   test("one signed step in a batch signs the batch", () => {

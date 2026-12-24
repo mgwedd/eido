@@ -1,6 +1,5 @@
-// The words and rules of the Queue page's batch approval, apart from the component.
+// The words and rules of approving several changes on the Queue page, apart from the component.
 import {
-  confirmFor,
   type AccessConfirm,
   type GateBatchDecisionResult,
   type Intent,
@@ -11,20 +10,25 @@ import {
   TAP_MAX,
   type BatchReason,
 } from "@/lib/approval/batch"
+import { strengthOf } from "@/lib/approval/sign"
 import { OUTCOME_TEXT } from "@/lib/exec-outcome"
 import type { CardView } from "@/lib/queue/card"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import type { PendingIntent } from "@/lib/today"
 
 /**
- * How a proposal may be approved with others: with one tap, under one passkey (the gate says which
- * kinds), or, when undefined, only on its own. One with flagged text is looked at alone, and so is
- * one that asks for a value.
+ * How a change may be approved with others: with one tap, under one passkey (the gate says which),
+ * or, when undefined, only on its own. One with flagged text is looked at alone, and so is one that
+ * asks for a value.
  */
 export function togetherBy(intent: PendingIntent): AccessConfirm | undefined {
-  if (intent.injection !== undefined || intent.kind === "confirm.field")
+  if (
+    intent.alone === true ||
+    intent.injection !== undefined ||
+    intent.kind === "confirm.field"
+  )
     return undefined
-  if (confirmFor(intent.kind, false) === "tap") return "tap"
+  if (strengthOf(intent) === "tap") return "tap"
   return intent.batchEligible === true ? "passkey" : undefined
 }
 
@@ -37,7 +41,7 @@ const allSigned = (intents: readonly PendingIntent[]) =>
 export const mostWith = (chosen: readonly PendingIntent[]): number =>
   allTaps(chosen) ? TAP_MAX : BATCH_MAX
 
-/** Whether a proposal can be approved in one go with those chosen already. */
+/** Whether a change can be approved in one go with those chosen already. */
 export function canJoin(
   intent: PendingIntent,
   chosen: readonly PendingIntent[]
@@ -47,27 +51,42 @@ export function canJoin(
   return (allTaps(all) || allSigned(all)) && all.length <= mostWith(all)
 }
 
-/** The proposals that may be approved with others, in queue order. */
-export const batchable = (intents: readonly PendingIntent[]): PendingIntent[] =>
-  intents.filter((intent) => togetherBy(intent) !== undefined)
+/**
+ * The changes that may be approved with others, in queue order. On a device without a passkey,
+ * those that take a tap.
+ */
+export const batchable = (
+  intents: readonly PendingIntent[],
+  passkey = true
+): PendingIntent[] =>
+  intents.filter((intent) => {
+    const by = togetherBy(intent)
+    return by !== undefined && (passkey || by === "tap")
+  })
 
 /** Whether there are enough to approve several in one go. */
-export const canBatch = (intents: readonly PendingIntent[]): boolean =>
+export const canBatch = (
+  intents: readonly PendingIntent[],
+  passkey = true
+): boolean =>
   [
-    intents.filter((intent) => togetherBy(intent) === "tap"),
-    batchable(intents).filter((intent) => intent.batchEligible === true),
+    batchable(intents, false),
+    batchable(intents, passkey).filter(
+      (intent) => intent.batchEligible === true
+    ),
   ].some((list) => list.length >= BATCH_MIN)
 
 /**
- * What "Select all" ticks, oldest first: every proposal that can go together, or, when some need
+ * What "Select all" ticks, oldest first: every change that can go together, or, when some need
  * the passkey and cannot, the ones that take a tap. One whose to-do is already done or cancelled in
  * Things is left for the owner to look at.
  */
 export function selectable(
   intents: readonly PendingIntent[],
-  todos: ThingsTodos
+  todos: ThingsTodos,
+  passkey = true
 ): string[] {
-  const free = batchable(intents).filter(
+  const free = batchable(intents, passkey).filter(
     ({ thingsTodoId }) =>
       thingsTodoId === undefined ||
       settledNote(todos.get(thingsTodoId)) === undefined
@@ -121,14 +140,16 @@ export function aloneText(intent: PendingIntent): string {
   return why === undefined ? "One at a time" : `One at a time: ${why}`
 }
 
-/** Why one that may go with others cannot go with these. */
-export const apartText = (intent: PendingIntent): string =>
+/** Why one that may go with others cannot go with these, or not on this device. */
+export const apartText = (intent: PendingIntent, passkey = true): string =>
   togetherBy(intent) === "passkey"
-    ? "Needs your passkey, so not with these"
+    ? passkey
+      ? "Needs your passkey, so not with these"
+      : "Needs a passkey, and this device has none"
     : "Takes only a tap, so not with these"
 
 /**
- * What a result or a refusal calls a proposal: its own title, so two of one kind can be told
+ * What a result or a refusal calls a change: its own title, so two of one kind can be told
  * apart, else what Things calls the to-do, else the card's heading line.
  */
 export function itemName(view: CardView, todos: ThingsTodos): string {
@@ -171,37 +192,14 @@ export function resultSummary(items: GateBatchDecisionResult["items"]): {
   return { text: parts.join(" "), attention: failed > 0 }
 }
 
-const REFUSAL: Readonly<Record<BatchReason, string>> = {
-  duplicate: "The batch named a proposal twice.",
-  not_found: "A proposal no longer exists.",
-  not_pending:
-    "A proposal is no longer waiting, or your access rules no longer let it be done.",
-  stale: "A proposal was opened again after you reviewed it. Review it again.",
-  changed: "A proposal no longer matched its hash, and the gate rejected it.",
-  ineligible: "A proposal can only be approved on its own.",
-  signature: "Signature refused. The gate logged this.",
-}
-
-/** What a reason means when nothing was signed. */
-const TAP_REFUSAL: Readonly<Partial<Record<BatchReason, string>>> = {
-  changed: "A proposal changed since you looked at it. Review it again.",
-  ineligible: "A proposal takes your passkey. Approve it on its own.",
-}
-
-/** Why the gate refused a batch, naming the proposal when it named one. */
-export function refusalText(
+/** Why none of a batch was approved, where no one change is at fault. */
+export const refusalText = (
   reason: BatchReason | undefined,
-  title: string | undefined,
   strength: AccessConfirm
-): string {
-  const why =
-    reason === undefined
-      ? "The gate refused the approval."
-      : ((strength === "tap" ? TAP_REFUSAL[reason] : undefined) ??
-        REFUSAL[reason])
-  const which = title ? ` (${title})` : ""
-  return `${why}${which} Nothing was approved.`
-}
+): string =>
+  reason === "signature" && strength === "passkey"
+    ? "Your passkey wasn’t accepted. Nothing was approved."
+    : "Eido could not approve these. Nothing was approved."
 
 export const UNCONFIRMED_TEXT =
-  "The gate's answer did not arrive, so the proposals may or may not be approved. Check the queue and Activity before trying again. Nothing runs twice."
+  "No answer from your Mac, so these may or may not be approved. Check the Queue and Activity before you try again. Nothing runs twice."

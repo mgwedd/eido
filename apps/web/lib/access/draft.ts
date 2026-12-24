@@ -4,11 +4,12 @@ import {
   ACCESS_EDITIONS,
   ACCESS_HIDES,
   ACCESS_PARTIES,
-  ACT_WORDS,
+  actWords,
   accessChanges,
   areaThing,
   AREA_WORDS,
   decide,
+  groupAreas,
   groupThing,
   itemThing,
   joinReading,
@@ -16,6 +17,7 @@ import {
   mostAct,
   noWider,
   parseThing,
+  possibleAreas,
   SENDER_KINDS,
   type AccessAct,
   type AccessArea,
@@ -58,14 +60,6 @@ export function partiesOf(
       })),
   ]
 }
-
-/** The areas a group counts in: the ones it names, or all of them for a person or company. */
-export const areasOf = (group: GateAccessGroup): readonly AccessArea[] =>
-  group.areas.length > 0
-    ? ACCESS_AREAS.filter((area) => group.areas.includes(area))
-    : group.kind === "topic"
-      ? []
-      : ACCESS_AREAS
 
 /** What a line's `thing` is made of: the blanks it fills. */
 export type AccessParts = {
@@ -129,7 +123,7 @@ export const areasFor = ({
     (one) =>
       (area === undefined || area === one) &&
       [topic, who].every(
-        (group) => group === undefined || areasOf(group).includes(one)
+        (group) => group === undefined || groupAreas(group).includes(one)
       )
   )
 
@@ -337,6 +331,114 @@ export const closePair = (
     act: 0,
   })
 
+const readsAnything = (rules: GateAccessRules, party: string): boolean =>
+  partiesOf(rules).find((one) => one.id === party)?.reads === true
+
+/** Whether a rule by itself lets something through, or lets something be done. */
+function gives(rules: GateAccessRules, line: GateAccessLine): boolean {
+  if ((line.see ?? 0) > 0) return !onlyCloses(rules, line.thing)
+  // A topic only ever holds a change back.
+  return (
+    (line.act ?? 0) > 0 &&
+    partsOf(rules, line.thing)?.topic === undefined &&
+    !onlyCloses(rules, line.thing)
+  )
+}
+
+/**
+ * A party gets nothing from an area any more, or with `changes` only may change nothing there.
+ * Every rule of theirs that counts in the area is closed with it, because a closer one would go on
+ * letting things through; one that counts elsewhere too stays as it is there. With `carried`, to-do
+ * changes that still run from an earlier setting end as well.
+ */
+export function stopArea(
+  rules: GateAccessRules,
+  { party, area }: { party: string; area: AccessArea },
+  {
+    what = "all",
+    carried = false,
+  }: { what?: "all" | "changes"; carried?: boolean } = {}
+): GateAccessRules {
+  const reads = what === "all" && readsAnything(rules, party)
+  const shut = (line: GateAccessLine | undefined) => {
+    const { see, hide } = line ?? {}
+    return reads
+      ? { see: 0, hide: [...ACCESS_HIDES], act: 0 as const }
+      : {
+          ...(see === undefined ? {} : { see, hide: hide ?? [] }),
+          act: 0 as const,
+        }
+  }
+  let next = rules
+  for (const line of rules.lines) {
+    if (line.party !== party) continue
+    const parts = partsOf(rules, line.thing)
+    if (parts === undefined) continue
+    const counts = areasFor(parts)
+    if (!counts.includes(area)) continue
+    if (what === "changes" ? (line.act ?? 0) === 0 : !gives(rules, line))
+      continue
+    const thing =
+      parts.area !== undefined || counts.length === 1
+        ? line.thing
+        : (thingOf({ ...parts, area }) ?? line.thing)
+    const pair = { party, thing }
+    // One that names the area already has its own turn.
+    if (thing === line.thing || lineOf(rules, pair) === undefined)
+      next = withLine(next, pair, shut(lineOf(rules, pair)))
+  }
+  const own = { party, thing: areaThing(area) }
+  next = withLine(next, own, shut(lineOf(rules, own)))
+  return carried && area === "todos" && party !== "eido"
+    ? { ...next, linesOnly: true }
+    : next
+}
+
+/** A rule that goes on giving something, and the areas where it does. */
+export type Still = { pair: AccessPair; areas: AccessArea[] }
+
+/**
+ * The rules that go on letting this party have something once `pair` is closed: those inside an
+ * area, or those about the same topic or sender elsewhere or from someone.
+ */
+export function stillGives(rules: GateAccessRules, pair: AccessPair): Still[] {
+  const closed = partsOf(rules, pair.thing)
+  if (closed === undefined || closed.item !== undefined) return []
+  const idsOf = ({ topic, who }: AccessParts) =>
+    [topic, who].flatMap((group) => (group === undefined ? [] : [group.id]))
+  const own = idsOf(closed)
+  if (own.length === 0 && closed.area === undefined) return []
+  const lines = rules.lines.flatMap((line) => {
+    if (line.party !== pair.party) return []
+    const parts = partsOf(rules, line.thing)
+    return parts === undefined ? [] : [{ line, parts, ids: idsOf(parts) }]
+  })
+  return lines.flatMap(({ line, parts, ids }): Still[] => {
+    if (line.thing === pair.thing || !gives(rules, line)) return []
+    if (!own.every((id) => ids.includes(id))) return []
+    // Only rules about no more than this one bear on what it gives.
+    const near: GateAccessRules = {
+      ...rules,
+      groups: [parts.topic, parts.who].filter((group) => group !== undefined),
+      lines: lines
+        .filter((other) => other.ids.every((id) => ids.includes(id)))
+        .map((other) => other.line),
+    }
+    const areas = areasFor(parts).filter((area) => {
+      if (own.length === 0 && area !== closed.area) return false
+      const { see, act } = levelAt(
+        near,
+        placeOf(near, line.thing, area),
+        pair.party
+      )
+      return see > 0 || act > 0
+    })
+    return areas.length === 0
+      ? []
+      : [{ pair: { thing: line.thing, party: line.party }, areas }]
+  })
+}
+
 /** What a line starts with when it is drawn from nothing: who and when, all else hidden. */
 const DRAWN = 15
 
@@ -444,92 +546,47 @@ export const saveStrength = (
 ): AccessConfirm =>
   !view.verified || changes.some((change) => change.wider) ? "passkey" : "tap"
 
-const LISTED = 3
-
-/** "Claude in Email, Boats; Eido in Texts", from the things the changes show on. */
-function whoAndWhere(
-  changes: readonly AccessChange[],
-  rules: GateAccessRules,
-  parties: readonly AccessParty[]
-): string {
-  return parties
-    .flatMap((party) => {
-      const things = [
-        ...new Set(
-          changes
-            .filter((change) => change.party === party.id)
-            .map((change) => change.thing)
-        ),
-      ]
-      if (things.length === 0) return []
-      const names =
-        things.length > LISTED
-          ? `${String(things.length)} places`
-          : things.map((thing) => nameOf(rules, thing)).join(", ")
-      return [`${party.name} in ${names}`]
-    })
-    .join("; ")
-}
-
-/** What the draft would do, in a few words: the dial, who gets more, who gets less. */
-export function changeWords(
-  saved: GateAccessRules,
-  draft: GateAccessRules,
-  changes: readonly AccessChange[]
-): string[] {
-  const parties = partiesOf(saved, draft)
-  // A group only one of the two has is still named.
-  const named = {
-    ...draft,
-    groups: [
-      ...draft.groups,
-      ...saved.groups.filter((old) =>
-        draft.groups.every((group) => group.id !== old.id)
-      ),
-    ],
-  }
-  const more = changes.filter((change) => change.wider)
-  const less = changes.filter((change) => !change.wider)
-  return [
-    ...(saved.dial === draft.dial
-      ? []
-      : [`${dialNameOf(saved)} → ${dialNameOf(draft)}.`]),
-    ...(more.length === 0
-      ? []
-      : [`More for ${whoAndWhere(more, named, parties)}.`]),
-    ...(less.length === 0
-      ? []
-      : [`Less for ${whoAndWhere(less, named, parties)}.`]),
-    ...(changes.length === 0 ? ["Nothing changes for anyone."] : []),
-  ]
-}
-
-/** The lines that let more through, or allow more, than the main dial does on its own. */
-export function beyondDial(rules: GateAccessRules): AccessPair[] {
+/** The rules that hold back what the main dial would give, and those that go further than it. */
+export function besideDial(rules: GateAccessRules): {
+  held: AccessPair[]
+  further: AccessPair[]
+} {
   const areaLines = rules.lines.filter((line) => line.thing.startsWith("area:"))
-  return rules.lines
-    .filter((line) => {
-      const { thing, party } = line
-      const parts = partsOf(rules, thing)
-      if (parts === undefined) return false
-      const groups = [parts.topic, parts.who].filter(
-        (group) => group !== undefined
-      )
-      // Only the area's line and this one bear on the place, and with 300 groups that is quicker.
-      const near: GateAccessRules = {
-        ...rules,
-        groups,
-        lines: areaLines.includes(line) ? [line] : [...areaLines, line],
-      }
-      const bare: GateAccessRules = { ...rules, groups, lines: [] }
-      return areasFor(parts).some((area) => {
-        const place = placeOf(near, thing, area)
-        const now = levelAt(near, place, party)
-        const dial = levelAt(bare, place, party)
-        return !noWider(now, dial) || now.act > dial.act
-      })
-    })
-    .map(({ thing, party }) => ({ thing, party }))
+  const held: AccessPair[] = []
+  const further: AccessPair[] = []
+  for (const line of rules.lines) {
+    const { thing, party } = line
+    const parts = partsOf(rules, thing)
+    if (parts === undefined) continue
+    const groups = [parts.topic, parts.who].filter(
+      (group) => group !== undefined
+    )
+    // Only the area's rule and this one bear on the place, and with 300 groups that is quicker.
+    const near: GateAccessRules = {
+      ...rules,
+      groups,
+      lines: areaLines.includes(line) ? [line] : [...areaLines, line],
+    }
+    const without: GateAccessRules = {
+      ...near,
+      lines: near.lines.filter((other) => other !== line),
+    }
+    const bare: GateAccessRules = { ...rules, groups, lines: [] }
+    let more = false
+    let less = false
+    for (const area of areasFor(parts)) {
+      const place = placeOf(near, thing, area)
+      const now = levelAt(near, place, party)
+      // It may only follow its area, whose own rule is told by itself.
+      if (sameLevel(now, levelAt(without, place, party))) continue
+      const dial = levelAt(bare, place, party)
+      more ||= !noWider(now, dial) || now.act > dial.act
+      less ||= !noWider(dial, now) || now.act < dial.act
+    }
+    if (more) further.push({ thing, party })
+    else if (less) held.push({ thing, party })
+  }
+  return { held, further }
 }
 
 /** The main dial's stops as these rules know them: the ones published when they were signed. */
@@ -540,9 +597,17 @@ export const dialOf = (
 export const dialNameOf = (rules: GateAccessRules): string =>
   dialOf(rules)[rules.dial]?.name ?? "Closed"
 
-/** What a party gets and may do, in a few words. eido reads everything, so it shows its steps only. */
-export const levelText = (party: AccessParty, level: AccessDecision): string =>
-  party.reads ? levelWords(level) : ACT_WORDS[level.act]
+/** What a party gets and may do, in a few words. eido reads everything, so only what it may do shows. */
+export const levelText = (
+  party: AccessParty,
+  level: AccessDecision,
+  area: AccessArea
+): string =>
+  party.reads
+    ? levelWords(level, area)
+    : level.act === 0
+      ? "Changes nothing"
+      : actWords(party.id, area, level.act)
 
 /** Whether two results look and work the same. */
 export const sameLevel = (a: AccessDecision, b: AccessDecision): boolean =>
@@ -609,40 +674,38 @@ export function shownExtras(
   }
 }
 
-/** Where one half of a result came from, for the pair it is shown on. */
+const sourceOf = (rules: GateAccessRules, from: string): string =>
+  from === "dial" ? "main dial" : `your ${nameOf(rules, from)} rule`
+
+/** Where one half of a result came from, for the rule it is shown on. */
 export const sourceWords = (
   rules: GateAccessRules,
   from: string,
   thing: string
-): string =>
-  from === thing
-    ? "Set here"
-    : `From ${from === "dial" ? "the main dial" : nameOf(rules, from)}`
+): string => (from === thing ? "Set here" : `From ${sourceOf(rules, from)}`)
 
-/** "Boats sets reading, Email sets acting." or "Email decides this." */
+/** "Reading: main dial. Changes: your Email rule." */
 export function decidedBy(
   rules: GateAccessRules,
   { readFrom, actFrom }: Pick<AccessDecision, "readFrom" | "actFrom">,
   acts: boolean
 ): string {
-  const read = nameOf(rules, readFrom)
-  return !acts || readFrom === actFrom
-    ? `${read} decides this.`
-    : `${read} sets reading, ${actFrom === "dial" ? "the main dial" : nameOf(rules, actFrom)} sets acting.`
+  const read = `Reading: ${sourceOf(rules, readFrom)}.`
+  return acts ? `${read} Changes: ${sourceOf(rules, actFrom)}.` : read
 }
 
-/** The group counting in one area more, or one less. All of them, for a person, is none named. */
+/** The group counting in one area more, or one less. All it can, for a person, is none named. */
 export function toggleArea(
   rules: GateAccessRules,
   group: GateAccessGroup,
   area: AccessArea
 ): GateAccessRules {
-  const now = areasOf(group)
-  const next = ACCESS_AREAS.filter((one) =>
+  const now = groupAreas(group)
+  const most = possibleAreas(group)
+  const next = most.filter((one) =>
     one === area ? !now.includes(one) : now.includes(one)
   )
   if (next.length === 0) return rules
-  const everywhere =
-    group.kind !== "topic" && next.length === ACCESS_AREAS.length
+  const everywhere = group.kind !== "topic" && next.length === most.length
   return saveGroup(rules, { ...group, areas: everywhere ? [] : next })
 }

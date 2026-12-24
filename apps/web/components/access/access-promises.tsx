@@ -2,7 +2,7 @@ import { InfoTip } from "@/components/info-tip"
 
 const PROMISES = [
   {
-    promise: "Passwords and codes stay on your Mac.",
+    promise: "Eido always hides the passwords and codes it finds.",
     tip: "About passwords and codes",
     note: "Whatever the rules say. Finding them in text isn’t perfect, so keep your passwords in a password manager.",
   },
@@ -32,7 +32,7 @@ export function AccessPromises() {
         {PROMISES.map(({ promise, tip, note }) => (
           <li
             key={promise}
-            className="flex min-h-9 items-center justify-between gap-1 text-sm font-medium"
+            className="flex min-h-11 items-center justify-between gap-1 text-sm font-medium"
           >
             {promise}
             <InfoTip label={tip}>{note}</InfoTip>
