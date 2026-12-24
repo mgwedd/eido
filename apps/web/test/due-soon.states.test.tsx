@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
-import { DueSoonCard } from "../components/due-soon-card"
+import { DueSoonSection } from "../components/due-soon-card"
 import { NOW } from "./fixtures/today"
 import { describeStates } from "./render-states"
 
-const card = (state: Parameters<typeof DueSoonCard>[0]["state"]) => () => (
-  <DueSoonCard
+const card = (state: Parameters<typeof DueSoonSection>[0]["state"]) => () => (
+  <DueSoonSection
     state={state}
     now={NOW}
     activeEntity="all"
@@ -13,23 +13,23 @@ const card = (state: Parameters<typeof DueSoonCard>[0]["state"]) => () => (
   />
 )
 
-describeStates("Today: due soon", [
+describeStates("My day: due soon", [
   {
     state: "loading",
     render: card({ status: "loading" }),
     role: "status",
-    message: "Loading due soon obligations…",
+    message: "Loading what is due…",
   },
   {
     state: "empty",
     render: card({ status: "ready", entries: [], entities: [] }),
     role: "status",
-    message: "No obligations yet.",
+    message: "Nothing due in the next 90 days.",
   },
   {
     state: "error",
     render: card({ status: "error" }),
     role: "alert",
-    message: "Couldn't load due soon obligations.",
+    message: "Couldn't load what is due.",
   },
 ])

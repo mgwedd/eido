@@ -5,18 +5,18 @@ import { validateCoreApiConfirmCardResponse } from "@eido/schemas"
 export const CONFIRM_CARD_URL = "/api/core/extractions/confirm-card"
 
 /**
- * What one request for a confirm card came to. `opened` carries core's queue address for the
- * pending card; `confirmed` means core found nothing left to confirm; every other refusal or unreadable answer is `failed`.
+ * What one request for a confirm card came to. `opened` carries the intent
+ * whose card waits; `confirmed` means core found nothing left to confirm; every other refusal or unreadable answer is `failed`.
  */
 export type ConfirmCardOutcome =
-  | { status: "opened"; queueHref: string }
+  | { status: "opened"; intentId: string }
   | { status: "confirmed" }
   | { status: "unauthenticated" }
   | { status: "failed" }
 
 /**
  * Asks core for the confirm card of an extraction line. Core returns the pending card
- * (200) or proposes one through the gate (201); the owner still approves it in the queue.
+ * (200) or proposes one through the gate (201); the owner still approves it.
  */
 export async function requestConfirmCard(
   extractionId: number
@@ -34,7 +34,7 @@ export async function requestConfirmCard(
       return { status: "failed" }
     const parsed = validateCoreApiConfirmCardResponse(await response.json())
     if (!parsed.ok) return { status: "failed" }
-    return { status: "opened", queueHref: parsed.value.queueHref }
+    return { status: "opened", intentId: parsed.value.intentId }
   } catch {
     return { status: "failed" }
   }
