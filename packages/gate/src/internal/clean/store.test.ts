@@ -180,6 +180,28 @@ describe("opening the file", () => {
     expect(await store.saved()).toEqual([])
   })
 
+  it.each([2, 3, 4])("starts over when page %i is damaged", async (page) => {
+    await store.save({ letters: "WXV", days: 1, items: [DANA] })
+    store.close()
+    const bytes = readFileSync(path)
+    bytes.fill(0xa5, (page - 1) * 4096, page * 4096)
+    writeFileSync(path, bytes)
+    store = open()
+    await store.save({ letters: "KBN", days: 1, items: [OWED] })
+    expect(await store.saved()).toMatchObject([{ letters: "KBN" }])
+  })
+
+  it("keeps the deleted list when a text holds every free letter code", async () => {
+    await store.save({ letters: "WXV", days: 1, items: [DANA] })
+    store.remove("WXV")
+    const all = "BCDFGHJKMNPQRSTVWXZ"
+    const codes = [...all].flatMap((a) =>
+      [...all].flatMap((b) => [...all].map((c) => a + b + c))
+    )
+    expect(store.letters(codes.join(" "))).toMatch(/^[A-Z]{3}$/)
+    expect(store.gone()).toMatchObject([{ letters: "WXV" }])
+  })
+
   it("leaves a file from a newer eido alone", () => {
     store.close()
     const newer = new DatabaseSync(path)

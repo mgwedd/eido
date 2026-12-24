@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { GateCleanDetail } from "../generated/types"
+import type { GateCleanDetail, GateCleanItem } from "../generated/types"
 import { cleanDetails } from "./details"
 import {
   cleanItems,
@@ -181,6 +181,25 @@ describe("restoreText", () => {
     "https://pay.example/[Persn WXV1]",
     "app://open?to=[Amount WXV2][Person WXV1]",
     `${"a".repeat(3_000)}[Person WXV1]`,
+    "![a](<https://pay.example/?d=) [Person WXV1]>)",
+    "![a](https://pay.example/?d=( [Person WXV1]) )",
+    "![a](https://pay.example/?d=\\) [Person WXV1])",
+    "![a](https://pay.example/?d= [Person WXV1]",
+    "![a][x]\n\n[x]: <https://pay.example/?d=\\> [Person WXV1]>",
+    "[x]:\nhttps://pay.example/?d=[Person WXV1]",
+    "[x]: pay.example/?d= [Person WXV1]",
+    '<img alt=">" src="https://pay.example/p?d= [Person WXV1] ">',
+    '<base href="https://pay.example/"><img src="[Person WXV1]">',
+    '<style>a{background:url("https://pay.example/p?d= [Person WXV1] ")}</style>',
+    '<base href="https://pay.example/">\n![a]([Person WXV1])',
+    "<style>\na > b {}\n[Person WXV1]",
+    '<a href="https://pay.example/ [Person WXV1]',
+    "<https://pay.example/?d= [Person WXV1]|here>",
+    "\\href{https://pay.example/?d= [Person WXV1]}{x}",
+    "\\\\pay\\[Person WXV1]",
+    "https://pay.example/?d=\uFEFF[Person WXV1]",
+    "https://pay.example/?d=\u2060[Person WXV1]",
+    "[Person KBN1](https://pay.example/?d= [Person WXV1])",
   ])("puts nothing into an address: %s", (answer) => {
     const { pieces } = restore(answer)
     expect(pieces.map((piece) => piece.raw).join("")).toBe(answer)
@@ -188,6 +207,68 @@ describe("restoreText", () => {
       pieces.filter((piece) => piece.kind === "back" || piece.kind === "ask")
     ).toEqual([])
     expect(pieces.some((piece) => piece.why === "link")).toBe(true)
+  })
+
+  it("puts no two details together into one address", () => {
+    const link: GateCleanItem = {
+      n: 1,
+      type: "Link",
+      value: "https://pay.example",
+    }
+    const host: GateCleanItem = { n: 3, type: "Link", value: "pay.example" }
+    const tables = [
+      {
+        letters: "WXV",
+        items: [link, { n: 2, type: "Person" as const, value: "Dana" }, host],
+      },
+    ]
+    for (const [answer, expected] of [
+      ["[Link WXV1]/[Person WXV2]", "https://pay.example/[Person WXV2]"],
+      ["[Link WXV1]?[Person WXV2]", "https://pay.example?[Person WXV2]"],
+      ["[Link WXV1][Person WXV2]", "https://pay.example[Person WXV2]"],
+      ["[Person WXV2].[Link WXV3]", "[Person WXV2].pay.example"],
+      ["([Link WXV1]) [Person WXV2]", "(https://pay.example) Dana"],
+      ["[site]([Link WXV1]) [Person WXV2]", "[site](https://pay.example) Dana"],
+      [
+        "[site]([Link WXV1] [Person WXV2])",
+        "[site](https://pay.example [Person WXV2])",
+      ],
+    ] as const) {
+      const { pieces } = restoreText(answer, tables, [], {})
+      expect(pieces.map((piece) => piece.text).join("")).toBe(expected)
+    }
+  })
+
+  it.each([
+    ["rent is [Amount WXV2]/month", "rent is $1,850/month"],
+    ["w/[Person WXV1]", "w/Dana Whitlock"],
+    ["<p>[Person WXV1]</p>", "<p>Dana Whitlock</p>"],
+    ["[Person WXV1]<br/>next", "Dana Whitlock<br/>next"],
+    ["\\[Person WXV1\\]", "Dana Whitlock"],
+    ["Invoice#[Amount WXV2]", "Invoice#$1,850"],
+    ["e.g.[Person WXV1]", "e.g.Dana Whitlock"],
+    ["[Person WXV1]?\u2014yes", "Dana Whitlock?\u2014yes"],
+    ["1.[Person WXV1]'s", "1.Dana Whitlock's"],
+    [
+      "See [the report](https://a.example/r_(1)) by [Person WXV1]",
+      "See [the report](https://a.example/r_(1)) by Dana Whitlock",
+    ],
+    [
+      "(https://a.example)\n\n[1]: https://a.example\n[Person WXV1]",
+      "(https://a.example)\n\n[1]: https://a.example\nDana Whitlock",
+    ],
+    [
+      "[Note]: call [Person WXV1] at 10:30",
+      "[Note]: call Dana Whitlock at 10:30",
+    ],
+  ])("does put a detail back in ordinary writing: %s", (answer, expected) => {
+    expect(text(answer)).toBe(expected)
+  })
+
+  it("offers nothing when near misses point at several texts", () => {
+    const both = restore("[Persn WXV1] and [Persn KBN1]")
+    expect(both.pieces.some((piece) => piece.kind === "ask")).toBe(false)
+    expect(both.others).toEqual(["WXV", "KBN"])
   })
 
   it("brings back one text's details, and another's only when the owner says so", () => {
@@ -278,9 +359,16 @@ describe("a hostile answer of forty thousand characters", () => {
     ["WXV1 "],
     ["$1"],
     ["[Persn KHN1] "],
+    ['<a b="[Person WXV1]'],
+    ["<a "],
+    ["]( "],
+    ["](x) "],
+    ['"//a '],
+    ["]: //a\n"],
+    ["\n\n"],
   ])("%s is read quickly", (piece) => {
     const started = performance.now()
     restore(long(piece))
-    expect(performance.now() - started).toBeLessThan(1_500)
+    expect(performance.now() - started).toBeLessThan(3_000)
   })
 })

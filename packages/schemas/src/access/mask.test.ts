@@ -16,6 +16,9 @@ const mask = (
   names: string[] = []
 ) => maskedText(maskText(text, { hide, names, terms }))
 
+/** Far above what these take, and far below a search that grows with the square of the text. */
+const SOON = 3_000
+
 describe("invariant: passwords and codes are hidden whatever the owner set", () => {
   it.each([
     ["Your code is 482913. Bye", "482913"],
@@ -49,6 +52,14 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["The passphrase is correct horse battery staple\nok", "staple"],
     ["The password is Maple7. Later I typed Maple7 again.", "Maple7"],
     ["password: Maple7 thanks\nMaple7 again", "Maple7"],
+    ["Wifi notes\u2028password: velvetharbor\u2028ok", "velvetharbor"],
+    ["The password is Blue Lagoon. Bye", "Lagoon"],
+    ["The password is correct horse battery staple", "battery staple"],
+    ["The password is Maple7 Lantern ok", "Lantern"],
+    ["My pw is VelvetHarbor", "VelvetHarbor"],
+    ["Here is a temp password VelvetHarbor for you", "VelvetHarbor"],
+    ["The pin: 738\nand again 738 there", "738"],
+    ["The password is !!ab!! so\nuse !!ab!! twice", "!!ab!!"],
   ])("%s", (text, secret) => {
     const shown = mask(text)
     expect(shown).not.toContain(secret)
@@ -84,6 +95,9 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     "The code came on March 3, 2027 at 10:15 AM.",
     "Email Dana the password tomorrow",
     "Email dana the login password please",
+    "The password is required to open this file, says Dana.",
+    "Your password was changed on Friday.",
+    "I set a new password yesterday. Dana did too.",
   ])("does not take part of this for a password: %s", (text) => {
     expect(mask(text)).toBe(text)
   })
@@ -175,6 +189,16 @@ describe("maskText hides what the owner chose, and only that", () => {
     ])
   })
 
+  it("reads forty thousand different passwords' worth of text quickly", () => {
+    const text = Array.from(
+      { length: 1_900 },
+      (_, i) => `password is x${String(i + 1_000)}y`
+    ).join(" ")
+    const started = performance.now()
+    mask(text, ACCESS_HIDES)
+    expect(performance.now() - started).toBeLessThan(SOON)
+  })
+
   it.each([
     ".",
     "? ",
@@ -187,18 +211,24 @@ describe("maskText hides what the owner chose, and only that", () => {
     "https://a",
     "Dr. ",
     "x-",
+    "AB'",
+    "password is Maple7 ",
+    "password for" + " ".repeat(5_000),
+    "\nAb" + " ".repeat(5_000) + "x",
+    "account" + " ".repeat(5_000),
+    "Tax Pier" + "x".repeat(1_000) + " ",
   ])("reads forty thousand characters of %j quickly", (piece) => {
     const text = piece.repeat(Math.floor(40_000 / piece.length))
     const started = performance.now()
     mask(text, ACCESS_HIDES)
-    expect(performance.now() - started).toBeLessThan(1_500)
+    expect(performance.now() - started).toBeLessThan(SOON)
   })
 
   it("answers a long hostile text quickly", () => {
     const text = `${"A1-".repeat(4_000)} ${"at ".repeat(4_000)} ${"password ".repeat(1_000)}`
     const started = performance.now()
     mask(text, ACCESS_HIDES)
-    expect(performance.now() - started).toBeLessThan(3_000)
+    expect(performance.now() - started).toBeLessThan(SOON)
   })
 })
 

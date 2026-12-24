@@ -43,6 +43,8 @@ type Piece = {
   from: number
   to: number
   rank: number
+  /** Called a place only because of the word before it. */
+  loose?: true
 }
 
 /** Capitalised words that start a sentence or are nobody's name. */
@@ -166,7 +168,10 @@ function typed(
             type: "Place" as const,
             from: start,
             to: end,
-            rank: PLACE_BEFORE.test(raw.slice(0, start)) ? 8 : 10,
+            rank: PLACE_BEFORE.test(raw.slice(Math.max(0, start - 12), start))
+              ? 8
+              : 10,
+            loose: true as const,
           }))
         : piece("Date", 5)
     case "people":
@@ -183,6 +188,9 @@ function typed(
 }
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/** More words than this in a row are no name. */
+const MOST_WORDS = 12
 
 type Word = { key: string; from: number; to: number }
 
@@ -209,24 +217,28 @@ function wordFinder(raw: string): (value: string) => [number, number][] {
     if (held === undefined) at.set(key, [index])
     else held.push(index)
   })
-  const beside = (index: number) => {
-    const word = words[index]
+  /** Whether the next word belongs to the same name: a space or a sign apart, on the same line. */
+  const beside = words.map((word, index) => {
     const next = words[index + 1]
     return (
-      word !== undefined &&
       next !== undefined &&
       next.from - word.to <= 3 &&
       !raw.slice(word.to, next.from).includes("\n")
     )
-  }
+  })
   return (value) => {
     const wanted = wordsOf(value).map(({ key }) => key)
-    const [first] = wanted
-    if (first === undefined) return []
-    return (at.get(first) ?? []).flatMap((index) => {
+    if (wanted.length === 0 || wanted.length > MOST_WORDS) return []
+    // Looks where the rarest of the words stands, which for most names is nowhere.
+    const places = wanted.map((key) => at.get(key) ?? [])
+    const rarest = places.reduce((a, b) => (b.length < a.length ? b : a))
+    const offset = places.indexOf(rarest)
+    return rarest.flatMap((place) => {
+      const index = place - offset
       const fits = wanted.every(
         (key, i) =>
-          words[index + i]?.key === key && (i === 0 || beside(index + i - 1))
+          words[index + i]?.key === key &&
+          (i === 0 || beside[index + i - 1] === true)
       )
       const start = words[index]
       const end = words[index + wanted.length - 1]
@@ -286,6 +298,24 @@ function settle(raw: string, pieces: readonly Piece[]): Piece[] {
     i = end
   }
   return settled
+}
+
+/** "I sat near Dana" is no place when the text names Dana elsewhere: both are hidden at once. */
+function asPeople(raw: string, pieces: readonly Piece[]): Piece[] {
+  const people = new Map<string, Piece>()
+  const keysOf = ({ from, to }: Piece) =>
+    wordsOf(raw.slice(from, to)).map(({ key }) => key)
+  for (const piece of pieces)
+    if (piece.kind === "people")
+      for (const key of keysOf(piece)) people.set(key, piece)
+  return pieces.map((piece) => {
+    if (piece.loose === undefined) return piece
+    const same = keysOf(piece).map((key) => people.get(key))
+    const [first] = same
+    return first !== undefined && same.every((one) => one !== undefined)
+      ? { ...piece, kind: "people", type: first.type }
+      : piece
+  })
 }
 
 /**
@@ -364,7 +394,7 @@ export function cleanDetails(
     for (const [from, to] of find(word))
       if (STARTS_CAPITAL.test(raw.slice(from, to)))
         pieces.push({ kind: "people", type: "Person", from, to, rank: 11 })
-  const settled = settle(raw, pieces)
+  const settled = asPeople(raw, settle(raw, pieces))
   const secrets = settled.filter((piece) => piece.kind === "secret")
   const all = [...settled, ...sentencesOf(private_, settled)].sort(
     (x, y) => x.from - y.from || y.to - x.to

@@ -5,6 +5,7 @@ import type {
   GateCleanPiece,
   GateCleanType,
 } from "../generated/types"
+import { inAddresses } from "./addresses"
 
 // Stand-ins that can find their way back. A cleaned text gets three random letters, and they go
 // inside each of its stand-ins ("[Person WXV1]"), so an answer pasted days later names the text it
@@ -15,10 +16,15 @@ const ALPHABET = "BCDFGHJKMNPQRSTVWXZ"
 
 /** How many letters differ. Two texts always differ in two, so one slip never names another. */
 export function lettersApart(a: string, b: string): number {
-  return [...a].filter((letter, index) => letter !== b[index]).length
+  let apart = 0
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) apart++
+  return apart
 }
 
-/** Three letters that `taken` leaves free, or undefined when none are. `pick(n)` is a random integer below n. */
+/**
+ * Three letters that `taken` leaves free, or undefined when none are: ones the text does not hold,
+ * unless it holds them all. `pick(n)` is a random integer below n.
+ */
 export function newLetters(
   taken: readonly string[],
   text: string,
@@ -26,17 +32,17 @@ export function newLetters(
 ): string | undefined {
   const upper = text.toUpperCase()
   const free: string[] = []
+  const unsaid: string[] = []
   for (const a of ALPHABET)
     for (const b of ALPHABET)
       for (const c of ALPHABET) {
         const letters = a + b + c
-        if (
-          !upper.includes(letters) &&
-          taken.every((other) => lettersApart(letters, other) > 1)
-        )
-          free.push(letters)
+        if (taken.some((other) => lettersApart(letters, other) < 2)) continue
+        free.push(letters)
+        if (!upper.includes(letters)) unsaid.push(letters)
       }
-  return free.length === 0 ? undefined : free[pick(free.length)]
+  const from = unsaid.length === 0 ? free : unsaid
+  return from.length === 0 ? undefined : from[pick(from.length)]
 }
 
 export const standIn = (
@@ -115,9 +121,9 @@ const TYPES: readonly GateCleanType[] = [
 ]
 const TYPE = TYPES.join("|")
 const LETTERS = `[${ALPHABET}]{3}`
-/** A bracket, a stand-in that lost its brackets, or an amount. */
+/** A bracket, also as Markdown escapes it, a stand-in that lost its brackets, or an amount. */
 const TOKEN = new RegExp(
-  `\\[([^\\[\\]\\n]{1,60})\\]|(?<![\\p{L}\\p{N}])((?:(?:${TYPE})[ -]?)?${LETTERS}[ -]?\\d{1,4})(?![\\p{L}\\p{N}])|([$\\u20AC\\u00A3] ?\\d[\\d,]{0,20}(?:\\.\\d{1,6})?)`,
+  `\\\\?\\[([^\\[\\]\\n]{1,60}?)\\\\?\\]|(?<![\\p{L}\\p{N}])((?:(?:${TYPE})[ -]?)?${LETTERS}[ -]?\\d{1,4})(?![\\p{L}\\p{N}])|([$\\u20AC\\u00A3] ?\\d[\\d,]{0,20}(?:\\.\\d{1,6})?)`,
   "giu"
 )
 const STAND_IN = new RegExp(
@@ -182,81 +188,52 @@ const tokensIn = (answer: string): Token[] =>
     }
   })
 
-/** How far a run without spaces is read. A longer one is taken for an address. */
-const RUN = 2_000
-const SCHEME =
-  /(?:^|[^\p{L}\p{N}])(?:tel|sms|mailto|data|javascript|vbscript|blob|file|facetime(?:-audio)?|callto|skype|whatsapp|tg|sips?|xmpp|matrix|magnet|intent|geo|maps|shortcuts|view-source):/iu
-const HIDDEN = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/gu
-const plainForm = (text: string) =>
-  text.normalize("NFKC").replace(HIDDEN, "").replaceAll("\u3002", ".")
+/** No honest answer comes near this many characters of details. */
+const MOST_BACK = 1_000_000
 
-/** What stands against a stand-in, up to the next space. A stand-in beside it counts as solid. */
-function runAround(
-  answer: string,
-  tokens: readonly Token[],
-  index: number,
-  step: -1 | 1
-): string | undefined {
-  let run = ""
-  let next = index + step
-  const token = tokens[index]
-  let at = (step === 1 ? token?.to : token?.from) ?? 0
-  for (;;) {
-    if (run.length > RUN) return undefined
-    const other = tokens[next]
-    if (other !== undefined && at === (step === 1 ? other.from : other.to)) {
-      at = step === 1 ? other.to : other.from
-      next += step
-      continue
-    }
-    const char = answer.charAt(step === 1 ? at : at - 1)
-    if (char === "" || /\s/u.test(char)) return run
-    run = step === 1 ? run + char : char + run
-    at += step
-  }
-}
+/** What becomes of one stand-in. */
+type Outcome =
+  | { kind: "plain" }
+  | { kind: "left"; why: GateCleanPiece["why"] & string }
+  | { kind: "back" | "ask"; letters: string; item: GateCleanItem }
 
 /**
- * Whether text written against a stand-in makes an address of it. A real detail put there would
- * go to whoever owns the address as soon as an app shows or opens it.
+ * Leaves every detail out that would end up in an address. It looks at the answer as it would read
+ * with the details in it, because two of them side by side can make an address too, and looks again
+ * after leaving one out, because that changes the text.
  */
-function makesAddress(before: string, after: string): boolean {
-  const left = plainForm(before)
-  const right = plainForm(after).replace(/[.,;:!?)\]}"'*_~\u2019\u201D]+$/u, "")
-  const both = `${left} ${right}`
-  return (
-    /[\\@#]/u.test(both.replace(/^[(["'*_#@]+/u, "")) ||
-    /%[0-9A-F]{2}/iu.test(both) ||
-    /:\/\//u.test(both) ||
-    SCHEME.test(left) ||
-    /\?\S/u.test(both) ||
-    /^\s*\?/u.test(right) ||
-    // "a/b" with anything written beside the slash, but not two stand-ins with a slash between.
-    (both.includes("/") && HAS_LETTER.test(both)) ||
-    // "evil.example" and "1.2.3.4": a dot with a letter or a digit after it.
-    /[\p{L}\p{N}]\.[\p{L}\p{N}]/u.test(left) ||
-    /^\.[\p{L}\p{N}]|[\p{L}\p{N}]\.\p{L}/u.test(right)
-  )
-}
-const HAS_LETTER = /[\p{L}\p{N}]/u
-const ADDRESS_INSIDE = /[:/\\]|\.\p{L}/u
-
-/** Stretches that a Markdown or web page reader takes as one address or tag, spaces included. */
-function addressZones(answer: string): { from: number; to: number }[] {
-  const zones: { from: number; to: number }[] = []
-  let to = 0
-  for (const open of answer.matchAll(/<(?=[^\s<])|\]\s{0,3}\(/gu)) {
-    if (open.index < to) continue
-    const tag = open[0] === "<"
-    const start = open.index + open[0].length
-    const close = answer.indexOf(tag ? ">" : ")", start)
-    if (close === -1) continue
-    if (tag && !ADDRESS_INSIDE.test(plainForm(answer.slice(start, close))))
-      continue
-    to = close
-    zones.push({ from: open.index, to })
+function keepOutOfAddresses(
+  answer: string,
+  tokens: readonly Token[],
+  outcomes: Outcome[]
+): void {
+  const refusedWith = (asks: boolean): number[] => {
+    let text = ""
+    let at = 0
+    const places: { index: number; from: number; to: number }[] = []
+    tokens.forEach((token, index) => {
+      text += answer.slice(at, token.from)
+      at = token.to
+      const outcome = outcomes[index]
+      const from = text.length
+      if (outcome === undefined || !("item" in outcome)) text += token.raw
+      else {
+        text += outcome.kind === "back" || asks ? outcome.item.value : token.raw
+        places.push({ index, from, to: text.length })
+      }
+    })
+    text += answer.slice(at)
+    const inside = inAddresses(text, places)
+    return places.flatMap(({ index }, i) => (inside[i] === true ? [index] : []))
   }
-  return zones
+  for (let round = 0; ; round++) {
+    const refused = new Set([...refusedWith(true), ...refusedWith(false)])
+    if (refused.size === 0) return
+    outcomes.forEach((outcome, index) => {
+      if ("item" in outcome && (refused.has(index) || round === 10))
+        outcomes[index] = { kind: "left", why: "link" }
+    })
+  }
 }
 
 /**
@@ -284,19 +261,6 @@ export function restoreText(
   )
   const deleted = new Set(gone)
   const tokens = tokensIn(answer)
-  const zones = addressZones(answer)
-  let zone = 0
-  const inAddress = tokens.map(({ from, amount }, index) => {
-    while ((zones[zone]?.to ?? Infinity) <= from) zone++
-    if ((zones[zone]?.from ?? Infinity) < from) return true
-    if (amount) return false
-    const before = runAround(answer, tokens, index, -1)
-    const after = runAround(answer, tokens, index, 1)
-    return (
-      before === undefined || after === undefined || makesAddress(before, after)
-    )
-  })
-
   // First which texts the answer names, and how often.
   const named = new Map<string, number>()
   const goneSeen = new Set<string>()
@@ -333,82 +297,102 @@ export function restoreText(
         )
       : undefined
 
+  // Near misses of several texts say nothing about which one the answer belongs to.
+  const near = new Set<string>()
+  const read = tokens.map(({ said, raw, bare, amount }): Outcome => {
+    const left = (why: GateCleanPiece["why"] & string): Outcome => ({
+      kind: "left",
+      why,
+    })
+    if (amount)
+      return figures === undefined || figures.has(raw.replace(/\s/gu, ""))
+        ? { kind: "plain" }
+        : left("figure")
+    const ask = (letters: string, item: GateCleanItem): Outcome => {
+      near.add(letters)
+      return { kind: "ask", letters, item }
+    }
+    if (said === undefined) {
+      // The kind got garbled but the letters and the number are there: ask.
+      const [, lost = "", n = ""] = LETTERS_LEFT.exec(raw) ?? []
+      const garbled = byLetters.get(lost.toUpperCase())?.get(Number(n))
+      return garbled === undefined
+        ? { kind: "plain" }
+        : ask(lost.toUpperCase(), garbled)
+    }
+    const { letters, type, n } = said
+    const fits = (item: GateCleanItem) =>
+      type === "" || type === item.type.toLowerCase()
+    if (byLetters.has(letters)) {
+      const item = byLetters.get(letters)?.get(n)
+      if (item === undefined) return left("unknown")
+      return fits(item) ? { kind: "back", letters, item } : ask(letters, item)
+    }
+    if (deleted.has(letters)) return left("gone")
+    if (letters !== "") {
+      const close = [...byLetters].flatMap(([other, items]) => {
+        const item = items.get(n)
+        return item !== undefined &&
+          lettersApart(other, letters) === 1 &&
+          fits(item)
+          ? [{ other, item }]
+          : []
+      })
+      const [only] = close
+      if (only !== undefined && close.length === 1)
+        return ask(only.other, only.item)
+      return bare && type === "" ? { kind: "plain" } : left("unknown")
+    }
+    const item = guess === undefined ? undefined : byLetters.get(guess)?.get(n)
+    if (
+      guess === undefined ||
+      item === undefined ||
+      item.type.toLowerCase() !== type
+    )
+      return left("unknown")
+    return guess === picked
+      ? { kind: "back", letters: guess, item }
+      : ask(guess, item)
+  })
+  const [lead] = near
+  if (own === undefined && lead !== undefined && near.size === 1)
+    allowed.add(lead)
+  let length = 0
+  const outcomes = read.map((outcome): Outcome => {
+    if (!("item" in outcome)) return outcome
+    if (!allowed.has(outcome.letters)) return { kind: "left", why: "other" }
+    length += outcome.item.value.length
+    return length > MOST_BACK ? { kind: "left", why: "unknown" } : outcome
+  })
+  keepOutOfAddresses(answer, tokens, outcomes)
+
   const back = new Map<string, number>(own === undefined ? [] : [[own, 0]])
   const used = new Set<string>()
   const pieces: GateCleanPiece[] = []
   const plain = (raw: string) => {
     if (raw !== "") pieces.push({ kind: "text", raw, text: raw })
   }
-  const left = (raw: string, why: GateCleanPiece["why"] & string) =>
-    pieces.push({ kind: "left", raw, text: raw, why })
-  const put = (raw: string, letters: string, item: GateCleanItem) => {
-    back.set(letters, (back.get(letters) ?? 0) + 1)
-    used.add(`${letters}${String(item.n)}`)
-    pieces.push({ kind: "back", raw, text: item.value })
-  }
-  const ask = (raw: string, letters: string, item: GateCleanItem) => {
-    // With no text named yet, a near miss is the only lead there is.
-    if (own === undefined || allowed.has(letters))
-      pieces.push({
-        kind: "ask",
-        raw,
-        text: item.value,
-        standIn: standIn(item.type, letters, item.n),
-      })
-    else left(raw, "other")
-  }
-
   let at = 0
-  tokens.forEach(({ from, to, raw, bare, amount, said }, index) => {
+  tokens.forEach(({ from, to, raw }, index) => {
     plain(answer.slice(at, from))
     at = to
-    if (amount) {
-      if (figures === undefined || figures.has(raw.replace(/\s/gu, "")))
-        plain(raw)
-      else left(raw, "figure")
-      return
-    }
-    // The kind got garbled but the letters and the number are there: ask.
-    const [, lost = "", lostN = ""] =
-      said === undefined ? (LETTERS_LEFT.exec(raw) ?? []) : []
-    const garbled = byLetters.get(lost.toUpperCase())?.get(Number(lostN))
-    if (said === undefined && garbled === undefined) plain(raw)
-    else if (inAddress[index] === true) left(raw, "link")
-    else if (said === undefined) {
-      if (garbled !== undefined) ask(raw, lost.toUpperCase(), garbled)
-    } else if (byLetters.has(said.letters)) {
-      const item = byLetters.get(said.letters)?.get(said.n)
-      if (item === undefined) left(raw, "unknown")
-      else if (said.type !== "" && said.type !== item.type.toLowerCase())
-        ask(raw, said.letters, item)
-      else if (allowed.has(said.letters)) put(raw, said.letters, item)
-      else left(raw, "other")
-    } else if (deleted.has(said.letters)) left(raw, "gone")
-    else if (said.letters !== "") {
-      const near = [...byLetters].flatMap(([letters, items]) => {
-        const item = items.get(said.n)
-        return item !== undefined &&
-          lettersApart(letters, said.letters) === 1 &&
-          (said.type === "" || said.type === item.type.toLowerCase())
-          ? [{ letters, item }]
-          : []
-      })
-      const [only] = near
-      if (only !== undefined && near.length === 1)
-        ask(raw, only.letters, only.item)
-      else if (bare && said.type === "") plain(raw)
-      else left(raw, "unknown")
-    } else {
-      const item =
-        guess === undefined ? undefined : byLetters.get(guess)?.get(said.n)
-      if (
-        guess === undefined ||
-        item === undefined ||
-        item.type.toLowerCase() !== said.type
-      )
-        left(raw, "unknown")
-      else if (guess === picked) put(raw, guess, item)
-      else ask(raw, guess, item)
+    const outcome = outcomes[index] ?? { kind: "plain" }
+    if (outcome.kind === "plain") plain(raw)
+    else if (outcome.kind === "left")
+      pieces.push({ kind: "left", raw, text: raw, why: outcome.why })
+    else {
+      const { kind, letters, item } = outcome
+      if (kind === "back") {
+        back.set(letters, (back.get(letters) ?? 0) + 1)
+        used.add(`${letters}${String(item.n)}`)
+        pieces.push({ kind, raw, text: item.value })
+      } else
+        pieces.push({
+          kind,
+          raw,
+          text: item.value,
+          standIn: standIn(item.type, letters, item.n),
+        })
     }
   })
   plain(answer.slice(at))
@@ -416,7 +400,9 @@ export function restoreText(
   return {
     pieces: joined(pieces),
     found: [...back].map(([letters, count]) => ({ letters, back: count })),
-    others: [...named.keys()].filter((letters) => !allowed.has(letters)),
+    others: [...new Set([...named.keys(), ...near])].filter(
+      (letters) => !allowed.has(letters)
+    ),
     gone: [...goneSeen],
     unused:
       own === undefined

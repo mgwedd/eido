@@ -45,7 +45,15 @@ async function writeWhenReady(ready: Promise<string>): Promise<void> {
 
 class Refused extends Error {}
 
-/** A tapped detail keeps its tap by where it stands: a better look can give it another number. */
+/** A word as the finder compares it, so "Zoë" lets go of the "zoe" that hid it. */
+const wordKey = (word: string) =>
+  word.trim().normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+
+/**
+ * A tapped detail keeps its tap by where it stands: a better look can give it another number. A tap
+ * that shows something carries over only to the very same detail, so a new search never shows more
+ * than the owner chose to. A sentence and what stands in it are not the same detail.
+ */
 function carried(
   taps: ReadonlyMap<number, boolean>,
   before: readonly GateCleanDetail[],
@@ -53,14 +61,18 @@ function carried(
 ): ReadonlyMap<number, boolean> {
   const kept = new Map<number, boolean>()
   for (const [n, hidden] of taps) {
-    const [span] = before.find((detail) => detail.n === n)?.spans ?? []
-    if (span === undefined) continue
-    for (const detail of after)
-      if (
+    const held = before.find((detail) => detail.n === n)
+    if (held === undefined) continue
+    for (const detail of after) {
+      const same = detail.type === held.type && detail.value === held.value
+      const covers =
         detail.kind !== "secret" &&
-        detail.spans.some((one) => one.from < span.to && one.to > span.from)
-      )
-        kept.set(detail.n, hidden)
+        (detail.kind === "sensitive") === (held.kind === "sensitive") &&
+        detail.spans.some((one) =>
+          held.spans.some((span) => one.from < span.to && one.to > span.from)
+        )
+      if (covers && (hidden || same)) kept.set(detail.n, hidden)
+    }
   }
   return kept
 }
@@ -155,9 +167,7 @@ export function useCleaner() {
   const removeWord = (word: string) =>
     search((held) => ({
       ...held,
-      words: held.words.filter(
-        (one) => one.toLowerCase() !== word.toLowerCase()
-      ),
+      words: held.words.filter((one) => wordKey(one) !== wordKey(word)),
     }))
 
   /** False when the word hid nothing more. */

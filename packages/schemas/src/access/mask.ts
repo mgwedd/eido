@@ -22,12 +22,16 @@ export type MaskOptions = {
   under?: string
 }
 
-const INVISIBLE = /[\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u2064\uFEFF]/gu
+const INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/gu
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-/** Folds look-alike characters and drops invisible ones, so neither hides a match. */
+/** Folds look-alike characters, line breaks among them, and drops invisible ones, so neither hides
+ * a match. */
 export function foldText(text: string): string {
-  return text.normalize("NFKC").replace(INVISIBLE, "")
+  return text
+    .normalize("NFKC")
+    .replace(/[\u2028\u2029]/gu, "\n")
+    .replace(INVISIBLE, "")
 }
 
 /**
@@ -102,20 +106,30 @@ const SECRET_WORD =
 const SECRET_VALUE =
   /(?<![\p{L}\p{N}])(?=[^\s]{0,40}\d)[^\s,;()"]{4,60}|\b\d(?:[ -]?\d){3,11}\b/gu
 const SAID_IS =
-  /\b(?:pass ?(?:word|code|phrase)|passwd|pwd|pin|secret|token|recovery (?:key|phrase)|seed phrase)\b(?:\s+(?:for|to)\s+[^\n:=]{1,40}?)?\s*(?:is|are|was|:|=|-|\u2013|\u2014)+\s*(?:(?:still|now|just|currently)\s+)?(?=\S)/giu
+  /\b(?:pass ?(?:word|code|phrase)|passwd|pwd|pw|pin|secret|token|recovery (?:key|phrase)|seed phrase)\b(?:\s{1,20}(?:for|to)\s{1,20}[^\n:=]{1,40}?)?\s{0,20}(?:is|are|was|:|=|-|\u2013|\u2014){1,20}\s{0,20}(?:(?:still|now|just|currently)\s{1,20})?(?=\S)/giu
 /** "pass: x" and "pw = x": too short a word to trust without the sign after it. */
-const SAID_SHORT = /\b(?:pass|pw)\s*[:=]\s*(?=\S)/giu
+const SAID_SHORT = /\b(?:pass|pw)\s{0,20}[:=]\s{0,20}(?=\S)/giu
 /** "username dana password x": said with no sign at all, next to who it is for. */
 const SAID_BESIDE =
-  /\b(?:user(?:name)?|login|email)[ \t]+(?!(?:the|your|you|my|me|our|us|a|an|and|or|for|with|this|that|his|her|their|them)\b)\S{1,80}[ \t]+(?:and[ \t]+)?pass(?:word|code)?[ \t]+(?=\S)/giu
+  /\b(?:user(?:name)?|login|email)[ \t]{1,20}(?!(?:the|your|you|my|me|our|us|a|an|and|or|for|with|this|that|his|her|their|them)\b)\S{1,80}[ \t]{1,20}(?:and[ \t]{1,20})?pass(?:word|code)?[ \t]{1,20}(?=\S)/giu
 /** What stands after these is the secret whole, spaces and all. */
 const SECRET_REST: readonly RegExp[] = [
-  /\b(?:pass ?(?:word|phrase)|passwd|pwd|pw|(?:recovery|seed) (?:key|phrase|words?))\b[^\n:=]{0,40}[:=][ \t]*([^\n]{3,300})/giu,
-  /\bpass[ \t]*[:=][ \t]*([^\n]{3,300})/giu,
+  /\b(?:pass ?(?:word|phrase)|passwd|pwd|pw|(?:recovery|seed) (?:key|phrase|words?))\b[^\n:=]{0,40}[:=][ \t]{0,20}([^\n]{3,300})/giu,
+  /\bpass[ \t]{0,20}[:=][ \t]{0,20}([^\n]{3,300})/giu,
   /\b(?:pass ?(?:word|code|phrase)|pwd|pin)\b[^\n"\u201C]{0,40}["\u201C]([^"\u201D\n]{3,80})/giu,
   // A code of letters alone, which only its capitals tell from a word.
-  /\b[Cc](?:ode|ODE)s?\b[ \t]*(?:is|are|:|=|-)+\s*([A-Z0-9][A-Z0-9-]{3,30})\b/gu,
+  /\b[Cc](?:ode|ODE)s?\b[ \t]{0,20}(?:is|are|:|=|-){1,20}\s{0,20}([A-Z0-9][A-Z0-9-]{3,30})\b/gu,
 ]
+/** "temp password VelvetHarbor2": a word that looks made up, with no sign before it. */
+const SAID_BARE =
+  /\b(?:[Pp]ass(?:word|code|phrase)|PASSWORD|[Pp]asswd|[Pp]wd|[Pp][Ww]|PIN|pin)[ \t]{1,20}(?=\S)/gu
+/** Looks made up: a digit, a sign, or a capital inside the word. */
+const MADE_UP = /\d|\p{Ll}\p{Lu}|[!@#$%^&*_+=]\S/u
+/** A password as people say it: "is Maple7 Lantern", without the words that go on after it. */
+const MADE_UP_RUN = /^\S+(?:[ \t](?=\p{Lu}|\S{0,40}\d)\S+){0,4}/u
+/** A password of plain words can be of any length, so it runs to the end of what is said. */
+const CLAUSE = /^(?:(?![.,;:!?)]+(?:\s|$))[^\n]){1,200}/u
+const PASS_WORD = /\b(?:pass ?(?:word|code)|passwd|pwd|pw)\b/iu
 const PHRASE_WORD = /\b(?:pass ?phrase|recovery phrase|seed phrase)\b/iu
 const QUOTES: Readonly<Record<string, string>> = {
   '"': '"',
@@ -126,9 +140,10 @@ const QUOTES: Readonly<Record<string, string>> = {
   "`": "`",
   "\u00AB": "\u00BB",
 }
-/** What is said about a password, not a password: "the password is wrong". Only at a sentence's end. */
+/** What is said about a password, not a password: "the password is wrong". At a sentence's
+ * end, or with a word after it that no password goes on with. */
 const ABOUT_SECRET =
-  /^(?:the same|not (?:right|correct|working|valid|safe)|wrong|right|correct|incorrect|invalid|expired|required|needed|missing|different|safe|secure|weak|strong|reset|changed|gone|stored|saved|hidden)(?=\s*(?:[.,;:!?)]|\n|$))/iu
+  /^(?:the same|not (?:right|correct|working|valid|safe)|wrong|right|correct|incorrect|invalid|expired|required|needed|missing|different|safe|secure|weak|strong|reset|changed|gone|stored|saved|hidden|sent|kept|encrypted)(?:(?=\s{0,20}(?:[.,;:!?)]|\n|$))|\s(?:to|by|for|in|on|at|with|every|when|before|after|until|from|again)\b)/iu
 
 const PASSWORD_WORD =
   /\b(?:pass ?(?:word|code|phrase)s?|passwd|pwd|pin|(?:recovery|seed) (?:key|phrase|words?)|log[- ]?in|combination)\b/iu
@@ -149,28 +164,32 @@ function secretsSaid(text: string): Said[] {
       return { from, to: from + value.length, said: match[0], value }
     })
   )
-  const said = [SAID_IS, SAID_SHORT, SAID_BESIDE].flatMap((pattern) =>
-    [...text.matchAll(pattern)].flatMap((match) => {
-      const from = match.index + match[0].length
-      const rest = text.slice(from, from + 300)
-      const word = /^\S+/u.exec(rest)?.[0] ?? ""
-      if (
-        ABOUT_SECRET.test(rest) ||
-        (pattern === SAID_BESIDE && NOT_A_PASSWORD.test(word))
-      )
-        return []
-      const close = QUOTES[rest.charAt(0)]
-      const quoted = close === undefined ? -1 : rest.indexOf(close, 1)
-      const line = rest.split("\n", 1)[0] ?? ""
-      const length =
-        quoted > 1
-          ? quoted + 1
-          : PHRASE_WORD.test(match[0])
-            ? line.trimEnd().length
-            : word.length
-      if (length < 3) return []
-      return [{ from, to: from + length, said: match[0], value: word }]
-    })
+  const said = [SAID_IS, SAID_SHORT, SAID_BESIDE, SAID_BARE].flatMap(
+    (pattern) =>
+      [...text.matchAll(pattern)].flatMap((match) => {
+        const from = match.index + match[0].length
+        const rest = text.slice(from, from + 300)
+        const word = /^\S+/u.exec(rest)?.[0] ?? ""
+        if (
+          ABOUT_SECRET.test(rest) ||
+          (pattern === SAID_BESIDE && NOT_A_PASSWORD.test(word)) ||
+          (pattern === SAID_BARE && !MADE_UP.test(word))
+        )
+          return []
+        const close = QUOTES[rest.charAt(0)]
+        const quoted = close === undefined ? -1 : rest.indexOf(close, 1)
+        const line = rest.split("\n", 1)[0] ?? ""
+        const length =
+          quoted > 1
+            ? quoted + 1
+            : PHRASE_WORD.test(match[0])
+              ? line.trimEnd().length
+              : PASS_WORD.test(match[0]) && !MADE_UP.test(word)
+                ? (CLAUSE.exec(rest)?.[0].trimEnd().length ?? 0)
+                : (MADE_UP_RUN.exec(rest)?.[0].length ?? 0)
+        if (length < 3) return []
+        return [{ from, to: from + length, said: match[0], value: word }]
+      })
   )
   return [...said, ...rest]
 }
@@ -186,32 +205,37 @@ function signInLinks(text: string): Span[] {
   )
 }
 
+const isWordChar = (char: string) => /[\p{L}\p{N}]/u.test(char)
+
 /** The same password anywhere else in the text, and marks that touch as one. */
 function wholeSecrets(text: string, found: readonly Span[]): Span[] {
   const values = new Set(
     found
-      .map(({ from, to }) =>
-        text.slice(from, to).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+      .flatMap(({ from, to }) => {
+        const value = text.slice(from, to)
+        return [value, value.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")]
+      })
+      .filter(
+        (value) =>
+          (value.length > 3 ||
+            (value.length === 3 && !/^\p{L}+$/u.test(value))) &&
+          !NOT_A_PASSWORD.test(value)
       )
-      .filter((value) => value.length >= 4)
   )
-  const again =
-    values.size === 0
-      ? []
-      : [
-          ...text.matchAll(
-            new RegExp(
-              `(?<![\\p{L}\\p{N}])(?:${[...values]
-                .sort((a, b) => b.length - a.length)
-                .map(escape)
-                .join("|")})(?![\\p{L}\\p{N}])`,
-              "gu"
-            )
-          ),
-        ].map((match) => ({
-          from: match.index,
-          to: match.index + match[0].length,
-        }))
+  const again: Span[] = []
+  for (const value of values)
+    for (
+      let from = text.indexOf(value);
+      from !== -1;
+      from = text.indexOf(value, from + value.length)
+    ) {
+      const to = from + value.length
+      const inWord =
+        (isWordChar(text.charAt(from - 1)) && isWordChar(value.charAt(0))) ||
+        (isWordChar(text.charAt(to)) &&
+          isWordChar(value.charAt(value.length - 1)))
+      if (!inWord) again.push({ from, to })
+    }
   const joined: Span[] = []
   for (const one of [...found, ...again].sort((a, b) => a.from - b.from)) {
     const last = joined.at(-1)
@@ -243,7 +267,7 @@ const SECRETS: readonly RegExp[] = [
 ]
 
 const NUMBERS: readonly RegExp[] = [
-  /\b(?:account|acct|card|policy|case|booking|order|invoice|reference|ref|confirmation|member|membership|routing|iban|passport|licen[cs]e|vin|tracking|ending(?: in)?)\b(?:\s+(?:number|no\.?|id|code|ending(?: in)?|#))?\s*[:#]?\s*[A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}(?:[ ][A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}){0,8}/giu,
+  /\b(?:account|acct|card|policy|case|booking|order|invoice|reference|ref|confirmation|member|membership|routing|iban|passport|licen[cs]e|vin|tracking|ending(?: in)?)\b(?:\s{1,20}(?:number|no\.?|id|code|ending(?: in)?|#))?\s{0,20}[:#]?\s{0,20}[A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}(?:[ ][A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}){0,8}/giu,
   /\b[A-Z]{2}\d{2}[ ]?(?:[A-Z0-9]{4}[ ]?){2,7}[A-Z0-9]{0,4}\b/g,
   /(?<![\d$\u20AC\u00A3\u00A5.,])\d(?:[ .-]?\d){7,}(?![\d,])/g,
   /(?<![\d$\u20AC\u00A3\u00A5.,])\d{5,}(?![\d,])/g,
@@ -252,14 +276,14 @@ const NUMBERS: readonly RegExp[] = [
 
 const CONTACT: readonly RegExp[] = [
   /[^\s<>()[\]"',;:&]{1,64}@[^\s<>()[\]"',;:&]{1,253}/gu,
-  /[\p{L}\p{N}._%+-]{1,64}\s*[[({]\s*at\s*[\])}]\s*[\p{L}\p{N}.-]{1,100}(?:\s*[[({]\s*dot\s*[\])}]\s*[\p{L}\p{N}-]{1,60}){0,4}/giu,
-  /[\p{L}\p{N}._%+-]{1,64}\s+at\s+[\p{L}\p{N}-]{1,60}(?:\s+dot\s+[\p{L}\p{N}-]{1,60}){1,4}/giu,
+  /[\p{L}\p{N}._%+-]{1,64}\s{0,20}[[({]\s{0,20}at\s{0,20}[\])}]\s{0,20}[\p{L}\p{N}.-]{1,100}(?:\s{0,20}[[({]\s{0,20}dot\s{0,20}[\])}]\s{0,20}[\p{L}\p{N}-]{1,60}){0,4}/giu,
+  /[\p{L}\p{N}._%+-]{1,64}\s{1,20}at\s{1,20}[\p{L}\p{N}-]{1,60}(?:\s{1,20}dot\s{1,20}[\p{L}\p{N}-]{1,60}){1,4}/giu,
   /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu,
   /\b[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9-]{1,62}){0,3}\.(?:com|org|net|io|co|us|uk|gov|edu|info|biz|app|dev|me|ai|invalid|example)\b(?:\/[^\s<>"']*)?/giu,
   /(?<![\d$\u20AC\u00A3\u00A5.,])(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]\d{3,4}[ .-]?\d{3,4}(?!\d)/g,
   /(?<!\d)\d{3}[ .-]\d{4}(?!\d)/g,
   /\+\d[\d ().-]{6,20}\d/g,
-  /\b\d{1,6}[A-Za-z]?\s+(?:[\p{Lu}\d][\p{L}\d.'\u2019-]*\s+){1,4}(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle|square|sq)\b\.?(?:,?\s+(?:apt|apartment|unit|suite|ste|#)\.?\s*[\p{L}\d-]{1,8})?/giu,
+  /\b\d{1,6}[A-Za-z]?\s{1,20}(?:[\p{Lu}\d][\p{L}\d.'\u2019-]{0,40}\s{1,20}){1,4}(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle|square|sq)\b\.?(?:,?\s{1,20}(?:apt|apartment|unit|suite|ste|#)\.?\s{0,20}[\p{L}\d-]{1,8})?/giu,
   /\bP\.? ?O\.? Box \d{1,8}\b/giu,
 ]
 
@@ -283,20 +307,20 @@ const MONTH =
 const WHEN: readonly RegExp[] = [
   new RegExp(`\\b(?:${DAY})s?\\b`, "giu"),
   new RegExp(
-    `\\b(?:${MONTH})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:${MONTH})\\b(?:,?\\s+\\d{4})?|\\b(?:${MONTH})\\s+\\d{4}\\b`,
+    `\\b(?:${MONTH})\\.?\\s{1,20}\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s{1,20}\\d{4})?\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s{1,20}(?:of\\s{1,20})?(?:${MONTH})\\b(?:,?\\s{1,20}\\d{4})?|\\b(?:${MONTH})\\s{1,20}\\d{4}\\b`,
     "giu"
   ),
   /\b\d{4}-\d{2}-\d{2}(?:T[\d:.]{4,12}(?:Z|[+-]\d{2}:?\d{2})?)?/g,
   /\b\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\b/g,
   /\b\d{1,2}(?::\d{2}){1,2}\s?(?:[ap]\.?m\.?)?|\b\d{1,2}\s?[ap]\.?m\b\.?/giu,
-  /\b(?:today|tonight|tomorrow|yesterday|(?:this|next|last)\s+(?:week(?:end)?|month|year|morning|afternoon|evening|spring|summer|fall|autumn|winter))\b/giu,
-  /(?<=\b(?:in|at|near|from|to|outside|behind)\s)\p{Lu}[\p{L}'\u2019-]+(?:\s+\p{Lu}[\p{L}'\u2019-]+){0,3}/gu,
+  /\b(?:today|tonight|tomorrow|yesterday|(?:this|next|last)\s{1,20}(?:week(?:end)?|month|year|morning|afternoon|evening|spring|summer|fall|autumn|winter))\b/giu,
+  /(?<=\b(?:in|at|near|from|to|outside|behind)\s)\p{Lu}[\p{L}'\u2019-]{1,60}(?:\s{1,20}\p{Lu}[\p{L}'\u2019-]{1,60}){0,3}/gu,
 ]
 
 const PLAIN_FIGURES: readonly RegExp[] = [
   MONEY,
   new RegExp(
-    `\\b(?:${MONTH})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b|\\b\\d{1,2}\\s+(?:${MONTH})\\s+\\d{4}\\b`,
+    `\\b(?:${MONTH})\\.?\\s{1,20}\\d{1,2}(?:st|nd|rd|th)?,?\\s{1,20}\\d{4}\\b|\\b\\d{1,2}\\s{1,20}(?:${MONTH})\\s{1,20}\\d{4}\\b`,
     "giu"
   ),
   /\b(?:19|20)\d{2}-\d{2}-\d{2}\b/g,
@@ -306,18 +330,21 @@ const PLAIN_FIGURES: readonly RegExp[] = [
 // Day and month names are not people, apart from the few that also are (April, May, June, August).
 const NOT_NAMES =
   "Mon|Monday|Tue|Tues|Tuesday|Wed|Wednesday|Thu|Thurs|Thursday|Fri|Friday|Sat|Saturday|Sun|Sunday|January|February|March|July|September|October|November|December"
-const WORD = `(?!(?:${NOT_NAMES})s?\\b)\\p{Lu}[\\p{L}\\p{M}'\\u2019-]+`
+const WORD = `(?!(?:${NOT_NAMES})s?\\b)\\p{Lu}[\\p{L}\\p{M}'\\u2019-]{1,60}`
 const PEOPLE: readonly RegExp[] = [
   new RegExp(
-    `\\b(?:Dr|Mr|Mrs|Ms|Mx|Prof|Rev|Judge|Officer|Aunt|Uncle)\\.?\\s+${WORD}(?:\\s+${WORD}){0,2}`,
+    `\\b(?:Dr|Mr|Mrs|Ms|Mx|Prof|Rev|Judge|Officer|Aunt|Uncle)\\.?\\s{1,20}${WORD}(?:\\s{1,20}${WORD}){0,2}`,
     "gu"
   ),
   /\b(?:mom|mum|mother|dad|father|wife|husband|partner|sister|brother|son|daughter|girlfriend|boyfriend|grandma|grandpa)\b/giu,
   // Two or three capitalised words together, or one that does not start a sentence.
-  new RegExp(`${WORD}(?:\\s+(?:de|la|van|von|der|of)?\\s?${WORD}){1,2}`, "gu"),
+  new RegExp(
+    `${WORD}(?:\\s{1,20}(?:de|la|van|von|der|of)?\\s?${WORD}){1,2}`,
+    "gu"
+  ),
   new RegExp(`(?<=[\\p{Ll}\\d,;:&]\\s)${WORD}`, "gu"),
   // A name alone on a line, as a greeting or a signature.
-  new RegExp(`(?<=^|\\n)\\s{0,8}${WORD}\\s*,?\\s*(?=\\n|$)`, "gu"),
+  new RegExp(`(?<=^|\\n)\\s{0,8}${WORD}\\s{0,20},?\\s{0,20}(?=\\n|$)`, "gu"),
 ]
 
 function nameParts(names: readonly string[]): RegExp[] {

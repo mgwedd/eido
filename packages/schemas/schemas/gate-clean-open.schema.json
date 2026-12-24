@@ -10,7 +10,7 @@
     },
     "items": {
       "type": "array",
-      "maxItems": 2000,
+      "maxItems": 9999,
       "items": {
         "$ref": "gate-clean-item.schema.json"
       }

@@ -181,6 +181,10 @@ describe("cleaning a text", () => {
       expect(hidden()).toEqual(["boat", "like"])
       await press("Detail, hidden. Show like")
       expect(hidden()).toEqual(["boat"])
+      await type("Hide another word", "bo\u00E0t")
+      await press("Hide")
+      await press("Detail, hidden. Show boat")
+      expect(hidden()).toEqual([])
       await type("Hide another word", "canoe")
       await press("Hide")
       expect(says("“canoe” isn’t in your text")).toBe(true)
@@ -215,6 +219,44 @@ describe("cleaning a text", () => {
       expect(says("dana")).toBe(true)
       await arrow("End")
       expect(hidden()).toContain("dana")
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "shows nothing more after a better look than the owner chose to show",
+    async () => {
+      stub.names = undefined
+      await type(
+        "Text to clean",
+        "My surgery with Dana Whitlock is booked at $900. Dana Whitlock owes $900 to robin vale."
+      )
+      await press("Find the details")
+      await waitUntil(
+        () =>
+          container.querySelector('[aria-label="Hide another word"]') !== null,
+        "no words field"
+      )
+      await arrow("End")
+      const sentence = all("button", HTMLElement).find((one) =>
+        (one.getAttribute("aria-label") ?? "").startsWith(
+          "Private sentence, hidden"
+        )
+      )
+      await act(async () => {
+        sentence?.click()
+        await Promise.resolve()
+      })
+      expect(hidden()).toEqual(["Dana Whitlock", "$900"])
+      await act(async () => {
+        stub.answerNames({
+          names: [{ type: "Person", value: "Robin Vale" }],
+          complete: true,
+        })
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      await until("Copy clean text")
+      expect(hidden()).toEqual(["Dana Whitlock", "$900", "robin vale"])
     },
     WAITING_TEST_TIMEOUT_MS
   )

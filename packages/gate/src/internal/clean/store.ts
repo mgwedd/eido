@@ -121,9 +121,21 @@ const boundTo = (letters: string, savedAt: string, expiresAt: string) =>
 
 /** SQLITE_CORRUPT and SQLITE_NOTADB. */
 const BROKEN = new Set([11, 26])
+class BrokenFile extends Error {}
 
 function openFile(path: string): DatabaseSync {
   const db = new DatabaseSync(path)
+  try {
+    prepareFile(db)
+  } catch (error) {
+    db.close()
+    throw error
+  }
+  chmodSync(path, 0o600)
+  return db
+}
+
+function prepareFile(db: DatabaseSync): void {
   // Deleted pages are overwritten, and no log file keeps an older copy of them.
   db.exec("PRAGMA secure_delete = ON")
   db.exec("PRAGMA journal_mode = DELETE")
@@ -147,23 +159,25 @@ function openFile(path: string): DatabaseSync {
     ) STRICT;
     PRAGMA user_version = 1;
     COMMIT;`)
-  chmodSync(path, 0o600)
-  return db
+  const [check] = db.prepare("PRAGMA quick_check(1)").all()
+  if (check?.["quick_check"] !== "ok") throw new BrokenFile("damaged")
 }
 
-/** A file that is no longer a database can bring nothing back, so a new one takes its place. */
+const isBroken = (error: unknown): boolean =>
+  error instanceof BrokenFile ||
+  (error instanceof Error &&
+    "errcode" in error &&
+    typeof error.errcode === "number" &&
+    BROKEN.has(error.errcode & 0xff))
+
+/** A damaged file can bring nothing back for sure, so a new one takes its place. */
 function openOrReplace(path: string): DatabaseSync {
   try {
     return openFile(path)
   } catch (error) {
-    if (
-      !(error instanceof Error) ||
-      !("errcode" in error) ||
-      typeof error.errcode !== "number" ||
-      !BROKEN.has(error.errcode)
-    )
-      throw error
+    if (!isBroken(error)) throw error
     rmSync(path)
+    rmSync(`${path}-journal`, { force: true })
     return openFile(path)
   }
 }
