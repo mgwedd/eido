@@ -238,9 +238,8 @@ export function CleanShare({
           ))}
         </NativeSelect>
         <InfoTip label="About the way back">
-          Your Mac keeps which stand-in is which detail, locked, so eido can put
-          the real ones back into the answer. It is deleted when the days are
-          up. Passwords are never kept.
+          Your Mac keeps which stand-in is which detail, so eido can put the
+          real ones back. It goes when the days are up.
         </InfoTip>
         {cleaner.tapped && (
           <Button
