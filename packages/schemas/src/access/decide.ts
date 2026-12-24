@@ -433,6 +433,12 @@ function gives(half: Half, a: GateAccessLine, b: GateAccessLine): boolean {
   )
 }
 
+/** Whether every item `b` is about is one `a` is about too: `a` leaves each blank empty or the same. */
+const covers = (a: Drawn, b: Drawn): boolean =>
+  (a.topic === undefined || a.topic === b.topic) &&
+  (a.who === undefined || a.who === b.who) &&
+  (a.item === undefined || a.item === b.item)
+
 /**
  * The things whose lines open something in this area, for any mix of groups an item could be in.
  * An item can match many lines at once, so this looks at the lines and not at sample items:
@@ -482,7 +488,23 @@ function opened(
       }
       // What only ever closes overrides nothing.
       if (now.closes || (half === "act" && now.topic !== undefined)) continue
-      if (was.some((one) => under(now, one) && gives(half, now.line, one.line)))
+      // A line that already gave every such item as much, so that this one narrows it.
+      const had = was.filter(
+        (one) =>
+          key(one) !== "dial" &&
+          !one.closes &&
+          !(half === "act" && one.topic !== undefined) &&
+          covers(one, now) &&
+          !gives(half, now.line, one.line)
+      )
+      if (
+        was.some(
+          (one) =>
+            under(now, one) &&
+            gives(half, now.line, one.line) &&
+            !had.some((wider) => under(wider, one))
+        )
+      )
         found.add(shown(now))
     }
     for (const old of was) {
