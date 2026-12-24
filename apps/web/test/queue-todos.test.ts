@@ -95,6 +95,7 @@ describe("batch words", () => {
       togetherBy(waiting("f", { injection: { reasons: ["fence-tag"] } }))
     ).toBeUndefined()
     expect(togetherBy(waiting("c", { kind: "confirm.field" }))).toBeUndefined()
+    expect(togetherBy(waiting("again", { confirm: "passkey" }))).toBe("passkey")
   })
 
   test("a step the gate only takes by tap never joins a signature", () => {

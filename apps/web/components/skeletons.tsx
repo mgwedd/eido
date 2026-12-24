@@ -37,7 +37,7 @@ export function HistoryRowsSkeleton() {
 /** The dial's strip, the graph and the panel, at the size the editor takes. */
 export function AccessEditorSkeleton() {
   return (
-    <div className="flex flex-col gap-4 rounded-xl border p-4">
+    <div className="flex flex-col gap-4 px-4 pb-4">
       <Skeleton className="h-11 w-full" />
       <Skeleton className="h-16 w-full" />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_23rem]">

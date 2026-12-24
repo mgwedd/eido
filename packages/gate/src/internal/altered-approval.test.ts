@@ -14,7 +14,12 @@ import type {
   Intent,
 } from "@eido/schemas"
 import { approvedCopy } from "./altered-approval"
-import { issueNonce, tapApproval, verifyApproval } from "./approvals"
+import {
+  issueNonce,
+  tapApproval,
+  tapApprovals,
+  verifyApproval,
+} from "./approvals"
 import type { ApprovalAssertion } from "./approvals"
 import { openRules } from "./assistant/rules.test-support"
 import { append, verifyChain } from "./audit"
@@ -863,6 +868,29 @@ describe("a change approved with a tap", () => {
     expect((await tap(edited.intentId)).status).toBe(403)
     expect(stateOf(edited.intentId)).toBe("pending")
     expect(helper).not.toHaveBeenCalled()
+  })
+
+  it("nor one tap on several, which leaves the others waiting too", async () => {
+    const again = await resent(await tappedThenAltered())
+    const other = proposed(rename("berth.pdf"), { origin: "proactive" })
+    const items = [
+      { intentId: other, payloadHash: payloadHash(rename("berth.pdf")) },
+      { intentId: again.intentId, payloadHash: again.payloadHash },
+    ]
+    expect(tapApprovals(s.db, items, at)).toEqual({
+      ok: false,
+      code: "needs_passkey",
+      intentId: again.intentId,
+    })
+    expect([stateOf(other), stateOf(again.intentId)]).toEqual([
+      "pending",
+      "pending",
+    ])
+    expect(tapApprovals(s.db, items.slice(0, 1), at)).toEqual({
+      ok: true,
+      intentIds: [other],
+    })
+    expect(copyOf(other)).toBe(canonicalize(rename("berth.pdf")))
   })
 
   it("does not run it on a tap that someone wrote into the file", async () => {

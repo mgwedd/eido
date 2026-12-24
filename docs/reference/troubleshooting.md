@@ -2,7 +2,7 @@
 
 Symptom, cause and fix for the problems an owner meets when running the stack on the Mac.
 
-Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped) or `pnpm stack:status` (what runs). Each ends with one `Next: <command>` line when something is wrong. In the app, "Is eido healthy" shows the same: its parts and doctor checks, Connectors for connector health, and the Dev tab (only under `next dev`) for redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
+Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped) or `pnpm stack:status` (what runs). Each ends with one `Next: <command>` line when something is wrong. In the app, "Is eido healthy" shows the same: its parts and doctor checks. Connections has connector health, and Developer (only under `next dev`) has redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
 
 ## The stack is not running
 
