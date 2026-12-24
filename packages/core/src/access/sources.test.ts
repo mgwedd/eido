@@ -307,6 +307,23 @@ describe("a remote question", () => {
     ).toMatchObject({ status: "answered" })
   })
 
+  it("finds a mail by who it is from only while names are shown", async () => {
+    addDocs(db, [
+      {
+        ...mail({ id: "a", date: "2030-01-05T08:00:00.000Z", body: "Hello." }),
+        names: [{ role: "from", name: "Cleo Varn" }],
+        entityId,
+      },
+    ])
+    expect(
+      await ask(modelFor(["cleo"]), rulesOf(layer([every()])))
+    ).toMatchObject({ status: "answered" })
+    for (const hide of ["people", "contact"] as const)
+      expect(
+        await ask(modelFor(["cleo"]), rulesOf(layer([every([hide])])))
+      ).toMatchObject({ status: "no_match" })
+  })
+
   it("goes past closed mails to find open ones further down", async () => {
     letters(
       ...Array.from({ length: 25 }, (_, i) => ({
