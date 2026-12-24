@@ -141,7 +141,7 @@ test("a repair that worked is noticed by itself, and listed", async () => {
     "/setup/repairs": json({}, 202),
   }
   await open(table, "full")
-  await card.press("Start it")
+  await card.press("Start it with passkey")
   table["/setup"] = json(
     setup({
       repaired: [{ says: "Started it again.", at: "2026-12-24T09:00:00.000Z" }],

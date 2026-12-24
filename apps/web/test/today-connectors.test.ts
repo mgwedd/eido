@@ -1,3 +1,4 @@
+import { fact } from "@eido/schemas"
 import { describe, expect, test } from "vitest"
 
 import {
@@ -18,6 +19,7 @@ import {
   thingsUnavailable,
 } from "./fixtures/connectors"
 import { formatTime } from "../lib/simplefin-sync"
+import { told } from "./fixtures/setup"
 import { NOW } from "./fixtures/today"
 
 describe("formatSynced", () => {
@@ -42,101 +44,90 @@ describe("formatSynced", () => {
 
 describe("connectorRow", () => {
   test("healthy shows the last sync", () => {
-    expect(connectorRow(gmail, NOW)).toEqual({
+    expect(connectorRow(gmail, [], NOW)).toEqual({
       name: "Gmail",
       mark: "so",
-      status: "Healthy",
+      status: "Works",
       detail: "Synced 32 min ago",
       action: null,
     })
   })
   test("healthy without a recorded sync does not invent one", () => {
-    expect(connectorRow(drive, NOW).detail).toBe("Not synced yet")
+    expect(connectorRow(drive, [], NOW).detail).toBe("Not synced yet")
   })
-  test("open says why and what to check", () => {
-    expect(connectorRow(protonMailOpen, NOW)).toEqual({
+  test("one that waits for the owner says why, and names what fixes it", () => {
+    const [problem] = told(fact("proton-mail.connection", "not-answering"))
+    expect(
+      connectorRow(protonMailOpen, problem === undefined ? [] : [problem], NOW)
+    ).toEqual({
       name: "Proton Mail (Bridge)",
       mark: "stopped",
-      status: "Paused",
-      detail:
-        "Proton Bridge is not answering. Open Proton Mail Bridge on the Mac. Eido connects again within about a minute.",
-      action: null,
+      status: "Stopped",
+      detail: `${problem?.says ?? ""} ${problem?.means ?? ""}`,
+      action: "Restart Bridge",
     })
   })
-  test("degraded says why and when Eido tries again", () => {
-    expect(connectorRow(driveDegraded, NOW)).toEqual({
-      name: "Drive",
-      mark: "stopped",
-      status: "Paused",
-      detail: `Google did not answer. Eido tries again at ${formatTime("2026-10-18T12:05:00.000Z")}.`,
-      action: null,
-    })
-  })
-  test("a refused sign-in offers the sign-in", () => {
-    expect(
-      connectorRow({ ...driveDisabled, lastError: "auth_failed" }, NOW)
-    ).toEqual({
-      name: "Drive",
-      mark: "stopped",
-      status: "Disabled",
-      detail: "Google refused Eido's access. Sign in again.",
-      action: "Reconnect",
-    })
-  })
-  test("disabled by drift offers the review", () => {
-    expect(connectorRow(driveDrifted, NOW).action).toBe("Review")
-  })
-  test("one that eido turned off, with nothing for the owner to do, is off and not stopped", () => {
-    expect(connectorRow(driveDisabled, NOW)).toMatchObject({
-      mark: "past",
-      status: "Disabled",
-      action: null,
-    })
-  })
-})
-
-describe("connectorRow while signed out on the Mac", () => {
-  test("shows Unavailable and no failure count", () => {
+  test("one that passes by itself is paused, and says when eido tries next", () => {
     expect(
       connectorRow(
-        { ...thingsUnavailable, health: "open", consecutiveFailures: 3 },
+        driveDegraded,
+        told(fact("google-drive.connection", "retrying")),
         NOW
       )
     ).toEqual({
-      name: "Things",
-      mark: "stopped",
-      status: "Unavailable",
-      detail: "Your Mac is signed out. Sign in on the Mac.",
+      name: "Drive",
+      mark: "past",
+      status: "Paused",
+      detail: `eido got no answer from Google Drive just now. It tries again by itself. Next try ${formatTime("2026-10-18T12:05:00.000Z")}.`,
       action: null,
     })
   })
-  test("a disabled session-bound connector reads Disabled", () => {
+  test("disabled by drift offers the review", () => {
     expect(
-      connectorRow({ ...thingsUnavailable, enabled: false }, NOW).status
-    ).toBe("Disabled")
+      connectorRow(
+        driveDrifted,
+        told(fact("google-drive.connection", "changed")),
+        NOW
+      ).action
+    ).toBe("Review the change")
+  })
+  test("one that works, with something left for the owner, waits", () => {
+    expect(
+      connectorRow(drive, told(fact("google-drive.sync", "no-owner")), NOW)
+    ).toMatchObject({ mark: "waits", status: "Waits for you" })
+  })
+  test("without the Mac's words it still does not read as working", () => {
+    expect(connectorRow(thingsUnavailable, [], NOW)).toEqual({
+      name: "Things",
+      mark: "stopped",
+      status: "Stopped",
+      detail: "",
+      action: null,
+    })
   })
 })
 
 describe("connectorSummary", () => {
   test("counts the connected ones that work", () => {
-    expect(connectorSummary(sharedBridgeOpen, NOW)).toBe("2 of 4 working")
+    expect(connectorSummary(sharedBridgeOpen)).toBe("2 of 4 working")
   })
   test("a disabled connector is not working, and a removed one is not counted", () => {
     expect(
-      connectorSummary(
-        [gmail, driveDisabled, { ...drive, credentialStored: false }],
-        NOW
-      )
+      connectorSummary([
+        gmail,
+        driveDisabled,
+        { ...drive, credentialStored: false },
+      ])
     ).toBe("1 of 2 working")
   })
   test("says so when nothing is connected", () => {
-    expect(connectorSummary([], NOW)).toBe("Nothing is connected yet.")
+    expect(connectorSummary([])).toBe("Nothing is connected yet.")
   })
 })
 
 describe("catalogConnectorRows", () => {
   test("a fresh install lists every built-in connector as Not connected, with setup where the web app has one", () => {
-    const rows = catalogConnectorRows([], NOW)
+    const rows = catalogConnectorRows([], [], NOW)
     expect(rows.map((row) => [row.name, row.status, row.action])).toEqual([
       ["Gmail", "Not connected", "Connect"],
       ["Drive", "Not connected", "Connect"],
@@ -154,12 +145,12 @@ describe("catalogConnectorRows", () => {
     })
   })
   test("a reported connector keeps the gate's row and offers no connect link", () => {
-    const gmailRow = catalogConnectorRows([gmail], NOW)[0]
+    const gmailRow = catalogConnectorRows([gmail], [], NOW)[0]
     expect(gmailRow).toEqual({
       id: "gmail",
       name: "Gmail",
       mark: "so",
-      status: "Healthy",
+      status: "Works",
       detail: "Synced 32 min ago",
       action: null,
     })
@@ -167,6 +158,7 @@ describe("catalogConnectorRows", () => {
   test("a connector whose credential was removed reads Not connected, with the way back", () => {
     const row = catalogConnectorRows(
       [{ ...gmail, credentialStored: false }],
+      [],
       NOW
     )[0]
     expect(row?.status).toBe("Not connected")
@@ -185,18 +177,25 @@ describe("stoppedConnections", () => {
           driveDegraded,
           thingsUnavailable,
           { ...thingsUnavailable, name: "apple-eventkit" },
+          { ...drive, name: "simplefin" },
         ],
-        NOW
+        told(
+          fact("gmail.connection", "refused"),
+          fact("google-drive.connection", "retrying"),
+          fact("simplefin.sync", "no-owner"),
+          fact("things.connection", "signed-out"),
+          fact("apple.connection", "signed-out")
+        )
       )
     ).toEqual([
       {
         names: "Gmail",
-        why: "Google refused Eido's access.",
+        why: expect.stringMatching(/^Google .+ eido/),
         href: "/?open=connections&connector=gmail",
       },
       {
         names: "Things and Apple Calendar & Reminders",
-        why: "Your Mac is signed out.",
+        why: "Your Mac is signed out. Sign in there, and eido goes on.",
         href: "/?open=connections",
       },
     ])

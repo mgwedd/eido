@@ -1,6 +1,7 @@
 // Synthetic fixtures for the setup, update and health cards. Imported by tests only; never by app
 // code (enforced by the `web-test-fixtures-are-test-only` rule in .dependency-cruiser.mts).
-import type { GateSetup, StackUpdate } from "@eido/schemas"
+import { composeSetup, FEATURES } from "@eido/schemas"
+import type { Fact, GateSetup, StackUpdate } from "@eido/schemas"
 
 type Feature = GateSetup["features"][number]
 type Step = Feature["steps"][number]
@@ -121,6 +122,10 @@ const problem = (over: Partial<Problem> = {}): Problem => ({
   ...over,
 })
 
+/** The problems as the gate words them for these facts, from eido's own declarations. */
+const told = (...facts: readonly Fact[]): GateSetup["problems"] =>
+  composeSetup(FEATURES, undefined, facts).problems
+
 const RUNNING = "a".repeat(40)
 const NEWER = "b".repeat(40)
 
@@ -183,6 +188,7 @@ export {
   setup,
   step,
   terminal,
+  told,
   update,
 }
 export type { Action, Step }

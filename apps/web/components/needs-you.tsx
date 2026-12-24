@@ -32,7 +32,7 @@ import { useNow } from "@/hooks/use-now"
 import { useQueueChange } from "@/hooks/use-queue-change"
 import { useRead } from "@/hooks/use-read"
 import { useThingsTodos } from "@/hooks/use-things-todos"
-import { loadConnectors } from "@/lib/connectors"
+import { loadStandings } from "@/lib/connector-trouble"
 import { notRunSummary } from "@/lib/exec-outcome"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 import { thingHref } from "@/lib/things"
@@ -111,13 +111,11 @@ export function DayChips({
   needs,
   due,
   connectors,
-  now,
   day,
 }: {
   needs: NeedsYouState
   due: DueSoonState
   connectors: ConnectorsState
-  now: Date
   /** Any moment of the owner's day, which bills are counted from. */
   day: Date
 }) {
@@ -128,7 +126,7 @@ export function DayChips({
     due.status === "ready" ? nextBill(due.entries, notPaid) : undefined
   const stopped =
     connectors.status === "ready"
-      ? stoppedConnections(connectors.connectors, now)
+      ? stoppedConnections(connectors.connectors, connectors.problems)
       : []
   const [first] = stopped
   if (
@@ -274,7 +272,7 @@ export function TodayView({
   const events = useRead(loadTodayEvents)
   const brief = useRead(loadLatestBrief)
   const due = useRead(loadDuePage)
-  const connectors = useRead(loadConnectors)
+  const connectors = useRead(loadStandings)
   const filter = useEntityFilter(entity)
   const intents = needs.state.status === "ready" ? needs.state.intents : NONE
   const todos = useThingsTodos(size === "full" ? intents : NONE)
@@ -320,7 +318,6 @@ export function TodayView({
           needs={needs.state}
           due={due.state}
           connectors={connectors.state}
-          now={now}
           day={day}
         />
         <MorningBriefLines state={brief.state} now={day} />

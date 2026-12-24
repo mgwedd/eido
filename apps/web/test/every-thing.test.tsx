@@ -283,7 +283,7 @@ const SHOWS: Readonly<
   look: { shows: "Dark" },
   setup: { shows: "Do phone" },
   update: { shows: "A newer eido is ready" },
-  health: { shows: "Mail, calendar and files", full: "Start at login" },
+  health: { shows: "Everything works", full: "Start at login" },
   dev: { shows: "Web, gate and core are answering." },
   recovery: { shows: "No one is trying to recover this eido" },
 }

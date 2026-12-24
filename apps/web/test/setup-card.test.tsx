@@ -216,7 +216,7 @@ const elevation = {
 test("the form marks empty fields, moves there, and asks nothing of the Mac", async () => {
   const gate = await open({ "/setup": json(only(form)) })
   const input = card.type("Username", "someone")
-  await card.press("Save")
+  await card.press("Save with passkey")
   expect(input?.getAttribute("aria-invalid")).toBe("false")
   const port = card
     .box()
@@ -243,12 +243,12 @@ test("the form asks for one passkey, sends the values, and says what happens nex
   const gate = await open(table)
   card.type("Username", " someone ")
   card.type("IMAP port", "1143")
-  await card.press("Save")
+  await card.press("Save with passkey")
   expect(card.alert()).toBe("The passkey prompt was cancelled.")
   expect(passkey).toHaveBeenCalledTimes(1)
 
   elevated = true
-  await card.press("Save")
+  await card.press("Save with passkey")
   expect(gate.posted("/setup/settings").at(-1)).toEqual({
     set: [
       { key: "EIDO_BRIDGE_USERNAME", value: "someone" },
@@ -270,7 +270,7 @@ test("what the Mac refuses stands under its field, without the setting's name", 
   })
   card.type("Username", "someone")
   card.type("IMAP port", "mail")
-  await card.press("Save")
+  await card.press("Save with passkey")
   expect(card.alert()).toBe("IMAP port must be a port number.")
   expect(card.text()).not.toContain("EIDO_")
 })
@@ -285,7 +285,7 @@ test("a restart after saving is not shown as a fault until it is one", async () 
   card.type("Username", "someone")
   card.type("IMAP port", "1143")
   table["/setup"] = offline
-  await card.press("Save")
+  await card.press("Save with passkey")
   await card.pass(30_000)
   expect(card.alert()).toBeUndefined()
   expect(card.region("setting")).toBe("Saved. eido is restarting that part.")
@@ -311,7 +311,7 @@ test("a fixed setting is one button", async () => {
     "/setup/settings": json({}, 202),
   })
   expect(card.all("input")).toEqual([])
-  await card.press("Turn on")
+  await card.press("Turn on with passkey")
   expect(gate.posted("/setup/settings")).toEqual([
     { set: [{ key: "EIDO_EXAMPLE", value: "1" }] },
   ])
@@ -325,10 +325,10 @@ test("a repair is one tap; a refused one says why and can be tried again", async
     "/setup/repairs": () => refusal(503, "busy", "another repair is running"),
   }
   const gate = await open(table)
-  await card.press("Start it")
+  await card.press("Start it with passkey")
   expect(card.alert()).toBe("Not done: another repair is running.")
   table["/setup/repairs"] = json({}, 202)
-  await card.press("Start it")
+  await card.press("Start it with passkey")
   expect(gate.posted("/setup/repairs")).toEqual([
     { repair: "start-core" },
     { repair: "start-core" },
@@ -346,7 +346,7 @@ test("a repair asks for a passkey first, and does nothing without it", async () 
     ...elevation,
     "/setup/repairs": () => refusal(403, "step_up_required"),
   })
-  await card.press("Restart it")
+  await card.press("Restart it with passkey")
   expect(passkey).toHaveBeenCalledTimes(1)
   expect(card.alert()).toBe("The passkey prompt was cancelled.")
   expect(card.region("repair")).toBe("")
@@ -377,7 +377,7 @@ test("when all is set the list offers what is part on or off, and folds what is 
   expect(heading()).toEqual(["All set"])
   expect(
     card.all('[aria-label="Not done yet"] li').map((li) => li.textContent)
-  ).toEqual(["Example mailWhat mail is for.1 of 2"])
+  ).toEqual(["Example mail1 of 2"])
   expect(card.button("Set up Example calendar, Off")).toBeDefined()
   expect(card.box().querySelector('[aria-label="On"]')).toBeNull()
   await card.press("1 on")

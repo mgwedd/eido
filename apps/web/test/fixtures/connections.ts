@@ -81,7 +81,13 @@ export function data({
   gate?: Partial<Omit<ConnectionsData["gate"], "status" | "connectors">>
 } = {}): ConnectionsData {
   return {
-    gate: { status: "ready", connectors, asOf: READ_AT, ...gate },
+    gate: {
+      status: "ready",
+      connectors,
+      problems: [],
+      asOf: READ_AT,
+      ...gate,
+    },
     sync: [],
     roots: [],
     pass: { status: "ready", view: passUnset },

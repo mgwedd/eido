@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fact } from "@eido/schemas"
 import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
@@ -11,6 +12,7 @@ import { ThingTitleProvider } from "../components/things/context"
 import DayCard from "../components/things/day"
 import { gmail, protonMailOpen } from "./fixtures/connectors"
 import { failedRow, unknownRow } from "./fixtures/exec-outcome"
+import { setup, told } from "./fixtures/setup"
 import { briefWith, pendingIntents } from "./fixtures/today"
 import { emptyEventsReply, eventsReply } from "./fixtures/today-events"
 import { buttonOf, linksOf, sectionOf } from "./sections"
@@ -132,6 +134,9 @@ test("what stopped comes first among the chips", async () => {
   act(() => root.unmount())
   root = createRoot(container)
   answers[CONNECTORS] = { connectors: [refused, protonMailOpen] }
+  answers["/api/gate/setup"] = setup({
+    problems: told(fact("proton-mail.connection", "not-answering")),
+  })
   await show()
   expect(chips()[1]).toEqual([
     "Several connections stopped",

@@ -138,9 +138,9 @@ function RecoveryKeyPanel({
       <Alert role="note">
         <TriangleAlert aria-hidden />
         <AlertDescription>
-          Shown once. Eido keeps no copy it can show again. If your passkey is
-          in the same password manager, keep a printed copy too: losing the
-          manager would lose both.
+          Shown once. Eido keeps no copy it can show again. A password manager
+          is the best place for it. If your passkey is in the same one, keep a
+          printed copy too: losing the manager would lose both.
         </AlertDescription>
       </Alert>
 

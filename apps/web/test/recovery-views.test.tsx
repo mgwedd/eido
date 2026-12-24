@@ -219,7 +219,7 @@ describe("RecoveryKeyCard", () => {
   it("recommends a password manager, and names none", async () => {
     await render(card())
     expect(container.querySelector('[role="note"]')?.textContent).toBe(
-      "Shown once. Eido keeps no copy it can show again. A password manager is the best place for it, and for all your passwords."
+      "Shown once. Eido keeps no copy it can show again. A password manager is the best place for it. If your passkey is in the same one, keep a printed copy too: losing the manager would lose both."
     )
   })
 
@@ -484,7 +484,11 @@ describe("RecoveryCancelView", () => {
     root = createRoot(container)
     await render(<RecoveryCancelView />)
     expect(container.textContent).toContain("9876-5432-1ZYX-WVTS")
-    act(() => container.querySelector("label")?.click())
+    act(() =>
+      [...container.querySelectorAll("label")]
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
+    )
     await click("Continue")
     expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
     act(() => root.unmount())

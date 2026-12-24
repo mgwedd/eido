@@ -66,7 +66,7 @@ import {
   mergeRuns,
   type ActivityLine,
 } from "@/lib/activity-runs"
-import { loadConnectors } from "@/lib/connectors"
+import { loadStandings } from "@/lib/connector-trouble"
 import { thingHref } from "@/lib/things"
 import { stoppedConnections } from "@/lib/today-connectors"
 import { loadWaiting } from "@/lib/today-needs"
@@ -475,7 +475,7 @@ const isFailed = ({ status }: { status: string }) =>
 /** What stopped or waits, read together so that a gate that does not answer is said once. */
 function useOpenEnds(onSettled: () => void) {
   const notRun = useNotRun(onSettled)
-  const connectors = useRead(loadConnectors)
+  const connectors = useRead(loadStandings)
   const waiting = useRead(loadWaiting)
   useQueueChange(waiting.refresh)
   const parts = [
@@ -499,7 +499,10 @@ function useOpenEnds(onSettled: () => void) {
     notRun,
     stopped:
       connectors.state.status === "ready"
-        ? stoppedConnections(connectors.state.connectors, new Date())
+        ? stoppedConnections(
+            connectors.state.connectors,
+            connectors.state.problems
+          )
         : [],
     waiting: waiting.state.status === "ready" ? waiting.state.count : 0,
     failed: parts.map(({ name }) => name),
@@ -529,7 +532,7 @@ function OpenEnds({
       {ends.stopped.length + ends.waiting > 0 ? (
         <ThingRows>
           {ends.stopped.map(({ names, why, href }) => (
-            <li key={why}>
+            <li key={names}>
               <OpenRow href={href} mark="stopped" title={names} detail={why} />
             </li>
           ))}

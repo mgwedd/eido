@@ -20,7 +20,11 @@ import {
 import { describeStates, type StateCase } from "./render-states"
 import { waitUntil } from "./wait-until"
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }))
+const router = { push: vi.fn() }
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/",
+  useRouter: () => router,
+}))
 
 /** One state: what the gate answers, and the region that then says `message`. */
 const state = (

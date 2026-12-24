@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fact } from "@eido/schemas"
 import { vi } from "vitest"
 import { BankSyncRow } from "../components/bank-accounts"
 import {
@@ -8,6 +9,7 @@ import {
   refused,
   synced,
 } from "./fixtures/simplefin-sync"
+import { setup, told } from "./fixtures/setup"
 import { describeStates } from "./render-states"
 
 const time = (iso: string) =>
@@ -22,17 +24,20 @@ const json =
     Promise.resolve(new Response(JSON.stringify(body), { status }))
 
 /** Stubs core's health and sync routes, then renders the row. */
-const row = (healthAnswer: Answer, syncAnswer?: Answer) => () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((input: string) =>
-      input.endsWith("/health")
-        ? healthAnswer()
-        : (syncAnswer ?? json({}, 500))()
+const row =
+  (healthAnswer: Answer, syncAnswer?: Answer, setupAnswer?: Answer) => () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) =>
+        input === "/api/gate/setup"
+          ? (setupAnswer ?? json({}, 500))()
+          : input.endsWith("/health")
+            ? healthAnswer()
+            : (syncAnswer ?? json({}, 500))()
+      )
     )
-  )
-  return <BankSyncRow />
-}
+    return <BankSyncRow />
+  }
 
 const click = (container: HTMLElement): Promise<void> => {
   container.querySelector("button")?.click()
@@ -71,13 +76,14 @@ describeStates("Bank sync row", [
   {
     state: "refused: sync failed",
     render: row(
-      json(health({ lastError: "unavailable" })),
-      json(refused("sync_failed"), 409)
+      json(health()),
+      json(refused("sync_failed"), 409),
+      json(setup({ problems: told(fact("simplefin.connection", "refused")) }))
     ),
     interact: click,
     role: "alert",
     message:
-      "Sync failed. Nothing was synced.SimpleFIN is not working right now.",
+      "Sync failed. Nothing was synced.SimpleFIN no longer lets eido in.",
   },
   {
     state: "request failed",

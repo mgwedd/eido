@@ -25,6 +25,7 @@ import {
   useGoogleSignIn,
   type ConnectorActions,
 } from "@/components/connector-sign-in"
+import { ActionButton } from "@/components/setup/action-button"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
 import {
@@ -37,6 +38,7 @@ import {
 } from "@/lib/admin/connectors"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import {
+  connectionsChanged,
   PASS_CONNECTION,
   PROTON_DRIVE_CONNECTION,
   shortTime,
@@ -103,15 +105,17 @@ function Standing({
   data: ConnectionsData
   children?: React.ReactNode
 }) {
-  const { mark, needsYou, why, lastWorkedAt } = connection
-  return (
+  const { mark, needsYou, why, fix, nextTry, lastWorkedAt } = connection
+  const row = (
     <ThingRow
       mark={
         <Dot mark={mark === "stopped" && !needsYou ? "past" : DOTS[mark]} />
       }
       title={titleOf(connection)}
       detail={
-        why === undefined && lastWorkedAt === undefined ? undefined : (
+        why === undefined &&
+        lastWorkedAt === undefined &&
+        nextTry === undefined ? undefined : (
           <>
             {why === undefined ? null : (
               <span data-slot="connection-why" className="block">
@@ -129,12 +133,23 @@ function Standing({
                 </time>
               </span>
             )}
+            {nextTry === undefined ? null : (
+              <span className="block">Next try {nextTry}</span>
+            )}
           </>
         )
       }
     >
       {children}
     </ThingRow>
+  )
+  return fix === undefined ? (
+    row
+  ) : (
+    <>
+      {row}
+      <ActionButton action={fix} primary={false} onDone={connectionsChanged} />
+    </>
   )
 }
 
@@ -577,12 +592,22 @@ function MessagesPanel(props: PanelProps) {
   return (
     <>
       <Standing connection={connection} data={data}>
-        <OpenButton
-          connection={connection}
-          label="Choose"
-          what="conversations"
-          onOpen={choose}
-        />
+        {connection.mark === "none" && !readable ? (
+          // Its reader is put in on the Mac, one step at a time.
+          <OpenButton
+            connection={connection}
+            label="Set up"
+            what="Messages"
+            onOpen={() => open("setup", { feature: "messages" })}
+          />
+        ) : (
+          <OpenButton
+            connection={connection}
+            label="Choose"
+            what="conversations"
+            onOpen={choose}
+          />
+        )}
       </Standing>
       <Review {...props} />
       {full && (reader === "ready" || reader === "no_full_disk_access") ? (

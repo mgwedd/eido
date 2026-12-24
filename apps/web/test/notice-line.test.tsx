@@ -40,10 +40,12 @@ describe("the line at the chat's start", () => {
     ])
   })
 
-  test("says nothing the open card says already, nor when all is well", async () => {
-    const table = { "/setup": json(fresh), "/update": json(update()) }
-    await show(table, "setup")
+  test("says nothing the open card says already", async () => {
+    await show({ "/setup": json(fresh), "/update": json(update()) }, "setup")
     expect(card.box().innerHTML).toBe("")
+  })
+
+  test("says nothing when all is well", async () => {
     await show({ "/setup": json(settled), "/update": json(update()) })
     expect(card.box().innerHTML).toBe("")
   })
@@ -103,8 +105,10 @@ describe("the first card of a new chat", () => {
   )
 
   test("is the day where the browser keeps nothing, or it would open every time", () => {
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new Error("blocked")
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("blocked")
+      },
     })
     expect(setupWasShown()).toBe(true)
   })
