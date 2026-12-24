@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiBrief, CoreApiError, SourceSpan } from "@eido/schemas"
-import { getBrief, getLatestBrief } from "../brief/index"
+import { getBrief, getLatestBrief, withoutSettled } from "../brief/index"
 import type { Brief, BriefLine } from "../brief/index"
 
 /** GET /brief/latest and GET /brief/:date (#480). */
@@ -26,7 +26,15 @@ function isCalendarDate(value: string): boolean {
 }
 
 function toLine(line: BriefLine): CoreApiBrief["lines"][number] {
-  if (line.kind === "more" || line.kind === "deferred") return line
+  if (line.kind === "deferred") return line
+  if (line.kind === "more")
+    return {
+      kind: line.kind,
+      text: line.text,
+      count: line.count,
+      ledger: line.ledger,
+      ...(line.deferred === undefined ? {} : { deferred: line.deferred }),
+    }
   const span: SourceSpan = {
     start: line.source.start,
     end: line.source.end,
@@ -74,6 +82,8 @@ export type PendingApprovals = () => Promise<number>
 
 /**
  * Serves the stored brief named by a path that matched BRIEF_PATH: "latest" or a local date.
+ * The latest brief is what the owner reads all day, so lines settled since it was made are left out
+ * of it; a brief asked for by date is the record of that morning, as stored.
  * The latest brief also carries how many approvals wait right now (#40), a count with no text, so
  * a missed push never hides a decision. When the gate cannot answer, the field is left out and
  * the brief is served as before.
@@ -100,7 +110,7 @@ export async function briefRoute(
   if (brief === undefined) {
     return { ok: false, code: "not_found", message: "no such brief" }
   }
-  const body = toBody(brief)
+  const body = toBody(key === "latest" ? withoutSettled(db, brief) : brief)
   if (key === "latest" && pendingApprovals !== undefined) {
     try {
       body.pendingApprovals = await pendingApprovals()

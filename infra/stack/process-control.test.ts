@@ -270,6 +270,7 @@ describe("stopRecord with win32 processControl", () => {
     const outcome = await stopRecord(record, {
       argsOf: (pid) => control.argsOf(pid),
       control,
+      bootedAt: () => 0,
       clock,
     })
 
@@ -321,6 +322,7 @@ describe("stopRecord with win32 processControl", () => {
     const outcome = await stopRecord(record, {
       argsOf: (pid) => control.argsOf(pid),
       control,
+      bootedAt: () => 0,
       clock,
     })
 
@@ -342,6 +344,7 @@ describe("stopRecord with win32 processControl", () => {
     const outcome = await stopRecord(record, {
       argsOf: (pid) => control.argsOf(pid),
       control,
+      bootedAt: () => 0,
       clock: { now: () => 0, sleep: () => Promise.resolve() },
     })
 
@@ -364,6 +367,7 @@ describe("stopRecord with win32 processControl", () => {
     const outcome = await stopRecord(record, {
       argsOf: (pid) => control.argsOf(pid),
       control,
+      bootedAt: () => 0,
       clock: { now: () => 0, sleep: () => Promise.resolve() },
     })
 
