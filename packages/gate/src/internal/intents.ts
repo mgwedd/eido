@@ -19,6 +19,7 @@ import {
   NEW_DOMAIN_NOTE,
   domainsProblem,
   hasNewDomain,
+  holdsSecret,
   recipientDomains,
   judgeEmail,
   withoutHold,
@@ -883,6 +884,12 @@ export function propose(
             ? NEW_DOMAIN_NOTE
             : undefined,
           verdict?.go === false ? HOLD_WORDS[verdict.hold] : undefined,
+          // A text waits whatever it holds, so the card only says what to look at.
+          outside &&
+          checked.intent.kind === "messages.send" &&
+          holdsSecret(checked.intent.args.text)
+            ? HOLD_WORDS.secret
+            : undefined,
         ]
           .filter((part) => part !== undefined)
           .join(" ") || null,
@@ -1166,7 +1173,7 @@ export function editIntent(
       contextPackId: original.contextPackId,
       documentIdsJson: original.documentIdsJson,
       rationale:
-        original.kind === "email.send"
+        original.kind === "email.send" || original.kind === "messages.send"
           ? withoutHold(original.rationale)
           : original.rationale,
       injectionJson: original.injectionJson,

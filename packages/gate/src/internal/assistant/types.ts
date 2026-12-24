@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { StepRules } from "../decisions/places"
 import type { Handler } from "../http"
 import type { MailSender } from "../mail-senders"
+import type { MessagesReader } from "../messages/reader-client"
 import type { Policy } from "../policy"
 import type { AssistantWork } from "./work"
 
@@ -27,6 +28,8 @@ export type AssistantContext = {
   execute?: (id: string) => Promise<unknown>
   /** The accounts an email can be sent from now; absent, none can. */
   mailSenders?: () => Promise<readonly MailSender[]>
+  /** Reads the conversations a text can go to; absent, none can. */
+  messages?: MessagesReader
   /** The work channel to core (#1337); absent, a tool that needs core fails. */
   work?: AssistantWork
   now: () => number

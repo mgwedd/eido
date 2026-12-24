@@ -169,7 +169,7 @@ describe("the size of an answer", () => {
     }
     await answered({
       kind: "look_texts",
-      items: [{ id: "m1", part: "every", cap: 0 }],
+      items: [{ id: "m1", part: "every", cap: 0, hide: [] }],
     })
     await answered({ kind: "reply_tracking" })
     expect(limits).toEqual([MAX_TEXTS_BYTES, MAX_ANSWER_BYTES])
@@ -177,7 +177,7 @@ describe("the size of an answer", () => {
       items: Array.from({ length: 20 }, () => ({
         id: "\u0001".repeat(200),
         who: "\u0001".repeat(300),
-        names: Array<string>(60).fill("\u0001".repeat(200)),
+        names: Array<string>(120).fill("\u0001".repeat(200)),
         when: "\u0001".repeat(40),
         about: "\u0001".repeat(500),
         text: "\u0001".repeat(40_000),

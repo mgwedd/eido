@@ -197,10 +197,18 @@ describe("look along the scale", () => {
       return jobs.flatMap((job) => (job.kind === "look_texts" ? job.items : []))
     }
     expect(await parts(10)).toEqual([])
-    expect(await parts(20)).toEqual([{ id: "m1", part: "who", cap: 0 }])
-    expect(await parts(29)).toEqual([{ id: "m1", part: "about", cap: 0 }])
-    expect(await parts(60)).toEqual([{ id: "m1", part: "summary", cap: 450 }])
-    expect(await parts(100)).toEqual([{ id: "m1", part: "every", cap: 0 }])
+    expect(await parts(20)).toEqual([
+      { id: "m1", part: "who", cap: 0, hide: [] },
+    ])
+    expect(await parts(29)).toEqual([
+      { id: "m1", part: "about", cap: 0, hide: [] },
+    ])
+    expect(await parts(60)).toEqual([
+      { id: "m1", part: "summary", cap: 450, hide: [] },
+    ])
+    expect(await parts(100)).toEqual([
+      { id: "m1", part: "every", cap: 0, hide: [] },
+    ])
   })
 
   it("says that a summary is still being written, and gives no text in its place", async () => {
@@ -397,6 +405,49 @@ describe("looking for something", () => {
         area: "email",
         items: [],
       })
+    }
+  )
+})
+
+describe("what core is told of a search", () => {
+  it("is the words, and what is hidden in each item, so that core leaves out what only that matched", async () => {
+    const { jobs, context } = made(
+      {
+        groups: [group({})],
+        lines: [line("area:email", 100), line("group:g", 100, ["people"])],
+      },
+      [item("m1"), item("m2", {}, { addresses: ["bea@example.org"] })]
+    )
+    await look({ area: "email", about: "the hull" }, context)
+    expect(jobs.at(-1)).toEqual({
+      kind: "look_texts",
+      about: "the hull",
+      items: [
+        { id: "m1", part: "every", cap: 0, hide: ["people"] },
+        { id: "m2", part: "every", cap: 0, hide: [] },
+      ],
+    })
+    await look({ area: "email" }, context)
+    expect(jobs.at(-1)).not.toHaveProperty("about")
+  })
+
+  it.each([
+    ["a hidden name", ["people"], "ada", {}],
+    ["a hidden amount", ["amounts"], "$4,200", {}],
+    ["something private", ["sensitive"], "the hull", { sensitive: true }],
+  ] as const)(
+    "invariant: does not say that there are more when that would confirm %s",
+    async (_, hide, about, fact) => {
+      const many = Array.from({ length: 4 }, (_, i) =>
+        item(`m${String(i)}`, {}, fact)
+      )
+      const args = { about, limit: 2 }
+      expect(await looked(mail(100, [...hide]), many, args)).toEqual({
+        area: "email",
+        items: [],
+      })
+      // With nothing hidden, the same search says so.
+      expect(await looked(mail(100), many, args)).toHaveProperty("more", true)
     }
   )
 })
