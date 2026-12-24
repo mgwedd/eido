@@ -8,6 +8,12 @@ import { ledgerFixture, sha } from "../ledger/ledger.test-support"
 import { archiveBatch } from "../mail/archive"
 import { parseMailFilter } from "../mail/filter"
 import { mailList } from "../mail/list"
+import {
+  harness,
+  madeUpInbox,
+  NOW as CATCH_UP_NOW,
+} from "../catch-up/catch-up.test-support"
+import { insertObligation } from "../ledger/store"
 import { due, letters, NOW, owed, OWNER } from "../mail/mail.test-support"
 import { mailThread } from "../mail/view"
 import { MIGRATIONS, openIndex } from "./schema"
@@ -100,6 +106,26 @@ describe("per-message lookups", () => {
   })
 })
 
+/** A mail or document table read whole, a table SQLite indexes as it goes, or the entity index. */
+const SLOW =
+  /^SCAN (documents|document_text|mail_addresses|[da]) <-|^SCAN t (?!USING INDEX document_text_by_date)|AUTOMATIC|documents_entity/
+
+/** The plan steps of every statement `run` prepares, each with its statement. */
+async function steps(
+  db: DatabaseSync,
+  run: () => void | Promise<void>
+): Promise<string[]> {
+  const prepare = vi.spyOn(db, "prepare")
+  await run()
+  const statements = new Set(prepare.mock.calls.map(([sql]) => sql))
+  prepare.mockRestore()
+  return [...statements].flatMap((sql) =>
+    plan(db, sql)
+      .split("\n")
+      .map((step) => `${step} <- ${sql}`)
+  )
+}
+
 // The Mail page reads on core's only thread, over the whole mailbox (#1425). Every statement it runs
 // has to start from an index that narrows it: a step below that reads a whole table, or the entity
 // index, which holds nearly every document, made one list take seconds on 30,000 messages.
@@ -115,23 +141,6 @@ describe("the Mail page", () => {
     "attachment=1",
     "q=plan&person=ada&from=2029-01-01&account=me@example.invalid&unread=1&attachment=1",
   ]
-
-  /** A mail or document table read whole, a table SQLite indexes as it goes, or the entity index. */
-  const SLOW =
-    /^SCAN (documents|document_text|mail_addresses|[da]) <-|^SCAN t (?!USING INDEX document_text_by_date)|AUTOMATIC|documents_entity/
-
-  /** The plan steps of every statement `run` prepares, each with its statement. */
-  function steps(db: DatabaseSync, run: () => void): string[] {
-    const prepare = vi.spyOn(db, "prepare")
-    run()
-    const statements = new Set(prepare.mock.calls.map(([sql]) => sql))
-    prepare.mockRestore()
-    return [...statements].flatMap((sql) =>
-      plan(db, sql)
-        .split("\n")
-        .map((step) => `${step} <- ${sql}`)
-    )
-  }
 
   it("reads no large table whole, whatever the filter", async () => {
     // The ledger's database: it has the entity index, which the index alone does not.
@@ -151,7 +160,7 @@ describe("the Mail page", () => {
     ])
     await owed(db, property.id, "a")
     await due(db, property.id, "b", "2030-03-02")
-    const taken = steps(db, () => {
+    const taken = await steps(db, () => {
       for (const query of FILTERS) {
         const parsed = parseMailFilter(
           new URLSearchParams(query),
@@ -171,6 +180,35 @@ describe("the Mail page", () => {
         step.startsWith("SCAN t USING INDEX document_text_by_date <- ")
       )
     ).toBe(true)
+    db.close()
+  })
+})
+
+// The catch-up sorts the whole inbox on the same thread, so its joins start from the inbox too.
+describe("the catch-up", () => {
+  it("looks every message up by an index", async () => {
+    const { db, property } = await ledgerFixture()
+    const world = harness(db, property.id, madeUpInbox(40).letters)
+    await world.read()
+    await insertObligation(db, {
+      entityId: property.id,
+      action: "Pay",
+      status: "open",
+      docId: String(
+        db.prepare("SELECT sha256 FROM documents").get()?.["sha256"]
+      ),
+      span: { start: 0, end: 5 },
+      dueAt: CATCH_UP_NOW.toISOString().slice(0, 10),
+    })
+    const taken = await steps(db, async () => {
+      const { groups } = await world.catchUp.view()
+      expect(groups.length).toBeGreaterThan(1)
+    })
+
+    expect(taken.some((step) => step.includes("documents_source_ref"))).toBe(
+      true
+    )
+    expect(taken.filter((step) => SLOW.test(step))).toEqual([])
     db.close()
   })
 })

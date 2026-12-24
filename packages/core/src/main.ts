@@ -1615,6 +1615,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             modelId,
             contextTokens: model.getContextTokens(),
             ownerName: owner?.displayName ?? "",
+            ownerSignature: owner?.signature ?? "",
           }
         }, log)
   const onBatchCommitted = (): void => {

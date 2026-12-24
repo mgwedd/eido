@@ -48,11 +48,7 @@ const RESERVED_START =
 
 /** Whether a label or folder of this name can be named in a change. A nested one cannot. */
 export function isUsableName(name: string): boolean {
-  const plain = name
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim()
+  const plain = name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()
   return (
     plain !== "" &&
     name === name.trim() &&

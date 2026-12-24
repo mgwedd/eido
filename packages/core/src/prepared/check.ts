@@ -28,6 +28,7 @@ const MAX_GAPS = 20
 const GAP = /\[\[([^[\]]+)\]\]/gu
 const LINK = /\bhttps?:|\bwww\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/\S/iu
 const ADDRESS = /[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+/gu
+const CAPITALISED = /\p{Lu}[\p{L}\p{M}'’-]*/gu
 const NUMBER = /\d+(?:[.,:/-]\d+)*/gu
 /** Days the model may not make up. "May" and "march" are left out: they are ordinary words too. */
 const DAY_WORDS = new Set(
@@ -99,7 +100,8 @@ function factsAreShown(body: string, shown: string): boolean {
 
 export function checkReply(
   text: string,
-  prompt: Pick<ReplyPrompt, "refs" | "shown">,
+  prompt: Pick<ReplyPrompt, "refs" | "shown"> &
+    Partial<Pick<ReplyPrompt, "foreignNames">>,
   /** The people of the thread: a body may name no other address. */
   mails: readonly Pick<ThreadMail, "from" | "to">[],
   ownerName: string,
@@ -159,6 +161,7 @@ export function checkReply(
     )
   )
   const allowed = `${prompt.shown}\n${ownerName}`
+  const allowedWords = new Set(tokenize(allowed))
   const options = (parsed["options"] as unknown[]).map((option) => ({
     outcome: (isRecord(option) ? clean(option["outcome"]) : undefined) ?? "",
     body: (isRecord(option) ? clean(option["body"]) : undefined) ?? "",
@@ -196,6 +199,14 @@ export function checkReply(
       failures.add("address_outside_the_thread")
     if (!factsAreShown(written, allowed))
       failures.add("number_or_day_not_in_the_material")
+    if (
+      // Only with a capital: a name such as "Will" is an ordinary word too.
+      tokenize(written.match(CAPITALISED)?.join(" ") ?? "").some(
+        (word) =>
+          prompt.foreignNames?.has(word) === true && !allowedWords.has(word)
+      )
+    )
+      failures.add("name_from_an_example")
   }
   if (outcomes.size < options.length) failures.add("duplicate_outcomes")
   if (bodies.size < options.length) failures.add("duplicate_bodies")

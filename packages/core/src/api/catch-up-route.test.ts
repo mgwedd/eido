@@ -176,14 +176,19 @@ describe("clearing", () => {
       body: { error: { code: "changed" } },
     })
     expect(validateCoreApiError(stale.body).ok).toBe(true)
-    expect(await call("POST", "/catch-up/clear", { groups: [] })).toMatchObject({
-      status: 422,
-      body: { error: { fields: [{ field: "groups" }] } },
-    })
+    expect(await call("POST", "/catch-up/clear", { groups: [] })).toMatchObject(
+      {
+        status: 422,
+        body: { error: { fields: [{ field: "groups" }] } },
+      }
+    )
     world.gate.saveList = () => Promise.reject(new GateUnavailableError("away"))
     expect(
-      (await call("POST", "/catch-up/clear", { groups: [{ id, count, change }] }))
-        .status
+      (
+        await call("POST", "/catch-up/clear", {
+          groups: [{ id, count, change }],
+        })
+      ).status
     ).toBe(503)
   })
 
@@ -197,7 +202,11 @@ describe("clearing", () => {
           listSha256: "ab".repeat(32),
           count: 1,
           groups: [
-            { name: "Harmless", count: 1, change: { to: "archive", read: true } },
+            {
+              name: "Harmless",
+              count: 1,
+              change: { to: "archive", read: true },
+            },
           ],
         },
       },

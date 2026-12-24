@@ -16,6 +16,7 @@ import { createCallerRole, createRoleGuard } from "./caller-role"
 import type { WebSessionKey } from "./caller-role"
 import type { AppleTargetsDeps } from "./apple-targets-route"
 import type { FileFoldersDeps } from "./file-folders-route"
+import type { CatchUpDeps } from "./catch-up-route"
 import { createApiHandler, MAX_BODY_BYTES, routePath } from "./handler"
 import type { ApiHandler } from "./handler"
 import { UPLOADS_PATH } from "./upload-route"
@@ -127,6 +128,8 @@ export type CoreApiOptions = {
   uploads?: UploadsDeps
   /** The Mail page's data and gate calls, behind `/mail` (#1425). */
   mail?: MailDeps
+  /** The catch-up, behind `/catch-up`. */
+  catchUp?: CatchUpDeps
   /** The data DB behind `/collections` and `GET /conversations` (#1304). */
   collections?: CollectionDeps
   /**
@@ -200,6 +203,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       conversations: options.conversations,
       ...(options.uploads === undefined ? {} : { uploads: options.uploads }),
       ...(options.mail === undefined ? {} : { mail: options.mail }),
+      ...(options.catchUp === undefined ? {} : { catchUp: options.catchUp }),
       ...(options.collections === undefined
         ? {}
         : { collections: options.collections }),

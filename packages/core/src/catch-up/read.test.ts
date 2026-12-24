@@ -248,9 +248,7 @@ describe("Gmail", () => {
       signal
     )
     expect(own.names).toEqual([{ kind: "label", name: "Clubs" }])
-    expect(
-      own.filed.map(({ id, sender }) => [id, sender]).sort()
-    ).toEqual([
+    expect(own.filed.map(({ id, sender }) => [id, sender]).sort()).toEqual([
       ["a", "known@x.example"],
       ["b", "club@x.example"],
       ["c", "club@x.example"],
