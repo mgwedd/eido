@@ -55,6 +55,8 @@ The owner's idea: a voice match plus a passphrase counts as authentication. It d
   - Built in #1176: the token registers through a session-tier route (`POST /push/apns`, the device's `eido_gate_session`) rather than a signed `policy.set`. A token only receives content-free pushes the owner's own Web Push settings already allow, and the route changes no policy; revoking the device removes its tokens.
   - Built in #1199: a pending-approval push carries the newest pending approval's id (a gate-made random UUID) as its `id`, so a tap opens that approval when several wait; still no count, intent or text. A device removes its own tokens through `POST /push/apns/remove`, session tier with the body `{}`: it reaches only the session's own device credential, is idempotent and is audited as `push.apns_removed` (reason `unregistered`, no token). The app calls it as it signs out.
 
+- **Approving in the app** (built in #1467). The app shows a proposal in full and signs it with the device key. It hashes the payload bytes it received, refuses them when the hash is not the gate's or when a JSON key repeats, draws the screen from those bytes only, and computes the challenge itself. The web app keeps approving with a passkey; the gate treats the two alike.
+
 ## Gate changes (built in #1170)
 
 - `credentials.kind` (`passkey` or `device`, default `passkey`), a new migration; existing rows are passkeys.

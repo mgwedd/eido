@@ -64,8 +64,7 @@ final class CleanModel {
     private(set) var restoreProblem: LoadProblem?
     private(set) var isAnswerCopied = false
 
-    @ObservationIgnored private(set) lazy var saved: Loader<[CleanShare]> = Loader(
-        onRefused: self.onRefused, fetch: { [client = self.client] in try await client.saved() })
+    let saved: Loader<[CleanShare]>
     /// What went wrong with the last delete.
     private(set) var deleteProblem: String?
 
@@ -106,21 +105,7 @@ final class CleanModel {
         self.pause = pause
         self.onRefused = onRefused
         self.changed = changed
-    }
-
-    // MARK: The session's own
-
-    private static var key: UInt8 = 0
-
-    /// The one cleaner of a session, so the card in the chat and the same card at full size show the
-    /// same text. It hangs on the session object and leaves memory with it.
-    static func of(_ session: Session) -> CleanModel {
-        if let model = objc_getAssociatedObject(session, &key) as? CleanModel { return model }
-        let model = CleanModel(
-            client: CleanClient(api: session.core.api), pasteboard: SystemPasteboard(), onRefused: session.refused,
-            changed: { [weak session] in session?.changed() })
-        objc_setAssociatedObject(session, &key, model, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        return model
+        saved = Loader(onRefused: onRefused, fetch: { try await client.saved() })
     }
 
     // MARK: What shows

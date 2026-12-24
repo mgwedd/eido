@@ -15,6 +15,8 @@ final class Session {
     let voice: VoiceLoop
     let waiting: WaitingList
     let chat: ChatModel
+    /// The text being cleaned: the card in the chat and the same card at full size show one text.
+    @ObservationIgnored private(set) lazy var clean = makeClean()
     /// The demo on made-up data. Nothing in it reaches a Mac.
     let isDemo: Bool
     /// Bumped when something changed, so every card on screen reads again.
@@ -43,6 +45,12 @@ final class Session {
     }
 
     var approver: Approver { Approver(gate: gate, signer: signer) }
+
+    private func makeClean() -> CleanModel {
+        CleanModel(
+            client: CleanClient(api: core.api), pasteboard: SystemPasteboard(), onRefused: refused,
+            changed: { [weak self] in self?.changed() })
+    }
 
     /// Something was decided, undone or changed: what waits and every card on screen read again.
     func changed() {

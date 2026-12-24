@@ -22,6 +22,10 @@ When you tap Talk, your speech is turned into text on the iPhone. The audio is n
 
 If you ask through Siri instead, Apple handles what you say to Siri under its own terms. Eido then sends the question to your Mac.
 
+## Copying
+
+When you copy a cleaned text, it goes to the iPhone's clipboard, where the app you paste it into can read it. A text with your real details put back stays off your other devices, and is cleared after 10 minutes.
+
 ## Notifications
 
 If you allow notifications, the app gives your Mac this iPhone's notification token. Your Mac sends alerts through Apple's push service. An alert carries only its kind, such as "an approval is waiting", and an id. It never carries names, subjects or other content.

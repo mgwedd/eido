@@ -23,7 +23,7 @@ Settings named here are explained in [settings.md](settings.md). When something 
 ## Connector writes
 
 - A write starts as a proposal: an intent that core or the model drafts. Nothing leaves the Mac from a proposal.
-- You approve an intent on your phone or in the app. The approval is signed with your passkey and bound to the exact intent by its hash.
+- You approve an intent on your phone or in the app. The approval is signed with your passkey, or with Face ID in the iPhone app, and bound to the exact intent by its hash.
 - The gate then loads the stored, schema-validated intent, checks its hash and the approval reference, resolves the pinned connector operation and executes it through a gate-owned transport (`docs/gate-executor.md`). There is no browser or HTTP write proxy, and the web and core processes cannot write on their own.
 - An intent with no valid approval, a changed body, or an operation outside the pinned manifest is refused and the refusal is audited.
 - An approved write that did not run is listed on Activity under Did not run, with what it was about, why and the next step. A refused one can be retried. For one whose outcome Eido never learned, you say whether it happened; that settles it, and Eido never sends it again.
@@ -31,7 +31,7 @@ Settings named here are explained in [settings.md](settings.md). When something 
 
 ## Approvals and passkeys
 
-- Approving a write and changing control state both need a WebAuthn assertion from an enrolled, non-revoked passkey. The web app never holds the signing key; the browser asks the device.
+- Approving a write and changing control state both need a signature from an enrolled, non-revoked passkey or iPhone key. The web app never holds the signing key; the browser asks the device. The iPhone app's key is in its Secure Enclave and each use needs Face ID (ADR 0016).
 - Control changes are signed too: pinning a connector manifest (`manifest.pin`) and changing a permission override (`policy.set`) each need a fresh assertion (`docs/gate-signed-control-changes.md`). Control state is anchored to a checkpoint; if it does not verify, the gate routes nothing (`docs/adr/0005-control-state-anchor.md`, `infra/control-checkpoint.md`).
 - Enrolling a new device uses a single-use enrolment code, valid for ten minutes. Revoking a device in Settings, Devices and passkeys stops its approvals from then on.
 - The approval queue lists pending approvals. When enough wait at once, the gate sends a nudge push (`EIDO_APPROVAL_NUDGE_THRESHOLD` and `EIDO_APPROVAL_NUDGE_WINDOW_MS`).

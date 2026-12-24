@@ -12,7 +12,7 @@ The gate stores the accepted override in `approved_policy` with its consumed app
 
 ## Phone listener routes for signed control changes
 
-The phone listener (`PHONE_ROUTES` in `packages/gate/src/internal/phone-routes.ts`, reached as `/api/gate/...`) serves these signed control ceremonies, each behind the passkey session. The session only lets the phone ask; every change still needs a fresh WebAuthn assertion over the challenge the gate prepared.
+The phone listener (`PHONE_ROUTES` in `packages/gate/src/internal/phone-routes.ts`, reached as `/api/gate/...`) serves these signed control ceremonies, each behind the passkey session. The session only lets the phone ask; every change still needs a fresh signature, from a passkey or the iPhone app's device key, over the challenge the gate prepared.
 
 | Route                                                                                     | Ceremony                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -65,7 +65,7 @@ When a connector's server reports a different tool list, the gate disables it an
 
    Connectors are `files`, `drive`, `gmail`, `proton-mail` (reads `EIDO_PROTON_USERNAME`), `proton-calendar` (reads `EIDO_PROTON_CALENDAR_ASSISTANT_ADDRESS` and `EIDO_PROTON_CALENDAR_OWNER_ADDRESS`), and `simplefin` (reads `EIDO_SIMPLEFIN_REQUESTS_PER_DAY`). `reviewed-manifest` also takes a path to a manifest JSON file instead of `-`.
 
-3. On the phone, open Connectors and choose Review and re-pin, then sign with the passkey.
+3. On the phone, open Connectors (Connections in the iPhone app) and choose Review and re-pin, then sign with the passkey or Face ID.
 
 The file holds only schema fields (names, scopes, egress hosts, operations, triggers); the command writes the validated manifest, refuses any field the schema does not define, and no token or password is read or written.
 

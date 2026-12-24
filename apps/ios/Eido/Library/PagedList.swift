@@ -26,13 +26,7 @@ final class PagedList<Item: Identifiable & Sendable> where Item.ID: Sendable {
 
     /// Reads as many rows again as are on screen, so a refresh never shortens the list under the
     /// owner's finger.
-    @ObservationIgnored private(set) lazy var loader: Loader<ListPage<Item>> = Loader(
-        onRefused: self.onRefused,
-        fetch: { [weak self] in
-            guard let self else { throw CancellationError() }
-            let wanted = min(self.longestPage, max(self.pageSize, self.items.count))
-            return try await self.fetch(0, wanted)
-        })
+    @ObservationIgnored private(set) lazy var loader = makeLoader()
 
     init(
         pageSize: Int = 50, longestPage: Int = 200, onRefused: @escaping @MainActor () async -> Bool,
@@ -42,6 +36,13 @@ final class PagedList<Item: Identifiable & Sendable> where Item.ID: Sendable {
         self.longestPage = longestPage
         self.onRefused = onRefused
         self.fetch = fetch
+    }
+
+    private func makeLoader() -> Loader<ListPage<Item>> {
+        Loader(onRefused: onRefused, fetch: { [weak self] in
+            guard let self else { throw CancellationError() }
+            return try await fetch(0, min(longestPage, max(pageSize, items.count)))
+        })
     }
 
     /// The later pages, while the first page they were read after is still the one shown.

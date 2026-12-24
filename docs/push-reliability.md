@@ -20,6 +20,8 @@ Thresholds (decision of 2026-11-25 on #40): at least 20 sends, 95% or more deliv
 | A passkey recovery started               | `{v:1, recovery:"started"}`                     | `/unlock`     |
 | Probe                                    | `{v:1, probe:<id>, sentAt}`                     | `/queue`      |
 
+In the iPhone app the same events open the matching card: the approval, What eido did, Connections or Recovery.
+
 - Waiting approvals are pushed at most once a minute, however many arrive.
 - A write that did not run is pushed at once for a decision or a retry, and once for a whole batch. For writes that run without asking it is pushed at once, then at most once a minute, unless a later one ended worse.
 - A connector is pushed when a refused credential or permission turns it off, at most once a minute (one refused Google grant stops several). A failure that heals by itself (a breaker opening, a rate limit, a signed-out Mac session) is never pushed. Neither is the refusal of a credential the owner is entering at that moment: its page says so.

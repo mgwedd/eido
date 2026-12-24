@@ -1,6 +1,6 @@
 # Eido for iPhone
 
-A native SwiftUI app (iOS 18 and later, no third-party dependencies). It holds a Secure Enclave key that the gate knows as a device credential (ADR 0016), signs in with Face ID, and asks Eido questions. Approvals, Today, Queue, Activity and Settings open in the web app, which signs approvals.
+A native SwiftUI app (iOS 18 and later, no third-party dependencies). It holds a Secure Enclave key that the gate knows as a device credential (ADR 0016), signs in with Face ID, and is one chat: questions and answers, with each part of eido opening as a card among them. Approvals are read and signed here. No screen opens the web app.
 
 What is in this version:
 
@@ -10,9 +10,12 @@ What is in this version:
 - Typed Ask: send a question, watch the answer being written (`Accept: text/event-stream` on `POST /api/core/ask`), read the checked answer with its citations, search coverage and counts, and search past conversations.
 - A chat reply (`route: "chat"` on the answer, for a greeting, thanks or a general question) shows only its text: core searched nothing, so there are no sources, counts or coverage line, and none is read out. An answer with any other route, no route, or a route this app does not know shows them as before.
 - Voice Ask: tap Talk, ask out loud, hear the answer, and keep talking hands-free until you tap Stop (see Voice).
-- Today, Queue, Activity and Settings open the web app in Safari.
-- Push notifications: the app registers with APNs, tells the gate its token, and opens the matching approval in the web app when you tap a notification.
-- Follow-up proposals: an answer that carries follow-ups lists each with its label. "Propose this change" sends the intent to core (`POST /api/core/intents`), which decides whether it needs approval; the app then shows where it went and opens that page of the web app (Queue for an approval, Activity otherwise). The app never signs or approves anything.
+- Cards: a shortcut, the Everything list or a plain phrase ("what's waiting") opens a card without asking the model. `Things/Thing.swift` is the list of them, with the names, groups, order and phrases the web app uses. A card can also open over the chat at full size.
+- Approvals: a proposal is shown in full, as the message, event or change it is, and is approved with Face ID, turned down, or edited. Up to ten of your own plans can be approved together with one Face ID (see Approving).
+- Your day, bills and dates, replies you owe, documents, transactions, past chats, what eido did (with undo, try again and settle), the text cleaner, connections, profile, devices, alerts, health and recovery are cards too.
+- The demo: "Try the demo" on the setup screen opens the whole app on made-up data, answered inside the app by `Demo/DemoServer.swift`. It connects to nothing, says it is a demo on the chat, and drops its data when you leave.
+- Push notifications: the app registers with APNs, tells the gate its token, and opens the matching card when you tap a notification.
+- Follow-up proposals: an answer that carries follow-ups lists each with its label. "Propose this change" sends the intent to core (`POST /api/core/intents`), which decides whether it needs approval; the app then shows where it went and opens it: the approval, or the entry in What eido did. Proposing never approves.
 - "Ask Eido" in Siri and Shortcuts: speaks Eido's answer to one question, read-only. It needs the iPhone unlocked and an enrolled device, sends `readOnly: true`, and never acts on a proposal; a request to change something is answered in words only. It does not ask for Face ID per question: the unlocked iPhone is the check.
 
 ## Build
@@ -66,7 +69,7 @@ The gate answers every refusal (wrong, used or replaced key, too early, too late
 - Recognition is on the device only: every request sets `requiresOnDeviceRecognition`, so audio never goes to Apple's servers. A language with no on-device model gets a plain message instead of listening.
 - A pause of 1.5 seconds ends the question. It goes to the same Ask call as a typed question and shows in the thread. Core answers in one piece, so the whole answer is spoken once it arrives; citation tags, sources and figures stay on screen and are not read out.
 - After the answer the app listens again until you tap Stop. Speaking over the answer stops it at once and starts the next question. Two minutes of silence, a phone call, or leaving the app also end the loop and release the microphone.
-- Voice never approves a write. What you say is only ever a question for Ask: no spoken word signs, approves or confirms anything. The app only hands a proposal to core and opens the web app, so an approval stays on the web app's passkey step.
+- Voice never approves a write. What you say is only ever a question for Ask: no spoken word signs, approves or confirms anything. An approval needs a press on its own screen, and Face ID wherever the gate asks for a signature.
 - Audio and transcripts stay in memory. Nothing in the voice code writes to disk or to a log (`DeviceSpeechTests` scans it), and the transcript is dropped when the turn ends.
 - The echo canceller (voice processing) keeps the app's own voice out of what it hears; whether barge-in works well on the speaker can only be checked on an iPhone (#1181).
 
@@ -76,9 +79,25 @@ The gate answers every refusal (wrong, used or replaced key, too early, too late
 - When Face ID is re-enrolled the system deletes the key. The app notices and sends you back to enrolment with a message saying so; re-enrol this device from the Mac.
 - There is no software-key fallback. A device without a Secure Enclave and Face ID (the simulator) cannot enrol and says so.
 - The session is the gate's cookie pair, kept by `URLSession` in the system cookie storage. The app sends no bearer token and reads no token.
-- `UserDefaults` holds the server address, whether the device is enrolled, and why it is not (revoked or key lost). None of it is secret.
-- The Ask thread lives in memory and is dropped when the session ends or the app locks. Nothing is written to disk and the app writes no logs, so no question, answer or search text is logged. The Siri intent keeps nothing: it sends the question and speaks the answer.
+- `UserDefaults` holds the server address, whether the device is enrolled, why it is not (revoked or key lost), and the light or dark look you chose. None of it is secret.
+- The chat and every card live in memory and are dropped when the session ends or the app locks: `Session` holds them, and one is made per unlock. Nothing is written to disk and the app writes no logs, so no question, answer or search text is logged. The Siri intent keeps nothing: it sends the question and speaks the answer.
 - The recovery key lives in memory on its own screen, until you confirm you stored it. The key typed for recovery stays in that screen's field; it is never stored, and the app keeps only the pending window's times.
+
+## Approving
+
+The gate decides what an approval needs; the phone never lowers it.
+
+1. `POST /api/gate/approvals/:id/nonce` returns the exact payload text, its hash and a single-use nonce.
+2. `CheckedApproval` hashes the bytes it received, compares that with the gate's hash, and parses the same bytes with `StrictJSON`, which refuses a repeated key, so the text has one reading. The kind must be the one the gate named. Only a `CheckedApproval` can be drawn or signed.
+3. `ApprovalContent` turns the payload into the screen. A field it does not know is shown as it is; a payload it cannot show in full has no Approve button.
+4. Face ID signs `SHA-256` of the canonical JSON `[payloadHash, intentId, nonce]`, computed on the phone. Several approved together sign `["eido.approval-batch.v1", [[payloadHash, intentId, nonce], ...]]`, in the order shown.
+5. Where the gate answers `confirm: "tap"` (eido can undo it and nobody else is told), a press is enough and goes to `POST /api/gate/intents/:id/tap`. Anything else, or no answer, asks for Face ID. The gate checks again and refuses a tap for a kind that needs a signature.
+
+A decision is sent once. When no answer comes back the screen says that it may or may not have happened, and opens What eido did. Turning something down needs no Face ID. An edit is stored by the gate as a new proposal, which is shown again and approved like any other.
+
+Changes to eido's own settings go through `ControlApproval`: the gate prepares, the phone checks that the prepared change is the one asked for and computes the challenge `["eido.control.v1", purpose, target, id, payloadHash, nonce]` itself, and Face ID signs it.
+
+The three layouts are tested against `packages/schemas/vectors`, the same files the gate and the web app use.
 
 ## Wire format
 
@@ -89,16 +108,16 @@ The app builds the same envelope a platform authenticator would. Binary fields a
 - The signature is DER ECDSA P-256 SHA-256 over `authenticatorData || SHA-256(clientDataJSON)`.
 - The credential id is `base64url(SHA-256(SPKI DER))`, and the public key is sent as SPKI DER.
 
-Routes used: `POST /api/gate/passkey/enroll/options`, `POST /api/gate/device/enroll`, `POST /api/gate/auth/login/options`, `POST /api/gate/auth/login`, `GET /api/gate/passkey/status`, `POST /api/core/ask`, `POST /api/core/voice/turn`, `POST /api/core/intents`, `GET /api/core/conversations/search`, `GET /api/core/conversations/:id`, `POST /api/gate/push/apns`, `POST /api/gate/push/apns/remove` and `GET /api/gate/approvals`.
+The routes are in `GateClient`, `CoreClient` and the extensions beside each card.
 
 ## Push and approvals
 
 - After unlock the app asks for permission to show alerts, registers for remote notifications and sends the hex token to `POST /api/gate/push/apns` with the device session. A new token (the system rotates it) is sent again; an unchanged one is not. A failed send is retried the next time the session opens. The gate keeps one live token per device.
 - If you decline alerts the app sends no token, so the gate has nothing to push to.
 - A payload is accepted only when it has exactly the gate's shape: top-level keys `aps`, `category`, `id` and `v` (1), a known category (`approval_waiting`, `recovery_started`, `execution_not_run`, `connector_stopped`), and an `aps` dictionary with nothing beyond the category, `mutable-content` and a `loc-key` alert for the same category. Anything else is ignored: no banner, no tap handling. The payload carries no message text; the banner text comes from the app's own `Localizable.strings`.
-- Tapping a notification fetches the pending approvals from the gate (`GET /api/gate/approvals`, never the payload) and opens the web app: the card whose id matches, else the only pending approval, else the queue when several are waiting. With nothing pending the app says so in a plain message. For a waiting approval the push `id` is the newest pending approval's id, so the tap opens that approval when several wait; the single-pending and queue fallbacks cover a push whose approval is no longer pending. Approvals are signed in the web app, not here.
+- Tapping a notification fetches the pending approvals from the gate (`GET /api/gate/approvals`, never the payload) and opens a card: the approval whose id matches, else the only one that waits, else the waiting list. With nothing pending the app says so in a plain message. For a waiting approval the push `id` is the newest pending approval's id, so the tap opens that one when several wait. The other categories open What eido did, Connections and Recovery.
 - A tap that arrives while the app is locked or still launching waits for the unlock, then runs.
-- The Queue tab shows a badge with the number of waiting approvals, read from `GET /api/gate/approvals` with the device session (a push carries no count). It is read when the session opens, when the app comes to the front, and when an approval push arrives while the app is in front; a push that arrives while the app is closed or in the background is counted when the app next comes to the front, because the app has no background push mode. The number is held in memory only: locking, signing out or losing the device clears it, an answer that lands after a lock is dropped, and an unreachable gate leaves the last number. Zero shows no badge.
+- The Waiting for you shortcut shows how many approvals wait, read from `GET /api/gate/approvals` with the device session (a push carries no count). It is read when the session opens, when the app comes to the front, and when an approval push arrives while the app is in front; a push that arrives while the app is closed or in the background is counted when the app next comes to the front, because the app has no background push mode. The number is held in memory only: locking, signing out or losing the device clears it, an answer that lands after a lock is dropped, and an unreachable gate leaves the last number.
 - When the gate refuses the session (revoked or signed out) the app checks the session, which sends it back to enrolment; at that point it unregisters from remote notifications and clears delivered notifications. Before it forgets the key and the session cookie, the app asks the gate to remove this device's token (`POST /api/gate/push/apns/remove`, body `{}`); the local cleanup runs whether or not the gate answers. The gate also removes a device's tokens when the device is revoked, and drops a token that APNs reports as dead. A device that only locks keeps its token.
 - The `aps-environment` entitlement is `development` in `Eido/Eido.entitlements`. Automatic signing swaps in `production` for an archive distributed through TestFlight.
 
@@ -125,8 +144,8 @@ The archive compiles without a team (checked with `CODE_SIGNING_ALLOWED=NO`). Si
 ## Limits
 
 - Streamed text is provisional. Core checks the finished answer (citations, counts) and sends it last, and it replaces the text; text the checks drop does not stay on screen. A spoken answer is read from the checked answer, never from the streamed text. If the stream breaks or core sends an error after some text, the question shows the failure and the partial text is dropped. Retry asks again. A core that answers in plain JSON still works: the answer appears at once.
-- After a lock and unlock the Ask tab reads the most recent thread back from core (`GET /api/core/conversations?limit=1`, then the thread) and later questions continue it. Restored answers show their text only: core keeps no citations, counts or follow-ups with a stored turn. A question with no stored answer, and digest turns, are left out. If core cannot be reached, or has no thread, the thread starts empty.
+- After a lock and unlock the chat reads the most recent thread back from core (`GET /api/core/conversations?limit=1`, then the thread) and later questions continue it. Restored answers show their text only: core keeps no citations, counts or follow-ups with a stored turn. A question with no stored answer, and digest turns, are left out. If core cannot be reached, or has no thread, the thread starts empty.
 - Core asserts the owner role from the web app's role cookie, and accepts the gate's `eido_web_session` cookie, which the app receives at sign-in, as the owner's assertion (ADR 0010, #1330). Core reads the gate's session public key over the data-plane socket, so a core with `EIDO_CORE_ROLE_PUBLIC_KEY` set serves the app with nothing more to configure. If the gate is unreachable, core refuses the app's writes.
-- Safari has its own cookies. A screen opened in the web app asks for a passkey sign-in there.
-- The Swift build is not part of `pnpm verify` or CI, which have no Xcode step. Run the `xcodebuild test` command above before changing this app.
-- The simulator has no Secure Enclave and no Face ID. Tests cover the flow with a software key and a fake gate that verifies signatures the way the gate does. Enrolment and unlock with real Face ID, and a spoken exchange (microphone, on-device recognition, barge-in over the speaker), can only be checked on an iPhone (#1181). Tests cover the voice loop with a fake recogniser and synthesizer.
+- Signing in to a Google account opens Google's page in the browser, because Google allows no sign-in inside an app's own view. It returns to the web app.
+- `.github/workflows/ios.yml` builds the app and runs its tests on a simulated iPhone for every change here. `EidoUITests` walks through the demo and keeps a picture of each main screen, in light, dark and large text, with the run; `AccessibilityTests` runs Apple's accessibility audit over them. The build is not part of `pnpm verify`.
+- The simulator has no Secure Enclave and no Face ID. Tests cover the flow with a software key and a fake gate that verifies signatures the way the gate does. Enrolment, unlock and approving with real Face ID, and a spoken exchange (microphone, on-device recognition, barge-in over the speaker), can only be checked on an iPhone (#1181). Tests cover the voice loop with a fake recogniser and synthesizer.

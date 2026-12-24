@@ -6,7 +6,7 @@ struct CleanCard: View {
     let size: ThingSize
 
     var body: some View {
-        let model = CleanModel.of(session)
+        let model = session.clean
         switch size {
         case .card:
             CleanBoard(model: model, session: session)

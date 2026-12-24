@@ -144,6 +144,7 @@ packages/proton-crypto the reading half of @protontech/crypto, for the Proton Dr
 packages/eslint-config shared ESLint config
 packages/typescript-config shared tsconfig bases
 apps/web               Next.js + shadcn/ui PWA, dark by default
+apps/ios               Eido for iPhone (SwiftUI): the chat, its cards and approvals with Face ID
 apps/helper            Eido Helper (Swift): EventKit, Messages and file helpers
 services/              Python services for later waves: placeholder
 infra/                 stack, host, Tailscale and llama-server (@eido/infra)
