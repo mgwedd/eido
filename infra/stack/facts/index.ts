@@ -25,7 +25,7 @@ import {
 import { modelFacts } from "./model.ts"
 import { addressFact, hostOf, tailscaleFact } from "./phone-access.ts"
 import type { Found, HostOptions, HostProbe } from "./probe.ts"
-import { bridgeFact, protonAccountFact } from "./proton.ts"
+import { bridgeFact, calendarAddressFact, protonAccountFact } from "./proton.ts"
 import { shortcutFact } from "./shortcut.ts"
 import { updateFacts } from "./updates.ts"
 import { keychainFact, testVaultFact } from "./vault.ts"
@@ -64,7 +64,7 @@ type Checked = Found | readonly Found[]
 
 /**
  * Runs the checks, side by side where they do not depend on each other. `unreadable` is why
- * stack.env could not be read, when it could not: the probe's environment then lacks its settings.
+ * stack.env cannot be used, when it cannot: the probe's environment then has what is whole of it.
  * Before a start a check that cannot run stops the start, by throwing.
  */
 export async function hostFacts(
@@ -113,7 +113,10 @@ export async function hostFacts(
     settings: () =>
       settingsFact(
         probe,
-        unreadable ?? ("problem" in made ? made.problem : undefined),
+        {
+          ...(unreadable === undefined ? {} : { unreadable }),
+          ...("problem" in made ? { misfit: made.problem } : {}),
+        },
         config
       ),
     tailscale: () => tailscale?.found ?? [],
@@ -149,6 +152,7 @@ export async function hostFacts(
     updates: () => (config === undefined ? [] : updateFacts(probe, config)),
     bridge: () => bridgeFact(probe),
     "proton account": () => protonAccountFact(probe),
+    "calendar address": () => calendarAddressFact(probe),
     "calendar helper": () => appleHelperFact(probe),
     "messages reader": () => messagesReaderFact(probe),
     "folder helper": () => fileHelperFact(probe),

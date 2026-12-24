@@ -440,7 +440,11 @@ export function world(
       },
       ensurePrivateDir: (path) => dirs.push(path),
       stat: (path) => stats.get(path),
-      setMode: () => undefined,
+      setMode: (path, mode) => {
+        const stat = stats.get(path)
+        if (stat !== undefined)
+          stats.set(path, { ...stat, mode: (stat.mode & ~0o777) | mode })
+      },
       list: (dir) =>
         [...files.keys()]
           .filter((path) => path.startsWith(`${dir}/`))

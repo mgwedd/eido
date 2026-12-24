@@ -258,10 +258,20 @@ const BROKEN: Row[] = [
     ["vault.keychain missing"],
   ],
   [
-    "the keychain was never named",
+    "the keychain is there and no longer named",
     (mac) => without(mac, "EIDO_GATE_KEYCHAIN_PATH"),
-    ["vault.keychain missing"],
+    ["vault.keychain not-named"],
     /EIDO_GATE_KEYCHAIN_PATH is not set/,
+  ],
+  [
+    "the line that names the keychain was cut short",
+    (mac) => {
+      mac.probe.env = {
+        ...mac.probe.env,
+        EIDO_GATE_KEYCHAIN_PATH: KEYCHAIN.slice(0, 20),
+      }
+    },
+    ["vault.keychain not-named"],
   ],
   [
     "the keychain's path is a folder",
@@ -981,4 +991,24 @@ describe("how it looks", () => {
     })
     expect(mac.calls.join("\n")).not.toContain("lsof")
   })
+})
+
+it("says whether invitations have an address to go to, by either setting", async () => {
+  const address = async (env: Record<string, string>) => {
+    const mac = installed()
+    mac.probe.env = { ...mac.probe.env, ...env }
+    const { found } = await look(mac)
+    return found.find(({ fact }) => fact.check === "proton-calendar.address")
+      ?.fact.code
+  }
+  expect(await address({})).toBe("off")
+  expect(
+    await address({ EIDO_PROTON_CALENDAR_OWNER_ADDRESS: "me@example.invalid" })
+  ).toBe("set")
+  expect(
+    await address({
+      EIDO_PROTON_CALENDAR_OWNER_ADDRESS: " ",
+      EIDO_OWNER_ADDRESS: "me@example.invalid",
+    })
+  ).toBe("set")
 })

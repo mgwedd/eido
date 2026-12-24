@@ -1,3 +1,17 @@
+import { spawnSync } from "node:child_process"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { delimiter, join } from "node:path"
+
+import { FEATURES, problems } from "@eido/schemas"
 import { expect, test } from "vitest"
 
 import { LABEL, renderPlist } from "./plist.ts"
@@ -55,3 +69,53 @@ test("data-path overrides are carried over, and no passphrase variable ever is",
   expect(plist).not.toContain("EIDO_GATE_DATA_DIR")
   expect(plist).not.toMatch(/RESTIC_PASSWORD|synthetic-secret|\/secret/)
 })
+
+test.skipIf(!existsSync("/bin/bash"))(
+  "the setup's command for it works on a Mac that has the job, and on one that has not",
+  () => {
+    const fix = problems(FEATURES, [
+      { check: "backup.setup", code: "no-schedule" },
+    ])[0]?.fix
+    const command = fix?.kind === "terminal" ? fix.command : ""
+    const home = mkdtempSync(join(tmpdir(), "eido-backup-"))
+    const loaded = join(home, "loaded")
+    const tool = (name: string, body: string) => {
+      writeFileSync(join(home, name), `#!/bin/sh\n${body}\n`)
+      chmodSync(join(home, name), 0o755)
+    }
+    tool("pnpm", 'echo "plist for $EIDO_BACKUP_REPO"')
+    tool("sleep", "")
+    // launchd refuses to load a label that is loaded, and to unload one that is not.
+    tool(
+      "launchctl",
+      `echo "$1" >> '${home}/calls'
+case $1 in
+bootstrap) [ ! -e '${loaded}' ] && : > '${loaded}';;
+bootout) rm '${loaded}' 2>/dev/null;;
+kickstart) [ -e '${loaded}' ];;
+esac`
+    )
+    mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true })
+    try {
+      const run = () =>
+        spawnSync("/bin/bash", ["-c", command], {
+          env: { HOME: home, PATH: `${home}${delimiter}/usr/bin:/bin` },
+        }).status
+      expect([run(), run()]).toEqual([0, 0])
+      expect(readFileSync(join(home, "calls"), "utf8").split("\n")).toEqual([
+        ...["bootout", "bootstrap", "kickstart"],
+        ...["bootout", "bootstrap", "kickstart"],
+        "",
+      ])
+      expect(
+        readFileSync(
+          join(home, "Library/LaunchAgents/com.eido.backup.plist"),
+          "utf8"
+        )
+      ).toBe("plist for /Volumes/EidoBackup/restic\n")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  },
+  30_000
+)

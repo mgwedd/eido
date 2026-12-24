@@ -82,6 +82,12 @@ const PATH_KEYS: ReadonlySet<string> = new Set([
   "EIDO_HEADROOM_SOCKET",
 ])
 
+/** Where the gate sends calendar invitations. */
+const ADDRESS_KEYS: ReadonlySet<string> = new Set([
+  "EIDO_PROTON_CALENDAR_OWNER_ADDRESS",
+  "EIDO_OWNER_ADDRESS",
+])
+
 /** Settings that are a flag: `0` or `1`. */
 const FLAG_KEYS: ReadonlySet<string> = new Set([
   "EIDO_GATE_SIMPLEFIN",
@@ -161,8 +167,12 @@ export function settingProblem(key: string, value: string): string | undefined {
     return `${key} says where ${SETTINGS_FILE} lives; set it in the environment, not in the file`
   if (!isSettingKey(key)) return `${key} is not a stack setting`
   if (/[\r\n]/.test(value)) return `${key} must be one line`
+  if (/[^\P{Cc}\t]/u.test(value)) return `${key} holds a control character`
   if (value.includes("'") && value.includes('"'))
     return `${key} cannot hold both quote characters`
+  // Such a value is written in double quotes, where the file's reader takes \n for a new line.
+  if (value.includes("'") && value.includes("\\"))
+    return `${key} cannot hold both ' and \\`
   if (PORT_KEYS.has(key) && value !== "") {
     try {
       parsePort(value, key)
@@ -214,6 +224,13 @@ export function settingProblem(key: string, value: string): string | undefined {
       return (error as Error).message
     }
   }
+  // The gate does not start with any other.
+  if (
+    ADDRESS_KEYS.has(key) &&
+    value.trim() !== "" &&
+    !/^[^\s@]+@[^\s@]+$/.test(value.trim())
+  )
+    return `${key} must be one email address`
   if (key === "EIDO_PROTON_USERNAME" && value !== "" && !value.includes("@"))
     return `${key} must be an address`
   if (JSON_OBJECT_KEYS.has(key) && value !== "" && !isJsonObject(value))
@@ -276,9 +293,43 @@ export function validateSettings(
   return settings
 }
 
+/** A line of the file: nothing, a note, or one setting with its value. */
+const LINE = /^\s*(?:#.*|(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*(.*))?$/
+
+/** Whether the line can be read. Node's parser drops one it cannot read without a word. */
+function isWhole(line: string): boolean {
+  const found = LINE.exec(line)
+  if (found === null) return false
+  const value = found[1] ?? ""
+  const quote = /^["'`]/.exec(value)?.[0]
+  return quote === undefined || value.indexOf(quote, 1) > 0
+}
+
+const linesOf = (text: string): string[] => text.split(/\r?\n/)
+
 /** Parses `stack.env` text with node's own dotenv parser, then validates it. */
 export function parseStackSettings(text: string): StackSettings {
+  const broken = linesOf(text).findIndex((line) => !isWhole(line))
+  if (broken !== -1) throw new Error(`line ${broken + 1} cannot be read`)
   return validateSettings(parseEnv(text))
+}
+
+/** Every setting of a damaged file that is still whole, and why each other line is not. */
+function salvage(text: string): { settings: StackSettings; lost: string[] } {
+  const settings: StackSettings = {}
+  const lost: string[] = []
+  for (const [index, line] of linesOf(text).entries()) {
+    if (!isWhole(line)) {
+      lost.push(`line ${index + 1} cannot be read`)
+      continue
+    }
+    for (const [key, value = ""] of Object.entries(parseEnv(line))) {
+      const problem = settingProblem(key, value)
+      if (problem === undefined && isSettingKey(key)) settings[key] = value
+      else lost.push(problem ?? `${key} is not a stack setting`)
+    }
+  }
+  return { settings, lost }
 }
 
 const BARE = /^[A-Za-z0-9_./:@+,=-]*$/
@@ -300,7 +351,13 @@ export function formatStackSettings(settings: StackSettings): string {
         : `'${value}'`
     lines.push(`${key}=${quoted}`)
   }
-  return `${lines.join("\n")}\n`
+  const text = `${lines.join("\n")}\n`
+  // The next start reads this text, so it has to say what was meant.
+  const again = parseStackSettings(text)
+  for (const key of SETTING_KEYS)
+    if (again[key] !== settings[key])
+      throw new Error(`${key} has a value ${SETTINGS_FILE} cannot hold`)
+  return text
 }
 
 export function stackSettingsPath(
@@ -347,6 +404,63 @@ export function readStackSettings(
   } catch (error) {
     throw new Error(`${path}: ${(error as Error).message}`)
   }
+}
+
+/**
+ * The settings of a file `readStackSettings` refuses, as far as they are whole: for the doctor, which
+ * looks at the eido that still runs with them.
+ */
+export function wholeSettings(
+  files: Pick<SettingsFiles, "read">,
+  path: string
+): StackSettings {
+  try {
+    return salvage(files.read(path) ?? "").settings
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Makes a file `readStackSettings` refuses usable again, for the setup: the owner's alone, and with
+ * every setting that is still whole. The file as it was is kept beside it, and what is left out is
+ * said.
+ */
+export function mendStackSettings(
+  deps: {
+    files: Pick<SettingsFiles, "read" | "stat"> & {
+      setMode: (path: string, mode: number) => void
+      replace: (path: string, text: string) => void
+    }
+    platform: Platform
+    clock: { now: () => number }
+    out: (line: string) => void
+  },
+  path: string
+): StackSettings {
+  const { files, platform, out } = deps
+  const stat = files.stat(path)
+  if (
+    platform !== "win32" &&
+    stat?.isFile === true &&
+    permissions(stat.mode) !== 0o600
+  ) {
+    files.setMode(path, 0o600)
+    out("Made eido's settings yours alone.")
+  }
+  try {
+    return readStackSettings(files, path, platform)
+  } catch {
+    // Something in it cannot be read; what can be is carried over.
+  }
+  const text = files.read(path) ?? ""
+  const { settings, lost } = salvage(text)
+  const copy = `${path}.damaged-${deps.clock.now()}`
+  files.replace(copy, text)
+  files.replace(path, formatStackSettings(settings))
+  out(`Some of eido's settings could not be read. The file as it was: ${copy}`)
+  for (const why of lost) out(`Left out: ${why}`)
+  return settings
 }
 
 /** Replaces the whole file with `settings`. */

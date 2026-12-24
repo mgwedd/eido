@@ -24,6 +24,7 @@ const PANES: Record<MacPane, string> = {
   "full-disk-access": "Privacy & Security > Full Disk Access",
   "login-items": "General > Login Items & Extensions",
   filevault: "Privacy & Security > FileVault",
+  storage: "General > Storage",
 }
 
 /** The one next step in a line: a command to paste, or where to press. */
@@ -36,7 +37,10 @@ export function stepLine(action: SetupAction): string {
     case "link":
       return `${action.label}: ${action.url}`
     case "mac":
-      return `On this Mac, System Settings > ${PANES[action.pane]}: turn on ${action.where}`
+      // A pane named like the thing itself has nothing to switch on.
+      return action.pane === "storage"
+        ? `${action.label}: System Settings > ${PANES.storage}`
+        : `On this Mac, System Settings > ${PANES[action.pane]}: turn on ${action.where}`
     case "open":
     case "setting":
       return `In eido: ${action.label}`
@@ -62,17 +66,21 @@ export type Diagnosis = {
   technical: ReadonlyMap<string, string>
   /** Checks that could not be made at all, each with why. */
   unchecked: readonly string[]
-  /** The gate and core answered too, so every connection was looked at. */
-  connections: boolean
+  /**
+   * Whether the gate and core were heard too. `out-of-reach`: they run under an account of their own
+   * (the plane split), so this command cannot ask them and only the app can.
+   */
+  connections: "checked" | "no-answer" | "out-of-reach"
 }
 
-/** `gate` is what the gate and core said, or undefined when the gate did not answer. */
-export function diagnose(
-  host: HostFacts,
-  gate: readonly Fact[] | undefined
-): Diagnosis {
+/** What the gate and core said, or why nothing was heard from them. */
+export type Heard =
+  readonly Fact[] | Exclude<Diagnosis["connections"], "checked">
+
+export function diagnose(host: HostFacts, gate: Heard): Diagnosis {
+  const heard = typeof gate === "string" ? [] : gate
   // The Mac's own answer wins: the gate cannot see the Mac better than the Mac does.
-  const facts = [...(gate ?? []), ...host.found.map((found) => found.fact)]
+  const facts = [...heard, ...host.found.map((found) => found.fact)]
   return {
     problems: problems(FEATURES, facts),
     facts,
@@ -82,7 +90,7 @@ export function diagnose(
       )
     ),
     unchecked: host.unchecked,
-    connections: gate !== undefined,
+    connections: typeof gate === "string" ? gate : "checked",
   }
 }
 
@@ -98,6 +106,13 @@ function headline(found: readonly Problem[]): string {
   if (count === 1) return "1 problem, and it stops eido."
   return `${plural(count, "problem")}. ${stops === 1 ? "The first one stops" : `The first ${stops} stop`} eido.`
 }
+
+const NOT_HEARD = {
+  "no-answer":
+    "eido did not answer, so its connections were not checked. Run this again once it runs.",
+  "out-of-reach":
+    "On this Mac eido's connections can only be checked in the app, under Health.",
+} as const
 
 const INDENT = "   "
 
@@ -133,11 +148,8 @@ export function reportLines(
         ...detail(note.check),
       ])
     )
-  if (!diagnosis.connections)
-    lines.push(
-      "",
-      "eido did not answer, so its connections were not checked. Run this again once it runs."
-    )
+  if (diagnosis.connections !== "checked")
+    lines.push("", NOT_HEARD[diagnosis.connections])
   if (options.details) {
     const shown = new Set(diagnosis.problems.map(({ check }) => check))
     const fine = diagnosis.facts.filter(({ check }) => !shown.has(check))
@@ -173,7 +185,7 @@ export const reportJson = (
       : {}),
   })),
   facts: diagnosis.facts,
-  connections: diagnosis.connections ? "checked" : "not-checked",
+  connections: diagnosis.connections === "checked" ? "checked" : "not-checked",
   unchecked: diagnosis.unchecked,
 })
 

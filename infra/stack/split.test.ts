@@ -578,7 +578,9 @@ describe("doctor in split mode", () => {
     const text = w.out.join("\n")
     expect(text).toContain("- mac.processes: running (web running)")
     expect(text).not.toContain("vault.keychain")
-    expect(w.socketsAsked).toEqual([""])
+    expect(w.socketsAsked).toEqual([])
+    expect(text).toContain("can only be checked in the app, under Health")
+    expect(text).not.toContain("did not answer")
   })
 
   it.each([
