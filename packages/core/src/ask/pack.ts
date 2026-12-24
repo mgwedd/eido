@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import { assembleContext, packEntry } from "../context/assemble"
+import { assembleContext, messageSender, packEntry } from "../context/assemble"
 import type { ContextRefusal } from "../context/assemble"
 import {
   ESTIMATE_BOUNDARY,
@@ -50,8 +50,7 @@ function focusDoc(db: DatabaseSync, sha256: string): FocusDoc {
     .prepare(
       `SELECT d.source, t.title, t.body, t.occurred_at, t.attachment_of,
          (SELECT address FROM mail_addresses a WHERE a.sha256 = d.sha256 AND a.role = 'from'
-          ORDER BY position LIMIT 1) AS sender,
-         (SELECT sender FROM message_facts f WHERE f.sha256 = d.sha256) AS message_sender
+          ORDER BY position LIMIT 1) AS sender
        FROM documents d JOIN document_text t ON t.sha256 = d.sha256
        WHERE ${LIVE_DOCUMENT_PREDICATE} AND d.sha256 = ?`
     )
@@ -59,7 +58,7 @@ function focusDoc(db: DatabaseSync, sha256: string): FocusDoc {
   if (row === undefined) throw new Error("a pack entry is not in the index")
   const text = (value: unknown): string =>
     typeof value === "string" ? value : ""
-  const sender = text(row["sender"]) || text(row["message_sender"])
+  const sender = text(row["sender"]) || (messageSender(db, sha256) ?? "")
   return {
     sha256,
     label: String(row["source"]),

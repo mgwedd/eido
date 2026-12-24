@@ -4,6 +4,7 @@ import type {
   MaterialSource,
   PromptPart,
 } from "../inference/fence"
+import { writtenBy } from "./conversation"
 import type { ConversationText, TextTarget } from "./conversation"
 import {
   THREAD_SHARE,
@@ -23,10 +24,12 @@ export const TEXT_REPLY_SYSTEM = [
   [
     "You prepare a text message for the owner of this phone. The owner reads it and decides; nothing is sent.",
     'The recent messages of one conversation have refs m1, m2 and so on, oldest first. from="owner" marks the owner\'s own messages. Mail, documents and other messages on the same matter have refs r1, r2 and so on.',
-    'Reply as JSON: {"summary":[string],"ask":{"text":string,"cite":string}|null,"deadline":{"text":string,"cite":string}|null,"options":[{"outcome":string,"body":string}]}.',
+    'Reply as JSON: {"topic":string,"summary":[string],"ask":{"text":string,"cite":string}|null,"deadline":{"text":string,"cite":string}|null,"options":[{"outcome":string,"body":string}]}.',
   ].join(" "),
   [
+    "- topic: two to four words naming what the conversation is about now, such as Ladder for Friday.",
     "- summary: one to three plain sentences on what the conversation is about and where it stands.",
+    "- The topic and the summary hold no link, and no address, code or number that is not in the material.",
     "- ask: what the other person wants from the owner, citing the ref of the message that says it; null when they want nothing.",
     "- deadline: the words of the message that state a deadline, copied exactly, with its ref; null when none is stated.",
     "- options: when there is one sensible answer, one message. When the answer depends on a decision only the owner can make, such as yes or no, two or three messages with different outcomes.",
@@ -52,7 +55,7 @@ export interface TextPromptInput {
   ownerName: string
 }
 
-const textBlock = (
+export const textBlock = (
   text: ConversationText,
   ref: string,
   limit?: number
@@ -61,7 +64,7 @@ const textBlock = (
     toMaterial(limit === undefined ? text.body : text.body.slice(0, limit), {
       source: "message",
       ref,
-      from: text.sender ?? "owner",
+      from: writtenBy(text),
       date: text.date,
     })
   )
@@ -115,5 +118,6 @@ export function buildTextPrompt(
     refs: new Map(kept.map(({ ref, item }) => [ref, item])),
     reasons: [],
     short: options.short,
+    topic: true,
   })
 }

@@ -147,7 +147,6 @@ try {
             nextCursor: { rowid: from + 500, changedAt: "0" },
             more: false,
           }),
-        present: ({ guids }) => Promise.resolve({ present: guids }),
       },
       entities: { getDefaultEntityId: () => Promise.resolve(entityId) },
     })

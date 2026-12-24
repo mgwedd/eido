@@ -1,5 +1,6 @@
 import type { CoreApiReplyPreparation } from "@eido/schemas"
 import { normalize, tokenize } from "../index/text"
+import { holdsOneTimeCode } from "../connectors/messages/one-time-code"
 import { normalizeMaterial } from "../inference/fence"
 import { parseAddress } from "../propose/draft-recipients"
 import { MAX_OPTIONS } from "./prompt"
@@ -11,13 +12,15 @@ import type { ThreadMail } from "./thread"
 
 export type CheckedReply = Pick<
   CoreApiReplyPreparation,
-  "summary" | "ask" | "deadline" | "options"
+  "topic" | "summary" | "ask" | "deadline" | "options"
 >
 
 export type ReplyCheck =
   { ok: true; reply: CheckedReply } | { ok: false; failures: string[] }
 
 const MAX_SENTENCES = 3
+const MAX_TOPIC_WORDS = 4
+const MAX_TOPIC = 60
 const MAX_SENTENCE = 500
 const MAX_OUTCOME = 80
 const MAX_BODY = 4000
@@ -65,7 +68,7 @@ export const hasGapMarker = (body: string): boolean =>
 const gapsOf = (body: string): string[] =>
   [...body.matchAll(GAP)].map((match) => (match[1] ?? "").trim())
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
@@ -82,19 +85,106 @@ const digitsOf = (value: string): string =>
 const numbersIn = (value: string): string[] =>
   [...value.matchAll(NUMBER)].map((match) => match[0])
 
-/** Whether every number and day in `body` is in `shown`, comparing numbers by their digits. */
-function factsAreShown(body: string, shown: string): boolean {
+/** Whether every number in `body` is in `shown`, compared by its digits. */
+function numbersAreShown(body: string, shown: string): boolean {
   const numbers = new Set(
     numbersIn(shown).flatMap((number) => [
       digitsOf(number),
       ...number.split(/\D/u),
     ])
   )
+  return numbersIn(body).every((number) => numbers.has(digitsOf(number)))
+}
+
+/** Whether every number and day in `body` is in `shown`. */
+function factsAreShown(body: string, shown: string): boolean {
   const words = new Set(tokenize(shown))
   return (
-    numbersIn(body).every((number) => numbers.has(digitsOf(number))) &&
+    numbersAreShown(body, shown) &&
     tokenize(body).every((word) => !DAY_WORDS.has(word) || words.has(word))
   )
+}
+
+/** Letters and digits mixed in one word, long enough to be a code or a reference. */
+const isCode = (word: string): boolean =>
+  word.length >= 5 && /\p{L}/u.test(word) && /\d\D*\d/u.test(word)
+
+/**
+ * What is wrong with the lines that say what a conversation is about: they hold no link and no
+ * one-time code, and an address, a number or a code only when the material has it.
+ */
+function lineFailures(lines: readonly string[], shown: string): string[] {
+  const text = lines.join("\n")
+  const words = new Set(tokenize(shown))
+  const known = shown.toLowerCase()
+  return [
+    ...(LINK.test(text) ? ["link_in_summary"] : []),
+    ...([...text.matchAll(ADDRESS)].every(([address]) =>
+      known.includes(address.toLowerCase().replace(/\.+$/u, ""))
+    )
+      ? []
+      : ["address_not_in_the_material"]),
+    ...(numbersAreShown(text, shown) &&
+    tokenize(text).every((word) => !isCode(word) || words.has(word))
+      ? []
+      : ["number_not_in_the_material"]),
+    ...(holdsOneTimeCode(text) ? ["code_in_summary"] : []),
+  ]
+}
+
+/** The topic and the sentences on a conversation, with what is wrong with them. */
+export function checkedLines(
+  parsed: Record<string, unknown>,
+  shown: string,
+  maxSentences: number
+): { topic: string; summary: string[]; failures: string[] } {
+  const topic = clean(parsed["topic"]) ?? ""
+  const words = tokenize(topic).length
+  const { sentences, failures } = checkedSentences(
+    parsed["summary"],
+    maxSentences
+  )
+  return {
+    topic,
+    summary: sentences,
+    failures: [
+      ...failures,
+      ...(words < 1 || words > MAX_TOPIC_WORDS || topic.length > MAX_TOPIC
+        ? ["topic_not_two_to_four_words"]
+        : []),
+      ...lineFailures([topic, ...sentences], shown),
+    ],
+  }
+}
+
+function checkedSentences(
+  value: unknown,
+  max: number
+): { sentences: string[]; failures: string[] } {
+  const given: unknown[] = Array.isArray(value) ? value : []
+  const sentences = given
+    .map(clean)
+    .filter(
+      (sentence): sentence is string =>
+        sentence !== undefined && sentence !== ""
+    )
+  return {
+    sentences,
+    failures: [
+      ...(sentences.length === given.length &&
+      sentences.length >= 1 &&
+      sentences.length <= max
+        ? []
+        : [
+            max === MAX_SENTENCES
+              ? "summary_not_one_to_three_sentences"
+              : "summary_not_one_or_two_sentences",
+          ]),
+      ...(sentences.some((sentence) => sentence.length > MAX_SENTENCE)
+        ? ["text_too_long"]
+        : []),
+    ],
+  }
 }
 
 export function checkReply(
@@ -119,18 +209,16 @@ export function checkReply(
     return { ok: false, failures: ["wrong_shape"] }
 
   const failures = new Set<string>()
-  const summary = (parsed["summary"] as unknown[]).map(clean)
-  const sentences = summary.filter(
-    (sentence): sentence is string => sentence !== undefined && sentence !== ""
-  )
-  if (
-    sentences.length !== summary.length ||
-    sentences.length < 1 ||
-    sentences.length > MAX_SENTENCES
-  )
-    failures.add("summary_not_one_to_three_sentences")
-  if (sentences.some((sentence) => sentence.length > MAX_SENTENCE))
-    failures.add("text_too_long")
+  // A mail has its subject; only a text conversation is given a topic.
+  const lines =
+    form === "text"
+      ? checkedLines(parsed, `${prompt.shown}\n${ownerName}`, MAX_SENTENCES)
+      : undefined
+  const { sentences, failures: wrong } =
+    lines === undefined
+      ? checkedSentences(parsed["summary"], MAX_SENTENCES)
+      : { sentences: lines.summary, failures: lines.failures }
+  for (const failure of wrong) failures.add(failure)
 
   const cited = (
     value: unknown
@@ -210,6 +298,7 @@ export function checkReply(
   return {
     ok: true,
     reply: {
+      ...(lines === undefined ? {} : { topic: lines.topic }),
       summary: sentences,
       ask:
         ask === null ? null : { text: ask.text, documentId: ask.mail.sha256 },

@@ -1606,6 +1606,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             modelId,
             contextTokens: model.getContextTokens(),
             ownerName: owner?.displayName ?? "",
+            excludeSenders: mailOwner().excludeSenders,
           }
         }, log)
   const onBatchCommitted = (): void => {
@@ -2338,6 +2339,15 @@ export async function serveDataPlane(
     ...(voiceTurn === undefined ? {} : { voiceTurn }),
     ...(draftReply === undefined ? {} : { draftReply }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
+    texts: {
+      db: plane.db,
+      rules: async () => ({
+        ownerName: (await plane.profile.getProfile())?.displayName ?? "",
+        excludeSenders: plane.mailOwner().excludeSenders,
+      }),
+      prepares: config.modelBaseUrl !== undefined,
+      changed: plane.scheduleReplyObligations,
+    },
     ...(proposeFromText === undefined
       ? {}
       : {

@@ -26,6 +26,7 @@ import type { ConfirmCardResolver } from "./confirm-card-route"
 import type { PendingApprovals } from "./brief-route"
 import type { Proposer } from "./proposal-route"
 import type { MailDeps } from "./mail-route"
+import type { TextsDeps } from "./texts-route"
 import type { ReplyDrafter } from "./reply-draft-route"
 import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
 import type { SimpleFinSyncer } from "./simplefin-sync-route"
@@ -127,6 +128,8 @@ export type CoreApiOptions = {
   uploads?: UploadsDeps
   /** The Mail page's data and gate calls, behind `/mail` (#1425). */
   mail?: MailDeps
+  /** The conversations that wait for the owner, behind `/texts`. */
+  texts?: TextsDeps
   /** The data DB behind `/collections` and `GET /conversations` (#1304). */
   collections?: CollectionDeps
   /**
@@ -200,6 +203,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       conversations: options.conversations,
       ...(options.uploads === undefined ? {} : { uploads: options.uploads }),
       ...(options.mail === undefined ? {} : { mail: options.mail }),
+      ...(options.texts === undefined ? {} : { texts: options.texts }),
       ...(options.collections === undefined
         ? {}
         : { collections: options.collections }),

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiReplyPreparation } from "@eido/schemas"
+import { messageSender } from "../context/assemble"
 import { compactMessage } from "../context/compact"
 import type { ThreadKey } from "../digest/thread"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
@@ -223,7 +224,12 @@ export function findRelated(
     items.push({
       documentId: item.sha256,
       source: item.source,
-      title: item.title?.slice(0, MAX_TITLE) ?? null,
+      // A text has no subject; who wrote it says what it is.
+      title:
+        (item.source === "messages"
+          ? messageSender(db, item.sha256)
+          : item.title
+        )?.slice(0, MAX_TITLE) ?? null,
       date: item.date,
       reason,
       detail: detail.slice(0, MAX_DETAIL),

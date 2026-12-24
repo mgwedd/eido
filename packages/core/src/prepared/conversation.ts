@@ -4,6 +4,7 @@ import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { sha256Hex } from "../digest/fingerprint"
 import type { ThreadKey } from "../digest/thread"
 import { isDirectChat } from "../obligations/texts"
+import { peopleReader, shownAs } from "../texts/people"
 import { replyFingerprint, replyTarget, threadMails } from "./thread"
 import type { OwedThread } from "./thread"
 
@@ -19,8 +20,14 @@ export interface ConversationText {
   date: string
   /** The other person's handle, or null when the owner wrote it. */
   sender: string | null
+  /** The name the owner's contacts give that handle: a label, never who a text goes to. */
+  name: string | null
   body: string
 }
+
+/** Who wrote a text, as the model reads it. */
+export const writtenBy = ({ sender, name }: ConversationText): string =>
+  sender === null ? "owner" : shownAs(sender, name)
 
 export interface TextTarget {
   conversation: string
@@ -36,6 +43,19 @@ export interface TextTarget {
 export const isConversation = (key: ThreadKey): boolean =>
   key.source === MESSAGES_CONNECTOR
 
+/** The thread key of a conversation, by which its texts are read. */
+export const conversationKey = ({
+  entityId,
+  chat,
+}: {
+  entityId: string
+  chat: string
+}): ThreadKey => ({
+  source: MESSAGES_CONNECTOR,
+  entityId,
+  threadId: `${MESSAGES_CONNECTOR}:${chat}`,
+})
+
 /** The chat a conversation's thread id names. */
 export const chatOf = (key: ThreadKey): string =>
   key.threadId.slice(MESSAGES_CONNECTOR.length + 1)
@@ -45,6 +65,12 @@ export function conversationTexts(
   db: DatabaseSync,
   key: ThreadKey
 ): ConversationText[] {
+  const names = new Map(
+    peopleReader(db)(chatOf(key))?.people.map(({ handle, name }) => [
+      handle.toLowerCase(),
+      name,
+    ])
+  )
   return db
     .prepare(
       `SELECT f.sha256, f.guid, f.sender, f.from_me, t.body, t.occurred_at
@@ -55,17 +81,27 @@ export function conversationTexts(
     )
     .all(chatOf(key), key.entityId, CONVERSATION_WINDOW)
     .reverse()
-    .map((row) => ({
-      sha256: String(row["sha256"]),
-      guid: String(row["guid"]),
-      date: String(row["occurred_at"]),
-      sender: row["from_me"] === 1 ? null : String(row["sender"]),
-      body: String(row["body"]),
-    }))
+    .map((row) => {
+      const sender = row["from_me"] === 1 ? null : String(row["sender"])
+      return {
+        sha256: String(row["sha256"]),
+        guid: String(row["guid"]),
+        date: String(row["occurred_at"]),
+        sender,
+        name: names.get(sender?.toLowerCase() ?? "") ?? null,
+        body: String(row["body"]),
+      }
+    })
 }
 
-/** Who a text would go to: the other person of a direct conversation, on the service they last used. */
-export function textTarget(db: DatabaseSync, thread: OwedThread): TextTarget {
+/**
+ * Who a text would go to: the other person of a direct conversation, on the service they last used.
+ * It is their handle, from the gate's list of participants or, without one, from their newest text.
+ */
+export function textTarget(
+  db: DatabaseSync,
+  thread: Pick<OwedThread, "key" | "anchorSha256">
+): TextTarget {
   const conversation = chatOf(thread.key)
   const rows = db
     .prepare(
@@ -77,20 +113,30 @@ export function textTarget(db: DatabaseSync, thread: OwedThread): TextTarget {
     .all(conversation)
   const base = { conversation, sha256: thread.anchorSha256 }
   const newest = rows[0]
+  const known = peopleReader(db)(conversation)
   if (
     newest === undefined ||
     !isDirectChat(
       conversation,
-      rows.map((row) => String(row["sender"]))
+      rows.map((row) => String(row["sender"])),
+      known
     )
   )
     return { ...base, to: null, service: null, copyOnly: "group" }
-  const to = String(newest["sender"])
+  const to = known?.people[0]?.handle ?? String(newest["sender"])
   const service = newest["service"]
   return service === "iMessage" || service === "SMS"
     ? { ...base, to, service }
     : { ...base, to, service: null, copyOnly: "service" }
 }
+
+/** Bumped when the prompt or the checks for texts change, which makes them be prepared again. */
+const TEXT_PREPARATION_VERSION = "text-v2"
+
+/** What a text is known by to a preparation: its version, and who the owner sees it is from. */
+export const textKeys = (
+  texts: readonly ConversationText[]
+): [string, string | null][] => texts.map(({ sha256, name }) => [sha256, name])
 
 /** What a conversation's preparation depends on: its recent texts and where a reply can go. */
 export const textFingerprint = (
@@ -99,7 +145,8 @@ export const textFingerprint = (
 ): string =>
   sha256Hex(
     JSON.stringify([
-      texts.map(({ sha256 }) => sha256),
+      TEXT_PREPARATION_VERSION,
+      textKeys(texts),
       target.to,
       target.service,
       target.copyOnly ?? null,

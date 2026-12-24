@@ -66,7 +66,7 @@ function fakeClient(
   const syncs: GateMessagesSyncRequest[] = []
   const presents: GateMessagesPresentRequest[] = []
   let next = 0
-  const client: MessagesClient = {
+  const client: Pick<MessagesClient, "sync" | "present"> = {
     sync(request) {
       syncs.push(request)
       const served = pages[Math.min(next, pages.length - 1)]
@@ -339,14 +339,13 @@ describe("syncMessages", () => {
       more: true,
     })
     let calls = 0
-    const client: MessagesClient = {
+    const client: Pick<MessagesClient, "sync"> = {
       sync: () => {
         calls++
         return calls === 1
           ? Promise.resolve(first)
           : Promise.reject(new Error("gate down"))
       },
-      present: () => Promise.resolve({ present: [] }),
     }
     await expect(syncMessages({ db, client, entities })).rejects.toThrow(
       "gate down"
@@ -375,7 +374,9 @@ describe("sweepDeletedMessages", () => {
         message("g-2", "Deleted about acorns"),
       ]),
     ])
-    const fake = fakeClient([], (guids) => guids.filter((g) => g !== "g-2"))
+    const fake = fakeClient([page([])], (guids) =>
+      guids.filter((g) => g !== "g-2")
+    )
     const result = await sweepDeletedMessages({ db, client: fake.client })
     expect(result).toEqual({ checked: 2, removed: 1 })
     expect(fake.presents).toEqual([{ guids: ["g-1", "g-2"] }])
@@ -420,7 +421,7 @@ describe("sweepDeletedMessages", () => {
     db.exec(
       "CREATE TEMP TRIGGER fail_purge BEFORE DELETE ON message_facts BEGIN SELECT RAISE(ABORT, 'boom'); END"
     )
-    const fake = fakeClient([], () => [])
+    const fake = fakeClient([page([])], () => [])
     await expect(
       sweepDeletedMessages({ db, client: fake.client })
     ).rejects.toThrow("boom")
