@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { EMPTY_HISTORY, formatHistory, type Found } from "./history.ts"
 import { RETRY_MS } from "./journal.ts"
 import { ANSWER_LIMIT_MS, whyOf, UpdateFailure } from "./run.ts"
 import {
@@ -33,27 +34,32 @@ function expectWhole(world: World, context = ""): void {
     expect(disk.built.has(disk.current), context).toBe(true)
   }
   // ...the databases are the ones it knows...
-  for (const name of ["gate", "core"] as const) {
+  for (const name of Object.keys(disk.databases)) {
     const database = disk.databases[name]
+    if (database === undefined) continue
     expect(database?.torn, context).toBe(false)
     expect(database?.schema, context).toBe(versions[running ?? ""]?.schema)
   }
   // ...and nothing that was there before, or promised since, is gone.
-  expect(disk.databases.gate?.rows, context).toEqual([
+  expect(disk.databases["gate"]?.rows, context).toEqual([
     "approved before",
     ...world.promised,
   ])
-  expect(disk.databases.core?.rows, context).toEqual(["mail"])
+  expect(disk.databases["core"]?.rows, context).toEqual(["mail"])
+  // The copies go with the update: they hold what the owner may have deleted since.
+  expect([...disk.copies.keys()], context).toEqual([])
 }
 
 describe("an update", () => {
-  it("installs the new version, keeps the one before and its copy, and says so", async () => {
+  it("installs the new version, keeps the one before without its databases, and says so", async () => {
     const { world, outcome, last } = await update()
     expect(outcome).toBe("installed")
     expect(last).toMatchObject({ from: OLD, commit: NEW, result: "installed" })
     expect(last?.why).toBeUndefined()
     expect(world.disk.current).toBe(NEW)
-    expect(world.history().kept).toMatchObject([{ commit: OLD, backup: ID }])
+    expect(world.history().kept).toEqual([
+      { commit: OLD, at: expect.any(Number) as number },
+    ])
     expect(world.disk.built).toEqual(new Set([OLD, NEW]))
     expectWhole(world)
   })
@@ -81,6 +87,7 @@ describe("an update", () => {
       "current b",
       "start",
       "history",
+      "forget copies",
       "repoint",
       "clean",
       "journal removed",
@@ -134,7 +141,7 @@ describe("an update", () => {
     world.aborter.abort()
     expect(await world.go(true)).toBe("nothing_changed")
     expect(world.names).not.toContain("stop")
-    expect(world.history().last?.why).toBeUndefined()
+    expect(world.history().last?.why).toBe("stopped")
     expectWhole(world)
   })
 
@@ -169,6 +176,97 @@ describe("an update", () => {
     expectWhole(world)
   })
 
+  it("remembers the version it went back from until a newer one is in", async () => {
+    const bad: Options = {
+      versions: { [NEW]: { schema: 2, migrates: "fails" } },
+    }
+    const world = createWorld(bad)
+    const found: Found = {
+      from: OLD,
+      commit: NEW,
+      news: [],
+      details: [],
+      more: 0,
+      databaseChanges: true,
+      macSteps: [],
+      testsNotRun: [],
+    }
+    world.disk.history = formatHistory({ ...EMPTY_HISTORY, found })
+    world.write(world.journal())
+    expect(await world.go(true)).toBe("went_back")
+    expect(world.history()).toMatchObject({ wentBack: NEW, found })
+    world.versions[NEW] = { schema: 2 }
+    world.write(world.journal({ id: "1".repeat(32) }))
+    expect(await world.go(true)).toBe("installed")
+    expect(world.history().wentBack).toBeUndefined()
+    expect(world.history().found).toBeUndefined()
+  })
+
+  it("goes back at once when a part of the new version dies as soon as it is live", async () => {
+    const world = createWorld({
+      versions: { [NEW]: { schema: 2, live: "crashes" } },
+    })
+    world.write(world.journal())
+    const before = world.mac.now()
+    expect(await world.go(true)).toBe("went_back")
+    expect(world.history().last?.why).toBe("did_not_start")
+    expect(world.mac.now() - before).toBeLessThan(5_000)
+    expect(world.said.join("\n")).toContain("gate stopped right after")
+    expectWhole(world)
+  })
+
+  it("goes back when the new version fills the disk, by giving up that version first", async () => {
+    const { world, outcome } = await update({
+      versions: { [NEW]: { schema: 2, migrates: "fails" } },
+      fullWith: 1,
+    })
+    expect(outcome).toBe("went_back")
+    const removed = world.names.indexOf("remove version")
+    expect(world.names.slice(removed)).toContain("journal going-back")
+    expectWhole(world)
+  })
+
+  it("keeps a version that works when its end cannot be written down yet", async () => {
+    const world = createWorld()
+    world.write(world.journal())
+    const { write } = world.mac.history
+    world.mac.history.write = () => {
+      throw Object.assign(new Error("full"), { code: "ENOSPC" })
+    }
+    await expect(world.go(true)).rejects.toThrow("full")
+    expect(world.memory.stack).toBe(NEW)
+    world.mac.history.write = write
+    await world.settle()
+    expect(world.history().last?.result).toBe("installed")
+    expectWhole(world)
+  })
+
+  it("stops when the owner stops eido while it is built, and leaves eido stopped", async () => {
+    const { world, outcome, last } = await update({ stopped: "meanwhile" })
+    expect(outcome).toBe("nothing_changed")
+    expect(last?.why).toBe("stopped")
+    expect(world.names).not.toContain("trial")
+    expect(world.memory.stack).toBeUndefined()
+    expect(world.disk.current).toBe(OLD)
+    expect(world.disk.built).toEqual(new Set([OLD]))
+  })
+
+  it("goes through when eido was stopped before the update was asked for", async () => {
+    const { world, outcome } = await update({ stopped: "before" })
+    expect(outcome).toBe("installed")
+    expectWhole(world)
+  })
+
+  it("copies a database that only the new version knows, so it is gone again after going back", async () => {
+    const { world, outcome } = await update({
+      versions: { [NEW]: { schema: 2, live: "silent", third: true } },
+    })
+    expect(outcome).toBe("went_back")
+    expect(world.names).toContain("restore third")
+    expect(world.disk.databases["third"]).toBeUndefined()
+    expectWhole(world)
+  })
+
   it("does not put the databases back when the new version left the schema alone", async () => {
     const { world, outcome } = await update({
       versions: { [NEW]: { schema: 1, live: "records then silent" } },
@@ -188,12 +286,14 @@ describe("an update", () => {
     expect(world.disk.current).toBe(NEW)
     expect(world.memory.agentLoaded).toBe(true)
     // Started twice, so it wrote twice, and both are there.
-    expect(world.disk.databases.gate?.rows).toEqual([
+    expect(world.disk.databases["gate"]?.rows).toEqual([
       "approved before",
       "approved in b",
       "approved in b",
     ])
     expect(world.history().kept).toMatchObject([{ commit: OLD, backup: ID }])
+    // Whoever repairs this may need them.
+    expect([...world.disk.copies.keys()]).toEqual([`${ID}/gate`, `${ID}/core`])
     expect(world.disk.built).toEqual(new Set([OLD, NEW]))
   })
 
@@ -205,7 +305,7 @@ describe("an update", () => {
     expect(outcome).toBe("went_back")
     // The version before made its own again when it started.
     expect(world.problems).toEqual([])
-    expect(world.disk.databases.gate).toMatchObject({ schema: 1, rows: [] })
+    expect(world.disk.databases["gate"]).toMatchObject({ schema: 1, rows: [] })
   })
 
   it("leaves nothing running when nothing ran and it is not known what did", async () => {
@@ -217,7 +317,10 @@ describe("an update", () => {
     expect(outcome).toBe("nothing_changed")
     expect(world.memory.stack).toBeUndefined()
     expect(world.disk.current).toBeUndefined()
-    expect(world.disk.databases.gate).toMatchObject({ schema: 1, torn: false })
+    expect(world.disk.databases["gate"]).toMatchObject({
+      schema: 1,
+      torn: false,
+    })
   })
 })
 
@@ -387,6 +490,37 @@ describe("a cut at any step", () => {
       },
       ["went_back", "nothing_changed"],
     ],
+    [
+      "a way back to a version whose web settings changed since",
+      {
+        settingsChanged: true,
+        versions: { [NEW]: { schema: 2, migrates: "fails" } },
+      },
+      ["went_back", "nothing_changed"],
+    ],
+    [
+      "a way back to a version somebody changed a file in",
+      {
+        spoiled: true,
+        versions: { [NEW]: { schema: 2, migrates: "fails" } },
+      },
+      ["went_back", "nothing_changed"],
+    ],
+    [
+      "a silent version, with a third database",
+      { third: true, versions: { [NEW]: { schema: 2, live: "silent" } } },
+      ["went_back", "nothing_changed"],
+    ],
+    [
+      "a good version that brings a third database",
+      { versions: { [NEW]: { schema: 2, third: true } } },
+      ["installed", "went_back", "nothing_changed"],
+    ],
+    [
+      "a version that crashes once live",
+      { versions: { [NEW]: { schema: 2, live: "crashes" } } },
+      ["went_back", "nothing_changed"],
+    ],
   ]
   const WHEN = ["before", "during", "after"] as const
   const HOW = ["power", "kill"] as const
@@ -480,6 +614,39 @@ describe("a cut at any step", () => {
         }
   })
 
+  it("finishes what is left after the end is written, wherever that is cut off", async () => {
+    for (const [name, options] of SCENES) {
+      const { world: whole } = await update(options)
+      const ended = whole.names.lastIndexOf("history")
+      expect(whole.names.slice(ended + 1), name).toContain("forget copies")
+      for (let at = ended; at < whole.names.length; at++)
+        for (const when of at === ended ? (["after"] as const) : WHEN)
+          for (const how of HOW) {
+            const context = `${name}: cut ${when} ${whole.names[at] ?? ""} by ${how}`
+            const world = createWorld(options)
+            world.write(world.journal())
+            world.cutAt({ at, when, how })
+            expect(await world.go(true), context).toBe("killed")
+            const { last } = world.history()
+            world.cutAt(undefined)
+            // eido may start at once; only the tidying is left.
+            expect(world.turn(), context).toBe("go")
+            wake(world, how)
+            await world.settle()
+            if (world.memory.stack === undefined && options?.agent === false) {
+              world.memory.agentLoaded = true
+              await world.settle()
+            }
+            expectWhole(world, context)
+            expect(world.history().last, context).toEqual(last)
+            const tidying = world.names.slice(
+              world.names.lastIndexOf("history")
+            )
+            expect(tidying, context).toContain("clean")
+          }
+    }
+  })
+
   it("never loses what was approved after the new version went live", async () => {
     const options: Options = {
       versions: { [NEW]: { schema: 2, live: "records then silent" } },
@@ -497,11 +664,11 @@ describe("a cut at any step", () => {
           wake(world, how)
           await world.settle()
           expect(world.problems, context).toEqual([])
-          expect(world.disk.databases.gate?.rows, context).toEqual([
+          expect(world.disk.databases["gate"]?.rows, context).toEqual([
             "approved before",
             ...world.promised,
           ])
-          expect(world.disk.databases.gate?.schema, context).toBe(
+          expect(world.disk.databases["gate"]?.schema, context).toBe(
             world.versions[world.memory.stack ?? ""]?.schema
           )
         }

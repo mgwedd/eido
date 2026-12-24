@@ -1,4 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import {
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -54,6 +60,24 @@ describe("openControlDb", () => {
         "wal"
       )
       db.close()
+    }
+  )
+
+  it.skipIf(process.platform !== "linux")(
+    "lets go of a file it cannot use",
+    () => {
+      const path = tempPath()
+      const held = () =>
+        readdirSync("/proc/self/fd").filter((fd) => {
+          try {
+            return readlinkSync(`/proc/self/fd/${fd}`).startsWith(path)
+          } catch {
+            return false
+          }
+        })
+      writeFileSync(path, "not a database")
+      expect(() => openControlDb(path)).toThrow("not a database")
+      expect(held()).toEqual([])
     }
   )
 

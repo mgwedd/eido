@@ -15,8 +15,9 @@ import {
 import { ID, NEW, OLD } from "./test-support.ts"
 
 const states = {
-  gate: { there: true, schema: "3", head: "9:x" },
-  core: { there: true, schema: "2.1" },
+  gate: { path: "/g/gate.db", there: true, schema: "3", head: "9:x" },
+  core: { path: "/c/core.db", there: true, schema: "2.1" },
+  third: { path: "/g/third.db", there: false, schema: "0" },
 }
 const journal = (change: Partial<Journal> = {}): Journal => ({
   format: 1,
@@ -93,10 +94,22 @@ describe("the journal", () => {
       "a plan that does not say whether to restore",
       { ...journal(), phase: "going-back", back: { why: "unknown" } },
     ],
-    ["states that are none", { ...journal(), copied: { gate: states.gate } }],
+    ["no state of the gate", { ...journal(), copied: { core: states.core } }],
+    ["states that are none", { ...journal(), copied: [] }],
     [
       "a state that is none",
       { ...journal(), copied: { gate: 1, core: states.core } },
+    ],
+    ...["eido.db", "/g/../x.db", 7].map((path): [string, unknown] => [
+      `a database at ${String(path)}`,
+      {
+        ...journal(),
+        copied: { ...states, third: { ...states.third, path } },
+      },
+    ]),
+    [
+      "a name that leads out of the directory of the copies",
+      { ...journal(), copied: { ...states, "../x": states.core } },
     ],
     [
       "a head that is no text",

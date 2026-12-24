@@ -1693,6 +1693,13 @@ describe("an installed version (ADR 0024)", () => {
     const plist = w.files.get(
       "/home/u/Library/LaunchAgents/com.eido.stack.plist"
     )
+    // Whole or not at all, and not at all when it is as it was.
+    const { replace } = w.deps.files
+    w.deps.files.replace = () => {
+      throw new Error("the disk is full")
+    }
+    expect(await main(["install"], w.deps)).toBe(0)
+    w.deps.files.replace = replace
     expect(plist).toContain("/s/app/current/infra/stack/supervisor-main.ts")
     expect(plist).not.toContain("/versions/")
   })
@@ -1773,6 +1780,19 @@ describe("while an update is on its way (ADR 0024)", () => {
     expect(await main(["stop"], waiting.deps)).toBe(1)
     const cut = world({ updateTurn: "recover" })
     expect(await main(["stop"], cut.deps)).toBe(0)
+  })
+
+  it("stop is taken while the new version is only made ready, and not once it is started", async () => {
+    const building = world({ updateTurn: "go" })
+    expect(await main(["stop"], building.deps)).toBe(0)
+    expect(building.out.join("\n")).toContain("eido stays stopped")
+    const starting = world({ updateTurn: "go" })
+    starting.deps.replacing = () => true
+    expect(await main(["stop"], starting.deps)).toBe(1)
+    expect(starting.err.join("\n")).toContain("is being updated")
+    const none = world()
+    await main(["stop"], none.deps)
+    expect(none.out.join("\n")).not.toContain("update")
   })
 
   it("a journal nobody can read stops a start with the reason", async () => {

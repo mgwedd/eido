@@ -19,6 +19,10 @@ export const loadUpdate = (
 export const lookForUpdate = (): Promise<GateOutcome<unknown>> =>
   callGate("/update/look", anyJson, { body: {} })
 
+/** Asks for the version eido went back from: it is offered once more. */
+export const offerAgain = (): Promise<GateOutcome<unknown>> =>
+  callGate("/update/again", anyJson, { body: {} })
+
 export const markSeen = (): Promise<GateOutcome<unknown>> =>
   callGate("/update/seen", anyJson, { body: {} })
 

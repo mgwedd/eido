@@ -98,6 +98,7 @@ function supervisor(): SupervisorClient {
     repair: unexpected,
     update: answer("update"),
     lookForUpdate: answer("look"),
+    offerUpdateAgain: answer("again"),
     updateSeen: answer("seen"),
     startUpdate: (start) => {
       started.push(start)
@@ -349,6 +350,7 @@ describe("refusing an update", () => {
     expect(routes.map((route) => `${route.method} ${route.path}`)).toEqual([
       "GET /update",
       "POST /update/look",
+      "POST /update/again",
       "POST /update/seen",
       "POST /update/prepare",
       "POST /update/complete",
@@ -490,7 +492,7 @@ describe("refusing an update", () => {
 })
 
 describe("what the supervisor answers", () => {
-  it("relays the update, a look and the news that was seen", async () => {
+  it("relays the update, a look, a second try and the news that was seen", async () => {
     enrolIn(s.db, owner)
     const cookie = await signIn()
     expect(await call("GET", "/update", { cookie })).toMatchObject({
@@ -498,9 +500,10 @@ describe("what the supervisor answers", () => {
       body: update,
     })
     const look = await call("POST", "/update/look", { cookie, body: {} })
+    const again = await call("POST", "/update/again", { cookie, body: {} })
     const seen = await call("POST", "/update/seen", { cookie, body: {} })
-    expect([look.status, seen.status]).toEqual([202, 200])
-    expect(asked).toEqual(["update", "look", "seen"])
+    expect([look.status, again.status, seen.status]).toEqual([202, 200, 200])
+    expect(asked).toEqual(["update", "look", "again", "seen"])
   })
 
   it.each([
@@ -581,6 +584,7 @@ describe("no agent can start an update", () => {
   const paths = [
     ["GET", "/update"],
     ["POST", "/update/look"],
+    ["POST", "/update/again"],
     ["POST", "/update/seen"],
     ["POST", "/update/start"],
     ["POST", "/update/prepare"],

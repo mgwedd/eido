@@ -18,7 +18,7 @@ import { env as shell } from "node:process"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { agentLayout, buildAgentPlist } from "../stack/agent.ts"
+import { agentEnv, agentLayout, buildAgentPlist } from "../stack/agent.ts"
 import type { Deps } from "../stack/cli.ts"
 import { ok, world } from "../stack/test-support.ts"
 import { MAX_ANSWER_BYTES } from "./checks.ts"
@@ -28,6 +28,7 @@ import {
   buildEnv,
   checkoutOf,
   cleanVersions,
+  forgetCopies,
   NEEDED_BYTES,
   realMac,
   runningVersion,
@@ -128,7 +129,7 @@ posix("the versions on the disk", () => {
       () => Promise.resolve()
     )
 
-  it("keeps what runs and the one before for a week, and removes the rest", async () => {
+  it("keeps what runs and the one before for a week, a copy only where it is named, and removes the rest", async () => {
     const other = "c".repeat(40)
     for (const commit of [OLD, NEW, other]) addVersion(commit)
     mkdirSync(join(layout.versions, "not-a-version"))
@@ -145,6 +146,19 @@ posix("the versions on the disk", () => {
     expect(await clean(8 * 24 * 60 * 60_000)).toBe(true)
     expect(readdirSync(layout.versions).sort()).toEqual([NEW, "not-a-version"])
     expect(readdirSync(layout.backup)).toEqual([])
+  })
+
+  it("keeps no copy of the databases beside a version that is only kept to go back to", () => {
+    addVersion(OLD)
+    addVersion(NEW)
+    pointCurrent(layout, NEW)
+    mkdirSync(join(layout.backup, ID))
+    writeFileSync(join(layout.backup, ID, "gate.db"), "a copy")
+    const history = { ...EMPTY_HISTORY, kept: [{ commit: OLD, at: 0 }] }
+    expect(forgetCopies(layout, history, 1)).toBe(true)
+    expect(readdirSync(layout.backup)).toEqual([])
+    expect(forgetCopies(layout, history, 1)).toBe(false)
+    expect(readdirSync(layout.versions).sort()).toEqual([OLD, NEW])
   })
 
   it("has nothing to remove before the first update", async () => {
@@ -330,9 +344,20 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
     ])
     expect(existsSync(join(version, "apps/web/.next-live"))).toBe(true)
     expect(await m.built(second)).toBe(true)
+    // Other web settings since: a new one is built with them, but this one can still be gone back to.
+    writeFileSync(layout.webEnv, "A=2")
+    expect(await m.built(second)).toBe(false)
+    expect(await m.whole(second)).toBe(true)
+    writeFileSync(layout.webEnv, "A=1")
+    // The version that runs is never made again: that would begin with removing it.
+    pointCurrent(layout, second)
+    await expect(m.add(second)).rejects.toThrow("never made again")
+    expect(existsSync(join(version, "apps/web/.next-live"))).toBe(true)
+    pointCurrent(layout, undefined)
     // Somebody changed a file in it: it is not the approved commit any more.
     writeFileSync(join(version, "infra/update/run.ts"), "evil")
     expect(await m.built(second)).toBe(false)
+    expect(await m.whole(second)).toBe(false)
     await m.removeVersion(second)
     expect(existsSync(version)).toBe(false)
   })
@@ -378,7 +403,10 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
     const bin = join(versionDir(layout, second), "infra/stack/bin.ts")
     await m.fetch(journal())
     await m.add(second)
-    expect(await m.checkStart(second)).toBeUndefined()
+    writeFileSync(join(dir, "says"), 'databases: {"third":"/g/third.db"}\n')
+    expect(await m.checkStart(second)).toEqual({
+      databases: { third: "/g/third.db" },
+    })
     expect(await m.trial(second)).toBeUndefined()
     await m.startStack(second)
     expect(calls()).toEqual([
@@ -387,7 +415,9 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
       `node ${bin} boot a setting`,
     ])
     writeFileSync(join(dir, "code"), "1")
-    expect(await m.checkStart(second)).toContain("checks before a start failed")
+    expect((await m.checkStart(second)).problem).toContain(
+      "checks before a start failed"
+    )
     for (const why of [
       "database_failed",
       "did_not_answer",
@@ -409,7 +439,7 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
       home: "/home/u",
       node: join(dir, "bin", "node"),
       repoRoot: root,
-      env: { PATH: `${join(dir, "bin")}:${shell["PATH"] ?? ""}` },
+      env: agentEnv({ PATH: `${join(dir, "bin")}:${shell["PATH"] ?? ""}` }),
     })
 
   it("points the login agent at code that knows of updates while one runs, then at current", async () => {
@@ -481,6 +511,43 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
     } finally {
       server.close()
     }
+  })
+
+  it("notices a part of the new version that died, however that shows", async () => {
+    const { mac: m, w } = mac({ agentLoaded: true })
+    const run = "/home/u/Library/Application Support/eido-dev/run"
+    w.files.set(plistPath, plistOf(checkout))
+    mkdirSync(join(layout.versions, OLD))
+    pointCurrent(layout, OLD)
+    // Left over from the trial or from an earlier start.
+    w.files.set(`${run}/start-failed`, "gate exited with code 1 before\n")
+    await m.startStack(OLD)
+    expect(await m.died()).toBeUndefined()
+    w.files.set(`${run}/start-failed`, "web did not answer within 30 s\n")
+    expect(await m.died()).toBeUndefined()
+    w.files.set(`${run}/start-failed`, "gate exited with code 1 before\n")
+    expect(await m.died()).toContain("gate exited with code 1")
+    w.files.delete(`${run}/start-failed`)
+    w.files.set(
+      `${run}/core.pid`,
+      JSON.stringify({ name: "core", pid: 4242, marker: "x", mode: "prod" })
+    )
+    expect(await m.died()).toBe("core")
+    expect(await m.stoppedByOwner()).toBe(false)
+  })
+
+  it("loads the login agent also when its plist cannot be written, and leaves one that is loaded", async () => {
+    const { mac: m, w } = mac({ agentLoaded: false })
+    w.files.set(plistPath, plistOf("/another/checkout"))
+    w.deps.files.replace = () => {
+      throw Object.assign(new Error("full"), { code: "ENOSPC" })
+    }
+    await m.loadAgent()
+    expect(w.agentLoaded()).toBe(true)
+    expect(w.files.get(plistPath)).toBe(plistOf("/another/checkout"))
+    const before = w.launchctlCalls.length
+    await m.loadAgent()
+    expect(w.launchctlCalls.slice(before).join()).not.toContain("boot")
   })
 
   const agent = (label: string, entry: string, root: string) =>
@@ -585,8 +652,14 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
     expect(m.current()).toBe(OLD)
     await m.stopStack()
     expect(await m.portsInUse()).toEqual([])
-    expect(m.databaseState("gate")).toEqual({ there: false, schema: "0" })
-    m.saveDatabase("core", ID)
+    const { gate = "", core = "" } = m.databases()
+    expect(m.databaseState(gate)).toEqual({
+      path: gate,
+      there: false,
+      schema: "0",
+    })
+    m.saveDatabase(core, ID, "core")
+    expect(await m.stoppedByOwner()).toBe(true)
     m.keepAwake()
     expect(w.launchctlCalls).toEqual([])
     release?.()

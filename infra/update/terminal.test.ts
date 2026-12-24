@@ -39,6 +39,7 @@ function setUp(
       current: options.installed,
       journal: options.journal,
       history: EMPTY_HISTORY,
+      leftover: false,
       running: false,
       turn: "go",
     } as UpdateState,
@@ -245,6 +246,22 @@ describe("pnpm stack:update", () => {
     expect(cut.started).toEqual([false, true])
   })
 
+  it("has what an update that ended left behind removed before a new one", async () => {
+    const left = setUp({
+      running: OLD,
+      runs: [(t) => (t.state = { ...t.state, leftover: false }), ends(last())],
+    })
+    left.t.state = { ...left.t.state, leftover: true }
+    expect(await left.run()).toBe(0)
+    expect(left.started).toEqual([false, true])
+
+    const stubborn = setUp({ running: OLD, runs: [() => undefined] })
+    stubborn.t.state = { ...stubborn.t.state, leftover: true }
+    expect(await stubborn.run()).toBe(1)
+    expect(stubborn.err.join()).toContain("still being cleaned up")
+    expect(stubborn.started).toEqual([false])
+  })
+
   it("gives the terminal back when the update waits for another try", async () => {
     const s = setUp({ running: OLD, runnerAlive: false })
     expect(await s.run()).toBe(1)
@@ -278,7 +295,7 @@ it.each<[Partial<UpdateLast>, string, number]>([
   [{ result: "nothing_changed" }, "Nothing was changed. eido is as", 1],
   [
     { result: "went_back", why: "did_not_answer" },
-    "eido runs aaaaaaa again, and nothing was lost",
+    "eido runs aaaaaaa again, and nothing you approved was lost",
     1,
   ],
   [{ result: "stuck", why: "unknown" }, "pnpm stack:doctor", 1],

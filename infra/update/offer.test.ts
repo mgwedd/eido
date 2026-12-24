@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { validateStackUpdate, validateStackUpdateStart } from "@eido/schemas"
 
-import { ACTIONS_APP_ID, type Ask } from "./checks.ts"
+import { github } from "./github.test-support.ts"
 import type { Found } from "./history.ts"
 import {
   checkApproval,
@@ -208,30 +208,6 @@ const line = (commits: string[], reachable = true) => ({
   newer: (from: string) =>
     Promise.resolve(commits.slice(commits.indexOf(from) + 1).reverse()),
 })
-const github =
-  (answers: Record<string, string | number | undefined>): Ask =>
-  (url) => {
-    const sha = /commits\/(\w+)/.exec(url)?.[1] ?? ""
-    const says = answers[sha]
-    if (says === "offline") return Promise.resolve(undefined)
-    if (typeof says === "number")
-      return Promise.resolve({ status: says, body: "{}" })
-    const run = {
-      name: "check",
-      head_sha: sha,
-      app: { id: ACTIONS_APP_ID },
-      status: says === "running" ? "in_progress" : "completed",
-      conclusion: says === "running" ? null : says,
-    }
-    return Promise.resolve({
-      status: 200,
-      body: JSON.stringify(
-        says === undefined
-          ? { total_count: 0, check_runs: [] }
-          : { total_count: 1, check_runs: [run] }
-      ),
-    })
-  }
 
 describe("looking for a newer version", () => {
   it.each<

@@ -1,117 +1,225 @@
 import { describe, expect, it } from "vitest"
 
+import { askChecks, jobsUrl, runsUrl, type Ask, type Checks } from "./checks.ts"
 import {
-  ACTIONS_APP_ID,
-  askChecks,
-  checksUrl,
-  type Ask,
-  type Checks,
-} from "./checks.ts"
+  answered,
+  job,
+  jobsAnswer,
+  RUN,
+  runsAnswer,
+  workflowRun,
+  type Answer,
+  type Entry,
+} from "./github.test-support.ts"
 import { NEW, OLD } from "./test-support.ts"
 
-type Run = Record<string, unknown>
-const check = (change: Run = {}): Run => ({
-  name: "check",
-  status: "completed",
-  conclusion: "success",
-  head_sha: NEW,
-  app: { id: ACTIONS_APP_ID },
-  ...change,
-})
-const page = (runs: unknown[], total = runs.length) => ({
-  status: 200,
-  body: JSON.stringify({ total_count: total, check_runs: runs }),
-})
-const answer =
-  (value: { status: number; body: string } | undefined): Ask =>
-  () =>
-    Promise.resolve(value)
+const run = (change: Entry = {}) => workflowRun(NEW, change)
+const jobOf = (change: Entry = {}) => job(NEW, change)
+const CODEQL = { id: 7, path: ".github/workflows/codeql.yml" }
+
+/** What `askChecks` makes of these answers, and what it asked for. */
+async function ask(
+  answers: Record<string, Answer | undefined>
+): Promise<{ checks: Checks; asked: string[] }> {
+  const asked: string[] = []
+  const github: Ask = (url) => {
+    asked.push(url)
+    if (!(url in answers)) return Promise.reject(new Error(`asked ${url}`))
+    return Promise.resolve(answers[url])
+  }
+  return { checks: await askChecks(github, NEW), asked }
+}
+const judged = async (runs: Entry[], jobs: Entry[] = [jobOf()]) =>
+  (
+    await ask({
+      [runsUrl(NEW)]: runsAnswer(runs),
+      [jobsUrl(RUN)]: jobsAnswer(jobs),
+      [jobsUrl(7)]: jobsAnswer([
+        jobOf({ name: "Analyze (rust)", run_id: 7 }),
+        jobOf({ name: "Analyze (swift)", run_id: 7, conclusion: "cancelled" }),
+      ]),
+    })
+  ).checks
 
 describe("GitHub's checks of a commit", () => {
-  it.each<[string, Run[], Checks]>([
-    ["pass", [check()], { kind: "passed", notRun: [] }],
+  it.each<[string, Entry[], Entry[] | undefined, Checks]>([
+    ["the one run passed", [run()], undefined, { kind: "passed", notRun: [] }],
     [
-      "pass, with what was not run",
+      "another workflow's test was cancelled",
+      [run(), run({ ...CODEQL, conclusion: "cancelled" })],
+      undefined,
+      { kind: "passed", notRun: ["Analyze (swift)"] },
+    ],
+    [
+      "tests on other computers were cancelled or skipped",
+      [run({ conclusion: "cancelled" })],
       [
-        check(),
-        check({ name: "mac", conclusion: "cancelled" }),
-        check({ name: "win", conclusion: "skipped" }),
-        check({ name: "win", conclusion: "skipped" }),
-        check({ name: "old", conclusion: "stale" }),
-        check({ name: "lint", conclusion: "neutral" }),
+        jobOf(),
+        jobOf({ name: "gate tests (macos)", conclusion: "cancelled" }),
+        jobOf({ name: "gate tests (macos)", conclusion: "cancelled" }),
+        jobOf({ name: "file helper", conclusion: "skipped" }),
       ],
-      { kind: "passed", notRun: ["mac", "win", "old"] },
+      { kind: "passed", notRun: ["gate tests (macos)", "file helper"] },
     ],
+    ["there is no run yet", [], undefined, { kind: "waiting" }],
+    ["only others ran", [run(CODEQL)], undefined, { kind: "waiting" }],
     [
-      "pass when another app's own check failed",
-      [check(), check({ app: { id: 1 }, conclusion: "failure" })],
-      { kind: "passed", notRun: [] },
-    ],
-    ["wait when there are none yet", [], { kind: "waiting" }],
-    [
-      "wait while one still runs",
-      [
-        check(),
-        check({ name: "mac", status: "in_progress", conclusion: null }),
-      ],
+      "one still runs",
+      [run(), run({ ...CODEQL, status: "queued", conclusion: null })],
+      undefined,
       { kind: "waiting" },
     ],
     [
-      "wait when only another app has a check of that name",
-      [check({ app: { id: 1 } })],
+      "a job runs again",
+      [run()],
+      [jobOf(), jobOf({ name: "x", status: "queued", conclusion: null })],
       { kind: "waiting" },
     ],
     [
-      "wait when the one that counts is not there yet",
-      [check({ name: "title" })],
-      { kind: "waiting" },
-    ],
-    [
-      "fail when the one that counts was cancelled",
-      [check({ conclusion: "cancelled" })],
+      "another workflow failed",
+      [run(), run({ ...CODEQL, conclusion: "failure" })],
+      undefined,
       { kind: "failed" },
     ],
-    ...(["failure", "timed_out", "startup_failure", "brand_new"] as const).map(
-      (conclusion): [string, Run[], Checks] => [
-        `fail when any other ended with ${conclusion}`,
-        [check(), check({ name: "mac", conclusion })],
-        { kind: "failed" },
-      ]
-    ),
     [
-      "fail when one ended without saying how",
-      [check(), check({ name: "mac", conclusion: null })],
+      "it failed",
+      [run({ conclusion: "failure" })],
+      undefined,
       { kind: "failed" },
     ],
-  ])("%s", async (_, runs, expected) => {
-    expect(await askChecks(answer(page(runs)), NEW)).toEqual(expected)
+    [
+      "it ended in a way this code does not know",
+      [run({ conclusion: "something_new" })],
+      undefined,
+      { kind: "failed" },
+    ],
+    [
+      "it ended without saying how",
+      [run({ conclusion: null })],
+      undefined,
+      { kind: "failed" },
+    ],
+    [
+      "a job failed in a run that says otherwise",
+      [run()],
+      [jobOf(), jobOf({ name: "x", conclusion: "failure" })],
+      { kind: "failed" },
+    ],
+    [
+      "the test that matters is missing",
+      [run()],
+      [jobOf({ name: "changes" })],
+      { kind: "failed" },
+    ],
+    [
+      "the test that matters was cancelled",
+      [run({ conclusion: "cancelled" })],
+      [jobOf({ conclusion: "cancelled" })],
+      { kind: "failed" },
+    ],
+    [
+      "one of two of the test that matters was cancelled",
+      [run()],
+      [jobOf({ conclusion: "cancelled" }), jobOf()],
+      { kind: "failed" },
+    ],
+  ])("when %s", async (_, runs, jobs, checks) => {
+    expect(await judged(runs, jobs)).toEqual(checks)
   })
 
-  it.each<[string, { status: number; body: string } | undefined, string]>([
+  it("asks about the push to main alone, so a stranger's pull request changes nothing", async () => {
+    const { checks, asked } = await ask({
+      [runsUrl(NEW)]: runsAnswer([run()]),
+      [jobsUrl(RUN)]: jobsAnswer([jobOf()]),
+    })
+    expect(checks.kind).toBe("passed")
+    expect(asked).toEqual([
+      `https://api.github.com/repos/mgwedd/eido/actions/runs?head_sha=${NEW}&event=push&branch=main&per_page=100`,
+      `https://api.github.com/repos/mgwedd/eido/actions/runs/${String(RUN)}/jobs?filter=latest&per_page=100`,
+    ])
+  })
+
+  it("cleans the names it shows", async () => {
+    const name = "tests\u202e on\n a   Mac"
+    expect(
+      await judged(
+        [run({ conclusion: "cancelled" })],
+        [
+          jobOf(),
+          jobOf({ name, conclusion: "cancelled" }),
+          jobOf({ name: "\u200b", conclusion: "skipped" }),
+        ]
+      )
+    ).toEqual({ kind: "passed", notRun: ["tests on a Mac"] })
+  })
+
+  it.each<[string, Answer | undefined, string]>([
     ["no answer", undefined, "offline"],
-    ["too many questions", { status: 403, body: "{}" }, "refused"],
-    ["an unknown commit", { status: 422, body: "{}" }, "refused"],
+    ["too many questions", answered({}, 403), "refused"],
+    ["an unknown commit", answered({}, 422), "refused"],
     ["a page that is not JSON", { status: 200, body: "<html>" }, "refused"],
-    ["a list", { status: 200, body: "[]" }, "refused"],
-    ["no count", { status: 200, body: '{"check_runs":[]}' }, "refused"],
+    ["a list", answered([]), "refused"],
+    ["no count", answered({ workflow_runs: [] }), "refused"],
+    ["no list", answered({ total_count: 0 }), "refused"],
+    ["fewer runs than it counts", runsAnswer([run()], 2), "refused"],
     [
-      "a negative count",
-      { status: 200, body: '{"total_count":-1,"check_runs":[]}' },
+      "a run that is none",
+      answered({ total_count: 1, workflow_runs: [7] }),
       "refused",
     ],
-    ["fewer checks than it counts", page([], 2), "refused"],
-    ["a check that is none", page([7]), "refused"],
-    ["a check of another commit", page([check({ head_sha: OLD })]), "refused"],
-    ["a check without its app", page([check({ app: null })]), "refused"],
-    ["an app without a number", page([check({ app: { id: "x" } })]), "refused"],
-    ["a name that is none", page([check({ name: 1 })]), "refused"],
     [
-      "more checks than one page holds",
-      page(Array.from({ length: 101 }, () => check())),
+      "a run of another commit",
+      runsAnswer([run({ head_sha: OLD })]),
+      "refused",
+    ],
+    [
+      "a run of a pull request",
+      runsAnswer([run({ event: "pull_request" })]),
+      "refused",
+    ],
+    [
+      "a run of another branch",
+      runsAnswer([run({ head_branch: "x" })]),
+      "refused",
+    ],
+    ["a run without a number", runsAnswer([run({ id: "1/../2" })]), "refused"],
+    ["a run without a workflow", runsAnswer([run({ path: null })]), "refused"],
+    ["a run without a status", runsAnswer([run({ status: 1 })]), "refused"],
+    [
+      "more than one page holds",
+      runsAnswer(Array.from({ length: 101 }, () => run())),
+      "refused",
+    ],
+    [
+      "more workflows to look into than eido has",
+      runsAnswer(Array.from({ length: 9 }, () => run())),
       "refused",
     ],
   ])("takes %s for no pass", async (_, value, kind) => {
-    expect(await askChecks(answer(value), NEW)).toEqual({ kind })
+    expect((await ask({ [runsUrl(NEW)]: value })).checks).toEqual({ kind })
+  })
+
+  it.each<[string, Answer | undefined, string]>([
+    ["no answer", undefined, "offline"],
+    ["a refusal", answered({}, 403), "refused"],
+    ["a job of another run", jobsAnswer([jobOf({ run_id: 7 })]), "refused"],
+    [
+      "a job of another commit",
+      jobsAnswer([jobOf({ head_sha: OLD })]),
+      "refused",
+    ],
+    ["a job without a name", jobsAnswer([jobOf({ name: 1 })]), "refused"],
+    [
+      "a job that is none",
+      answered({ total_count: 1, jobs: [null] }),
+      "refused",
+    ],
+  ])("takes %s about the jobs for no pass", async (_, value, kind) => {
+    const { checks } = await ask({
+      [runsUrl(NEW)]: runsAnswer([run()]),
+      [jobsUrl(RUN)]: value,
+    })
+    expect(checks).toEqual({ kind })
   })
 
   it("takes an answer over the cap for no pass", async () => {
@@ -121,30 +229,11 @@ describe("GitHub's checks of a commit", () => {
 
   it("asks nothing for a name that is no commit", async () => {
     const asked: string[] = []
-    const ask: Ask = (url) => {
+    const none: Ask = (url) => {
       asked.push(url)
       return Promise.resolve(undefined)
     }
-    expect(await askChecks(ask, "main?x=")).toEqual({ kind: "refused" })
+    expect(await askChecks(none, "main?x=")).toEqual({ kind: "refused" })
     expect(asked).toEqual([])
-  })
-
-  it("reads every page, and gives up on an answer without an end", async () => {
-    const runs = Array.from({ length: 150 }, (_, i) =>
-      check(i === 149 ? { name: "last", conclusion: "failure" } : {})
-    )
-    const asked: string[] = []
-    const paged: Ask = (url) => {
-      asked.push(url)
-      const at = (Number(new URL(url).searchParams.get("page")) - 1) * 100
-      return Promise.resolve(page(runs.slice(at, at + 100), 150))
-    }
-    expect(await askChecks(paged, NEW)).toEqual({ kind: "failed" })
-    expect(asked).toEqual([checksUrl(NEW, 1), checksUrl(NEW, 2)])
-    expect(asked[0]).toBe(
-      `https://api.github.com/repos/mgwedd/eido/commits/${NEW}/check-runs?per_page=100&page=1`
-    )
-    const endless = answer(page(runs.slice(0, 100), 100_000))
-    expect(await askChecks(endless, NEW)).toEqual({ kind: "refused" })
   })
 })

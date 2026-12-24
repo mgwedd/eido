@@ -86,6 +86,7 @@ function supervisor(): SupervisorClient {
     setLoginItem: refuse,
     update: refuse,
     lookForUpdate: refuse,
+    offerUpdateAgain: refuse,
     updateSeen: refuse,
     startUpdate: refuse,
     setup: refuse,

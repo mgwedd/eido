@@ -158,7 +158,8 @@ function isEd25519Spki(value: string): boolean {
 
 /**
  * Settings the supervisor's `POST /settings` refuses. They choose where the gate's secrets
- * live or weaken its transport checks, so only the setup command (a local terminal) may write
+ * live, weaken its transport checks or say what the supervisor checks an update's signature
+ * against, so only the setup command (a local terminal) may write
  * them. No web admin page sets them.
  */
 export const API_REFUSED_KEYS: ReadonlySet<string> = new Set([
@@ -180,6 +181,13 @@ export const API_REFUSED_KEYS: ReadonlySet<string> = new Set([
   "EIDO_STACK_PLANE",
   // Trusting a replacement key or clearing it changes who may write to core.
   "EIDO_CORE_ROLE_PUBLIC_KEY",
+  // The supervisor holds an update's signature to the key in this database and to this address
+  // (ADR 0024), and asks the new gate over this socket whether its checkpoint holds.
+  "EIDO_GATE_DATA_DIR",
+  "EIDO_WEBAUTHN_ORIGIN",
+  "EIDO_WEBAUTHN_RP_ID",
+  "EIDO_TAILNET_HOST",
+  "EIDO_GATE_CONTROL_SOCKET",
 ])
 
 /** Why `value` is not a valid `key`, or undefined when it is. */

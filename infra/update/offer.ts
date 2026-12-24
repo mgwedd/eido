@@ -102,7 +102,7 @@ export function checkApproval(
 }
 
 /** The newest commits looked at for one that passed; GitHub answers 60 questions an hour. */
-const MAX_LOOKED_AT = 20
+const MAX_LOOKED_AT = 10
 
 export type Looked =
   | { kind: "found"; commit: string; testsNotRun: string[] }
@@ -113,13 +113,14 @@ export type Looked =
 export async function findNewer(
   source: Pick<Source, "fetchMain" | "main" | "isAncestor" | "newer">,
   ask: Ask,
-  running: string
+  running: string,
+  signal?: AbortSignal
 ): Promise<Looked> {
   const problem = (kind: LookProblem): Looked => ({
     kind: "problem",
     problem: kind,
   })
-  if (!(await source.fetchMain())) return problem("offline")
+  if (!(await source.fetchMain(signal))) return problem("offline")
   const main = await source.main()
   if (main === undefined) return problem("offline")
   if (main === running) return { kind: "current" }

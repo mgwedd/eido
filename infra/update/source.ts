@@ -299,7 +299,10 @@ export function createSource(deps: SourceDeps) {
       return run.code !== 0
     },
 
-    /** A directory that holds exactly `commit`, made new. Throws when it is not exactly that. */
+    /**
+     * A directory that holds exactly `commit`, made new in the place of what is there, so never for
+     * the version `current` names. Throws when it is not exactly that commit.
+     */
     async addVersion(commit: string, signal?: AbortSignal): Promise<void> {
       const dir = versionDir(layout, commit)
       deps.removeTree(dir)

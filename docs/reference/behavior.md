@@ -204,7 +204,9 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 - An update starts only when you approve it with a passkey, for the exact version the card shows. The approval runs out with the offer, after 30 minutes, and works once. Neither Ask nor Claude has a tool for it (`docs/adr/0024-in-app-updates.md`).
 - The gate checks your signature, and the supervisor that installs the update checks it again itself.
-- Before the new version goes live it is tried on eido's own databases, after a copy was made. During a trial it reads nothing from your accounts, sends nothing and takes no sign-in, so the app cannot reach it for about a minute. If the trial fails, the copy is put back and the old version starts.
+- Before the new version goes live it is tried on eido's own databases, after a copy was made. During a trial it reads nothing from your accounts, sends nothing and takes no sign-in, so the app cannot reach it for about a minute. If the trial fails, the copy is put back and the old version starts. The copy is deleted as soon as the new version runs.
+- A version that eido went back from is offered again only when you press "Try it again".
+- If you stop eido while an update is still being built, the update stops too and eido stays stopped.
 - Activity says when you approved an update, when one was not started, when a new version was installed, and when eido went back to the version before.
 
 ## Settings and restarts

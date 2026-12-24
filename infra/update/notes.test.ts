@@ -9,12 +9,12 @@ import {
   describe as describeVersion,
   detailOf,
   macSteps,
-  MIGRATION_FILES,
   MODEL_FILES,
   newsBetween,
   nodeNeeded,
   parseSteps,
 } from "./notes.ts"
+import { DATABASES } from "./databases.ts"
 import { NEW, OLD } from "./test-support.ts"
 
 const REPO = join(import.meta.dirname, "..", "..")
@@ -140,7 +140,7 @@ describe("what a version brings", () => {
       "whats-new/G.txt": news("Not one"),
       "whats-new/steps.json": JSON.stringify(stepNotes(FEATURES)),
       "package.json": '{"engines":{"node":">=26"}}',
-      [MIGRATION_FILES[0]]: "a new migration",
+      [DATABASES[0]?.migrations[0] ?? ""]: "a new migration",
     },
   })
 
@@ -176,7 +176,10 @@ describe("what a version brings", () => {
   })
 
   it("looks at files that are really there", () => {
-    for (const file of [...MIGRATION_FILES, ...MODEL_FILES])
+    for (const file of [
+      ...DATABASES.flatMap(({ migrations }) => migrations),
+      ...MODEL_FILES,
+    ])
       expect(existsSync(join(REPO, file)), file).toBe(true)
   })
 

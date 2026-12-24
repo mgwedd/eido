@@ -4,12 +4,12 @@ import type { Deps } from "../stack/cli.ts"
 import { RUN, world } from "../stack/test-support.ts"
 import type { Journal } from "./journal.ts"
 import { ID, NEW, OLD } from "./test-support.ts"
-import { trial, TRIAL_LINE } from "./trial.ts"
+import { databasesIn, trial, TRIAL_LINE } from "./trial.ts"
 
 const ROOT = `/s/app/versions/${NEW}`
 const states = {
-  gate: { there: true, schema: "1" },
-  core: { there: true, schema: "1" },
+  gate: { path: "/g/gate.db", there: true, schema: "1" },
+  core: { path: "/c/core.db", there: true, schema: "1" },
 }
 const trying: Journal = {
   format: 1,
@@ -127,6 +127,16 @@ describe("a trial", () => {
     const building = { ...trying, phase: "building" } as const
     expect(await good.run(true, building)).toBe(0)
     expect(good.w.procs).toEqual([])
+    // For a runner from a version that has fewer databases than this one.
+    expect(databasesIn(good.w.out.join("\n"))).toEqual({
+      gate: expect.stringMatching(/\/gate\/eido-control\.db$/) as string,
+      core: expect.stringMatching(/\/core\/eido-data\.db$/) as string,
+    })
+    expect(databasesIn("checked: all good")).toEqual({})
+    for (const line of ['{"../x":"/x.db"}', '{"gate":7}'])
+      expect(() => databasesIn(`a line\ndatabases: ${line}\n`)).toThrow(
+        "where its databases are"
+      )
     const bad = setUp({ settings: { text: "" } })
     bad.w.deps.env = {}
     expect(await bad.run(true, building)).toBe(1)

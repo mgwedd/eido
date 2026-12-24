@@ -147,6 +147,7 @@ import {
 import {
   completeUpdateRoute,
   lookForUpdateRoute,
+  offerUpdateAgainRoute,
   prepareUpdateRoute,
   updateRoute,
   updateSeenRoute,
@@ -302,6 +303,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/admin/login-item", tier: "session" },
   { method: "GET", path: "/update", tier: "session" },
   { method: "POST", path: "/update/look", tier: "session" },
+  { method: "POST", path: "/update/again", tier: "session" },
   { method: "POST", path: "/update/seen", tier: "session" },
   { method: "POST", path: "/update/prepare", tier: "session" },
   { method: "POST", path: "/update/complete", tier: "signed" },
@@ -652,6 +654,8 @@ function route(
       return updateRoute(state)
     case "/update/look":
       return lookForUpdateRoute(state)
+    case "/update/again":
+      return offerUpdateAgainRoute(state)
     case "/update/seen":
       return updateSeenRoute(state)
     case "/update/prepare":

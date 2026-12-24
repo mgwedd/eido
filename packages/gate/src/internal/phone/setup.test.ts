@@ -68,6 +68,7 @@ function supervisor(fails?: Error): SupervisorClient {
     repair: answer("repair", MAC),
     update: answer("update", { daily: false, looking: false }),
     lookForUpdate: answer("update", { daily: false, looking: false }),
+    offerUpdateAgain: answer("update", { daily: false, looking: false }),
     updateSeen: answer("update", { daily: false, looking: false }),
     startUpdate: answer("update", { daily: false, looking: false }),
   }

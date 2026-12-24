@@ -195,12 +195,14 @@ export type Deps = {
   build: () => Promise<number>
   /** Copies the built web app to where prod serves it (web-build.ts). */
   webBuild: WebBuild
-  /** This code is an installed version that an update built already, so a start builds nothing. */
-  prebuilt: boolean
+  /** This code is an installed version that is built already, so a start builds nothing. */
+  prebuilt: () => boolean
   /** Whether an update lets eido start now (update/journal.ts). */
   updateTurn: () => Turn
   /** An update runs or was cut off. */
   updating: () => boolean
+  /** An update is past making the new version ready: it stops and starts eido itself. */
+  replacing: () => boolean
   launch: (spec: ProcessSpec, options: LaunchOptions) => Launched
   fetch: Fetch
   clock: Clock
@@ -846,7 +848,7 @@ export async function isRunning(
 
 /** `turbo run build`, and the copy of the web app prod serves; true when both worked. */
 async function buildProd(deps: Deps, outcome: string): Promise<boolean> {
-  if (deps.prebuilt) return true
+  if (deps.prebuilt()) return true
   deps.out("$ pnpm turbo run build")
   const code = await deps.build()
   if (code !== 0) {
@@ -901,7 +903,7 @@ async function launchAll(
   background: boolean
 ): ReturnType<typeof launchInOrder> {
   for (const dir of config.privateDirs) deps.files.ensurePrivateDir(dir)
-  if (mode === "prod" && !deps.prebuilt) deps.webBuild.swap()
+  if (mode === "prod" && !deps.prebuilt()) deps.webBuild.swap()
   remember(deps, config, "running-commit", await headCommit(deps))
   return await launchInOrder(
     deps,
@@ -1018,6 +1020,10 @@ async function stop(deps: Deps): Promise<number> {
   // First, so a start that is under way in another process goes no further (`stillOwed`).
   forgetHeal(deps, config)
   await stopAll(deps, config, names)
+  if (deps.updating() && !deps.replacing())
+    deps.out(
+      "An update was being made ready. It ends without changing anything, and eido stays stopped."
+    )
   forgetHeal(deps, config)
   remember(deps, config, "start-failed", undefined)
   remember(deps, config, "running-commit", undefined)
@@ -1066,16 +1072,16 @@ function agentUid(deps: Deps, command: string): number | undefined {
 export function writeAgentPlist(deps: Deps): void {
   const paths = agentLayout(deps.home)
   deps.files.ensurePrivateDir(paths.logDir)
-  deps.files.write(
-    paths.plistPath,
-    buildAgentPlist({
-      home: deps.home,
-      node: deps.nodePath,
-      // Never one version's own directory: the next update removes it.
-      repoRoot: stableRoot(deps.repoRoot),
-      env: agentEnv(deps.env),
-    })
-  )
+  const plist = buildAgentPlist({
+    home: deps.home,
+    node: deps.nodePath,
+    // Never one version's own directory: the next update removes it.
+    repoRoot: stableRoot(deps.repoRoot),
+    env: agentEnv(deps.env),
+  })
+  // Whole or not at all: with half a plist nothing would start eido at the next login.
+  if (deps.files.read(paths.plistPath) !== plist)
+    deps.files.replace(paths.plistPath, plist)
 }
 
 /** How long install waits for launchd to finish tearing down the old job after bootout. */
@@ -1893,7 +1899,11 @@ function updateRefusal(
 ): string | undefined {
   if (!STARTS.has(command) && command !== "stop") return undefined
   const turn = deps.updateTurn()
-  if (turn === "wait")
+  if (
+    turn === "wait" ||
+    // It would take the stop for a version that does not work, and start the one before.
+    (turn === "go" && command === "stop" && deps.replacing())
+  )
     return "eido is being updated and starts by itself when that is done. pnpm stack:status shows when it runs."
   return turn === "recover" && command !== "stop"
     ? "an update was cut off. Run pnpm stack:update to finish it."

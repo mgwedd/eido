@@ -156,6 +156,7 @@ function supervisorWith(
     setLoginItem: unexpected,
     update: unexpected,
     lookForUpdate: unexpected,
+    offerUpdateAgain: unexpected,
     updateSeen: unexpected,
     startUpdate: unexpected,
     setup: unexpected,

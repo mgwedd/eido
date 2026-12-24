@@ -52,6 +52,13 @@
         "unsupported"
       ]
     },
+    "wentBackFrom": {
+      "description": "The newest version that passed its tests, when it is the one eido went back from: it is offered only after POST /update/again.",
+      "type": "string",
+      "minLength": 40,
+      "maxLength": 40,
+      "pattern": "^[0-9a-f]{40}$"
+    },
     "offer": {
       "title": "StackUpdateOffer",
       "type": "object",
@@ -213,6 +220,7 @@
             "database_failed",
             "did_not_answer",
             "disk_full",
+            "stopped",
             "unknown"
           ]
         },

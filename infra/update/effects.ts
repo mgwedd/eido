@@ -8,22 +8,25 @@ import { join } from "node:path"
 
 import { validateGateControlStatus } from "@eido/schemas"
 
-import { CONTROL_DB_FILE, DATA_DB_FILE } from "../backup/config.ts"
 import { LABEL as BACKUP_LABEL } from "../backup/plist.ts"
 import { dataRoot } from "../llama/config.ts"
 import { LABEL as LLAMA_LABEL, parsePrint } from "../llama/launchd.ts"
-import { agentLayout } from "../stack/agent.ts"
+import { agentBootstrapArgs, agentLayout } from "../stack/agent.ts"
 import {
   configFor,
   installAgent,
+  isRunning,
+  isStopped,
   pnpmCommand,
   portsOf,
+  readAgentState,
+  readRecord,
   stopAll,
   unloadAgent,
   writeAgentPlist,
   type Deps,
 } from "../stack/cli.ts"
-import { runFilePath, type StackConfig } from "../stack/config.ts"
+import { runFilePath } from "../stack/config.ts"
 import { busyPorts } from "../stack/ports.ts"
 import { answers } from "../stack/supervise.ts"
 import { webBuild } from "../stack/web-build.ts"
@@ -31,8 +34,9 @@ import { pinnedBuild, repoint, withBuild, type AgentEntry } from "./agents.ts"
 import { ANSWER_MS, MAX_ANSWER_BYTES, type Ask } from "./checks.ts"
 import { createCommand } from "./command.ts"
 import {
+  databasePaths,
   databaseState,
-  startedOnly,
+  nothingDecided,
   restoreDatabase,
   saveDatabase,
   takeLock,
@@ -46,7 +50,7 @@ import {
   writeWhole,
 } from "./files.ts"
 import { formatHistory, stillKept, type History } from "./history.ts"
-import { formatJournal, type DatabaseName } from "./journal.ts"
+import { formatJournal } from "./journal.ts"
 import {
   appProblem,
   isCommit,
@@ -59,10 +63,17 @@ import { MODEL_FILES } from "./notes.ts"
 import { stillGood } from "./offer.ts"
 import { UpdateFailure, type Mac } from "./run.ts"
 import { createSource, ENGINE_FILE, type Source } from "./source.ts"
-import { TRIAL_LINE } from "./trial.ts"
-import { adoptWebEnv, isBuilt, linkWebEnv, markBuilt } from "./version.ts"
+import { databasesIn, TRIAL_LINE } from "./trial.ts"
+import {
+  adoptWebEnv,
+  isBuilt,
+  isFinished,
+  linkWebEnv,
+  markBuilt,
+  webSettings,
+} from "./version.ts"
 
-/** Room for one more version with its packages, and a copy of both databases. */
+/** Room for one more version with its packages, and a copy of the databases. */
 export const NEEDED_BYTES = 6 * 1024 ** 3
 const INSTALL_MS = 20 * 60_000
 const BUILD_MS = 30 * 60_000
@@ -174,21 +185,22 @@ export function realSource(
   })
 }
 
-export const databasePaths = (
-  config: StackConfig
-): Record<DatabaseName, string> => {
-  const dir = (name: DatabaseName, key: string): string => {
-    const value = config.processes.find((spec) => spec.name === name)?.env[key]
-    if (value === undefined) throw new Error(`no ${name} data directory`)
-    return value
-  }
-  return {
-    gate: join(dir("gate", "EIDO_GATE_DATA_DIR"), CONTROL_DB_FILE),
-    core: join(dir("core", "EIDO_DATA_DIR"), DATA_DB_FILE),
-  }
+/** Removes the copies of the databases that `history` does not name; whether there were any. */
+export function forgetCopies(
+  layout: AppLayout,
+  history: History,
+  now: number
+): boolean {
+  if (!existsSync(layout.backup)) return false
+  const kept = stillKept(history, now)
+  const copies = readdirSync(layout.backup).filter(
+    (name) => !kept.some(({ backup }) => backup === name)
+  )
+  for (const name of copies) removeTree(join(layout.backup, name))
+  return copies.length > 0
 }
 
-/** Removes the versions and database copies `history` no longer keeps; whether there were any. */
+/** Removes the versions and copies `history` no longer keeps; whether there were any. */
 export async function cleanVersions(
   layout: AppLayout,
   uid: number,
@@ -198,6 +210,7 @@ export async function cleanVersions(
 ): Promise<boolean> {
   if (!existsSync(layout.app)) return false
   const current = installedVersion(layout, uid)
+  const copies = forgetCopies(layout, history, now)
   const kept = stillKept(history, now)
   const versions = readdirSync(layout.versions).filter(
     (name) =>
@@ -205,13 +218,9 @@ export async function cleanVersions(
       name !== current &&
       !kept.some(({ commit }) => commit === name)
   )
-  const copies = readdirSync(layout.backup).filter(
-    (name) => !kept.some(({ backup }) => backup === name)
-  )
   for (const name of versions) removeTree(versionDir(layout, name))
-  for (const name of copies) removeTree(join(layout.backup, name))
   if (versions.length > 0) await prune()
-  return versions.length + copies.length > 0
+  return versions.length > 0 || copies
 }
 
 /** The gate's control socket, asked whether its checkpoint holds; undefined when it does not answer. */
@@ -270,7 +279,6 @@ export function realMac(options: MacOptions): Mac {
   const command = createCommand(echo)
   const source = realSource(layout, env)
   const config = () => configFor(stack, "prod", "localhost")
-  const paths = databasePaths(config())
   const launchdUid = stack.platform === "darwin" ? stack.uid : undefined
   const plistOf = (label: string) =>
     join(stack.home, "Library", "LaunchAgents", `${label}.plist`)
@@ -412,12 +420,18 @@ export function realMac(options: MacOptions): Mac {
     built: async (commit) =>
       isBuilt(versionDir(layout, commit), layout.webEnv) &&
       (await source.problemWith(commit)) === undefined,
+    whole: async (commit) =>
+      isFinished(versionDir(layout, commit)) &&
+      (await source.problemWith(commit)) === undefined,
     add: async (commit) => {
+      if (commit === installedVersion(layout, uid))
+        throw new Error("the version that runs is never made again")
       await source.addVersion(commit, options.signal)
       linkWebEnv(versionDir(layout, commit), layout.webEnv)
     },
     build: async (commit) => {
       const dir = versionDir(layout, commit)
+      const settings = webSettings(layout.webEnv)
       const pnpm = (...args: string[]) => pnpmCommand(stack, args)
       // Its own cache: nothing another version built ends up in this one.
       const own = {
@@ -470,7 +484,7 @@ export function realMac(options: MacOptions): Mac {
         )
       // Thousands of small files: on the disk before the mark says that they are.
       await stack.exec("sync", [])
-      markBuilt(dir, layout.webEnv)
+      markBuilt(dir, settings)
     },
     removeVersion: async (commit) => {
       removeTree(versionDir(layout, commit))
@@ -482,18 +496,30 @@ export function realMac(options: MacOptions): Mac {
         ["trial", "--check"],
         START_MS
       )
-      return run.code === 0
-        ? undefined
-        : (run.stderr.split("\n").find((line) => line.startsWith("FAIL")) ??
-            "the new version's checks before a start failed")
+      if (run.code === 0) return { databases: databasesIn(run.stdout) }
+      return {
+        problem:
+          run.stderr.split("\n").find((line) => line.startsWith("FAIL")) ??
+          "the new version's checks before a start failed",
+        databases: {},
+      }
     },
+    stoppedByOwner: () => Promise.resolve(isStopped(stack)),
     unloadAgent: async () => {
       if (launchdUid === undefined) return
       await unloadAgent(stack, launchdUid)
       if (hasAgent()) writeAgentPlist({ ...stack, repoRoot: heldRoot() })
     },
     loadAgent: async () => {
-      if (hasAgent()) await installAgent({ ...stack, repoRoot: heldRoot() })
+      if (launchdUid === undefined || !hasAgent()) return
+      if ((await readAgentState(stack)).kind === "loaded") return
+      try {
+        await installAgent({ ...stack, repoRoot: heldRoot() })
+      } catch (error) {
+        // Such as a full disk: the plist that is there is as good.
+        stack.out(`update: ${String(error)}`)
+        await launchctl(...agentBootstrapArgs(launchdUid, stackPlist))
+      }
     },
     stopStack: async () => {
       const base = config()
@@ -501,12 +527,13 @@ export function realMac(options: MacOptions): Mac {
       stack.files.remove(runFilePath(base, "heal.json"))
     },
     portsInUse: () => busyPorts(stack.exec, portsOf(config()), stack.platform),
-    databaseState: (name) => databaseState(paths[name]),
-    startedOnly: (head) => startedOnly(paths.gate, head),
-    saveDatabase: (name, id) =>
-      saveDatabase(paths[name], join(layout.backup, id, `${name}.db`)),
-    restoreDatabase: (name, id, was) =>
-      restoreDatabase(paths[name], join(layout.backup, id, `${name}.db`), was),
+    databases: () => databasePaths(config()),
+    databaseState,
+    nothingDecided,
+    saveDatabase: (path, id, name) =>
+      saveDatabase(path, join(layout.backup, id, `${name}.db`)),
+    restoreDatabase: (was, id, name) =>
+      restoreDatabase(was.path, join(layout.backup, id, `${name}.db`), was),
     trial: async (commit) => {
       const run = await runStack(
         versionDir(layout, commit),
@@ -524,6 +551,8 @@ export function realMac(options: MacOptions): Mac {
       }
     },
     startStack: async (commit) => {
+      // What an earlier start left written down says nothing about this one (`died`).
+      stack.files.remove(runFilePath(config(), "start-failed"))
       // With the login agent, its supervisor starts eido, and launchd tries again when that fails.
       if (
         hasAgent() &&
@@ -554,6 +583,21 @@ export function realMac(options: MacOptions): Mac {
       ]
       return control !== undefined && (await askCheckpoint(control)) === true
     },
+    died: async () => {
+      const base = config()
+      const failed = stack.files.read(runFilePath(base, "start-failed"))
+      if (failed !== undefined && / exited with code /.test(failed))
+        return failed.trim()
+      for (const { name } of base.processes)
+        if (
+          readRecord(stack, base, name) !== undefined &&
+          !(await isRunning(stack, base, name))
+        )
+          return name
+      return undefined
+    },
+    forgetCopies: (history) =>
+      void forgetCopies(layout, history, stack.clock.now()),
     repointAgents: async ({ from, commit }) => {
       const same = (plist: string) => plist
       await moveAgent(

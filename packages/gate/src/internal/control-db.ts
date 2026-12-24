@@ -472,15 +472,23 @@ export function userVersion(db: DatabaseSync): number {
 /**
  * Opens (creating if needed) the gate's control database and applies pending migrations. Refuses
  * one from a newer eido before writing to it: an older gate would not read the settings that
- * replaced the ones it knows, so it could serve access the owner has since closed.
+ * replaced the ones it knows, so it could serve access the owner has since closed. A file it cannot
+ * use is let go of again: an open handle keeps the file from being replaced or removed.
  */
 export function openControlDb(path: string): DatabaseSync {
   const db = new DatabaseSync(path)
-  const found = userVersion(db)
-  if (found > MIGRATIONS.length) {
+  try {
+    migrate(db)
+  } catch (error) {
     db.close()
-    throw new ControlDbTooNew(found)
+    throw error
   }
+  return db
+}
+
+function migrate(db: DatabaseSync): void {
+  const found = userVersion(db)
+  if (found > MIGRATIONS.length) throw new ControlDbTooNew(found)
   db.exec("PRAGMA foreign_keys = ON")
   db.exec("PRAGMA journal_mode = WAL")
   for (let v = userVersion(db); v < MIGRATIONS.length; v++) {
@@ -499,5 +507,4 @@ export function openControlDb(path: string): DatabaseSync {
       throw error
     }
   }
-  return db
 }

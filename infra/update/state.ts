@@ -3,7 +3,13 @@
 import { lockHeld } from "./databases.ts"
 import { installedVersion, readText } from "./files.ts"
 import { parseHistory, type History } from "./history.ts"
-import { parseJournal, turnOf, type Journal, type Turn } from "./journal.ts"
+import {
+  parseJournal,
+  turnOf,
+  type Journal,
+  type Phase,
+  type Turn,
+} from "./journal.ts"
 import type { AppLayout } from "./layout.ts"
 
 export type UpdateState = {
@@ -11,10 +17,16 @@ export type UpdateState = {
   /** The update that runs or was cut off; undefined once its end is in the history. */
   journal: Journal | undefined
   history: History
+  /** The last update has ended, and what it leaves behind is still to be removed (`tidied`). */
+  leftover: boolean
   /** A runner is alive. */
   running: boolean
   turn: Turn
 }
+
+/** Whether an update in this phase is past leaving the version that runs alone. */
+export const isReplacing = (phase: Phase | undefined): boolean =>
+  phase !== undefined && phase !== "getting" && phase !== "building"
 
 /** Throws when `app/` cannot be trusted or the journal cannot be read: then nothing may start. */
 export function readUpdateState(
@@ -32,7 +44,38 @@ export function readUpdateState(
     current,
     journal: journal?.id === history.ended ? undefined : journal,
     history,
+    leftover: journal !== undefined && journal.id === history.ended,
     running,
     turn: turnOf({ journal, ended: history.ended, current, running, now }),
+  }
+}
+
+const POLL_MS = 250
+
+/**
+ * Has what the last update left behind removed, which a cut in its last seconds can leave to do:
+ * its journal would keep every later one from starting. False when that takes longer than `limitMs`.
+ */
+export async function tidied(
+  deps: {
+    state: () => Pick<UpdateState, "leftover" | "running">
+    startRunner: () => unknown
+    now: () => number
+    sleep: (ms: number) => Promise<void>
+  },
+  limitMs: number
+): Promise<boolean> {
+  const until = deps.now() + limitMs
+  let started = false
+  for (;;) {
+    const { leftover, running } = deps.state()
+    if (!leftover) return true
+    if (deps.now() >= until) return false
+    // Its own runner may still be at it.
+    if (!running && !started) {
+      started = true
+      deps.startRunner()
+    }
+    await deps.sleep(POLL_MS)
   }
 }

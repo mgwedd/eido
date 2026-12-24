@@ -118,12 +118,14 @@ describe("createSupervisorClient", () => {
     const s = await supervisor({
       "GET /update": { status: 200, body: update },
       "POST /update/look": { status: 202, body: { ...update, looking: true } },
+      "POST /update/again": { status: 200, body: update },
       "POST /update/seen": { status: 200, body: update },
       "POST /update/start": { status: 202, body: update },
     })
     const client = createSupervisorClient({ socketPath: s.socketPath })
     expect(await client.update()).toEqual(update)
     expect(await client.lookForUpdate()).toEqual({ ...update, looking: true })
+    expect(await client.offerUpdateAgain()).toEqual(update)
     expect(await client.updateSeen()).toEqual(update)
     const start = {
       payload: "{}",
@@ -140,6 +142,7 @@ describe("createSupervisorClient", () => {
     expect(s.seen).toEqual([
       "GET /update",
       "POST /update/look {}",
+      "POST /update/again {}",
       "POST /update/seen {}",
       `POST /update/start ${JSON.stringify(start)}`,
     ])

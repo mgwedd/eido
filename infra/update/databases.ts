@@ -1,6 +1,6 @@
-// The two databases during an update: what is in them, a consistent copy, and putting the copy
-// back. Everything here runs while nothing of eido does, and every step can be cut off by a power
-// cut and done again.
+// The databases during an update: which there are, what is in them, a consistent copy, and putting
+// the copy back. Everything here runs while nothing of eido does, and every step can be cut off by
+// a power cut and done again.
 import {
   chmodSync,
   copyFileSync,
@@ -13,11 +13,48 @@ import {
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
-import type { GateAuditAction } from "@eido/schemas"
+import { GATE_AUDIT_READ_ACTIONS, type GateAuditAction } from "@eido/schemas"
 
+import { CONTROL_DB_FILE, DATA_DB_FILE } from "../backup/config.ts"
 import { copyDatabase } from "../backup/copy-database.ts"
+import type { ProcessName, ProcessSpec } from "../stack/config.ts"
 import { syncPath } from "./files.ts"
 import type { DatabaseState } from "./journal.ts"
+
+export type Database = {
+  /** Names its copy and its entry in the journal. */
+  name: string
+  /** The process that opens it, and the variable that says in which directory. */
+  of: ProcessName
+  dir: string
+  file: string
+  /** The files that hold its migrations. A change in one is taken for a new migration. */
+  migrations: readonly string[]
+}
+
+/**
+ * Every database an update copies, tries and puts back. A later one is one more line. The file may
+ * be missing, before the version that makes it has run or for good: going back then removes the one
+ * the new version made. Its schema version is read from the file itself (`databaseState`).
+ */
+// prettier-ignore
+export const DATABASES: readonly Database[] = [
+  { name: "gate", of: "gate", dir: "EIDO_GATE_DATA_DIR", file: CONTROL_DB_FILE, migrations: ["packages/gate/src/internal/control-db.ts"] },
+  { name: "core", of: "core", dir: "EIDO_DATA_DIR", file: DATA_DB_FILE, migrations: ["packages/core/src/index/schema.ts", "packages/core/src/ledger/migration.ts"] },
+]
+
+/** Where each database is, by name. */
+export const databasePaths = (
+  config: { processes: readonly Pick<ProcessSpec, "name" | "env">[] },
+  list: readonly Database[] = DATABASES
+): Record<string, string> =>
+  Object.fromEntries(
+    list.map(({ name, of, dir, file }) => {
+      const at = config.processes.find((spec) => spec.name === of)?.env[dir]
+      if (at === undefined) throw new Error(`no ${name} data directory`)
+      return [name, join(at, file)]
+    })
+  )
 
 const hasTable = (db: DatabaseSync, name: string): boolean =>
   db
@@ -26,7 +63,7 @@ const hasTable = (db: DatabaseSync, name: string): boolean =>
 
 /** The schema version of the database at `path`, and the newest row of its audit log if it has one. */
 export function databaseState(path: string): DatabaseState {
-  if (!existsSync(path)) return { there: false, schema: "0" }
+  if (!existsSync(path)) return { path, there: false, schema: "0" }
   const db = new DatabaseSync(path, { readOnly: true, timeout: 5_000 })
   try {
     const index = Number(
@@ -44,6 +81,7 @@ export function databaseState(path: string): DatabaseState {
           .get()
       : undefined
     return {
+      path,
       there: true,
       schema: `${String(index)}${ledger}`,
       ...(row === undefined
@@ -69,10 +107,24 @@ const STARTING: readonly GateAuditAction[] = [
 ]
 
 /**
- * Whether the audit log at `path` still holds `head`, with nothing after it but the rows a start
- * writes by itself. Then nothing was approved, sent or signed since, and an older copy forgets nothing.
+ * What an eido that nobody touched writes: a start's own rows, and the background reads that went
+ * well. Those are exact names, never prefixes: they changed nothing outside this Mac and nothing the
+ * owner decided, and the version before reads the same things again. A read that was refused or
+ * failed has another name and counts, because it can turn a connector off.
  */
-export function startedOnly(path: string, head: string | undefined): boolean {
+const BY_ITSELF: ReadonlySet<string> = new Set([
+  ...STARTING,
+  ...GATE_AUDIT_READ_ACTIONS,
+])
+
+/**
+ * Whether the audit log at `path` still holds `head`, with nothing after it but what eido writes by
+ * itself. Then nothing was approved, sent or signed since, and an older copy forgets none of that.
+ */
+export function nothingDecided(
+  path: string,
+  head: string | undefined
+): boolean {
   if (databaseState(path).head === head) return true
   if (!existsSync(path)) return false
   const db = new DatabaseSync(path, { readOnly: true, timeout: 5_000 })
@@ -88,11 +140,10 @@ export function startedOnly(path: string, head: string | undefined): boolean {
       )
         return false
     }
-    const known: readonly string[] = STARTING
     return db
       .prepare("SELECT DISTINCT action FROM audit_log WHERE seq > ?")
       .all(Number(seq))
-      .every(({ action }) => known.includes(String(action)))
+      .every(({ action }) => BY_ITSELF.has(String(action)))
   } finally {
     db.close()
   }
@@ -124,7 +175,7 @@ const BESIDE = ["-wal", "-shm", "-journal"]
 export function restoreDatabase(
   path: string,
   copy: string,
-  was: DatabaseState
+  was: Pick<DatabaseState, "there">
 ): void {
   for (const suffix of BESIDE) rmSync(`${path}${suffix}`, { force: true })
   if (!was.there) {
@@ -137,15 +188,17 @@ export function restoreDatabase(
   const temp = join(dirname(path), ".eido-restore.tmp")
   rmSync(temp, { force: true })
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  copyFileSync(copy, temp)
-  chmodSync(temp, mode)
-  syncPath(temp)
-  renameSync(temp, path)
+  try {
+    copyFileSync(copy, temp)
+    chmodSync(temp, mode)
+    syncPath(temp)
+    renameSync(temp, path)
+  } catch (error) {
+    rmSync(temp, { force: true })
+    throw error
+  }
   syncPath(dirname(path))
 }
-
-export const sameState = (a: DatabaseState, b: DatabaseState): boolean =>
-  a.there === b.there && a.schema === b.schema && a.head === b.head
 
 /**
  * The runner's lock. A transaction that is never ended holds a lock of the operating system on the

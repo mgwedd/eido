@@ -280,6 +280,20 @@ describe("settingProblem", () => {
     })
   })
 
+  it.each([
+    ["EIDO_GATE_DATA_DIR", "/home/u/other"],
+    ["EIDO_WEBAUTHN_ORIGIN", "https://other.example.com"],
+    ["EIDO_WEBAUTHN_RP_ID", "other.example.com"],
+    ["EIDO_TAILNET_HOST", "other.example.com"],
+    ["EIDO_GATE_CONTROL_SOCKET", "/home/u/other.sock"],
+  ])(
+    "keeps %s, which an update's signature is checked against, out of the settings endpoint",
+    (key, value) => {
+      expect(apiSettingProblem(key, value)).toMatch(/cannot be changed through/)
+      expect(settingProblem(key, value)).toBeUndefined()
+    }
+  )
+
   it("lets the settings endpoint write an ordinary key", () => {
     expect(apiSettingProblem("EIDO_WEB_PORT", "3001")).toBeUndefined()
   })

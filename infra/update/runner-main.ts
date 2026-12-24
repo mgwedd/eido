@@ -20,10 +20,10 @@ const onStop = (stop: () => void) => {
     process.on(signal, stop)
 }
 
-if (process.argv.includes(WORKER)) {
+const abort = new AbortController()
+const theMac = () => {
   const stack = withStackSettings(stackEffects())
-  const abort = new AbortController()
-  const mac = realMac({
+  return realMac({
     stack,
     layout: appLayout(
       stackDirOf(stack.platform, stack.env, stack.home),
@@ -32,8 +32,11 @@ if (process.argv.includes(WORKER)) {
     uid,
     signal: abort.signal,
   })
+}
+
+if (process.argv.includes(WORKER)) {
   // A command that never ends would otherwise keep the process after the update is over.
-  process.exit(await work(mac, fresh, onStop, () => abort.abort()))
+  process.exit(await work(theMac(), fresh, onStop, () => abort.abort()))
 }
 
 process.exit(
@@ -55,6 +58,7 @@ process.exit(
         child.once("error", () => resolve(1))
         child.once("exit", (code) => resolve(code))
       }),
+    handOver: () => theMac().loadAgent(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     out: (line) => console.log(line),
   })
