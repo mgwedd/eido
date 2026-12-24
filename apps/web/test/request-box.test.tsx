@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import {
   KeepAsTodo,
+  PART_FAILED_TEXT,
   ProposalReply,
   refusedMessage,
   type OnProposed,
@@ -14,6 +15,7 @@ import {
   needsConnectorReply,
   needsReminderListReply,
   needsThingsListReply,
+  proposedOne,
   proposedTwo,
   rejectedReply,
 } from "./fixtures/proposals"
@@ -97,6 +99,15 @@ describe("what a request in the chat came to", () => {
       "Email · SendSent for your approval",
       "Buy stampsThings · Add a to-doDone",
     ])
+  })
+
+  test("a part that was not proposed is said under the one that was", async () => {
+    core()
+    await reply("Buy stamps and email Sam", {
+      ...proposedOne,
+      reason: "part_failed",
+    })
+    expect(container.textContent).toContain(PART_FAILED_TEXT)
   })
 
   test.each([
