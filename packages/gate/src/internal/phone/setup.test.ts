@@ -248,6 +248,19 @@ describe("the three changes", () => {
         })
       : send(path, body, using)
 
+  it("passes on why the Mac refused a value, for the field it was typed in", async () => {
+    const why = "EIDO_PUSH_VAPID_SUBJECT must be a mailto: address"
+    const refused = new SupervisorRequestError(400, "invalid_body", why)
+    const reply = await send("/setup/settings", SETTINGS, supervisor(refused))
+    expect([reply.status, reply.body]).toEqual([
+      400,
+      { code: "invalid_request", message: why },
+    ])
+    // Any other refusal keeps the gate's own words.
+    const other = await send("/setup/records", RECORD, supervisor(refused))
+    expect(JSON.stringify(other.body)).not.toContain("mailto")
+  })
+
   it("says that a step was looked at in another version", async () => {
     const stale = new SupervisorRequestError(409, "stale_settings", "x")
     const reply = await send("/setup/records", RECORD, supervisor(stale))

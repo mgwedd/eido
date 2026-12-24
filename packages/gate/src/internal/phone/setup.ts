@@ -17,6 +17,7 @@ import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
+import { SupervisorRequestError } from "../supervisor-client"
 import type { SupervisorClient } from "../supervisor-client"
 import { invalid, jsonBody } from "./shared"
 import type { PhoneState } from "./types"
@@ -152,6 +153,13 @@ export async function setupRoute(
       }
     }
   } catch (error) {
+    // Which value the Mac refused and why: the app puts it under the field the owner filled in.
+    if (
+      path === "/setup/settings" &&
+      error instanceof SupervisorRequestError &&
+      error.code === "invalid_body"
+    )
+      return apiError(400, "invalid_request", error.message)
     return supervisorFailure(error)
   }
 }
