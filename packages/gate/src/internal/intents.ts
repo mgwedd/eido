@@ -555,6 +555,40 @@ export function partyOf(db: DatabaseSync, intentId: string): string {
   return remote ? (party ?? REMOTE_ASSISTANT) : EIDO
 }
 
+/**
+ * What an intent stands as now: the owner's edit of it, or what they had approved of it put up
+ * again, and so on to the newest. Itself when it was never replaced.
+ */
+export function newestOf(
+  db: DatabaseSync,
+  intentId: string
+): { id: string; edited: boolean } {
+  let id = intentId
+  let edited = false
+  for (;;) {
+    const next = db
+      .prepare(
+        `SELECT id, 1 AS edited FROM intents WHERE edited_from = ?
+         UNION ALL SELECT intent_id, 0 FROM altered_resends WHERE original_id = ?`
+      )
+      .get(id, id)
+    if (next === undefined) return { id, edited }
+    id = String(next["id"])
+    edited ||= next["edited"] === 1
+  }
+}
+
+/** The reason on the last step of an intent's history, or null. */
+export function lastReason(db: DatabaseSync, intentId: string): string | null {
+  return optionalText(
+    db
+      .prepare(
+        "SELECT reason FROM intent_events WHERE intent_id = ? ORDER BY audit_seq DESC LIMIT 1"
+      )
+      .get(intentId)?.["reason"]
+  )
+}
+
 /** The altered intent that this one, or the one it is an edit of, puts up again. */
 function alteredBehind(db: DatabaseSync, intentId: string): string | undefined {
   const row = db
@@ -594,27 +628,10 @@ export function remoteIntentStatus(
   party: string
 ): { state: IntentState; reason?: string; edited?: true } | undefined {
   if (party === EIDO || partyOf(db, intentId) !== party) return undefined
-  let id = intentId
-  let edited = false
-  for (;;) {
-    const next = db
-      .prepare(
-        `SELECT id, 1 AS edited FROM intents WHERE edited_from = ?
-         UNION ALL SELECT intent_id, 0 FROM altered_resends WHERE original_id = ?`
-      )
-      .get(id, id)
-    if (next === undefined) break
-    id = String(next["id"])
-    edited ||= next["edited"] === 1
-  }
+  const { id, edited } = newestOf(db, intentId)
   const intent = stored(db, id)
   if (intent === undefined) return undefined
-  const last = db
-    .prepare(
-      "SELECT reason FROM intent_events WHERE intent_id = ? ORDER BY audit_seq DESC LIMIT 1"
-    )
-    .get(id)
-  const stated = optionalText(last?.["reason"])
+  const stated = lastReason(db, id)
   // A proposal the gate let go gives no reason, so it does not say what Things or Reminders holds.
   const reason = isSettledReason(stated) ? null : stated
   return {
@@ -762,14 +779,8 @@ function domainsAsCounted(
     : { ok: false, errors: ["$.recipientDomains: only the gate sets it"] }
 }
 
-/** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
-export function propose(
-  db: DatabaseSync,
-  policy: Policy,
-  input: ProposeInput
-): ProposeResult {
-  const contextPackId = input.contextPackId ?? null
-  const documentIds = input.documentIds ?? []
+/** The proposal as it would be stored: validated, flagged, and bound to its connector. */
+function readProposal(db: DatabaseSync, input: ProposeInput): Checked {
   const rawIntent = input.intent
   const intentToValidate =
     input.sensitivity === "sensitive" &&
@@ -782,7 +793,65 @@ export function propose(
     input,
     check(withoutEmptyLists(intentToValidate))
   )
-  const checked = validated.ok ? bindConnector(db, validated) : validated
+  return validated.ok ? bindConnector(db, validated) : validated
+}
+
+/**
+ * The tier the rules and guards give a proposal, and that raised for where it came from: one that
+ * nobody asked for, that read flagged material or that has to wait is never `auto`.
+ */
+function tiersOf(
+  db: DatabaseSync,
+  policy: Policy,
+  input: ProposeInput,
+  intent: Intent
+): { base: TierDecision; escalated: TierDecision } {
+  const tiered = intentTier(db, policy, intent, input.party ?? EIDO)
+  const base: TierDecision =
+    tiered.tier !== "forbidden" &&
+    intent.kind === "messages.send" &&
+    input.messagesRefusal !== undefined
+      ? { tier: "forbidden", reason: input.messagesRefusal }
+      : tiered
+  return {
+    base,
+    escalated: escalateInjected(
+      escalateProactive(base, input.origin),
+      input.injection !== undefined || input.waits === true
+    ),
+  }
+}
+
+/**
+ * What `propose` would make of one of eido's own proposals now, for a look before anything is
+ * stored: the change as it would be, and its tier. It writes nothing.
+ */
+export function foresee(
+  db: DatabaseSync,
+  policy: Policy,
+  input: Omit<ProposeInput, "party">
+):
+  | { ok: true; intent: Intent; decision: TierDecision }
+  | { ok: false; errors: string[] } {
+  const checked = readProposal(db, input)
+  return checked.ok
+    ? {
+        ok: true,
+        intent: checked.intent,
+        decision: tiersOf(db, policy, input, checked.intent).escalated,
+      }
+    : checked
+}
+
+/** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
+export function propose(
+  db: DatabaseSync,
+  policy: Policy,
+  input: ProposeInput
+): ProposeResult {
+  const contextPackId = input.contextPackId ?? null
+  const documentIds = input.documentIds ?? []
+  const checked = readProposal(db, input)
   if (!checked.ok) {
     append(db, {
       actor: "data-plane",
@@ -800,20 +869,10 @@ export function propose(
   const party = input.party ?? EIDO
   const outside = party !== EIDO
   const result = atomically(db, () => {
-    const tiered = intentTier(db, policy, checked.intent, party)
+    const { base, escalated } = tiersOf(db, policy, input, checked.intent)
     // Whoever may only look cannot fill the owner's list either: refused before anything is stored.
-    if (outside && tiered.tier === "forbidden" && tiered.reason === "closed")
+    if (outside && base.tier === "forbidden" && base.reason === "closed")
       return undefined
-    const base: TierDecision =
-      tiered.tier !== "forbidden" &&
-      checked.intent.kind === "messages.send" &&
-      input.messagesRefusal !== undefined
-        ? { tier: "forbidden", reason: input.messagesRefusal }
-        : tiered
-    const escalated = escalateInjected(
-      escalateProactive(base, input.origin),
-      input.injection !== undefined || input.waits === true
-    )
     // Only a proposal that would wait can be let go, never one that is forbidden.
     const verdict =
       escalated.tier === "approval"

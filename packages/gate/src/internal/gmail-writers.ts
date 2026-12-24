@@ -2,6 +2,7 @@ import { validateIntent } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import MailComposer from "nodemailer/lib/mail-composer"
 import { simpleParser } from "mailparser"
+import { payloadHash } from "./canonical"
 import type { UpstreamRequest, UpstreamWriter } from "./executor"
 
 // Gmail write adapters for the executor. They hold no token: the gate's write transport adds the
@@ -569,6 +570,22 @@ export const gmailSendWriter = {
     mailIntent(request, "email.send", connector),
   inverse: noInverse,
 } satisfies UpstreamWriter
+
+/**
+ * Whether Gmail's message for an email reads back as exactly that email. The executor sends only
+ * one that does, so one that would not is refused before the owner is asked to approve it.
+ */
+export async function gmailSendsExactly(
+  intent: Extract<Intent, { kind: "email.send" }>
+): Promise<boolean> {
+  const back = await gmailSendWriter
+    .intentFromRequest(
+      await gmailSendWriter.buildRequest(intent),
+      GMAIL_CONNECTOR
+    )
+    .catch(() => undefined)
+  return back !== undefined && payloadHash(back) === payloadHash(intent)
+}
 
 /** Reply and forward requests carry only the validated signed intent. The gate fetches the
  * original message during execution, after approval, and derives MIME from its verified bytes. */

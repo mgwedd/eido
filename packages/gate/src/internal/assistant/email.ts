@@ -1,7 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
-import { GMAIL_CONNECTOR, gmailSendWriter } from "../gmail-writers"
+import { GMAIL_CONNECTOR, gmailSendsExactly } from "../gmail-writers"
 import { intentStatus, propose, recentRemoteTwin, transition } from "../intents"
-import { payloadHash } from "../canonical"
 import type { MailSender } from "../mail-senders"
 import {
   ArgumentError,
@@ -13,7 +12,7 @@ import {
 import type { Args } from "./args"
 import { plainAddress, recipientDomains } from "./email-rules"
 import type { AssistantContext, ToolResult } from "./types"
-import { holdsUnseen, withoutEmoji } from "../unseen"
+import { unseenProblem } from "../unseen"
 
 // `propose_email` (ADR 0019, decision 9): a new plain-text email from one of the owner's own
 // accounts. The owner reads all of it in eido and signs that one email, unless their access rules
@@ -59,23 +58,10 @@ export const EMAIL_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-/** Enough blank space to push text out of sight on a card. */
-const GAP = /(?:[^\S\n]*\n){6}|[^\S\n]{21}/u
-
-/** Enough stacked marks to draw over the text around them. */
-const STACKED = /\p{M}{4}/u
-
 /** Refuses text the owner would not see on the card as it is sent. */
 function visible(key: string, text: string): string {
-  const plain = withoutEmoji(text)
-  if (holdsUnseen(plain.replaceAll("\n", "")))
-    throw new ArgumentError(
-      `${key} holds a tab, a control character or an invisible one; use plain text`
-    )
-  if (STACKED.test(plain))
-    throw new ArgumentError(`${key} holds stacked marks; use plain text`)
-  if (GAP.test(plain))
-    throw new ArgumentError(`${key} holds a long run of blank space`)
+  const problem = unseenProblem(text)
+  if (problem !== undefined) throw new ArgumentError(`${key} ${problem}`)
   return text
 }
 
@@ -129,7 +115,7 @@ function draftOf(args: Args) {
 }
 
 /** The account to send from, or what to tell the assistant when there is none or it must say. */
-function chosenSender(
+export function chosenSender(
   senders: readonly MailSender[],
   account: string | undefined
 ): MailSender | ToolResult {
@@ -187,21 +173,15 @@ export async function proposeEmail(
     recipientDomains: recipientDomains(context.db, args),
     args,
   })
-  if (sender.connector === GMAIL_CONNECTOR) {
-    // The executor sends only a message that reads back as exactly what was signed, so one that
-    // would not is refused now and not after the owner approved it.
-    const written = counted()
-    const built = await gmailSendWriter.buildRequest(written)
-    const back = await gmailSendWriter
-      .intentFromRequest(built, sender.connector)
-      .catch(() => undefined)
-    if (back === undefined || payloadHash(back) !== payloadHash(written))
-      return {
-        outcome: "refused",
-        message:
-          "this text cannot be sent exactly as written; use simpler characters or shorter lines",
-      }
-  }
+  if (
+    sender.connector === GMAIL_CONNECTOR &&
+    !(await gmailSendsExactly(counted()))
+  )
+    return {
+      outcome: "refused",
+      message:
+        "this text cannot be sent exactly as written; use simpler characters or shorter lines",
+    }
   // Counted again now: nothing waits between here and storing it, so the owner's answer holds.
   const intent = counted()
   const twin = recentRemoteTwin(
