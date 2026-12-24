@@ -155,6 +155,8 @@ export function decodeAssertion(
 export type VerifiedApproval = {
   intentId: string
   nonce: string
+  /** The canonical payload the signature was checked against, and its hash. */
+  payloadJson: string
   payloadHash: string
   credentialId: string
   storedSignCount: number
@@ -293,6 +295,7 @@ export function checkApproval(
     approval: {
       intentId: intent.id,
       nonce: request.nonce,
+      payloadJson: intent.payloadJson,
       payloadHash: hash,
       credentialId: signed.credentialId,
       storedSignCount: signed.storedSignCount,
@@ -307,8 +310,8 @@ const LOST = new Error("approval lost the race")
 /**
  * Decides a checked approval in one transaction: the intent moves pending to approved only if it
  * still holds the signed nonce, the credential's counter is advanced only if it is still the one
- * checked and the credential is not revoked, the nonce is marked used and the approval row is
- * written. If anything moved since the check, nothing is written and the result is false.
+ * checked and the credential is not revoked, the nonce is marked used, and the approval row and
+ * the copy of what was signed are written. If anything moved since the check, nothing is written and the result is false.
  */
 export function commitApproval(
   db: DatabaseSync,
@@ -364,6 +367,10 @@ export function commitApprovals(
           approval.nonce,
           decidedAt
         )
+        // The bytes that were checked, not the row read again.
+        db.prepare(
+          "INSERT INTO signed_payloads (intent_id, payload_json) VALUES (?, ?)"
+        ).run(approval.intentId, approval.payloadJson)
       }
       also?.()
       return true

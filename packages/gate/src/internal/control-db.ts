@@ -396,6 +396,22 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      'mail.read.flags', 'apple.read.list_calendars', 'apple.read.list_events',
      'apple.read.list_reminder_lists', 'apple.read.list_reminders', 'files.list', 'files.read',
      'drive.list', 'drive.read', 'things.read.items.not_found', 'egress_allowed');`,
+  // What the owner signed, kept with the approval (ADR 0023), so a stored intent that is altered
+  // before it runs can be compared with it and proposed again. The copy is never changed, and goes
+  // when the write is done, when the owner discards it, or with its intent. altered_resends holds
+  // the one proposal made from an altered intent's copy; its key is what makes that once only.
+  `CREATE TABLE signed_payloads (
+     intent_id    TEXT PRIMARY KEY REFERENCES intents (id) ON DELETE CASCADE,
+     payload_json TEXT NOT NULL
+   ) STRICT;
+   CREATE TRIGGER signed_payloads_no_update BEFORE UPDATE ON signed_payloads BEGIN SELECT RAISE(ABORT, 'signed_payloads is written once'); END;
+   CREATE TRIGGER signed_payloads_done AFTER UPDATE OF state ON intents WHEN NEW.state = 'executed' BEGIN DELETE FROM signed_payloads WHERE intent_id = NEW.id; END;
+   CREATE TABLE altered_resends (
+     original_id TEXT PRIMARY KEY REFERENCES intents (id),
+     intent_id   TEXT NOT NULL UNIQUE REFERENCES intents (id)
+   ) STRICT;
+   CREATE TRIGGER altered_resends_no_update BEFORE UPDATE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;
+   CREATE TRIGGER altered_resends_no_delete BEFORE DELETE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;`,
 ]
 
 function userVersion(db: DatabaseSync): number {

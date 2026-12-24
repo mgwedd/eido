@@ -38,6 +38,7 @@ import {
   validateGateResolveRequest,
   validateGateResolveResult,
   validateGateRetryResult,
+  validateGateAlteredApproval,
   validateGateNotRunList,
   validateGateControlDenyReason,
   validateGateControlStatus,
@@ -545,6 +546,30 @@ describe("decision result and error", () => {
     expect(
       errorsOf(validateGateResolveResult({ id: "i-1", state: "approved" }))
     ).toEqual(['$.state: must be one of "executed", "failed"'])
+  })
+
+  test("an altered change always shows what it became, and bounds each text", () => {
+    const became = { payload: "{", cut: false }
+    const altered = {
+      id: "i-1",
+      kind: "email.send",
+      stoppedAt: "2026-05-01T10:00:00.000Z",
+      became,
+      resend: "no_copy",
+    }
+    expect(validateGateAlteredApproval(altered).ok).toBe(true)
+    expect(
+      errorsOf(validateGateAlteredApproval({ ...altered, became: undefined }))
+    ).not.toEqual([])
+    expect(
+      validateGateAlteredApproval({
+        ...altered,
+        approved: { payload: "x".repeat(200_001), cut: true },
+      }).ok
+    ).toBe(false)
+    expect(validateGateAlteredApproval({ ...altered, resend: "sent" }).ok).toBe(
+      false
+    )
   })
 
   test("a not-run list item needs its outcome, code and time, and the connector is optional", () => {

@@ -742,6 +742,11 @@ describe("everything else on the data-plane listener", () => {
       ["POST", "/connectors/mail/connected"],
       ["POST", "/file-roots/prepare"],
       ["POST", "/file-roots/complete"],
+      // The owner's choices about an altered change (ADR 0023): the phone listener's only.
+      ["GET", `/executions/${id}/altered`],
+      ["POST", `/executions/${id}/altered/resend`],
+      ["POST", `/executions/${id}/altered/discard`],
+      ["GET", `/intents/${id}/altered`],
       ["GET", "/"],
     ]
     for (const [method, path] of requests) {
