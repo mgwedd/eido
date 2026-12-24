@@ -79,6 +79,13 @@
             "minLength": 1,
             "maxLength": 128,
             "description": "The Things to-do a proposal is about, projected from the stored payload so the list can say which one. Sent by the phone listener only."
+          },
+          "payloadHash": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 of the stored canonical payload, for POST /intents/tap. Sent by the phone listener only."
           }
         },
         "required": ["id", "kind", "tier", "state", "origin", "createdAt"],

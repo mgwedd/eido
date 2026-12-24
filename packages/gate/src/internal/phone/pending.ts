@@ -47,20 +47,33 @@ export function displayOf(
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
- * what waits. Only the phone listener adds them: its session can already read each full payload.
+ * what waits, and the hash of each payload, which a tap on several names. Only the phone listener
+ * adds them: its session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {
   const payloads = new Map(
     db
-      .prepare("SELECT id, payload_json FROM intents WHERE state = 'pending'")
+      .prepare(
+        "SELECT id, payload_json, payload_hash FROM intents WHERE state = 'pending'"
+      )
       .all()
-      .map((row) => [String(row["id"]), String(row["payload_json"])])
+      .map((row) => [
+        String(row["id"]),
+        {
+          json: String(row["payload_json"]),
+          hash: String(row["payload_hash"]),
+        },
+      ])
   )
   return pendingIntents(db).map((summary) => {
     const payload = payloads.get(summary.id)
     return payload === undefined
       ? summary
-      : { ...summary, ...displayOf(summary.kind, payload) }
+      : {
+          ...summary,
+          ...displayOf(summary.kind, payload.json),
+          payloadHash: payload.hash,
+        }
   })
 }
