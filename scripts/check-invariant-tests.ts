@@ -322,9 +322,6 @@ export function findMissingTests(
 
 const GATE = "packages/gate/src/internal"
 
-/** The signed settings that decided access before the access rules did (ADR 0023). */
-const OLD_TABLES = /\bapproved_(?:policy|assistant_access)\b/
-
 /** What makes the old tables and seals them, and reads nothing from them. */
 const KEEPS_OLD_TABLES: readonly string[] = [
   `${GATE}/control-db.ts`,
@@ -332,8 +329,34 @@ const KEEPS_OLD_TABLES: readonly string[] = [
 ]
 
 /**
- * Whether anything could let a step or an answer go without asking the access rules: gate code
- * outside `access/` that reads the settings from before them. `files` is each source file's path,
+ * The settings that decided access before the access rules did (ADR 0023), by every name code could
+ * reach them under. `first-rules.ts` turns them into rules, and nothing else may go by them.
+ */
+const REPLACED: readonly { what: string; pattern: RegExp; gate?: true }[] = [
+  {
+    what: "a table the access rules replaced",
+    pattern:
+      /\bapproved_(?:policy|assistant_access)\b|["'`]assistant-access["'`]/,
+  },
+  {
+    what: "the assistant's old tool table or email rules",
+    pattern: /\b(?:validate)?GateAssistant(?:Access(?!\w)|EmailRules)/,
+  },
+  {
+    what: "the old settings through the code that derives the first rules",
+    pattern: /\bfrom\s+["'][^"']*\/(?:old-settings|first-rules)["']/,
+  },
+  {
+    // A connector's manifest still says which operations are forbidden. That is no access setting.
+    what: "a tier in place of the access rules",
+    pattern: /\bdefaultTier\b(?!\s*[!=]==\s*"forbidden")/,
+    gate: true,
+  },
+]
+
+/**
+ * Whether anything could let a step or an answer go without asking the access rules: code outside
+ * the gate's `access/` that reads the settings from before them. `files` is each source file's path,
  * with `/`, and its text.
  */
 export function findWaysAround(
@@ -341,11 +364,14 @@ export function findWaysAround(
 ): string[] {
   return files.flatMap(([path, text]) =>
     path.startsWith(`${GATE}/access/`) ||
-    /\.test(?:-support)?\.ts$|\/test-fixtures\.ts$/.test(path) ||
-    KEEPS_OLD_TABLES.includes(path) ||
-    !OLD_TABLES.test(text)
+    /\.test(?:-support)?\.tsx?$|\/test-fixtures\.ts$/.test(path) ||
+    KEEPS_OLD_TABLES.includes(path)
       ? []
-      : [`${path} reads a table the access rules replaced`]
+      : REPLACED.filter(
+          ({ pattern, gate }) =>
+            pattern.test(text) &&
+            (gate !== true || path.startsWith("packages/gate/"))
+        ).map(({ what }) => `${path} reads ${what}`)
   )
 }
 
@@ -365,9 +391,26 @@ export function findToolsWithoutArea(source: string): string[] {
   )
 }
 
+/** Where eido runs. `packages/schemas` only says what the old settings looked like. */
+const CAN_READ_SETTINGS = [
+  "packages/gate/src",
+  "packages/core/src",
+  "packages/ui/src",
+  "apps/web/app",
+  "apps/web/components",
+  "apps/web/lib",
+  "infra",
+]
+
 function sources(dir: string): [string, string][] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" })
-    .filter((name) => name.endsWith(".ts"))
+    .filter(
+      (name) =>
+        /\.tsx?$/.test(name) &&
+        !/(?:^|[\\/])(?:node_modules|\.next[^\\/]*|dist|coverage|test)[\\/]/.test(
+          name
+        )
+    )
     .map((name) => {
       const path = join(dir, name)
       return [
@@ -379,7 +422,7 @@ function sources(dir: string): [string, string][] {
 
 function main(): void {
   const around = [
-    ...findWaysAround(sources("packages/gate/src")),
+    ...CAN_READ_SETTINGS.flatMap((dir) => findWaysAround(sources(dir))),
     ...findToolsWithoutArea(readFileSync(`${GATE}/assistant/tools.ts`, "utf8")),
   ]
   if (around.length > 0) {
