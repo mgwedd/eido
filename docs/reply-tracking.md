@@ -64,9 +64,10 @@ After each reply sync, core prepares every open owed reply on the local model, u
 
 A text conversation is prepared the same way and holds the same fields, with these differences:
 
-- The model is given the newest 30 messages at most, not the whole conversation, and may use related mail, documents and texts.
+- The model is given the newest 30 messages at most, not the whole conversation. Related mail, documents and texts are shown to it as background, with who wrote them. Anyone can write a mail that holds the person's number, so no fact is taken from one: a number or a code in the topic, the summary, the ask or a draft must be in the conversation itself, and so must a day in a draft.
 - A draft is a short text in the tone of the owner's own messages in that conversation. One with an email greeting or sign-off, or over 600 characters, is refused. That check knows English wording only.
-- `topic` says in at most four words what the conversation is about. The topic and the summary hold no link, and no address, number or code that is not in the material.
+- `topic` says in at most four words what the conversation is about. The topic, the summary and the ask hold no address, number or code that is not in the conversation.
+- None of them, and no draft, holds a link. A bare host name ("example.com") and anything after a scheme ("tel:") count as one. So do a missing space after a full stop and a file name, which are asked for once more.
 - `subject` is null. `to` is the other person's handle, or null for a group.
 - `copyOnly` says why a draft can only be copied: `group`, or `service` when the conversation is not on iMessage or SMS.
 - Mail waits until the sent mail has been read once; texts do not.

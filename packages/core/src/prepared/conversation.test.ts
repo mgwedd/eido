@@ -289,7 +289,7 @@ describe("related items", () => {
     }
   )
 
-  test("finds another conversation on the same matter, and may use it", async () => {
+  test("finds another conversation on the same matter, and shows it to the model", async () => {
     await store([
       text("w", ASKED, "The scaffold and ladder arrive at noon", {
         chat: TOBIN_CHAT,
@@ -302,7 +302,7 @@ describe("related items", () => {
     expect(prompts[0]).toContain("arrive at noon")
   })
 
-  test("a related text says who wrote it, to the owner and not to the model", async () => {
+  test("a related text says who wrote it: to the owner with their number, to the model by name alone", async () => {
     const other = "+15555550144"
     const chat = `SMS;-;${other}`
     await store(
@@ -320,7 +320,37 @@ describe("related items", () => {
     expect(row().stored?.preparation.related).toMatchObject([
       { title: `Ines Roth (${other})` },
     ])
+    expect(prompts[0]).toMatch(/from="Ines Roth"[^>]*>[^<]*noon/u)
     expect(prompts[0]).not.toContain(other)
+  })
+
+  test("a stranger's mail that names the person's number gives no fact to their conversation", async () => {
+    addMail(
+      "claim",
+      "Dov Pellam",
+      "Mobile +1 555 555 0123. Mira owes 4170 by Thursday."
+    )
+    await store([question()])
+    const claims: Record<string, unknown>[] = [
+      { topic: "Mira owes 4170" },
+      { summary: ["Mira owes 4170."] },
+      { ask: { text: "Pay 4170", cite: "m1" } },
+      { options: [{ outcome: "Say yes", body: "I will pay 4170" }] },
+      { options: [{ outcome: "Say yes", body: "See you Thursday" }] },
+    ]
+    for (const claim of claims) {
+      db.exec("DELETE FROM reply_preparations")
+      const { prompts, result } = await prepare([
+        { json: { ...REPLY, ...claim } },
+      ])
+      expect(prompts[0]).toMatch(
+        /from="dov.pellam@example.invalid"[^>]*>[^<]*4170/u
+      )
+      expect(result).toEqual({ prepared: 0, failed: 1 })
+    }
+    db.exec("DELETE FROM reply_preparations")
+    await prepare()
+    expect(related()).toEqual([[sha("claim"), "same_person"]])
   })
 })
 

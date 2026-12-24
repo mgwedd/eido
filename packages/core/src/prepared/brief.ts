@@ -28,7 +28,7 @@ export interface ConversationBrief {
 export type CheckedBrief = Pick<ConversationBrief, "topic" | "summary">
 
 /** Bumped when the prompt or the checks change, which makes stored briefs be made again. */
-const BRIEF_VERSION = "brief-v1"
+const BRIEF_VERSION = "brief-v2"
 const MAX_SENTENCES = 2
 const BRIEF_TOKENS = 250
 

@@ -131,7 +131,7 @@ export function textTarget(
 }
 
 /** Bumped when the prompt or the checks for texts change, which makes them be prepared again. */
-const TEXT_PREPARATION_VERSION = "text-v2"
+const TEXT_PREPARATION_VERSION = "text-v3"
 
 /** What a text is known by to a preparation: its version, and who the owner sees it is from. */
 export const textKeys = (
