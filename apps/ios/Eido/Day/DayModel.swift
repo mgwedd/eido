@@ -45,21 +45,26 @@ final class DayModel {
         notRun = Loader(onRefused: refused) { try await gate.dayNotRun() }
     }
 
+    /// Every read of the day.
+    private var reads: [any Rereading] { [events, due, brief, connections, done, notRun] }
+
+    var isReading: Bool { reads.contains { $0.isLoading } }
+    /// How many of the reads have an answer to show.
+    var answers: Int { reads.filter { $0.readAt != nil }.count }
+
     /// Reads everything again.
-    func refresh() {
-        Task { await events.refresh() }
-        Task { await due.refresh() }
-        Task { await brief.refresh() }
-        Task { await connections.refresh() }
-        Task { await done.refresh() }
-        Task { await notRun.refresh() }
+    func refresh() async {
+        let reads = self.reads
+        await withTaskGroup(of: Void.self) { group in
+            for read in reads { group.addTask { await read.refresh() } }
+        }
     }
 
     /// Reads the new day once, when the one on screen is over.
     func tick(_ now: Date) {
         guard let end = events.value?.interval.end, now >= end, turnedAt != end else { return }
         turnedAt = end
-        refresh()
+        Task { await refresh() }
     }
 
     // MARK: What the line shows
@@ -96,16 +101,28 @@ final class DayModel {
         return soon.items.filter { item in item.day.map { isWanted(today.days(to: $0)) } ?? false }
     }
 
+    /// Nothing is late or due by tomorrow, and nothing waits. Only said when each of those is known:
+    /// `waits` is nil when what waits could not be read.
+    func isClear(_ now: Date, waits: Int?) -> Bool {
+        guard waits == 0, events.problem == nil, due.value != nil, due.problem == nil else { return false }
+        return dueItems(now, { $0 <= 1 }).isEmpty
+    }
+
     /// Why something is missing, with how old the rest is when an earlier answer is still shown.
-    func problem(waiting: LoadProblem?) -> String? {
-        let text = DayWords.problem([
+    func trouble(waiting: LoadProblem?) -> LoadTrouble? {
+        let why = DayWords.problem([
             (what: "The calendar", problem: events.problem), (what: "What is due", problem: due.problem),
             (what: "What waits for you", problem: waiting), (what: "The morning brief", problem: brief.problem),
             (what: "Your connections", problem: connections.problem), (what: "What eido did", problem: done.problem),
             (what: "What didn't go through", problem: notRun.problem),
         ])
-        guard let text, events.problem != nil, events.value != nil, let readAt = events.readAt else { return text }
-        return "\(text) The calendar is from \(DayWords.clock(readAt, zone))."
+        guard let why else { return nil }
+        let failed = reads.filter { $0.problem != nil }
+        let isOffline = waiting == .offline || failed.contains { $0.problem == .offline }
+        let age = failed.compactMap { $0.readAt }.min().map {
+            LoadTrouble.age(DayWords.clock($0, zone), isPart: !isOffline)
+        }
+        return LoadTrouble(text: [why, age].compactMap { $0 }.joined(separator: " "), isOffline: isOffline)
     }
 
     // MARK: The brief

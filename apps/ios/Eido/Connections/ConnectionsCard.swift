@@ -17,7 +17,7 @@ struct ConnectionsCard: View {
         Group {
             switch size {
             case .card: content
-            case .full: ScrollView { content.padding(20) }
+            case .full: ScrollView { content.padding(20) }.pullsToRead { await model.loader.refresh() }
             }
         }
         .reads(model.loader, in: session)
@@ -25,7 +25,7 @@ struct ConnectionsCard: View {
     }
 
     private var content: some View {
-        Loaded(loader: model.loader) { snapshot in
+        Loaded(loader: model.loader, rows: 4) { snapshot in
             VStack(alignment: .leading, spacing: 18) {
                 if snapshot.map.nodes.isEmpty {
                     Text("Choose what eido may read.").foregroundStyle(Palette.secondary)

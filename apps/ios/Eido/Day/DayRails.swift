@@ -153,15 +153,66 @@ private struct RunBracket: Shape {
     }
 }
 
-/// A mark on the line, in the middle of its row.
+/// A mark on the line, in the middle of its row. It grows with the text, as far as the rail has room.
 struct MarkRail<Mark: View>: View {
     @ViewBuilder let mark: Mark
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
         ZStack(alignment: .leading) {
             TrackLines(count: 1).stroke(Palette.line, style: .flow)
-            mark.frame(width: DayGrid.x(0) * 2)
+            mark.scaleEffect(min(scale, 1.8)).frame(width: DayGrid.x(0) * 2)
         }
+    }
+}
+
+/// The line ending in a filled mark: nothing more hangs on it.
+struct EndRail: View {
+    var body: some View {
+        ZStack(alignment: .leading) {
+            LastLine().stroke(Palette.line, style: .flow)
+            StateDot(state: .done).frame(width: DayGrid.x(0) * 2)
+        }
+    }
+}
+
+private struct LastLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: DayGrid.x(0), y: rect.minY))
+            path.addLine(to: CGPoint(x: DayGrid.x(0), y: rect.midY))
+        }
+    }
+}
+
+/// Holds the place of the day's events on the line while they are read for the first time.
+struct LoadingDay: View {
+    let gutter: CGFloat
+    let isSlow: Bool
+
+    private static let widths: [CGFloat] = [150, 190, 120]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Self.widths, id: \.self) { width in
+                row {
+                    HStack(spacing: 10) {
+                        PlaceholderBar(width: width)
+                        Spacer(minLength: 0)
+                        PlaceholderBar(width: 48)
+                    }
+                    .modifier(Breathing())
+                }
+            }
+            if isSlow { row { SlowWords() } }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(LoadingNote.words(isSlow: isSlow))
+    }
+
+    private func row<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        DayRow(
+            gutter: gutter, rail: { TrackLines(count: 1).stroke(Palette.line, style: .flow) }, content: content)
     }
 }
 

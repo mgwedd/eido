@@ -134,6 +134,8 @@ struct ThingRow<Leading: View, Trailing: View>: View {
                     .accessibilityHidden(true)
             }
         }
+        // Keeps large text off the line between two rows.
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([spokenState, title, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
@@ -168,19 +170,27 @@ struct ThingRows<Content: View>: View {
     }
 }
 
-/// A line that says something went wrong, with the one thing to do about it.
+/// A line that says something went wrong, with the one thing to do right under it. The broken ring
+/// carries the red and the words stay plain to read, but for a warning about safety.
 struct ProblemNote: View {
     let text: String
+    /// What to look at first, in a few words.
+    var detail: String?
+    /// Something may not be safe, so the words are red too.
+    var isWarning = false
     var action: (title: String, run: () -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                StateDot(state: .stopped)
-                Text(text).foregroundStyle(Palette.stopped)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            StateDot(state: .stopped)
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(text).foregroundStyle(isWarning ? Palette.stopped : Palette.ink)
+                    if let detail { Text(detail).font(.subheadline).foregroundStyle(Palette.muted) }
+                }
+                .accessibilityElement(children: .combine)
+                if let action { Button(action.title, action: action.run).buttonStyle(.outline) }
             }
-            .accessibilityElement(children: .combine)
-            if let action { Button(action.title, action: action.run).buttonStyle(.outline) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
