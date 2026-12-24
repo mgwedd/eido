@@ -9,6 +9,7 @@ import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
+import { InfoTip } from "@/components/info-tip"
 import {
   KEY_PATTERN,
   VENDOR_LABELS,
@@ -77,7 +78,7 @@ function KeyForm({
           aria-invalid={invalid || undefined}
         />
         <FieldDescription>
-          8–512 printable characters, no spaces. Cleared once signed.
+          Never shown again. Cleared once signed.
         </FieldDescription>
       </Field>
       <div className="flex flex-wrap gap-2">
@@ -128,17 +129,19 @@ function VendorKeys({
   return (
     <Card aria-label="Vendor keys">
       <CardHeader className="flex flex-row items-center justify-between gap-3">
-        <h3 className="font-medium">Vendor keys</h3>
+        <span className="flex items-center gap-1">
+          <h3 className="font-medium">Vendor keys</h3>
+          <InfoTip label="Where vendor keys are kept">
+            Sealed in the gate&apos;s vault. A key leaves this Mac only for the
+            vendor&apos;s own host.
+          </InfoTip>
+        </span>
         <Badge variant="outline">
           <PenLine aria-hidden />
           Signed
         </Badge>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <p className="text-sm text-muted-foreground">
-          Sealed in the gate vault. Never shown again, never leaves this Mac
-          except to the vendor&apos;s own host.
-        </p>
         <ul className="flex flex-col gap-3">
           {capabilities.vendors.map((vendor) => {
             const isSet =
