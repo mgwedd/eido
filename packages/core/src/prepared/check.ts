@@ -1,6 +1,8 @@
 import type { CoreApiReplyPreparation } from "@eido/schemas"
 import { normalize, tokenize } from "../index/text"
 import { normalizeMaterial } from "../inference/fence"
+import { digitsOf, numbersIn, shownNumbers, tellsMemory } from "../memory/told"
+import type { KnownMemories } from "../memory/types"
 import { parseAddress } from "../propose/draft-recipients"
 import { MAX_OPTIONS } from "./prompt"
 import type { ReplyPrompt } from "./prompt"
@@ -28,7 +30,6 @@ const MAX_GAPS = 20
 const GAP = /\[\[([^[\]]+)\]\]/gu
 const LINK = /\bhttps?:|\bwww\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/\S/iu
 const ADDRESS = /[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+/gu
-const NUMBER = /\d+(?:[.,:/-]\d+)*/gu
 /** Days the model may not make up. "May" and "march" are left out: they are ordinary words too. */
 const DAY_WORDS = new Set(
   "monday tuesday wednesday thursday friday saturday sunday january february april june july august september october november december tomorrow tonight".split(
@@ -75,21 +76,9 @@ const clean = (value: unknown): string | undefined =>
 const squeeze = (value: string): string =>
   normalize(value).replace(/\s+/gu, " ").trim()
 
-/** The digits of a number, so that 1,250.00 and 1250 are the same. */
-const digitsOf = (value: string): string =>
-  value.replace(/[.,]0{1,2}$/u, "").replace(/\D/gu, "")
-
-const numbersIn = (value: string): string[] =>
-  [...value.matchAll(NUMBER)].map((match) => match[0])
-
 /** Whether every number and day in `body` is in `shown`, comparing numbers by their digits. */
 function factsAreShown(body: string, shown: string): boolean {
-  const numbers = new Set(
-    numbersIn(shown).flatMap((number) => [
-      digitsOf(number),
-      ...number.split(/\D/u),
-    ])
-  )
+  const numbers = shownNumbers(shown)
   const words = new Set(tokenize(shown))
   return (
     numbersIn(body).every((number) => numbers.has(digitsOf(number))) &&
@@ -97,13 +86,18 @@ function factsAreShown(body: string, shown: string): boolean {
   )
 }
 
+/** A draft gives one of the owner's memories away. */
+export const TELLS_MEMORY = "tells_a_memory"
+
 export function checkReply(
   text: string,
   prompt: Pick<ReplyPrompt, "refs" | "shown">,
   /** The people of the thread: a body may name no other address. */
   mails: readonly Pick<ThreadMail, "from" | "to">[],
   ownerName: string,
-  form: "mail" | "text" = "mail"
+  form: "mail" | "text" = "mail",
+  /** What the owner told eido: no body may give any of it away. */
+  memories: KnownMemories["memories"] = []
 ): ReplyCheck {
   let parsed: unknown
   try {
@@ -196,6 +190,7 @@ export function checkReply(
       failures.add("address_outside_the_thread")
     if (!factsAreShown(written, allowed))
       failures.add("number_or_day_not_in_the_material")
+    if (tellsMemory(written, memories, allowed)) failures.add(TELLS_MEMORY)
   }
   if (outcomes.size < options.length) failures.add("duplicate_outcomes")
   if (bodies.size < options.length) failures.add("duplicate_bodies")

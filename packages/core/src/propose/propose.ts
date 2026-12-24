@@ -15,6 +15,7 @@ import type {
 } from "../connectors/apple/targets"
 import { renderAppleTargetsBlock } from "../context/apple-targets"
 import { assembleContext } from "../context/assemble"
+import { packParts } from "../context/pack-store"
 import {
   listMatchingReminders,
   renderRemindersBlock,
@@ -36,11 +37,24 @@ import {
 import { chooseOption } from "../choice/choose"
 import type { ChoiceOption } from "../choice/choose"
 import { PromptTooLargeError } from "../inference/errors"
-import { fence, INJECTION_REASONS, toMaterial } from "../inference/fence"
+import {
+  ESTIMATE_BOUNDARY,
+  fence,
+  INJECTION_REASONS,
+  plainContent,
+  toMaterial,
+} from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
 import type { InferenceQueue } from "../inference/queue"
 import type { ToolDef } from "../inference/types"
-import { carryAppleDetails, checkReply } from "./check"
+import {
+  NO_MEMORIES,
+  memoryBlock,
+  memoryBudget,
+  noteUsed,
+} from "../memory/prompt"
+import type { PromptMemories } from "../memory/prompt"
+import { TELLS_MEMORY, carryAppleDetails, checkReply } from "./check"
 import type { AppleUpdateTarget } from "./check"
 import { draftBounds } from "./draft-recipients"
 import { isEmailKind } from "./email-connectors"
@@ -161,6 +175,11 @@ export interface ProposeDeps {
    * Inbox, and any project or area the reply named is dropped.
    */
   things?: ThingsListReader
+  /**
+   * What the owner told eido about how they like things. It shapes what is proposed, and a draft
+   * that gives one away to somebody else is refused and written again without them.
+   */
+  memory?: PromptMemories
   /** Hears each intent the gate stored, as it does: a caller that stops the request still knows. */
   onProposed?: (intent: ProposedIntent) => void
   now?: () => Date
@@ -595,12 +614,33 @@ export async function proposeIntents(
     appleReminderIds: new Set(reminders.reminders.map((r) => r.id)),
     ...(draft === undefined ? {} : { draft }),
   }
-  const injection = injectionFlag(pack, [
+  const blocks = [
     ...input.todos,
     ...input.events,
     ...input.reminders,
     ...input.appleTargets,
-  ])
+  ]
+  const injection = injectionFlag(pack, blocks)
+  const { budgetTokens, charsPerToken } = deps.config
+  let memories =
+    deps.memory === undefined
+      ? NO_MEMORIES
+      : memoryBlock(
+          deps.memory.known(),
+          memoryBudget(budgetTokens),
+          charsPerToken
+        )
+  // Checked on the second try too, when the model no longer sees them.
+  const guarded =
+    memories.used.length === 0
+      ? context
+      : {
+          ...context,
+          memories: {
+            used: memories.used,
+            shown: `${request.text}\n${plainContent([...packParts(pack), ...blocks], ESTIMATE_BOUNDARY)}`,
+          },
+        }
   const sources = {
     contextPackId: pack.id,
     documentIds: pack.members.map((m) => m.sha256),
@@ -614,14 +654,33 @@ export async function proposeIntents(
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const retried = attempt > 0
-    const inference = buildProposalRequest(input, failures)
+    // A reply that told a memory is asked for again without any, so there is none left to tell.
+    if (failures.some(({ code }) => code === TELLS_MEMORY)) {
+      memories = NO_MEMORIES
+      failures = failures.filter(({ code }) => code !== TELLS_MEMORY)
+    }
+    const complete = async (): Promise<string> => {
+      const inference = buildProposalRequest(
+        { ...input, memories: memories.text },
+        failures
+      )
+      const { text } = await deps.queue.run("foreground", (client) =>
+        client.complete(inference)
+      )
+      return text
+    }
     let text: string
     try {
-      text = (
-        await deps.queue.run("foreground", (client) =>
-          client.complete(inference)
+      text = await complete().catch((error: unknown) => {
+        // The material and the request come first: with no room for both, the memories go.
+        if (
+          !(error instanceof PromptTooLargeError) ||
+          memories.used.length === 0
         )
-      ).text
+          throw error
+        memories = NO_MEMORIES
+        return complete()
+      })
     } catch (error) {
       if (!(error instanceof PromptTooLargeError)) throw error
       return {
@@ -632,8 +691,9 @@ export async function proposeIntents(
         reason: "prompt_too_large",
       }
     }
+    noteUsed(deps.memory, memories)
 
-    const checked = checkReply(text, context, deps.config.maxIntentsPerRequest)
+    const checked = checkReply(text, guarded, deps.config.maxIntentsPerRequest)
     failures = checked.ok ? [] : checked.failures
     if (checked.ok) {
       const chosen = checked.intents.slice(0, deps.config.maxIntentsPerRequest)

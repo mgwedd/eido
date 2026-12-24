@@ -9,7 +9,10 @@ import {
 } from "../inference/errors"
 import type { InferenceQueue } from "../inference/queue"
 import type { InferenceResult } from "../inference/types"
-import { checkReply } from "./check"
+import { NO_MEMORIES, memoryBlock, memoryBudget } from "../memory/prompt"
+import type { MemoryBlock } from "../memory/prompt"
+import type { KnownMemories } from "../memory/types"
+import { TELLS_MEMORY, checkReply } from "./check"
 import type { CheckedReply, ReplyCheck } from "./check"
 import {
   conversationTexts,
@@ -26,6 +29,7 @@ import type {
 import { findRelated, rareWords } from "./related"
 import type { RelatedItem } from "./related"
 import {
+  dropStalePreparations,
   preparationKey,
   prunePreparations,
   readPreparation,
@@ -61,6 +65,8 @@ export interface PrepareDeps {
   contextTokens: number
   /** The owner's name, for the greeting and voice of a draft. */
   ownerName: string
+  /** What the owner told eido about how they like things, read for each thread. */
+  memories?: () => KnownMemories
   now?: () => Date
 }
 
@@ -70,7 +76,13 @@ export interface PrepareRun {
 }
 
 type Generated =
-  | { ok: true; reply: CheckedReply; prompt: ReplyPrompt }
+  | {
+      ok: true
+      reply: CheckedReply
+      prompt: ReplyPrompt
+      /** The memories the reply was written with. */
+      memories: MemoryBlock["used"]
+    }
   | { ok: false; reason: FailureReason }
 
 /** What one preparation is written from, and how its prompt is built and its answer checked. */
@@ -81,24 +93,39 @@ interface Material {
   /** The mails or texts it is written from. */
   sources: readonly string[]
   build: (options: ReplyPromptOptions) => ReplyPrompt
-  check: (text: string, prompt: ReplyPrompt) => ReplyCheck
+  check: (
+    text: string,
+    prompt: ReplyPrompt,
+    memories: MemoryBlock["used"]
+  ) => ReplyCheck
 }
 
-/** At most two model calls. A cut reply is asked for shorter, a cut prompt sent smaller. */
+const budgetFor = (deps: PrepareDeps): number =>
+  Math.min(MAX_BUDGET_TOKENS, Math.floor(deps.contextTokens / 2))
+
+/**
+ * At most two model calls. A cut reply is asked for shorter, a cut prompt sent smaller. A smaller
+ * prompt goes without the memories, and so does the second try when the first gave one away: then
+ * there is none left to tell. It is held to them all the same.
+ */
 async function generate(
   deps: PrepareDeps,
   material: Material,
+  given: MemoryBlock,
   signal: AbortSignal
 ): Promise<Generated> {
-  let budgetTokens = Math.min(
-    MAX_BUDGET_TOKENS,
-    Math.floor(deps.contextTokens / 2)
-  )
+  let budgetTokens = budgetFor(deps)
+  let memories = given
   let short = false
   let refused: readonly string[] = []
   let reason: FailureReason = "cut_short"
   for (let call = 0; call < MAX_CALLS; call++) {
-    const prompt = material.build({ budgetTokens, short, refused })
+    const prompt = material.build({
+      budgetTokens,
+      short,
+      refused,
+      memories,
+    })
     let result: InferenceResult | undefined
     try {
       result = await deps.queue.run(
@@ -111,6 +138,7 @@ async function generate(
     }
     if (result === undefined || result.truncationSuspected) {
       budgetTokens = Math.floor(budgetTokens / 2)
+      memories = NO_MEMORIES
       reason = "cut_short"
       continue
     }
@@ -119,9 +147,16 @@ async function generate(
       reason = "cut_short"
       continue
     }
-    const checked = material.check(result.text, prompt)
-    if (checked.ok) return { ok: true, reply: checked.reply, prompt }
-    refused = checked.failures
+    const checked = material.check(result.text, prompt, given.used)
+    if (checked.ok)
+      return {
+        ok: true,
+        reply: checked.reply,
+        prompt,
+        memories: memories.used,
+      }
+    if (checked.failures.includes(TELLS_MEMORY)) memories = NO_MEMORIES
+    refused = checked.failures.filter((failure) => failure !== TELLS_MEMORY)
     reason = "refused_by_checks"
   }
   return { ok: false, reason }
@@ -178,7 +213,8 @@ function mailJob(deps: PrepareDeps, thread: OwedThread): Job {
         related,
         sources: mails.map((mail) => mail.sha256),
         build: (options) => buildReplyPrompt(input, options),
-        check: (text, prompt) => checkReply(text, prompt, mails, ownerName),
+        check: (text, prompt, memories) =>
+          checkReply(text, prompt, mails, ownerName, "mail", memories),
       }
     },
   }
@@ -217,13 +253,14 @@ function conversationJob(deps: PrepareDeps, thread: OwedThread): Job {
         related,
         sources: texts.map(({ sha256 }) => sha256),
         build: (options) => buildTextPrompt(input, options),
-        check: (text, prompt) =>
+        check: (text, prompt, memories) =>
           checkReply(
             text,
             prompt,
             texts.map(({ sender }) => ({ from: sender ?? "", to: [] })),
             ownerName,
-            "text"
+            "text",
+            memories
           ),
       }
     },
@@ -234,13 +271,14 @@ async function prepareThread(
   deps: PrepareDeps,
   ref: string,
   material: Material,
+  memories: MemoryBlock,
   ids: { key: string; fingerprint: string },
   signal: AbortSignal
 ): Promise<FailureReason | undefined> {
   const { related } = material
   let generated: Generated
   try {
-    generated = await generate(deps, material, signal)
+    generated = await generate(deps, material, memories, signal)
   } catch (error) {
     // The model being away or core stopping says nothing about this thread.
     const own =
@@ -270,7 +308,11 @@ async function prepareThread(
     deps.db,
     ref,
     { preparation, injectionReasons, ...ids },
-    [...material.sources, ...related.map((item) => item.documentId)]
+    [...material.sources, ...related.map((item) => item.documentId)],
+    {
+      used: generated.memories,
+      known: deps.memories ?? (() => ({ memories: [] })),
+    }
   )
   return undefined
 }
@@ -292,6 +334,8 @@ export async function prepareReplies(
     db,
     threads.map((thread) => thread.ref)
   )
+  if (deps.memories !== undefined)
+    await dropStalePreparations(db, deps.memories())
   for (const thread of threads) {
     if (run.prepared + run.failed >= MAX_THREADS_PER_RUN) break
     const conversation = isConversation(thread.key)
@@ -304,7 +348,14 @@ export async function prepareReplies(
       ? conversationJob(deps, thread)
       : mailJob(deps, thread)
     const { fingerprint } = job
-    const ids = { key: preparationKey(fingerprint, deps.modelId), fingerprint }
+    const memories =
+      deps.memories === undefined
+        ? NO_MEMORIES
+        : memoryBlock(deps.memories(), memoryBudget(budgetFor(deps)))
+    const ids = {
+      key: preparationKey(fingerprint, deps.modelId, memories.used),
+      fingerprint,
+    }
     const { stored, failure } = readPreparation(db, thread.ref)
     if (stored?.key === ids.key) continue
     if (
@@ -315,7 +366,14 @@ export async function prepareReplies(
     const reason =
       job.material === undefined
         ? "no_reply_address"
-        : await prepareThread(deps, thread.ref, job.material(), ids, signal)
+        : await prepareThread(
+            deps,
+            thread.ref,
+            job.material(),
+            memories,
+            ids,
+            signal
+          )
     if (reason === undefined) run.prepared += 1
     else {
       await writeFailure(db, thread.ref, { ...ids, reason }, now())

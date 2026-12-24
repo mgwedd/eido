@@ -1,6 +1,7 @@
 import type { ProposalOutcome } from "../api/proposal-route"
 import { formatCount } from "./answer"
 import { CHAT_COVERAGE_LABEL } from "./chat"
+import type { PromptMemories } from "../memory/prompt"
 import type { AskProposer, AskResult } from "./types"
 
 // The propose route of a routed Ask turn (#1295): the owner asked for a change. The turn hands the
@@ -72,9 +73,13 @@ export function proposeAnswer(outcome: ProposalOutcome): {
  */
 export async function proposeTurn(
   question: string,
-  propose: AskProposer
+  propose: AskProposer,
+  options: { signal?: AbortSignal; memory?: PromptMemories } = {}
 ): Promise<AskResult> {
-  const outcome = await propose(question)
+  const { signal, memory } = options
+  const outcome = await (memory === undefined
+    ? propose(question, signal)
+    : propose(question, signal, memory))
   const { status, answer, reason } = proposeAnswer(outcome)
   return {
     status,

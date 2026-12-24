@@ -1,6 +1,8 @@
 import { validateIntentResult } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import { ID_DEPENDENT_THINGS_KINDS } from "../context/tools"
+import { tellsMemory } from "../memory/told"
+import type { KnownMemories } from "../memory/types"
 import { parseAddress } from "./draft-recipients"
 import type { DraftBounds } from "./draft-recipients"
 import type { ProposalFailure, ReferableMessage } from "./prompt"
@@ -41,6 +43,11 @@ export interface CheckContext {
    * no bcc, and reply only to the seed message.
    */
   draft?: DraftBounds
+  /**
+   * What the prompt held of the owner's memories, and what else the model was shown: no text that
+   * goes to somebody else may give one away (ADR 0026).
+   */
+  memories?: { used: KnownMemories["memories"]; shown: string }
 }
 
 /** An Apple event offered for `apple.event_update`, as the Events block showed it. */
@@ -53,6 +60,9 @@ export interface AppleUpdateTarget {
   /** When the calendar last saw the event change: the Helper refuses the update if it changed since. */
   modifiedAt: string
 }
+
+/** A text for somebody else gives one of the owner's memories away. */
+export const TELLS_MEMORY = "tells_a_memory"
 
 /** Args that name a message by its connector id. */
 const MESSAGE_ID_FIELDS = ["messageId", "inReplyToMessageId"] as const
@@ -227,6 +237,38 @@ function draftFailures(
   return failures
 }
 
+/** The args of an intent that other people read, by kind: mail, messages and invitations. */
+const READ_BY_OTHERS: Partial<Record<Intent["kind"], readonly string[]>> = {
+  "email.draft": ["subject", "body"],
+  "email.send": ["subject", "body"],
+  "email.reply": ["body"],
+  "email.forward": ["note"],
+  "messages.send": ["text"],
+  "calendar.create": ["title", "location", "description"],
+  "calendar.edit": ["title", "location", "description"],
+}
+
+function memoryFailures(
+  intent: Intent,
+  at: string,
+  { used, shown }: NonNullable<CheckContext["memories"]>
+): ProposalFailure[] {
+  // Without guests an event is the owner's own. An edit may be of one that has guests already.
+  if (intent.kind === "calendar.create" && !intent.args.guests?.length)
+    return []
+  const args: Record<string, unknown> = { ...intent.args }
+  // Whoever it goes to may be greeted by name.
+  const known = [shown, args["to"], args["cc"], args["guests"]]
+    .flat()
+    .join("\n")
+  return (READ_BY_OTHERS[intent.kind] ?? []).flatMap((field) => {
+    const text = args[field]
+    return typeof text === "string" && tellsMemory(text, used, known)
+      ? [{ code: TELLS_MEMORY, path: `${at}.args.${field}` }]
+      : []
+  })
+}
+
 /**
  * Parse and check one model reply: the whole reply against the intent-result schema, then, for the
  * first `maxIntents` intents (the caller drops the rest), that each kind was offered and that every
@@ -276,6 +318,9 @@ export function checkReply(
       ...(context.draft === undefined
         ? []
         : draftFailures(intent, at, context.draft)),
+      ...(context.memories === undefined
+        ? []
+        : memoryFailures(intent, at, context.memories)),
     ]
   })
   return failures.length === 0 ? { ok: true, intents } : { ok: false, failures }

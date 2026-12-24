@@ -4,9 +4,11 @@ import type {
   MaterialSource,
   PromptPart,
 } from "../inference/fence"
+import { NO_MEMORIES } from "../memory/prompt"
 import type { ConversationText, TextTarget } from "./conversation"
 import {
   THREAD_SHARE,
+  memoryLines,
   newestThatFit,
   relatedBlocks,
   replyPrompt,
@@ -82,9 +84,10 @@ export function buildTextPrompt(
     "The newest messages of the conversation:",
     ...blocks.flatMap((block) => ["\n\n", block]),
   ]
+  const memories = options.memories ?? NO_MEMORIES
   const related = relatedBlocks(
     input.related,
-    options.budgetTokens - tokensOf(parts),
+    options.budgetTokens - tokensOf([...parts, memories.text]),
     RELATED_SOURCES
   )
   if (related.length > 0)
@@ -97,6 +100,7 @@ export function buildTextPrompt(
     [
       "",
       "",
+      ...memoryLines(memories),
       `The owner is ${input.ownerName === "" ? "the person these messages were sent to" : input.ownerName}.`,
       ...(target.copyOnly === "group"
         ? ["This is a group conversation; the message goes to everyone in it."]
@@ -115,5 +119,6 @@ export function buildTextPrompt(
     refs: new Map(kept.map(({ ref, item }) => [ref, item])),
     reasons: [],
     short: options.short,
+    memories,
   })
 }
