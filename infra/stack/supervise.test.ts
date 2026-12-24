@@ -10,6 +10,7 @@ import {
   STOP_GRACE_MS,
   stopRecord,
   waitReady,
+  WEB_STOP_GRACE_MS,
   type Clock,
   type Launched,
   type PidRecord,
@@ -224,6 +225,13 @@ describe("stopRecord", () => {
     expect(await stopRecord(record, w.deps)).toBe("killed")
     expect(w.signals).toEqual(["SIGTERM -500", "SIGKILL -500"])
     expect(w.clock.now()).toBeGreaterThanOrEqual(STOP_GRACE_MS)
+  })
+
+  it("does not wait long for web, which only waits for connections nobody uses", async () => {
+    const w = world({ args: "node ./src/main.ts" })
+    expect(await stopRecord({ ...record, name: "web" }, w.deps)).toBe("killed")
+    expect(w.clock.now()).toBeGreaterThanOrEqual(WEB_STOP_GRACE_MS)
+    expect(w.clock.now()).toBeLessThan(STOP_GRACE_MS)
   })
 
   it("leaves alone a pid that now runs something else", async () => {

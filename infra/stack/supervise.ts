@@ -150,6 +150,11 @@ export type StopDeps = {
 }
 
 export const STOP_GRACE_MS = 10_000
+/**
+ * Next waits for every open connection when it is asked to stop, also for one a browser opened ahead
+ * and never used. It holds nothing that could be lost, so nobody waits long for it.
+ */
+export const WEB_STOP_GRACE_MS = 2_000
 
 export type StopOutcome = "stopped" | "killed" | "not running" | "not ours"
 
@@ -196,7 +201,8 @@ export async function stopRecord(
   } else {
     deps.signalGroup?.(record.pid, "SIGTERM")
   }
-  if (await waitGone(record.pid, deps, STOP_GRACE_MS)) return "stopped"
+  const grace = record.name === "web" ? WEB_STOP_GRACE_MS : STOP_GRACE_MS
+  if (await waitGone(record.pid, deps, grace)) return "stopped"
   if (deps.control !== undefined) {
     await deps.control.kill(record.pid)
   } else {
