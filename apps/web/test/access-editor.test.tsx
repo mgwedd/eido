@@ -562,10 +562,10 @@ describe("the sentence", () => {
   test("a kind anyone can be says so, and never gets more than the area", async () => {
     render(undefined, { start: { thing: "area:email", party: "claude" } })
     await pickIn("who", "Someone I’ve never written to")
-    const tip = button("About this kind of sender")
+    click(button("About this kind of sender"))
+    await settle()
     expect(
-      document.getElementById(tip.getAttribute("aria-describedby") ?? "")
-        ?.textContent
+      document.querySelector('[data-slot="popover-content"]')?.textContent
     ).toBe(
       "Anyone can be this, so it only takes away. It never gets more than the area gives."
     )

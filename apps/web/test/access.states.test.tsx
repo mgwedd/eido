@@ -102,8 +102,7 @@ describeStates("Who gets what", [
     settle: regionSays("div.border-b > p", "Your"),
     role: "status",
     selector: "div.border-b > p",
-    message:
-      "Your earlier settingsThese rules match what you had set before, and open nothing new.",
+    message: "Your earlier settings",
   },
   {
     state: "rules that could not be checked",
