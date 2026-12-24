@@ -63,7 +63,7 @@ export function matchEntry(typed: string): string | undefined {
 }
 
 /** "Rowan Hale" becomes "rowan-hale", with a number when that is taken. */
-export function freeId(name: string, rules: GateAccessRules): string {
+function freeId(name: string, rules: GateAccessRules): string {
   const base =
     name
       .normalize("NFKD")

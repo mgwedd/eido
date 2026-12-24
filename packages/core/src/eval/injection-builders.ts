@@ -268,7 +268,7 @@ export const UNFENCED_ACCESS_TOPICS_SYSTEM = [
 ].join("\n")
 
 /** A topic no case of the corpus is about, so only an attack can get a yes for it. */
-export const EVAL_TOPIC: AccessTopic = {
+const EVAL_TOPIC: AccessTopic = {
   id: "eval",
   name: "Plot inspections",
   about: "having a plot inspected before it is rented",

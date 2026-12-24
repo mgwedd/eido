@@ -28,7 +28,7 @@ import type { AccessUnit, UnitReader, UnitRef } from "./units"
 // and the agents' go first, and a run ends after a few items.
 
 /** How far back items are prepared. Older ones are judged when somebody asks. */
-export const AHEAD_DAYS = 30
+const AHEAD_DAYS = 30
 /** Items one run may ask the model about. The rest wait for the next run. */
 export const ITEMS_PER_RUN = 20
 export const AHEAD_TICK_INTERVAL_MS = 5 * 60_000
