@@ -47,13 +47,19 @@ enum WaitingQueue {
         return ApprovalWords.describe(item.kind)
     }
 
+    /// The kinds whose title from the gate already says what it does: "Email to ada@example.com".
+    private static func saysAction(_ item: WaitingItem) -> Bool {
+        item.title?.isEmpty == false
+            && ["email.", "file.", "messages.", "confirm."].contains { item.kind.hasPrefix($0) }
+    }
+
     /// The line under it. A subtitle the gate wrote stands in place of the wait.
     static func detail(_ item: WaitingItem, todo: ApprovalTodo?, now: Date) -> String {
         let does = ApprovalWords.describe(item.kind)
         var parts: [String] = []
         if let subtitle = item.subtitle {
             parts.append(ApprovalText.line(subtitle))
-        } else if name(item, todo: todo) != does {
+        } else if !saysAction(item), name(item, todo: todo) != does {
             parts.append(does)
         }
         if let settled = todo?.settled { parts.append(settled) }
