@@ -5,7 +5,8 @@ import type {
   GateMailSortListSaved,
   Intent,
 } from "@eido/schemas"
-import { canonicalize, hashCanonicalString } from "../canonical"
+import { append } from "../audit"
+import { canonicalize, hashCanonicalString, payloadHash } from "../canonical"
 import { intentBindings } from "../connectors"
 import { changeProblem, unseenProblem } from "./change"
 
@@ -45,7 +46,32 @@ export function sorts(db: DatabaseSync, connector: string): boolean {
 const countOf = (list: GateMailSortList) =>
   list.groups.reduce((sum, group) => sum + group.messages.length, 0)
 
-/** Stores a checked list; the same list again is the same row, kept as if it were new. */
+/** Lists that no batch names yet; core saves one a moment before it proposes the batch. */
+const KEPT_UNNAMED = 8
+
+// A payload that is no JSON any more keeps no list; it could not run either.
+const UNNAMED = `sha256 NOT IN (
+  SELECT needed.sha256 FROM (
+    SELECT CASE WHEN json_valid(i.payload_json)
+                THEN json_extract(i.payload_json, '$.args.listSha256') END AS sha256
+    FROM intents i LEFT JOIN mail_sort_runs r ON r.intent_id = i.id
+    WHERE i.kind = 'email.sort'
+      AND CASE WHEN r.intent_id IS NULL
+               THEN i.state IN ('proposed', 'pending', 'approved')
+               ELSE r.counts_json IS NULL END
+  ) needed WHERE needed.sha256 IS NOT NULL)`
+
+/** Drops the lists saved up to `until` that no waiting, running or undoable batch names. */
+export function dropLists(db: DatabaseSync, until: Date): void {
+  db.prepare(
+    `DELETE FROM mail_sort_lists WHERE saved_at <= ? AND ${UNNAMED}`
+  ).run(until.toISOString())
+}
+
+/**
+ * Stores a checked list; the same list again is the same row, kept as if it were new. A list can be
+ * 5 MiB, so only the newest few that no batch names stay.
+ */
 export function saveList(
   db: DatabaseSync,
   list: GateMailSortList,
@@ -57,7 +83,19 @@ export function saveList(
     `INSERT INTO mail_sort_lists (sha256, list_json, saved_at) VALUES (?, ?, ?)
      ON CONFLICT (sha256) DO UPDATE SET list_json = excluded.list_json, saved_at = excluded.saved_at`
   ).run(listSha256, json, now.toISOString())
-  return { listSha256, count: countOf(list) }
+  db.prepare(
+    `DELETE FROM mail_sort_lists WHERE sha256 IN (
+       SELECT sha256 FROM mail_sort_lists WHERE ${UNNAMED}
+       ORDER BY saved_at DESC, rowid DESC LIMIT -1 OFFSET ?)`
+  ).run(KEPT_UNNAMED)
+  const count = countOf(list)
+  append(db, {
+    actor: "data-plane",
+    action: "mail.sort.list_saved",
+    target: list.connector,
+    detailHash: payloadHash({ list_sha256: listSha256, count }),
+  })
+  return { listSha256, count }
 }
 
 /** The stored text, when it still is what its hash says. */

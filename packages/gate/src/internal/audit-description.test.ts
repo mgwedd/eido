@@ -132,6 +132,12 @@ describe("describeTransition", () => {
       "Already done in Apple Reminders, so eido let it go",
     ],
     [
+      "rejected",
+      "system",
+      "sort_replaced",
+      "Replaced by a newer choice of what to clear",
+    ],
+    [
       "executed",
       "approver",
       "owner_resolved_happened",

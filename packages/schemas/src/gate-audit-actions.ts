@@ -63,6 +63,7 @@ const LABELS = {
   "intent.edit_refused": "Your edit was refused",
   "intent.invalid": "Refused a suggestion that was not valid",
   "intent.undo": "Undid a change",
+  "mail.sort.list_saved": "Noted which emails you may clear",
   "mail.sort.stopped": "You stopped clearing your inbox",
   "files.create.requested": "Started creating a file",
   "files.create.done": "Created a file",

@@ -15,10 +15,11 @@ import {
 import type { GateMailSortList } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { issueNonce } from "../approvals"
+import { verifyChain } from "../audit"
 import { createExecutor, writerLookup } from "../executor"
 import { close, createGateServer, listen, MAX_BODY_BYTES } from "../http"
 import type { GateRequest, Handler, Reply } from "../http"
-import { editIntent, propose } from "../intents"
+import { editIntent, intentHistory, propose } from "../intents"
 import type { ProposeInput } from "../intents"
 import { phoneHandler } from "../phone-routes"
 import { kindTier } from "../policy"
@@ -39,6 +40,7 @@ import { loadPolicy } from "../policy"
 import { batchApprovalChallenge } from "../webauthn"
 import { fakeMailbox, lost, never } from "./fake-mailbox.test-support"
 import type { FakeMailbox } from "./fake-mailbox.test-support"
+import { saveList } from "./lists"
 import { MAX_LIST_BYTES } from "./routes"
 import type { MailSorts } from "./run"
 import {
@@ -158,6 +160,22 @@ function decide(id: string): Promise<Reply> {
   })
 }
 
+/** The stored intent of a batch. */
+const payload = (id: string) => {
+  const row = w.db
+    .prepare("SELECT payload_json FROM intents WHERE id = ?")
+    .get(id)
+  return JSON.parse(String(row?.["payload_json"])) as {
+    kind: string
+    connector: string
+    args: {
+      listSha256: string
+      count: number
+      groups: { name: string; count: number; change: unknown }[]
+    }
+  }
+}
+
 describe("POST /mail/sort/lists", () => {
   const post = (list: unknown) => send(data, "POST", "/mail/sort/lists", list)
   const list = () => listOf(w.box, twoGroups(45, 5))
@@ -231,6 +249,36 @@ describe("POST /mail/sort/lists", () => {
     )
   })
 
+  it("keeps the newest few that no batch names, and every one that is named", async () => {
+    const save = (n: number) =>
+      saveList(
+        w.db,
+        listOf(w.box, [{ name: "A", ids: ids(0, n), change: NEWS }]),
+        new Date(w.now.at.getTime() + n)
+      ).listSha256
+    // The oldest two are named: one waits for the owner, the other for its mailbox.
+    const named = [
+      approved(w, [{ name: "A", ids: ids(30, 40), change: NEWS }]),
+      proposed(w, [{ name: "A", ids: ids(20, 40), change: NEWS }]),
+    ].map((id) => payload(id).args.listSha256)
+    const saved = Array.from({ length: 12 }, (_, n) => save(n + 1))
+    // Saved again, so it is the newest.
+    const again = save(20)
+    const kept = w.db
+      .prepare("SELECT sha256 FROM mail_sort_lists")
+      .all()
+      .map((row) => String(row["sha256"]))
+    expect(kept.sort()).toEqual([...named, ...saved.slice(-7), again].sort())
+  })
+
+  it("notes each one in the log by its hash and its count", async () => {
+    await post(list())
+    expect(
+      auditRows(w.db).filter((row) => row.action === "mail.sort.list_saved")
+    ).toMatchObject([{ actor: "data-plane", target: "mail" }])
+    expect(loggedText(w.db)).not.toMatch(/example\.com|"m\d+"/)
+  })
+
   it("takes 20,000 messages over the socket, while other routes keep 1 MiB", async () => {
     const dir = mkdtempSync(join(tmpdir(), "eido-sort-"))
     const socketPath = socketAddress(dir, "gate.sock")
@@ -277,20 +325,6 @@ describe("POST /mail/sort/lists", () => {
 })
 
 describe("proposing a batch", () => {
-  const payload = (id: string) => {
-    const row = w.db
-      .prepare("SELECT payload_json FROM intents WHERE id = ?")
-      .get(id)
-    return JSON.parse(String(row?.["payload_json"])) as {
-      kind: string
-      connector: string
-      args: {
-        listSha256: string
-        count: number
-        groups: { name: string; count: number; change: unknown }[]
-      }
-    }
-  }
   const again = (input: Partial<ProposeInput>) =>
     propose(w.db, w.s.policy, {
       intent: payload(proposed(w, twoGroups(45, 5))),
@@ -408,6 +442,56 @@ describe("proposing a batch", () => {
       code: "invalid_payload",
       errors: [`$.args.groups[1].name: ${problem}`],
     })
+  })
+
+  it("lets the older one for the same mailbox go, and no other", async () => {
+    const elsewhere = proposed(
+      w,
+      [{ name: "C", ids: ids(0, 20), change: RECEIPTS }],
+      other
+    )
+    const signed = approved(w, [{ name: "A", ids: ids(0, 5), change: NEWS }])
+    const older = proposed(w, twoGroups(45, 5))
+    const opened = issueNonce(w.db, older)
+    if (!opened.ok) throw new Error(opened.code)
+    const newer = proposed(w, twoGroups(45, 6))
+    expect(
+      [elsewhere, signed, older, newer].map((id) => intentState(w, id))
+    ).toEqual(["pending", "approved", "rejected", "pending"])
+    expect(intentHistory(w.db, older)?.at(-1)).toMatchObject({
+      to: "rejected",
+      actor: "system",
+      reason: "sort_replaced",
+    })
+    expect(verifyChain(w.db).ok).toBe(true)
+    // Its card may still be open; signing it does nothing any more.
+    const late = await send(phone, "POST", `/approvals/${older}/decision`, {
+      decision: "approved",
+      intentId: older,
+      nonce: opened.nonce,
+      assertion: assertion(
+        auth,
+        deviceChallenge(opened.payloadHash, older, opened.nonce)
+      ),
+    })
+    expect(late.status).toBe(409)
+    expect(w.box.calls.apply).toEqual([])
+  })
+
+  it("keeps one waiting list for a mailbox however often it is asked", () => {
+    for (let n = 5; n < 25; n++)
+      proposed(w, [{ name: "A", ids: ids(0, n), change: NEWS }])
+    expect(
+      w.db
+        .prepare("SELECT COUNT(*) AS n FROM intents WHERE state = 'pending'")
+        .get()
+    ).toEqual({ n: 1 })
+    // The waiting one and the newest few that nothing names.
+    expect(
+      Number(
+        w.db.prepare("SELECT COUNT(*) AS n FROM mail_sort_lists").get()?.["n"]
+      )
+    ).toBeLessThanOrEqual(9)
   })
 
   it("cannot be edited, and stays as it was", () => {

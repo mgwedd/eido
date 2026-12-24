@@ -44,6 +44,7 @@ import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
 import { sortProblem } from "./mail-sort/lists"
 import { isSettledReason } from "./settled-reasons"
+import type { SettledReason } from "./settled-reasons"
 import { atomically } from "./transaction"
 
 // Intents: the only door through which the data plane can cause an external write. The gate
@@ -486,6 +487,30 @@ function sortAsListed(
       ? "$.kind: only the owner can ask for this"
       : sortProblem(db, checked.intent)
   return problem === undefined ? checked : { ok: false, errors: [problem] }
+}
+
+/**
+ * Lets the older waiting batches of a connector go when a new one takes their place: the owner chose
+ * again what to clear. Each names a list of up to 5 MiB, so one waits per connector and no more. Not
+ * held back after its card was opened, as in settled.ts, since the owner has a new card.
+ */
+function replaceSort(
+  db: DatabaseSync,
+  { intent }: Extract<Checked, { ok: true }>,
+  id: string
+): void {
+  if (intent.kind !== "email.sort") return
+  const older = db
+    .prepare(
+      `SELECT id FROM intents WHERE kind = 'email.sort' AND state = 'pending' AND id <> ?
+         AND CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.connector') END = ?`
+    )
+    .all(id, intent.connector)
+  for (const row of older)
+    decidePending(db, String(row["id"]), "rejected", "system", {
+      reason: "sort_replaced" satisfies SettledReason,
+    })
 }
 
 type NewIntent = {
@@ -955,6 +980,7 @@ export function propose(
         }),
       })
     applyTier(db, id, decision)
+    if (decision.tier === "approval") replaceSort(db, checked, id)
     return {
       id,
       decision,

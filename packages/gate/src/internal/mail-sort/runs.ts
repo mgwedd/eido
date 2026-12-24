@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { GateMailSortStatus } from "@eido/schemas"
 import { parse } from "../execution-record"
+import { dropLists } from "./lists"
 import type { SortBefore, SortSkip } from "./types"
 
 // What the control database remembers of a batch: one row for the run, and one for each message it
@@ -297,17 +298,5 @@ export function prune(
     ).run(JSON.stringify(counts), id)
     db.prepare("DELETE FROM mail_sort_items WHERE intent_id = ?").run(id)
   }
-  // A payload that is no JSON any more keeps no list; it could not run either.
-  db.prepare(
-    `DELETE FROM mail_sort_lists WHERE saved_at <= ? AND sha256 NOT IN (
-       SELECT needed.sha256 FROM (
-         SELECT CASE WHEN json_valid(i.payload_json)
-                     THEN json_extract(i.payload_json, '$.args.listSha256') END AS sha256
-         FROM intents i LEFT JOIN mail_sort_runs r ON r.intent_id = i.id
-         WHERE i.kind = 'email.sort'
-           AND CASE WHEN r.intent_id IS NULL
-                    THEN i.state IN ('proposed', 'pending', 'approved')
-                    ELSE r.counts_json IS NULL END
-       ) needed WHERE needed.sha256 IS NOT NULL)`
-  ).run(new Date(now.getTime() - DAY_MS).toISOString())
+  dropLists(db, new Date(now.getTime() - DAY_MS))
 }
