@@ -10,6 +10,7 @@ import type {
   AccessDecision,
   AccessFacts,
   AccessTopicMatches,
+  GateAccessGroup,
 } from "@eido/schemas"
 import { decideItem, NOBODY } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
@@ -95,8 +96,14 @@ export function showItem(
   }
 }
 
-/** The areas where an item has a sender, so where a line for someone can speak of it. */
+/** The areas where an item says who sent it, so where a line for someone can speak of it. */
 const SENT: readonly AccessArea[] = ["email", "texts"]
+
+/** Whether a line for a group can speak of an item there. An event with guests may be anyone's. */
+const counts = (kind: GateAccessGroup["kind"], area: AccessArea): boolean =>
+  SENT.includes(area) ||
+  kind === "topic" ||
+  (kind === "sender" && area === "calendar")
 
 /**
  * Every reading the party could get in an area: of all of it first, then of what each line in
@@ -107,14 +114,12 @@ export function readings(
   area: AccessArea
 ): [AccessDecision, ...AccessDecision[]] {
   const { layers } = access()
-  const topics = new Set(
+  const groups = new Set(
     layers
       .flatMap((layer) => layer.groups)
-      .filter((group) => group.kind === "topic")
+      .filter((group) => counts(group.kind, area))
       .map((group) => group.id)
   )
-  const speaks = (ids: readonly string[]) =>
-    SENT.includes(area) || ids.every((id) => topics.has(id))
   const lines = layers
     .flatMap((layer) => layer.lines)
     .filter((line) => line.party === party && line.see !== undefined)
@@ -127,11 +132,11 @@ export function readings(
       if (
         parsed?.kind !== "group" ||
         (parsed.area !== undefined && parsed.area !== area) ||
-        !speaks(parsed.ids)
+        !parsed.ids.every((id) => groups.has(id))
       )
         return []
-      const groups = parsed.ids.map((id) => ({ id, sure: 100 }))
-      return [decide(layers, { area, groups }, party)]
+      const matches = parsed.ids.map((id) => ({ id, sure: 100 }))
+      return [decide(layers, { area, groups: matches }, party)]
     }),
   ]
 }
