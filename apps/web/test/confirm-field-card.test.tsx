@@ -165,7 +165,7 @@ describe("confirmFieldIntent API", () => {
     const res = await confirmFieldIntent("i1", 1, "f1")
     expect(res).toEqual({
       ok: false,
-      message: "Extraction confirmation failed (502)",
+      message: "Eido could not save this (502).",
     })
   })
 
@@ -177,7 +177,7 @@ describe("confirmFieldIntent API", () => {
     const res = await confirmFieldIntent("i1", 1, "f1")
     expect(res).toEqual({
       ok: false,
-      message: "Could not reach Core API",
+      message: "No connection to your Mac.",
     })
   })
 
@@ -194,7 +194,7 @@ describe("confirmFieldIntent API", () => {
     const res = await confirmFieldIntent("i1", 1, "f1")
     expect(res).toEqual({
       ok: false,
-      message: "Gate decision failed (500)",
+      message: "Eido could not do this (500).",
     })
   })
 
@@ -211,7 +211,7 @@ describe("confirmFieldIntent API", () => {
     const res = await confirmFieldIntent("i1", 1, "f1")
     expect(res).toEqual({
       ok: false,
-      message: "Could not reach Gate API",
+      message: "No connection to your Mac.",
     })
   })
 })

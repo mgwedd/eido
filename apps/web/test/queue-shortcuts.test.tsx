@@ -168,9 +168,7 @@ describe("Queue shortcuts", () => {
       intentId: "intent-a",
       payloadHash: HASH,
     })
-    expect(document.body.textContent).toContain(
-      "Signing cancelled · nothing was sent"
-    )
+    expect(document.body.textContent).toContain("Cancelled. Nothing was done.")
   })
 
   test("a does not sign while the payload has not loaded", async () => {

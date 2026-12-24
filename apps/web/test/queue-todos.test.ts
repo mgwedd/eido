@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import {
   aloneText,
+  apartText,
   canBatch,
   canJoin,
   itemName,
@@ -128,16 +129,36 @@ describe("batch words", () => {
     expect(canBatch([draft, waiting("a")])).toBe(true)
   })
 
-  test("a refused tap says what happened without speaking of a signature", () => {
-    expect(refusalText("changed", "Bins", "tap")).toBe(
-      "A proposal changed since you looked at it. Review it again. (Bins) Nothing was approved."
+  test("a refusal says what happened without speaking of a passkey nobody was asked for", () => {
+    expect(refusalText("signature", "passkey")).toBe(
+      "Your passkey wasn’t accepted. Nothing was approved."
     )
-    expect(refusalText("signature", undefined, "passkey")).toContain(
-      "Signature refused"
+    expect(refusalText(undefined, "tap")).toBe(
+      "Eido could not approve these. Nothing was approved."
     )
-    expect(refusalText(undefined, undefined, "tap")).toBe(
-      "The gate refused the approval. Nothing was approved."
+  })
+
+  test("a device without a passkey approves several that take a tap, and no others", () => {
+    const many = [waiting("a"), event("e1"), event("e2"), waiting("b")]
+    expect(canBatch(many, false)).toBe(true)
+    expect(selectable(many, NO_TODOS, false)).toEqual(["a", "b"])
+    expect(canBatch([waiting("a"), event("e1"), event("e2")], false)).toBe(
+      false
     )
+    expect(apartText(event("e1"), false)).toBe(
+      "Needs a passkey, and this device has none"
+    )
+  })
+
+  test("the gate's word on how one is approved goes before the kind's", () => {
+    // An edited draft of a file name takes the passkey, and may not go with the taps.
+    const edited = waiting("m", {
+      kind: "file.rename",
+      confirm: "passkey",
+      batchEligible: undefined,
+    })
+    expect(togetherBy(edited)).toBeUndefined()
+    expect(togetherBy(waiting("a", { alone: true }))).toBeUndefined()
   })
 
   test.each([

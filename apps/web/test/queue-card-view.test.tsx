@@ -214,9 +214,11 @@ describe("Queue card", () => {
     ])
     expect(view.textContent).toContain("Context used · 2 linked sources")
     expect(view.textContent).toContain("The thread waited three days.")
-    expect(view.textContent).toContain(
-      `Payload hash · ${HASH.slice(0, 4)} ${HASH.slice(4, 8)}`
-    )
+    // The hash is there for who asks for it.
+    const short = `${HASH.slice(0, 4)} ${HASH.slice(4, 8)}`
+    expect(view.textContent).not.toContain(short)
+    await click("Hash")
+    expect(view.textContent).toContain(short)
     expect(view.querySelector("time")?.getAttribute("title")).toBe(
       "2026-10-17T10:00:00.000Z"
     )
@@ -267,8 +269,9 @@ describe("Queue card", () => {
     const changedHash = createHash("sha256").update(changed).digest("hex")
     routed({ payload: changed, hash: changedHash })
     const view = await render()
+    await click("Hash")
     expect(view.textContent).toContain(
-      `Payload hash · ${changedHash.slice(0, 4)} ${changedHash.slice(4, 8)}`
+      `${changedHash.slice(0, 4)} ${changedHash.slice(4, 8)}`
     )
   })
 
@@ -281,7 +284,7 @@ describe("Queue card", () => {
     const view = await render()
     await click("Approve")
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "The payload hash does not match what the gate stored. Nothing was signed or sent."
+      "This does not match what Eido stored. Nothing was done."
     )
     expect(button("Approve")?.disabled).toBe(true)
   })
@@ -290,7 +293,7 @@ describe("Queue card", () => {
     routed({ hash: "0".repeat(64) })
     const view = await render()
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "The payload hash does not match what the gate stored. Nothing was signed or sent."
+      "This does not match what Eido stored. Nothing was done."
     )
     expect(button("Approve")?.disabled).toBe(true)
   })
@@ -404,7 +407,7 @@ describe("Queue card", () => {
   })
 
   test.each([
-    ["refused", "Approved, but the gate refused it. Nothing was sent."],
+    ["refused", "Approved, but Eido did not do it. Nothing was sent."],
     ["failed", "Approved, but it did not go through."],
     [
       "unknown",
@@ -496,7 +499,7 @@ describe("Queue card", () => {
     const statuses = [...view.querySelectorAll('[role="status"]')].map((n) =>
       n.textContent?.trim()
     )
-    expect(statuses).toContain("Signing cancelled · nothing was sent")
+    expect(statuses).toContain("Cancelled. Nothing was done.")
     expect(view.querySelector('[role="alert"]')).toBeNull()
     expect(button("Approve")?.disabled).toBe(false)
   })
@@ -510,7 +513,7 @@ describe("Queue card", () => {
     })
     const view = await render()
     await click("Approve")
-    expect(view.textContent).toContain("Signing cancelled · nothing was sent")
+    expect(view.textContent).toContain("Cancelled. Nothing was done.")
     expect(view.textContent).not.toContain("did not complete")
   })
 
@@ -613,7 +616,7 @@ describe("Queue card", () => {
     const view = await render()
     await click("Approve")
     expect(view.textContent).toContain(
-      "Signature refused. The gate logged this. Nothing was sent."
+      "Your passkey wasn’t accepted. Nothing was done."
     )
   })
 
@@ -626,7 +629,13 @@ describe("Queue card", () => {
     const view = await render()
     await click("Approve")
     expect(view.textContent).toContain(
-      "Let go. Your access rules no longer let this be done."
+      "Not done. You closed this while it waited."
+    )
+    const rule = [...view.querySelectorAll("a")].find(
+      (link) => link.textContent === "See the rule"
+    )
+    expect(rule?.getAttribute("href")).toBe(
+      "/settings/access?thing=area%3Aemail&party=eido"
     )
   })
 })
