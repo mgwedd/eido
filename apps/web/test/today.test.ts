@@ -36,10 +36,14 @@ describe("every kind in the schemas reads as words", () => {
     expect(describeKind(kind)).toMatch(/^[A-Z][A-Za-z ]+ · [A-Z][a-z -]+$/)
   })
 
-  // confirm.field is drawn by its own card, never as a list of its arguments.
+  // confirm.field is drawn by its own card and email.sort by its groups (queue-card.test.ts), never
+  // as a list of their arguments.
   test.each(
     shapes
-      .filter(({ kind }) => kind.const !== "confirm.field")
+      .filter(
+        ({ kind }) =>
+          kind.const !== "confirm.field" && kind.const !== "email.sort"
+      )
       .map(({ kind, args }) => [kind.const, Object.keys(args.properties)])
   )("%s has a label for each field", (kind, keys) => {
     const args = Object.fromEntries(keys.map((key) => [key, key]))

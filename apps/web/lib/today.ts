@@ -15,6 +15,7 @@ const KIND_LABELS = {
   "email.label": { source: "Email", action: "Label" },
   "email.archive": { source: "Email", action: "Archive" },
   "email.markRead": { source: "Email", action: "Mark read" },
+  "email.sort": { source: "Email", action: "Clear mail" },
   "email.send": { source: "Email", action: "Send" },
   "email.reply": { source: "Email", action: "Reply" },
   "email.forward": { source: "Email", action: "Forward" },

@@ -1,5 +1,7 @@
 import type { GateIntentHistory, GateRejectReason } from "@eido/schemas"
 import { mailAccountLabel } from "@/lib/connectors"
+import { readSort } from "@/lib/inbox/approval"
+import { changeWords, clearWords, emails } from "@/lib/inbox/words"
 import type { ChoiceSource } from "@/lib/queue/edit"
 import { DOMAIN_LABELS, recipientDomains } from "@/lib/queue/recipient-domains"
 import { describeKind, kindAction } from "@/lib/today"
@@ -354,6 +356,30 @@ const domainFields = (payload: Payload): CardField[] =>
   }))
 
 /**
+ * Clearing mail reads as one row per group: how many, and everything that happens to them. The
+ * list's hash is left out, like a message's: the gate checks it, and it says nothing to the reader.
+ */
+function sortCard(kind: string, payload: string): CardView | undefined {
+  const intent = readSort(payload)
+  if (intent === undefined) return undefined
+  const { groups } = intent.args
+  return {
+    heading: describeKind(kind),
+    title: clearWords(groups),
+    fields: [
+      {
+        label: "Account",
+        value: mailAccountLabel(intent.connector, undefined),
+      },
+      ...groups.map((group) => ({
+        label: group.name,
+        value: `${emails(group.count)} · ${changeWords(group.change)}`,
+      })),
+    ],
+  }
+}
+
+/**
  * The card as a pure function of the stored payload text: a fixed title per kind, the account an
  * email is from, and how Eido counts each domain it goes to, and one labelled field per payload argument. Nothing is interpreted as markup and
  * no argument is hidden (apart from message hashes), so what is shown is what is signed.
@@ -366,6 +392,7 @@ export function buildCard(
 ): CardView | undefined {
   const parsed = parsePayload(payload)
   if (parsed === undefined) return undefined
+  if (kind === "email.sort") return sortCard(kind, payload)
   const { args } = parsed
   const keys = Object.keys(args).filter((key) => !HIDDEN.has(key))
   keys.sort((a, b) => {

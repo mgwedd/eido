@@ -55,6 +55,7 @@ import { QueueBatch } from "@/components/queue-batch"
 import { useRefreshQueueCount } from "@/components/queue-count"
 import { QueueContextUsed } from "@/components/queue-context-used"
 import { QueueEditSheet } from "@/components/queue-edit-sheet"
+import { SortApprovalBody } from "@/components/inbox/sort-approval-body"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import { useReachability } from "@/components/reachability"
@@ -76,7 +77,7 @@ import {
   loadQueue,
   rejectIntent,
 } from "@/lib/queue/api"
-import { batchEligible } from "@/lib/queue/batch"
+import { CLEARING_TEXT, batchEligible } from "@/lib/queue/batch"
 import {
   REJECT_REASONS,
   buildCard,
@@ -463,7 +464,11 @@ function ApprovalCard({
     if (card.status !== "ready") return
     setAction({ status: "signing" })
     const result = await signApproval(card.prepared)
-    if (result.ok) return onDecided("Approved", result.value.execution)
+    if (result.ok)
+      return onDecided(
+        intent.kind === "email.sort" ? CLEARING_TEXT : "Approved",
+        result.value.execution
+      )
     if (result.error.code === "unauthenticated") return goToUnlock()
     if (result.error.code === "already_decided")
       return onDecided("Already decided")
@@ -856,7 +861,11 @@ function ApprovalCard({
                   : settled}
               </OutcomeLine>
             ) : null}
-            <PayloadFields fields={view.fields} todos={todos} />
+            {card.status === "ready" && card.prepared.kind === "email.sort" ? (
+              <SortApprovalBody intent={card.prepared} />
+            ) : (
+              <PayloadFields fields={view.fields} todos={todos} />
+            )}
           </>
         ) : null}
 

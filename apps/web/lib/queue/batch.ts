@@ -85,10 +85,14 @@ export function itemName(view: CardView, todos: ThingsTodos): string {
 export type ItemExecution =
   GateBatchDecisionResult["items"][number]["execution"]
 
+/** Thousands of messages take a while, and the gate finishes them by itself. */
+export const CLEARING_TEXT = "Approved. eido is clearing it now."
+
 /** What one approved item's reply says happened. Absent means the gate reported no execution. */
-export function itemText(execution: ItemExecution): string {
+export function itemText(execution: ItemExecution, kind?: string): string {
   if (execution === undefined) return "Approved."
   if (execution === "executed") return "Done."
+  if (execution === "running" && kind === "email.sort") return CLEARING_TEXT
   if (execution === "running")
     return "Approved and still running. If it does not finish, Activity lists it under Did not run."
   return OUTCOME_TEXT[execution]
