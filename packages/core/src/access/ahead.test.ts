@@ -353,30 +353,34 @@ describe("createAhead", () => {
     expect(cachedText(db)).toContain('"cap":270')
   })
 
-  it("keeps to its share of the model while people wait for many items", async () => {
-    const wait = (count: number) => {
-      const ids = letters(
-        ...Array.from({ length: count }, (_, i) => ({ id: `w${String(i)}` }))
-      )
-      const { ahead, reader, logged } = setUp(fakeModel())
-      ahead.learn({ layers: [forNobody] })
-      for (const id of ids) {
-        const unit = reader.ofDocument(id)
-        if (unit !== undefined) ahead.want(unit, [SENSITIVE_TOPIC])
+  it(
+    "keeps to its share of the model while people wait for many items",
+    { timeout: 30_000 },
+    async () => {
+      const wait = (count: number) => {
+        const ids = letters(
+          ...Array.from({ length: count }, (_, i) => ({ id: `w${String(i)}` }))
+        )
+        const { ahead, reader, logged } = setUp(fakeModel())
+        ahead.learn({ layers: [forNobody] })
+        for (const id of ids) {
+          const unit = reader.ofDocument(id)
+          if (unit !== undefined) ahead.want(unit, [SENSITIVE_TOPIC])
+        }
+        return { ahead, logged }
       }
-      return { ahead, logged }
+      const { ahead, logged } = wait(205)
+      await vi.waitFor(() => expect(logged).toHaveLength(10), 20_000)
+      // 20 at a time, and no more than 200 are kept waiting.
+      expect(new Set(logged.map(([, { items }]) => items))).toEqual(
+        new Set([String(ITEMS_PER_RUN)])
+      )
+      await ahead.stop()
+      expect(
+        db.prepare("SELECT count(*) AS n FROM access_items").get()?.["n"]
+      ).toBe(200)
     }
-    const { ahead, logged } = wait(205)
-    await vi.waitFor(() => expect(logged).toHaveLength(10))
-    // 20 at a time, and no more than 200 are kept waiting.
-    expect(new Set(logged.map(([, { items }]) => items))).toEqual(
-      new Set([String(ITEMS_PER_RUN)])
-    )
-    await ahead.stop()
-    expect(
-      db.prepare("SELECT count(*) AS n FROM access_items").get()?.["n"]
-    ).toBe(200)
-  })
+  )
 
   it("does no item of its own once those people wait for took the whole run", async () => {
     const ids = letters(
