@@ -19,7 +19,7 @@ export function looksPaidNote(paid: LooksPaid, now: Date): string {
 /**
  * The bills the owner said are not paid, on this device, each with the day of the payment that was
  * suggested: another payment later is a new suggestion. Ids and dates only, no payee or amount, so
- * it stays when the session ends, like the entity picked on Today.
+ * it stays when the session ends, like the entity picked on My day.
  */
 const NOT_PAID_KEY = "eido-not-paid"
 /** The newest kept; an older one has long left the lists. */

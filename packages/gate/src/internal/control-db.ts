@@ -250,7 +250,7 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      public_key_jwk TEXT NOT NULL,
      created_at TEXT NOT NULL
    ) STRICT;`,
-  // The connected Google account's email address for the Admin Connectors page (#672).
+  // The connected Google account's email address for the Connections card (#672).
   `ALTER TABLE connectors ADD COLUMN account_email TEXT;`,
   // Owner recovery keys and the 24-hour recoveries started with them (issue 682). Only the salted
   // scrypt digest of a key is stored. One unused key is active at a time.

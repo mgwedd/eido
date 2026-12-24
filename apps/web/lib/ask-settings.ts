@@ -28,7 +28,7 @@ import {
 // the whole table, and an inference route change one on target `inference-routes` over the whole
 // bucket list: each is prepared by the gate, checked here, and signed with the passkey. A folder
 // change is reviewed and signed on the folder review page, which shows the folders the Mac finds;
-// a manifest re-pin is signed on the Connectors page. Both already run those ceremonies.
+// a manifest re-pin is signed on the Connections card. Both already run those ceremonies.
 
 const TOOLS_PREPARE_PATH = "/permissions/tools/prepare"
 const TOOLS_COMPLETE_PATH = "/permissions/tools/complete"

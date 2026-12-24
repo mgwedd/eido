@@ -1,4 +1,4 @@
-// The words and rules of the Queue page's batch approval, apart from the component.
+// The words and rules of the waiting card's batch approval, apart from the component.
 import type { GateBatchDecisionResult, Intent } from "@eido/schemas"
 import type { BatchReason } from "@/lib/approval/batch"
 import { OUTCOME_TEXT } from "@/lib/exec-outcome"

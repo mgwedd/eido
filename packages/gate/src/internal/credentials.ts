@@ -617,7 +617,7 @@ export function listPasskeys(
 
 /**
  * Revokes the passkey whose credential id has this SHA-256 fingerprint (#419), the form the
- * owner sees in Settings and in `pnpm --filter @eido/gate passkeys`. Admin surface only.
+ * owner sees in the app and in `pnpm --filter @eido/gate passkeys`. Admin surface only.
  */
 export function revokeByFingerprint(
   db: DatabaseSync,

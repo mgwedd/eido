@@ -1,4 +1,4 @@
-// Synthetic fixtures for the Admin Connectors page. Imported by tests only; never by app code
+// Synthetic fixtures for the Connections card. Imported by tests only; never by app code
 // (enforced by the `web-test-fixtures-are-test-only` rule in .dependency-cruiser.mts).
 import { createHash } from "node:crypto"
 import type { GateConnectorSettings, GateControlPrepared } from "@eido/schemas"

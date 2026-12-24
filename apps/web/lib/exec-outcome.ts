@@ -36,7 +36,7 @@ export async function loadNotRun(signal: AbortSignal): Promise<NotRunLoad> {
     : result
 }
 
-/** How long a write that did not go through asks for the owner on Today, after its last try. */
+/** How long a write that did not go through asks for the owner on My day, after its last try. */
 const NEEDS_OWNER_MS = 7 * 24 * 60 * 60 * 1000
 
 /**

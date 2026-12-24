@@ -1,4 +1,4 @@
-// The gate routes the Queue page calls during a batch approval, answered from fixtures.
+// The gate routes the waiting card calls during a batch approval, answered from fixtures.
 import { createHash } from "node:crypto"
 import { vi } from "vitest"
 import type { PendingIntent } from "../lib/today"

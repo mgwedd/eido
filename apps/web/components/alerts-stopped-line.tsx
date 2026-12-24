@@ -15,7 +15,7 @@ import {
 import { thingHref } from "@/lib/things"
 
 /**
- * Says on Today that this device's alerts stopped by themselves: the phone or its push service
+ * Says on My day that this device's alerts stopped by themselves: the phone or its push service
  * dropped the subscription, after which nothing tells the owner that something waits.
  */
 export function AlertsStoppedLine({ device }: { device?: PushDevice }) {

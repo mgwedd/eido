@@ -24,7 +24,7 @@ function fromConnector(connector: string | undefined): string {
 }
 
 /**
- * A short sentence for an executed change on Today and Activity (#696), built from the stored
+ * A short sentence for an executed change on My day and in What eido did (#696), built from the stored
  * intent's kind, counts and pinned connector. It never carries message bodies, subjects, names,
  * file names or any model text. Returns undefined for a payload that is not a valid intent, so
  * the reader falls back to the action's label.

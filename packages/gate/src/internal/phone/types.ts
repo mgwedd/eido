@@ -39,7 +39,7 @@ export type PhoneState = {
   fileHelper?: FileHelper
   /** The stack supervisor's socket client (#659); undefined when the gate runs outside the stack. */
   supervisor?: SupervisorClient
-  /** The gate vault the Admin page's signed secret routes seal into (#661); undefined without one. */
+  /** The gate vault the web app's signed secret routes seal into (#661); undefined without one. */
   vault?: Vault
   /** The Bridge pin the gate runs with and its certificate file (#661); undefined without Bridge. */
   bridge?: {
