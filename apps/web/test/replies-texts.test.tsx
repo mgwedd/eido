@@ -439,7 +439,10 @@ describe("one text conversation", () => {
     expect(page.find("Clear: Mira Holt")).toHaveLength(0)
     expect(page.find("Clear: Boat club")).toHaveLength(1)
     await openRow("Mira Holt")
-    expect(page.text()).toContain("Not sent yet: it waits for you.")
+    await waitUntil(
+      () => page.text().includes("Not sent yet: it waits for you."),
+      "the reply was not read"
+    )
     expect(page.text()).toContain("See you there")
     expect(page.el().querySelector("textarea")).toBeNull()
     await page.press(SEND)
@@ -467,8 +470,7 @@ describe("one text conversation", () => {
     await openRow("Mira Holt")
     await write("Another")
     await page.press(SEND)
-    await page.settle()
-    await page.settle()
+    await waitUntil(() => page.alert() !== null, "nothing was said")
     expect(page.alert()).toBe(
       "This conversation already had a reply. Yours was not added."
     )
@@ -480,7 +482,7 @@ describe("one text conversation", () => {
     await openRow("Mira Holt")
     await write("Hello")
     await page.press(SEND)
-    await page.settle()
+    await waitUntil(() => page.alert() !== null, "nothing was said")
     expect(page.alert()).toBe("This is no longer open. Nothing was sent.")
     expect(field().value).toBe("Hello")
   })
