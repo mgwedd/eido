@@ -753,6 +753,7 @@ describe("GET /doctor", () => {
     const ids = checked.value.checks.map((c) => c.id)
     expect(ids).toContain("node")
     expect(ids).toContain("keychain")
+    expect(ids).toContain("update")
   })
 })
 
