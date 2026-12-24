@@ -70,14 +70,25 @@ const LONG_NUMBER = /\b\d{5,}\b/g
 /** What may stand between two groups of one long number. */
 const GAP = "[\\s.\\-\\u2010-\\u2015]{1,3}"
 
+/**
+ * A phone number starts here: 202 555 0199, 020 7946 0999, 0664 123 4567, 06 12 34 56 78 or
+ * 0171 1234567. No account or card number is grouped like this, so none goes on into it.
+ */
+const PHONE_AHEAD =
+  "(?:(?:0\\d|\\d{3})[ \\u00a0.-]\\d{3,4}[ \\u00a0.-]\\d{3,4}|(?:0\\d{3}|1[38]00)[ \\u00a0.-]\\d{3}[ \\u00a0.-]\\d{3,4}|0\\d(?:[ \\u00a0.-]\\d{2}){4}|\\d{3,4}[ \\u00a0.-]\\d{5,8})(?!\\d)"
+/** Between two groups of an IBAN. */
+const IBAN_GAP = `[\\s-](?!${PHONE_AHEAD})`
+
 /** Numbers that open an account. They go before the shorter shapes, which could take part of one. */
 const ACCOUNT_NUMBERS: readonly Rule[] = [
   // An IBAN: country, check digits, a bank code, then groups of four that hold a digit. Words of
   // four letters after it are left alone, unless another group with a digit follows.
   {
     kind: "NUMBER",
-    pattern:
-      /(?<![\p{L}\p{N}_])[A-Z]{2}\d{2}(?:[A-Z\d]{11,30}|(?:[\s-][A-Z\d]{4})(?:[\s-](?:[A-Z]{4}[\s-])?(?=[A-Z]{0,3}\d)[A-Z\d]{4}){1,7}(?:[\s-](?=[A-Z]{0,2}\d)[A-Z\d]{1,3})?)(?![\p{L}\p{N}_])/giu,
+    pattern: new RegExp(
+      `(?<![\\p{L}\\p{N}_])[A-Z]{2}\\d{2}(?:[A-Z\\d]{11,30}|(?:${IBAN_GAP}[A-Z\\d]{4})(?:${IBAN_GAP}(?:[A-Z]{4}${IBAN_GAP})?(?=[A-Z]{0,3}\\d)[A-Z\\d]{4}){1,7}(?:${IBAN_GAP}(?=[A-Z]{0,2}\\d)[A-Z\\d]{1,3})?)(?![\\p{L}\\p{N}_])`,
+      "giu"
+    ),
     accept: (match) =>
       digitCount(match) >= 8 && match.replace(/[\s-]/g, "").length >= 15,
   },
@@ -97,7 +108,7 @@ const ACCOUNT_NUMBERS: readonly Rule[] = [
 const CARD_GROUPS: Rule = {
   kind: "NUMBER",
   pattern: new RegExp(
-    `(?<!\\d)(?!(?:(?:19|20)\\d{2}${GAP}){2}(?:19|20)\\d{2}(?!\\d))(?:0\\d{1,2}${GAP})?\\d{4}(?:${GAP}\\d{4}){2,}(?!\\d)(?:[ \\t.\\-\\u00a0\\u2010-\\u2015]{1,3}(?:\\d{3}(?!\\d)|\\d{1,2}(?!\\d|[/:.,]\\d|\\s[A-Z])))?`,
+    `(?<!\\d)(?!(?:(?:19|20)\\d{2}${GAP}){2}(?:19|20)\\d{2}(?!\\d))(?:0\\d{1,2}${GAP})?\\d{4}(?:${GAP}(?!${PHONE_AHEAD})\\d{4}){2,}(?!\\d)(?:[ \\t.\\-\\u00a0\\u2010-\\u2015]{1,3}(?!${PHONE_AHEAD})(?:\\d{3}(?!\\d)|\\d{1,2}(?!\\d|[/:.,]\\d|\\s[A-Z])))?`,
     "g"
   ),
 }
@@ -105,12 +116,12 @@ const CARD_GROUPS: Rule = {
 /**
  * An area code of three digits, then 3-4, with any gaps and brackets and a country code or not:
  * 202 555-0199, 1(202)555-0199, 011 202 555 0199. It goes before street addresses, which would
- * otherwise take its last group for a house number.
+ * otherwise take its last group for a house number. In 4444 020 7946 0999 the phone starts at 020.
  */
 const AREA_PHONE: Rule = {
   kind: "PHONE",
   pattern:
-    /(?<!\d)(?:\d{1,3}[ \u00a0.-]{0,2})?\(?\d{3}\)?[ \u00a0.-]{0,2}\d{3}[ \u00a0.-]?\d{4}(?!\d)/g,
+    /(?<!\d)(?!\d{4}[ \u00a0.-]0\d{2}[ \u00a0.-]\d{4}[ \u00a0.-]\d{4}(?!\d))(?:\d{1,3}[ \u00a0.-]{0,2})?\(?\d{3}\)?[ \u00a0.-]{0,2}\d{3}[ \u00a0.-]?\d{4}(?!\d)/g,
 }
 
 const NATIONAL_PHONES: readonly Rule[] = [
@@ -260,6 +271,16 @@ const joins = (text: string, index: number) =>
     at(text, index - 1, CODE_CHARACTER) &&
     at(text, index + 1, CODE_CHARACTER))
 
+const PHONE_NEXT = new RegExp(PHONE_AHEAD, "y")
+/** The last group of a number written with spaces, as before the slash in 0161 496 0999/2. */
+const SPACED_BEFORE = /\d\)?[ \u00a0]\d{2,4}$/
+
+/** Whether another number starts at `index`, which the one before must not take a part of. */
+const phoneAt = (text: string, index: number) => {
+  PHONE_NEXT.lastIndex = index
+  return PHONE_NEXT.test(text)
+}
+
 /**
  * Widens a match that stops inside a word or a run of digits to the whole of it, so no part of
  * the number stays readable next to its label.
@@ -272,12 +293,17 @@ function wholeRun(
 ): { start: number; end: number } {
   for (;;) {
     if (start > from && at(text, start - 1, WORD_CHARACTER)) start -= 1
-    else if (start - 1 > from && joins(text, start - 1)) start -= 2
+    else if (
+      start - 1 > from &&
+      joins(text, start - 1) &&
+      !SPACED_BEFORE.test(text.slice(Math.max(from, start - 9), start - 1))
+    )
+      start -= 2
     else break
   }
   for (;;) {
     if (at(text, end, WORD_CHARACTER)) end += 1
-    else if (joins(text, end)) end += 2
+    else if (joins(text, end) && !phoneAt(text, end + 1)) end += 2
     else break
   }
   return { start, end }
@@ -320,13 +346,19 @@ export function maskTexts(
   // joined to one by a hyphen cannot take its first letters. Account numbers go before phones, but
   // cards in groups of four after them: a phone cannot take part of one, and such a card could
   // take the last group of a phone before it.
+  const people = new Map(
+    [...names]
+      .sort((a, b) => b.length - a.length)
+      .flatMap((name) => namePatterns(name, all, folded))
+      .map((pattern) => [String(pattern), pattern])
+  )
   const steps: Rule[] = [
     { kind: "LINK", pattern: LINK },
     { kind: "EMAIL", pattern: EMAIL },
-    ...[...names]
-      .sort((a, b) => b.length - a.length)
-      .flatMap((name) => namePatterns(name, all, folded))
-      .map((pattern) => ({ kind: "PERSON" as const, pattern })),
+    ...[...people.values()].map((pattern) => ({
+      kind: "PERSON" as const,
+      pattern,
+    })),
     ...ACCOUNT_NUMBERS,
     { kind: "PHONE", pattern: INTERNATIONAL_PHONE },
     AREA_PHONE,

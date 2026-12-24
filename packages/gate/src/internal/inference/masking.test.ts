@@ -160,6 +160,32 @@ describe("account and card numbers", () => {
   })
 
   it.each([
+    "202 555 0199",
+    "020 7946 0999",
+    "0161 496 0999",
+    "0664 123 4567",
+    "0171 1234567",
+    "1800 555 0199",
+    "06 12 34 56 78",
+  ])("leaves nothing of %s when it comes after another number", (phone) => {
+    for (const before of [
+      "AT00 1234 5678 9012 3456\n",
+      "AT00 1234 5678 9012 3456 ",
+      "KL12-3456\n",
+      "KL12-3456 ",
+      "+44 20 7946 0999/",
+      "+1 202 555 0199/",
+      "5555555555554444/",
+      "5555 5555 5555 4444 ",
+    ])
+      expect(only(`Ref ${before}${phone} now`)).not.toMatch(/\d/)
+  })
+
+  it("leaves nothing of a phone number that a card number is joined to", () => {
+    expect(only("Ref 0161 496 0999/5555555555554444 now")).not.toMatch(/\d/)
+  })
+
+  it.each([
     "020 7946 0999",
     "0161 496 0999",
     "+44 20 7946 0999",
