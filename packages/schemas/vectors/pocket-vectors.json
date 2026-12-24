@@ -1,0 +1,46 @@
+{
+  "description": "The copy on the iPhone (ADR 0025): what the gate seals with HPKE and core seals with AES-256-GCM, for the gate's, core's and the iPhone app's tests. Every key here is made up from a public phrase and used nowhere else. `hpke` is from the test vectors published with RFC 9180 (mode base, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM).",
+  "hpke": {
+    "info": "4f6465206f6e2061204772656369616e2055726e",
+    "recipientPrivateKey": "317f915db7bc629c48fe765587897e01e282d3e8445f79f27f65d031a88082b2",
+    "recipientPublicKey": "04abc7e49a4c6b3566d77d0304addc6ed0e98512ffccf505e6a8e3eb25c685136f853148544876de76c0f2ef99cdc3a05ccf5ded7860c7c021238f9e2073d2356c",
+    "ephemeralPrivateKey": "90345e3a1d116c1dd39ae76d95ab858c142223a63e44f8f85318cfa91a84858e",
+    "enc": "04c06b4f6bebc7bb495cb797ab753f911aff80aefb86fd8b6fcc35525f3ab5f03e0b21bd31a86c6048af3cb2d98e0d3bf01da5cc4c39ff5370d331a4f1f7d5a4e0",
+    "aad": "436f756e742d30",
+    "plaintext": "4265617574792069732074727574682c20747275746820626561757479",
+    "ciphertext": "58c61a45059d0c5704560e9d88b564a8b63f1364b8d1fcb3c4c6ddc1d291742465e902cd216f8908da49f8f96f"
+  },
+  "device": {
+    "privateKey": "Q_eijwzeA2S9qpD8rhEX8UILs1RGs0u876EPUVB-ahk",
+    "publicKey": "BI9l9tSPYAReFqmj6VaGRlVUrjToTNUollm00o_oAvYW1wnCHIsHnqZpMPiUeK7Ai2DG7DbSwTl-TbCUuJRz3OI",
+    "credentialId": "tvUk1hsKV3a6ljibI2ZHwKavfEi67drNCM-BVl6OTXU",
+    "generation": 3
+  },
+  "grant": {
+    "info": "eido.pocket.v1|key|tvUk1hsKV3a6ljibI2ZHwKavfEi67drNCM-BVl6OTXU|3",
+    "plaintext": "{\"key\":\"U3RXbaMIa6lapzaZ5by-BCfP-2KOC2hEh8BKi6U8dF8\",\"ticket\":\"hQPm3wR6KV41TwMKSu5WZYJyChCITHw04AJpQYdTIxg\"}",
+    "ephemeralPrivateKey": "-Y2b1VYWxqNYoI3gYH5BeF5kIrhxASIUR3stYpP64DQ",
+    "sealed": "BIoeFzzhou7alcafIygvPDrX8vHNXqXfEqj8b2BmkJkpgHaQoTEISJGRJWSkHuAori8ao3UU52QN6PbcJo9-uNUf85qb3tVs4OZV41IMUExYu79rkjLkMvSAseF9KN0kmaw7G7ltc7FNAJmpAiS9lUePfrUiwpr_linJd8twl-KnZbASOuqXbDsr4Sw0mtdsQOg4_VLfcKLYwC2IgLCLmaEvA8OLxg0HnXc9D7d6TYbXATs5fIP-UaWLWzZd"
+  },
+  "waiting": {
+    "info": "eido.pocket.v1|waiting|tvUk1hsKV3a6ljibI2ZHwKavfEi67drNCM-BVl6OTXU|3",
+    "plaintext": "{\"format\":1,\"at\":\"2026-12-24T12:00:00.000Z\",\"items\":[]}",
+    "ephemeralPrivateKey": "M6I1mGFNMrPIJdXWw1lVCYQ0WCCVw7Adplaoooe3pkU",
+    "sealed": "BAqWpqh1nGXZXBFxLgAZKQxAt5o0aEdFxbZvP5liiquAflZ8854R5kcJhtoTALWblMRrdSIowzOKc6bHAy3T-OQsOGt0ldXKGJAjs1y1wOMyD-bmg9WtFK6eWCYduohClXlJF0ydYPvb0UsJBJaaCfcJgxrG64DZopxuXP4CzxeCUGaSvXEiQA"
+  },
+  "manifest": {
+    "kind": "manifest",
+    "name": "manifest",
+    "aad": "eido.pocket.v1|manifest|tvUk1hsKV3a6ljibI2ZHwKavfEi67drNCM-BVl6OTXU|3|manifest",
+    "sealed": "8ckWe9cA85i-XGWdrdHUpdtIAZq93wJkZiet0BQlmQo68enPxvpB1-x6nU2M4J07Ve4QVRtlavPWVLz2o9AweXgrpa1ACAyWtx5rMAPh1HXTguiVzSlBqmS8PtvX9xRLf_CmzCvk-xdr-oY7OCZNt2ICavKBC4kC9zJwskcJnbX7ttUC9w0ojr_NUFytu0O5-3JCufKjxAxsYT6Ar0naUjrYCYBRMv-aqmeOupbULnJB5PDl6gsJLkuZ2s-MYaPiIN5HEpeU_mP2tlSJ2P6nAKsa6ivm2J0QMTr9rxSpPq4nAVLu1Ur4n2vMsCtb",
+    "sha256": "ea582c9e1da8c29a6a920ee9384adf0229830b8570aa86dce680f83b11fa8de0",
+    "plaintext": "{\"format\":1,\"generation\":3,\"seq\":12,\"builtAt\":\"2026-12-24T12:00:00.000Z\",\"areas\":[{\"area\":\"email\",\"items\":3,\"from\":\"2026-12-03T15:04:00.000Z\",\"to\":\"2026-12-05T08:00:00.000Z\",\"left\":true}],\"parts\":[{\"sha256\":\"1358b0a990b5499c2938ed2a4c309ae78da0518b7a692cac80e935aff4aad2c3\",\"name\":\"email/2026-12\",\"area\":\"email\",\"month\":\"2026-12\",\"items\":3}]}"
+  },
+  "part": {
+    "kind": "part",
+    "name": "email/2026-12",
+    "aad": "eido.pocket.v1|part|tvUk1hsKV3a6ljibI2ZHwKavfEi67drNCM-BVl6OTXU|3|email/2026-12",
+    "sealed": "NgrCQhAX4MVtsC45j1BPVerzBIvoVPbUjrjpiZTcgrbJ0F-KqxahR5naWw2k-BL4Q7YXFUDJa6wnVHx7qZkC-tsTZD7YlSDrMeQjLv3By20UBqc25kSieetAoDsdIABL6jbTHYDwxtc5E69aNIkVSbEDArSbCEFyeNxHtlanu197OMJovdOvqYA_3RpiVkXBp4O9-pp20wlcejXa4ik-1GBNypqrpENDlmtmPVnwcKvKnhK9KxwoPFpt8AzshsK2quEXsIywOw-ytch3JgiSez2Biuj_u2TXv5vdP1r6PiT8fX_wbSUFxNo-NrluuEDJDDgihoJ7fcPCtCEKFLDO6mlcHCkhwHlcY_f00xTrrS5sdCQfSeKO_hL7kQS79cJx-aV-BPug30kaFICf2xo2xFRaJpXR9XoX_VDKHGSnRQG6z-ub6hmU-sW5SaHAftj3YPVK-09qIa2MPt8NyZBRg4lkhxVZgiOqyoi29LJZgdy-tzjlrzyq6Qq0MCC91LIxZGj17DDed6BAVYDbnAP57GwGmRcLDbJLbQ9SQ42QLRJWqJ1V4nTf17LrWAPsSogrDD0EsSvap7qW95hzMhXB-MpFEzUa6yaCrPmulCJt4_c0o64L0PV6wXmdMzLDNcv7DMnYwNgYzgyyZBHyJgFSERhWfLVgEpCN92s9LwH-IcubqwFBbs-dW4OUqN0g4ydG__sQ5QA-JC64rjAFcxbqdRC11eZeUy0rmel0Y7kLMFAB0yq_S_nFFb3WOQKWGv07gTYYZtzVY60ataNo4qop_QyPAQ-t-gunxdShK-zQXyyAFKIzYFoZQ18AwoRh0epC9CcRCGtq_ZHufTtuF8_fMLpsiPNxnJTqIxVO29moWHqtKpjd6FMcGNf7agn3cqybx90_Dgax0sCQSPGeps3d2_h2OM88oBen-HREIrdMEVqdtXXf7n6C4Ixf4l9ZuQ-eioLz3kwH4zkJWNuBdsJz04-cSgg2ot8eQDpq0JpJ2EZiFVuqCMNz13UUrXOZqiYr3EBfDsNHzTA1ZLzGM7arBFPsWZXLtYwOKeDVgivbgQp8BGBDylZWP2Mt_uQF-A2mXUf3fgt9PhT5FC8Ba95rsW-yW5ICP-xWMPFz6KA15WNtG5OTRUwTWh4RvfGG73g_Fsz-TsCQSPaL8ijVCvOmw4OUcrjQLEPs4Vm-1XSLo73MPOnlyO_j-T5a6T-X6Sc6Yvvf1LNu42mr7sQ0y2BnvF7MBe_LhB7zVLezfw0OxYref9nHqmy0kvrUyYdzK4o35xKhOdmGaDzS957nCwfFKO9whA4xblWEqKoBz-clUMdMdlII_BqXLBI260G_HRdk8L48aNQ3X81TbxeOrzp2yc_a7d6OiQN2sVU9Fo8d7w5YChYo_ljqVsLDiVN6A0LapLE58Rq3W13-wBQtS0gsQ7QuytPjRbfywbDqAyvQdasSoN_2solitRPAeeaQ8Zn9fXY5sY4l7ExwsBlnOtZ0anKA1g22PgpZbdDql_rm_d_esduI_pa_PONYn2w1e7tnMfzOXUQXdrv5WTIstc3TFHs9WeKMitGfLOm1G403f8dcvg6bgFdhSAcK6ChAQllh__3KIo6k4tDhbnY6zjQyDpjWYt_A24lZ8tgCp0_xd-Rcu8VVSLw1OWivv-zkj5--ZGrdEqOo4IChdWE44q5UUK_ds_y6EbUNbO3dUVemzxQhKILx7aeK3MkNFfQ5P1TIcc3s4v8MxCkqTxUpqvt1IIJdxr3YEbdtNhPXhDIhQU6FDMYP8GXxRxWYt2awp7MuWKH8qIULLAks-4gL-ZU-57k5r6piVI9fyst1PZ1Ni78AMiXGBXkcUzPjxxcxm6E_e4NdwjuJ8hUydraCj2ElB9Lf6lrQqK4-JbKb_uyOaDqQACYN-vWj3opT3QY8wSO_EdDtTsRNhNeUDpzt9o158MZ4FDeJhswIZ3b86NXgMzB8BiV3Zvg41-9KlsLMBKeUxny2HD3lD_sM5veuKhNO-UjikA88NxEdsa6gxXLYaKhVA0WG4futk8SSGIEb2lc5a55AVYaSDlQFsKh2WpAS7wWRI9XqiC4c6LdIe5E9zUUU3txyRV0yo1UNf0nnZuuK_TrU57F94w1VRs80tvzKYB3xhWuenTS4JOy871mcODLwaMBENRgSGidqzdU",
+    "sha256": "1358b0a990b5499c2938ed2a4c309ae78da0518b7a692cac80e935aff4aad2c3"
+  }
+}

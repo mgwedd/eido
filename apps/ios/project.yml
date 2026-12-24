@@ -44,7 +44,7 @@ targets:
       # The vectors the gate and the web app are tested with, so all three sign the same bytes.
       - path: ../../packages/schemas/vectors
         group: Vectors
-        includes: ["approval-*.json"]
+        includes: ["approval-*.json", "pocket-*.json"]
         buildPhase: resources
     dependencies:
       - target: Eido
