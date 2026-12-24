@@ -325,7 +325,7 @@ describe("ConfirmField Card in Queue", () => {
     expect(view.textContent).toContain("CHF 1,200.00")
 
     // Raw quote beside it
-    expect(view.textContent).toContain("raw: “CHF 1200.-”")
+    expect(view.textContent).toContain("written “CHF 1200.-”")
 
     // Source link
     const sourceLink = view.querySelector('a[href*="/documents/"]')
@@ -342,7 +342,9 @@ describe("ConfirmField Card in Queue", () => {
     )
 
     // Confidence vs threshold
-    expect(view.textContent).toContain("71% (threshold 80%)")
+    expect(view.textContent).toContain(
+      "Eido is 71% sure it read this right. It asks when it is less than 80% sure."
+    )
 
     // Context sources
     expect(view.textContent).toContain("page 1 footer, OCR text")

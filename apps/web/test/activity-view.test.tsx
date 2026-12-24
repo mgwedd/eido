@@ -112,6 +112,26 @@ test("shows the verified banner with the count and rows newest first with real d
   expect(container.textContent).not.toMatch(/undo/i)
 })
 
+test("every step of a change says which to-do it was about", async () => {
+  serve((url) =>
+    url.includes("/audit/chain")
+      ? Response.json(chainOk)
+      : page([
+          { ...executedRow, title: "Buy stamps" },
+          { ...intentRow, title: "Buy stamps" },
+          alertRow,
+        ])
+  )
+  await render()
+  const rows = [...container.querySelectorAll("li")].map((li) => li.textContent)
+  expect(rows[0]).toContain("Buy stamps")
+  expect(rows[1]).toContain("Buy stamps")
+  expect(rows[2]).not.toContain("Buy stamps")
+  expect(
+    container.querySelector('button[aria-label="Undo: Buy stamps"]')
+  ).not.toBeNull()
+})
+
 /** Opens every row, so what each one holds can be read. */
 const openAll = () =>
   act(() => {

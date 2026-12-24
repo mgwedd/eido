@@ -1137,7 +1137,7 @@ A read-only list of enrolled passkeys, shown by short fingerprint. Passkeys are 
 
 ### Assistant behaviour
 
-A read-only table of every kind of action and its tier: automatic, needs your approval, or forbidden. Only the Mac changes tiers, through a signed control change (`docs/gate-signed-control-changes.md`).
+What Eido may do by itself. First the way to Claude access, where you choose what Claude can see and suggest and which of its changes run without asking. Then a read-only list of every kind of action: runs without asking, needs approval, or not allowed, with the reason. Only the Mac changes tiers, through a signed control change (`docs/gate-signed-control-changes.md`).
 
 ### Data
 

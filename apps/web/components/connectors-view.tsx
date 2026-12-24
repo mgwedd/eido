@@ -309,7 +309,16 @@ function ConnectorList({
   now: Date
   onRepinned: () => void
 }) {
-  const rows = catalogRows(connectors)
+  // An alert that a connector stopped opens this page without saying which, so what needs the
+  // owner comes first; the rest keep the catalog's order.
+  const catalog = catalogRows(connectors)
+  const stopped = (row: CatalogRow) =>
+    row.connector !== undefined &&
+    connectorProblem(row.connector, now)?.needsOwner === true
+  const rows = [
+    ...catalog.filter(stopped),
+    ...catalog.filter((row) => !stopped(row)),
+  ]
   const notice = bridgeNotice(connectors)
   const session = sessionNotice(connectors)
   // The cards render after the load, so the browser cannot scroll to a `#connector-…` link itself.

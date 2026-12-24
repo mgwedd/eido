@@ -134,7 +134,7 @@ describe("RequestBox", () => {
       '{"text":"Remind me to call the plumber"}'
     )
     expect(textarea().value).toBe("")
-    expect(onProposed).toHaveBeenCalledTimes(1)
+    expect(onProposed.mock.calls).toEqual([["intent-approval-1"]])
     const links = [...container.querySelectorAll("li a")]
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
       "/activity?intent=intent-approval-1",
@@ -144,9 +144,66 @@ describe("RequestBox", () => {
       row.textContent?.replace(/Activity$/, "")
     )
     expect(rows).toEqual([
-      "approvalEmail · Sendpending · waiting in Queue below",
-      "autoThings · Add a to-doexecuted",
+      "Email · SendSent to the Queue for your approval",
+      "Buy stampsThings · Add a to-doDone",
     ])
+  })
+
+  test("with the model down, one press proposes the words as a to-do and opens its card in the queue", async () => {
+    const sent: [string, unknown][] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>((input, init) => {
+        const url = typeof input === "string" ? input : ""
+        sent.push([
+          url,
+          typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        ])
+        return Promise.resolve(
+          url === "/api/core/intents"
+            ? Response.json({
+                id: "intent-kept-4",
+                tier: "approval",
+                state: "pending",
+              })
+            : Response.json(
+                { error: { code: "busy", message: "busy" } },
+                { status: 503 }
+              )
+        )
+      })
+    )
+    const onProposed = vi.fn()
+    await flush(() => root.render(<RequestBox onProposed={onProposed} />))
+    await type("Buy printer paper Thursday")
+    await submit()
+    // What is typed after the failure is a different thought.
+    await type("something typed meanwhile")
+    await flush(() => choiceButton("Add it to Things as written")?.click())
+    expect(sent.at(-1)).toEqual([
+      "/api/core/intents",
+      {
+        intent: {
+          kind: "things.add_todo",
+          args: { title: "Buy printer paper Thursday" },
+        },
+        origin: "reactive",
+      },
+    ])
+    expect(onProposed.mock.calls).toEqual([["intent-kept-4"]])
+    expect(container.querySelector("li")?.textContent).toBe(
+      "Buy printer paper ThursdayThings · Add a to-doSent to the Queue for your approvalActivity"
+    )
+    expect(choiceButton("Add it to Things as written")).toBeUndefined()
+  })
+
+  test("with the Mac out of reach the words cannot be kept there, so it is not offered", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Load failed")))
+    await flush(() => root.render(<RequestBox onProposed={() => {}} />))
+    await type("Buy printer paper Thursday")
+    await submit()
+    expect(container.querySelector('[role="alert"]')).not.toBeNull()
+    expect(choiceButton("Add it to Things as written")).toBeUndefined()
   })
 
   test("Propose is disabled for an empty or blank box, and the counter follows the text", async () => {

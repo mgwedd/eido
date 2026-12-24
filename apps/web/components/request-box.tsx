@@ -12,7 +12,6 @@ import {
   TriangleAlert,
 } from "lucide-react"
 import type { CoreApiProposalResponse } from "@eido/schemas"
-import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import {
@@ -30,8 +29,9 @@ import { rejectionSeed, setAskSeed } from "@/lib/ask-seed"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { useTextDraft } from "@/lib/text-draft"
 import {
+  proposalOutcome,
   proposedMessage,
-  rejectionMessage,
+  proposeTodo,
   REQUEST_MAX_LENGTH,
   requestProposals,
   type ProposalPicks,
@@ -52,16 +52,17 @@ export type RequestState =
 
 type ProposedIntent = CoreApiProposalResponse["intents"][number]
 
-function intentState(intent: ProposedIntent): string {
-  return intent.tier === "approval" && intent.state === "pending"
-    ? "pending · waiting in Queue below"
-    : intent.state
-}
-
 function IntentIcon({ intent }: { intent: ProposedIntent }) {
-  if (intent.tier === "forbidden" || intent.state === "rejected")
-    return <CircleSlash />
-  return intent.state === "pending" ? <Hourglass /> : <CircleCheck />
+  switch (intent.state) {
+    case "rejected":
+      return <CircleSlash />
+    case "failed":
+      return <TriangleAlert />
+    case "executed":
+      return <CircleCheck />
+    default:
+      return <Hourglass />
+  }
 }
 
 /** What each proposal became, one line per action, with the way to its record. */
@@ -78,26 +79,15 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
               <IntentIcon intent={intent} />
             </TraceIcon>
             <span className="flex min-w-0 flex-col gap-1">
-              <span className="flex flex-wrap items-center gap-2">
-                <Badge
-                  variant={
-                    intent.tier === "forbidden"
-                      ? "destructive"
-                      : intent.tier === "auto"
-                        ? "secondary"
-                        : "outline"
-                  }
-                >
-                  {intent.tier}
-                </Badge>
-                <span className="text-foreground">
-                  {describeKind(intent.kind)}
+              {intent.title === undefined ? null : (
+                <span className="font-medium break-words text-foreground">
+                  {intent.title}
                 </span>
-              </span>
-              <span>{intentState(intent)}</span>
-              {rejectionMessage(intent.reason) === null ? null : (
-                <span>{rejectionMessage(intent.reason)}</span>
               )}
+              <span className="text-foreground">
+                {describeKind(intent.kind)}
+              </span>
+              <span>{proposalOutcome(intent)}</span>
             </span>
           </TraceLine>
           <Link
@@ -177,7 +167,44 @@ const LIST_CHOICES = {
   },
 } as const
 
+/**
+ * Whether the request came to nothing though Eido can be reached: the model is down, gave no usable
+ * reply or found nothing to do. The owner's words can still be kept as a to-do.
+ */
+function canKeepAsTodo(outcome: RequestOutcome): boolean {
+  if (outcome.status === "unreachable") return false
+  if (outcome.status !== "answered") return true
+  return ["empty", "rejected", "refused"].includes(outcome.response.status)
+}
+
 export function Outcome({
+  outcome,
+  onChoose,
+  onKeepAsTodo,
+}: {
+  outcome: RequestOutcome
+  onChoose: (pick: ProposalPicks) => void
+  /** Proposes the owner's words as a Things to-do, without the model. */
+  onKeepAsTodo: () => void
+}) {
+  return (
+    <>
+      <OutcomeBody outcome={outcome} onChoose={onChoose} />
+      {canKeepAsTodo(outcome) ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11 self-start"
+          onClick={onKeepAsTodo}
+        >
+          Add it to Things as written
+        </Button>
+      ) : null}
+    </>
+  )
+}
+
+function OutcomeBody({
   outcome,
   onChoose,
 }: {
@@ -217,7 +244,7 @@ export function Outcome({
           <Trace>
             <OutcomeLine role="status" icon={<CircleCheck />}>
               <span className="text-foreground">
-                {proposedMessage(response.intents.length)}
+                {proposedMessage(response.intents)}
               </span>
             </OutcomeLine>
             <IntentList intents={response.intents} />
@@ -281,6 +308,7 @@ export function RequestScreen({
   onText,
   onSubmit,
   onChoose,
+  onKeepAsTodo,
 }: {
   state: RequestState
   text: string
@@ -288,6 +316,8 @@ export function RequestScreen({
   onSubmit: () => void
   /** Sends the request again with the mail connector, calendar or list the owner picked. */
   onChoose: (pick: ProposalPicks) => void
+  /** Proposes the request as a Things to-do, word for word, without the model. */
+  onKeepAsTodo: () => void
 }) {
   const busy = state.status === "proposing"
   return (
@@ -345,7 +375,11 @@ export function RequestScreen({
       </form>
       {busy ? <RunningLine label="Proposing…" /> : null}
       {state.status === "done" ? (
-        <Outcome outcome={state.outcome} onChoose={onChoose} />
+        <Outcome
+          outcome={state.outcome}
+          onChoose={onChoose}
+          onKeepAsTodo={onKeepAsTodo}
+        />
       ) : null}
     </section>
   )
@@ -360,6 +394,8 @@ export function useProposalRequest(
 ): {
   state: RequestState
   submit: (text: string, pick?: ProposalPicks) => void
+  /** Proposes the last request as a to-do, word for word, without the model. */
+  keepAsTodo: () => void
 } {
   const [state, setState] = React.useState<RequestState>({ status: "idle" })
   const lock = React.useRef(false)
@@ -370,20 +406,26 @@ export function useProposalRequest(
   const picked = React.useRef<ProposalPicks>({})
   React.useEffect(() => () => pending.current?.abort(), [])
 
-  async function send(text: string, pick?: ProposalPicks) {
+  function submit(text: string, pick?: ProposalPicks) {
     const request = pick === undefined ? text.trim() : asked.current
     if (lock.current || request === "") return
     asked.current = request
     picked.current = pick === undefined ? {} : { ...picked.current, ...pick }
+    void run(request, (signal) =>
+      requestProposals(request, signal, picked.current)
+    )
+  }
+
+  async function run(
+    request: string,
+    send: (signal: AbortSignal) => Promise<ProposeResult>
+  ) {
+    if (lock.current || request === "") return
     lock.current = true
     const controller = new AbortController()
     pending.current = controller
     setState({ status: "proposing" })
-    const result = await requestProposals(
-      request,
-      controller.signal,
-      picked.current
-    )
+    const result = await send(controller.signal)
     lock.current = false
     if (controller.signal.aborted) return
     if (result.status === "unauthenticated") {
@@ -396,25 +438,41 @@ export function useProposalRequest(
     if (result.status === "answered") onAnswered(request, result.response)
   }
 
-  return { state, submit: (text, pick) => void send(text, pick) }
+  return {
+    state,
+    submit,
+    keepAsTodo: () =>
+      void run(asked.current, (signal) => proposeTodo(asked.current, signal)),
+  }
 }
 
-/** Sends the request to core. After a proposal, `onProposed` lets the queue below reload and the nav count recounts. */
-export function RequestBox({ onProposed }: { onProposed: () => void }) {
+/**
+ * Sends the request to core. After a proposal, `onProposed` lets the queue below reload, at the
+ * first proposal that waits when there is one, and the nav count recounts.
+ */
+export function RequestBox({
+  onProposed,
+}: {
+  onProposed: (waitingId?: string) => void
+}) {
   const refreshQueueCount = useRefreshQueueCount()
   const router = useRouter()
   const { text, setText, sent, keep } = useTextDraft("request")
-  const { state, submit } = useProposalRequest((request, response) => {
-    if (response.status !== "proposed") return
-    setText("")
-    onProposed()
-    refreshQueueCount()
-    // The gate refused every intent: Ask explains why. Anything else stays here.
-    const seed = rejectionSeed(request, response)
-    if (seed === undefined) return
-    setAskSeed(seed)
-    router.push("/ask")
-  })
+  const { state, submit, keepAsTodo } = useProposalRequest(
+    (request, response) => {
+      if (response.status !== "proposed") return
+      setText("")
+      onProposed(
+        response.intents.find((intent) => intent.state === "pending")?.intentId
+      )
+      refreshQueueCount()
+      // The gate refused every intent: Ask explains why. Anything else stays here.
+      const seed = rejectionSeed(request, response)
+      if (seed === undefined) return
+      setAskSeed(seed)
+      router.push("/ask")
+    }
+  )
 
   // A reply that left the request in the box keeps it: a failure, a question or a refusal.
   const keepText = React.useEffectEvent(keep)
@@ -434,6 +492,10 @@ export function RequestBox({ onProposed }: { onProposed: () => void }) {
       onChoose={(pick) => {
         sent()
         submit(text, pick)
+      }}
+      onKeepAsTodo={() => {
+        sent()
+        keepAsTodo()
       }}
     />
   )

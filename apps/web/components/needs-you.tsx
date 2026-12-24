@@ -392,6 +392,8 @@ function NeedsYouCard({
   todos?: ThingsTodos
 }) {
   const shown = state.status === "ready" ? selectNeedsYou(state.intents) : []
+  const hidden =
+    state.status === "ready" ? state.intents.length - shown.length : 0
   const total = needsYouCount(state)
   const notRun = state.status === "ready" ? state.notRun : []
   const nothing = shown.length === 0 && notRun !== null && notRun.length === 0
@@ -476,6 +478,14 @@ function NeedsYouCard({
                 )
               })}
             </ul>
+            {hidden > 0 ? (
+              <Link
+                href="/queue"
+                className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-2"
+              >
+                {`${String(hidden)} more in the Queue`}
+              </Link>
+            ) : null}
           </>
         ) : null}
         {notRun === null ? (

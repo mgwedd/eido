@@ -13,6 +13,7 @@ const approvalIntent: Intent = {
 const autoIntent: Intent = {
   intentId: "intent-auto-2",
   kind: "things.add_todo",
+  title: "Buy stamps",
   tier: "auto",
   state: "executed",
   activityHref: "/activity?intent=intent-auto-2",
