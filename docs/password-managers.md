@@ -2,7 +2,7 @@
 
 eido works with a password manager in two places. In neither does it read a website login.
 
-- **eido's recovery key:** any manager can save and fill it, Apple Passwords included. Nothing to set up.
+- **eido's recovery key:** any manager can save and fill it, Apple Passwords and the ones built into Chrome, Safari, Firefox and Brave included. Nothing to set up.
 - **Model API keys:** the gate can read a vendor's key (Anthropic, OpenAI, Gemini or Lumo) from 1Password, Bitwarden or Proton Pass at each call, so the key is not kept in eido. The gate uses the key for that one call. The key is never shown, never sent to core or a remote assistant, and never logged. Design: [ADR 0021](adr/0021-proton-pass-vendor-keys.md). It is off until every step below is done.
 
 ## The recovery key
@@ -15,12 +15,13 @@ If your passkey is in the same manager, keep a printed copy too: losing the mana
 
 A manager fits when its maker offers read-only access to a part of the vault you choose, for a program that runs with nobody there to approve each read.
 
-| Manager         | What you give eido                                                  | Limits                                                                                                                                                     |
-| --------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1Password       | A service account's token, read-only on one vault                   | It cannot be given your Personal, Private, Employee or default Shared vault. Personal and family accounts get 1,000 requests a day; each model call is one |
-| Bitwarden       | A Secrets Manager machine account's token, read-only on one project | Secrets Manager is separate from the password vault. The vault itself has no smaller key than the whole of it, so eido does not use it                     |
-| Proton Pass     | An access token for an agent, a viewer of one vault                 | Access tokens need a paid Pass plan                                                                                                                        |
-| Apple Passwords | Nothing                                                             | Apple gives a saved login only to an app tied to that login's website                                                                                      |
+| Manager                 | What you give eido                                                  | Limits                                                                                                                                                     |
+| ----------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1Password               | A service account's token, read-only on one vault                   | It cannot be given your Personal, Private, Employee or default Shared vault. Personal and family accounts get 1,000 requests a day; each model call is one |
+| Bitwarden               | A Secrets Manager machine account's token, read-only on one project | Secrets Manager is separate from the password vault. The vault itself has no smaller key than the whole of it, so eido does not use it                     |
+| Proton Pass             | An access token for an agent, a viewer of one vault                 | Access tokens need a paid Pass plan                                                                                                                        |
+| Apple Passwords, Safari | Nothing                                                             | Apple gives a saved login only to an app tied to that login's website. Safari saves to the same keychain                                                   |
+| Chrome, Firefox, Brave  | Nothing                                                             | A browser fills logins on web pages. None has a documented way to share one item with another program                                                      |
 
 eido reads one manager at a time. Saving another manager's token deletes the last one's from eido.
 

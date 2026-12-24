@@ -331,8 +331,9 @@ function ManagerCard({
             ))}
           </NativeSelect>
           <FieldDescription>
-            Apple Passwords and others have no way to give eido one key and
-            nothing else. They can still keep your eido recovery key.
+            Apple Passwords and browsers like Chrome, Safari, Firefox and Brave
+            have no way to give eido one key and nothing else. They can still
+            keep your eido recovery key.
           </FieldDescription>
         </Field>
         {problem === undefined ? null : (
