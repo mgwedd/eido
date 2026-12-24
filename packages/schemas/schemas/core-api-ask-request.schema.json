@@ -23,6 +23,10 @@
       "maxLength": 36,
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
       "description": "The caller's own id for this question, a random UUID. POST /ask/stop names it to stop the question."
+    },
+    "typed": {
+      "const": true,
+      "description": "Set only by a composer that saw the whole question being typed into it: nothing pasted, dropped, filled in by the app or spoken. Without it, no memory is saved from the question (ADR 0026)."
     }
   },
   "required": ["question"],
