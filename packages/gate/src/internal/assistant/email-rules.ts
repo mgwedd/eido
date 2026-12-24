@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { groupThing, validateIntent } from "@eido/schemas"
+import { foldText, groupThing, validateIntent } from "@eido/schemas"
 import type {
   GateAccessRules,
   GateAssistantEmailRules,
@@ -538,7 +538,10 @@ export function judgeEmail(
   const recipients = recipientsOf(intent.args)
   if (recipients.length === 0 || intent.args.draftId !== undefined)
     return { go: false, hold: "personal" }
-  const text = `${intent.args.subject}\n${intent.args.body}`
+  const raw = `${intent.args.subject}\n${intent.args.body}`
+  // Wide letters and the like read the same to whoever gets it, so they are checked folded too.
+  const holds = (check: (text: string) => boolean) =>
+    [raw, foldText(raw)].some(check)
   const known = approvedRecipients(db)
   const confirmed = confirmedDomains(db)
   // An email to several people is named by the widest reason, a known address.
@@ -550,9 +553,10 @@ export function judgeEmail(
   }
   if (recipients.length > MAX_UNASKED_RECIPIENTS)
     return { go: false, hold: "many_recipients" }
-  if (holdsSecret(text)) return { go: false, hold: "secret" }
-  if (LINK.test(text)) return { go: false, hold: "link" }
-  if (looksWeighty(text, config)) return { go: false, hold: "sensitive_text" }
+  if (holds(holdsSecret)) return { go: false, hold: "secret" }
+  if (holds((text) => LINK.test(text))) return { go: false, hold: "link" }
+  if (holds((text) => looksWeighty(text, config)))
+    return { go: false, hold: "sensitive_text" }
   return { go: true, rule }
 }
 

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
-import { KIND_ACCESS } from "@eido/schemas"
+import { foldText, KIND_ACCESS } from "@eido/schemas"
 import type { GateAuditActor, Intent } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
@@ -281,7 +281,12 @@ export function isIntentSensitive(
 ): boolean {
   if ("sensitivity" in intent && intent.sensitivity === "sensitive") return true
   const texts = extractIntentFreeText(intent)
-  return texts.some((t) => isDeterministicSensitive(t, config))
+  // An invisible character inside a word would otherwise keep it from being found.
+  return texts.some((text) =>
+    [text, foldText(text)].some((read) =>
+      isDeterministicSensitive(read, config)
+    )
+  )
 }
 
 export function approvedSensitivityOverlay(

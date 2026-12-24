@@ -303,6 +303,11 @@ describe("judgeEmail", () => {
     ["money", { body: "The invoice is attached" }, "sensitive_text"],
     ["money in the subject", { subject: "Invoice 12" }, "sensitive_text"],
     ["a link", { body: "See https://example.com/x" }, "link"],
+    [
+      "money in wide letters",
+      { body: "\uff29\uff4e\uff56\uff4f\uff49\uff43\uff45" },
+      "sensitive_text",
+    ],
     ["a password", { body: "The password is hunter2" }, "secret"],
   ] as const)("holds %s, even to someone on the list", (_, args, hold) => {
     expect(judge({ allow: ["ada@example.com"] }, args)).toEqual({

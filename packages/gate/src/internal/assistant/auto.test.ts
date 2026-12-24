@@ -257,6 +257,11 @@ describe("text in a change that may run", () => {
 
   const flagged = [
     ["a title", "propose_things_todo", { title: "Therapy session" }],
+    [
+      "a word broken up by an invisible character",
+      "propose_things_todo",
+      { title: "Ther\u200Bapy session" },
+    ],
     ["a tag", "propose_things_todo", { title: "Call", tags: ["therapy"] }],
     [
       "a checklist item",
