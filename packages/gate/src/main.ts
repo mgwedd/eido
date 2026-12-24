@@ -3,6 +3,7 @@ import type { Server } from "node:http"
 import { isAbsolute, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { createProtonBridge } from "./internal/bridge/bridge"
+import { createProtonSorter } from "./internal/bridge/sorter"
 import {
   PROTON_CALENDAR_CONNECTOR,
   PROTON_CONNECTOR,
@@ -11,6 +12,7 @@ import {
 import type { BridgeConfig } from "./internal/bridge/config"
 import { bridgeTransport, bridgeWriters } from "./internal/bridge/writers"
 import { mailSenders } from "./internal/mail-senders"
+import { createGmailSorter } from "./internal/gmail-sorter"
 import { gmailProbe, gmailWriteTransport } from "./internal/gmail-transport"
 import { bridgeProbe } from "./internal/connector-connect"
 import type {
@@ -356,7 +358,7 @@ export type GateConfig = {
   calendarTracker?: CalendarTracker
   /** Overrides the stored attendees reader for policy (#168, #290). */
   storedAttendees?: StoredAttendees
-  /** The mailboxes an inbox can be cleared in, one sorter each. */
+  /** The mailboxes an inbox can be cleared in. Defaults to Proton and Gmail, where configured. */
   sorters?: readonly MailSorter[]
 }
 
@@ -867,7 +869,25 @@ export async function runGate(
       ...APPLE_WRITERS,
       MESSAGES_WRITER,
     ]
-    const sorters = config.sorters ?? []
+    const sorters = config.sorters ?? [
+      ...(config.bridge === undefined
+        ? []
+        : [
+            createProtonSorter({
+              config: config.bridge.config,
+              vault: openVault(config.bridge.vault),
+            }),
+          ]),
+      ...(config.gmail === undefined
+        ? []
+        : [
+            createGmailSorter({
+              db,
+              vault: openVault(config.gmail.vault),
+              clientId: config.gmail.clientId,
+            }),
+          ]),
+    ]
     const overlayErrors = startGate(
       db,
       {
