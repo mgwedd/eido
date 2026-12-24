@@ -118,8 +118,8 @@ export const THINGS = [
       "who is waiting for a reply",
       "who needs a reply",
     ],
-    words: "respond answer owed",
-    params: ["entity"],
+    words: "respond answer owed mail email texts write",
+    params: ["entity", "doc"],
     full: true,
   },
   {
