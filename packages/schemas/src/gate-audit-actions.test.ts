@@ -15,6 +15,7 @@ describe("gateAuditActionLabel", () => {
     ["mail.read.flags", "Read the unread marks in Proton Mail"],
     ["egress_allowed", "Fetched data from a connected service"],
     ["audit.access.document_open", "Viewed document"],
+    ["outage.mac_asleep", "eido was away while the Mac was asleep"],
   ])("says what %s means", (action, label) => {
     expect(gateAuditActionLabel(action)).toBe(label)
   })

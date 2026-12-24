@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { allowAttempt, refundAttempt } from "./rate-limit"
+import { allowAttempt, attemptsLeft, refundAttempt } from "./rate-limit"
 import type { RateState } from "./rate-limit"
 
 it("allows `limit` attempts in a window and refuses the next", () => {
@@ -34,4 +34,16 @@ it("takes back a refunded attempt, and never below none", () => {
   const fresh: RateState = new Map([["k", { start: 0, count: 0 }]])
   refundAttempt(fresh, "k")
   expect(fresh.get("k")).toEqual({ start: 0, count: 0 })
+})
+
+it("says how many attempts are left, and counts none by saying it", () => {
+  const state: RateState = new Map()
+  const left = (t: number) => attemptsLeft(state, "k", t, 2, 1000)
+  expect(left(0)).toBe(2)
+  allowAttempt(state, "k", 0, 2, 1000)
+  expect([left(1), left(1)]).toEqual([1, 1])
+  allowAttempt(state, "k", 1, 2, 1000)
+  allowAttempt(state, "k", 2, 2, 1000)
+  expect(left(999)).toBe(0)
+  expect(left(1000)).toBe(2)
 })

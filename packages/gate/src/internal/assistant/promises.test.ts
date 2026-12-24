@@ -229,16 +229,24 @@ const work = (answer: string) =>
             }
           : job.kind === "ask"
             ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
-            : {
-                owed: { count: 1, oldestDays: 2 },
-                waiting: { count: 0, oldestDays: null },
-                threads: MAIL.map(({ who, about }) => ({
-                  direction: "owed",
-                  counterparty: who,
-                  subject: about,
-                  days: 1,
-                })),
-              }
+            : job.kind === "sources"
+              ? {
+                  sources: ["gmail", `door code ${DOOR}`].map((connector) => ({
+                    connector,
+                    areas: ["email"],
+                    syncing: false,
+                  })),
+                }
+              : {
+                  owed: { count: 1, oldestDays: 2 },
+                  waiting: { count: 0, oldestDays: null },
+                  threads: MAIL.map(({ who, about }) => ({
+                    direction: "owed",
+                    counterparty: who,
+                    subject: about,
+                    days: 1,
+                  })),
+                }
     )
   )
 
@@ -289,6 +297,18 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
     { id: "e1", calendarId: "c1", location: "Cafe" },
   ],
   propose_email: [{ to: ["ada@example.com"], subject: "Hi", body: "Hello" }],
+  propose_group: [
+    {
+      proposals: [
+        ["propose_things_complete", { id: "t1" }],
+        ["propose_things_update", { id: "t5", notes: "Nothing" }],
+      ].map(([tool, args], i) => ({
+        tool,
+        arguments: args,
+        request_key: `grouped-${String(i)}`,
+      })),
+    },
+  ],
 }
 
 /** The same numbers every run, so a failure can be found again. */

@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { validateGateAssistantWorkPoll } from "@eido/schemas"
 import { MAX_BODY_BYTES } from "../http"
 import type { GateRequest, Reply } from "../http"
 import {
+  AWAY_AFTER_MS,
   createAssistantWork,
   MAX_ANSWER_BYTES,
   MAX_PENDING,
@@ -420,4 +421,52 @@ describe("assistant work channel", () => {
   ])("leaves %s %s to the other routes", (method, path) => {
     expect(broker().route(request(method, path))).toBeUndefined()
   })
+})
+
+describe("a job for a core that may be away", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const sources = (work: AssistantWork) =>
+    work.ask({ kind: "sources" }, { timeoutMs: 5_000, unlessAway: true })
+
+  it("waits for core just after the gate started, and fails at once when none has come", async () => {
+    vi.useFakeTimers()
+    const work = broker()
+    vi.setSystemTime(Date.now() + AWAY_AFTER_MS)
+    const early = sources(work)
+    const [job] = await poll(work)
+    const answered = await routed(
+      work,
+      request("POST", `/assistant/work/${job?.id ?? ""}`, '{"sources":[]}')
+    )
+    expect(answered.status).toBe(200)
+    expect(await early).toEqual({ sources: [] })
+    vi.setSystemTime(Date.now() + AWAY_AFTER_MS + 1)
+    await expect(sources(work)).rejects.toThrow("core is away")
+    // Other jobs still wait for it, as they did.
+    const patient = work.ask({ kind: "reply_tracking" })
+    expect((await poll(work)).map(({ job: { kind } }) => kind)).toEqual([
+      "reply_tracking",
+    ])
+    work.stop()
+    await expect(patient).rejects.toThrow("the gate is stopping")
+  }, 30_000)
+
+  it("knows core by a poll that waits, however long, and by when the last one ended", async () => {
+    vi.useFakeTimers()
+    const work = broker(3 * AWAY_AFTER_MS)
+    const waiting = poll(work)
+    await vi.advanceTimersByTimeAsync(2 * AWAY_AFTER_MS)
+    const asked = sources(work)
+    expect((await waiting).map(({ job: { kind } }) => kind)).toEqual([
+      "sources",
+    ])
+    // It took the job and went: the job ends at its own time.
+    const late = expect(asked).rejects.toThrow("did not answer in time")
+    await vi.advanceTimersByTimeAsync(5_000)
+    await late
+    await vi.advanceTimersByTimeAsync(AWAY_AFTER_MS)
+    await expect(sources(work)).rejects.toThrow("core is away")
+  }, 30_000)
 })
