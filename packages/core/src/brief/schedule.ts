@@ -10,6 +10,8 @@ export type BriefSchedulerDeps = {
   now?: () => Date
   /** Defaults to `setInterval`; a test passes a clock it drives itself. */
   setTicker?: (tick: () => void, ms: number) => () => void
+  /** Runs right before a brief is made, to read what is quick to read again. */
+  beforeBrief?: () => Promise<void>
   onError?: (error: unknown) => void
 }
 
@@ -44,6 +46,7 @@ export function scheduleBrief(
       const local = localParts(at, cfg.timezone)
       if (local.minutes < parseTime(cfg.time)) return
       if (getBrief(db, local.date) !== undefined) return
+      await deps.beforeBrief?.()
       await generateBrief(db, at, cfg)
     } catch (error) {
       deps.onError?.(error)
