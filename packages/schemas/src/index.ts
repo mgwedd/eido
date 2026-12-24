@@ -265,7 +265,6 @@ export {
   validateCoreApiProposalResponse,
   validateAskCoverage,
   validateAskCitation,
-  validateStackDoctorReport,
   validateStackError,
   validateStackJobRequest,
   validateStackJobStatus,

@@ -51,7 +51,6 @@ function supervisor(fails?: Error): SupervisorClient {
     }
   const jobs = answer("jobs", { processes: [], tasks: [] })
   return {
-    doctor: answer("doctor", { checks: [] }),
     jobs,
     start: jobs,
     stop: jobs,

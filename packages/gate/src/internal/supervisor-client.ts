@@ -1,6 +1,5 @@
 import { request as httpRequest } from "node:http"
 import {
-  validateStackDoctorReport,
   validateStackError,
   validateStackJobStatus,
   validateStackLoginItem,
@@ -11,7 +10,6 @@ import {
   type SetupRecordRequest,
   type SetupRepairRequest,
   type SetupSettingsRequest,
-  type StackDoctorReport,
   type StackError,
   type StackJobRequest,
   type StackJobStatus,
@@ -58,7 +56,6 @@ export type SupervisorClientOptions = {
 }
 
 export type SupervisorClient = {
-  doctor: () => Promise<StackDoctorReport>
   jobs: () => Promise<StackJobStatus>
   /** Each resolves on 202 with the status as the operation begins; GET /jobs reports its end. */
   start: (names: StackJobRequest["names"]) => Promise<StackJobStatus>
@@ -210,13 +207,6 @@ export function createSupervisorClient(
       "StackJobStatus"
     )
   return {
-    doctor: async () =>
-      check(
-        await call(resolved, "GET", "/doctor"),
-        200,
-        validateStackDoctorReport,
-        "StackDoctorReport"
-      ),
     jobs: async () =>
       check(
         await call(resolved, "GET", "/jobs"),

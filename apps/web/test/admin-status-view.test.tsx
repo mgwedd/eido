@@ -4,16 +4,12 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { AdminStatusView } from "../components/admin-status-view"
 import {
-  doctorAllOk,
-  doctorMixed,
   job,
-  portInUse,
   running,
   stackAvailable,
   stackUnavailable,
   starting,
   stopped,
-  updateWaits,
 } from "./fixtures/admin-status"
 
 const admin = vi.hoisted(() => ({
@@ -75,7 +71,6 @@ function gate(table: Table) {
 
 const healthy = (processes = running, enabled = true): Table => ({
   "/admin/stack": () => Response.json(stackAvailable(processes)),
-  "/admin/doctor": () => Response.json(doctorMixed),
   "/admin/login-item": () => Response.json({ enabled }),
 })
 
@@ -238,7 +233,7 @@ test("while the supervisor reports a job running, the processes are read again u
   expect(callsTo(fetchMock, "/admin/stack")).toHaveLength(2)
 })
 
-test("supervisor down hides the controls and the checks and shows only the gate", async () => {
+test("supervisor down hides the controls and shows only the gate", async () => {
   const fetchMock = gate({
     "/admin/stack": () => Response.json(stackUnavailable),
   })
@@ -251,8 +246,7 @@ test("supervisor down hides the controls and the checks and shows only the gate"
     )
   ).toEqual(["gateRunningserving this page"])
   expect(container.querySelectorAll("button")).toHaveLength(0)
-  expect(container.textContent).not.toContain("Checks")
-  expect(callsTo(fetchMock, "/admin/doctor")).toHaveLength(0)
+  expect(callsTo(fetchMock, "/admin/login-item")).toHaveLength(0)
 })
 
 test("Retry reads the gate again after an error", async () => {
@@ -349,75 +343,4 @@ test("a login item that cannot be read says so without a switch", async () => {
   await render()
   expect(container.querySelector('[role="switch"]')).toBeNull()
   expect(container.textContent).toContain("Could not read this setting.")
-})
-
-test("checks list failures and warnings with their fixes, and fold the OK ones", async () => {
-  gate(healthy())
-  await render()
-  expect(container.textContent).toContain("3 OK · 2 warnings · 1 failed")
-  const issues = [
-    ...container.querySelectorAll('[aria-label="Checks needing attention"] li'),
-  ]
-  expect(issues.map((li) => li.querySelector("code")?.textContent)).toEqual([
-    "llama-health",
-    "keychain",
-    "tailscale",
-  ])
-  expect(issues[0]?.textContent).toContain("Failed")
-  expect(issues[0]?.textContent).toContain("Fix: Start llama: press Restart.")
-  expect(issues[2]?.textContent).not.toContain("Fix:")
-  expect(
-    container.querySelector('[aria-label="Checks that passed"]')
-  ).toBeNull()
-  const fold = button("3 more OK")
-  expect(fold?.getAttribute("aria-expanded")).toBe("false")
-  expect(container.textContent).toContain("node · vault · ports")
-  await click(fold)
-  expect(fold?.getAttribute("aria-expanded")).toBe("true")
-  expect(
-    [...container.querySelectorAll('[aria-label="Checks that passed"] li')].map(
-      (li) => li.querySelector("code")?.textContent
-    )
-  ).toEqual(["node", "vault", "ports"])
-})
-
-test("with nothing to fix the OK checks are listed, with no fold", async () => {
-  const table = healthy()
-  gate(table)
-  table["/admin/doctor"] = () => Response.json(doctorAllOk)
-  await render()
-  expect(button("more OK")).toBeUndefined()
-  expect(
-    container.querySelectorAll('[aria-label="Checks that passed"] li')
-  ).toHaveLength(2)
-})
-
-test("a doctor read that fails says so in the Checks card", async () => {
-  const table = healthy()
-  gate(table)
-  table["/admin/doctor"] = () => apiError(502, "supervisor_failed")
-  await render()
-  expect(container.textContent).toContain("Could not read the checks.")
-})
-
-test("a waiting update shows with its command, and every check that shares an id is listed", async () => {
-  const consoleError = vi.spyOn(console, "error")
-  const table = healthy()
-  table["/admin/doctor"] = () =>
-    Response.json({
-      checks: [updateWaits, portInUse("3000 (web)"), portInUse("8791 (gate)")],
-    })
-  gate(table)
-  await render()
-  const issues = [
-    ...container.querySelectorAll('[aria-label="Checks needing attention"] li'),
-  ].map((row) => row.textContent)
-  expect(issues).toEqual([
-    "portsFailed3000 (web) is in use.",
-    "portsFailed8791 (gate) is in use.",
-    "updateWarningPulled but not running yet.Fix: pnpm stack:update",
-  ])
-  // React reports two rows with one key.
-  expect(consoleError).not.toHaveBeenCalled()
-  consoleError.mockRestore()
 })

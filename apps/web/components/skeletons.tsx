@@ -269,7 +269,6 @@ export function AdminStatusSkeleton() {
     <>
       <Skeleton className="h-52 w-full" />
       <Skeleton className="h-16 w-full" />
-      <Skeleton className="h-52 w-full" />
     </>
   )
 }

@@ -75,7 +75,6 @@ afterAll(() => {
 function supervisor(): SupervisorClient {
   const refuse = () => Promise.reject(new Error("not used here"))
   return {
-    doctor: refuse,
     jobs: refuse,
     start: refuse,
     stop: refuse,

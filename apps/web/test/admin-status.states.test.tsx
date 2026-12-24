@@ -2,8 +2,6 @@
 import type { StackJobStatus } from "@eido/schemas"
 import { StatusBody } from "../components/admin-status-view"
 import {
-  doctorAllOk,
-  doctorMixed,
   llamaOnly,
   running,
   starting,
@@ -29,7 +27,6 @@ const ready = (processes: StackJobStatus["processes"]) =>
   ({
     status: "ready",
     processes,
-    checks: { kind: "ready", checks: doctorMixed.checks },
     loginItem: { kind: "ready", enabled: true },
   }) satisfies Props["state"]
 
@@ -57,22 +54,11 @@ describeStates("Admin status", [
     render: body({ state: { status: "down" } }),
     role: "status",
     message:
-      "The stack supervisor is not answering. Start, Stop, Restart and the checks are hidden until it answers. On the Mac, run pnpm stack:status.",
+      "The stack supervisor is not answering. Start, Stop and Restart are hidden until it answers. On the Mac, run pnpm stack:status.",
   },
   {
     state: "running",
     render: body({ state: ready(running) }),
-    role: "status",
-    message: "core running, llama running.",
-  },
-  {
-    state: "running with checks all OK",
-    render: body({
-      state: {
-        ...ready(running),
-        checks: { kind: "ready", checks: doctorAllOk.checks },
-      },
-    }),
     role: "status",
     message: "core running, llama running.",
   },

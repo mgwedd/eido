@@ -1,18 +1,15 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import {
   actingMessage,
-  checksSummary,
   jobRefusal,
   loadProcesses,
   loadStatus,
   requestJob,
   runningSummary,
   setLoginItem,
-  splitChecks,
   transitMessage,
 } from "../lib/admin/status"
 import {
-  doctorMixed,
   llamaOnly,
   running,
   stackAvailable,
@@ -46,16 +43,14 @@ function route(table: Record<string, () => Response>) {
 }
 
 describe("loadStatus", () => {
-  test("reads the stack, the checks and the login item", async () => {
+  test("reads the stack and the login item", async () => {
     route({
       "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/doctor": () => Response.json(doctorMixed),
       "/admin/login-item": () => Response.json({ enabled: true }),
     })
     expect(await loadStatus()).toEqual({
       status: "ready",
       processes: running,
-      checks: { kind: "ready", checks: doctorMixed.checks },
       loginItem: { kind: "ready", enabled: true },
     })
   })
@@ -71,35 +66,30 @@ describe("loadStatus", () => {
   test("a supervisor that goes down between the reads is down", async () => {
     route({
       "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/doctor": () => apiError(503, "supervisor_unavailable"),
       "/admin/login-item": () => apiError(503, "supervisor_unavailable"),
     })
     expect(await loadStatus()).toEqual({ status: "down" })
   })
 
-  test("a platform without a login item reads as unsupported, checks still shown", async () => {
+  test("a platform without a login item reads as unsupported", async () => {
     route({
       "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/doctor": () => Response.json(doctorMixed),
       "/admin/login-item": () => apiError(501, "unsupported_platform"),
     })
     const result = await loadStatus()
     expect(result).toMatchObject({
       status: "ready",
       loginItem: { kind: "unsupported" },
-      checks: { kind: "ready" },
     })
   })
 
-  test("a failed doctor or login read is shown as failed in its own card", async () => {
+  test("a failed login read is shown as failed in its own card", async () => {
     route({
       "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/doctor": () => apiError(502, "supervisor_failed"),
       "/admin/login-item": () => apiError(502, "supervisor_failed"),
     })
     expect(await loadStatus()).toMatchObject({
       status: "ready",
-      checks: { kind: "failed" },
       loginItem: { kind: "failed" },
     })
   })
@@ -117,8 +107,7 @@ describe("loadStatus", () => {
     expect(await loadStatus()).toEqual({ status: "expired" })
     route({
       "/admin/stack": () => Response.json(stackAvailable(running)),
-      "/admin/doctor": () => apiError(401, "unauthenticated"),
-      "/admin/login-item": () => Response.json({ enabled: false }),
+      "/admin/login-item": () => apiError(401, "unauthenticated"),
     })
     expect(await loadStatus()).toEqual({ status: "expired" })
   })
@@ -209,30 +198,5 @@ describe("messages", () => {
     expect(jobRefusal("restart", "supervisor_failed")).toBe(
       "Could not restart core and llama."
     )
-  })
-})
-
-describe("checks", () => {
-  test("the summary counts each status and leaves out zeros", () => {
-    expect(checksSummary(doctorMixed.checks)).toBe(
-      "3 OK · 2 warnings · 1 failed"
-    )
-    expect(
-      checksSummary(doctorMixed.checks.filter((c) => c.status === "warn"))
-    ).toBe("2 warnings")
-    expect(
-      checksSummary(doctorMixed.checks.filter((c) => c.id === "keychain"))
-    ).toBe("1 warning")
-    expect(checksSummary([])).toBe("No checks")
-  })
-
-  test("failures come before warnings, each keeping its order, and OK checks are apart", () => {
-    const { issues, ok } = splitChecks(doctorMixed.checks)
-    expect(issues.map((c) => c.id)).toEqual([
-      "llama-health",
-      "keychain",
-      "tailscale",
-    ])
-    expect(ok.map((c) => c.id)).toEqual(["node", "vault", "ports"])
   })
 })

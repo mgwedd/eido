@@ -81,7 +81,6 @@ function supervisor(): SupervisorClient {
     return Promise.resolve(update)
   }
   return {
-    doctor: unexpected,
     jobs: unexpected,
     start: unexpected,
     stop: unexpected,

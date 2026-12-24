@@ -89,7 +89,6 @@ describe("createSupervisorClient", () => {
   test("calls each route by its fixed path", async () => {
     const models = { active: "m", profiles: [] }
     const s = await supervisor({
-      "GET /doctor": { status: 200, body: { checks: [] } },
       "GET /jobs": { status: 200, body: JOBS },
       "POST /jobs/start": { status: 202, body: JOBS },
       "POST /jobs/stop": { status: 202, body: JOBS },
@@ -98,7 +97,6 @@ describe("createSupervisorClient", () => {
       "POST /models/fetch": { status: 202, body: JOBS },
     })
     const client = createSupervisorClient({ socketPath: s.socketPath })
-    expect(await client.doctor()).toEqual({ checks: [] })
     expect(await client.jobs()).toEqual(JOBS)
     expect(await client.start(["llama"])).toEqual(JOBS)
     expect(await client.stop(["core"])).toEqual(JOBS)
@@ -106,7 +104,6 @@ describe("createSupervisorClient", () => {
     expect(await client.useModel("m")).toEqual(models)
     expect(await client.fetchModel("m")).toEqual(JOBS)
     expect(s.seen).toEqual([
-      "GET /doctor",
       "GET /jobs",
       'POST /jobs/start {"names":["llama"]}',
       'POST /jobs/stop {"names":["core"]}',
@@ -287,7 +284,10 @@ describe("createSupervisorClient", () => {
         },
       },
       "GET /models": { status: 200, body: "not json" },
-      "GET /doctor": { status: 500, body: { error: "teapot", message: "x" } },
+      "GET /login-item": {
+        status: 500,
+        body: { error: "teapot", message: "x" },
+      },
     })
     const client = createSupervisorClient({ socketPath: s.socketPath })
     await expect(client.jobs()).rejects.toMatchObject({
@@ -297,7 +297,7 @@ describe("createSupervisorClient", () => {
     await expect(client.models()).rejects.toMatchObject({
       code: "bad_response",
     })
-    await expect(client.doctor()).rejects.toMatchObject({
+    await expect(client.loginItem()).rejects.toMatchObject({
       status: 500,
       code: "bad_response",
       message: "the supervisor's refusal is not a StackError",

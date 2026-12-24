@@ -4588,7 +4588,6 @@ describe("phoneHandler: admin routes (#659)", () => {
         return Promise.resolve(value)
       }
     state.supervisor = {
-      doctor: answer("doctor", { checks: [] }),
       jobs: answer("jobs", JOBS),
       start: answer("start", JOBS),
       stop: answer("stop", JOBS),
@@ -4626,7 +4625,6 @@ describe("phoneHandler: admin routes (#659)", () => {
 
   it.each([
     ["GET", "/admin/stack"],
-    ["GET", "/admin/doctor"],
     ["GET", "/admin/models"],
     ["POST", "/admin/stack/start"],
     ["POST", "/admin/models/small/use"],
@@ -4661,16 +4659,15 @@ describe("phoneHandler: admin routes (#659)", () => {
     expect(seen.at(-1)).toBe(`changeSettings ${JSON.stringify([body])}`)
   })
 
-  it("reads the stack, doctor and models with a session alone", async () => {
+  it("reads the stack and models with a session alone", async () => {
     enrol(auth)
     const cookie = await signIn()
     expect((await call("GET", "/admin/stack", { cookie })).body).toEqual({
       supervisor: "available",
       jobs: JOBS,
     })
-    expect((await call("GET", "/admin/doctor", { cookie })).status).toBe(200)
     expect((await call("GET", "/admin/models", { cookie })).status).toBe(200)
-    expect(seen).toEqual(["jobs []", "doctor []", "models []"])
+    expect(seen).toEqual(["jobs []", "models []"])
   })
 
   it.each([
@@ -4735,8 +4732,8 @@ describe("phoneHandler: admin routes (#659)", () => {
     expect((await call("GET", "/admin/stack", { cookie })).body).toEqual({
       supervisor: "unavailable",
     })
-    const doctor = await call("GET", "/admin/doctor", { cookie })
-    expect([doctor.status, code(doctor)]).toEqual([
+    const models = await call("GET", "/admin/models", { cookie })
+    expect([models.status, code(models)]).toEqual([
       503,
       "supervisor_unavailable",
     ])

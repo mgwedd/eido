@@ -1,6 +1,6 @@
 "use client"
 
-import { ChevronDown, Lock } from "lucide-react"
+import { Lock } from "lucide-react"
 import * as React from "react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
@@ -15,7 +15,6 @@ import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import { useAdmin } from "@/components/admin-step-up"
 import {
   actingMessage,
-  checksSummary,
   controlled,
   isStopped,
   jobRefusal,
@@ -24,14 +23,11 @@ import {
   requestJob,
   runningSummary,
   setLoginItem,
-  splitChecks,
   STATE_LABEL,
   transitMessage,
 } from "@/lib/admin/status"
 import type {
-  ChecksState,
   LoginItemState,
-  StackCheck,
   StackProcess,
   StackVerb,
   StatusState,
@@ -89,8 +85,8 @@ function StackCard({
         <CardContent className="flex flex-col gap-3">
           <Alert role={undefined}>
             <AlertDescription role="status">
-              The stack supervisor is not answering. Start, Stop, Restart and
-              the checks are hidden until it answers. On the Mac, run{" "}
+              The stack supervisor is not answering. Start, Stop and Restart are
+              hidden until it answers. On the Mac, run{" "}
               <code className="font-mono">pnpm stack:status</code>.
             </AlertDescription>
           </Alert>
@@ -210,96 +206,6 @@ function LoginItemCard({
   )
 }
 
-const CHECK_BADGE = {
-  fail: { label: "Failed", variant: "destructive" },
-  warn: { label: "Warning", variant: "secondary" },
-  ok: { label: "OK", variant: "outline" },
-} as const
-
-function CheckRow({ check }: { check: StackCheck }) {
-  const badge = CHECK_BADGE[check.status]
-  return (
-    <li className="flex flex-col gap-1 py-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <code className="font-mono text-sm">{check.id}</code>
-        <Badge variant={badge.variant}>{badge.label}</Badge>
-      </div>
-      <p className="text-sm">{check.summary}</p>
-      {check.fix ? (
-        <p className="text-sm text-muted-foreground">Fix: {check.fix.text}</p>
-      ) : null}
-    </li>
-  )
-}
-
-function ChecksCard({ checks }: { checks: ChecksState }) {
-  const [open, setOpen] = React.useState(false)
-  const ready = checks.kind === "ready" ? checks.checks : []
-  const { issues, ok } = splitChecks(ready)
-  const folded = issues.length > 0
-  return (
-    <Card>
-      <CardHeader>
-        <h2 className="text-base font-semibold">Checks</h2>
-        {checks.kind === "ready" ? (
-          <p className="text-sm text-muted-foreground">
-            {checksSummary(checks.checks)}
-          </p>
-        ) : null}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-2">
-        {checks.kind === "failed" ? (
-          <p className="text-sm">Could not read the checks.</p>
-        ) : (
-          <>
-            <ul aria-label="Checks needing attention" className="divide-y">
-              {issues.map((check) => (
-                <CheckRow key={`${check.id}: ${check.summary}`} check={check} />
-              ))}
-            </ul>
-            {folded && ok.length > 0 ? (
-              <>
-                <Button
-                  variant="ghost"
-                  aria-expanded={open}
-                  aria-controls="checks-ok"
-                  onClick={() => setOpen((v) => !v)}
-                  className="min-h-11 justify-start"
-                >
-                  <ChevronDown
-                    aria-hidden
-                    className={open ? "rotate-180" : undefined}
-                  />
-                  {ok.length} more OK
-                </Button>
-                {open ? null : (
-                  <p className="text-xs text-muted-foreground">
-                    {ok.map((c) => c.id).join(" · ")}
-                  </p>
-                )}
-              </>
-            ) : null}
-            {!folded || open ? (
-              <ul
-                id="checks-ok"
-                aria-label="Checks that passed"
-                className="divide-y"
-              >
-                {ok.map((check) => (
-                  <CheckRow
-                    key={`${check.id}: ${check.summary}`}
-                    check={check}
-                  />
-                ))}
-              </ul>
-            ) : null}
-          </>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
 function StatusBody({
   state,
   acting,
@@ -344,14 +250,11 @@ function StatusBody({
         </p>
       ) : null}
       {state.status === "ready" ? (
-        <>
-          <LoginItemCard
-            loginItem={state.loginItem}
-            pending={loginPending}
-            onToggle={onToggleLogin}
-          />
-          <ChecksCard checks={state.checks} />
-        </>
+        <LoginItemCard
+          loginItem={state.loginItem}
+          pending={loginPending}
+          onToggle={onToggleLogin}
+        />
       ) : null}
     </>
   )

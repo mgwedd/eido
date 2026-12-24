@@ -13,7 +13,7 @@ import {
 import type { SupervisorClient } from "./supervisor-client"
 
 // The admin routes (#659, ADR 0009 Decisions 4 to 6): the phone listener relays the stack
-// supervisor's doctor, jobs and models over its owner-only socket. Reads need the session;
+// supervisor's jobs and models over its owner-only socket. Reads need the session;
 // start, stop, restart, and choosing or fetching a model need a step-up (the route table in
 // phone-routes.ts gives each its tier). Start at login (#664) reads with the session and changes
 // with a step-up, on macOS only. The gate adds nothing to what the supervisor answers
@@ -21,7 +21,6 @@ import type { SupervisorClient } from "./supervisor-client"
 
 export type AdminPath =
   | "/admin/stack"
-  | "/admin/doctor"
   | "/admin/stack/start"
   | "/admin/stack/stop"
   | "/admin/stack/restart"
@@ -115,8 +114,6 @@ export async function adminRoute(
   switch (path) {
     case "/admin/stack":
       return stackStatus(supervisor)
-    case "/admin/doctor":
-      return relay(() => supervisor.doctor(), 200)
     case "/admin/models":
       return relay(() => supervisor.models(), 200)
     case "/admin/models/:id/use":

@@ -268,7 +268,6 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/setup/settings", tier: "elevated" },
   { method: "POST", path: "/setup/repairs", tier: "session" },
   { method: "GET", path: "/admin/stack", tier: "session" },
-  { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
   { method: "POST", path: "/admin/stack/stop", tier: "elevated" },
   { method: "POST", path: "/admin/stack/restart", tier: "elevated" },
@@ -583,7 +582,6 @@ function route(
     case "/setup/repairs":
       return setupRoute(state, path, request)
     case "/admin/stack":
-    case "/admin/doctor":
     case "/admin/stack/start":
     case "/admin/stack/stop":
     case "/admin/stack/restart":

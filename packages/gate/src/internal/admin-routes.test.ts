@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type {
-  StackDoctorReport,
-  StackJobStatus,
-  StackModelList,
-  StackSetup,
-} from "@eido/schemas"
+import type { StackJobStatus, StackModelList, StackSetup } from "@eido/schemas"
 import { adminRoute, supervisorFailure } from "./admin-routes"
 import type { GateRequest, Reply } from "./http"
 import {
@@ -24,7 +19,6 @@ const SETUP: StackSetup = {
   records: [],
   repaired: [],
 }
-const DOCTOR: StackDoctorReport = { checks: [] }
 
 const REQUEST: GateRequest = {
   method: "POST",
@@ -48,7 +42,6 @@ function fake(fail?: Error): { client: SupervisorClient; calls: Call[] } {
   return {
     calls,
     client: {
-      doctor: answer("doctor", DOCTOR),
       jobs: answer("jobs", JOBS),
       start: answer("start", JOBS),
       stop: answer("stop", JOBS),
@@ -147,7 +140,7 @@ describe("adminRoute without a supervisor socket", () => {
   it("answers 503 for every other admin route", async () => {
     const reply = await adminRoute(
       undefined,
-      "/admin/doctor",
+      "/admin/models",
       "",
       REQUEST,
       json({})
@@ -188,11 +181,8 @@ describe("adminRoute", () => {
     expect([reply.status, codeOf(reply)]).toEqual([502, "supervisor_failed"])
   })
 
-  it("relays the doctor report and the model list", async () => {
+  it("relays the model list", async () => {
     const { client } = fake()
-    expect(
-      await adminRoute(client, "/admin/doctor", "", REQUEST, json({}))
-    ).toEqual({ status: 200, body: DOCTOR })
     expect(
       await adminRoute(client, "/admin/models", "", REQUEST, json({}))
     ).toEqual({ status: 200, body: MODELS })
