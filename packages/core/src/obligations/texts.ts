@@ -4,6 +4,10 @@ import { threadSubjectId } from "../digest/thread"
 import { tokenize } from "../index/text"
 import { insertObligation } from "../ledger/store"
 import { markedSenders } from "../mail/marks"
+import { clearMarks, covers } from "../texts/clear"
+import type { ClearMark } from "../texts/clear"
+import { peopleReader, shownAs } from "../texts/people"
+import type { ChatPeople } from "../texts/people"
 import { askPattern } from "./replies"
 import { looksLikeRoleSender } from "./senders"
 
@@ -11,8 +15,13 @@ import { looksLikeRoleSender } from "./senders"
 // list are indexed, so every one here is approved. One conversation has at most one open row,
 // however many texts came in.
 
-/** A text older than this asks for nothing any more. */
-export const TEXT_RECENCY_DAYS = 3
+/** A text older than this makes no owed reply any more. */
+export const TEXT_RECENCY_DAYS = 14
+/**
+ * How long an owed reply has a due date. An older question still gets its drafts, but it is no news
+ * and no deadline: without a date it is in no overdue list, and no brief counts it as new.
+ */
+export const TEXT_DUE_DAYS = 3
 /** A question is left alone this long first: a conversation going on now needs no reminder. */
 export const TEXT_QUIET_MINUTES = 10
 const DAY_MS = 86_400_000
@@ -39,10 +48,17 @@ const NEVER_MIND = /\b(?:never ?mind|nvm|ignore (?:that|my last)|forget it)\b/iu
 /** Wording only an automated sender uses. */
 const AUTOMATED =
   /\b(?:reply|text|sms)\s+["']?(?:stop|yes|y|no|n|c|help|\d)\b["']?\s+(?:to|for)\b|\bunsubscribe\b|\bopt[ -]?out\b|\b(?:msg|message) (?:&|and) data rates\b|\bdo not reply\b/iu
+/** What a reaction looks like when it comes as a text. It quotes what the owner wrote. */
+const REACTION =
+  /^\s*(?:(?:liked|disliked|loved|laughed at|emphasized|questioned)\s+(?:["\u201c\u201e\u00ab]|an? (?:image|photo|movie|video|attachment|audio message|location)\b)|reacted\s+\S+\s+to\s|removed an? .{1,40} from\s)/iu
 const NO_REPLY = /no[-_.]?reply|do[-_.]?not[-_.]?reply/iu
+
+/** Whether a text is only a reaction to another one. */
+export const isReaction = (body: string): boolean => REACTION.test(body)
 
 /** Whether a text asks the reader something. */
 export function textAsks(body: string): boolean {
+  if (isReaction(body)) return false
   const own = body.replace(LINK, " ").replace(RHETORICAL, " ")
   return askPattern.test(own) || TEXTED_ASK.test(own)
 }
@@ -59,14 +75,18 @@ export function looksLikePerson(handle: string): boolean {
 }
 
 /**
- * Whether a chat is with one person. The sync names no participants, so the chat's own id decides
- * (`;-;` marks a direct one), and a second sender overrules it. The gate checks the participants
- * again when a text is proposed and when it is sent.
+ * Whether a chat is with one person. What the gate said about its people decides. Until it has, the
+ * chat's own id does (`;-;` marks a direct one), and a second sender overrules it. The gate checks
+ * the participants again when a text is proposed and when it is sent.
  */
 export const isDirectChat = (
   chat: string,
-  senders: Iterable<string>
-): boolean => chat.includes(";-;") && new Set(senders).size <= 1
+  senders: Iterable<string>,
+  known?: Pick<ChatPeople, "group" | "people">
+): boolean =>
+  known === undefined
+    ? chat.includes(";-;") && new Set(senders).size <= 1
+    : !known.group && known.people.length === 1
 
 interface TextMessage {
   sha256: string
@@ -79,7 +99,10 @@ interface TextMessage {
   body: string
 }
 
-interface Chat {
+/** The recent texts of one conversation, oldest first. */
+export interface Chat {
+  /** The ledger's id of the conversation. */
+  threadId: string
   entityId: string
   chat: string
   messages: TextMessage[]
@@ -89,7 +112,7 @@ const text = (value: unknown): string | null =>
   typeof value === "string" ? value : null
 
 /** The indexed texts since `since`, by conversation. A removed text has no facts, so it is not here. */
-function recentChats(db: DatabaseSync, since: Date): Map<string, Chat> {
+export function recentChats(db: DatabaseSync, since: Date): Map<string, Chat> {
   const rows = db
     .prepare(
       `SELECT f.sha256, f.guid, f.chat, f.sender, f.from_me, f.reply_to,
@@ -106,7 +129,12 @@ function recentChats(db: DatabaseSync, since: Date): Map<string, Chat> {
     const entityId = String(row["entity_id"])
     const chat = String(row["chat"])
     const ref = textThreadId(entityId, chat)
-    const known = chats.get(ref) ?? { entityId, chat, messages: [] }
+    const known = chats.get(ref) ?? {
+      threadId: ref,
+      entityId,
+      chat,
+      messages: [],
+    }
     chats.set(ref, known)
     known.messages.push({
       sha256: String(row["sha256"]),
@@ -130,14 +158,25 @@ const textThreadId = (entityId: string, chat: string): string =>
     threadId: `${MESSAGES_CONNECTOR}:${chat}`,
   })
 
-type Asking = TextMessage & { sender: string }
+/** A text someone else wrote. */
+export type Received = TextMessage & { sender: string }
 
-/** Reads what the rules need to know about a chat beyond its recent texts. */
-function chatReader(db: DatabaseSync): {
+/** What the rules need to know about a conversation beyond its recent texts. */
+export interface ChatRules {
+  now: Date
+  /** When the owner last sent something without text, or 0. */
   answeredAt: (chat: string) => number
-  senders: (chat: string) => string[]
+  isDirect: (chat: string) => boolean
   isOwn: (guid: string) => boolean
-} {
+  cleared: ReadonlyMap<string, ClearMark>
+  /** The owner's first name, folded, or null when it is too short to look for. */
+  firstName: string | null
+  /** Whether texts of this handle can wait for an answer at all. */
+  canWait: (handle: string) => boolean
+}
+
+export function chatRules(now: Date, cfg: TextRepliesConfig): ChatRules {
+  const { db } = cfg
   const answers = db.prepare(
     "SELECT max(sent_at) AS at FROM message_answers WHERE chat = ?"
   )
@@ -145,64 +184,93 @@ function chatReader(db: DatabaseSync): {
     "SELECT DISTINCT sender FROM message_facts WHERE chat = ? AND from_me = 0 AND sender IS NOT NULL"
   )
   const own = db.prepare(
-    `SELECT 1 FROM message_facts WHERE guid = ? AND from_me = 1
+    `SELECT 1 FROM document_heads h JOIN message_facts f ON f.sha256 = h.sha256
+       WHERE h.source = ? AND h.source_ref = ? AND f.from_me = 1
      UNION ALL SELECT 1 FROM message_answers WHERE guid = ?`
   )
+  const people = peopleReader(db)
+  const marked = markedSenders(db)
+  const excluded = cfg.excludeSenders.map((pattern) => new RegExp(pattern, "i"))
+  const [firstName = ""] = tokenize(cfg.ownerName)
   return {
-    /** When the owner last sent something without text, or 0. */
+    now,
     answeredAt: (chat) => {
       const at = text(answers.get(chat)?.["at"])
       return at === null ? 0 : Date.parse(at)
     },
-    senders: (chat) => senders.all(chat).map((row) => String(row["sender"])),
-    isOwn: (guid) => own.get(guid, guid) !== undefined,
+    isDirect: (chat) => {
+      const known = people(chat)
+      return isDirectChat(
+        chat,
+        known === undefined
+          ? senders.all(chat).map((row) => String(row["sender"]))
+          : [],
+        known
+      )
+    },
+    isOwn: (guid) => own.get(MESSAGES_CONNECTOR, guid, guid) !== undefined,
+    cleared: clearMarks(db),
+    firstName: firstName.length >= MIN_NAME ? firstName : null,
+    canWait: (handle) =>
+      looksLikePerson(handle) &&
+      !excluded.some((pattern) => pattern.test(handle)) &&
+      !marked.has(handle.toLowerCase()),
   }
 }
 
-/** The last text of a conversation that still waits for the owner's answer. */
-function askingText(
-  { chat, messages }: Chat,
-  now: Date,
-  cfg: TextRepliesConfig,
-  read: ReturnType<typeof chatReader>,
-  marked: ReadonlySet<string>
-): Asking | undefined {
-  const arrived = messages.filter((message) => message.at <= now.getTime())
-  const answered = Math.max(
-    read.answeredAt(chat),
-    ...arrived.filter(({ fromMe }) => fromMe).map(({ at }) => at)
-  )
-  const direct = isDirectChat(chat, read.senders(chat))
-  const [firstName = ""] = tokenize(cfg.ownerName)
-  const askedInGroup = ({ body, replyTo }: TextMessage): boolean =>
-    (firstName.length >= MIN_NAME && tokenize(body).includes(firstName)) ||
-    (replyTo !== null && read.isOwn(replyTo))
-  const excluded = cfg.excludeSenders.map((pattern) => new RegExp(pattern, "i"))
+/** What waits for the owner in a conversation. */
+export interface OpenTexts {
+  /** The texts from people since the owner last wrote or cleared it, oldest first. */
+  received: Received[]
+  /** The last of them that still asks something. */
+  asking?: Received
+}
 
-  let asking: Asking | undefined
+/** The texts of a conversation that the owner has not answered. In a group, only those to the owner. */
+export function openTexts(
+  { chat, messages }: Chat,
+  rules: ChatRules
+): OpenTexts {
+  const arrived = messages.filter(({ at }) => at <= rules.now.getTime())
+  let answered = rules.answeredAt(chat)
+  for (const { fromMe, at } of arrived)
+    if (fromMe && at > answered) answered = at
+  const mark = rules.cleared.get(chat)
+  const direct = rules.isDirect(chat)
+  const toOwner = ({ body, replyTo }: TextMessage): boolean =>
+    (rules.firstName !== null && tokenize(body).includes(rules.firstName)) ||
+    (replyTo !== null && rules.isOwn(replyTo))
+
+  const received: Received[] = []
+  let asking: Received | undefined
   for (const message of arrived) {
     const { sender, body } = message
     if (message.fromMe || message.at <= answered || sender === null) continue
+    if (mark !== undefined && covers(mark, message)) continue
     if (NEVER_MIND.test(body) && asking?.sender === sender) asking = undefined
     if (
-      textAsks(body) &&
-      !AUTOMATED.test(body) &&
-      looksLikePerson(sender) &&
-      !excluded.some((pattern) => pattern.test(sender)) &&
-      !marked.has(sender.toLowerCase()) &&
-      (direct || askedInGroup(message))
+      AUTOMATED.test(body) ||
+      !rules.canWait(sender) ||
+      !(direct || toOwner(message))
     )
-      asking = { ...message, sender }
+      continue
+    const text = { ...message, sender }
+    received.push(text)
+    if (textAsks(body)) asking = text
   }
-  return asking
+  return { received, ...(asking === undefined ? {} : { asking }) }
 }
 
 interface StoredRow {
   id: number
   threadId: string
   open: boolean
+  dismissed: boolean
   /** Open and as it was created: the owner has not reopened or changed it. */
   untouched: boolean
+  party: string | null
+  action: string
+  dated: boolean
   guid: string
   chat: string | null
   /** When the text it was made from was sent, or null once that text was removed. */
@@ -214,8 +282,10 @@ interface StoredRow {
 function textRows(db: DatabaseSync): StoredRow[] {
   return db
     .prepare(
-      `SELECT o.id, o.thread_id, o.status, o.updated_at, o.resolution_reason, d.source_ref, f.chat, t.occurred_at,
-         o.status = 'open' AND o.resolution_reason IS NULL AND o.updated_at IS d.ingested_at AS untouched
+      `SELECT o.id, o.thread_id, o.party, o.action, o.due_at, o.status, o.updated_at,
+         o.resolution_reason, d.source_ref, f.chat, t.occurred_at,
+         o.status = 'open' AND o.resolution_reason IS NULL
+           AND (o.updated_at IS d.ingested_at OR o.updated_at IS t.occurred_at) AS untouched
        FROM obligations o JOIN documents d ON d.sha256 = o.doc_id
        JOIN document_text t ON t.sha256 = o.doc_id
        LEFT JOIN message_facts f ON f.sha256 = o.doc_id
@@ -226,7 +296,11 @@ function textRows(db: DatabaseSync): StoredRow[] {
       id: Number(row["id"]),
       threadId: String(row["thread_id"]),
       open: row["status"] === "open",
+      dismissed: row["status"] === "dismissed",
       untouched: row["untouched"] === 1,
+      party: text(row["party"]),
+      action: String(row["action"]),
+      dated: row["due_at"] !== null,
       guid: String(row["source_ref"]),
       chat: text(row["chat"]),
       askedAt:
@@ -239,6 +313,33 @@ function textRows(db: DatabaseSync): StoredRow[] {
           : Date.parse(String(row["updated_at"])),
     }))
 }
+
+/** The chat an owed text reply is about, which its row still says once its text is gone. */
+function chatOfRow({ chat, threadId }: StoredRow): string {
+  if (chat !== null) return chat
+  const key: unknown = JSON.parse(threadId)
+  const id: unknown = Array.isArray(key) ? key[2] : undefined
+  return String(id).slice(MESSAGES_CONNECTOR.length + 1)
+}
+
+/** Names the person in each row's action line. The name goes when the conversation closes. */
+function labelRows(db: DatabaseSync, rows: readonly StoredRow[]): void {
+  const people = peopleReader(db)
+  const update = db.prepare("UPDATE obligations SET action = ? WHERE id = ?")
+  for (const row of rows) {
+    if (row.party === null) continue
+    const action = replyAction(people(chatOfRow(row)), row.party)
+    if (action !== row.action) update.run(action, row.id)
+  }
+}
+
+const replyAction = (known: ChatPeople | undefined, handle: string): string =>
+  `Reply to ${shownAs(
+    handle,
+    known?.people.find(
+      (person) => person.handle.toLowerCase() === handle.toLowerCase()
+    )?.name ?? null
+  )}`
 
 /**
  * Brings the owed text replies in line with the indexed conversations: a row the owner answered is
@@ -258,11 +359,10 @@ export async function syncTextObligations(
     db,
     new Date(now.getTime() - TEXT_RECENCY_DAYS * DAY_MS)
   )
-  const read = chatReader(db)
-  const marked = markedSenders(db)
-  const asking = new Map<string, Asking>()
+  const rules = chatRules(now, cfg)
+  const asking = new Map<string, Received>()
   for (const [threadId, chat] of chats) {
-    const message = askingText(chat, now, cfg, read, marked)
+    const message = openTexts(chat, rules).asking
     if (message !== undefined) asking.set(threadId, message)
   }
 
@@ -273,6 +373,13 @@ export async function syncTextObligations(
   const dismiss = db.prepare(
     "UPDATE obligations SET status = 'dismissed' WHERE id = ?"
   )
+  // Dated as the text itself, a row is neither overdue nor new to a brief, and still untouched.
+  const undate = db.prepare(
+    `UPDATE obligations SET due_at = NULL, updated_at =
+       (SELECT occurred_at FROM document_text WHERE sha256 = obligations.doc_id) WHERE id = ?`
+  )
+  const isOld = (at: number): boolean =>
+    now.getTime() - at > TEXT_DUE_DAYS * DAY_MS
   const sentAfter = db.prepare(
     `SELECT t.occurred_at AS at FROM message_facts f JOIN document_text t ON t.sha256 = f.sha256
      WHERE f.chat = ? AND f.from_me = 1 ORDER BY t.occurred_at DESC LIMIT 1`
@@ -280,17 +387,31 @@ export async function syncTextObligations(
   const answeredSince = (chat: string, askedAt: number): boolean => {
     const at = text(sentAfter.get(chat)?.["at"])
     const last = Math.max(
-      read.answeredAt(chat),
+      rules.answeredAt(chat),
       at === null ? 0 : Date.parse(at)
     )
     return last >= askedAt && last <= now.getTime()
   }
-  const closed: StoredRow[] = []
+  const people = peopleReader(db)
+  const closedGuids = new Set<string>()
+  const closedAt = new Map<string, number>()
+  const close = (row: StoredRow): void => {
+    closedGuids.add(row.guid)
+    if (row.closedAt !== null)
+      closedAt.set(
+        row.threadId,
+        Math.max(row.closedAt, closedAt.get(row.threadId) ?? 0)
+      )
+  }
   const held = new Set<string>()
   const replaced = new Set<string>()
-  for (const row of textRows(db)) {
-    if (!row.open) closed.push(row)
-    else if (!row.untouched) held.add(row.threadId)
+  const rows = textRows(db)
+  labelRows(db, rows)
+  for (const row of rows) {
+    if (!row.open) {
+      // One that was dismissed because its text went says nothing of a text that came back.
+      if (row.chat !== null || !row.dismissed) close(row)
+    } else if (!row.untouched) held.add(row.threadId)
     else if (row.chat === null || row.askedAt === null) {
       // The text was unsent, deleted, edited or its conversation left the list. An edit that
       // still asks gets a new row below, so this one does not count as closed.
@@ -300,12 +421,14 @@ export async function syncTextObligations(
     } else if (answeredSince(row.chat, row.askedAt)) {
       settle.run(row.id)
       run.resolved++
-      closed.push(row)
-    } else if (asking.has(row.threadId)) held.add(row.threadId)
-    else {
+      close(row)
+    } else if (asking.has(row.threadId)) {
+      held.add(row.threadId)
+      if (row.dated && isOld(row.askedAt)) undate.run(row.id)
+    } else {
       dismiss.run(row.id)
       run.dismissed++
-      closed.push(row)
+      close(row)
     }
   }
 
@@ -317,18 +440,18 @@ export async function syncTextObligations(
     )
       continue
     // What had already come in when a row was closed was closed with it.
-    const settled = closed.some(
-      (row) =>
-        row.guid === message.guid ||
-        (row.threadId === threadId &&
-          row.closedAt !== null &&
-          row.closedAt >= message.ingestedAt)
+    if (
+      closedGuids.has(message.guid) ||
+      (closedAt.get(threadId) ?? -Infinity) >= message.ingestedAt
     )
-    if (settled) continue
-    await insertObligation(db, {
+      continue
+    const id = await insertObligation(db, {
       entityId: chats.get(threadId)?.entityId ?? "",
       party: message.sender,
-      action: `Reply to ${message.sender}`,
+      action: replyAction(
+        people(chats.get(threadId)?.chat ?? ""),
+        message.sender
+      ),
       dueAt: new Date(message.at + DAY_MS).toISOString().slice(0, 10),
       status: "open",
       docId: message.sha256,
@@ -337,6 +460,7 @@ export async function syncTextObligations(
       threadId,
       anchorMessageId: message.sha256,
     })
+    if (isOld(message.at)) undate.run(id)
     run.created++
   }
   return run

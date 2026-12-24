@@ -7,6 +7,8 @@ import {
   MIRA_CHAT,
   TOBIN,
   TOBIN_CHAT,
+  chatWith,
+  nameMira,
   own,
   syncTexts,
   text,
@@ -15,6 +17,7 @@ import { sweepDeletedMessages } from "../connectors/messages/sync"
 import { mail, sha } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { syncTextObligations } from "../obligations/texts"
+import { storePeople } from "../texts/people"
 import { CONVERSATION_WINDOW } from "./conversation"
 import { prepareReplies } from "./prepare"
 import type { PrepareDeps } from "./prepare"
@@ -44,6 +47,7 @@ const ASKED = "2030-03-01T10:00:00Z"
 const question = (over: Partial<MessagesMessage> = {}): MessagesMessage =>
   text("q", ASKED, "Can you bring the ladder by Friday?", over)
 const REPLY = {
+  topic: "Ladder by Friday",
   summary: ["Mira wants to borrow the ladder."],
   ask: { text: "Bring the ladder", cite: "m1" },
   deadline: { text: "by Friday", cite: "m1" },
@@ -102,6 +106,7 @@ describe("preparing a conversation", () => {
       outOfDate: false,
       to: MIRA,
       subject: null,
+      topic: "Ladder by Friday",
       summary: ["Mira wants to borrow the ladder."],
       ask: { text: "Bring the ladder", documentId: documentOf("q") },
       deadline: { text: "by Friday", documentId: documentOf("q") },
@@ -180,6 +185,30 @@ describe("preparing a conversation", () => {
     })
   })
 
+  test("names the person to the model and the owner, and still goes to their number", async () => {
+    await store([question()])
+    nameMira(db, "Tobin Reyes")
+    const { prompts } = await prepare()
+    expect(prompts[0]).toContain(`from="Tobin Reyes (${MIRA})"`)
+    expect(row().stored?.preparation.to).toBe(MIRA)
+    // A new name is a new label on the same texts, so the summary is written again.
+    nameMira(db, "Mira Holt")
+    expect((await prepare()).requests).toHaveLength(1)
+  })
+
+  test("what the gate says about the people decides whether it is a group", async () => {
+    await store([question()])
+    storePeople(db, [
+      chatWith(MIRA_CHAT, { [MIRA]: "Mira Holt", [TOBIN]: null }),
+    ])
+    const { prompts } = await prepare()
+    expect(prompts[0]).toContain("This is a group conversation")
+    expect(row().stored?.preparation).toMatchObject({
+      to: null,
+      copyOnly: "group",
+    })
+  })
+
   test("a new text makes the preparation out of date, and it is made again", async () => {
     await store([question()])
     await prepare()
@@ -199,7 +228,7 @@ describe("next to mail", () => {
     await oweMail()
     await store([question()])
     const answers: Step[] = [
-      { json: { ...PLAIN_REPLY, ask: null, options: REPLY.options } },
+      { json: { ...PLAIN_REPLY, ...REPLY, ask: null, deadline: null } },
     ]
     expect((await prepare(answers)).result).toEqual({ prepared: 2, failed: 0 })
     await prepare(answers)
@@ -272,6 +301,27 @@ describe("related items", () => {
     expect(related()).toEqual([[documentOf("w"), "search_match"]])
     expect(prompts[0]).toContain("arrive at noon")
   })
+
+  test("a related text says who wrote it, to the owner and not to the model", async () => {
+    const other = "+15555550144"
+    const chat = `SMS;-;${other}`
+    await store(
+      [
+        text("w", ASKED, "The scaffold and ladder arrive at noon", {
+          chat,
+          sender: other,
+        }),
+        text("q", ASKED, "Is the scaffold and ladder there by Friday?"),
+      ],
+      [MIRA_CHAT, chat]
+    )
+    storePeople(db, [chatWith(chat, { [other]: "Ines Roth" })])
+    const { prompts } = await prepare()
+    expect(row().stored?.preparation.related).toMatchObject([
+      { title: `Ines Roth (${other})` },
+    ])
+    expect(prompts[0]).not.toContain(other)
+  })
 })
 
 describe("a text that goes away", () => {
@@ -289,7 +339,13 @@ describe("a text that goes away", () => {
     await sweepDeletedMessages({
       db,
       client: {
-        sync: () => Promise.reject(new Error("not asked")),
+        sync: () =>
+          Promise.resolve({
+            conversations: [MIRA_CHAT],
+            messages: [],
+            nextCursor: { rowid: 1, changedAt: "0" },
+            more: false,
+          }),
         present: () => Promise.resolve({ present: [] }),
       },
     })

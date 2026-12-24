@@ -10,19 +10,46 @@ An open row that no longer meets these rules is dismissed. A row the owner reope
 
 ## What counts as a text owed
 
-Only conversations on the owner's signed list are indexed, so no other conversation is looked at (ADR 0017). The rules are in `packages/core/src/obligations/texts.ts`, use no model, and run with or without a mail account.
+Only conversations that the owner's signed choice opens are indexed, so no other conversation is looked at (ADR 0017). The rules are in `packages/core/src/obligations/texts.ts`, use no model, and run with or without a mail account.
 
 A conversation owes a reply when a text in it meets all of these:
 
-- It came after the owner's last message in that conversation. A photo, or a message whose code was redacted, counts as an answer too: core keeps only that it was sent, and when.
-- It asks something: a question mark, or wording such as "can you", "let me know", "lmk" or "please send". "ok", "thanks", an emoji and a link do not. A question stays owed when the same person then writes "thanks". It is dropped when they write "never mind".
-- It is at most 3 days old and at least 10 minutes old, so a conversation going on now makes no row.
+- It came after the owner's last message in that conversation, and after what the owner cleared (see "Texts that wait"). A photo, or a message whose code was redacted, counts as an answer too: core keeps only that it was sent, and when.
+- It asks something: a question mark, or wording such as "can you", "let me know", "lmk" or "please send". "ok", "thanks", an emoji, a link and a reaction that quotes a question (`Liked "Can you come?"`) do not. A question stays owed when the same person then writes "thanks". It is dropped when they write "never mind".
+- It is at most 14 days old and at least 10 minutes old, so a conversation going on now makes no row.
 - Its sender can be a person: a full phone number, or a mail address that is not a role or no-reply mailbox. Short codes, alphanumeric senders and wording such as "Reply YES to confirm" do not count. `excludeSenders` applies.
 - In a group, it uses the owner's first name or answers one of the owner's own messages.
 
-One conversation has at most one open row, on the newest text that asks when the row was made. The row is due the day after that text. The owner's later message completes it. It is dismissed when the text is unsent, deleted or edited, when the conversation leaves the signed list, or when the 3 days are over. An edited text that still asks gets a new row. A row the owner reopened, completed or dismissed is left as it is.
+One conversation has at most one open row, on the newest text that asks when the row was made. The owner's later message completes it. It is dismissed when the text is unsent, deleted or edited, when the conversation closes or the owner clears it, or when the 14 days are over. An edited text that still asks gets a new row, and so does one that comes back with its reopened conversation. A row the owner reopened, completed or dismissed is left as it is.
 
-Not known: tapbacks, which the reader does not return, and whether a message of the owner's was delivered. A reply that failed to send still counts as an answer.
+The row is due the day after its text, and only while the text is at most 3 days old. After that the row stays open without a due date, so that its drafts are ready when the owner catches up. It is then in no overdue or due-soon list, raises no triage event, and no daily brief calls it new.
+
+The action line names the person beside their number or address when the owner's contacts have a name for them. The name goes when the conversation closes.
+
+Not known: a photo or voice message someone sent, for core keeps only texts; tapbacks, which the reader does not return; and whether a message of the owner's was delivered. A reply that failed to send still counts as an answer.
+
+## Conversations that open and close
+
+A conversation is kept only while the signed choice opens it. Its texts, the names of its people, its briefs and drafts, and its cleared mark are removed when it closes.
+
+- Core reads new messages with one cursor. A conversation that opens later is read from its start with a cursor of its own, at most 10 pages of 500 messages a run, after the new messages. A restart goes on where it was. Conversations indexed before this was kept are read from their start once; what is stored already keeps its id.
+- A conversation that opens again gets its texts back. A message the owner deleted or unsent stays away, also when it is served again.
+- Who is in a conversation, with their names in the owner's contacts, is read when a new conversation shows up and at most every 15 minutes otherwise. A name is a label shown beside the number or address. No recipient, thread or permission is decided by it, and one that reads as an address or a phone number is not shown.
+- A one-time code or a sign-in link is not stored, also when the reader on the Mac is an older one. Codes that were stored before are removed once, when core starts.
+
+## Texts that wait
+
+`GET /texts/waiting` lists the conversations that wait for the owner, for catching up. It is wider than the owed replies. The rules are in `packages/core/src/texts/waiting.ts` and use no model.
+
+- A conversation waits when its newest text is from a person, came in the last 30 days and is not a closing remark such as "ok", "thanks", an emoji or a reaction. A question still waits when the same person then writes "thanks".
+- In a group, only texts that name the owner or answer one of the owner's texts count.
+- The senders that owe nothing by the rules above do not wait either: short codes, automated wording, `excludeSenders` and senders marked as not important.
+- `asks` says how strongly it waits: one of the texts asks something, or they are only unanswered. The ones that ask come first, then the newest. At most 200 are listed, and `total` counts all.
+- One whose owed reply the owner marked as done waits again after a new text.
+
+A conversation that waits without an owed reply gets a brief: a topic of at most four words and one or two sentences. It is written by the local model after the owed replies, under the same task kind, checks, retries and removal as a prepared reply, and holds no draft. A topic or a summary with a link, or with an address, number or code that is not in the texts, is refused.
+
+`POST /texts/clear` with `chats` (at most 200) and `cleared` sorts conversations. macOS gives no way to archive, label or mark a text as read, so the mark is eido's own: nothing changes in Messages and no passkey is needed. A cleared conversation does not wait, its open owed reply is dismissed, and the Mail page lists it only in a search. A later text from someone else makes it wait again, for the new texts only. `cleared: false` takes the mark off; the reply comes back only when it still waits.
 
 ## Prepared replies
 
@@ -33,12 +60,13 @@ After each reply sync, core prepares every open owed reply on the local model, u
 - Related items come from the index, from the same entity, and each says why it is listed: `same_reference`, `same_subject`, `same_person` or `search_match`. A person's mail and texts are matched by the same address, or by a phone number written in their mail. Messages are listed for a mail reply but never used to write a mail draft.
 - A draft is refused when it holds a link, or an address, number or day that is not in the material. Something the owner must fill in is marked `[[what is needed]]`.
 - A refused answer is asked for once more. After that the thread shows as failed with a reason and is tried again after 15 minutes and then after 2 hours, three attempts in all. New mail in the thread starts the count again.
-- New mail in the thread marks the preparation out of date until the new one replaces it. A preparation is deleted when its reply is no longer owed, or when any document it was written from is purged.
+- New mail in the thread marks the preparation out of date until the new one replaces it. A preparation is deleted when its thread no longer waits, or when any document it was written from is purged.
 
 A text conversation is prepared the same way and holds the same fields, with these differences:
 
 - The model is given the newest 30 messages at most, not the whole conversation, and may use related mail, documents and texts.
 - A draft is a short text in the tone of the owner's own messages in that conversation. One with an email greeting or sign-off, or over 600 characters, is refused. That check knows English wording only.
+- `topic` says in at most four words what the conversation is about. The topic and the summary hold no link, and no address, number or code that is not in the material.
 - `subject` is null. `to` is the other person's handle, or null for a group.
 - `copyOnly` says why a draft can only be copied: `group`, or `service` when the conversation is not on iMessage or SMS.
 - Mail waits until the sent mail has been read once; texts do not.

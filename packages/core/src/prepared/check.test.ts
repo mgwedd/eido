@@ -151,9 +151,9 @@ describe("checkReply", () => {
 })
 
 describe("checkReply for a text", () => {
-  const text = (body: string) =>
+  const text = (body: string, over: Record<string, unknown> = {}) =>
     checkReply(
-      JSON.stringify({ ...GOOD, ...option(body) }),
+      JSON.stringify({ topic: "The visit", ...GOOD, ...option(body), ...over }),
       PROMPT,
       MAILS,
       "Bram Oster",
@@ -190,5 +190,49 @@ describe("checkReply for a text", () => {
     const long = "yes ".repeat(160)
     expect(text(long)).toEqual({ ok: false, failures: ["text_too_long"] })
     expect(check(option(long)).ok).toBe(true)
+  })
+
+  test.each<[string, Record<string, unknown>, string]>([
+    ["no topic", { topic: undefined }, "topic_not_two_to_four_words"],
+    [
+      "a topic that is a sentence",
+      { topic: "Cleo asks about the visit" },
+      "topic_not_two_to_four_words",
+    ],
+    [
+      "a link in the topic",
+      { topic: "See www.example.org" },
+      "link_in_summary",
+    ],
+    [
+      "a link in the summary",
+      { summary: ["Sign up at example.org/join today."] },
+      "link_in_summary",
+    ],
+    [
+      "an address that nobody gave",
+      { summary: ["Cleo wants mail to sam@example.org."] },
+      "address_not_in_the_material",
+    ],
+    [
+      "a number that nobody gave",
+      { summary: ["Cleo will pay 7431 for it."] },
+      "number_not_in_the_material",
+    ],
+    [
+      "a code put together from two texts",
+      { summary: ["Your code is 1250."] },
+      "code_in_summary",
+    ],
+    [
+      "a reference that nobody gave",
+      { summary: ["It is about order QX77ZT."] },
+      "number_not_in_the_material",
+    ],
+  ])("refuses %s", (_name, over, failure) => {
+    expect(text("Yes, works for me", over)).toEqual({
+      ok: false,
+      failures: [failure],
+    })
   })
 })

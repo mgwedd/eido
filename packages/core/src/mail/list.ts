@@ -5,10 +5,11 @@ import { ownerAddresses } from "../connectors/mail/sent"
 import { personSender } from "../obligations/replies"
 import type { MailHeaders } from "../obligations/replies"
 import { looksLikePerson } from "../obligations/texts"
-import { isConversation, textTarget } from "../prepared/conversation"
+import { chatOf, isConversation, textTarget } from "../prepared/conversation"
 import { preparedState } from "../prepared/state"
 import { owedThreads } from "../prepared/thread"
 import type { OwedThread } from "../prepared/thread"
+import { clearedReader } from "../texts/clear"
 import { archivableCounts } from "./archive"
 import {
   defaultConditions,
@@ -335,7 +336,12 @@ export function mailList(
 
   // The matches of each thread, newest first.
   const byThread = new Map<string, typeof listed>()
+  const isCleared = clearedReader(db)
   for (const match of listed) {
+    const { key, ref } = match
+    if (!filter.search && key !== null && isConversation(key))
+      if (isCleared(chatOf(key), threads.get(ref)?.received?.sha256 ?? null))
+        continue
     const group = byThread.get(match.ref)
     if (group === undefined) byThread.set(match.ref, [match])
     else group.push(match)

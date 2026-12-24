@@ -58,9 +58,13 @@ const cited = {
   ],
 }
 
-const replySchema = (maxOptions: number): Record<string, unknown> => ({
+const replySchema = (
+  maxOptions: number,
+  topic: boolean
+): Record<string, unknown> => ({
   type: "object",
   properties: {
+    ...(topic ? { topic: { type: "string" } } : {}),
     summary: {
       type: "array",
       minItems: 1,
@@ -81,7 +85,13 @@ const replySchema = (maxOptions: number): Record<string, unknown> => ({
       },
     },
   },
-  required: ["summary", "ask", "deadline", "options"],
+  required: [
+    ...(topic ? ["topic"] : []),
+    "summary",
+    "ask",
+    "deadline",
+    "options",
+  ],
   additionalProperties: false,
 })
 
@@ -174,14 +184,13 @@ export function relatedBlocks(
     // Without a source of its own, message text is not for this prompt.
     if (item.source === "messages" && sources["messages"] === undefined)
       continue
+    // A text's title is who wrote it: a number the draft to someone else has no use for.
+    const title = item.source === "messages" ? "" : (item.title ?? "")
     const block = fence(
-      toMaterial(
-        [item.title ?? "", item.date ?? "", item.excerpt].join(" | "),
-        {
-          source: sources[item.source] ?? "document",
-          ref: `r${String(index + 1)}`,
-        }
-      )
+      toMaterial([title, item.date ?? "", item.excerpt].join(" | "), {
+        source: sources[item.source] ?? "document",
+        ref: `r${String(index + 1)}`,
+      })
     )
     const tokens = tokensOf([block])
     if (tokens > left) break
@@ -216,6 +225,8 @@ export function replyPrompt(input: {
   refs: ReplyPrompt["refs"]
   reasons: Iterable<InjectionReason>
   short: boolean
+  /** Ask for a topic too, which a mail has in its subject. */
+  topic?: boolean
 }): ReplyPrompt {
   const reasons = new Set(input.reasons)
   for (const block of input.blocks)
@@ -225,7 +236,10 @@ export function replyPrompt(input: {
       kind: "reply.prepare",
       system: input.system,
       messages: [{ role: "user", content: input.parts }],
-      jsonSchema: replySchema(input.short ? MAX_SHORT_OPTIONS : MAX_OPTIONS),
+      jsonSchema: replySchema(
+        input.short ? MAX_SHORT_OPTIONS : MAX_OPTIONS,
+        input.topic === true
+      ),
       maxTokens: REPLY_TOKENS,
       temperature: 0,
     },
