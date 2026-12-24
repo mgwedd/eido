@@ -55,6 +55,10 @@ export function supervisorFailure(error: unknown): Reply {
         "stack_not_running",
         "core and llama are not running"
       )
+    case "stale_settings":
+      return apiError(409, "invalid_request", "that has changed meanwhile")
+    case "unavailable":
+      return apiError(503, "unavailable", "something it needs does not answer")
     case "unsupported":
       return apiError(
         501,

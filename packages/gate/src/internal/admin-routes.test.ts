@@ -90,6 +90,12 @@ describe("supervisorFailure", () => {
     ],
     [new SupervisorRequestError(409, "busy", "x"), 503, "busy"],
     [
+      new SupervisorRequestError(409, "stale_settings", "x"),
+      409,
+      "invalid_request",
+    ],
+    [new SupervisorRequestError(409, "unavailable", "x"), 503, "unavailable"],
+    [
       new SupervisorRequestError(409, "stack_not_running", "x"),
       409,
       "stack_not_running",

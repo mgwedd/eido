@@ -1,0 +1,288 @@
+import { FEATURES, validateGateSetup } from "@eido/schemas"
+import type { Fact, GateSetup, SetupFeature, StackSetup } from "@eido/schemas"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import type { GateRequest, Reply } from "../http"
+import {
+  SupervisorRequestError,
+  SupervisorUnavailableError,
+} from "../supervisor-client"
+import type { SupervisorClient } from "../supervisor-client"
+import { auditRows, loggedText, setup, WEBAUTHN } from "../test-fixtures"
+import type { Setup } from "../test-fixtures"
+import { settingsRefusal, setupRoute } from "./setup"
+import type { SetupPath } from "./setup"
+
+const MAC: StackSetup = {
+  install: { platform: "darwin", plane: "single" },
+  facts: [{ check: "mac.processes", code: "core-stopped" }],
+  records: [
+    {
+      step: "things/connect",
+      version: 1,
+      state: "skipped",
+      at: "2027-03-01T12:00:00.000Z",
+    },
+  ],
+  repaired: [],
+}
+const GATE: Fact[] = [
+  { check: "things.connection", code: "not-open" },
+  { check: "gmail.sync", code: "failing" },
+]
+
+let s: Setup
+let asked: [string, unknown][]
+beforeEach(() => {
+  s = setup()
+  asked = []
+})
+afterEach(() => {
+  s.cleanup()
+})
+
+function supervisor(fails?: Error): SupervisorClient {
+  const answer =
+    <T>(name: string, value: T) =>
+    (input?: unknown): Promise<T> => {
+      asked.push([name, input])
+      return fails === undefined
+        ? Promise.resolve(value)
+        : Promise.reject(fails)
+    }
+  const jobs = answer("jobs", { processes: [], tasks: [] })
+  return {
+    doctor: answer("doctor", { checks: [] }),
+    jobs,
+    start: jobs,
+    stop: jobs,
+    restart: jobs,
+    models: answer("models", { active: "small", profiles: [] }),
+    useModel: answer("models", { active: "small", profiles: [] }),
+    fetchModel: jobs,
+    settings: answer("settings", { sha256: null, settings: {} }),
+    writeSettings: answer("writeSettings", { sha256: null, settings: {} }),
+    loginItem: answer("loginItem", { enabled: false }),
+    setLoginItem: answer("setLoginItem", { enabled: true }),
+    setup: answer("setup", MAC),
+    recordSetup: answer("recordSetup", MAC),
+    changeSettings: answer("changeSettings", MAC),
+    repair: answer("repair", MAC),
+  }
+}
+
+function send(
+  path: SetupPath,
+  body?: unknown,
+  using: SupervisorClient | undefined = supervisor()
+): Promise<Reply> {
+  const request: GateRequest = {
+    method: path === "/setup" ? "GET" : "POST",
+    path,
+    query: new URLSearchParams(),
+    headers: { contentType: "application/json" },
+    body: () =>
+      Promise.resolve({
+        ok: true,
+        text: typeof body === "string" ? body : JSON.stringify(body),
+      }),
+  }
+  return setupRoute(
+    {
+      db: s.db,
+      policy: s.policy,
+      webAuthn: WEBAUTHN,
+      facts: () => Promise.resolve(GATE),
+      ...(using === undefined ? {} : { supervisor: using }),
+    },
+    path,
+    request
+  )
+}
+
+function page(reply: Reply): GateSetup {
+  const checked = validateGateSetup(reply.body)
+  if (!checked.ok) throw new Error(checked.errors.join("; "))
+  return checked.value
+}
+
+const checks = (reply: Reply) => page(reply).problems.map(({ check }) => check)
+const code = (reply: Reply) =>
+  typeof reply.body === "object" && reply.body !== null && "code" in reply.body
+    ? reply.body.code
+    : undefined
+
+describe("GET /setup", () => {
+  it("puts together what the Mac, the gate and core say", async () => {
+    const reply = await send("/setup")
+    expect(reply.status).toBe(200)
+    expect(checks(reply)).toEqual(
+      expect.arrayContaining(["mac.processes", "things.connection"])
+    )
+    const things = page(reply).features.find(({ id }) => id === "things")
+    expect(things?.steps[0]?.state).toBe("skipped")
+    // Looking changes nothing and leaves no trace.
+    expect(asked).toEqual([["setup", undefined]])
+    expect(
+      auditRows(s.db).filter(({ action }) => /setup/.test(action))
+    ).toEqual([])
+  })
+
+  it.each([
+    ["is down", new SupervisorUnavailableError("down")],
+    ["answers nonsense", new SupervisorRequestError(200, "bad_response", "x")],
+  ])(
+    "still says what the gate knows when the supervisor %s",
+    async (_, fails) => {
+      const reply = await send("/setup", undefined, supervisor(fails))
+      expect(reply.status).toBe(200)
+      expect(checks(reply)).toContain("things.connection")
+      expect(checks(reply)).not.toContain("mac.processes")
+    }
+  )
+
+  it("does not hide a bug behind a supervisor that is down", async () => {
+    await expect(
+      send("/setup", undefined, supervisor(new TypeError("bug")))
+    ).rejects.toThrow("bug")
+  })
+})
+
+describe("the three changes", () => {
+  const RECORD = { step: "things/connect", version: 1, state: "done" }
+  const SETTINGS = {
+    set: [{ key: "EIDO_GOOGLE_CLIENT_ID", value: "secret-ish-id" }],
+  }
+  const rows = () =>
+    auditRows(s.db)
+      .filter(({ action }) => action.startsWith("setup."))
+      .map(({ actor, action, target }) => [actor, action, target])
+
+  it("relays a step the person did, and answers with the new page", async () => {
+    const reply = await send("/setup/records", RECORD)
+    expect(reply.status).toBe(200)
+    expect(page(reply).features.length).toBeGreaterThan(0)
+    expect(asked).toEqual([["recordSetup", RECORD]])
+    expect(rows()).toEqual([])
+  })
+
+  it("relays declared settings, and writes down which, never what", async () => {
+    const set = [...SETTINGS.set, { key: "EIDO_APPLE_CALENDARS", value: "*" }]
+    const reply = await send("/setup/settings", { set })
+    expect(reply.status).toBe(202)
+    page(reply)
+    expect(asked).toEqual([["changeSettings", { set }]])
+    expect(rows()).toEqual([
+      ["owner", "setup.setting.changed", "EIDO_GOOGLE_CLIENT_ID"],
+      ["owner", "setup.setting.changed", "EIDO_APPLE_CALENDARS"],
+    ])
+    expect(loggedText(s.db)).not.toContain("secret-ish")
+  })
+
+  it("relays a repair and writes it down", async () => {
+    const reply = await send("/setup/repairs", { repair: "start-core" })
+    expect(reply.status).toBe(202)
+    expect(asked).toEqual([["repair", { repair: "start-core" }]])
+    expect(rows()).toEqual([["owner", "setup.repair", "start-core"]])
+  })
+
+  it.each([
+    ["/setup/records", { ...RECORD, state: "changed" }],
+    ["/setup/records", "not json"],
+    ["/setup/settings", { set: [] }],
+    ["/setup/settings", { set: [{ key: "PATH", value: "secret-ish" }] }],
+    [
+      "/setup/settings",
+      { set: [{ key: "EIDO_GATE_KEYCHAIN_PATH", value: "secret-ish" }] },
+    ],
+    ["/setup/settings", { ...SETTINGS, extra: 1 }],
+    ["/setup/repairs", { repair: "rm" }],
+    ["/setup/repairs", { repair: "start-core", force: true }],
+  ] as const)(
+    "refuses %s with %o before anyone is asked",
+    async (path, body) => {
+      const reply = await send(path, body)
+      expect([reply.status, code(reply)]).toEqual([400, "invalid_request"])
+      expect(JSON.stringify(reply.body)).not.toContain("secret-ish")
+      expect(asked).toEqual([])
+      expect(rows()).toEqual([])
+    }
+  )
+
+  it.each([
+    ["/setup/records", RECORD],
+    ["/setup/settings", SETTINGS],
+    ["/setup/repairs", { repair: "start-core" }],
+  ] as const)(
+    "says that %s cannot be done without the supervisor",
+    async (path, body) => {
+      for (const using of [
+        undefined,
+        supervisor(new SupervisorUnavailableError("down")),
+      ]) {
+        const reply = await setupWithout(path, body, using)
+        expect([reply.status, code(reply)]).toEqual([
+          503,
+          "supervisor_unavailable",
+        ])
+      }
+      // Nothing changed, so the log says nothing did.
+      expect(rows()).toEqual([])
+    }
+  )
+
+  const setupWithout = (
+    path: SetupPath,
+    body: unknown,
+    using: SupervisorClient | undefined
+  ) =>
+    using === undefined
+      ? setupRoute({ db: s.db, policy: s.policy, webAuthn: WEBAUTHN }, path, {
+          method: "POST",
+          path,
+          query: new URLSearchParams(),
+          headers: {},
+          body: () => Promise.resolve({ ok: true, text: JSON.stringify(body) }),
+        })
+      : send(path, body, using)
+
+  it("says that a step was looked at in another version", async () => {
+    const stale = new SupervisorRequestError(409, "stale_settings", "x")
+    const reply = await send("/setup/records", RECORD, supervisor(stale))
+    expect([reply.status, code(reply)]).toEqual([409, "invalid_request"])
+  })
+})
+
+describe("settingsRefusal", () => {
+  const one = (key: string, value: string) => settingsRefusal([{ key, value }])
+
+  it("lets through exactly the settings that a step or a fix names", () => {
+    const features: readonly SetupFeature[] = FEATURES
+    const fields = features
+      .flatMap(({ steps, checks }) => [
+        ...steps.map(({ action }) => action),
+        ...checks.flatMap(({ codes }) =>
+          Object.values(codes).map(({ fix }) => fix)
+        ),
+      ])
+      .flatMap((action) => (action?.kind === "setting" ? action.settings : []))
+    expect(fields.length).toBeGreaterThan(5)
+    for (const { key, value } of fields)
+      expect(one(key, value ?? "anything")).toBeUndefined()
+  })
+
+  it.each([
+    ["EIDO_FILES_SYNC", "0"],
+    ["EIDO_APPLE_CALENDARS", "Private"],
+    ["EIDO_GATE_ALLOWED_HOSTS", "evil.example.invalid"],
+    ["EIDO_GOOGLE_CLIENT_ID", "a\nEIDO_GATE_ALLOWED_HOSTS=evil"],
+  ])("refuses %s=%j and does not repeat the value", (key, value) => {
+    const refusal = one(key, value)
+    expect(refusal).toContain(key)
+    expect(refusal).not.toContain(value)
+  })
+
+  it("refuses one setting given twice", () => {
+    const field = { key: "EIDO_FILES_SYNC", value: "1" }
+    expect(settingsRefusal([field, field])).toBe("a setting is listed twice")
+  })
+})
