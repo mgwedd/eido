@@ -20,7 +20,7 @@ const KEY_NAME = `${ALONE}(?:pin|cvv2?|cvc2?|secret|token|(?:api|access|wi-?fi|n
 /** What stands between a password's name and the password. */
 const SIGN = `(?:\\s*(?:(?:is|are|was)(?![\\p{L}\\p{N}])|[:=|\\u2013\\u2014-])|['\\u2019]s(?=\\s)|(?:\\s+|(?<=\\s))(?:(?:will|should) be|(?:(?:is|was|has been|got) )?(?:set|reset|changed|updated) to)(?=\\s))`
 const SAID_IS = new RegExp(
-  `(?:${PASS_NAME}|${PHRASE_NAME}|${KEY_NAME})${ENDS}[*_"'\`]{0,3}(?:\\s+(?:for|to|you|i|we|that)\\s+(?=\\S)[^\\n:=]{0,40}?)?${SIGN}{1,20}\\s*(?:(?:still|now|just|currently)\\s+)?(?=\\S)`,
+  `(?:${PASS_NAME}|${PHRASE_NAME}|${KEY_NAME})${ENDS}[*_"'\`]{0,3}(?:\\s+(?:for|to|on|at|in|of|you|i|we|that)\\s+(?=\\S)[^\\n:=]{0,40}?)?${SIGN}{1,20}\\s*(?:(?:still|now|just|currently)\\s+)?(?=\\S)`,
   "giu"
 )
 /** "pass: x" and "pw = x": too short a word to trust without the sign after it. */
@@ -33,6 +33,9 @@ const SAID_SHORT = new RegExp(
 /** "username dana password x": said with no sign at all, next to who it is for. */
 const SAID_BESIDE =
   /\b(?:user(?:name)?|login|email)[ \t]{1,20}(?!(?:the|your|you|my|me|our|us|a|an|and|or|for|with|this|that|his|her|their|them)\b)\S{1,80}[ \t]{1,20}(?:and[ \t]{1,20})?pass(?:word|code)?[ \t]{1,20}(?=\S)/giu
+/** "What's the password? It's x." */
+const SAID_ASKED =
+  /pass(?:word|code|phrase)[^\n.?]{0,30}\?\s{1,5}it(?:['\u2019]s| is)\s{1,5}(?=\S)/giu
 /** "I changed the password to x", but not "reset your password to continue". */
 const SAID_SET =
   /\b(?:chang|set|reset|updat)\p{L}{0,4} (?:[\p{L}-]{1,20} ){0,4}pass(?:word|code|phrase) to\s{1,5}(?!(?:continue|log|sign|get|gain|regain|access|use|start|proceed|keep|make|avoid|protect|be|something|one|a|an|the|your|my|our)\b)(?=\S)/giu
@@ -62,9 +65,11 @@ const SECRET_REST: readonly RegExp[] = [
   /\b(?:recovery|seed) (?:phrase|words?)\b[^\n]{0,20}\n[ \t]{0,8}((?:\p{Ll}{2,20}[ ,]{1,2}){3,30}\p{Ll}{2,20})/giu,
   /\b(?:recovery|seed) (?:phrase|words?)\b[^\n]{0,60}\n((?:[ \t]{0,8}(?:\d{1,2}[.):]?[ \t]{1,5})?[\p{L}\p{N}]{2,20}[ \t]{0,8}(?:\n|$)){2,30})/giu,
 ]
-/** "x is my wifi password." */
-const SAID_BEFORE =
-  /(?<!\S)(?!(?:this|that|it|what|here|which|where|one|below|there|who|mine|yours)\b)(\S{3,80}) is (?:my|the|our|your) (?:[\p{L}-]{1,20} ){0,3}pass(?:word|code|phrase)\b/giu
+/** "x is my wifi password", "use x as the password". */
+const SAID_BEFORE: readonly RegExp[] = [
+  /(?<!\S)(?!(?:this|that|it|what|here|which|where|one|below|there|who|mine|yours)\b)(\S{3,80}) is (?:my|the|our|your) (?:[\p{L}-]{1,20} ){0,3}pass(?:word|code|phrase)\b/giu,
+  /\buse (\S{3,80}) as (?:my|the|our|your|a) (?:[\p{L}-]{1,20} ){0,3}pass(?:word|code|phrase)\b/giu,
+]
 /** Looks made up: a digit, a sign, or a capital inside the word. */
 const MADE_UP = /\d|\p{Ll}\p{Lu}|[!@#$%^&*_+=]\S/u
 /** A made-up word and the words that belong to it, up to one that a sentence goes on with. */
@@ -98,13 +103,13 @@ const PASSWORD_WORD =
 
 /** What mail about a password says of it ("your password was changed") without giving one. */
 const NOT_A_PASSWORD =
-  /^(?:about|again|also|already|always|an|any|being|changed|correct|created|due|encrypted|expired|expiring|for|going|hidden|here|in|incorrect|inside|invalid|just|kept|long|lost|missing|needed|never|no|not|now|ok|okay|on|only|out|please|private|protected|recently|removed|required|reset|safe|same|secret|secure|sent|set|still|stolen|stored|strong|successfully|taped|temporary|that|the|there|too|unchanged|under|updated|used|valid|weak|what|with|written|wrong|yes|your)[.!?]*$/iu
+  /^(?:about|again|also|already|always|an|any|being|changed|correct|created|due|encrypted|expired|expiring|for|going|hidden|incorrect|invalid|just|kept|long|lost|missing|needed|never|no|not|now|ok|okay|only|out|please|private|protected|recently|removed|required|reset|safe|same|secret|secure|sent|set|still|stolen|stored|strong|successfully|temporary|that|the|too|unchanged|updated|used|valid|weak|what|wrong|your)[.!?]*$/iu
+/** What it says of where one is: "the password is under the mat". No word to look for elsewhere. */
+const PLAIN_WORD =
+  /^(?:at|by|from|here|in|inside|on|taped|there|under|with|written|yes)[.!?]*$/iu
 
-/** A word that answers another question about a password: "Did Dana send it?" "Yes." */
-const PLAIN_ANSWER = new RegExp(
-  `^(?:yes|no|nope|none|nobody|never|unknown|today|yesterday|tomorrow|tonight|(?:mon|tues|wednes|thurs|fri|satur|sun)day|${MONTH})[.!]?$`,
-  "iu"
-)
+/** A word that answers a question about a password without giving one: "Is it safe?" "Yes." */
+const PLAIN_ANSWER = /^(?:yes|no|nope|none|nobody|never|unknown)[.!]?$/iu
 
 /**
  * An amount, a full date or a time beside the word "code" is just that: no part of it is one. "CAD
@@ -155,6 +160,7 @@ function secretsSaid(text: string): Said[] {
     SAID_IS,
     SAID_SHORT,
     SAID_SET,
+    SAID_ASKED,
     SAID_BESIDE,
     SAID_LISTED,
     SAID_BARE,
@@ -176,10 +182,13 @@ function secretsSaid(text: string): Said[] {
         : [{ start, end: start + length, said: match, value: word }]
     })
   )
-  const whole = [...SECRET_REST, SAID_BEFORE].flatMap((pattern) =>
+  const whole = [...SECRET_REST, ...SAID_BEFORE].flatMap((pattern) =>
     [...text.matchAll(pattern)].map(({ 0: match, 1: value = "", index }) => {
       const start =
-        index + (pattern === SAID_BEFORE ? 0 : match.lastIndexOf(value))
+        index +
+        (SAID_BEFORE.includes(pattern)
+          ? match.indexOf(value)
+          : match.lastIndexOf(value))
       return { start, end: start + value.length, said: match, value }
     })
   )
@@ -216,13 +225,17 @@ function secretsBeside(text: string, under: string): Span[] {
   const found: Span[] = []
   const parts = sentences(text)
   // A word alone on its line is the password, and so is a row of plain words that is no sentence.
+  const above = new Set(under.split("\n").map((line) => line.trim()))
+  const asked = /\?\s*$/u.test(under)
   if (PASSWORD_WORD.test(under))
     for (const { at, text: part } of parts)
       if (
+        // An event's text starts with its title.
+        !above.has(part.trim()) &&
         /^\S{3,80}$|^[\p{Ll}\d-]{2,20}(?:[ ,]{1,2}[\p{Ll}\d-]{2,20}){1,29}$/u.test(
           part.trim()
         ) &&
-        !PLAIN_ANSWER.test(part.trim())
+        !(asked && PLAIN_ANSWER.test(part.trim()))
       )
         found.push({ start: at, end: at + part.trimEnd().length })
 
@@ -271,19 +284,33 @@ function bare(value: string): string {
 const GOES_ON =
   /\s+(?:[-\u2013\u2014(|]|(?:and|or|but|for|so|if|please|thanks|then|when|because|on|in|at|to|until|which|that|now|you|we|i|it|is|was|the|a|by|from|with|today|tonight|tomorrow|here|there|still|again)(?![\p{L}\p{N}]))/iu
 
+/** What can stand before one: "is simply x", "is all lowercase, x". */
+const LEADS_UP =
+  /^(?:(?:simply|actually|probably|only|also|still|now|in fact|set as|going to be|written down as|(?:all )?(?:lower|upper)case|one word|the word)[,:]?\s{1,5}){1,4}/iu
+
 /**
- * A password someone wrote down, and its first word, and what stands before the sentence goes on:
- * where it ends is a guess, and it may stand elsewhere without the rest.
+ * A password someone wrote down, whole and as it may stand elsewhere: its first word, that word on
+ * either side of a "/", and what comes before the sentence goes on. Where it ends is a guess.
  */
-function readings(text: string, { start, end }: Span): Span[] {
-  const value = text.slice(start, end)
-  const lengths = [/\s/u, GOES_ON].map(
-    (ends) => value.split(ends, 1)[0]?.length
-  )
-  return [value.length, ...lengths].map((length = 0) => ({
-    start,
-    end: start + length,
-  }))
+function readings(text: string, whole: Span): Span[] {
+  const lead =
+    LEADS_UP.exec(text.slice(whole.start, whole.end))?.[0].length ?? 0
+  const start = whole.start + lead
+  const value = text.slice(start, whole.end)
+  const [word = ""] = value.split(/\s/u, 1)
+  const slash = word.indexOf("/")
+  const [clause = ""] = value.split(GOES_ON, 1)
+  return [
+    whole,
+    { start, end: start + word.length },
+    { start, end: start + clause.length },
+    ...(slash === -1 || word.includes("://")
+      ? []
+      : [
+          { start, end: start + slash },
+          { start: start + slash + 1, end: start + word.length },
+        ]),
+  ]
 }
 
 /** What was found, as values to look for elsewhere: too short or too plain a word is not one. */
@@ -297,7 +324,8 @@ const valuesOf = (text: string, found: readonly Span[]): string[] =>
       (value) =>
         (value.length > 3 ||
           (value.length === 3 && !/^\p{L}+$/u.test(value))) &&
-        !NOT_A_PASSWORD.test(value)
+        !NOT_A_PASSWORD.test(value) &&
+        !PLAIN_WORD.test(value)
     )
 
 /** All that is known of an item: its title, its text, each with the title it stands under. */
@@ -356,7 +384,7 @@ function repeats(
   }
   const again: Span[] = []
   for (const said of values) {
-    const value = searched === text ? said : said.toLowerCase()
+    const value = lower.length === text.length ? said.toLowerCase() : said
     const worded = /[\p{L}\p{N}]/u.test(value)
     let rarest: { at: number; places: readonly number[] } | undefined
     for (const { 0: run, index } of value.matchAll(RUNS)) {
@@ -413,6 +441,17 @@ export function findSecrets(
   }
   return joined
 }
+
+/** Asks for something else about a password, or for another kind of code. */
+const ASKS_ELSE =
+  /^\s*(?:who|whose|when|did|does|has)\b|\b(?:zip|area|post(?:al)?|country|dress|source) codes?\b|\bcode (?:review|freeze|change|base)s?\b/iu
+
+/**
+ * The question an answer stands under, when it asks for a password or a code: "What is the wifi
+ * password?" over a bare word says that the word is one.
+ */
+export const askedFor = (question: string): string =>
+  ASKS_ELSE.test(question) ? "" : question
 
 const PASSWORD_SAID =
   /\b(?:pass(?: ?(?:word|code|phrase)|wd)|pwd?|recovery (?:key|phrase)|seed phrase)\b/iu

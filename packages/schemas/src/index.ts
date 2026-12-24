@@ -454,6 +454,7 @@ export {
   findPrivate,
   flaggedText,
   foldText,
+  askedFor,
   holdsPassword,
   maskText,
   maskedText,

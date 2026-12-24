@@ -2064,6 +2064,25 @@ describe("the Things update, cancel and project proposals", () => {
     ).toMatchObject({ kind: "things.cancel_todo", args: { id: "t1" } })
   })
 
+  it("leaves what a to-do about passwords is filed under", async () => {
+    const { context: ctx } = context({
+      ...THINGS_ROUTES,
+      "/things/items/t1": () => ({
+        status: 200,
+        body: todo("t1", "Clean up at home", {
+          project: "Change passwords",
+          area: "Home",
+          notes: "Start with the bank, then the rest.",
+        }),
+      }),
+    })
+    expect(value(await run("things_todo", { id: "t1" }, ctx))).toMatchObject({
+      title: "Clean up at home",
+      project: "Change passwords",
+      area: "Home",
+    })
+  })
+
   it.each([{ title: "Lock the cabin" }, { tags: ["home"] }])(
     "invariant: refuses to replace %j over a password that only the notes give away",
     async (changes) => {

@@ -51,7 +51,7 @@ export function replyTracking(
 ): GateAssistantReplyTracking {
   const rows = db
     .prepare(
-      `SELECT o.direction, o.party, o.doc_id, dt.title, dt.body, dt.occurred_at
+      `SELECT o.direction, o.party, o.doc_id, dt.title, dt.occurred_at
        FROM obligations o
        JOIN documents d ON d.sha256 = o.doc_id
        LEFT JOIN document_text dt ON dt.sha256 = d.sha256
@@ -61,6 +61,7 @@ export function replyTracking(
     )
     .all()
   const nameOf = counterpartyReader(db)
+  const bodyOf = db.prepare("SELECT body FROM document_text WHERE sha256 = ?")
   const tallies: Record<ReplyDirection, Tally> = {
     owed: { count: 0, oldestDays: null },
     waiting: { count: 0, oldestDays: null },
@@ -82,7 +83,10 @@ export function replyTracking(
           text(row, "party"),
           direction
         ),
-        subject: subjectOf(text(row, "title"), text(row, "body")),
+        subject: subjectOf(
+          text(row, "title"),
+          text(bodyOf.get(text(row, "doc_id")) ?? {}, "body")
+        ),
         days,
         sensitive: sensitive(String(row["doc_id"])),
       })

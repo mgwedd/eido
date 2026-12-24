@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { ACCESS_HIDES } from "./model"
 import {
+  askedFor,
   findPrivate,
   flaggedText,
   foldText,
@@ -174,6 +175,13 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["velvetharbor", "Password: velvetharbor see you soon"],
     ["velvetharbor", ["https://dana", "velvetharbor@site.example"].join(":")],
     ["482913", "Password: 482913 see you soon"],
+    ["tell ada velvetharbor", "The wifi password is VelvetHarbor."],
+    ["velvetharbor", "The wifi password is simply velvetharbor."],
+    ["velvetharbor", "The password is all lowercase, velvetharbor."],
+    ["velvetharbor", "The password on the router is velvetharbor"],
+    ["velvetharbor", "What's the password? It's velvetharbor."],
+    ["velvetharbor", "Use velvetharbor as the guest password."],
+    ["velvetharbor", "The login password is guest/velvetharbor"],
     [
       "Re: velvetharbor in may",
       "The password is velvetharbor in may for the cabin, ok?",
@@ -205,11 +213,38 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["Call the bank under a new name", "The password is under the mat."],
     ["Write to Dana", "The password was written on the wall."],
     ["Ask about the bank password", "ask for dana at the desk"],
+    ["Login", "Login\nBring the badge."],
+    ["reset bank password", "reset bank password\n\nBring the badge."],
   ])("leaves the title %j alone over %j", (title, text) => {
     const item = [{ text: title }, { text, under: title }]
     expect(maskText(title, { hide: [], terms, item })).toEqual([
       { text: title },
     ])
+  })
+
+  it.each([
+    ["When is the code review?", "At 14:30 in B12."],
+    ["What is the zip code of the cabin?", "It is 12565."],
+    ["Who has the wifi password?", "Dana."],
+  ])("leaves the answer to %j alone", (question, answer) => {
+    expect(
+      maskText(answer, { hide: [], terms, under: askedFor(question) })
+    ).toEqual([{ text: answer }])
+  })
+
+  it.each(["What is the wifi password?", "Do you know the bank pin?"])(
+    "invariant: hides a bare word that answers %j",
+    (question) => {
+      expect(
+        maskText("october", { hide: [], terms, under: askedFor(question) })
+      ).toEqual([{ hidden: "secret" }])
+    }
+  )
+
+  it("hides a plain word under a title that says it is a password", () => {
+    expect(
+      maskText("october", { hide: [], terms, under: "Wifi password" })
+    ).toEqual([{ hidden: "secret" }])
   })
 
   it.each(["Yes.", "Yesterday.", "No", "March"])(
@@ -219,7 +254,7 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
         maskText(answer, {
           hide: [],
           terms,
-          under: "When did Dana change the wifi password?",
+          under: askedFor("When did Dana change the wifi password?"),
         })
       ).toEqual([{ text: answer }])
     }

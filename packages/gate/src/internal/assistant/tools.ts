@@ -306,7 +306,7 @@ const wholeItem = (
 ): MaskedItem => [
   { text: title, under },
   ...notes.map((text) => ({ text: text ?? "", under: `${under}\n${title}` })),
-  ...[under, ...names].map((text) => ({ text })),
+  ...[...under.split("\n"), ...names].map((text) => ({ text })),
 ]
 
 const wholeTodo = (item: GateThingsTodoItem): MaskedItem =>

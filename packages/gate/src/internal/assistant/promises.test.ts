@@ -107,6 +107,11 @@ const TODOS = [
     project: `Wifi password: ${PLAIN}`,
   }),
   todo("t9", `Tell Ada about ${PLAIN}`, { tags: [`password: ${PLAIN}`] }),
+  // In another case than the one that gives it away.
+  todo("t11", `tell ada about ${PLAIN}`, {
+    notes: "The wifi password is VelvetHarbor.",
+    tags: [PLAIN],
+  }),
   todo("t10", "Harbor", { notes: PLAIN, project: "Passwords" }),
 ]
 

@@ -1,5 +1,6 @@
 import {
   ACCESS_HIDES,
+  askedFor,
   maskedText,
   maskText,
   seeZone,
@@ -184,7 +185,7 @@ export async function askLocal(
         ...hidden,
         terms: sensitivity.terms,
         // "What is the wifi password?" over a bare word says that the word is one.
-        under: question,
+        under: askedFor(question),
       })
     ),
     cap

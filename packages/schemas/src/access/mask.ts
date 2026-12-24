@@ -21,7 +21,7 @@ import {
 } from "./mask-text"
 import type { Span } from "./mask-text"
 
-export { holdsPassword, secretsOf } from "./mask-secrets"
+export { askedFor, holdsPassword, secretsOf } from "./mask-secrets"
 export type { MaskedItem } from "./mask-secrets"
 export { foldText, sentences } from "./mask-text"
 
