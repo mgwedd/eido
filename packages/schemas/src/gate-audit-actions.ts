@@ -16,6 +16,7 @@ const READS = {
   "messages.read.sync": "Messages",
   "messages.read.present": "which texts are still in Messages",
   "messages.read.conversations": "the conversation list in Messages",
+  "messages.read.people": "who your open conversations are with",
   "mail.read.folders": "Proton Mail folders",
   "mail.read.state": "Proton Mail for new mail",
   "mail.read.messages": "Proton Mail messages",

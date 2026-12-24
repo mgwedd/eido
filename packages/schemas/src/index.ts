@@ -179,12 +179,16 @@ export {
   validateGateSettingsView,
   validateGateToolCallAuditRequest,
   validateGateMessagesConversations,
+  validateGateMessagesPeople,
   validateGateMessagesPresent,
   validateGateMessagesPresentRequest,
+  validateGateMessagesSetup,
   validateGateMessagesSyncPage,
   validateGateMessagesSyncRequest,
+  validateMessagesReaderContacts,
   validateMessagesReaderConversations,
   validateMessagesReaderDoctor,
+  validateMessagesReaderNames,
   validateMessagesReaderPresent,
   validateMessagesReaderTail,
   validateMessagesReaderRequest,
@@ -284,6 +288,12 @@ export { APNS_HOSTS } from "./apns"
 export type { ApnsEnvironment } from "./apns"
 export { INFERENCE_VENDOR_HOSTS } from "./inference-vendors"
 export { FORBIDDEN_SETTINGS_TOOLS } from "./settings-tools"
+export {
+  MAX_OPEN_CONVERSATIONS,
+  messagesScope,
+  personHandle,
+} from "./messages-scope"
+export type { MessagesOpen } from "./messages-scope"
 export {
   HEADROOM_DEFAULT_PORT,
   HEADROOM_SOCKET_ENV,

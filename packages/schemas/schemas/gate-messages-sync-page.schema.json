@@ -6,7 +6,7 @@
   "properties": {
     "conversations": {
       "type": "array",
-      "maxItems": 200,
+      "maxItems": 1000,
       "items": {
         "type": "string",
         "minLength": 1,
