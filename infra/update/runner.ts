@@ -65,10 +65,15 @@ export function startRunner(options: {
   }
 }
 
-/** The parent: runs the worker until it ends by itself. Only the first one is fresh. */
+/**
+ * The parent: runs the worker until it ends by itself. Only the first one is fresh. When the tries
+ * run out, eido may be stopped and its login agent unloaded, so `handOver` loads that again: its
+ * supervisor waits, and goes on with the update for as long as it takes (turn.ts).
+ */
 export async function watchWorker(options: {
   fresh: boolean
   start: (fresh: boolean) => Promise<number | null>
+  handOver: () => Promise<void>
   sleep: (ms: number) => Promise<void>
   out: (line: string) => void
 }): Promise<number> {
@@ -78,6 +83,8 @@ export async function watchWorker(options: {
     if (code === 0) return 0
     options.out(`update: the runner stopped (${String(code ?? "a signal")})`)
   }
+  options.out("update: it goes on at the login agent's next try")
+  await options.handOver()
   return 1
 }
 

@@ -31,8 +31,13 @@ const REPO = join(import.meta.dirname, "..", "..")
 /** How a version of the small eido behaves. */
 export type Behaviour = {
   schema: number
-  /** fails: half a migration is committed, then the gate dies. hangs: it migrates and never answers. */
-  gate: "good" | "fails" | "hangs"
+  /**
+   * fails: half a migration is committed, then the gate dies. hangs: it migrates and never answers.
+   * crashes: its trial is good, and once it is live it dies before it answers.
+   */
+  gate: "good" | "fails" | "hangs" | "crashes"
+  /** It has a third database, next to the gate's, at this schema. */
+  third?: number
 }
 
 const DATABASE = `
@@ -61,7 +66,7 @@ export function open(path: string, schema: number, how: string, tables: string) 
 }
 `
 
-const gateSource = ({ schema, gate }: Behaviour) => `
+const gateSource = ({ schema, gate, third }: Behaviour) => `
 import { rmSync } from "node:fs"
 import { createServer } from "node:http"
 import { join } from "node:path"
@@ -75,6 +80,7 @@ const db = open(join(env["EIDO_GATE_DATA_DIR"] ?? "", "eido-control.db"), ${Stri
    CREATE TABLE credentials (credential_id TEXT PRIMARY KEY, public_key TEXT, kind TEXT, revoked_at TEXT);
    INSERT INTO audit_log VALUES (1, 'first', 'x', 'y');
    INSERT INTO notes (text) VALUES ('kept');\`)
+${third === undefined ? "" : `open(join(env["EIDO_GATE_DATA_DIR"] ?? "", "eido-third.db"), ${String(third)}, "good", "CREATE TABLE notes (text TEXT)").close()`}
 const routes: Record<string, unknown> = trial
   ? { "/trial": { ok: true, schema: ${String(schema)} } }
   : { "/passkey/status": { enrolled: true } }
@@ -86,6 +92,7 @@ const serve = (table: Record<string, unknown>) =>
   })
 if (!trial)
   db.exec("INSERT INTO audit_log (action, detail_hash, prev_hash) VALUES ('policy.loaded', 'x', 'y')")
+if (how === "crashes" && !trial) process.exit(1)
 if (how === "hangs") setInterval(() => undefined, 1000)
 else {
   serve(routes).listen(Number(env["EIDO_GATE_PHONE_PORT"]), "127.0.0.1")
@@ -135,10 +142,19 @@ case "$1" in
     cp apps/web/next.txt apps/web/node_modules/next/dist/bin/next
     touch node_modules/.modules.yaml ;;
   turbo)
+    while [ "$(cat "$HOME/held-build" 2>/dev/null)" = "$(git rev-parse HEAD)" ]; do sleep 0.1; done
     mkdir -p apps/web/.next
     git rev-parse HEAD > apps/web/.next/BUILD_ID ;;
   *) exit 64 ;;
 esac
+`
+
+/** The real git, which stops before it tidies its list of versions while `held-tidy` is there. */
+const gitScript = (home: string) => `#!/bin/sh
+case "$*" in *"worktree prune")
+  while [ -e "${home}/held-tidy" ] && grep -q '"phase":"starting"' "$HOME/update.json"; do sleep 0.1; done ;;
+esac
+exec /usr/bin/git "$@"
 `
 
 /** launchd for one user: it keeps a job's process id in a file and starts what the plist says. */
@@ -218,24 +234,48 @@ export async function createRehearsal() {
     GIT_CONFIG_GLOBAL: "/dev/null",
   }
 
-  // GitHub: what it says about each commit's checks.
+  // GitHub: what it says about the tests of each commit, which all ran for the push to main.
   const checks = new Map<string, "success" | "failure">()
   const github: Server = createServer((req, res) => {
-    const sha = /commits\/([0-9a-f]{40})\/check-runs/.exec(req.url ?? "")?.[1]
-    const conclusion = checks.get(sha ?? "")
-    const runs =
-      conclusion === undefined
+    const url = req.url ?? ""
+    const known = [...checks].map(([commit, conclusion], index) => ({
+      commit,
+      conclusion,
+      id: index + 1,
+    }))
+    const asked = (text: string) => url.startsWith(text)
+    const runOf = known.find(({ commit }) =>
+      asked(`/actions/runs?head_sha=${commit}&event=push&branch=main&`)
+    )
+    const jobsOf = known.find(({ id }) =>
+      asked(`/actions/runs/${String(id)}/jobs?`)
+    )
+    const one = runOf ?? jobsOf
+    const entry =
+      one === undefined
         ? []
         : [
             {
-              name: "check",
+              ...(runOf === undefined
+                ? { name: "check", run_id: one.id }
+                : {
+                    id: one.id,
+                    path: ".github/workflows/ci.yml",
+                    event: "push",
+                    head_branch: "main",
+                  }),
+              head_sha: one.commit,
               status: "completed",
-              conclusion,
-              head_sha: sha,
-              app: { id: 15368 },
+              conclusion: one.conclusion,
             },
           ]
-    res.end(JSON.stringify({ total_count: runs.length, check_runs: runs }))
+    res.setHeader("content-type", "application/json")
+    res.end(
+      JSON.stringify({
+        total_count: entry.length,
+        [jobsOf === undefined ? "workflow_runs" : "jobs"]: entry,
+      })
+    )
   })
   await new Promise<void>((resolve) =>
     github.listen(0, "127.0.0.1", () => resolve())
@@ -252,6 +292,7 @@ export async function createRehearsal() {
     write(join(bin, name), text, 0o755)
   program("pnpm", PNPM)
   program("launchctl", LAUNCHCTL)
+  program("git", gitScript(home))
   // The real one waits for every disk of the machine the tests run on.
   program("sync", "#!/bin/sh\n")
   program("security", "#!/bin/sh\n")
@@ -338,6 +379,12 @@ export async function createRehearsal() {
     'const platform = platformOf("darwin")'
   )
   change("stack/bin.ts", "platformOf(process.platform)", 'platformOf("darwin")')
+  // One line is all that a database more takes.
+  change(
+    "update/databases.ts",
+    '\n  { name: "core",',
+    '\n  { name: "third", of: "gate", dir: "EIDO_GATE_DATA_DIR", file: "eido-third.db", migrations: [] },\n  { name: "core",'
+  )
   // Its script only takes the branch without a stored passphrase here, which any shell runs.
   change("stack/keychain-unlock.ts", '"/bin/zsh"', '"/bin/bash"')
   change("stack/config.ts", "readyTimeoutMs: 30_000", "readyTimeoutMs: 8_000")
@@ -400,6 +447,7 @@ export async function createRehearsal() {
   const databases = {
     gate: join(stackDir, "gate", "eido-control.db"),
     core: join(stackDir, "core", "eido-data.db"),
+    third: join(stackDir, "gate", "eido-third.db"),
   }
   const query = (name: keyof typeof databases, sql: string): unknown => {
     const db = new DatabaseSync(databases[name], { readOnly: true })
@@ -411,12 +459,12 @@ export async function createRehearsal() {
     }
   }
 
-  const log = () => {
-    const path = join(home, "Library", "Logs", "eido-dev", "update.log")
+  const log = (name = "update.log") => {
+    const path = join(home, "Library", "Logs", "eido-dev", name)
     return existsSync(path) ? readFileSync(path, "utf8") : ""
   }
 
-  /** Processes whose command line names this Mac's home. */
+  /** Processes that name this Mac's home on their command line or work in it. */
   const processes = (): number[] =>
     readdirSync("/proc")
       .filter((name) => /^\d+$/.test(name))
@@ -425,7 +473,10 @@ export async function createRehearsal() {
         try {
           return (
             pid !== process.pid &&
-            readFileSync(`/proc/${String(pid)}/cmdline`, "utf8").includes(home)
+            (readFileSync(`/proc/${String(pid)}/cmdline`, "utf8").includes(
+              home
+            ) ||
+              readlinkSync(`/proc/${String(pid)}/cwd`).startsWith(home))
           )
         } catch {
           return false
@@ -463,6 +514,30 @@ export async function createRehearsal() {
         ? readlinkSync(join(app, "current")).replace("versions/", "")
         : undefined,
     versions: () => readdirSync(join(app, "versions")).sort(),
+    /** What is left of an update: its journal and its copies of the databases. */
+    leftovers: () => [
+      ...readdirSync(join(app, "backup")),
+      ...(existsSync(join(app, "update.json")) ? ["update.json"] : []),
+    ],
+    hasDatabase: (name: keyof typeof databases) => existsSync(databases[name]),
+    /** Whether the version that `current` names has all that a start needs. */
+    startable: () =>
+      existsSync(join(app, "current", "apps", "web", ".next-live")) &&
+      existsSync(join(app, "current", "infra", "stack", "bin.ts")),
+    webEnv: (text: string) =>
+      write(join(stackDir, "web.env.local"), text, 0o600),
+    /** Whether launchd has the login agent's job. */
+    agentLoaded: () =>
+      readFileSync(join(home, "launchd.json"), "utf8").includes(
+        "com.eido.stack"
+      ),
+    /** Has the build of a commit, or the tidying after an update, wait until it is let go. */
+    hold: (what: "build" | "tidy", commit = "") =>
+      write(join(home, `held-${what}`), commit),
+    letGo: () => {
+      for (const what of ["build", "tidy"])
+        rmSync(join(home, `held-${what}`), { force: true })
+    },
     plist: () =>
       readFileSync(
         join(home, "Library", "LaunchAgents", "com.eido.stack.plist"),
@@ -532,6 +607,19 @@ export async function createRehearsal() {
           }
       }
       throw new Error("something of the rehearsal does not die")
+    },
+    /** launchd starts the supervisor again, as it does when it ends. */
+    restartSupervisor: () => {
+      const target = `gui/${String(process.getuid?.())}`
+      const plist = join(
+        home,
+        "Library",
+        "LaunchAgents",
+        "com.eido.stack.plist"
+      )
+      const launchctl = join(bin, "launchctl")
+      run([launchctl, "bootout", `${target}/com.eido.stack`])
+      run([launchctl, "bootstrap", target, plist])
     },
     /** The Mac is on again and the owner logs in: launchd loads the agent. */
     logIn: () => {

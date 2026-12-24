@@ -13,16 +13,17 @@ import {
   withStackSettings,
   type Deps,
 } from "../stack/cli.ts"
+import { ownPath } from "../stack/agent.ts"
 import { logDirOf, planeOf, stackDirOf } from "../stack/config.ts"
 import {
   askGitHub,
   checkoutOf,
   cleanVersions,
-  databasePaths,
   NEEDED_BYTES,
   realSource,
   runningVersion,
 } from "./effects.ts"
+import { databasePaths } from "./databases.ts"
 import { createWhole, makeApp, readText, writeWhole } from "./files.ts"
 import { installedBin } from "./hand-over.ts"
 import { formatHistory, type History } from "./history.ts"
@@ -138,7 +139,8 @@ const start = (stack: Deps, layout: AppLayout, fresh: boolean): number =>
     repoRoot: stack.repoRoot,
     nodePath: stack.nodePath,
     layout,
-    env: process.env,
+    // `pnpm stack:update` puts the checkout's own commands first on it.
+    env: { ...process.env, PATH: ownPath(stack.env["PATH"]) },
     fresh,
   })
 
@@ -170,6 +172,7 @@ export function supervisorUpdates(options: {
     routes: createUpdateRoutes({
       platform: stack.platform,
       now,
+      sleep: stack.clock.sleep,
       env: () => fresh().env,
       plane: () => planeOf(fresh().env),
       state,
@@ -216,7 +219,7 @@ export function supervisorUpdates(options: {
       },
       credential: (id) =>
         readCredential(
-          databasePaths(configFor(fresh(), "prod", "localhost")).gate,
+          databasePaths(configFor(fresh(), "prod", "localhost"))["gate"] ?? "",
           id
         ),
       writeHistory,
@@ -227,8 +230,8 @@ export function supervisorUpdates(options: {
     }),
     recover: () => run(false),
     clean: async () => {
-      const { history, journal } = state()
-      return journal === undefined
+      const { history, journal, leftover } = state()
+      return journal === undefined && !leftover
         ? await cleanVersions(layout, uid, history, now(), () => source.prune())
         : false
     },

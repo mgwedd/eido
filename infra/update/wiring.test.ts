@@ -214,6 +214,10 @@ posix("the supervisor's part", () => {
     }
     writeWhole(layout.journal, formatJournal(journal))
     expect(await updates.clean()).toBe(false)
+    // Ended, and the rest is its own runner's to do.
+    const ended = { ...EMPTY_HISTORY, ended: ID }
+    writeWhole(layout.history, formatHistory(ended))
+    expect(await updates.clean()).toBe(false)
     rmSync(layout.journal)
     expect(await updates.clean()).toBe(true)
     expect(existsSync(versionDir(layout, OLD))).toBe(false)

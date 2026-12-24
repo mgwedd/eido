@@ -25,20 +25,30 @@ describe("the parent of the runner", () => {
   const watch = async (codes: (number | null)[]) => {
     const starts: boolean[] = []
     const said: string[] = []
+    let handedOver = 0
     const code = await watchWorker({
       fresh: true,
       start: (fresh) => {
         starts.push(fresh)
         return Promise.resolve(codes.shift() ?? null)
       },
+      handOver: () => {
+        handedOver++
+        return Promise.resolve()
+      },
       sleep: () => Promise.resolve(),
       out: (line) => said.push(line),
     })
-    return { code, starts, said }
+    return { code, starts, said, handedOver }
   }
 
   it("lets a worker that ended be", async () => {
-    expect(await watch([0])).toEqual({ code: 0, starts: [true], said: [] })
+    expect(await watch([0])).toEqual({
+      code: 0,
+      starts: [true],
+      said: [],
+      handedOver: 0,
+    })
   })
 
   it("starts it again when it dies, to finish and not to begin anew", async () => {
@@ -51,9 +61,10 @@ describe("the parent of the runner", () => {
     ])
   })
 
-  it("gives up after a few times; the login agent's supervisor goes on", async () => {
-    const { code, starts } = await watch([])
+  it("hands over to the login agent's supervisor after a few times", async () => {
+    const { code, starts, handedOver } = await watch([])
     expect(code).toBe(1)
+    expect(handedOver).toBe(1)
     expect(starts).toHaveLength(5)
   })
 })

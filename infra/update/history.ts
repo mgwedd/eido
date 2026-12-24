@@ -15,8 +15,12 @@ export type Found = Omit<Offer, "id" | "expiresAt"> & {
   node?: string
 }
 
-/** The version before the one that runs, kept for a while with the databases it left. */
-export type Kept = { commit: string; backup: string; at: number }
+/**
+ * The version before the one that runs, kept for a while. `backup` names the copies of the databases
+ * it left, and only an update that is stuck has them: once a new version is in, they would only
+ * keep what the owner deletes from then on.
+ */
+export type Kept = { commit: string; backup?: string; at: number }
 
 export type History = {
   format: 1
@@ -28,6 +32,8 @@ export type History = {
   ended?: string
   /** When the version that runs was put in, by the update that did it. */
   installed?: { commit: string; at: number }
+  /** A version eido went back from. It is not offered again until the owner asks for it. */
+  wentBack?: string
   kept: Kept[]
   /** Offers that were used, newest last: written before anything starts, so none is used twice. */
   spent: string[]
@@ -83,7 +89,7 @@ export function parseHistory(text: string | undefined): History {
     return EMPTY_HISTORY
   }
   if (!isRecord(value) || value["format"] !== 1) return EMPTY_HISTORY
-  const { lookedAt, ended, installed } = value
+  const { lookedAt, ended, installed, wentBack } = value
   const problem = LOOK_PROBLEMS.find((known) => known === value["lookProblem"])
   const found = parseFound(value["found"])
   const last = parseLast(value["last"])
@@ -102,18 +108,20 @@ export function parseHistory(text: string | undefined): History {
     ...(last === undefined ? {} : { last }),
     ...(typeof ended === "string" ? { ended } : {}),
     ...(since === undefined ? {} : { installed: since }),
+    ...(typeof wentBack === "string" && isCommit(wentBack) ? { wentBack } : {}),
     kept: list(value["kept"]).flatMap((entry) =>
       isRecord(entry) &&
       typeof entry["commit"] === "string" &&
       isCommit(entry["commit"]) &&
-      typeof entry["backup"] === "string" &&
-      /^[0-9a-f]{32}$/.test(entry["backup"]) &&
       typeof entry["at"] === "number"
         ? [
             {
               commit: entry["commit"],
-              backup: entry["backup"],
               at: entry["at"],
+              ...(typeof entry["backup"] === "string" &&
+              /^[0-9a-f]{32}$/.test(entry["backup"])
+                ? { backup: entry["backup"] }
+                : {}),
             },
           ]
         : []
@@ -125,7 +133,7 @@ export function parseHistory(text: string | undefined): History {
 export const formatHistory = (history: History): string =>
   `${JSON.stringify({ ...history, spent: history.spent.slice(-MAX_SPENT) })}\n`
 
-/** How long the version before stays on the disk, with its copy of the databases. */
+/** How long the version before stays on the disk. */
 export const KEEP_MS = 7 * 24 * 60 * 60_000
 
 /** What `app/` still needs at `now`: the newest version left behind, for a week. */

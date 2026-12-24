@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  redactText,
   validateStackError,
   validateStackUpdate,
   type StackUpdate,
 } from "@eido/schemas"
 
-import { ACTIONS_APP_ID } from "./checks.ts"
+import type { Ask } from "./checks.ts"
+import { github } from "./github.test-support.ts"
 import { EMPTY_HISTORY, type Found, type History } from "./history.ts"
 import type { Journal } from "./journal.ts"
 import { offerPayload, type Credential } from "./offer.ts"
@@ -61,6 +63,7 @@ function setUp(
     current: OLD,
     journal: undefined,
     history: { ...EMPTY_HISTORY, ...options.history },
+    leftover: false,
     running: false,
     turn: "go",
   }
@@ -70,6 +73,10 @@ function setUp(
   const deps: UpdateRouteDeps = {
     platform: "darwin",
     now: () => now,
+    sleep: (ms) => {
+      now += ms
+      return Promise.resolve()
+    },
     env: () => options.env ?? {},
     plane: () => "single",
     state: () => state,
@@ -93,22 +100,7 @@ function setUp(
       problemWith: () => Promise.reject(new Error("not asked")),
       prune: () => Promise.reject(new Error("not asked")),
     },
-    ask: () =>
-      Promise.resolve({
-        status: 200,
-        body: JSON.stringify({
-          total_count: 1,
-          check_runs: [
-            {
-              name: "check",
-              status: "completed",
-              conclusion: options.conclusion ?? "success",
-              head_sha: NEW,
-              app: { id: ACTIONS_APP_ID },
-            },
-          ],
-        }),
-      }),
+    ask: github({ [NEW]: options.conclusion ?? "success" }),
     stepsDone: () => [],
     webAuthn: () => Promise.resolve({ rpId: RP_ID, origin: ORIGIN }),
     credential: (id) =>
@@ -154,6 +146,7 @@ function setUp(
   }
   return {
     routes,
+    deps,
     call,
     view,
     log,
@@ -281,9 +274,38 @@ describe("POST /update/look", () => {
     expect(s.log.join()).toContain("the disk is full")
     expect(await s.view()).toMatchObject({ looking: false })
     broken = false
+    s.pass(60_000)
     await s.call("POST", "/update/look")
     await s.routes.settled()
     expect((await s.view()).offer).toBeDefined()
+  })
+
+  it("asks GitHub once a minute at most, however often it is pressed", async () => {
+    let asked = 0
+    const passed = github({ [NEW]: "success" })
+    const ask: Ask = (url) => {
+      asked++
+      return passed(url)
+    }
+    const s = setUp({ deps: { ask } })
+    const look = async () => {
+      expect((await s.call("POST", "/update/look")).status).toBe(202)
+      await s.routes.settled()
+      return asked
+    }
+    const once = await look()
+    expect(once).toBeGreaterThan(0)
+    for (let press = 0; press < 5; press++) expect(await look()).toBe(once)
+    expect((await s.view()).offer).toBeDefined()
+    s.pass(60_000)
+    expect(await look()).toBe(once * 2)
+    // A look that never reached GitHub cost nothing, so the next may be at once.
+    const away = setUp({ offline: true })
+    for (const expected of [1, 2]) {
+      await away.call("POST", "/update/look")
+      await away.routes.settled()
+      expect(away.events).toHaveLength(expected)
+    }
   })
 
   it.each<[number, string, Partial<UpdateRouteDeps>]>([
@@ -305,8 +327,106 @@ describe("POST /update/look", () => {
   })
 })
 
+describe("a version eido went back from", () => {
+  it("is not offered at the next look, but when the owner asks for it", async () => {
+    const s = setUp({ history: { wentBack: NEW } })
+    await s.call("POST", "/update/look")
+    await s.routes.settled()
+    const held = await s.view()
+    expect(held.offer).toBeUndefined()
+    expect(held.wentBackFrom).toBe(NEW)
+    const again = await s.call("POST", "/update/again")
+    expect(again).toMatchObject({
+      status: 200,
+      body: { offer: { commit: NEW } },
+    })
+    expect(await s.view()).not.toHaveProperty("wentBackFrom")
+    expect((await s.call("POST", "/update/start", await s.sign())).status).toBe(
+      202
+    )
+    expect((await s.call("POST", "/update/again")).status).toBe(409)
+  })
+
+  it("does not keep a newer one from being offered", async () => {
+    const s = setUp({ history: { found, wentBack: "c".repeat(40) } })
+    const view = await s.view()
+    expect(view.offer?.commit).toBe(NEW)
+    expect(view).not.toHaveProperty("wentBackFrom")
+  })
+})
+
 describe("POST /update/start", () => {
   const history = { found }
+
+  it("does not wait for a look that runs, and lets it write nothing", async () => {
+    let answer: (value: undefined) => void = () => undefined
+    let signal: AbortSignal | undefined
+    const s = setUp({ history })
+    const start = await s.sign()
+    const { source } = s.deps
+    source.fetchMain = (given) => {
+      signal = given
+      return new Promise((resolve) => {
+        answer = () => resolve(false)
+        given?.addEventListener("abort", () => resolve(false))
+      })
+    }
+    await s.call("POST", "/update/look")
+    const reply = await s.call("POST", "/update/start", start)
+    answer(undefined)
+    expect(reply.status).toBe(202)
+    expect(signal?.aborted).toBe(true)
+    await s.routes.settled()
+    expect(s.state().history.lookProblem).toBeUndefined()
+    expect(s.events).toEqual(["history", "journal", "runner new"])
+  })
+
+  it("first has what the last update left behind removed, and uses nothing up until it is", async () => {
+    const s = setUp({ history })
+    s.setState({ leftover: true })
+    s.deps.startRunner = (fresh) => {
+      s.events.push(`runner ${fresh ? "new" : "again"}`)
+      if (!fresh) s.setState({ leftover: false })
+    }
+    const start = await s.sign()
+    expect((await s.call("POST", "/update/start", start)).status).toBe(202)
+    expect(s.events).toEqual([
+      "runner again",
+      "history",
+      "journal",
+      "runner new",
+    ])
+
+    const stubborn = setUp({ history })
+    stubborn.setState({ leftover: true })
+    const signed = await stubborn.sign()
+    const refused = await stubborn.call("POST", "/update/start", signed)
+    expect(refused.status).toBe(409)
+    expect(stubborn.state().history.spent).toEqual([])
+    stubborn.setState({ leftover: false })
+    expect((await stubborn.call("POST", "/update/start", signed)).status).toBe(
+      202
+    )
+  })
+
+  it("refuses when another version came to run while it waited", async () => {
+    const s = setUp({ history })
+    const start = await s.sign()
+    s.setState({ leftover: true })
+    s.deps.startRunner = () => {
+      s.setState({ leftover: false })
+      s.deps.running = () => "c".repeat(40)
+    }
+    expect((await s.call("POST", "/update/start", start)).status).toBe(404)
+    expect(s.journals).toEqual([])
+  })
+
+  it("says in the log which versions, short enough not to be blotted out", async () => {
+    const s = setUp({ history })
+    await s.call("POST", "/update/start", await s.sign())
+    const line = s.log.find((entry) => entry.includes("approved")) ?? ""
+    expect(redactText(line)).toContain("aaaaaaa to bbbbbbb")
+  })
 
   it("uses the offer up on the disk, then writes the journal, then starts the runner", async () => {
     const s = setUp({ history, deps: { checkout: "/dev/eido" } })
@@ -334,7 +454,7 @@ describe("POST /update/start", () => {
       s.call("POST", "/update/start", start),
       s.call("POST", "/update/start", start),
     ])
-    expect(replies.map(({ status }) => status).sort()).toEqual([202, 404])
+    expect(replies.map(({ status }) => status).sort()).toEqual([202, 409])
     expect(s.events.filter((e) => e === "runner new")).toHaveLength(1)
   })
 
@@ -507,6 +627,17 @@ describe("the rest", () => {
   it("has an update that was cut off finished", () => {
     const s = setUp()
     s.setState({ journal, turn: "recover" })
+    s.routes.tick()
+    expect(s.events).toEqual(["runner again"])
+  })
+
+  it("has what an update that ended left behind removed, once", () => {
+    const s = setUp({ env: { EIDO_UPDATE_CHECK: "1" } })
+    s.setState({ leftover: true })
+    s.routes.tick()
+    expect(s.events).toEqual(["runner again"])
+    // Its own runner, or the one just started, is at it.
+    s.setState({ running: true })
     s.routes.tick()
     expect(s.events).toEqual(["runner again"])
   })

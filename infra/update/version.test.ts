@@ -18,9 +18,12 @@ import { OLD } from "./test-support.ts"
 import {
   adoptWebEnv,
   isBuilt,
+  isFinished,
   isPrebuilt,
   linkWebEnv,
   markBuilt,
+  markUnfinished,
+  webSettings,
 } from "./version.ts"
 
 let dir: string
@@ -38,18 +41,27 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 describe.skipIf(process.platform === "win32")("a version's directory", () => {
   it("counts as built once it is marked, until the web settings change", () => {
     expect(isBuilt(version, webEnv)).toBe(false)
-    markBuilt(version, webEnv)
-    expect(isPrebuilt(version, webEnv)).toBe(true)
+    expect(isFinished(version)).toBe(false)
+    const before = webSettings(webEnv)
+    markBuilt(version, before)
+    expect(isPrebuilt(version, webEnv, false)).toBe(true)
     writeFileSync(webEnv, "AUTH0_DOMAIN=example.invalid")
-    expect(isPrebuilt(version, webEnv)).toBe(false)
+    expect(isPrebuilt(version, webEnv, false)).toBe(false)
+    // An update that goes back starts it as it was, and does not build first.
+    expect(isPrebuilt(version, webEnv, true)).toBe(true)
+    // Changed while it was built: the build may have read either.
+    markBuilt(version, before)
+    expect(isBuilt(version, webEnv)).toBe(false)
+    markUnfinished(version)
+    expect(isPrebuilt(version, webEnv, true)).toBe(false)
   })
 
   it("is never prebuilt when it is a checkout", () => {
     const checkout = join(dir, "dev")
     mkdirSync(join(checkout, "node_modules"), { recursive: true })
-    markBuilt(checkout, webEnv)
+    markBuilt(checkout, webSettings(webEnv))
     expect(isBuilt(checkout, webEnv)).toBe(true)
-    expect(isPrebuilt(checkout, webEnv)).toBe(false)
+    expect(isPrebuilt(checkout, webEnv, true)).toBe(false)
   })
 
   it("reads the web settings through a link that may point at nothing yet", () => {

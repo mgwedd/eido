@@ -9,7 +9,7 @@ import type { Journal, UpdateLast, Why } from "./journal.ts"
 import { versionOf } from "./layout.ts"
 import { newsBetween } from "./notes.ts"
 import type { Source } from "./source.ts"
-import type { UpdateState } from "./state.ts"
+import { tidied, type UpdateState } from "./state.ts"
 
 export type TerminalDeps = {
   repoRoot: string
@@ -43,11 +43,13 @@ export type TerminalDeps = {
   err: (line: string) => void
 }
 
-const short = (commit: string): string => commit.slice(0, 7)
+export const short = (commit: string): string => commit.slice(0, 7)
 const POLL_MS = 250
 /** A runner that died is started again by its parent within this time. */
 const GONE_MS = 5_000
 const MAX_FILES = 10
+/** Removing an old version, and starting the model's server again after an update that changed it. */
+const TIDY_MS = 60_000
 
 export const newJournal = (
   input: Omit<Journal, "format" | "id" | "phase">
@@ -66,6 +68,7 @@ const WHY: Record<Why, string> = {
   database_failed: "it could not open the databases",
   did_not_answer: "it did not answer",
   disk_full: "the disk is full",
+  stopped: "it was stopped",
   unknown: "of an unexpected error",
 }
 
@@ -88,7 +91,7 @@ export function endingOf(last: UpdateLast): { line: string; code: number } {
       }
     case "went_back":
       return {
-        line: `${short(last.commit)} was not kept${because}. eido runs ${short(last.from)} again, and nothing was lost.`,
+        line: `${short(last.commit)} was not kept${because}. eido runs ${short(last.from)} again, and nothing you approved was lost.`,
         code: 1,
       }
     case "stuck":
@@ -169,6 +172,13 @@ export async function terminalUpdate(
   if (versionOf(deps.repoRoot) !== undefined)
     return fail("run pnpm stack:update from your checkout of eido")
 
+  if (
+    !(await tidied(
+      { ...deps, startRunner: () => deps.startRunner(false) },
+      TIDY_MS
+    ))
+  )
+    return fail("the last update is still being cleaned up; try again shortly")
   let state = deps.state()
   if (state.running)
     return fail("an update is running already; pnpm stack:status shows eido")

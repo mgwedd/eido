@@ -1,6 +1,8 @@
 // The journal of the update that runs (`app/update.json`). Every phase is written here before it
 // starts, so whatever happens to the Mac, the next start knows how far the update came and what
 // is true of the databases. It is written whole or not at all (effects.ts).
+import { isAbsolute, normalize } from "node:path"
+
 import {
   validateStackUpdate,
   validateWhatsNew,
@@ -17,6 +19,8 @@ export type Why = NonNullable<UpdateLast["why"]>
 
 /** What a database held at one moment: enough to tell a migration, and anything decided since. */
 export type DatabaseState = {
+  /** Where it is. The version that finishes an update may not be the one that wrote this down. */
+  path: string
   /** False when there was no file; going back then removes the one the trial made. */
   there: boolean
   /** The schema version, `<index>.<ledger>` for core's. */
@@ -24,14 +28,16 @@ export type DatabaseState = {
   /** The newest entry of the gate's audit log. */
   head?: string
 }
-export type DatabaseName = "gate" | "core"
-export const DATABASES: readonly DatabaseName[] = ["gate", "core"]
-export type DatabaseStates = Record<DatabaseName, DatabaseState>
+/** Every database of the update, by name. The gate's is always one: its audit log decides. */
+export type DatabaseStates = { gate: DatabaseState } & Record<
+  string,
+  DatabaseState
+>
 
 /** The way back, decided once and then followed to its end however often it is interrupted. */
 export type WayBack = {
   why: Why
-  /** Put both databases back from the copy. */
+  /** Put the databases back from the copy. */
   restore: boolean
   /** They are back. Nothing restores them again: the version before may have written since. */
   restored?: true
@@ -86,6 +92,7 @@ const WHYS: readonly Why[] = [
   "database_failed",
   "did_not_answer",
   "disk_full",
+  "stopped",
   "unknown",
 ]
 const oneOf = <T extends string>(
@@ -95,17 +102,28 @@ const oneOf = <T extends string>(
 
 function parseState(value: unknown): DatabaseState | undefined {
   if (!isRecord(value)) return undefined
-  const { there, schema, head } = value
+  const { path, there, schema, head } = value
+  // Going back writes to this path, or removes what is there.
+  if (typeof path !== "string" || !isAbsolute(path) || normalize(path) !== path)
+    return undefined
   if (typeof there !== "boolean" || typeof schema !== "string") return undefined
   if (head !== undefined && typeof head !== "string") return undefined
-  return { there, schema, ...(head === undefined ? {} : { head }) }
+  return { path, there, schema, ...(head === undefined ? {} : { head }) }
 }
+
+export const DATABASE_NAME = /^[a-z][a-z0-9-]{0,40}$/
 
 function parseStates(value: unknown): DatabaseStates | undefined {
   if (!isRecord(value)) return undefined
-  const gate = parseState(value["gate"])
-  const core = parseState(value["core"])
-  return gate === undefined || core === undefined ? undefined : { gate, core }
+  const states: Record<string, DatabaseState> = {}
+  for (const [name, entry] of Object.entries(value)) {
+    const state = parseState(entry)
+    // The name is a file name in the directory of the copies.
+    if (state === undefined || !DATABASE_NAME.test(name)) return undefined
+    states[name] = state
+  }
+  const { gate } = states
+  return gate === undefined ? undefined : { gate, ...states }
 }
 
 function parseBack(value: unknown): WayBack | undefined {

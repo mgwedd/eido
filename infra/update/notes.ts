@@ -8,18 +8,13 @@ import {
   type WhatsNew,
 } from "@eido/schemas"
 
+import { DATABASES } from "./databases.ts"
 import type { Found } from "./history.ts"
 import type { Source } from "./source.ts"
 
 export const WHATS_NEW = "whats-new"
 /** Every step of the guided setup with its version (`scripts/setup-steps.ts` writes it). */
 export const STEPS_FILE = "steps.json"
-/** The files that hold the databases' migrations. A change in one is taken for a new migration. */
-export const MIGRATION_FILES = [
-  "packages/gate/src/internal/control-db.ts",
-  "packages/core/src/index/schema.ts",
-  "packages/core/src/ledger/migration.ts",
-] as const
 /** What a change to means the model's server has to start again. */
 export const MODEL_FILES = ["infra/llama", "infra/model.lock"] as const
 
@@ -194,7 +189,11 @@ export async function describe(
     news: await newsBetween(source, from, to),
     details: subjects.slice(0, MAX_DETAILS),
     more: Math.min(Math.max(subjects.length - MAX_DETAILS, 0), 100_000),
-    databaseChanges: await source.differs(from, to, MIGRATION_FILES),
+    databaseChanges: await source.differs(
+      from,
+      to,
+      DATABASES.flatMap(({ migrations }) => migrations)
+    ),
     macSteps: macSteps({ target, known: stepNotes(FEATURES), ...person }),
     ...(node === undefined ? {} : { node }),
   }

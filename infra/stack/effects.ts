@@ -23,9 +23,14 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { readGreetingOverTcp } from "../bridge/health.ts"
 import { sha256File } from "../llama/verify.ts"
 
-import { appLayout } from "../update/layout.ts"
-import { readUpdateState } from "../update/state.ts"
-import { isPrebuilt } from "../update/version.ts"
+import { appLayout, versionOf } from "../update/layout.ts"
+import { isReplacing, readUpdateState } from "../update/state.ts"
+import {
+  isPrebuilt,
+  markBuilt,
+  markUnfinished,
+  webSettings,
+} from "../update/version.ts"
 import type { Deps } from "./cli.ts"
 import { logDirOf, planeOf, platformOf, stackDirOf } from "./config.ts"
 import { queryReaderDoctor } from "./messages-reader-client.ts"
@@ -163,7 +168,9 @@ export function stackEffects(): Deps {
     platform === "win32" || uid === undefined || planeOf(env) === "split"
       ? undefined
       : readUpdateState(layout, uid, Date.now())
-  const prebuilt = isPrebuilt(repoRoot, layout.webEnv)
+  const web = webBuild(join(repoRoot, "apps", "web"))
+  // A version's build says which web settings are in it, also when it was made again in place.
+  let settings = ""
   // The updater is put together from this stack, so it is loaded only when it is asked for.
   const updater = async () => {
     if (platform === "win32" || uid === undefined) return undefined
@@ -178,12 +185,15 @@ export function stackEffects(): Deps {
     repoRoot,
     nodePath: stableNodePath(),
     uid,
-    prebuilt,
+    prebuilt: () =>
+      isPrebuilt(repoRoot, layout.webEnv, update()?.journal !== undefined),
     updateTurn: () => update()?.turn ?? "go",
     updating: () => update()?.journal !== undefined,
+    replacing: () => isReplacing(update()?.journal?.phase),
     exec,
     build: () =>
       new Promise((resolve) => {
+        settings = webSettings(layout.webEnv)
         // Windows cannot spawn `pnpm` (a .cmd shim) without a shell, so the build runs through the
         // pnpm that ran this command (npm_execpath), the way bootstrap's install does.
         const script = env["npm_execpath"]
@@ -204,7 +214,16 @@ export function stackEffects(): Deps {
         child.once("exit", (code) => resolve(code ?? 1))
         child.once("error", () => resolve(1))
       }),
-    webBuild: webBuild(join(repoRoot, "apps", "web")),
+    webBuild: {
+      stage: web.stage,
+      swap: () => {
+        const version = versionOf(repoRoot) !== undefined
+        // Not finished between the two: a cut there has the next start build again.
+        if (version) markUnfinished(repoRoot)
+        web.swap()
+        if (version) markBuilt(repoRoot, settings)
+      },
+    },
     launch,
     bootedAt: () => Date.now() - uptime() * 1000,
     fetch: (url) =>

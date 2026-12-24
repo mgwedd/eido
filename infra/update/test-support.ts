@@ -6,7 +6,6 @@ import {
   formatJournal,
   parseJournal,
   turnOf,
-  type DatabaseName,
   type DatabaseState,
   type Journal,
   type Why,
@@ -35,7 +34,9 @@ export type Version = {
   schema: number
   migrates?: "fails" | "hangs"
   /** Its trial passes, and the live one does this. `records`: the owner approves something at once. */
-  live?: "records" | "silent" | "records then silent" | "unverified"
+  live?: "records" | "silent" | "records then silent" | "unverified" | "crashes"
+  /** It has a database that the version before does not know. */
+  third?: true
   builds?: "fails" | "disk_full"
   checks?: string
   /** From before updates of this kind: started at login, it does not look at the journal. */
@@ -69,6 +70,16 @@ export function createWorld(
     /** Each sleep takes this long on the wall: a Mac whose lid is closed. */
     sleepsFor?: number
     updatable?: boolean
+    /** The version that runs updates knows a third database, next to the two others. */
+    third?: true
+    /** The web settings changed since the version that runs was built. */
+    settingsChanged?: true
+    /** Somebody changed a file of the version that runs, so it is not exactly its commit. */
+    spoiled?: true
+    /** Eido was stopped by its owner before the update, or while it was built. */
+    stopped?: "before" | "meanwhile"
+    /** Writing the journal of a way back fails while this many versions take up the disk. */
+    fullWith?: number
   } = {}
 ) {
   const versions: Record<string, Version> = {
@@ -91,12 +102,15 @@ export function createWorld(
     current: layout === "installed" ? OLD : (undefined as string | undefined),
     built: new Set<string>(layout === "installed" ? [OLD] : []),
     partial: new Set<string>(),
+    /** Built to its end, but with other web settings than now. */
+    stale: new Set<string>(options.settingsChanged === true ? [OLD] : []),
     databases: (options.databases === false
-      ? { gate: undefined, core: undefined }
+      ? {}
       : {
           gate: fresh(["approved before"]),
           core: fresh(["mail"]),
-        }) as Record<DatabaseName, Database | undefined>,
+          ...(options.third === true ? { third: fresh(["key"]) } : {}),
+        }) as Record<string, Database | undefined>,
     copies: new Map<string, Database>(),
     agent: agentInstalled ? layout : undefined,
   }
@@ -109,6 +123,9 @@ export function createWorld(
     locked: false,
     /** Only the gate came up: a start leaves such a stack as it is. */
     half: false,
+    /** A part that was started and died. */
+    dead: undefined as string | undefined,
+    stoppedByOwner: options.stopped === "before",
   }
   const counts = { effects: 0 }
   const said: string[] = []
@@ -138,8 +155,14 @@ export function createWorld(
     return result
   }
 
-  const live = (name: DatabaseName): Database | undefined =>
-    disk.databases[name]
+  /** The databases a version opens. */
+  const opened = (version: Version | undefined): string[] => [
+    "gate",
+    "core",
+    ...(options.third === true || version?.third === true ? ["third"] : []),
+  ]
+  const pathOf = (name: string): string => `/${name}.db`
+  const nameOf = (path: string): string => path.slice(1, -3)
   const clone = (database: Database): Database => ({
     ...database,
     rows: [...database.rows],
@@ -150,7 +173,7 @@ export function createWorld(
   function run(commit: string, trial: boolean): Why | undefined {
     const version = versions[commit]
     if (version === undefined) throw new Error(`no version ${commit}`)
-    for (const name of ["gate", "core"] as const) {
+    for (const name of opened(version)) {
       const database = disk.databases[name]
       if (database?.torn === true)
         problems.push(`${commit.slice(0, 1)} ran on a torn ${name} database`)
@@ -169,12 +192,13 @@ export function createWorld(
       if (version.migrates === "hangs") return "did_not_answer"
     }
     if (trial) memory.trial = commit
+    else if (version.live === "crashes") memory.dead = "gate"
     else memory.stack = commit
-    if (!trial) disk.databases.gate?.log.push("start")
+    if (!trial) disk.databases["gate"]?.log.push("start")
     if (!trial && version.live?.startsWith("records") === true) {
       const row = `approved in ${commit.slice(0, 1)}`
-      disk.databases.gate?.rows.push(row)
-      disk.databases.gate?.log.push(row)
+      disk.databases["gate"]?.rows.push(row)
+      disk.databases["gate"]?.log.push(row)
       promised.push(row)
     }
     return undefined
@@ -226,6 +250,12 @@ export function createWorld(
       read: () => disk.journal,
       write: (journal) =>
         step(`journal ${journal.phase}`, () => {
+          if (
+            journal.phase === "going-back" &&
+            disk.built.size + disk.partial.size >
+              (options.fullWith ?? Number.POSITIVE_INFINITY)
+          )
+            throw Object.assign(new Error("full"), { code: "ENOSPC" })
           disk.journal = formatJournal(journal)
         }),
       remove: () =>
@@ -252,8 +282,15 @@ export function createWorld(
     fetch: () =>
       Promise.resolve(step("fetch", () => options.fetchFails !== true)),
     updatable: () => Promise.resolve(options.updatable ?? true),
-    built: (commit) => Promise.resolve(disk.built.has(commit)),
+    built: (commit) =>
+      Promise.resolve(disk.built.has(commit) && !disk.stale.has(commit)),
+    whole: (commit) =>
+      Promise.resolve(
+        disk.built.has(commit) && !(options.spoiled === true && commit === OLD)
+      ),
     add: (commit) => {
+      if (commit === disk.current)
+        problems.push("the version current names was made again")
       step(
         `add ${commit.slice(0, 1)}`,
         () => {
@@ -271,11 +308,18 @@ export function createWorld(
         if (how === "disk_full")
           throw Object.assign(new Error("full"), { code: "ENOSPC" })
         disk.partial.delete(commit)
+        disk.stale.delete(commit)
         disk.built.add(commit)
+        if (options.stopped === "meanwhile") {
+          memory.stoppedByOwner = true
+          memory.stack = undefined
+        }
       })
       return Promise.resolve()
     },
     removeVersion: (commit) => {
+      if (commit === disk.current)
+        problems.push("the version current names was removed")
       step(
         "remove version",
         () => {
@@ -289,7 +333,16 @@ export function createWorld(
       )
       return Promise.resolve()
     },
-    checkStart: (commit) => Promise.resolve(versions[commit]?.checks),
+    checkStart: (commit) => {
+      const problem = versions[commit]?.checks
+      return Promise.resolve({
+        ...(problem === undefined ? {} : { problem }),
+        databases: Object.fromEntries(
+          opened(versions[commit]).map((name) => [name, pathOf(name)])
+        ),
+      })
+    },
+    stoppedByOwner: () => Promise.resolve(memory.stoppedByOwner),
     unloadAgent: () => {
       step("unload agent", () => {
         memory.agentLoaded = false
@@ -307,6 +360,7 @@ export function createWorld(
         memory.stack = undefined
         memory.trial = undefined
         memory.half = false
+        memory.dead = undefined
       })
       return Promise.resolve()
     },
@@ -316,34 +370,38 @@ export function createWorld(
           ? []
           : ["port 3000"]
       ),
-    databaseState: (name): DatabaseState => {
-      const database = live(name)
-      if (database === undefined) return { there: false, schema: "0" }
+    databases: () =>
+      Object.fromEntries(opened(undefined).map((name) => [name, pathOf(name)])),
+    databaseState: (path): DatabaseState => {
+      const name = nameOf(path)
+      const database = disk.databases[name]
+      if (database === undefined) return { path, there: false, schema: "0" }
       if (memory.stack !== undefined || memory.trial !== undefined)
         problems.push(`the ${name} database was read while eido ran`)
       return {
+        path,
         there: true,
         schema: String(database.schema),
         ...(name === "gate" ? { head: String(database.log.length) } : {}),
       }
     },
-    startedOnly: (head) =>
-      (live("gate")?.log ?? [])
+    nothingDecided: (path, head) =>
+      (disk.databases[nameOf(path)]?.log ?? [])
         .slice(Number(head ?? 0))
         .every((row) => row === "start"),
-    saveDatabase: (name, id) =>
+    saveDatabase: (path, id, name) =>
       step(
         `copy ${name}`,
         () => {
           if (options.copyFails === "disk_full")
             throw Object.assign(new Error("full"), { code: "ENOSPC" })
-          const database = live(name)
+          const database = disk.databases[nameOf(path)]
           if (memory.stack !== undefined) problems.push("copied while eido ran")
           if (database !== undefined)
             disk.copies.set(`${id}/${name}`, clone(database))
         },
         () => {
-          const database = live(name)
+          const database = disk.databases[nameOf(path)]
           if (database !== undefined)
             disk.copies.set(`${id}/${name}`, {
               ...clone(database),
@@ -352,7 +410,7 @@ export function createWorld(
             })
         }
       ),
-    restoreDatabase: (name, id, was) =>
+    restoreDatabase: (was, id, name) =>
       step(
         `restore ${name}`,
         () => {
@@ -364,11 +422,11 @@ export function createWorld(
           }
           const copy = disk.copies.get(`${id}/${name}`)
           if (was.there && copy === undefined) throw new Error("no copy")
-          disk.databases[name] =
+          disk.databases[nameOf(was.path)] =
             was.there && copy !== undefined ? clone(copy) : undefined
         },
         () => {
-          const database = live(name)
+          const database = disk.databases[nameOf(was.path)]
           if (database !== undefined) database.torn = true
         }
       ),
@@ -379,7 +437,7 @@ export function createWorld(
           () => run(commit, true),
           () => {
             run(commit, true)
-            for (const name of ["gate", "core"] as const) {
+            for (const name of opened(versions[commit])) {
               const database = disk.databases[name]
               if (database !== undefined) database.torn = true
             }
@@ -419,18 +477,44 @@ export function createWorld(
             (how === "unverified" && !verified))
       )
     },
+    died: () => Promise.resolve(memory.dead),
+    forgetCopies: (history) =>
+      step(
+        "forget copies",
+        () => {
+          const kept = history.kept.map(({ backup }) => backup)
+          for (const name of disk.copies.keys())
+            if (!kept.includes(name.split("/")[0])) disk.copies.delete(name)
+        },
+        () => {
+          const [first] = disk.copies.keys()
+          if (first !== undefined && history.kept.every((k) => !k.backup))
+            disk.copies.delete(first)
+        }
+      ),
     repointAgents: () => {
       step("repoint", () => undefined)
       return Promise.resolve()
     },
     clean: (history) => {
-      step("clean", () => {
-        const kept = history.kept.map(({ commit }) => commit)
-        for (const set of [disk.built, disk.partial])
-          for (const commit of set)
-            if (commit !== disk.current && !kept.includes(commit))
-              set.delete(commit)
-      })
+      const kept = history.kept.map(({ commit }) => commit)
+      const old = (set: Set<string>) =>
+        [...set].filter(
+          (commit) => commit !== disk.current && !kept.includes(commit)
+        )
+      step(
+        "clean",
+        () => {
+          for (const set of [disk.built, disk.partial])
+            for (const commit of old(set)) set.delete(commit)
+        },
+        () => {
+          for (const commit of old(disk.built)) {
+            disk.built.delete(commit)
+            disk.partial.add(commit)
+          }
+        }
+      )
       return Promise.resolve()
     },
   }
@@ -460,6 +544,11 @@ export function createWorld(
       if (dead) memory.locked = false
     }
   }
+
+  /** The update has ended and its journal is still there, as `readUpdateState` sees it. */
+  const leftover = (): boolean =>
+    disk.journal !== undefined &&
+    parseJournal(disk.journal).id === parseHistory(disk.history).ended
 
   return {
     disk,
@@ -495,19 +584,21 @@ export function createWorld(
       memory.stack = undefined
       memory.trial = undefined
       memory.half = false
+      memory.dead = undefined
       memory.locked = false
       memory.agentLoaded = disk.agent !== undefined
       if (memory.agentLoaded) boot()
     },
-    /** The supervisor's timer, or the parent of a runner that died: whoever sees it goes on. */
+    /**
+     * The supervisor's timer (`tick`) or the parent of a runner that died: whoever sees that there
+     * is something to finish goes on with it, and nobody does when there is not.
+     */
     settle: async (): Promise<void> => {
-      for (
-        let tries = 0;
-        turn() !== "go" || disk.journal !== undefined;
-        tries++
-      ) {
+      for (let tries = 0; ; tries++) {
         if (tries > 20) throw new Error("the update never ended")
-        if (turn() === "recover" || tries > 0) await go(false)
+        if (turn() === "recover" || leftover()) await go(false)
+        // A journal just written has no runner yet; a minute later it has, or needs one.
+        else if (disk.journal === undefined) break
         now += 31 * 60_000
       }
       if (memory.agentLoaded) boot()

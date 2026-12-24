@@ -26,7 +26,7 @@ const view = async (): Promise<StackUpdate> => {
 const over = (result: string) =>
   until(
     `the end "${result}" (log: ${mac.log().slice(-1500)})`,
-    40_000,
+    60_000,
     async () => {
       try {
         const { run, last } = await view()
@@ -37,9 +37,22 @@ const over = (result: string) =>
     }
   )
 
+/** Looks for a newer version; a supervisor asks GitHub once a minute at most, so a new one does. */
+async function look() {
+  mac.restartSupervisor()
+  await until("a look", 15_000, async () => {
+    try {
+      return (await mac.ask("POST", "/update/look")).status === 202
+    } catch {
+      return false
+    }
+  })
+  await until("its end", 15_000, async () => !(await view()).looking)
+}
+
 /** Looks, signs the offer with the owner's key and starts it; the answer. */
 async function approve() {
-  await mac.ask("POST", "/update/look")
+  await look()
   await until(
     "an offer",
     15_000,
@@ -72,7 +85,7 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
       async () => (await mac.served()) === first
     )
     mac.enrol(device)
-  }, 60_000)
+  }, 120_000)
 
   afterAll(() => {
     try {
@@ -109,11 +122,12 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
       result: "installed",
       news: [{ title: "a-new-thing" }],
     })
-  }, 60_000)
+  }, 120_000)
 
   it("goes back by itself from a signed update whose migration fails halfway", async () => {
     const good = mac.current()
-    const bad = mac.commit({ schema: 3, gate: "fails" }, "fix: worse")
+    // It also brings a database that nothing had before.
+    const bad = mac.commit({ schema: 3, gate: "fails", third: 7 }, "fix: worse")
     mac.checks.set(bad, "success")
     const { offer, answer } = await approve()
     expect(offer).toMatchObject({
@@ -139,7 +153,16 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
     expect(mac.query("gate", "PRAGMA user_version")).toBe(2)
     expect(mac.query("core", "PRAGMA user_version")).toBe(2)
     expect(mac.versions()).not.toContain(bad)
-  }, 60_000)
+    expect(mac.hasDatabase("third")).toBe(false)
+    await until("nothing left", 5_000, () => mac.leftovers().length === 0)
+
+    // The next look does not offer it by itself.
+    await look()
+    expect(await view()).toMatchObject({ wentBackFrom: bad })
+    expect((await view()).offer).toBeUndefined()
+    await mac.ask("POST", "/update/again")
+    expect((await view()).offer?.commit).toBe(bad)
+  }, 120_000)
 
   it("goes back after a power cut in the middle of a trial that never answers", async () => {
     const good = mac.current()
@@ -160,10 +183,13 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
     expect(mac.current()).toBe(good)
     expect(await mac.served()).toBe(good)
     expect(mac.query("gate", "PRAGMA user_version")).toBe(2)
-  }, 60_000)
+  }, 120_000)
 
   it("goes on when only the runner is killed, and installs the next good version", async () => {
-    const good = mac.commit({ schema: 3, gate: "good" }, "feat: better")
+    const good = mac.commit(
+      { schema: 3, gate: "good", third: 7 },
+      "feat: better"
+    )
     mac.checks.set(good, "success")
     expect((await approve()).answer.status).toBe(202)
     const workers = () =>
@@ -179,7 +205,150 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
     expect(await mac.served()).toBe(good)
     expect(mac.query("gate", "PRAGMA user_version")).toBe(3)
     expect(mac.query("gate", "SELECT text FROM notes")).toBe("kept")
-  }, 60_000)
+    expect(mac.query("third", "PRAGMA user_version")).toBe(7)
+    // The copies are gone with the update; the version before stays.
+    await until("nothing left", 5_000, () => mac.leftovers().length === 0)
+    expect(mac.versions()).toHaveLength(2)
+  }, 120_000)
+
+  it("goes back within seconds from a version that dies as soon as it is live", async () => {
+    const good = mac.current()
+    const dead = mac.commit(
+      { schema: 4, gate: "crashes", third: 8 },
+      "fix: gone at once"
+    )
+    mac.checks.set(dead, "success")
+    expect((await approve()).answer.status).toBe(202)
+    await over("went_back")
+    expect((await view()).last?.why).toBe("did_not_start")
+    expect(await mac.served()).toBe(good)
+    expect(mac.query("gate", "PRAGMA user_version")).toBe(3)
+    expect(mac.query("third", "PRAGMA user_version")).toBe(7)
+  }, 120_000)
+
+  it("never takes away the version that runs, whatever was changed about it", async () => {
+    const good = mac.current() ?? ""
+    // Edited, and the documented command run for it: built again in place.
+    mac.webEnv("# a comment\n")
+    mac.git("checkout", "--quiet", good)
+    const again = mac.stack("update")
+    expect(again, again.text).toMatchObject({ code: 0 })
+    expect(again.text).toContain("starting it again")
+    expect(mac.log("stack.out.log")).toContain("turbo run build")
+    mac.git("checkout", "--quiet", "main")
+    // Edited once more, and nothing run for it.
+    mac.webEnv("# another comment\n")
+
+    const next = mac.commit({ schema: 3, gate: "good", third: 7 }, "feat: more")
+    mac.checks.set(next, "success")
+    // Were it built once more, this would stop it at its worst moment.
+    mac.hold("build", good)
+    expect((await approve()).answer.status).toBe(202)
+    let watched = 0
+    await until("the new version", 40_000, () => {
+      if (mac.current() !== good) return true
+      expect(mac.startable()).toBe(true)
+      watched++
+      return false
+    })
+    expect(watched).toBeGreaterThan(5)
+    await over("installed")
+    expect(await mac.served()).toBe(next)
+  }, 120_000)
+
+  it("starts what ran after a power cut while the next version is built", async () => {
+    const good = mac.current()
+    mac.letGo()
+    const next = mac.commit({ schema: 3, gate: "good", third: 7 }, "feat: slow")
+    mac.checks.set(next, "success")
+    mac.hold("build", next)
+    expect((await approve()).answer.status).toBe(202)
+    await until(
+      "the build",
+      30_000,
+      async () => (await view()).run?.phase === "building"
+    )
+    mac.powerCut()
+    expect(mac.startable()).toBe(true)
+    mac.letGo()
+    mac.logIn()
+    await over("nothing_changed")
+    await until("eido", 20_000, async () => (await mac.served()) === good)
+    expect(mac.leftovers()).toEqual([])
+  }, 120_000)
+
+  it("leaves eido stopped when its owner stops it while the next version is built", async () => {
+    const good = mac.current()
+    const [next = ""] = [...mac.checks.keys()].slice(-1)
+    mac.hold("build", next)
+    expect((await approve()).answer.status).toBe(202)
+    await until(
+      "the build",
+      30_000,
+      async () => (await view()).run?.phase === "building"
+    )
+    const stopped = mac.stack("stop")
+    expect(stopped, stopped.text).toMatchObject({ code: 0 })
+    expect(stopped.text).toContain("eido stays stopped")
+    mac.letGo()
+    await over("nothing_changed")
+    expect((await view()).last?.why).toBe("stopped")
+    expect(await mac.served()).toBeUndefined()
+    expect(mac.current()).toBe(good)
+    const started = mac.stack("restart")
+    expect(started, started.text).toMatchObject({ code: 0 })
+    expect(await mac.served()).toBe(good)
+  }, 120_000)
+
+  it("can update again after a cut in the last seconds of an update", async () => {
+    const [next = ""] = [...mac.checks.keys()].slice(-1)
+    mac.hold("tidy")
+    expect((await approve()).answer.status).toBe(202)
+    await over("installed")
+    expect(await mac.served()).toBe(next)
+    // Its end is written, and the runner still tidies up.
+    expect(mac.leftovers()).toEqual(["update.json"])
+    mac.powerCut()
+    mac.letGo()
+    expect(mac.leftovers()).toEqual(["update.json"])
+    mac.logIn()
+    await until("eido", 20_000, async () => (await mac.served()) === next)
+
+    const later = mac.commit(
+      { schema: 3, gate: "good", third: 7 },
+      "feat: last"
+    )
+    mac.checks.set(later, "success")
+    const { answer } = await approve()
+    expect(answer).toMatchObject({ status: 202 })
+    await until(
+      "the last version",
+      40_000,
+      async () => (await mac.served()) === later
+    )
+    await over("installed")
+    await until("nothing left", 5_000, () => mac.leftovers().length === 0)
+  }, 120_000)
+
+  it("goes on through the login agent when the runner dies again and again", async () => {
+    const good = mac.current()
+    const mute = mac.commit(
+      { schema: 4, gate: "hangs", third: 7 },
+      "fix: quiet again"
+    )
+    mac.checks.set(mute, "success")
+    expect((await approve()).answer.status).toBe(202)
+    await until("the end of the old eido", 30_000, () => !mac.agentLoaded())
+    await until("the login agent", 30_000, () => {
+      for (const pid of mac.processes())
+        if (mac.commandLine(pid).includes("--worker"))
+          process.kill(pid, "SIGKILL")
+      return mac.agentLoaded()
+    })
+    await over("went_back")
+    expect(await mac.served()).toBe(good)
+    expect(mac.query("gate", "PRAGMA user_version")).toBe(3)
+  }, 120_000)
 
   it("refuses a checkout that is older than what runs", () => {
     mac.git("checkout", "--quiet", "HEAD~2")

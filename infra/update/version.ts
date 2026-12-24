@@ -13,21 +13,37 @@ const markOf = (dir: string): string => join(dir, "node_modules", ".eido-built")
 const webEnvOf = (dir: string): string => join(dir, "apps", "web", ".env.local")
 
 /** The build bakes a few of these settings in, so a change to them needs a new one. */
-const digest = (webEnv: string): string =>
+export const webSettings = (webEnv: string): string =>
   createHash("sha256")
     .update(readText(webEnv) ?? "")
     .digest("hex")
 
-export const markBuilt = (dir: string, webEnv: string): void =>
-  writeWhole(markOf(dir), `${digest(webEnv)}\n`)
+/** Marks `dir` as finished. `settings` are `webSettings` from before the build began to read them. */
+export const markBuilt = (dir: string, settings: string): void =>
+  writeWhole(markOf(dir), `${settings}\n`)
+
+export const markUnfinished = (dir: string): void =>
+  rmSync(markOf(dir), { force: true })
+
+/** Whether `dir` was built to its end, whatever the web settings were then: it can run. */
+export const isFinished = (dir: string): boolean =>
+  /^[0-9a-f]{64}$/.test(readText(markOf(dir))?.trim() ?? "")
 
 /** Whether `dir` was built to its end, with the web settings as they are now. */
 export const isBuilt = (dir: string, webEnv: string): boolean =>
-  readText(markOf(dir))?.trim() === digest(webEnv)
+  readText(markOf(dir))?.trim() === webSettings(webEnv)
 
-/** Whether the code at `repoRoot` is an installed version that needs no build to start. */
-export const isPrebuilt = (repoRoot: string, webEnv: string): boolean =>
-  versionOf(repoRoot) !== undefined && isBuilt(repoRoot, webEnv)
+/**
+ * Whether the code at `repoRoot` starts on the build it has. A version whose web settings changed
+ * builds once more, but not while an update runs: a version that is gone back to starts as it was.
+ */
+export const isPrebuilt = (
+  repoRoot: string,
+  webEnv: string,
+  updating: boolean
+): boolean =>
+  versionOf(repoRoot) !== undefined &&
+  (isBuilt(repoRoot, webEnv) || (updating && isFinished(repoRoot)))
 
 /** Links the version's web app to the one settings file, which may not be there yet. */
 export function linkWebEnv(dir: string, webEnv: string): void {
