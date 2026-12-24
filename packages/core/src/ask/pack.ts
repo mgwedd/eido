@@ -27,6 +27,8 @@ export interface AskPackArgs {
   charsPerToken?: number
   /** Set for a focused request: the pack is ranked passages and whole documents, not a thread. */
   focus?: AskFocus
+  /** False keeps no record of a focused pack. */
+  store?: boolean
 }
 
 export interface AskFocus {
@@ -36,6 +38,8 @@ export interface AskFocus {
   searchScores: ReadonlyMap<string, number>
   /** For a reader outside the Mac, how each hit may be read (ADR 0023). */
   views?: ReadonlyMap<string, SourceView>
+  /** The document the request is about. It comes first, as `[M1]`. */
+  about?: string
 }
 
 interface FocusDoc {
@@ -117,6 +121,18 @@ const entryTokens = (entry: PackBlock, charsPerToken: number): number =>
 
 const byStart = (a: Passage, b: Passage): number => a.start - b.start
 
+/** The start of a document that would fill more than half the budget, or undefined to read it whole. */
+function opening(
+  { body }: FocusDoc,
+  budgetTokens: number,
+  charsPerToken: number
+): Passage | undefined {
+  const cap = Math.floor((budgetTokens * charsPerToken) / 2)
+  if (body.length <= cap) return undefined
+  const space = body.lastIndexOf(" ", cap)
+  return { start: 0, end: space > 0 ? space : cap }
+}
+
 interface Chosen {
   doc: FocusDoc
   /** null: the whole document. */
@@ -135,10 +151,12 @@ async function buildFocusedPack(
   hits: readonly string[],
   focus: AskFocus,
   budgetTokens: number,
-  charsPerToken: number
+  charsPerToken: number,
+  store: boolean
 ): Promise<ContextPack | ContextRefusal> {
   const docs = new Map<string, FocusDoc>()
   const units: { unit: RankedUnit; doc: FocusDoc }[] = []
+  const first: typeof units = []
   const viewOf = (doc: FocusDoc): SourceView | undefined =>
     focus.views?.get(doc.sha256)
   for (const sha256 of hits) {
@@ -149,6 +167,18 @@ async function buildFocusedPack(
       sha256,
       searchScore: focus.searchScores.get(sha256) ?? 0,
       occurredAt: doc.occurredAt,
+    }
+    if (sha256 === focus.about) {
+      const passage = opening(doc, budgetTokens, charsPerToken)
+      first.push({
+        unit: {
+          ...base,
+          score: 0,
+          ...(passage === undefined ? {} : { passage }),
+        },
+        doc,
+      })
+      continue
     }
     const passages = matchingPassages(doc.body, focus.terms)
     if (passages === null)
@@ -176,7 +206,7 @@ async function buildFocusedPack(
   const widestTag = `[M${String(docs.size)}]`
   const chosen = new Map<string, Chosen>()
   let used = estimateTokens(COMPACTION_LEGEND, charsPerToken)
-  for (const { unit, doc } of units) {
+  for (const { unit, doc } of [...first, ...units]) {
     const previous = chosen.get(unit.sha256)
     const passages =
       unit.passage === undefined
@@ -235,7 +265,14 @@ async function buildFocusedPack(
       },
     })
   }
-  return finishPack(db, blocks, members, docs.size - chosen.size, charsPerToken)
+  return finishPack(
+    db,
+    blocks,
+    members,
+    docs.size - chosen.size,
+    charsPerToken,
+    store
+  )
 }
 
 /**
@@ -326,7 +363,8 @@ export async function buildAskPack(
       args.hits,
       args.focus,
       args.budgetTokens,
-      charsPerToken
+      charsPerToken,
+      args.store ?? true
     )
   const base = await assembleContext(
     db,

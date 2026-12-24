@@ -65,6 +65,38 @@ function answered(inReplyTo: unknown, references: unknown): string | undefined {
 /** A Message-ID without its angle brackets, which not everyone keeps. */
 const bareId = (id: string): string => id.trim().replace(/^<(.*)>$/u, "$1")
 
+/** The checks of a sender's address that a mail failed, so its From says nothing. */
+const FORGED = `SELECT 1 FROM mail_message_signals
+  WHERE sha256 = ? AND kind IN ('spf_fail', 'dkim_fail', 'dmarc_fail') LIMIT 1`
+const IN_SENT = "SELECT 1 FROM mail_sent WHERE sha256 = ?"
+
+/**
+ * Whose mail each stored mail is, as an address in lower case. Undefined when nobody can vouch for
+ * it: a From line with several addresses or none, one whose checks failed, and one that names the
+ * owner. A mail from their own sent folder has no other author either.
+ */
+export function authorReader(
+  db: DatabaseSync,
+  own: () => ReadonlySet<string>
+): (sha256: string) => string | undefined {
+  const from = db.prepare(
+    "SELECT address FROM mail_addresses WHERE sha256 = ? AND role = 'from'"
+  )
+  const forged = db.prepare(FORGED)
+  const sent = db.prepare(IN_SENT)
+  return (sha256) => {
+    const [first, ...more] = from.all(sha256)
+    const author = parseAddress(String(first?.["address"] ?? ""))
+    return author === null ||
+      more.length > 0 ||
+      own().has(author) ||
+      sent.get(sha256) !== undefined ||
+      forged.get(sha256) !== undefined
+      ? undefined
+      : author
+  }
+}
+
 export function createSenderReader(
   db: DatabaseSync,
   /** The owner's own addresses, in lower case. */
@@ -214,11 +246,8 @@ export function createSenderReader(
     return isPersonalDomain(domain) ? [WRITTEN] : [WRITTEN, BUSINESS]
   }
 
-  const sent = db.prepare("SELECT 1 FROM mail_sent WHERE sha256 = ?")
-  const forged = db.prepare(
-    `SELECT 1 FROM mail_message_signals
-     WHERE sha256 = ? AND kind IN ('spf_fail', 'dkim_fail', 'dmarc_fail') LIMIT 1`
-  )
+  const sent = db.prepare(IN_SENT)
+  const forged = db.prepare(FORGED)
   // A message of the owner's with nothing to index, such as a photo, counts as well.
   const wrote = db.prepare(
     `SELECT 1 FROM message_facts WHERE chat = ?1 AND from_me = 1

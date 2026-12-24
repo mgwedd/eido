@@ -37,6 +37,8 @@ export interface AssembleArgs {
 export interface AssembleOptions {
   /** Characters per estimated token, as configured for the model client. */
   charsPerToken?: number
+  /** False keeps no record of the pack: nothing is written. */
+  store?: boolean
 }
 
 const MAX_DEPTH = 2
@@ -421,5 +423,6 @@ export function assembleContext(
     droppedMembers: neighbours.length + 1 - chosen.length,
     packHash,
   }
+  if (options.store === false) return Promise.resolve(pack)
   return storeContextPack(db, pack).then(() => pack)
 }
