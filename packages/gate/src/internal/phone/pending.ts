@@ -2,7 +2,7 @@ import { validateIntent } from "@eido/schemas"
 import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { BATCH_KINDS } from "../batch-kinds"
-import { pendingIntents } from "../intents"
+import { isRemoteIntent, pendingIntents } from "../intents"
 
 type Summary = GatePendingIntentList["intents"][number]
 
@@ -47,7 +47,8 @@ export function displayOf(
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`BATCH_KINDS`), the title in the payload and the id of the to-do it is about, so a list says
- * what waits. Only the phone listener adds them: its session can already read each full payload.
+ * what waits, and for any kind that a remote assistant proposed it. Only the phone listener adds
+ * them: its session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {
@@ -59,8 +60,12 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
   )
   return pendingIntents(db).map((summary) => {
     const payload = payloads.get(summary.id)
-    return payload === undefined
-      ? summary
-      : { ...summary, ...displayOf(summary.kind, payload) }
+    return {
+      ...summary,
+      ...(isRemoteIntent(db, summary.id)
+        ? { rationaleFrom: "gate" as const }
+        : {}),
+      ...(payload === undefined ? {} : displayOf(summary.kind, payload)),
+    }
   })
 }

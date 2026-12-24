@@ -1981,6 +1981,29 @@ describe("phoneHandler: approvals", () => {
     )
   })
 
+  it("says which waiting proposals a remote assistant made, and only on the phone's list", async () => {
+    const remote = propose(s.db, s.policy, {
+      intent: sample("things.complete_todo", { id: "todo-1" }),
+      origin: "reactive",
+      remote: true,
+    })
+    const own = propose(s.db, s.policy, {
+      intent: sample("things.complete_todo", { id: "todo-2" }),
+      origin: "reactive",
+    })
+    if (!remote.ok || !own.ok) throw new Error("not proposed")
+    const reply = await call("GET", "/approvals", { cookie })
+    const parsed = validateGatePendingIntentList(reply.body)
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+    expect(
+      parsed.value.intents.map(({ id, rationaleFrom }) => [id, rationaleFrom])
+    ).toEqual([
+      [remote.intentId, "gate"],
+      [own.intentId, undefined],
+    ])
+    expect(JSON.stringify(pendingIntents(s.db))).not.toContain("rationaleFrom")
+  })
+
   it("prepares the card: payload, its hash, a nonce, the sources and the rationale", async () => {
     const id = pendingSend({ rationale: "lorem ipsum dolor" })
     const reply = await call("POST", `/approvals/${id}/nonce`, { cookie })
