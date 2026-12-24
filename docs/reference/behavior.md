@@ -26,6 +26,7 @@ Settings named here are explained in [settings.md](settings.md). When something 
 - You approve an intent on your phone or in the app. The approval is signed with your passkey and bound to the exact intent by its hash.
 - The gate then loads the stored, schema-validated intent, checks its hash and the approval reference, resolves the pinned connector operation and executes it through a gate-owned transport (`docs/gate-executor.md`). There is no browser or HTTP write proxy, and the web and core processes cannot write on their own.
 - An intent with no valid approval, a changed body, or an operation outside the pinned manifest is refused and the refusal is audited.
+- An approved write that did not run is listed on Activity under Did not run, with why and the next step. A refused one can be retried. For one whose outcome Eido never learned, you say whether it happened; that settles it, and Eido never sends it again.
 
 ## Approvals and passkeys
 

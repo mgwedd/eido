@@ -56,21 +56,23 @@ describe("formatDueText", () => {
     expect(short1.isOverdue).toBe(true)
   })
 
+  test("today and tomorrow are named, in both forms", () => {
+    for (const form of ["long", "short"] as const) {
+      expect(formatDueText("2026-10-31", NOW, form)).toEqual({
+        text: "Today",
+        isOverdue: false,
+      })
+      expect(formatDueText("2026-11-01", NOW, form)).toEqual({
+        text: "Tomorrow",
+        isOverdue: false,
+      })
+    }
+    expect(formatDueText("2026-11-02", NOW, "long").text).toBe(
+      "Nov 2 · in 2 days"
+    )
+  })
+
   test("dates within 30 days show Mon D · in N days (desktop) and Mon D (phone)", () => {
-    // Oct 31 is in 0 days (today)
-    const todayLong = formatDueText("2026-10-31", NOW, "long")
-    expect(todayLong.text).toBe("Oct 31 · in 0 days")
-    expect(todayLong.isOverdue).toBe(false)
-
-    const todayShort = formatDueText("2026-10-31", NOW, "short")
-    expect(todayShort.text).toBe("Oct 31")
-    expect(todayShort.isOverdue).toBe(false)
-
-    // Nov 1 is in 1 day
-    const day1Long = formatDueText("2026-11-01", NOW, "long")
-    expect(day1Long.text).toBe("Nov 1 · in 1 day")
-    expect(day1Long.isOverdue).toBe(false)
-
     // Nov 3 is in 3 days
     const day3Long = formatDueText("2026-11-03", NOW, "long")
     expect(day3Long.text).toBe("Nov 3 · in 3 days")
