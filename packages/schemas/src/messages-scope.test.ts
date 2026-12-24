@@ -161,7 +161,7 @@ test.each<[string, GateMessagesAllowlist, GateMessagesAllowlist, boolean]>([
     false,
   ],
   ["a pick in place of the rule", rule(), { conversations: ["a"] }, false],
-])("%s", (_name, before, after, less) => {
+])("tells whether a change opens no more: %s", (_name, before, after, less) => {
   expect(opensNoMore(before, after)).toBe(less)
 })
 
