@@ -8,12 +8,13 @@ import { describe, expect, it } from "vitest"
 import { verifyChain } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
 import { openControlDb } from "../control-db"
-import { preparePolicyChange, setPolicyOverrides } from "../policy"
 import {
   auditRows,
   CALENDAR_OPS,
   controlAuthorization,
   manifest,
+  preparePolicyChange,
+  setPolicyOverrides,
   signedPin,
   THINGS_OPS,
 } from "../test-fixtures"
@@ -98,7 +99,9 @@ describe("defaults", () => {
     expect(names(db)).toEqual(
       ASSISTANT_TOOLS.filter(
         (tool) =>
-          !["reply_tracking", "ask_local", "propose_email"].includes(tool.name)
+          !["reply_tracking", "ask_local", "propose_email", "look"].includes(
+            tool.name
+          )
       ).map((tool) => tool.name)
     )
     for (const grant of grantedTools(db, ALL))
@@ -320,12 +323,12 @@ describe("a tool whose connector is off", () => {
   })
 
   it("names a connector on every tool that reads or proposes through one", () => {
-    // Status tools and proposal_status read the gate's own tables; reply tracking and answers
-    // ask core.
+    // Status tools and proposal_status read the gate's own tables; reply tracking, answers
+    // and look ask core.
     for (const tool of ASSISTANT_TOOLS)
       expect(tool.connector === undefined).toBe(
         tool.name === "proposal_status" ||
-          ["status", "replies", "answers"].includes(tool.surface)
+          ["status", "replies", "answers", "look"].includes(tool.surface)
       )
   })
 })
