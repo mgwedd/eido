@@ -666,6 +666,97 @@ describe("reads against the fake Bridge", () => {
   })
 })
 
+describe("listFlags against the fake Bridge", () => {
+  const OCTOBER = new Date("2026-10-01T00:00:00.000Z")
+  const flagged = (
+    uid: number,
+    raw: Buffer,
+    flags: string[] = [],
+    received = "2026-10-19"
+  ) => ({ uid, raw, flags, received })
+
+  it("lists ids and read states since the day, newest first, and changes nothing", async () => {
+    const messages = [
+      flagged(2, first, ["\\Seen"], "2026-09-30"),
+      flagged(3, first, ["\\Seen"], "2026-10-01"),
+      flagged(7, second, ["\\Flagged"]),
+    ]
+    const { fake, bridge } = await start({
+      mailboxes: { INBOX: { uidValidity: 17, uidNext: 8, messages } },
+    })
+    const before = structuredClone(messages.map((message) => message.flags))
+
+    expect(await bridge.listFlags("INBOX", OCTOBER)).toEqual({
+      messages: [
+        { messageId: "<second@example.invalid>", seen: false },
+        { messageId: "<first@example.invalid>", seen: true },
+      ],
+      truncated: false,
+    })
+
+    expect(
+      fake.mailboxes.get("INBOX")?.messages.map((message) => message.flags)
+    ).toEqual(before)
+    expect(destructive(fake.imapCommands)).toEqual([])
+    const verbs = fake.imapCommands.map((command) => command.split(" ")[0])
+    expect(verbs).toContain("EXAMINE")
+    expect(verbs).not.toContain("SELECT")
+    // Only flags and the Message-ID header are asked for: no body, subject or address.
+    expect(
+      fake.imapCommands.filter((command) => command.startsWith("UID FETCH"))
+    ).toEqual([
+      "UID FETCH 7,3 (UID FLAGS BODY.PEEK[HEADER.FIELDS (message-id)])",
+    ])
+  })
+
+  it("names a message with no Message-ID by core's fallback id", async () => {
+    const { bridge } = await start({
+      mailboxes: {
+        INBOX: {
+          uidValidity: 17,
+          uidNext: 5,
+          messages: [flagged(4, Buffer.from("Subject: x\r\n\r\nlorem"))],
+        },
+      },
+    })
+    expect(await bridge.listFlags("INBOX", OCTOBER)).toEqual({
+      messages: [{ messageId: "proton:INBOX:17:4", seen: false }],
+      truncated: false,
+    })
+  })
+
+  it("keeps the newest 2000 messages and says the list was cut", async () => {
+    const messages = Array.from({ length: 2001 }, (_, index) =>
+      flagged(index + 1, first)
+    )
+    const { fake, bridge } = await start({
+      mailboxes: { INBOX: { uidValidity: 17, uidNext: 2002, messages } },
+    })
+    const list = await bridge.listFlags("INBOX", OCTOBER)
+    expect(list?.truncated).toBe(true)
+    expect(list?.messages).toHaveLength(2000)
+    const fetched = fake.imapCommands
+      .filter((command) => command.startsWith("UID FETCH"))
+      .flatMap((command) => (command.split(" ")[2] ?? "").split(","))
+    expect(fetched.at(0)).toBe("2001")
+    expect(fetched.at(-1)).toBe("2")
+  }, 30_000)
+
+  it("returns undefined for an unknown folder", async () => {
+    const { bridge } = await start()
+    expect(await bridge.listFlags("Nope", OCTOBER)).toBeUndefined()
+  })
+
+  it("counts against the gate's one read at a time", async () => {
+    const { bridge } = await start({ mailboxes: mailboxes() })
+    const running = bridge.listFlags("INBOX", OCTOBER)
+    await expect(bridge.listFlags("INBOX", OCTOBER)).rejects.toMatchObject({
+      code: "busy",
+    })
+    await running
+  })
+})
+
 describe("writes against the fake Bridge", () => {
   it("appends a draft to Drafts with the Draft flag", async () => {
     const { bridge, fake } = await start({ mailboxes: mailboxes() })

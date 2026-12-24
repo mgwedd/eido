@@ -30,8 +30,15 @@ export const MAX_MESSAGE_BYTES = 25 * 1024 * 1024
 /** Raw bytes one page may carry in all. */
 export const MAX_PAGE_BYTES = 32 * 1024 * 1024
 
+/** Messages one flags read returns at most (the schema's cap). */
+export const MAX_FLAG_MESSAGES = 2000
+/** UIDs named in one FETCH, so a command line stays short. */
+const FLAG_FETCH_BATCH = 250
+/** A Message-ID longer than this is left out (the schema's cap). */
+const MAX_MESSAGE_ID_LENGTH = 2000
+
 /**
- * Mail reads (folder list, folder state, raw fetch) that may hold an IMAP session at once. A
+ * Mail reads (folder list, folder state, flags, raw fetch) that may hold an IMAP session at once. A
  * page buffers up to 32 MiB of raw mail and about 43 MiB more as base64, so the gate runs one
  * read at a time and refuses the rest with `busy` (#219).
  */
@@ -43,6 +50,11 @@ export type FolderState = { uidValidity: string; uidNext: number }
 export type RawPage = {
   messages: { uid: number; raw: Buffer }[]
   skipped: number[]
+}
+/** Newest first. `truncated` when the folder received more than MAX_FLAG_MESSAGES. */
+export type FlagList = {
+  messages: { messageId: string; seen: boolean }[]
+  truncated: boolean
 }
 /** A message located in a folder, by UID within the folder's current UIDVALIDITY. */
 export type MessageRef = { folder: string; uid: number }
@@ -92,6 +104,12 @@ export interface ProtonBridge {
     fromUid: number,
     limit: number
   ): Promise<RawPage | undefined>
+  /**
+   * The Message-ID and read state of the messages received since `since` (its UTC day; IMAP
+   * compares days only). A message with no Message-ID is named by core's fallback id. Undefined
+   * when there is no such folder.
+   */
+  listFlags(folder: string, since: Date): Promise<FlagList | undefined>
   /** Locates a message by its Message-ID, or by core's `proton:<folder>:<uidValidity>:<uid>` id. */
   locate(messageId: string): Promise<MessageRef | undefined>
   /**
@@ -225,6 +243,15 @@ function references(raw: Buffer): string | undefined {
   const match = /^references:([^\r\n]*(?:\r\n[ \t][^\r\n]*)*)/im.exec(head)
   const value = match?.[1]?.replace(/\r\n[ \t]+/g, " ").trim()
   return value === undefined || value === "" ? undefined : value
+}
+
+/** The value of the first Message-ID line in a header block, unfolded. */
+function messageIdOf(headers: Buffer | undefined): string | undefined {
+  const match = /^message-id[ \t]*:([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/im.exec(
+    headers?.toString("utf8") ?? ""
+  )
+  const value = match?.[1]?.replace(/\r?\n/g, "").trim()
+  return value === "" ? undefined : value
 }
 
 export type BridgeOptions = {
@@ -453,6 +480,48 @@ export function createProtonBridge({
           return {
             uidValidity: String(status.uidValidity),
             uidNext: status.uidNext,
+          }
+        })
+      ),
+
+    listFlags: (folder, since) =>
+      reading(() =>
+        withImap(async (client) => {
+          if (!(await exists(client, folder))) return undefined
+          // Read-only (EXAMINE), and headers are fetched with BODY.PEEK: no flag can change.
+          const lock = await client.getMailboxLock(folder, { readOnly: true })
+          try {
+            const found = await client.search({ since }, { uid: true })
+            if (!Array.isArray(found) || client.mailbox === false) {
+              throw new BridgeError(
+                "bridge_error",
+                "Bridge did not answer the search"
+              )
+            }
+            const uidValidity = String(client.mailbox.uidValidity)
+            const uids = found.sort((a, b) => b - a)
+            const wanted = uids.slice(0, MAX_FLAG_MESSAGES)
+            const messages: FlagList["messages"] = []
+            for (let at = 0; at < wanted.length; at += FLAG_FETCH_BATCH) {
+              const fetched = await client.fetchAll(
+                wanted.slice(at, at + FLAG_FETCH_BATCH).join(","),
+                { uid: true, flags: true, headers: ["message-id"] },
+                { uid: true }
+              )
+              for (const message of fetched.sort((a, b) => b.uid - a.uid)) {
+                if (message.flags === undefined) {
+                  throw new BridgeError("bridge_error", "Bridge sent no flags")
+                }
+                const messageId =
+                  messageIdOf(message.headers) ??
+                  `proton:${folder}:${uidValidity}:${message.uid}`
+                if (messageId.length > MAX_MESSAGE_ID_LENGTH) continue
+                messages.push({ messageId, seen: message.flags.has("\\Seen") })
+              }
+            }
+            return { messages, truncated: uids.length > wanted.length }
+          } finally {
+            lock.release()
           }
         })
       ),
