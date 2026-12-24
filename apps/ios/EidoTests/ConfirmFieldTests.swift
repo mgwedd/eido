@@ -1,0 +1,169 @@
+import Foundation
+import Testing
+
+@testable import Eido
+
+private let amountRead = #"{"raw":"USD 1200","typed":{"amount_minor":120000,"currency":"USD"}}"#
+
+/// A field, what was read, and how it shows.
+private let shownValues: [(String, String, String)] = [
+    ("amount", amountRead, "$1,200.00"),
+    ("due_date", #"{"raw":"01.04.2026","typed":"2026-04-01"}"#, "April 1, 2026"),
+    ("party", #"{"raw":"Gale","typed":"Gale Mutual"}"#, "Gale Mutual"),
+    ("reference_number", #"{"raw":"A-17"}"#, "A-17"),
+    ("due_date", #"{"raw":"next Friday","typed":null}"#, "next Friday"),
+]
+
+@MainActor
+struct ConfirmFieldTests {
+    private static let english = Locale(identifier: "en_US")
+    private static let confirmPath = "/api/core/extractions/42/confirm"
+    private static let decisionPath = "/api/gate/approvals/edit-1/decision"
+
+    private func payload(_ field: String, _ value: String, kind: String = "confirm.field") -> String {
+        #"""
+        {"kind":"\#(kind)","args":{"extractionId":"42","field":"\#(field)","value":\#(value),
+        "source":{"docSha256":"doc-1","start":28,"end":40,"page":1,"line":2},"confidence":0.71,"threshold":0.8,
+        "documentTitle":"Boat insurance.pdf"}}
+        """#
+    }
+
+    private func parsed(_ name: String, _ value: String) throws -> ConfirmField {
+        try #require(ConfirmField(try editChecked(payload(name, value))))
+    }
+
+    private func openModel(
+        _ name: String, _ value: String, server: EditServer, signer: SoftwareSigner = SoftwareSigner(hasKey: true)
+    ) throws -> ConfirmFieldModel {
+        ConfirmFieldModel(session: try editSession(server.transport, signer: signer), field: try parsed(name, value))
+    }
+
+    // MARK: What it shows
+
+    @Test("the value reads as people write it", arguments: shownValues)
+    func value(name: String, value: String, expected: String) throws {
+        #expect(try parsed(name, value).value(locale: Self.english) == expected)
+    }
+
+    @Test("it says where the words stand and how sure eido is")
+    func place() throws {
+        let field = try parsed("amount", amountRead)
+        #expect(field.place == "Page 1, line 2")
+        #expect(field.confidence == 71)
+        #expect(field.threshold == 80)
+        #expect(field.documentId == "doc-1")
+    }
+
+    @Test("no other kind of proposal can be confirmed without Face ID")
+    func otherKind() throws {
+        #expect(ConfirmField(try editChecked(payload("amount", amountRead, kind: "email.send"))) == nil)
+    }
+
+    // MARK: Confirming
+
+    @Test("confirming saves the value first, then closes the card, and signs nothing")
+    func confirms() async throws {
+        let server = EditServer()
+        let signer = SoftwareSigner(hasKey: true)
+        let model = try openModel("amount", amountRead, server: server, signer: signer)
+        #expect(await model.confirm())
+        #expect(server.writes.map(\.path) == [Self.confirmPath, Self.decisionPath])
+        #expect(try server.writes.first?.body == editJSON(#"{"field":"amount"}"#))
+        #expect(try server.writes.last?.body == editJSON(#"{"intentId":"edit-1","decision":"approved"}"#))
+        #expect(signer.signCount == 0)
+    }
+
+    @Test("a correction is sent as it was typed, and a due date as its day")
+    func corrects() async throws {
+        let server = EditServer()
+        let amount = try openModel("amount", amountRead, server: server)
+        amount.isCorrecting = true
+        #expect(amount.text == "$1,200.00")
+        amount.text = " $1,500.00 "
+        #expect(await amount.confirm())
+        #expect(try server.writes.first?.body == editJSON(#"{"field":"amount","value":"$1,500.00"}"#))
+
+        let dates = EditServer()
+        let due = try openModel("due_date", #"{"raw":"01.04.2026","typed":"2026-04-01"}"#, server: dates)
+        due.isCorrecting = true
+        due.date = try #require(ISODate.parse("2026-12-05T00:00:00Z"))
+        #expect(due.confirmTitle(locale: Self.english) == "Save December 5, 2026")
+        #expect(await due.confirm())
+        #expect(try dates.writes.first?.body == editJSON(#"{"field":"due_date","value":"2026-12-05"}"#))
+    }
+
+    @Test("a correction that changes nothing confirms what was read")
+    func sameValue() async throws {
+        let server = EditServer()
+        let model = try openModel("amount", amountRead, server: server)
+        model.isCorrecting = true
+        #expect(await model.confirm())
+        #expect(try server.writes.first?.body == editJSON(#"{"field":"amount"}"#))
+    }
+
+    @Test("a date eido could not read starts with the correction open")
+    func notUnderstood() throws {
+        let model = try openModel("due_date", #"{"raw":"next Friday"}"#, server: EditServer())
+        #expect(model.isCorrecting)
+        model.isCorrecting = false
+        #expect(model.confirmTitle() == "Keep it as written")
+    }
+
+    // MARK: When it does not finish
+
+    @Test("a value the Mac can't read leaves the card open and says how to write it")
+    func invalid() async throws {
+        let server = EditServer()
+        server.refuse("confirm", status: 422, code: "invalid")
+        let model = try openModel("amount", amountRead, server: server)
+        #expect(await model.confirm() == false)
+        #expect(model.problem?.message == "eido could not read that amount. Write US dollars, such as $1,250.00.")
+        #expect(server.writes.map(\.path) == [Self.confirmPath])
+    }
+
+    @Test("when the card did not close, trying again only closes it")
+    func cardStaysOpen() async throws {
+        let server = EditServer()
+        server.silence("decision")
+        let model = try openModel("amount", amountRead, server: server)
+        #expect(await model.confirm() == false)
+        #expect(model.isSaved)
+        server.silence("decision", false)
+        #expect(await model.confirm())
+        #expect(server.writes.map(\.path) == [Self.confirmPath, Self.decisionPath, Self.decisionPath])
+    }
+
+    @Test("going back to what was read, after a correction got no answer, says the value outright")
+    func backToAsRead() async throws {
+        let server = EditServer()
+        server.silence("confirm")
+        let model = try openModel("amount", amountRead, server: server)
+        model.isCorrecting = true
+        model.text = "$1,500.00"
+        #expect(await model.confirm() == false)
+        server.silence("confirm", false)
+        model.isCorrecting = false
+        #expect(await model.confirm())
+        // Without a value core would confirm the correction it may have kept.
+        #expect(try server.writes[1].body == editJSON(#"{"field":"amount","value":"$1,200.00"}"#))
+    }
+
+    @Test("a card decided meanwhile is done")
+    func decidedMeanwhile() async throws {
+        let server = EditServer()
+        server.refuse("decision", status: 409, code: "already_decided")
+        let model = try openModel("amount", amountRead, server: server)
+        #expect(await model.confirm())
+    }
+
+    @Test("a reading that is gone can only be cleared, which turns the card down")
+    func gone() async throws {
+        let server = EditServer()
+        server.refuse("confirm", status: 404, code: "not_found")
+        let model = try openModel("amount", amountRead, server: server)
+        #expect(await model.confirm() == false)
+        #expect(model.problem?.canClear == true)
+        #expect(await model.clear())
+        #expect(try server.writes.last?.body == editJSON(#"{"intentId":"edit-1","decision":"rejected","reasonCode":"not_needed"}"#))
+    }
+}
