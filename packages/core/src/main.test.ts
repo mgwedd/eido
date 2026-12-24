@@ -17,7 +17,7 @@ import { EventEmitter } from "node:events"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { GateRequestError, GateUnavailableError } from "@eido/gate"
+import { GateUnavailableError } from "@eido/gate"
 import type { ThingsClient } from "@eido/gate"
 import type { ConnectorHealthReader } from "./connectors/health-aware-sync"
 import type { GateThingsTodoItem, LogFields } from "@eido/schemas"
@@ -3309,7 +3309,7 @@ describe("createThingsSyncRuntime", () => {
     let committed = 0
     let todos = [thingsTodo("t-1"), thingsTodo("t-2")]
     let getItem: ThingsClient["getItem"] = () =>
-      Promise.reject(new GateRequestError(404, "not_found", "no such item"))
+      Promise.resolve({ ...thingsTodo("t-1"), status: "canceled" })
     const sync = createThingsSyncRuntime({
       readEveryMs: 0,
       db,

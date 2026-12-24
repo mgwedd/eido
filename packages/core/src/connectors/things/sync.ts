@@ -24,6 +24,9 @@ export const THINGS_SYNC_LISTS = [
   "Someday",
 ] as const
 
+/** Where Things keeps a deleted to-do until the Trash is emptied; asked by id, it still reads open there. */
+const THINGS_TRASH = "Trash"
+
 /** The source reference a to-do's documents are stored under. */
 export const thingsTodoRef = (id: string): string =>
   `things:///show?id=${encodeURIComponent(id)}`
@@ -35,7 +38,11 @@ export const THINGS_LOOKUPS_PER_RUN = 10
  * Someday project, for example.
  */
 export const THINGS_LOOKUP_AGAIN_MS = 24 * 60 * 60_000
-/** How long until a to-do whose lookup failed is asked for again, so one bad answer holds up no other. */
+/**
+ * How long until a to-do whose lookup failed, or that Things did not find, is asked for again. The
+ * read script answers "not found" for some failures too, so a to-do is let go of only when a second
+ * lookup does not find it either.
+ */
 export const THINGS_LOOKUP_RETRY_MS = 60 * 60_000
 
 export interface ThingsSyncOptions {
@@ -146,38 +153,41 @@ function openTodoIds(db: DatabaseSync): string[] {
 }
 
 /**
- * The cursor: for each open to-do that is in no list, when to ask Things for it by id again. A cursor
- * of the earlier shape (a modification date per to-do) reads as empty: what changed is told from the
- * index.
+ * The cursor: for each open to-do that is in no list, when to ask Things for it by id again, and
+ * which of them Things did not find last time. A cursor of the earlier shape (a modification date per
+ * to-do) reads as empty: what changed is told from the index.
  */
-function nextLookups(cursor: string | undefined): Map<string, number> {
-  const found = new Map<string, number>()
+function readCursor(cursor: string | undefined): {
+  nextLookups: Map<string, number>
+  missed: Set<string>
+} {
+  const nextLookups = new Map<string, number>()
+  const missed = new Set<string>()
   let parsed: unknown
   try {
     parsed = JSON.parse(cursor ?? "null")
   } catch {
-    return found
+    return { nextLookups, missed }
   }
-  if (typeof parsed !== "object" || parsed === null) return found
+  if (typeof parsed !== "object" || parsed === null)
+    return { nextLookups, missed }
   const lookups: unknown = Reflect.get(parsed, "nextLookups")
-  if (typeof lookups !== "object" || lookups === null) return found
-  for (const [id, at] of Object.entries(lookups)) {
-    if (typeof at === "number") found.set(id, at)
-  }
-  return found
+  if (typeof lookups === "object" && lookups !== null)
+    for (const [id, at] of Object.entries(lookups))
+      if (typeof at === "number") nextLookups.set(id, at)
+  const ids: unknown = Reflect.get(parsed, "missed")
+  if (Array.isArray(ids))
+    for (const id of ids) if (typeof id === "string") missed.add(id)
+  return { nextLookups, missed }
 }
 
 type Lookup =
-  | { status: "open" | "failed" }
+  | { status: "open" | "missing" | "failed" }
   | { status: "completed"; item: GateThingsTodoItem }
   | { status: "gone"; closeAs: ObligationStatus }
 
-/** What became of one to-do that is in none of the lists. */
-async function lookUp(
-  client: ThingsClient,
-  id: string,
-  anyListed: boolean
-): Promise<Lookup> {
+/** What Things says about one to-do that is in none of the lists. */
+async function lookUp(client: ThingsClient, id: string): Promise<Lookup> {
   try {
     const item = await client.getItem(id)
     if (item.status === "open") return { status: "open" }
@@ -190,10 +200,17 @@ async function lookUp(
   } catch (error) {
     if (!(error instanceof GateRequestError) || error.status !== 404)
       return { status: "failed" }
-    // Five empty lists can be a Things that has not loaded its database, where nothing is found.
-    return anyListed
-      ? { status: "gone", closeAs: "dismissed" }
-      : { status: "open" }
+    return { status: "missing" }
+  }
+}
+
+/** The ids of the to-dos in the Trash; none when it cannot be read, and then nothing is let go of. */
+async function trashedIds(client: ThingsClient): Promise<Set<string>> {
+  try {
+    const trashed = await client.listTodos(THINGS_TRASH)
+    return new Set(trashed.map(({ id }) => id))
+  } catch {
+    return new Set()
   }
 }
 
@@ -215,28 +232,43 @@ export async function syncThingsTodos({
   // A finished to-do moves to the Logbook, and a deleted one to the Trash: neither is in a list any
   // more, so an open one that left them all is asked for by id.
   const cursor = getCursor(db, THINGS_CONNECTOR, THINGS_STREAM)?.cursor
-  const known = nextLookups(cursor)
+  const known = readCursor(cursor)
   const lookups = new Map<string, number>()
   const due: string[] = []
   for (const id of openTodoIds(db)) {
     if (byId.has(id)) continue
-    const at = known.get(id) ?? 0
+    const at = known.nextLookups.get(id) ?? 0
     if (at > now()) lookups.set(id, at)
     else due.push(id)
   }
+  // Missing once already, and not asked for in this run: still missing once.
+  const missed = new Set([...known.missed].filter((id) => lookups.has(id)))
   const gone: { id: string; closeAs: ObligationStatus }[] = []
+  const unsettled: { id: string; missing: boolean }[] = []
   let lookupFailed = false
   for (const id of due.slice(0, THINGS_LOOKUPS_PER_RUN)) {
-    const found = await lookUp(client, id, itemsFetched > 0)
+    const found = await lookUp(client, id)
     if (found.status === "completed") byId.set(id, found.item)
     else if (found.status === "gone") gone.push({ id, closeAs: found.closeAs })
-    else if (found.status === "open")
-      lookups.set(id, now() + THINGS_LOOKUP_AGAIN_MS)
-    else {
+    else if (found.status === "failed") {
       // Things or the gate may be away, and the rest would fail too.
       lookups.set(id, now() + THINGS_LOOKUP_RETRY_MS)
+      if (known.missed.has(id)) missed.add(id)
       lookupFailed = true
       break
+    } else unsettled.push({ id, missing: found.status === "missing" })
+  }
+  const trashed =
+    unsettled.length === 0 ? new Set<string>() : await trashedIds(client)
+  for (const { id, missing } of unsettled) {
+    if (trashed.has(id)) gone.push({ id, closeAs: "dismissed" })
+    else if (!missing) lookups.set(id, now() + THINGS_LOOKUP_AGAIN_MS)
+    // Five empty lists can be a Things that has not loaded its database, where nothing is found.
+    else if (known.missed.has(id) && itemsFetched > 0)
+      gone.push({ id, closeAs: "dismissed" })
+    else {
+      lookups.set(id, now() + THINGS_LOOKUP_RETRY_MS)
+      if (itemsFetched > 0) missed.add(id)
     }
   }
 
@@ -249,6 +281,7 @@ export async function syncThingsTodos({
   )
   const nextCursor = JSON.stringify({
     nextLookups: Object.fromEntries(lookups),
+    missed: [...missed],
   })
 
   if (changedItems.length === 0 && gone.length === 0) {

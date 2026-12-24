@@ -635,11 +635,13 @@ describe("Things sync", () => {
     function things(
       listed: GateThingsTodoItem[],
       byId: (id: string) => ReturnType<ThingsClient["getItem"]> = () =>
-        Promise.reject(NOT_FOUND)
+        Promise.reject(NOT_FOUND),
+      trashed: GateThingsTodoItem[] = []
     ) {
       const asked: string[] = []
       const client: ThingsClient = {
-        listTodos: () => Promise.resolve(listed),
+        listTodos: (list) =>
+          Promise.resolve(list === "Trash" ? trashed : listed),
         getItem: (id) => {
           asked.push(id)
           return byId(id)
@@ -679,14 +681,16 @@ describe("Things sync", () => {
       [
         "cancelled",
         () => Promise.resolve({ ...sampleTodo, status: "canceled" as const }),
+        [],
       ],
-      ["deleted", () => Promise.reject(NOT_FOUND)],
+      // In the Trash a to-do keeps its id and still reads open.
+      ["deleted", () => Promise.resolve(sampleTodo), [sampleTodo]],
     ])(
       "%s in Things: its obligation is dismissed and search no longer finds it",
-      async (_, byId) => {
+      async (_, byId, trashed) => {
         const db = await synced()
         expect(found(db)).toEqual(["File tax return"])
-        const { client, asked } = things([other], byId)
+        const { client, asked } = things([other], byId, trashed)
         const result = await syncThingsTodos({ db, client, entities })
         expect(result).toMatchObject({ itemsIngested: 0, itemsRetired: 1 })
         expect(status(db)).toEqual(["dismissed"])
@@ -701,9 +705,69 @@ describe("Things sync", () => {
       }
     )
 
+    test("not found by id: it is let go of only when a second lookup, an hour later, does not find it", async () => {
+      const db = await synced()
+      const { client, asked } = things([other])
+      const start = Date.parse("2026-04-02T08:00:00Z")
+      const at = (ms: number) =>
+        syncThingsTodos({ db, client, entities, now: () => start + ms })
+      expect(await at(0)).toMatchObject({ itemsRetired: 0 })
+      await at(THINGS_LOOKUP_RETRY_MS - 1)
+      expect(asked).toHaveLength(1)
+      expect(status(db)).toEqual(["open"])
+      expect(await at(THINGS_LOOKUP_RETRY_MS)).toMatchObject({
+        itemsRetired: 1,
+      })
+      expect(status(db)).toEqual(["dismissed"])
+    })
+
+    test("not found once and then found open: it stays, and a later miss counts as the first", async () => {
+      const db = await synced()
+      let answer: "missing" | "open" = "missing"
+      const { client } = things([other], () =>
+        answer === "missing"
+          ? Promise.reject(NOT_FOUND)
+          : Promise.resolve(sampleTodo)
+      )
+      let clock = Date.parse("2026-04-02T08:00:00Z")
+      const run = () =>
+        syncThingsTodos({ db, client, entities, now: () => clock })
+      await run()
+      answer = "open"
+      clock += THINGS_LOOKUP_RETRY_MS
+      await run()
+      answer = "missing"
+      clock += THINGS_LOOKUP_AGAIN_MS
+      expect(await run()).toMatchObject({ itemsRetired: 0 })
+      expect(status(db)).toEqual(["open"])
+    })
+
+    test("a Trash that cannot be read closes nothing", async () => {
+      const db = await synced()
+      const { client } = things([other], () => Promise.resolve(sampleTodo))
+      const result = await syncThingsTodos({
+        db,
+        client: {
+          ...client,
+          listTodos: (list) =>
+            list === "Trash"
+              ? Promise.reject(new Error("timed out"))
+              : Promise.resolve([other]),
+        },
+        entities,
+      })
+      expect(result).toMatchObject({ itemsRetired: 0, lookupFailed: false })
+      expect(status(db)).toEqual(["open"])
+    })
+
     test("a deleted to-do that is put back opens one obligation again", async () => {
       const db = await synced()
-      await syncThingsTodos({ db, client: things([other]).client, entities })
+      await syncThingsTodos({
+        db,
+        client: things([other], () => Promise.resolve(sampleTodo), [sampleTodo])
+          .client,
+        entities,
+      })
       await syncThingsTodos({
         db,
         client: things([sampleTodo, other]).client,
@@ -785,14 +849,18 @@ describe("Things sync", () => {
       expect(status(db)).toEqual(["open"])
     })
 
-    test("five empty lists and nothing found by id closes nothing", async () => {
+    test("five empty lists and nothing found by id closes nothing, however often", async () => {
       const db = await synced()
-      const result = await syncThingsTodos({
-        db,
-        client: things([]).client,
-        entities,
-      })
-      expect(result.itemsRetired).toBe(0)
+      const start = Date.parse("2026-04-02T08:00:00Z")
+      for (const hours of [0, 1, 2]) {
+        const result = await syncThingsTodos({
+          db,
+          client: things([]).client,
+          entities,
+          now: () => start + hours * THINGS_LOOKUP_RETRY_MS,
+        })
+        expect(result.itemsRetired).toBe(0)
+      }
       expect(status(db)).toEqual(["open"])
     })
 
@@ -802,7 +870,11 @@ describe("Things sync", () => {
         id: `todo-${String(n).padStart(2, "0")}`,
       }))
       const db = await synced([...many, other])
-      const { client, asked } = things([other])
+      const { client, asked } = things(
+        [other],
+        () => Promise.resolve(sampleTodo),
+        many
+      )
       await syncThingsTodos({ db, client, entities })
       expect(THINGS_LOOKUPS_PER_RUN).toBe(10)
       expect(asked).toHaveLength(10)
