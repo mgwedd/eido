@@ -16,6 +16,7 @@ import {
 import { TraceIcon, TraceLine, TraceTitle } from "@eido/ui/components/trace"
 import { BriefCitation } from "@/components/brief-citation"
 import { MorningBriefSkeleton } from "@/components/skeletons"
+import { useNotPaid } from "@/hooks/use-looks-paid"
 import {
   filterRenderableBriefLines,
   formatBriefHeaderMeta,
@@ -26,6 +27,7 @@ import {
   type BriefMoreLine,
   type BriefState,
 } from "@/lib/today-brief"
+import { looksPaidNote, notPaidKey } from "@/lib/looks-paid"
 import { requestConfirmCard } from "@/lib/deferred-confirm-card"
 import { documentSpanUrl } from "@/lib/today-due-soon"
 
@@ -69,6 +71,14 @@ export function MorningBriefCard({
   } | null>(null)
   // State lags a second click made before React re-renders; the ref closes that window.
   const opening = React.useRef(false)
+  const notPaid = useNotPaid()
+  /** The line, and that its bill looks paid, unless the owner said it is not. */
+  const textOf = (line: BriefItemLine | BriefMoreLine | BriefDeferredLine) =>
+    line.kind === "more" ||
+    line.looksPaid === undefined ||
+    notPaid.includes(notPaidKey(line.ledger.id, line.looksPaid))
+      ? line.text
+      : `${line.text} · ${looksPaidNote(line.looksPaid, now)}`
   const readyBrief: CoreApiBrief | null =
     state.status === "ready" ? state.brief : null
   const renderableLines = readyBrief
@@ -175,13 +185,13 @@ export function MorningBriefCard({
                               {line.text}
                             </Button>
                           ) : href === null ? (
-                            line.text
+                            textOf(line)
                           ) : (
                             <Link
                               href={href}
                               className="hover:underline hover:underline-offset-4"
                             >
-                              {line.text}
+                              {textOf(line)}
                             </Link>
                           )}
                         </ItemTitle>
@@ -227,7 +237,7 @@ export function MorningBriefCard({
                       <>
                         <ItemContent className="min-w-0">
                           <ItemTitle className="line-clamp-none block w-full text-xs font-normal">
-                            {line.text}
+                            {textOf(line)}
                           </ItemTitle>
                         </ItemContent>
                         <ItemActions>
@@ -271,7 +281,7 @@ export function MorningBriefCard({
                             render={
                               <Link
                                 href={href}
-                                aria-label={`Open ${href === "/ledger/replies" ? "replies" : "in Ledger"}: ${line.text}`}
+                                aria-label={`Open ${href === "/ledger/replies" ? "replies" : "in Ledger"}: ${textOf(line)}`}
                               />
                             }
                           >

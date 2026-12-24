@@ -3660,7 +3660,13 @@ describe("runDataPlane Things sync", () => {
     rmSync(thingsDir, { recursive: true, force: true })
   })
 
-  type Health = { name: string; health: string; consecutiveFailures: number }
+  type Health = {
+    name: string
+    health: string
+    consecutiveFailures: number
+    lastError?: string
+    nextAttemptAt?: string
+  }
   async function withGate(
     state: {
       todos: GateThingsTodoItem[]
@@ -3768,6 +3774,52 @@ describe("runDataPlane Things sync", () => {
         await plane.freshen()
         expect(todoIds(plane)).toEqual(["t-1", "t-2", "t-3"])
       } finally {
+        await plane.close()
+      }
+    })
+  }, 30_000)
+
+  it("comes back for mail and bank data when their last read failed on this Mac", async () => {
+    const MINUTE = 60_000
+    const now = Date.now()
+    // Each wait differs and is far longer than any timer the plane sets, so a delay names its
+    // connector.
+    const failed = (name: string, lastError: string, minutes: number) => ({
+      name,
+      health: "open",
+      consecutiveFailures: 3,
+      lastError,
+      nextAttemptAt: new Date(now + minutes * MINUTE).toISOString(),
+    })
+    const state = {
+      todos: [],
+      health: [
+        ...ALL_PINNED.filter(({ name }) => name === "things"),
+        failed("gmail", "unreachable", 100),
+        failed("proton-mail", "handshake_failed", 200),
+        failed("simplefin", "unreachable", 300),
+      ] as Health[],
+    }
+    const timers = vi.spyOn(globalThis, "setTimeout")
+    await withGate(state, async (env) => {
+      const full = {
+        ...env,
+        EIDO_GMAIL_PROXY_URL: "http://127.0.0.1:9",
+        EIDO_SIMPLEFIN_PROXY_URL: "http://127.0.0.1:9",
+        EIDO_PROTON_USERNAME: "assistant@example.invalid",
+      }
+      const plane = runDataPlane(dataPlaneConfig(full), full)
+      try {
+        const waits = () =>
+          timers.mock.calls
+            .map(([, delay]) => Math.round((delay ?? 0) / MINUTE))
+            .filter((minutes) => minutes >= 90)
+            .sort((a, b) => a - b)
+        await vi.waitFor(() => expect(waits()).toEqual([100, 200, 300]), {
+          timeout: 5000,
+        })
+      } finally {
+        timers.mockRestore()
         await plane.close()
       }
     })

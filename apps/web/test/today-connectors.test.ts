@@ -58,7 +58,7 @@ describe("connectorRow", () => {
       dot: "open",
       status: "Paused",
       detail:
-        "Proton Bridge is not answering. Check that Proton Bridge is running on the Mac. Eido tries again on its next check.",
+        "Proton Bridge is not answering. Open Proton Mail Bridge on the Mac. Eido connects again within about a minute.",
       link: null,
     })
   })

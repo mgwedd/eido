@@ -110,6 +110,46 @@ describe("gate-owned connector health", () => {
     })
   })
 
+  it("waits no longer than the first probe after a read that never left this Mac", () => {
+    const db = setup()
+    const failAt = (
+      at: number,
+      code: "unreachable" | "handshake_failed"
+    ): number => {
+      const attempt = beginConnectorRead(db, "mail", at)
+      expect(attempt.allowed).toBe(true)
+      recordConnectorReadFailure(db, "mail", code, attempt, at)
+      return Date.parse(getConnectorHealth(db)[0]?.nextAttemptAt ?? "") - at
+    }
+    // The breaker still opens at the third failure; only the wait stops growing at 20.
+    expect(failAt(1_000, "unreachable")).toBe(10)
+    expect(failAt(2_000, "unreachable")).toBe(20)
+    expect(failAt(3_000, "unreachable")).toBe(20)
+    expect(getConnectorHealth(db)[0]?.health).toBe("open")
+    expect(failAt(4_000, "unreachable")).toBe(20)
+    // A service that was reached is spared as before.
+    expect(failAt(5_000, "handshake_failed")).toBe(30)
+  })
+
+  it("counts Bridge not answering as staying on this Mac, since it reads from no host", () => {
+    const db = openControlDb(":memory:")
+    databases.push(db)
+    signedPin(db, {
+      ...manifest("mail", MAIL_OPS),
+      egress: { hosts: [] },
+      health: {
+        backoff: { baseMs: 10, maxMs: 30, jitter: false },
+        breaker: { failureThreshold: 3, halfOpenProbeAfterMs: 20 },
+      },
+    })
+    for (const at of [1_000, 2_000, 3_000, 4_000]) failRead(db, at)
+    expect(getConnectorHealth(db)[0]).toMatchObject({
+      health: "open",
+      consecutiveFailures: 4,
+      nextAttemptAt: new Date(4_020).toISOString(),
+    })
+  })
+
   it("keeps jitter bounded by the exponential cap", () => {
     const db = setup(true)
     const attempt = beginConnectorRead(db, "mail", 4_000)

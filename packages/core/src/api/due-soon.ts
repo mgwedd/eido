@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiTodayDueSoon, SourceSpan } from "@eido/schemas"
+import { looksPaid } from "../ledger/looks-paid"
 import type { EntityKind } from "../profile/types"
 
 export const DUE_SOON_DAYS = 90
@@ -201,7 +202,15 @@ export function listDueSoon(
       offset
     )
   const hasNext = selected.length > limit
-  const entries = selected.slice(0, limit).map((row) => toEntry(row))
+  const page = selected.slice(0, limit).map((row) => toEntry(row))
+  const paid = looksPaid(
+    db,
+    page.map((entry) => entry.id)
+  )
+  const entries = page.map((entry) => {
+    const payment = paid.get(entry.id)
+    return payment === undefined ? entry : { ...entry, looksPaid: payment }
+  })
   return {
     timezone,
     fromDate,

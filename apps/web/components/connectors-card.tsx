@@ -7,7 +7,11 @@ import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { ConnectorsCardSkeleton } from "@/components/skeletons"
-import { connectorNotice } from "@/lib/connector-problem"
+import {
+  MAC_OFFLINE,
+  connectorNotice,
+  macOffline,
+} from "@/lib/connector-problem"
 import type { Connector } from "@/lib/connectors"
 import {
   catalogConnectorRows,
@@ -86,6 +90,11 @@ export function ConnectorsCard({
         {state.status === "ready" ? (
           <p role="status" className="text-xs text-muted-foreground">
             {connectorSummary(state.connectors, now)}
+          </p>
+        ) : null}
+        {state.status === "ready" && macOffline(state.connectors) ? (
+          <p role="status" className="text-sm" data-slot="offline-notice">
+            {MAC_OFFLINE}
           </p>
         ) : null}
       </CardHeader>

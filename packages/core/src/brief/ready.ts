@@ -1,4 +1,5 @@
 import { connectorProbeDue } from "../connectors/health"
+import { failedOnThisMac } from "../connectors/health-aware-sync"
 import type { ConnectorHealthReader } from "../connectors/health-aware-sync"
 import type { CoreApiConnectorSyncStatus } from "@eido/schemas"
 
@@ -25,7 +26,8 @@ async function allSettled(work: readonly Promise<void>[]): Promise<boolean> {
  * Whether what a brief is built from has caught up: every connector was read to the end after
  * `since`, and nothing it brought in still waits to be extracted. A connector the gate has not
  * pinned, or holds back until its next retry, is not waited for: no run will read it soon. A run
- * that failed is waited for again, since the first run after a wake often starts before the network.
+ * that failed is waited for again, since the first run after a wake often starts before the network,
+ * and one that failed on this Mac even while it is held back: it is tried again within the minute.
  */
 export function briefInputsReady(
   inputs: BriefInputs
@@ -55,16 +57,17 @@ export function briefInputsReady(
       const record = health.find((connector) => connector.name === name)
       return (
         record !== undefined &&
-        connectorProbeDue(
-          {
-            health: record.health,
-            consecutiveFailures: record.consecutiveFailures,
-            ...(record.nextAttemptAt === undefined
-              ? {}
-              : { nextAttemptAt: Date.parse(record.nextAttemptAt) }),
-          },
-          now()
-        )
+        (failedOnThisMac(record) ||
+          connectorProbeDue(
+            {
+              health: record.health,
+              consecutiveFailures: record.consecutiveFailures,
+              ...(record.nextAttemptAt === undefined
+                ? {}
+                : { nextAttemptAt: Date.parse(record.nextAttemptAt) }),
+            },
+            now()
+          ))
       )
     })
   }

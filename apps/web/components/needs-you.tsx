@@ -137,6 +137,7 @@ function useNeedsYou(): {
 function useMorningBrief(): {
   state: BriefState
   retry: () => void
+  refresh: () => void
 } {
   const [state, setState] = React.useState<BriefState>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
@@ -161,14 +162,16 @@ function useMorningBrief(): {
     })
     return () => controller.abort()
   }, [attempt])
-  useRefreshOnReturn(() => setAttempt((n) => n + 1))
+  /** Reads it again behind what it shows. */
+  const refresh = React.useCallback(() => setAttempt((n) => n + 1), [])
+  useRefreshOnReturn(refresh)
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
     setAttempt((n) => n + 1)
   }, [])
 
-  return { state, retry }
+  return { state, retry, refresh }
 }
 
 function signedOut() {
@@ -516,7 +519,11 @@ function TodayView() {
     needsState.status === "ready" ? needsState.intents : NONE
   )
   const { state: eventsState, retry: retryEvents } = useTodayEvents()
-  const { state: briefState, retry: retryBrief } = useMorningBrief()
+  const {
+    state: briefState,
+    retry: retryBrief,
+    refresh: refreshBrief,
+  } = useMorningBrief()
   const { state: dueSoonState, retry: retryDueSoon } = useDueSoon()
   const {
     state: doneState,
@@ -583,6 +590,7 @@ function TodayView() {
             activeEntity={activeEntity}
             onSelectEntity={setEntity}
             onRetry={retryDueSoon}
+            onChanged={refreshBrief}
           />
           <DoneAutomaticallyCard
             state={doneState}
