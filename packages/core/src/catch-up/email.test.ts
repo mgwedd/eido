@@ -51,8 +51,8 @@ const groupOf = (view: View, id: string): CoreApiCatchUpGroup => {
 /** Asks to clear these groups as the view shows them. */
 const asShown = (view: View, ...ids: string[]) => ({
   groups: ids.map((id) => {
-    const { count, change } = groupOf(view, id)
-    return { id, count, change }
+    const { count, change, digest } = groupOf(view, id)
+    return { id, count, change, digest }
   }),
 })
 const clearable = (view: View): string[] =>
@@ -742,6 +742,34 @@ describe("clearing", () => {
       ok: false,
       code: "invalid",
       fields: [{ field: "groups[1].id" }],
+    })
+    expect(gate.lists).toEqual([])
+  })
+
+  test("is refused as changed when as many other messages took the place of those shown", async () => {
+    const { catchUp, gate, read } = start([
+      write(news),
+      write(news),
+      write({ id: null }),
+      write({ indexed: false }),
+    ])
+    const view = await read()
+    const shown = asShown(view, "newsletters")
+    // Another read of the same mail is no change.
+    expect(asShown(await read(), "newsletters")).toEqual(shown)
+    for (const [group, swap] of [
+      ["newsletters", "entry_id = 'pm-other' WHERE seq = 1"],
+      ["stuck", "source_ref = 'other' WHERE seq = 3"],
+      ["unsure", "sender = 'else@example.net' WHERE seq = 4"],
+    ] as const) {
+      db.exec(`UPDATE catch_up_entries SET ${swap}`)
+      const now = groupOf(await catchUp.view(), group)
+      expect(now.count).toBe(groupOf(view, group).count)
+      expect(now.digest).not.toBe(groupOf(view, group).digest)
+    }
+    expect(await catchUp.clear(shown)).toMatchObject({
+      ok: false,
+      code: "changed",
     })
     expect(gate.lists).toEqual([])
   })

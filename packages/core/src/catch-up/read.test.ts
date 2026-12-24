@@ -223,8 +223,8 @@ describe("Gmail", () => {
 
     const [newsletters] = view.groups
     if (newsletters === undefined) throw new Error("no group")
-    const { id, count, change } = newsletters
-    await catchUp.clear({ groups: [{ id, count, change }] })
+    const { id, count, change, digest } = newsletters
+    await catchUp.clear({ groups: [{ id, count, change, digest }] })
     expect(gate.lists[0]).toMatchObject({
       connector: "gmail",
       uidValidity: null,
