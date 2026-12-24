@@ -14,7 +14,8 @@
       "type": "string",
       "minLength": 6,
       "maxLength": 300,
-      "pattern": "^(?:area:[a-z]+|group:[a-z0-9-]+|item:[a-z]+:.+)$"
+      "pattern": "^(?:area:[a-z]+|group:(?:[a-z]+/)?[a-z0-9-]+(?:\\+[a-z0-9-]+)?|item:[a-z]+:.+)$",
+      "description": "Where the line starts: an area, a group (`group:id`), a group in one area (`group:email/id`), a topic from someone (`group:topic+who`), or one item. What it leaves out is any."
     },
     "see": {
       "type": "integer",

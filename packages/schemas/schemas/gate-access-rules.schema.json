@@ -4,6 +4,12 @@
   "description": "The owner's access rules (ADR 0023): the main dial, and the lines that override it. Stored only through a signed policy.set control approval on target access-rules; a change that only takes access away is kept beside it without a signature, and can never let more through than the signed rules.",
   "type": "object",
   "properties": {
+    "edition": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
+      "description": "Which published defaults the dial stands for. An update adds editions and never changes one, so it opens nothing by itself."
+    },
     "dial": {
       "type": "integer",
       "minimum": 0,
@@ -24,6 +30,6 @@
       }
     }
   },
-  "required": ["dial", "groups", "lines"],
+  "required": ["edition", "dial", "groups", "lines"],
   "additionalProperties": false
 }

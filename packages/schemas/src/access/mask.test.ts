@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { ACCESS_HIDES } from "./model"
-import { holdsPassword, maskText, maskedText, sentences } from "./mask"
+import {
+  findPrivate,
+  holdsPassword,
+  maskText,
+  maskedText,
+  sentences,
+} from "./mask"
 import type { MaskOptions } from "./mask"
 
 const terms = { health: ["surgery", "prescription"], legal: ["lawsuit"] }
@@ -142,6 +148,22 @@ describe("maskText hides what the owner chose, and only that", () => {
     const started = performance.now()
     mask(text, ACCESS_HIDES)
     expect(performance.now() - started).toBeLessThan(3_000)
+  })
+})
+
+describe("findPrivate", () => {
+  it("gives each hidden stretch with its value, for a use that turns it back", () => {
+    const { text, stretches } = findPrivate("Pay $20 to Dana by Friday.", {
+      hide: ["amounts", "people"],
+      names: ["Dana"],
+      terms,
+    })
+    expect(stretches).toEqual([
+      { at: 4, kind: "amounts", value: "$20" },
+      { at: 11, kind: "people", value: "Dana" },
+    ])
+    for (const { at, value } of stretches)
+      expect(text.slice(at, at + value.length)).toBe(value)
   })
 })
 

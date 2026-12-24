@@ -41,6 +41,16 @@
           },
           "sensitive": {
             "type": "boolean"
+          },
+          "senderKinds": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "description": "The kinds of sender whoever sent it is, by id. Left out when core cannot tell."
           }
         },
         "required": ["area", "id", "addresses", "matches", "sensitive"],
