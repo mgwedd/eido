@@ -135,7 +135,7 @@ import {
   lookDriveRoute,
   prepareDriveRoute,
 } from "./proton-drive/routes"
-import { sortStatus, sortStop, sortUndo } from "./mail-sort/routes"
+import { sortSenders, sortStatus, sortStop, sortUndo } from "./mail-sort/routes"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -217,6 +217,7 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/executions/not-run", tier: "session" },
   { method: "POST", path: "/executions/:id/discard-draft", tier: "session" },
   { method: "GET", path: "/mail/sort/:id", tier: "session" },
+  { method: "GET", path: "/mail/sort/:id/senders", tier: "session" },
   { method: "POST", path: "/mail/sort/:id/stop", tier: "session" },
   { method: "POST", path: "/mail/sort/:id/undo", tier: "session" },
   { method: "GET", path: "/push/key", tier: "session" },
@@ -430,6 +431,8 @@ function route(
     // what the signed batch moved.
     case "/mail/sort/:id":
       return sortStatus(state.mailSorts, matched.id)
+    case "/mail/sort/:id/senders":
+      return sortSenders(state.mailSorts, request, matched.id)
     case "/mail/sort/:id/stop":
       return sortStop(state.mailSorts, request, matched.id)
     case "/mail/sort/:id/undo":

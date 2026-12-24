@@ -7,6 +7,7 @@ import {
   validateGateBatchDecisionResult,
   validateGateDecisionResult,
   validateGateMailSortListSaved,
+  validateGateMailSortSenders,
   validateGateMailSortStatus,
   validateGateNotRunList,
   validateGateUndoResult,
@@ -555,6 +556,7 @@ describe("the owner's routes", () => {
     const id = approved(w, twoGroups(45, 5))
     for (const [method, path] of [
       ["GET", `/mail/sort/${id}`],
+      ["GET", `/mail/sort/${id}/senders?group=0`],
       ["POST", `/mail/sort/${id}/stop`],
       ["POST", `/mail/sort/${id}/undo`],
     ] as const) {
@@ -580,6 +582,7 @@ describe("the owner's routes", () => {
     const id = approved(w, twoGroups(45, 5))
     for (const [method, path] of [
       ["GET", ""],
+      ["GET", "/senders?group=0"],
       ["POST", "/stop"],
       ["POST", "/undo"],
     ] as const)
@@ -640,9 +643,110 @@ describe("the owner's routes", () => {
     const id = approved(w, twoGroups(45, 5))
     w.db.exec("UPDATE intents SET payload_hash = 'x' WHERE kind = 'email.sort'")
     expect((await send(phone, "GET", `/mail/sort/${id}`)).status).toBe(409)
+    expect(
+      (await send(phone, "GET", `/mail/sort/${id}/senders?group=0`)).status
+    ).toBe(409)
     expect((await send(phone, "POST", `/mail/sort/${id}/undo`)).status).toBe(
       409
     )
+  })
+
+  describe("name every sender of a group", () => {
+    // 250 senders with a message each, the first two with three, behind another group.
+    const many = () => {
+      const all = Array.from({ length: 250 }, (_, n) => n).flatMap((n) =>
+        Array.from({ length: n < 2 ? 3 : 1 }, (_, k) => {
+          const id = `s${String(n)}-${String(k)}`
+          w.box.messages.set(id, {
+            from: `a${String(n).padStart(3, "0")}@example.com`,
+            unread: true,
+            starred: n < 3 && k === 0,
+            labels: new Set(),
+            place: "inbox",
+          })
+          return id
+        })
+      )
+      return proposed(w, [
+        { name: "News", ids: ids(0, 5), change: NEWS },
+        { name: "Receipts", ids: all, change: RECEIPTS },
+      ])
+    }
+    const page = async (id: string, query: string) => {
+      const reply = await send(
+        phone,
+        "GET",
+        `/mail/sort/${id}/senders?${query}`
+      )
+      if (reply.status !== 200) return reply.status
+      const checked = validateGateMailSortSenders(reply.body)
+      if (!checked.ok) throw new Error(checked.errors.join("; "))
+      return checked.value
+    }
+
+    it("in pages of 100, those with the most messages first", async () => {
+      const id = many()
+      const seen: { address: string; count: number }[] = []
+      const nexts: (number | null)[] = []
+      for (let next: number | null = 0; next !== null;) {
+        const found = await page(id, `group=1&offset=${String(next)}`)
+        if (typeof found === "number") throw new Error(String(found))
+        seen.push(...found.senders)
+        next = found.next
+        nexts.push(next)
+      }
+      expect(nexts).toEqual([100, 200, null])
+      expect(seen).toEqual(
+        Array.from({ length: 250 }, (_, n) => ({
+          address: `a${String(n).padStart(3, "0")}@example.com`,
+          count: n < 2 ? 3 : 1,
+        }))
+      )
+      expect(await page(id, "group=0")).toEqual({
+        senders: [0, 1, 2, 3, 4].map((n) => ({
+          address: `sender${String(n)}@example.com`,
+          count: 1,
+        })),
+        next: null,
+      })
+      const { groups } = await status(id)
+      expect(groups.map((g) => [g.senders.length, g.senderCount])).toEqual([
+        [5, 5],
+        [50, 250],
+      ])
+      expect(groups[1]?.senders).toEqual(seen.slice(0, 50))
+    })
+
+    it("and how many of its messages were starred on the list", async () => {
+      const id = many()
+      const { groups } = await status(id)
+      expect(groups.map((g) => g.starred)).toEqual([0, 3])
+      // A star the owner takes off later changes nothing of what is signed.
+      for (const message of w.box.messages.values()) message.starred = false
+      expect((await status(id)).groups[1]?.starred).toBe(3)
+    })
+
+    it("and refuse a page that is not there", async () => {
+      const id = many()
+      for (const query of [
+        "",
+        "offset=0",
+        "group=2",
+        "group=-1",
+        "group=1&offset=250",
+        "group=0&offset=5",
+        "group=1&offset=x",
+        "group=1&group=0",
+        "group=1&limit=5",
+      ])
+        expect(await page(id, query), query).toBe(400)
+    })
+
+    it("but not from a list that was changed", async () => {
+      const id = proposed(w, [{ name: "A", ids: ids(3, 9), change: NEWS }])
+      w.db.exec("UPDATE mail_sort_lists SET list_json = list_json || ' '")
+      expect(await page(id, "group=0")).toBe(409)
+    })
   })
 })
 

@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 import type { DatabaseSync } from "node:sqlite"
 import { errorFields } from "@eido/schemas"
-import type { GateMailSortStatus, Intent, MailSortChange } from "@eido/schemas"
+import type {
+  GateMailSortSenders,
+  GateMailSortStatus,
+  Intent,
+  MailSortChange,
+} from "@eido/schemas"
 import { append } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
 import { ControlStateError } from "../control-checkpoint"
@@ -18,7 +23,7 @@ import type { Direction, ExecutionResult } from "../execution-record"
 import type { Log } from "../http"
 import { atomically } from "../transaction"
 import { listIntact, listMismatch, listSenders, readList } from "./lists"
-import type { SortIntent, SortMessage } from "./lists"
+import type { GroupSenders, SortIntent, SortMessage } from "./lists"
 import {
   countGroups,
   hasItems,
@@ -57,6 +62,9 @@ const LONGEST_WAIT_MS = 5 * 60_000
 const LONGEST_ASKED_MS = 60 * 60_000
 const PRUNE_EVERY_MS = 60 * 60_000
 const CLOSE_WAIT_MS = 5_000
+/** The most senders a status names per group, and a page of them (the schemas' `maxItems`). */
+const STATUS_SENDERS = 50
+const SENDERS_PAGE = 100
 
 export type MailSortOptions = {
   db: DatabaseSync
@@ -73,6 +81,10 @@ export type StatusResult =
   | { ok: true; status: GateMailSortStatus }
   | { ok: false; code: "not_found" | "hash_mismatch" }
 
+export type SendersResult =
+  | { ok: true; page: GateMailSortSenders }
+  | { ok: false; code: "not_found" | "hash_mismatch" | "no_page" }
+
 export type UndoStart =
   { ok: true; done: Promise<ExecutionResult> } | { ok: false; code: string }
 
@@ -84,6 +96,8 @@ export type MailSorts = {
   /** Ends a run after the chunk it is in; the rest stays in the inbox. */
   stop(id: string): boolean
   status(id: string): StatusResult
+  /** Who a group's mail is from, a page at a time, so the owner can check every sender. */
+  senders(id: string, group: number, offset: number): SendersResult
   /** Whether Undo has something to do for a batch that ended. */
   undoable(id: string): boolean
   /**
@@ -961,19 +975,54 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
     })
   }
 
-  function status(id: string): StatusResult {
+  /** A batch with who its list is from, as far as that is still kept; or why nothing is said of it. */
+  function listed(id: string):
+    | {
+        ok: true
+        intent: SortIntent
+        state: string
+        run: RunRow | undefined
+        from: GroupSenders[] | undefined
+      }
+    | { ok: false; code: "not_found" | "hash_mismatch" } {
     const stored = readIntent(db, id)
     if (stored?.kind !== "email.sort") return { ok: false, code: "not_found" }
-    const known = sortIntent(id)
-    if (known === undefined) return { ok: false, code: "hash_mismatch" }
-    const { args, connector } = known.intent
+    const intent = sortIntent(id)?.intent
+    if (intent === undefined) return { ok: false, code: "hash_mismatch" }
     const run = readRun(db, id)
-    const senders = listSenders(db, args.listSha256)
+    const from = listSenders(db, intent.args.listSha256)
     // The owner is about to sign it, or it is under way: say nothing rather than less.
-    if (senders === undefined && (run === undefined || run.phase !== "ended")) {
+    if (from === undefined && (run === undefined || run.phase !== "ended")) {
       if (stored.state === "pending" || stored.state === "approved")
         return { ok: false, code: "hash_mismatch" }
     }
+    return { ok: true, intent, state: stored.state, run, from }
+  }
+
+  function senders(id: string, group: number, offset: number): SendersResult {
+    const known = listed(id)
+    if (!known.ok) return known
+    const all = known.from?.[group]?.senders ?? []
+    if (
+      group >= known.intent.args.groups.length ||
+      (offset > 0 && offset >= all.length)
+    )
+      return { ok: false, code: "no_page" }
+    const end = offset + SENDERS_PAGE
+    return {
+      ok: true,
+      page: {
+        senders: all.slice(offset, end),
+        next: end < all.length ? end : null,
+      },
+    }
+  }
+
+  function status(id: string): StatusResult {
+    const known = listed(id)
+    if (!known.ok) return known
+    const { run, from } = known
+    const { args, connector } = known.intent
     const counts = run === undefined ? [] : countsOf(id, run)
     const sum = sumCounts(counts)
     return {
@@ -981,7 +1030,7 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
       status: {
         intentId: id,
         connector,
-        state: stateOf(stored.state, run, sum),
+        state: stateOf(known.state, run, sum),
         total: args.count,
         done: sum.done,
         undone: sum.undone,
@@ -992,8 +1041,9 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
           count: group.count,
           done: counts[index]?.done ?? 0,
           undone: counts[index]?.undone ?? 0,
-          senders: senders?.[index]?.senders ?? [],
-          senderCount: senders?.[index]?.senderCount ?? 0,
+          senders: from?.[index]?.senders.slice(0, STATUS_SENDERS) ?? [],
+          senderCount: from?.[index]?.senders.length ?? 0,
+          starred: from?.[index]?.starred ?? 0,
         })),
         undoUntil: run === undefined ? null : undoOffer(run, sum, now()),
       },
@@ -1057,7 +1107,7 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
     giveUp.abort()
   }
 
-  return { execute, undo, stop, status, undoable, resume, close }
+  return { execute, undo, stop, status, senders, undoable, resume, close }
 }
 
 /** What a look that does not say "go" ends or puts off, as the error `settle` acts on. */

@@ -61,16 +61,46 @@ export async function sortListRoute(
 const NOT_SET_UP = () =>
   apiError(503, "unavailable", "sorting mail is not configured")
 
-function statusReply(result: StatusResult): Reply {
-  if (result.ok) return { status: 200, body: result.status }
-  return result.code === "not_found"
+const gone = (code: "not_found" | "hash_mismatch"): Reply =>
+  code === "not_found"
     ? apiError(404, "not_found", "no such batch")
     : apiError(409, "unavailable", "the batch no longer matches its record")
-}
+
+const statusReply = (result: StatusResult): Reply =>
+  result.ok ? { status: 200, body: result.status } : gone(result.code)
 
 /** GET /mail/sort/:id */
 export function sortStatus(sorts: MailSorts | undefined, id: string): Reply {
   return sorts === undefined ? NOT_SET_UP() : statusReply(sorts.status(id))
+}
+
+/** The `group` and `offset` of a query that has nothing else; no offset is the first page. */
+function pageOf(
+  query: URLSearchParams
+): { group: number; offset: number } | undefined {
+  const { group, offset = "0", ...others } = Object.fromEntries(query)
+  return query.size === new Set(query.keys()).size &&
+    Object.keys(others).length === 0 &&
+    group !== undefined &&
+    /^\d{1,2}$/.test(group) &&
+    /^\d{1,5}$/.test(offset)
+    ? { group: Number(group), offset: Number(offset) }
+    : undefined
+}
+
+/** GET /mail/sort/:id/senders?group=&offset= */
+export function sortSenders(
+  sorts: MailSorts | undefined,
+  request: GateRequest,
+  id: string
+): Reply {
+  if (sorts === undefined) return NOT_SET_UP()
+  const page = pageOf(request.query)
+  const result = page && sorts.senders(id, page.group, page.offset)
+  if (result?.ok) return { status: 200, body: result.page }
+  return result === undefined || result.code === "no_page"
+    ? apiError(400, "invalid_request", "no such page of senders")
+    : gone(result.code)
 }
 
 /** POST /mail/sort/:id/stop: answers at once; the run ends after the chunk it is in. */

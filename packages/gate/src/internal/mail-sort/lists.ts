@@ -128,18 +128,18 @@ export function listMismatch(
     : "$.args.count: not the number of messages on the list"
 }
 
-type GroupSenders = {
+export type GroupSenders = {
+  /** All of them, those with the most messages first. */
   senders: { address: string; count: number }[]
-  senderCount: number
+  /** How many of its messages were starred when the list was made. */
+  starred: number
 }
 
-/** The most senders a status names per group (the response schema's `maxItems`). */
-const MAX_SENDERS = 50
 const KEPT_SUMMARIES = 8
 const summaries = new Map<string, GroupSenders[]>()
 
 /**
- * Who each group of a list is from, the most frequent first. Undefined when there is no intact
+ * Who each group of a list is from, and how much of it is starred. Undefined when there is no intact
  * list. Kept in memory by hash, since a page asks for it every second while a batch runs.
  */
 export function listSenders(
@@ -158,8 +158,8 @@ export function listSenders(
       .map(([address, count]) => ({ address, count }))
       .sort((a, b) => b.count - a.count || (a.address < b.address ? -1 : 1))
     return {
-      senders: senders.slice(0, MAX_SENDERS),
-      senderCount: senders.length,
+      senders,
+      starred: group.messages.filter((message) => message.starred).length,
     }
   })
   const [oldest] = summaries.keys()
