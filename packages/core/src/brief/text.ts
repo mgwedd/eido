@@ -1,5 +1,6 @@
 import { localParts } from "./local-time"
 import type { ReplyDirection } from "../index/counterparty"
+import type { BriefMoreKind } from "./types"
 
 // The wording of a brief line, from ledger fields only (#1412).
 
@@ -66,4 +67,10 @@ export function replyLabel(reply: {
   return waited === 0
     ? `${titled}, since today`
     : `${titled}, ${lead} ${plural(waited, "day", "days")}`
+}
+
+/** "3 more replies", "3 more due soon" or "3 more". */
+export function moreText(count: number, of: BriefMoreKind): string {
+  if (of === "replies") return plural(count, "more reply", "more replies")
+  return of === "due" ? `${count} more due soon` : `${count} more`
 }

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { beforeEach, describe, expect, test } from "vitest"
+import { beforeEach, describe, expect, test, vi } from "vitest"
 import { addDocs, testDoc } from "../ledger/ledger.test-support"
 import { decideEvent, emitEvent } from "../triage/store"
 import type { NewEvent } from "../triage/store"
@@ -671,6 +671,106 @@ describe("scheduleBrief", () => {
   })
 })
 
+describe("scheduleBrief after a start or a wake", () => {
+  /** The scheduler on a clock the test moves, with inputs that report as the test says. */
+  function held(start: string) {
+    let current = new Date(start)
+    let tick: () => void = () => undefined
+    const state = { ready: false, asked: [] as string[] }
+    const s = scheduleBrief(db, () => CONFIG, {
+      now: () => current,
+      setTicker: (fn) => ((tick = fn), () => undefined),
+      inputsReady: (since) => {
+        state.asked.push(since.toISOString())
+        return Promise.resolve(state.ready)
+      },
+    })
+    return {
+      state,
+      settled: () => s.whenIdle(),
+      at: async (to: string) => {
+        current = new Date(to)
+        tick()
+        await s.whenIdle()
+      },
+      /** A tick a minute from after `from` through `to`, as a running Mac makes them. */
+      run: async (from: string, to: string) => {
+        for (
+          let t = Date.parse(from) + 60_000;
+          t <= Date.parse(to);
+          t += 60_000
+        ) {
+          current = new Date(t)
+          tick()
+          await s.whenIdle()
+        }
+      },
+    }
+  }
+  const madeAt = (): string | undefined => getLatestBrief(db)?.generatedAt
+
+  test("a start past the time waits for the inputs, then makes the brief", async () => {
+    const h = held("2026-11-02T08:00:00.000Z")
+    await h.settled()
+    await h.at("2026-11-02T08:01:00.000Z")
+    expect(madeAt()).toBeUndefined()
+    expect(h.state.asked).toEqual([
+      "2026-11-02T08:00:00.000Z",
+      "2026-11-02T08:00:00.000Z",
+    ])
+    h.state.ready = true
+    await h.at("2026-11-02T08:02:00.000Z")
+    expect(madeAt()).toBe("2026-11-02T08:02:00.000Z")
+  })
+
+  test("the brief is made ten minutes after the start when the inputs never catch up", async () => {
+    const h = held("2026-11-02T08:00:00.000Z")
+    await h.run("2026-11-02T08:00:00.000Z", "2026-11-02T08:09:00.000Z")
+    expect(madeAt()).toBeUndefined()
+    await h.at("2026-11-02T08:10:00.000Z")
+    expect(madeAt()).toBe("2026-11-02T08:10:00.000Z")
+  })
+
+  test("a Mac awake since before the time makes it on time, whatever the inputs say", async () => {
+    // 06:45 to 07:00 in Zurich.
+    const h = held("2026-11-02T05:45:00.000Z")
+    await h.run("2026-11-02T05:45:00.000Z", "2026-11-02T06:00:00.000Z")
+    expect(madeAt()).toBe("2026-11-02T06:00:00.000Z")
+  })
+
+  test("a wake past the time waits for syncs that ended after the sleep", async () => {
+    const h = held("2026-11-01T21:00:00.000Z")
+    h.state.ready = true
+    // The first tick of the day after makes that day's brief; the Mac then sleeps until 08:30.
+    await h.run("2026-11-01T21:00:00.000Z", "2026-11-01T21:20:00.000Z")
+    h.state.ready = false
+    h.state.asked = []
+    await h.at("2026-11-02T07:30:00.000Z")
+    expect(h.state.asked).toEqual(["2026-11-01T21:23:00.000Z"])
+    expect(getLatestBrief(db)?.forDate).toBe("2026-11-01")
+    h.state.ready = true
+    await h.at("2026-11-02T07:31:00.000Z")
+    expect(madeAt()).toBe("2026-11-02T07:31:00.000Z")
+  })
+
+  test("a wake during the check starts a new wait", async () => {
+    let current = new Date("2026-11-02T08:00:00.000Z")
+    let tick: () => void = () => undefined
+    const answers: ((ready: boolean) => void)[] = []
+    const s = scheduleBrief(db, () => CONFIG, {
+      now: () => current,
+      setTicker: (fn) => ((tick = fn), () => undefined),
+      inputsReady: () => new Promise((resolve) => answers.push(resolve)),
+    })
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    current = new Date("2026-11-02T10:00:00.000Z")
+    tick()
+    answers[0]?.(true)
+    await s.whenIdle()
+    expect(madeAt()).toBeUndefined()
+  })
+})
+
 describe("generateBrief changed lines (#481)", () => {
   const setUpdatedAt = (id: number, at: string): void => {
     db.prepare("UPDATE obligations SET updated_at = ? WHERE id = ?").run(at, id)
@@ -841,7 +941,7 @@ describe("generateBrief deferred lines", () => {
       "Item 6, due Mar 1, 2027",
       "4 more",
     ])
-    expect(brief.lines[2]).toEqual({
+    expect(brief.lines[2]).toMatchObject({
       kind: "more",
       text: "4 more",
       count: 4,

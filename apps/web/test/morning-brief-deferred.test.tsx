@@ -213,6 +213,73 @@ test("a refused open stays on the page and re-enables the row", async () => {
   expect(extractionRow()?.disabled).toBe(false)
 })
 
+test("says why the card did not open, under the row, until the next press", async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockImplementationOnce(() => new Promise<Response>(() => {}))
+  vi.stubGlobal("fetch", fetchMock)
+  show(briefWith(deferredLines))
+  const press = () =>
+    act(async () => {
+      extractionRow()?.click()
+      await tick()
+    })
+  const note = () => extractionRow()?.nextElementSibling
+
+  await press()
+  expect(note()?.getAttribute("role")).toBe("alert")
+  expect(note()?.textContent).toBe("Couldn't open it. Try again.")
+  await press()
+  expect(note()?.getAttribute("role")).toBe("status")
+  expect(note()?.textContent).toBe("Already confirmed")
+  await press()
+  expect(note()).toBeNull()
+})
+
+test("a field to confirm in the main list opens its confirm card too", async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(Response.json(confirmCardResponse, { status: 201 }))
+  vi.stubGlobal("fetch", fetchMock)
+  const onOpenQueue = vi.fn()
+  show(
+    briefWith([
+      {
+        kind: "needs-you",
+        text: 'Confirm amount: "$12.00"',
+        ledger: { type: "extraction", id: "23" },
+        source: { documentId: "b".repeat(64), span: { start: 0, end: 4 } },
+      },
+    ]),
+    { onOpenQueue }
+  )
+  const row = () =>
+    container.querySelector<HTMLButtonElement>(
+      "[aria-label='Brief items'] button[aria-label^='Open confirm card']"
+    )
+  const press = () =>
+    act(async () => {
+      row()?.click()
+      await tick()
+    })
+
+  await press()
+  expect(
+    container.querySelector("[aria-label='Brief items'] [role='status']")
+      ?.textContent
+  ).toBe("Already confirmed")
+  await press()
+  expect(JSON.parse(bodyOf(fetchMock.mock.calls[1]!))).toEqual({
+    extractionId: 23,
+  })
+  expect(onOpenQueue).toHaveBeenCalledWith(
+    "/queue?intent=intent-extraction-fixture"
+  )
+})
+
 test("deferred section sits above the coverage line", () => {
   show(briefWith(deferredLines))
 
