@@ -12,6 +12,7 @@ import type {
   GateFileHelperResponse,
   GateFileRoots,
   Intent,
+  GateAuditActor,
 } from "@eido/schemas"
 import type { ApprovalAssertion } from "./approvals"
 import { pinManifest, prepareManifestPin } from "./connectors"
@@ -531,7 +532,7 @@ export function controlAuthorization(
 export function signedPin(
   db: DatabaseSync,
   connector: ConnectorManifest,
-  actor = "owner"
+  actor: GateAuditActor = "owner"
 ): void {
   const prepared = prepareManifestPin(db, connector)
   const authorization = controlAuthorization(db, prepared)
@@ -547,7 +548,7 @@ export function signedPin(
 export function signedPolicy(
   db: DatabaseSync,
   value: unknown,
-  actor = "owner"
+  actor: GateAuditActor = "owner"
 ): void {
   const prepared = preparePolicyChange(db, value)
   const authorization = controlAuthorization(db, prepared)
@@ -563,7 +564,7 @@ export function signedPolicy(
 export function signedSensitivity(
   db: DatabaseSync,
   value: unknown,
-  actor = "owner"
+  actor: GateAuditActor = "owner"
 ): void {
   const prepared = prepareSensitivityChange(db, value)
   const authorization = controlAuthorization(db, prepared)

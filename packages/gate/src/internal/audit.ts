@@ -1,12 +1,23 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import type { GateAuditAction, GateAuditActor } from "@eido/schemas"
 
 const GENESIS_HASH = "0".repeat(64)
 const HEX64 = /^[0-9a-f]{64}$/
 
-export type AuditEntry = {
-  actor: string
-  action: string
+/**
+ * Refuses an actor Activity does not know. Only a caller that has nothing narrower than `string`
+ * (`setPolicyOverrides`) passes unchecked; type an actor as `GateAuditActor`, never as `string`.
+ */
+type KnownActor<Actor extends string> = string extends Actor
+  ? Actor
+  : Actor & GateAuditActor
+
+export type AuditEntry<Actor extends string = GateAuditActor> = {
+  /** One of the actors Activity knows (`gate-audit-actor.schema.json` in `@eido/schemas`). */
+  actor: KnownActor<Actor>
+  /** One of the actions Activity has words for (`gate-audit-actions.ts` in `@eido/schemas`). */
+  action: GateAuditAction
   target: string
   detailHash: string
   ts?: string
@@ -68,9 +79,9 @@ export function auditRowHash(
  * Appends one row to the hash chain. Takes only a hash of the detail, never the detail.
  * Runs in its own write transaction, or in a SAVEPOINT when the caller already has one open.
  */
-export function append(
+export function append<Actor extends string>(
   db: DatabaseSync,
-  entry: AuditEntry
+  entry: AuditEntry<Actor>
 ): { seq: number; rowHash: string } {
   if (!HEX64.test(entry.detailHash)) {
     throw new Error("detailHash must be 64 lowercase hex characters")

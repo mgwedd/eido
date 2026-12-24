@@ -10,6 +10,7 @@
 - Runs as its own process (`src/main.ts`); it owns `eido-control.db` and imports nothing but `@eido/schemas` (ADR 0003).
 - Every change ships with tests.
 - Never log token values or payload bodies.
+- `append` (`src/internal/audit.ts`) takes a `GateAuditAction`: give a new action its words in `packages/schemas/src/gate-audit-actions.ts`, or the typecheck fails. Its actor is a `GateAuditActor` for the same reason: type a parameter that carries one as that, never as `string`. A read that fails has its own action (`<read>.failed.<code>`), so Activity can leave out only the reads that worked. A new background read also goes into `GATE_AUDIT_READ_ACTIONS` (every entry of `READS` does) with a migration that builds the index `audit_log_actions` again; `phone/pages.test.ts` fails without it.
 - Everything outside `src/index.ts` is internal; do not export it.
 - The admin routes (`src/internal/admin-routes.ts`) only relay the stack supervisor over its socket (`EIDO_GATE_SUPERVISOR_SOCKET`). Reads need a session, changes need a step-up (`elevated`), and no supervisor text reaches a reply unchecked. Start at login (`/admin/login-item`, #664) follows the same rule; off macOS it answers 501 `unsupported_platform`.
 - The connector secret routes (`src/internal/connector-secrets.ts`, #661) take a secret only with a signed `policy.set` ceremony whose payload never holds it. The secret goes to the vault and nowhere else: not into a reply, a log line or an audit row.

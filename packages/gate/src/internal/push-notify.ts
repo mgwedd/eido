@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import type { GatePushOutcome } from "@eido/schemas"
 import { apnsTokens, removeApnsToken } from "./apns-tokens"
 import type { ApnsToken } from "./apns-tokens"
 import { append } from "./audit"
@@ -70,6 +71,9 @@ export function executionPayload(outcome: ExecutionNotRun): string {
   return JSON.stringify({ v: 1, execution: outcome })
 }
 
+/** The event an APNs send is about, as its audit action names it. */
+type ApnsEvent = "pending" | "execution" | "recovery"
+
 /** What one send came to. `status` is the push service's HTTP status, when it answered. */
 export type Delivery = {
   outcome: "refused_egress" | "unavailable" | "gone" | "sent" | "failed"
@@ -81,7 +85,7 @@ export type Delivery = {
  * it did not answer). The row hash covers it, so the status cannot be edited afterwards, and a
  * reader of the log sees it without the payload (#40).
  */
-export function deliveryAction(delivery: Delivery): string {
+export function deliveryAction(delivery: Delivery): GatePushOutcome {
   if (
     delivery.outcome === "refused_egress" ||
     delivery.outcome === "unavailable"
@@ -90,7 +94,11 @@ export function deliveryAction(delivery: Delivery): string {
   return `${delivery.outcome}.${delivery.status ?? "error"}`
 }
 
-function auditRecoveryPush(db: DatabaseSync, action: string, id: string): void {
+function auditRecoveryPush(
+  db: DatabaseSync,
+  action: GatePushOutcome,
+  id: string
+): void {
   append(db, {
     actor: "system",
     action: `push.recovery_${action}`,
@@ -101,7 +109,7 @@ function auditRecoveryPush(db: DatabaseSync, action: string, id: string): void {
 
 function auditExecutionPush(
   db: DatabaseSync,
-  action: string,
+  action: GatePushOutcome,
   id: string,
   outcome: ExecutionNotRun
 ): void {
@@ -135,7 +143,7 @@ function newestPendingId(db: DatabaseSync): string | undefined {
 
 function auditPush(
   db: DatabaseSync,
-  action: string,
+  action: GatePushOutcome,
   id: string,
   count: number
 ): void {
@@ -203,7 +211,7 @@ export function createPushNotifier(options: PushOptions) {
     payload: string,
     key: string | undefined,
     current: number,
-    record: (action: string) => void
+    record: (action: GatePushOutcome) => void
   ): Promise<Delivery> {
     const finish = (delivery: Delivery): Delivery => {
       record(deliveryAction(delivery))
@@ -259,7 +267,7 @@ export function createPushNotifier(options: PushOptions) {
     category: ApnsCategory,
     id: string,
     current: number,
-    event: string
+    event: ApnsEvent
   ): Promise<Delivery> {
     const apns = options.apns
     if (apns === undefined) return { outcome: "unavailable" }
@@ -300,7 +308,7 @@ export function createPushNotifier(options: PushOptions) {
   async function notifyApns(
     category: ApnsCategory,
     current: number,
-    event: string,
+    event: ApnsEvent,
     id: string = randomUUID()
   ): Promise<void> {
     if (options.apns === undefined) return

@@ -4,6 +4,7 @@ import type {
   ConnectorManifest,
   ConnectorOperation,
   ConnectorTier,
+  GateAuditActor,
 } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
@@ -183,7 +184,7 @@ function inTransaction<T>(db: DatabaseSync, work: () => T): T {
 export function pinManifest(
   db: DatabaseSync,
   manifest: unknown,
-  actor: string,
+  actor: GateAuditActor,
   authorization?: ControlAuthorization
 ): void {
   const result = validateConnectorManifest(manifest)

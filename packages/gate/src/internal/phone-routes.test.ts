@@ -43,7 +43,7 @@ import {
   validateGateRetryResult,
   validateGateUndoResult,
 } from "@eido/schemas"
-import type { GateIntentInjection } from "@eido/schemas"
+import type { GateAuditAction, GateIntentInjection } from "@eido/schemas"
 import type { Body, GateRequest, Handler, Reply } from "./http"
 import { append } from "./audit"
 import { APPLE_CONNECTOR } from "./apple/apple-routes"
@@ -944,13 +944,13 @@ describe("phoneHandler: authenticated settings reads", () => {
 
     append(s.db, {
       actor: "owner",
-      action: "owner.settings_read",
+      action: "connector.enable",
       target: "settings",
       detailHash: payloadHash({ source: "test" }),
     })
     append(s.db, {
       actor: "gate",
-      action: "gate.settings_read",
+      action: "pass.read",
       target: "settings",
       detailHash: payloadHash({ source: "test" }),
     })
@@ -1295,7 +1295,7 @@ describe("phoneHandler: authenticated settings reads", () => {
     ).toMatchObject({ undo: "available" })
   })
 
-  it("describes an automatic execution and leaves every other row without a description", async () => {
+  it("describes the execution and the decision, and leaves every other row without a description", async () => {
     enrol(auth)
     const cookie = await signIn()
     const automatic = propose(s.db, s.policy, {
@@ -1329,10 +1329,13 @@ describe("phoneHandler: authenticated settings reads", () => {
     expect(bySeq(executed.seq)?.description).toMatch(/^Archived 3 messages/)
     expect(bySeq(undone.seq)?.description).toBeUndefined()
     expect(
-      parsed.value.entries.filter(
-        (entry) => entry.seq !== executed.seq && entry.description !== undefined
-      )
-    ).toEqual([])
+      parsed.value.entries
+        .filter(
+          (entry) =>
+            entry.seq !== executed.seq && entry.description !== undefined
+        )
+        .map((entry) => [entry.action, entry.description])
+    ).toEqual([["intent.transition", "Allowed by your permission settings"]])
   })
 
   it("rejects malformed and unsupported audit page query parameters", async () => {
@@ -2483,7 +2486,7 @@ describe("phoneHandler: approvals", () => {
     }
 
     /** One executor audit row for the intent, as the executor writes it. */
-    function attempt(id: string, action: string): void {
+    function attempt(id: string, action: GateAuditAction): void {
       append(s.db, { actor: "executor", action, target: id, detailHash: HASH })
     }
 
@@ -2633,7 +2636,7 @@ describe("phoneHandler: approvals", () => {
       for (let i = 0; i < 60; i++) {
         append(s.db, {
           actor: "system",
-          action: "noise",
+          action: "push.unavailable",
           target: `n-${i}`,
           detailHash: HASH,
         })

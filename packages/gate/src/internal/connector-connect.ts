@@ -163,7 +163,7 @@ export async function checkConnector(
     releaseConnectorProbe(db, name, attempt)
   } else recordConnectorReadFailure(db, name, outcome, attempt, finished)
   append(db, {
-    actor: "admin",
+    actor: "owner",
     action: "connector.connected",
     target: name,
     detailHash: payloadHash({ outcome, reenabled: disabled }),

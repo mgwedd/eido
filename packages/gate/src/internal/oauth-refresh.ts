@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { GateAuditActor } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import type { RefreshResult } from "./vault/authorized-call"
@@ -80,7 +81,7 @@ export async function refreshGoogleToken(
 export function connectorRevocationDeps(
   db: DatabaseSync,
   vault: Vault,
-  actor: string
+  actor: GateAuditActor
 ): RevocationDeps {
   return {
     vault,
