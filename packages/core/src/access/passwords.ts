@@ -1,6 +1,10 @@
-import type { DatabaseSync } from "node:sqlite"
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite"
 import { holdsPassword } from "@eido/schemas"
-import type { PasswordNotice, PasswordNoticeAnswer } from "@eido/schemas"
+import type {
+  PasswordNotice,
+  PasswordNoticeAnswer,
+  PasswordTidyAct,
+} from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 import { withoutSecrets } from "./text"
@@ -10,6 +14,7 @@ import { withoutSecrets } from "./text"
 // never the password, nor the words around it.
 
 export const PASSWORD_NOTICE_PATH = "/password-notice"
+export const PASSWORD_TIDY_PATH = "/password-notice/tidy"
 
 /** Mails, texts, notes and the notes of to-dos: where people write things down for themselves. */
 const SOURCES = ["gmail", "proton", "messages", "files", "things"]
@@ -85,52 +90,141 @@ export async function findPasswords(
   }
 }
 
-/** The items found and not put away yet, newest first. An item that is gone is left out. */
+/** The found items in their newest version. An item that is gone is left out. */
+const FOUND = `SELECT v.sha256, v.source, v.source_ref, t.title, t.occurred_at, t.attachment_of, p.seen_at
+  FROM password_finds p
+  JOIN documents o ON o.sha256 = p.document_id
+  JOIN documents v ON v.sha256 = (
+    SELECT d.sha256 FROM documents d WHERE d.source_ref = o.source_ref
+      AND d.source = o.source AND ${LIVE_DOCUMENT_PREDICATE}
+    ORDER BY d.rowid DESC LIMIT 1)
+  JOIN document_text t ON t.sha256 = v.sha256`
+
+type FoundRow = Readonly<Record<string, SQLOutputValue>>
+
+/** The find that `documentId`, any version of an item, belongs to. */
+const FIND_OF = `SELECT p.document_id FROM documents asked
+  JOIN documents f ON f.source = asked.source AND f.source_ref = asked.source_ref
+  JOIN password_finds p ON p.document_id = f.sha256 WHERE asked.sha256 = ?`
+
+const foundRow = (db: DatabaseSync, documentId: string): FoundRow | undefined =>
+  db.prepare(`${FOUND} WHERE p.document_id = (${FIND_OF})`).get(documentId)
+
+export interface PasswordMessage {
+  connector: "gmail" | "proton"
+  /** The id the mailbox knows it by. */
+  messageId: string
+  sha256: string
+  acts: PasswordTidyAct[]
+}
+
+/** The mail an item is, or is attached to, and what the mailbox lets eido propose for it. */
+function messageOf(
+  db: DatabaseSync,
+  row: FoundRow
+): PasswordMessage | undefined {
+  const connector = row["source"]
+  if (connector !== "gmail" && connector !== "proton") return undefined
+  const found = db
+    .prepare(
+      `SELECT d.sha256, d.source_ref, t.message_id, EXISTS (
+         SELECT 1 FROM mail_inbox_state s
+         WHERE s.source = d.source AND s.source_ref = d.source_ref) AS inbox
+       FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+       WHERE d.source = ? AND d.source_ref = ? ORDER BY d.rowid DESC LIMIT 1`
+    )
+    .get(connector, row["attachment_of"] ?? row["source_ref"] ?? null)
+  // Proton Mail finds a message by its Message-ID, which not every mail has.
+  const messageId = found?.[connector === "gmail" ? "source_ref" : "message_id"]
+  if (found === undefined || typeof messageId !== "string") return undefined
+  return {
+    connector,
+    messageId,
+    sha256: String(found["sha256"]),
+    acts:
+      connector === "gmail" && found["inbox"] === 1
+        ? ["archive", "trash"]
+        : ["trash"],
+  }
+}
+
+function toItem(
+  db: DatabaseSync,
+  row: FoundRow
+): PasswordNotice["items"][number] {
+  // A subject can hold the password itself.
+  const title = withoutSecrets(
+    typeof row["title"] === "string" ? row["title"] : ""
+  ).trim()
+  return {
+    documentId: String(row["sha256"]),
+    source: String(row["source"]),
+    ...(title === "" ? {} : { title: title.slice(0, MAX_TITLE) }),
+    ...(typeof row["occurred_at"] === "string"
+      ? { occurredAt: row["occurred_at"].slice(0, MAX_DATE) }
+      : {}),
+    acts: messageOf(db, row)?.acts ?? [],
+  }
+}
+
+/** The items found and not put away yet, newest first. */
 export function passwordNotice(db: DatabaseSync): PasswordNotice {
   if (isOff(db)) return { off: true, count: 0, items: [] }
   const rows = db
     .prepare(
-      `SELECT v.sha256, v.source, t.title, t.occurred_at FROM password_finds p
-       JOIN documents o ON o.sha256 = p.document_id
-       JOIN documents v ON v.sha256 = (
-         SELECT d.sha256 FROM documents d WHERE d.source_ref = o.source_ref
-           AND d.source = o.source AND ${LIVE_DOCUMENT_PREDICATE}
-         ORDER BY d.rowid DESC LIMIT 1)
-       JOIN document_text t ON t.sha256 = v.sha256
-       WHERE p.seen_at IS NULL
+      `${FOUND} WHERE p.seen_at IS NULL
        ORDER BY COALESCE(t.occurred_at, v.ingested_at) DESC, v.sha256`
     )
     .all()
   return {
     off: false,
     count: rows.length,
-    items: rows.slice(0, MAX_ITEMS).map((row) => {
-      // A subject can hold the password itself.
-      const title = withoutSecrets(
-        typeof row["title"] === "string" ? row["title"] : ""
-      ).trim()
-      return {
-        documentId: String(row["sha256"]),
-        source: String(row["source"]),
-        ...(title === "" ? {} : { title: title.slice(0, MAX_TITLE) }),
-        ...(typeof row["occurred_at"] === "string"
-          ? { occurredAt: row["occurred_at"].slice(0, MAX_DATE) }
-          : {}),
-      }
-    }),
+    items: rows.slice(0, MAX_ITEMS).map((row) => toItem(db, row)),
   }
 }
 
-/** Puts the items away, or turns the reminder off or on again. Returns the notice after it. */
+/** One item, put away or not; undefined when no password was found in it. */
+export function passwordItem(
+  db: DatabaseSync,
+  documentId: string
+): PasswordNotice | undefined {
+  const row = foundRow(db, documentId)
+  return row === undefined
+    ? undefined
+    : {
+        off: isOff(db),
+        count: row["seen_at"] === null ? 1 : 0,
+        items: [toItem(db, row)],
+      }
+}
+
+/** The mail a password was found in, for the owner to archive or trash. */
+export function passwordMessage(
+  db: DatabaseSync,
+  documentId: string
+): PasswordMessage | undefined {
+  const row = foundRow(db, documentId)
+  return row === undefined ? undefined : messageOf(db, row)
+}
+
+/**
+ * Puts the items away, or only the one named, or turns the reminder off or on again. Returns the
+ * notice after it.
+ */
 export function answerPasswordNotice(
   db: DatabaseSync,
-  { answer }: PasswordNoticeAnswer,
+  { answer, documentId }: PasswordNoticeAnswer,
   now: Date
 ): Promise<PasswordNotice> {
   return writeQueueFor(db).run(() => {
     db.exec("SAVEPOINT password_notice")
     try {
-      if (answer !== "on")
+      if (documentId !== undefined)
+        db.prepare(
+          `UPDATE password_finds SET seen_at = ?
+           WHERE seen_at IS NULL AND document_id = (${FIND_OF})`
+        ).run(now.toISOString(), documentId)
+      else if (answer !== "on")
         db.prepare(
           "UPDATE password_finds SET seen_at = ? WHERE seen_at IS NULL"
         ).run(now.toISOString())

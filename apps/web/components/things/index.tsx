@@ -30,6 +30,7 @@ export const THING_COMPONENTS: Readonly<
     () => import("@/components/things/messages-review")
   ),
   pass: React.lazy(() => import("@/components/things/pass")),
+  passwords: React.lazy(() => import("@/components/things/passwords")),
   drive: React.lazy(() => import("@/components/things/drive")),
   you: React.lazy(() => import("@/components/things/you")),
   model: React.lazy(() => import("@/components/things/model")),

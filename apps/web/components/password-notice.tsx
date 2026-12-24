@@ -8,7 +8,7 @@ import { Button } from "@eido/ui/components/button"
 import { Dot, ThingRow } from "@/components/things/marks"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { answerPasswordNotice, loadPasswordNotice } from "@/lib/access/api"
-import { displayName } from "@/lib/connectors"
+import { itemTitle } from "@/lib/passwords"
 import { thingHref } from "@/lib/things"
 
 type Answer = PasswordNoticeAnswer["answer"]
@@ -48,14 +48,10 @@ export function PasswordNoticeSection({
         {notice.items.map((item) => (
           <li key={item.documentId} className="min-w-0">
             <Link
-              href={thingHref("document", { id: item.documentId })}
+              href={thingHref("passwords", { id: item.documentId })}
               className="flex min-h-11 items-center underline underline-offset-4"
             >
-              <span className="truncate">
-                {item.title === undefined || item.title === ""
-                  ? displayName(item.source)
-                  : item.title}
-              </span>
+              <span className="truncate">{itemTitle(item)}</span>
             </Link>
           </li>
         ))}
@@ -90,16 +86,22 @@ export function PasswordNoticeSection({
   )
 }
 
-/** Reads the notice from core and sends the owner's answer. Null until it is known. */
-function usePasswordNotice() {
+/**
+ * Reads the notice from core and sends the owner's answer. Null until it is known; `unread` once it
+ * could not be read.
+ */
+export function usePasswordNotice() {
   const [notice, setNotice] = React.useState<PasswordNotice | null>(null)
+  const [unread, setUnread] = React.useState(false)
   const [failed, setFailed] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const [attempt, setAttempt] = React.useState(0)
   React.useEffect(() => {
     const controller = new AbortController()
     void loadPasswordNotice(controller.signal).then((next) => {
-      if (!controller.signal.aborted && next !== undefined) setNotice(next)
+      if (controller.signal.aborted) return
+      setUnread(next === undefined)
+      if (next !== undefined) setNotice(next)
     })
     return () => controller.abort()
   }, [attempt])
@@ -112,14 +114,19 @@ function usePasswordNotice() {
       if (next !== undefined) setNotice(next)
     })
   }
-  return { notice, failed, busy, onAnswer }
+  return { notice, unread, failed, busy, onAnswer }
 }
 
 /** The notice on My day. */
 export function PasswordNoticeOnDay() {
-  const { notice, ...rest } = usePasswordNotice()
+  const { notice, failed, busy, onAnswer } = usePasswordNotice()
   return notice === null ? null : (
-    <PasswordNoticeSection notice={notice} {...rest} />
+    <PasswordNoticeSection
+      notice={notice}
+      failed={failed}
+      busy={busy}
+      onAnswer={onAnswer}
+    />
   )
 }
 

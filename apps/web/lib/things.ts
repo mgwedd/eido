@@ -240,6 +240,13 @@ export const THINGS = [
     full: true,
   },
   { kind: "pass", title: "Password manager", icon: KeyRound, full: true },
+  {
+    kind: "passwords",
+    title: "Move a password to your manager",
+    icon: KeyRound,
+    params: ["id"],
+    full: true,
+  },
   { kind: "drive", title: "Proton Drive", icon: HardDrive, full: true },
   {
     kind: "you",

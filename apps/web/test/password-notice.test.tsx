@@ -63,8 +63,13 @@ test("it is one line for everything found, with a way to each item and never the
       passwordNotice({
         count: 2,
         items: [
-          { documentId: "doc/1", source: "gmail", title: "Boat papers" },
-          { documentId: "doc-2", source: "imessage" },
+          {
+            documentId: "doc/1",
+            source: "gmail",
+            title: "Boat papers",
+            acts: ["trash"],
+          },
+          { documentId: "doc-2", source: "messages", acts: [] },
         ],
       })
     ),
@@ -79,8 +84,8 @@ test("it is one line for everything found, with a way to each item and never the
       link.textContent,
     ])
   ).toEqual([
-    ["/?open=document&id=doc%2F1", "Boat papers"],
-    ["/?open=document&id=doc-2", "imessage"],
+    ["/?open=passwords&id=doc%2F1", "Boat papers"],
+    ["/?open=passwords&id=doc-2", "Text"],
   ])
   expect(container.textContent).toContain(
     "A password manager is a safer place for it."

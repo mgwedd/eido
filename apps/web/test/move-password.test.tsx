@@ -1,0 +1,265 @@
+// @vitest-environment happy-dom
+import { act } from "react"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import type { PasswordNotice } from "@eido/schemas"
+import PasswordsCard from "../components/things/passwords"
+import { clearUserCaches } from "../lib/clear-user-caches"
+import { PASSWORD_MANAGERS, PASSWORD_MANAGER_IDS } from "../lib/passwords"
+import { passwordNotice } from "./fixtures/access"
+import { answerFetch, cardPage, refusal, type Asked } from "./thing-harness"
+
+const PATH = "/api/core/password-notice"
+const page = cardPage()
+const replace = vi.fn()
+
+type Item = PasswordNotice["items"][number]
+const mail: Item = {
+  documentId: "a".repeat(64),
+  source: "gmail",
+  title: "Boat papers",
+  occurredAt: "2030-01-05T12:00:00.000Z",
+  acts: ["archive", "trash"],
+}
+const one = (item: Item = mail, count = 1) =>
+  passwordNotice({ count, items: [item] })
+
+const intent = { intentId: "int_1", tier: "approval", state: "pending" }
+/** Core as it should answer; `over` answers first. */
+const serve = (
+  item: Item = mail,
+  over: (asked: Asked) => unknown = () => undefined
+) =>
+  answerFetch((asked) => {
+    const answer = over(asked)
+    if (answer !== undefined) return answer
+    if (asked.path === `${PATH}/tidy`)
+      return Response.json(intent, { status: 201 })
+    if (asked.path !== PATH) return undefined
+    return asked.method === "POST"
+      ? passwordNotice({ count: 0, items: [] })
+      : one(item)
+  })
+const show = (id: string | null = mail.documentId) =>
+  page.show(<PasswordsCard params={id === null ? {} : { id }} size="card" />)
+const posts = (asked: readonly Asked[]) =>
+  asked
+    .filter(({ method }) => method === "POST")
+    .map(({ path, body }) => [path, body])
+async function pick(id: string) {
+  const select = page.el().querySelector("select")
+  if (select === null) throw new Error("no list of managers")
+  act(() => {
+    select.value = id
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  await page.settle()
+}
+const links = () =>
+  [...page.el().querySelectorAll("a")].map((link) => link.getAttribute("href"))
+
+beforeEach(() => {
+  replace.mockClear()
+  vi.spyOn(window.location, "replace").mockImplementation(replace)
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe("moving one password", () => {
+  test("says where it is written and walks through three steps", async () => {
+    const asked = serve()
+    await show()
+    expect(asked).toMatchObject([
+      { method: "GET", path: PATH, query: { id: mail.documentId } },
+    ])
+    expect(page.text()).toContain("Boat papers")
+    expect(page.text()).toContain("A password is written in this email")
+    expect(page.href(`See ${String(mail.title)}`)).toBe(
+      `/?open=document&id=${mail.documentId}`
+    )
+    expect(page.el().querySelectorAll("ol > li")).toHaveLength(3)
+    // Nothing is offered for the mail before the password was changed.
+    expect(page.find("Move it to trash")).toEqual([])
+  })
+
+  test("invariant: links to no site but the manager the owner picked", async () => {
+    serve({ ...mail, title: "Sign in at https://bank.example.invalid/login" })
+    await show()
+    const own = `/?open=document&id=${mail.documentId}`
+    expect(links()).toEqual([own])
+    for (const id of PASSWORD_MANAGER_IDS) {
+      await pick(id)
+      const manager = PASSWORD_MANAGERS[id]
+      expect(links()).toEqual([
+        own,
+        ...("href" in manager ? [manager.href] : []),
+      ])
+      if (!("href" in manager)) expect(page.text()).toContain(manager.how)
+    }
+  })
+
+  test("opens the manager in a page of its own that learns nothing of eido", async () => {
+    serve()
+    await show()
+    await pick("bitwarden")
+    const link = page.get("Open Bitwarden")
+    expect(link.getAttribute("target")).toBe("_blank")
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer")
+  })
+
+  test("favors no manager, and remembers the pick until sign-out", async () => {
+    serve()
+    await show()
+    const value = () => page.el().querySelector("select")?.value
+    expect(value()).toBe("")
+    const names = PASSWORD_MANAGER_IDS.filter((id) => id !== "other").map(
+      (id) => PASSWORD_MANAGERS[id].name
+    )
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)))
+    await pick("proton_pass")
+    await show(null)
+    expect(value()).toBe("proton_pass")
+    clearUserCaches()
+    await show()
+    expect(value()).toBe("")
+  })
+
+  test("once it is changed, puts the item away and offers to move the mail", async () => {
+    const asked = serve()
+    await show()
+    await page.press("I changed it")
+    expect(posts(asked)).toEqual([
+      [PATH, { answer: "seen", documentId: mail.documentId }],
+    ])
+    expect(page.text()).toContain("eido will not raise this one again")
+    await page.press("Move it to trash")
+    expect(posts(asked).at(-1)).toEqual([
+      `${PATH}/tidy`,
+      { documentId: mail.documentId, act: "trash" },
+    ])
+    // Nothing moved: the owner approves it where everything else waits.
+    expect(page.open).toHaveBeenCalledWith("waiting", { intent: "int_1" })
+    expect(page.text()).toContain("Approve moving the email to trash")
+    page.open.mockClear()
+    await page.press("Open")
+    expect(page.open).toHaveBeenCalledWith("waiting", { intent: "int_1" })
+  })
+
+  test("an item put away before still offers the clean-up", async () => {
+    serve(mail, ({ method }) => (method === "GET" ? one(mail, 0) : undefined))
+    await show()
+    expect(page.find("I changed it")).toEqual([])
+    await page.press("Archive it")
+    expect(page.text()).toContain("Approve archiving the email")
+  })
+
+  test.each([
+    ["messages", "still in the text. Delete it in Messages."],
+    ["files", "still in the file. Take it out of the file."],
+    ["things", "still in the to-do. Take it out in Things."],
+    ["proton", "still in the email. Delete it in your mail app."],
+  ])("for %s it says where to take it out", async (source, line) => {
+    serve({ documentId: mail.documentId, source, acts: [] })
+    await show()
+    await page.press("I changed it")
+    expect(page.text()).toContain(line)
+    expect(page.find("Move it to trash")).toEqual([])
+  })
+
+  test("a step that did not work says so and can be tried again", async () => {
+    let down = true
+    const asked = serve(mail, ({ method, path }) =>
+      method === "POST" && down
+        ? path === PATH
+          ? new Response(null, { status: 502 })
+          : refusal("connector_paused", 409)
+        : undefined
+    )
+    await show()
+    await page.press("I changed it")
+    expect(page.alert()).toBe("Can't reach eido. Try again.")
+    down = false
+    await page.press("I changed it")
+    down = true
+    await page.press("Archive it")
+    expect(page.alert()).toBe("This account is paused. Nothing was moved.")
+    expect(page.open).not.toHaveBeenCalled()
+    down = false
+    await page.press("Archive it")
+    expect(page.alert()).toBeNull()
+    expect(posts(asked)).toHaveLength(4)
+  })
+
+  test("an item with no password in it any more has nothing to move", async () => {
+    serve(mail, () => refusal("not_found", 404))
+    await show()
+    expect(page.text()).toContain("There is nothing to move.")
+  })
+
+  test("when it cannot be read it says so, and tries again", async () => {
+    let down = true
+    serve(mail, () => (down ? new Response(null, { status: 502 }) : undefined))
+    await show()
+    expect(page.alert()).toBe("This could not be read.")
+    down = false
+    await page.press("Try again")
+    expect(page.text()).toContain("Boat papers")
+  })
+
+  test("asks to sign in again when the session ended", async () => {
+    let ended = true
+    serve(mail, () => (ended ? new Response(null, { status: 401 }) : undefined))
+    await show()
+    expect(replace).toHaveBeenCalledTimes(1)
+    ended = false
+    await show("b".repeat(64))
+    ended = true
+    await page.press("I changed it")
+    expect(replace).toHaveBeenCalledTimes(2)
+  })
+
+  test("keeps the steps when the owner comes back from their manager", async () => {
+    const asked = serve()
+    await show()
+    await pick("firefox")
+    await page.comeBack()
+    expect(asked).toHaveLength(2)
+    expect(page.text()).toContain(PASSWORD_MANAGERS.firefox.how)
+  })
+})
+
+describe("every password found", () => {
+  const all = (over: Partial<PasswordNotice>) =>
+    answerFetch(() => passwordNotice(over))
+
+  test("leads to each of them", async () => {
+    all({
+      count: 7,
+      items: [mail, { documentId: "t1", source: "messages", acts: [] }],
+    })
+    await show(null)
+    expect(page.href("Move the password in Boat papers")).toBe(
+      `/?open=passwords&id=${mail.documentId}`
+    )
+    expect(page.href("Move the password in Text")).toBe(
+      "/?open=passwords&id=t1"
+    )
+    expect(page.text()).toContain("and 5 more")
+  })
+
+  test("says when there is none, or reminders are off", async () => {
+    all({ count: 0, items: [] })
+    await show(null)
+    expect(page.text()).toContain("No written-down password waits for you")
+    all({ off: true, count: 0, items: [] })
+    await page.comeBack()
+    await page.settle()
+    expect(page.find("Turn on")).toHaveLength(1)
+  })
+
+  test("says when it could not be read", async () => {
+    answerFetch(() => new Response(null, { status: 502 }))
+    await show(null)
+    expect(page.alert()).toBe("What eido found could not be read.")
+  })
+})
