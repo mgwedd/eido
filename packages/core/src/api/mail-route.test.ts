@@ -82,15 +82,9 @@ describe("GET /mail", () => {
     obligation: number,
     intent: string
   ): void => {
-    db.exec(
-      "CREATE TABLE IF NOT EXISTS reply_drafts (thread_key TEXT PRIMARY KEY, obligation_id INTEGER NOT NULL, intent_id TEXT NOT NULL, created_at TEXT NOT NULL)"
-    )
-    db.prepare("INSERT INTO reply_drafts VALUES (?, ?, ?, ?)").run(
-      key,
-      obligation,
-      intent,
-      NOW.toISOString()
-    )
+    db.prepare(
+      "INSERT INTO reply_drafts (thread_key, obligation_id, intent_id, created_at) VALUES (?, ?, ?, ?)"
+    ).run(key, obligation, intent, NOW.toISOString())
   }
   const pending = (id: string): ReturnType<Gate["status"]> =>
     Promise.resolve({

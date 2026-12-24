@@ -193,11 +193,13 @@ describe("the groups", () => {
     ])
     expect(people[1]).toMatchObject({
       kind: "text",
+      chat: MIRA_CHAT,
       subject: "Hi there",
       sender: { address: MIRA },
       account: null,
       unread: null,
     })
+    expect(people[0]).not.toHaveProperty("chat")
   })
 
   test("deadlines hold from 14 days ago to 60 days ahead, soonest first", async () => {

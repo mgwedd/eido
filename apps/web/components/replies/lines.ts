@@ -11,7 +11,6 @@ import { isAnswered, phaseNow } from "@/lib/replies/phase"
 import { oneLine } from "@/lib/replies/plain"
 import {
   gistOf,
-  onlyHandle,
   type JoinedTexts,
   type LooseText,
   type TextGist,
@@ -23,6 +22,7 @@ import {
   longestFirst,
   partyName,
   waitedText,
+  type Answerable,
   type Channel,
   type Waiter,
 } from "@/lib/replies/waiter"
@@ -77,17 +77,29 @@ const ofWaiter = (waiter: Waiter, now: Date): Line => ({
 export const ofText = (loose: LooseText, now: Date): Line => {
   const { chat, asks, since, newestAt } = loose.text
   return {
-    key: `text ${chat}`,
+    key: `reply ${loose.id}`,
     item: { group: "text", loose },
     title: loose.who,
     detail: gistOf(loose.text, loose.newest),
     // Those that ask stand by how long they wait, the others by their newest text.
     aside: waitedText(asks ? since : newestAt, now),
-    channel: "text",
+    channel: loose.channel,
     chat,
     docs: loose.docs,
   }
 }
+
+/** The conversation a line lets the owner answer. */
+export const answerableOf = ({ item }: Line): Answerable | undefined =>
+  item.group === "waiter"
+    ? item.waiter
+    : item.group === "text"
+      ? item.loose
+      : undefined
+
+/** Whether core already said that the reply went out. */
+export const isSent = (line: Line): boolean =>
+  isAnswered(phaseNow(undefined, answerableOf(line)?.live ?? null))
 
 /**
  * Everyone who asked something, whoever has waited longest first. One that is answered stays listed
@@ -98,22 +110,17 @@ export function askingLines(
   asking: readonly LooseText[],
   now: Date
 ): Line[] {
-  const rows = longestFirst([
+  const lines = longestFirst([
     ...waiters.map((waiter) => ({
       since: waiter.since,
-      answered: isAnswered(phaseNow(undefined, waiter.live)),
       line: ofWaiter(waiter, now),
     })),
     ...asking.map((loose) => ({
       since: loose.text.since,
-      answered: false,
       line: ofText(loose, now),
     })),
-  ])
-  return [
-    ...rows.filter(({ answered }) => !answered),
-    ...rows.filter(({ answered }) => answered),
-  ].map(({ line }) => line)
+  ]).map(({ line }) => line)
+  return [...lines.filter((line) => !isSent(line)), ...lines.filter(isSent)]
 }
 
 /** Whom the title counts a line as: one person can wait in two conversations. */
@@ -123,7 +130,7 @@ export const personOf = ({ item, title }: Line) => ({
     item.group === "waiter"
       ? item.waiter.address
       : item.group === "text"
-        ? (onlyHandle(item.loose.text) ?? item.loose.text.chat)
+        ? (item.loose.address ?? item.loose.text.chat)
         : null,
 })
 

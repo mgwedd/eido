@@ -1,18 +1,17 @@
 import type { CoreApiMailRow, CoreApiTextsWaiting } from "@eido/schemas"
 import { oneLine } from "@/lib/replies/plain"
-import { count, type Waiter } from "@/lib/replies/waiter"
+import { count, type Answering, type Waiter } from "@/lib/replies/waiter"
 
 /** A text conversation that waits, as core lists it. */
 export type WaitingText = CoreApiTextsWaiting["conversations"][number]
 
-/** One that no reply is owed in: eido prepares no drafts for it and cannot send to it. */
-export interface LooseText {
+/** One that no reply is owed in: eido prepares no drafts for it, and sends what the owner writes. */
+export interface LooseText extends Answering {
+  channel: "text"
+  obligationId: null
   text: WaitingText
-  who: string
   /** Its newest line, when the mail list has the conversation too. */
   newest: string | null
-  /** The messages of it that are known by now, for an address that names one. */
-  docs: readonly string[]
 }
 
 /** What the waiting texts add to the list of replies. */
@@ -45,20 +44,34 @@ export function textName({ group, title, people }: WaitingText): string {
 }
 
 /** The one person a conversation is with: who a reply is for. Null in a group. */
-export const onlyHandle = ({
-  group,
-  copyOnly,
-  people,
-}: WaitingText): string | null =>
+const onlyHandle = ({ group, copyOnly, people }: WaitingText): string | null =>
   group || copyOnly === "group" ? null : (people[0]?.handle ?? null)
 
-/** Whether a row of the mail list is this conversation: the same newest text, from one of its people. */
-const isSame = (row: CoreApiMailRow, { newestAt, people }: WaitingText) =>
-  row.kind === "text" &&
-  Date.parse(row.date ?? "") === Date.parse(newestAt) &&
-  people.some(
-    ({ handle }) => handle.toLowerCase() === row.sender.address?.toLowerCase()
-  )
+/**
+ * What the reply to a conversation is kept by here. It holds from its first unanswered text to the
+ * answer, so words begun before a reply was owed are still there once one is, and the next text
+ * after an answer begins anew.
+ */
+const textId = ({ chat, documentId }: WaitingText) =>
+  `text ${chat} ${documentId}`
+
+const looseText = (
+  text: WaitingText,
+  row: CoreApiMailRow | undefined
+): LooseText => ({
+  id: textId(text),
+  channel: "text",
+  obligationId: null,
+  doc: text.documentId,
+  docs: [text.documentId, ...(row ? [row.documentId] : [])],
+  who: textName(text),
+  address: onlyHandle(text),
+  // Core takes no reply while it has no local model, which is when it prepares nothing.
+  copyOnly: text.copyOnly ?? (text.preparation === null ? "service" : null),
+  live: text.live,
+  text,
+  newest: oneLine(row?.subject ?? null, "") || null,
+})
 
 /**
  * Puts the waiting texts beside the owed replies, each conversation once. With `loose` off only the
@@ -70,36 +83,26 @@ export function joinTexts(
   texts: readonly WaitingText[],
   { loose }: { loose: boolean }
 ): JoinedTexts {
-  const owed = new Map(
-    texts.flatMap((text) =>
-      text.obligationId === null ? [] : [[text.obligationId, text]]
-    )
-  )
+  const byChat = new Map(texts.map((text) => [text.chat, text]))
   const joined = waiters.map((waiter) => {
-    const [text] = waiter.obligationIds.flatMap((id) => owed.get(id) ?? [])
+    const text = byChat.get(waiter.chat ?? "")
     return text === undefined
       ? waiter
-      : { ...waiter, who: textName(text), text }
+      : { ...waiter, id: textId(text), who: textName(text), text }
   })
-  const taken = new Set(joined.map(({ text }) => text))
+  const owed = new Set(waiters.map(({ chat }) => chat))
+  const rows = new Map(people.map((row) => [row.chat, row]))
   const rest = !loose
     ? []
     : texts
-        .filter((text) => !taken.has(text))
-        .map((text): LooseText => {
-          const row = people.find((row) => isSame(row, text))
-          return {
-            text,
-            who: textName(text),
-            newest: oneLine(row?.subject ?? null, "") || null,
-            docs: [text.documentId, ...(row ? [row.documentId] : [])],
-          }
-        })
+        .filter(({ chat }) => !owed.has(chat))
+        .map((text) => looseText(text, rows.get(text.chat)))
+  const listed = new Set(rest.map(({ text }) => text.chat))
   return {
     waiters: joined,
     asking: rest.filter(({ text }) => text.asks),
     quiet: rest.filter(({ text }) => !text.asks),
-    people: people.filter((row) => !rest.some(({ text }) => isSame(row, text))),
+    people: people.filter(({ chat }) => !listed.has(chat ?? "")),
   }
 }
 

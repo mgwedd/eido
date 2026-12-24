@@ -14,7 +14,7 @@ import { ClearTip } from "@/components/replies/clear-parts"
 import { Conversation } from "@/components/replies/conversation"
 import { Note, Said as Words } from "@/components/replies/parts"
 import {
-  CopyReply,
+  OwedReplyBox,
   ReplyBox,
   type Signing,
 } from "@/components/replies/reply-box"
@@ -24,10 +24,9 @@ import {
   type Read,
 } from "@/components/replies/use-conversation"
 import type { Replies } from "@/components/replies/use-replies"
-import { FlowLine } from "@/components/things/marks"
 import type { ObligationItem } from "@/lib/ledger"
 import { oneLine } from "@/lib/replies/plain"
-import { gistOf, onlyHandle, type LooseText } from "@/lib/replies/texts"
+import { gistOf, type LooseText } from "@/lib/replies/texts"
 import { answerBy, count, partyName, type Waiter } from "@/lib/replies/waiter"
 
 /** Everything the list can open, by the group it is in. */
@@ -46,7 +45,7 @@ const docOf = (item: Item): string => {
     case "waiter":
       return item.waiter.doc
     case "text":
-      return item.loose.text.documentId
+      return item.loose.doc
     case "person":
     case "date":
       return item.row.documentId
@@ -75,7 +74,7 @@ function senderOf(
         ? null
         : of({ name: item.waiter.who, address: item.waiter.address })
     case "text":
-      return of({ name: item.loose.who, address: onlyHandle(item.loose.text) })
+      return of({ name: item.loose.who, address: item.loose.address })
     case "person":
       return of(item.row.sender)
     case "sender":
@@ -153,30 +152,16 @@ function Heading({
   )
 }
 
-/** A text conversation no reply is owed in: what it is about, and a reply to copy. */
-function LooseDetail({
-  loose,
-  replies,
+/** What a text conversation is about, where no reply is owed and so none is prepared. */
+function Brief({
+  brief,
   full,
-  done,
-  children,
-}: {
-  loose: LooseText
-  replies: Replies
-  full: boolean
-  done: React.ReactNode
-  /** The conversation. */
-  children: React.ReactNode
-}) {
-  const { text, who } = loose
-  const { brief } = text
+}: Pick<LooseText["text"], "brief"> & { full: boolean }) {
+  if (brief === null) return null
   return (
     <>
-      <FlowLine from="You" to={who} mark="waits" />
-      {brief?.injectionSuspected === true ? (
-        <InjectionFlag injectionSuspected />
-      ) : null}
-      {full && brief !== null ? (
+      {brief.injectionSuspected ? <InjectionFlag injectionSuspected /> : null}
+      {full ? (
         <>
           <p className="text-muted-foreground">
             <Words>{brief.summary.join(" ")}</Words>
@@ -186,14 +171,6 @@ function LooseDetail({
           ) : null}
         </>
       ) : null}
-      {children}
-      <CopyReply
-        id={`text ${text.chat}`}
-        who={who}
-        to={onlyHandle(text)}
-        replies={replies}
-        done={done}
-      />
     </>
   )
 }
@@ -265,7 +242,7 @@ export function Detail({
         <Heading item={item} read={read} accounts={list.accounts} now={now} />
       ) : null}
       {item.group === "waiter" ? (
-        <ReplyBox
+        <OwedReplyBox
           waiter={item.waiter}
           replies={replies}
           signing={signing}
@@ -274,16 +251,19 @@ export function Detail({
           done={done}
         >
           {conversation}
-        </ReplyBox>
+        </OwedReplyBox>
       ) : item.group === "text" ? (
-        <LooseDetail
-          loose={item.loose}
+        <ReplyBox
+          waiter={item.loose}
           replies={replies}
+          signing={signing}
           full={full}
+          now={now}
           done={done}
         >
+          <Brief brief={item.loose.text.brief} full={full} />
           {conversation}
-        </LooseDetail>
+        </ReplyBox>
       ) : (
         <>
           {conversation}

@@ -22,7 +22,9 @@ import {
 } from "@/components/replies/clear-parts"
 import { Detail, type Item } from "@/components/replies/detail"
 import {
+  answerableOf,
   askingLines,
+  isSent,
   ofText,
   personOf,
   quietGroups,
@@ -59,7 +61,7 @@ import {
   type MailFilters,
 } from "@/lib/replies/core"
 import { closingFailure, pausedMail } from "@/lib/replies/owing"
-import { isAnswered, markOf, phaseNow, phaseWord } from "@/lib/replies/phase"
+import { isAnswered, markOf, phaseWord } from "@/lib/replies/phase"
 import { joinTexts } from "@/lib/replies/texts"
 import { waiterOf, waitingTitle, type Waiter } from "@/lib/replies/waiter"
 import { thingHref } from "@/lib/things"
@@ -218,27 +220,27 @@ export function RepliesView({
   )
   const page = state.status === "ready" ? state.page : null
   const waiters = page?.rows ?? []
-  const replies = useReplies(waiters)
+  const { asking = [], quiet: unasked = [] } = page?.extra.texts ?? {}
+  const replies = useReplies([...waiters, ...asking, ...unasked])
   const closing = useClosing()
   const clearing = useClearing(page?.extra.given ?? null, reload)
 
   const isListed = ({ chat }: Line) =>
     chat === undefined || !clearing.isCleared(chat)
-  const lines = askingLines(
-    waiters,
-    page?.extra.texts.asking ?? [],
-    now
-  ).filter(isListed)
+  /** One that is answered or done stays in the list until it is read again, and waits no more. */
+  const stillWaits = (line: Line) => {
+    const to = answerableOf(line)
+    return (
+      to === undefined ||
+      (!isAnswered(replies.phaseOf(to)) &&
+        closing.stateOf({ source: to }).status !== "done")
+    )
+  }
+  const lines = askingLines(waiters, asking, now).filter(isListed)
   /** The texts that ask nothing. */
-  const quiet = (page?.extra.texts.quiet ?? [])
-    .map((loose) => ofText(loose, now))
-    .filter(isListed)
-  const waiting = lines.filter(
-    ({ item }) =>
-      item.group !== "waiter" ||
-      (!isAnswered(replies.phaseOf(item.waiter)) &&
-        closing.stateOf({ source: item.waiter }).status !== "done")
-  )
+  const quiet = unasked.map((loose) => ofText(loose, now)).filter(isListed)
+  const waiting = lines.filter(stillWaits)
+  const quietWaiting = quiet.filter(stillWaits)
   useThingTitle(
     page === null || filtered ? null : waitingTitle(waiting.map(personOf))
   )
@@ -263,21 +265,18 @@ export function RepliesView({
       : undefined
   const open =
     opens ??
-    (full && loose === undefined ? (waiting[0] ?? quiet[0]) : undefined)
+    (full && loose === undefined ? (waiting[0] ?? quietWaiting[0]) : undefined)
 
-  const listed = full
-    ? lines
-    : lines.filter(
-        ({ item }) =>
-          item.group !== "waiter" ||
-          !isAnswered(phaseNow(undefined, item.waiter.live))
-      )
+  const inThisSize = (line: Line) => full || !isSent(line)
+  const listed = lines.filter(inThisSize)
+  const listedQuiet = quiet.filter(inThisSize)
   const shown = cut(listed, open, full ? undefined : CARD_ROWS)
-  const shownQuiet = cut(quiet, open, full ? undefined : CARD_QUIET_ROWS)
-  const hidden = listed.length + quiet.length - shown.length - shownQuiet.length
+  const shownQuiet = cut(listedQuiet, open, full ? undefined : CARD_QUIET_ROWS)
+  const hidden =
+    listed.length + listedQuiet.length - shown.length - shownQuiet.length
 
   /** What Clear can take: every text that waits. */
-  const texts = [...waiting, ...quiet].flatMap(({ chat, ...line }) =>
+  const texts = [...waiting, ...quietWaiting].flatMap(({ chat, ...line }) =>
     chat === undefined ? [] : [{ ...line, chat, who: line.title }]
   )
   const chosenTexts = texts.filter(({ chat }) => chosen?.has(chat) === true)
@@ -410,8 +409,11 @@ export function RepliesView({
 
   const rowOf = (line: Line) => {
     const { item, closable } = line
-    const phase =
-      item.group === "waiter" ? replies.phaseOf(item.waiter) : undefined
+    const to = answerableOf(line)
+    const phase = to && replies.phaseOf(to)
+    const word = phase && phaseWord(phase)
+    /** It asks nothing, so it has no mark of a reply that is owed until one is on its way. */
+    const isQuiet = item.group === "text" && !item.loose.text.asks
     const state = closable === undefined ? OPEN : closing.stateOf(closable)
     const isOpen = open?.key === line.key
     return (
@@ -420,13 +422,11 @@ export function RepliesView({
         itemKey={line.key}
         title={line.title}
         detail={detail(line.detail)}
-        aside={(phase && phaseWord(phase)) ?? line.aside}
+        aside={word ?? line.aside}
         {...(line.channel === undefined ? {} : { channel: line.channel })}
-        {...(phase !== undefined
-          ? { mark: markOf(phase) }
-          : item.group === "text" && item.loose.text.asks
-            ? { mark: "waits" as const }
-            : {})}
+        {...(phase === undefined || (isQuiet && phase.step === "write")
+          ? {}
+          : { mark: markOf(phase) })}
         open={isOpen}
         staysOpen={full}
         closing={state}
@@ -442,7 +442,7 @@ export function RepliesView({
           if (closable !== undefined) closing.undo(closable)
         }}
         action={
-          item.group === "text" && !item.loose.text.asks ? (
+          isQuiet && !word ? (
             <ClearButton
               who={line.title}
               offline={signing.offline}
@@ -568,7 +568,7 @@ export function RepliesView({
               {detailOf({ group: "doc", doc: loose })}
             </OpenPane>
           )}
-          {listed.length === 0 && quiet.length === 0 ? (
+          {listed.length === 0 && listedQuiet.length === 0 ? (
             <ListNote>
               {filtered
                 ? "No reply you owe matches."

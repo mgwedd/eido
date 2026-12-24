@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 30
+export const SCHEMA_VERSION = 31
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -614,6 +614,36 @@ CREATE TABLE message_clears (
   `
 INSERT INTO document_fts(document_fts, rank) VALUES ('secure-delete', 1);
 INSERT INTO document_fts(document_fts) VALUES ('rebuild');
+`,
+  // v31: the reply that each thread has in the gate. `obligation_id` is null for a text that answers
+  // a conversation without an owed reply. `chat` is set for a text conversation, whose row goes when
+  // it closes, for its thread key holds the other person's number. The table was made by the first
+  // draft before, so an older file may have none.
+  `
+CREATE TABLE IF NOT EXISTS reply_drafts (
+  thread_key TEXT PRIMARY KEY,
+  obligation_id INTEGER NOT NULL,
+  intent_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+ALTER TABLE reply_drafts RENAME TO reply_drafts_v30;
+CREATE TABLE reply_drafts (
+  thread_key TEXT PRIMARY KEY,
+  chat TEXT REFERENCES message_chats(chat) ON DELETE CASCADE,
+  obligation_id INTEGER,
+  intent_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX reply_drafts_chat ON reply_drafts(chat) WHERE chat IS NOT NULL;
+WITH drafts AS (
+  SELECT *, CASE WHEN json_valid(thread_key) AND json_extract(thread_key, '$[0]') = 'messages'
+    THEN substr(json_extract(thread_key, '$[2]'), length('messages:') + 1) END AS chat
+  FROM reply_drafts_v30
+)
+INSERT INTO reply_drafts (thread_key, chat, obligation_id, intent_id, created_at)
+  SELECT thread_key, chat, obligation_id, intent_id, created_at FROM drafts
+  WHERE chat IS NULL OR chat IN (SELECT chat FROM message_chats);
+DROP TABLE reply_drafts_v30;
 `,
 ]
 

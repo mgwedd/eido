@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { IntentClient } from "@eido/gate"
 import { validateCoreApiTextsWaiting } from "@eido/schemas"
 import type {
   CoreApiTextsClearRequest,
@@ -15,9 +16,11 @@ import type { OwedThread } from "../prepared/thread"
 import { clearConversations, restoreConversations } from "../texts/clear"
 import { waitingConversations } from "../texts/waiting"
 import type { WaitingConversation } from "../texts/waiting"
+import { liveIntents, liveRow } from "./reply-draft-live"
 
 // The text conversations that wait for the owner, and the mark that sorts one (texts/). Both read
-// and write core's own data only: nothing here reaches Messages or the gate.
+// and write core's own data only: nothing here reaches Messages, and the gate is only asked which
+// conversations have a reply that waits or was sent.
 
 export const TEXTS_WAITING_PATH = "/texts/waiting"
 export const TEXTS_CLEAR_PATH = "/texts/clear"
@@ -28,6 +31,10 @@ export interface TextsDeps {
   rules: () => Promise<Omit<TextRepliesConfig, "db">>
   /** Whether a local model prepares briefs and drafts. */
   prepares: boolean
+  /** Says which conversations have a live intent. */
+  gate: Pick<IntentClient, "status">
+  /** The longest the list waits for the gate, for all conversations together. */
+  liveWaitMs?: number
   /** Asks for a new reply pass and preparation run after a change. */
   changed: () => void
 }
@@ -73,16 +80,24 @@ export async function textsWaitingRoute(
 ): Promise<CoreApiTextsWaiting> {
   const { db } = deps
   const waiting = waitingConversations(now, { ...(await deps.rules()), db })
+  const listed = waiting.slice(0, MAX_ROWS)
+  const live = await liveIntents(
+    db,
+    deps.gate,
+    listed.map(({ threadId }) => threadId),
+    deps.liveWaitMs
+  )
   const owed = new Map(
     owedThreads(db, now).map((thread) => [thread.ref, thread])
   )
   const checked = validateCoreApiTextsWaiting({
-    conversations: waiting.slice(0, MAX_ROWS).map((conversation): Row => {
+    conversations: listed.map((conversation): Row => {
       const prepared = preparedFor(
         db,
         conversation,
         owed.get(conversation.threadId)
       )
+      const status = live.get(conversation.threadId)
       const { chat, documentId, group, title, people } = conversation
       const { since, newestAt, unanswered, asks } = conversation
       return {
@@ -102,6 +117,7 @@ export async function textsWaitingRoute(
             key: conversationKey(conversation),
             anchorSha256: documentId,
           }).copyOnly ?? null,
+        live: status === undefined ? null : liveRow(status),
       }
     }),
     total: waiting.length,

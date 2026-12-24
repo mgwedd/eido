@@ -92,6 +92,7 @@ export const text = owes(
   [31],
   row(DOCS.text, "Avery Quinn", "Are you home tonight?", 22, {
     kind: "text",
+    chat: `iMessage;-;${TEXT}`,
     sender: { name: "Avery Quinn", address: TEXT },
     account: null,
     unread: null,
@@ -134,6 +135,7 @@ export const waitsFor = (
   obligationId: null,
   drafts: 0,
   copyOnly: null,
+  live: null,
   ...over,
 })
 
@@ -180,6 +182,7 @@ export const personRow = (conversation: Waiting, line: string): Row => {
   const [person] = conversation.people
   return row(id("9"), person?.name ?? "Nobody", line, 1, {
     kind: "text",
+    chat: conversation.chat,
     sender: { name: person?.name ?? null, address: person?.handle ?? null },
     date: conversation.newestAt,
     account: null,
@@ -386,11 +389,11 @@ export const draftIntent = (body: string, to: string = KAI): Intent => ({
   args: { to: [to], subject: "Re: Dinner on Sunday", body },
 })
 
-export const textIntent = (body: string): Intent => ({
+export const textIntent = (body: string, to: string = TEXT): Intent => ({
   kind: "messages.send",
   args: {
-    conversation: `iMessage;-;${TEXT}`,
-    to: TEXT,
+    conversation: `iMessage;-;${to}`,
+    to,
     service: "iMessage",
     text: body,
   },
