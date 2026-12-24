@@ -1,0 +1,54 @@
+# 0024: eido installs its own updates, on the owner's signature
+
+Status: accepted.
+Built in: `infra/stack/` (the supervisor's offer and the runner), `packages/gate/src/internal/stack-update.ts`, `packages/gate/src/internal/phone/update.ts`, `packages/gate/src/internal/control-assertion.ts`, `packages/gate/src/internal/trial.ts`, `packages/core/src/trial.ts`.
+Related: ADR 0001, 0003, 0005, 0009, 0016, 0018.
+
+## Context
+
+Until now a new version meant a terminal on the Mac: pull, build, restart. The owner mostly holds a phone. A version that does not start also left the Mac without eido until somebody sat down at it, and a database that had already been migrated could not simply be opened by the version before.
+
+Installing code is the largest authority there is here. What is installed becomes the gate, so whoever can choose the next version can have every credential. Two things have to hold: only the owner can start an update, and an update that fails leaves the Mac as it was.
+
+## Decision
+
+1. **The supervisor offers and installs; the gate approves.** The stack supervisor already owns starting and stopping eido (ADR 0009, decision 6). It finds a version, offers it, and runs the update. The gate has the passkeys, so it prepares the approval, verifies it and writes the audit rows. It installs nothing and reads no repository.
+2. **What may be offered.** Only a commit on this project's own `main` that descends from the running one and whose tests passed on GitHub. There is no setting for another repository or branch. Looking is off until the owner turns it on, or presses the button; nothing is ever installed without an approval.
+3. **What is signed.** One control ceremony (ADR 0005) with purpose `policy.set` and target `stack_update:install`. The payload is the canonical JSON of the action, the exact commit, the commit it replaces, the offer's random id and the time it runs out. It names a commit, never "the newest". An offer lives 30 minutes and is used once. Control approvals have no expiry of their own, so the gate refuses a signature after the offer's.
+4. **The approval is an event, not a setting.** `update.approved`, `update.refused`, `update.installed` and `update.went_back` are audit rows with the commit as their target. None of them is one of the checkpoint's control actions, and no signed value table holds an update. The control checkpoint therefore does not move, and the version before can open the database after an update goes back.
+5. **The supervisor checks the signature itself.** The gate hands on the payload and the whole approval, and the supervisor takes nothing from it on trust. It compares the payload with its own unspent offer, reads the credential from the gate's control database (opened read-only, so a revoked key is seen), and verifies type, origin, relying party, presence, verification and the ES256 signature. Both sides call one function, `verifyControlAssertion`, which hashes the payload and builds the challenge itself. Then the offer is spent, on disk, before anything starts.
+6. **The new version is tried on the real database.** The old version stops, both databases are copied, and the new gate and core start with `EIDO_TRIAL=1`. They open and migrate the databases, hold them to the control checkpoint, read their settings as a live start would, answer `GET /trial` on their own loopback ports with their schema version, and answer 503 to everything else. A trial starts no socket, connector, session, model call, push or egress proxy. It never writes the Keychain, and it leaves no row beyond the migrations. The checks that would write run in a transaction that is rolled back.
+7. **Going back.** When anything fails before the new version is live, the copies are put back and the old version starts. Once the new version is live its database may hold an approval, a sent message or an answer that happened in the world, so the copies are put back only if the gate's audit log has not moved since the trial. Otherwise going back would forget something eido did, and could do it a second time.
+8. **What the owner sees.** The card says what changes in plain words, whether the Mac needs a step afterwards and which tests did not run, and it says how the update ended. The gate writes the ending to the audit log once, from the supervisor's answer, after a live start.
+
+## Who could try to start one
+
+| Who                                        | What stops them                                                                                                                                                                                                       |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core, a model, or text in a mail or a page | No update route exists on the data-plane or the control socket, no intent kind names an update, and `update_install` is on the list of tools Ask can never have                                                       |
+| The remote assistant                       | No tool names an update (ADR 0018); a test reads the whole tool list                                                                                                                                                  |
+| A stolen session cookie                    | It can look and read. Installing needs a new passkey signature                                                                                                                                                        |
+| A page that asks the owner to sign         | The device builds the payload from the card on screen and refuses another one. The signature is bound to the origin                                                                                                   |
+| Somebody who kept an old signature         | The nonce is used once, the offer runs out, and the supervisor spends each offer                                                                                                                                      |
+| A revoked key                              | The gate and the supervisor both read `revoked_at` at the time of use                                                                                                                                                 |
+| A gate that was taken over                 | It can lie on the card and withhold an update. It cannot start one: the supervisor wants a signature by an enrolled key. A gate that can write its own database could enrol a key, but it already has the credentials |
+| Somebody who can push to `main`            | Nothing here. The tests must pass, and the owner sees the titles of the changes, but the project's own repository is trusted                                                                                          |
+
+## The limit
+
+Code that already runs as the owner's user on the Mac can change eido without any of this: it can write the version directories, the login agent or the control database, or run the terminal command. The signature protects the way in from the app and the network. It does not protect the Mac from itself, and this ADR does not claim that it does. The plane split (ADR 0003), where the gate has a user of its own, is the answer to that, and an update on a split Mac stays in the terminal.
+
+## Consequences
+
+- An update takes eido away for about a minute.
+- A migration may no longer assume that the database never goes back: the version before gets its own file back, whole. Tables that core makes outside the numbered migrations go back with it.
+- A trial that is wrong about something blocks an update that would have worked. A live start only logs a refused `pass-cli` pin or a missing APNs key, so a trial does not look at them.
+- `EIDO_TRIAL` takes `1` or nothing. Any other value stops the start, core keeps the name when it scrubs its environment, and `stack.env` refuses it.
+- The supervisor now reads the control database. It opens it read-only and reads three columns of one row, all public.
+
+## Out of scope
+
+- Updates without an approval, at night or otherwise.
+- Signed releases and a build made elsewhere. The Mac builds from source, from the lockfile.
+- The plane split, Windows and Linux without a login agent: the terminal command.
+- Updating the native app, the model, or the helpers that macOS has to trust again. The card names those as steps.

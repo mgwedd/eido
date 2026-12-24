@@ -148,6 +148,13 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - It shows redacted gate, core and web logs (at most 200 rows per file, refreshed every 10 seconds), connector health with the egress hint for each code, probes of the gate and core, and the `EIDO_*` setting names the web process sees as set or unset. It never shows a value.
 - It is read-only: it cannot restart a process or change a setting.
 
+## Updates of eido
+
+- An update starts only when you approve it with a passkey, for the exact version the card shows. The approval runs out with the offer, after 30 minutes, and works once. Neither Ask nor Claude has a tool for it (`docs/adr/0024-in-app-updates.md`).
+- The gate checks your signature, and the supervisor that installs the update checks it again itself.
+- Before the new version goes live it is tried on eido's own databases, after a copy was made. During a trial it reads nothing from your accounts, sends nothing and takes no sign-in, so the app cannot reach it for about a minute. If the trial fails, the copy is put back and the old version starts.
+- Activity says when you approved an update, when one was not started, when a new version was installed, and when eido went back to the version before.
+
 ## Settings and restarts
 
 - Settings live in `stack.env`, in the process environment, or, for a few, in the app. The environment wins over the file.

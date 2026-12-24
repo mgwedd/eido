@@ -733,6 +733,10 @@ describe("DATA_PLANE_ENV against the stack", () => {
       "names the parser broker's socket; only the split plane sets it (infra/host/plane.ts)",
     EIDO_ON_DEVICE_SOCKET:
       "names Eido Helper's inference socket; only the host plane sets it, with the helper's LaunchAgent (#1069)",
+    EIDO_TRIAL:
+      "makes a start a trial of a new version; only the updater sets it (ADR 0024)",
+    EIDO_RUNNING_COMMIT:
+      "the commit a trial answers with; only the updater sets it for core (ADR 0024)",
   }
 
   const dataPlaneEnv = (): string[] => {

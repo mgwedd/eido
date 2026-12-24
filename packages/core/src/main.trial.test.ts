@@ -61,15 +61,18 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-/** A server that counts what reaches it and answers 503. */
+/** A server that counts what reaches it; it takes an audit row, and answers 503 to the rest. */
 async function counter(
   listen: (server: Server) => void
 ): Promise<{ hits: string[]; port: number }> {
   const hits: string[] = []
   const server = createServer((request, response) => {
-    hits.push(`${request.method} ${request.url}`)
-    response.writeHead(503, { "content-type": "application/json" })
-    response.end("{}")
+    hits.push(`${request.method} ${request.url?.split("?")[0]}`)
+    const audit = request.url === "/audit"
+    response.writeHead(audit ? 201 : 503, {
+      "content-type": "application/json",
+    })
+    response.end(audit ? JSON.stringify({ seq: 1 }) : "{}")
   })
   listen(server)
   await once(server, "listening")
@@ -175,11 +178,18 @@ describe("a trial of core", () => {
       const plane = runDataPlane(dataPlaneConfig(env), env)
       closers.push(plane.close)
       await vi.waitFor(() => {
-        expect(gate.hits).toContain("GET /assistant/work")
-        expect(gate.hits).toContain("GET /connectors/health")
-        expect(outside.hits).not.toEqual([])
+        expect(gate.hits).toEqual(
+          expect.arrayContaining([
+            "GET /assistant/work",
+            "GET /connector-health",
+            "GET /file-roots",
+            "GET /proton-drive/folders",
+            "POST /audit",
+          ])
+        )
+        expect(outside.hits).toContain("GET /v1/models")
+        expect(contents()).not.toEqual(before)
       })
-      expect(contents()).not.toEqual(before)
       expect(readdirSync(dataDir)).toContain("conversation-index.db")
     }
   )
