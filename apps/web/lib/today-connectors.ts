@@ -1,7 +1,13 @@
 import {
+  connectorProblem,
+  macOffline,
+  unreachable,
+} from "@/lib/connector-problem"
+import {
   catalogRows,
   displayName,
-  disabledByDrift,
+  healthLabel,
+  isSetUp,
   sessionUnavailable,
   type CatalogRow,
   type Connector,
@@ -19,15 +25,13 @@ export type ConnectorRow = {
   dot: ConnectorDot
   /** The status in words, so health is never conveyed by colour alone. */
   status: string
-  /** The secondary text: last sync, breaker detail or the disabled reason. */
+  /** The secondary text: the last sync, or why it is not working and what fixes it. */
   detail: string
+  /** The way to fix the connector, or to set one up that is not connected. */
+  link: { href: string; label: string } | null
 }
 
-export type CatalogConnectorRow = ConnectorRow & {
-  id: string
-  /** The way to set the connector up, only for one the gate has no row for. */
-  connect: { href: string; label: string } | null
-}
+export type CatalogConnectorRow = ConnectorRow & { id: string }
 
 /** The largest whole unit of a span: "less than a minute", "4 min", "22 h", "2 d". */
 function span(ms: number): string {
@@ -43,61 +47,26 @@ export function formatSynced(iso: string, now: Date): string {
   return elapsed < MINUTE_MS ? "Synced just now" : `Synced ${span(elapsed)} ago`
 }
 
-/** "Probe in 12 min", or "Probe due" once the gate's next attempt time has passed. */
-export function formatProbe(iso: string, now: Date): string {
-  const remaining = new Date(iso).getTime() - now.getTime()
-  return remaining <= 0 ? "Probe due" : `Probe in ${span(remaining)}`
-}
-
-function failures(count: number): string {
-  return `${count} failed ${count === 1 ? "handshake" : "handshakes"}`
-}
-
-function joinParts(parts: (string | null)[]): string {
-  return parts.filter((part): part is string => part !== null).join(" · ")
-}
-
 /** One Connectors row from the gate's connector state; text is composed from its fields only. */
 export function connectorRow(connector: Connector, now: Date): ConnectorRow {
   const name = displayName(connector.name)
-  if (!connector.enabled)
+  const problem = connectorProblem(connector, now)
+  if (problem !== null)
     return {
       name,
-      dot: "disabled",
-      status: "Disabled",
-      detail: disabledByDrift(connector)
-        ? "Disabled: tool list changed, re-review"
-        : "Disabled: pin it again to resume reads",
-    }
-  if (sessionUnavailable(connector))
-    return {
-      name,
-      dot: "unavailable",
-      status: "Unavailable",
-      detail: "Signed out on the Mac",
-    }
-  const probe = connector.nextAttemptAt
-    ? formatProbe(connector.nextAttemptAt, now)
-    : null
-  if (connector.health === "open")
-    return {
-      name,
-      dot: "open",
-      status: "Open",
-      detail: joinParts([
-        `Breaker open after ${failures(connector.consecutiveFailures)}`,
-        probe,
-      ]),
-    }
-  if (connector.health === "degraded")
-    return {
-      name,
-      dot: "degraded",
-      status: "Degraded",
-      detail: joinParts([
-        `Backing off after ${failures(connector.consecutiveFailures)}`,
-        probe,
-      ]),
+      dot: !connector.enabled
+        ? "disabled"
+        : sessionUnavailable(connector)
+          ? "unavailable"
+          : connector.health === "open"
+            ? "open"
+            : "degraded",
+      status: healthLabel(connector),
+      detail: `${problem.why} ${problem.step}`,
+      link:
+        problem.href === undefined || problem.linkLabel === undefined
+          ? null
+          : { href: problem.href, label: problem.linkLabel },
     }
   return {
     name,
@@ -106,37 +75,48 @@ export function connectorRow(connector: Connector, now: Date): ConnectorRow {
     detail: connector.lastSuccessAt
       ? formatSynced(connector.lastSuccessAt, now)
       : "Not synced yet",
+    link: null,
   }
 }
 
 /**
- * One row per built-in connector, in catalog order: the gate's state where it reports one, else
- * "Not connected" with the way to set it up.
+ * One row per built-in connector, in catalog order: the gate's state where it is connected, else
+ * "Not connected" with the way to set it up. While the Mac is offline the card says so once, so the
+ * rows it explains carry no reason of their own.
  */
 export function catalogConnectorRows(
   reported: readonly Connector[],
   now: Date
 ): CatalogConnectorRow[] {
+  const offline = macOffline(reported)
   return catalogRows(reported).map((row: CatalogRow) =>
-    row.connector === undefined
+    isSetUp(row.connector)
       ? {
+          ...connectorRow(row.connector, now),
+          ...(offline && unreachable(row.connector) ? { detail: "" } : {}),
+          id: row.id,
+        }
+      : {
           id: row.id,
           name: row.name,
           dot: "not-connected",
           status: "Not connected",
           detail: "",
-          connect:
+          link:
             row.setup === null
               ? null
               : { href: row.setup.href, label: "Connect" },
         }
-      : { ...connectorRow(row.connector, now), id: row.id, connect: null }
   )
 }
 
-/** "4 manifests pinned · 1 breaker open"; counts come from the rows the gate sent. */
-export function connectorSummary(connectors: readonly Connector[]): string {
-  const open = connectors.filter((c) => c.enabled && c.health === "open").length
-  const pinned = `${connectors.length} ${connectors.length === 1 ? "manifest" : "manifests"} pinned`
-  return `${pinned} · ${open} ${open === 1 ? "breaker" : "breakers"} open`
+/** "3 of 4 working"; counts come from the rows the gate sent. */
+export function connectorSummary(
+  connectors: readonly Connector[],
+  now: Date
+): string {
+  const connected = connectors.filter(isSetUp)
+  if (connected.length === 0) return "Nothing is connected yet."
+  const working = connected.filter((c) => connectorProblem(c, now) === null)
+  return `${working.length} of ${connected.length} working`
 }

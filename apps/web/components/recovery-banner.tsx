@@ -27,10 +27,16 @@ function RecoveryBanner() {
           recoveryPhase(recovery, Date.now()) !== "expired"
       )
     }
+    // Nobody sees the banner on a hidden page, so it is asked again the moment the page shows.
+    const checkIfSeen = () => {
+      if (document.visibilityState === "visible") void check()
+    }
     void check()
-    const timer = setInterval(() => void check(), RECOVERY_POLL_MS)
+    const timer = setInterval(checkIfSeen, RECOVERY_POLL_MS)
+    document.addEventListener("visibilitychange", checkIfSeen)
     return () => {
       clearInterval(timer)
+      document.removeEventListener("visibilitychange", checkIfSeen)
       controller.abort()
     }
   }, [])

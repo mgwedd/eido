@@ -171,7 +171,7 @@ describe("connect a connector with no credential (#1248)", () => {
     ).toEqual([
       ["owner", "connector.enable"],
       ["gate", "connector.pinned"],
-      ["admin", "connector.connected"],
+      ["owner", "connector.connected"],
     ])
   })
 

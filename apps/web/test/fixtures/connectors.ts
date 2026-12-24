@@ -40,7 +40,7 @@ const bridgeOpen = (name: string): Connector => ({
   scopes: [],
   health: "open",
   consecutiveFailures: 3,
-  lastError: "bridge_handshake_failed",
+  lastError: "handshake_failed",
   manifestHash:
     "5b22c8e1d4a7093f6b5e2c1a8d0f7e43b9a6c5d2e1f08a7b3c4d9e6f2a1b0c99",
   nextAttemptAt: "2026-10-18T10:14:00.000Z",
@@ -49,11 +49,23 @@ const bridgeOpen = (name: string): Connector => ({
 const protonMailOpen = bridgeOpen("proton-mail")
 const protonCalendarOpen = bridgeOpen("proton-calendar")
 
+/** What the gate reports when the Mac has no internet: nothing it reads there could be reached. */
+const macOfflineConnectors: readonly Connector[] = ["gmail", "simplefin"].map(
+  (name) => ({
+    ...drive,
+    name,
+    health: "open",
+    consecutiveFailures: 3,
+    lastError: "unreachable",
+    nextAttemptAt: "2026-10-18T12:01:00.000Z",
+  })
+)
+
 const driveDegraded: Connector = {
   ...drive,
   health: "degraded",
   consecutiveFailures: 1,
-  lastError: "upstream_timeout",
+  lastError: "timeout",
   nextAttemptAt: "2026-10-18T12:05:00.000Z",
 }
 
@@ -129,6 +141,7 @@ export {
   gmailNoEntity,
   gmailSynced,
   protonCalendarOpen,
+  macOfflineConnectors,
   protonMailOpen,
   protonNoEntity,
   sharedBridgeOpen,

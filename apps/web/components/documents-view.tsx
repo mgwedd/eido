@@ -16,10 +16,12 @@ import {
   TableRow,
 } from "@eido/ui/components/table"
 import { cn } from "@eido/ui/lib/utils"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import { DocumentsUpload } from "@/components/documents-upload"
 import {
   formatDocumentDate,
   formatDocumentSource,
+  formatDocumentType,
   formatSourceLabel,
   isLocalFile,
   loadDocumentsList,
@@ -168,7 +170,10 @@ export function DocumentsView({
   const [refreshKey, setRefreshKey] = React.useState<number>(0)
   const router = useRouter()
 
-  // Fetch entities once on mount
+  const reload = React.useCallback(() => setRefreshKey((k) => k + 1), [])
+  useRetryOnReturn(error !== null, reload)
+
+  // The entities, read again with a retry: they failed with the list
   React.useEffect(() => {
     const controller = new AbortController()
     void (async () => {
@@ -178,7 +183,7 @@ export function DocumentsView({
       }
     })()
     return () => controller.abort()
-  }, [])
+  }, [refreshKey])
 
   // Fetch documents whenever filters change
   React.useEffect(() => {
@@ -291,7 +296,7 @@ export function DocumentsView({
       </div>
 
       <DocumentsUpload
-        onUploaded={() => setRefreshKey((key) => key + 1)}
+        onUploaded={reload}
         onOpenThread={(id) =>
           router.push(`/ask?thread=${encodeURIComponent(id)}`)
         }
@@ -332,7 +337,7 @@ export function DocumentsView({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setRefreshKey((k) => k + 1)}
+            onClick={reload}
             className="min-h-[44px] self-start"
           >
             Retry
@@ -396,7 +401,7 @@ export function DocumentsView({
 
                   return (
                     <TableRow key={doc.sha256}>
-                      <TableCell className="px-4 py-3 font-medium text-foreground">
+                      <TableCell className="px-4 py-3 font-medium whitespace-normal text-foreground">
                         <div className="flex flex-col gap-0.5">
                           <Link
                             href={viewerUrl}
@@ -420,7 +425,7 @@ export function DocumentsView({
                       <TableCell className="px-4 py-3">
                         <div className="flex flex-col items-start gap-0.5">
                           <Badge variant="outline" className="text-xs">
-                            {doc.type || doc.mime}
+                            {formatDocumentType(doc)}
                           </Badge>
                           {doc.typeSource === "user" ? (
                             <span className="text-[11px] text-muted-foreground">
@@ -438,7 +443,10 @@ export function DocumentsView({
                               doc.mime
                             )}
                           </span>
-                          <span className="font-mono text-xs text-muted-foreground">
+                          <span
+                            title={doc.sourceRef}
+                            className="max-w-40 truncate font-mono text-xs text-muted-foreground"
+                          >
                             {doc.sourceRef}
                           </span>
                         </div>
@@ -541,7 +549,7 @@ export function DocumentsView({
                           variant="outline"
                           className="px-1.5 py-0 text-[11px]"
                         >
-                          {doc.type || doc.mime}
+                          {formatDocumentType(doc)}
                         </Badge>
                       </span>
                     </div>

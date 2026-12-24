@@ -469,6 +469,46 @@ describe("GET /obligations", () => {
     expect(err.fields?.[0]?.field).toBe("status")
   })
 
+  test("an edited Things to-do lists its newest version, not the dismissed one it replaced", async () => {
+    const things = { source: "things", entityId: propertyId }
+    const [first = "", second = "", other = ""] = addDocs(db, [
+      testDoc("todo-1", { ...things, sourceRef: "things:///show?id=a" }),
+      testDoc("todo-2", { ...things, sourceRef: "things:///show?id=a" }),
+      testDoc("todo-3", { ...things, sourceRef: "things:///show?id=b" }),
+    ])
+    const add = (docId: string, action: string, status: "open" | "dismissed") =>
+      insertObligation(db, {
+        entityId: propertyId,
+        action,
+        status,
+        docId,
+        span: { start: 0, end: 4 },
+      })
+    await add(first, "Renew passport", "dismissed")
+    const edited = await add(second, "Renew passport (edited)", "open")
+    await add(other, "Cancelled in Things", "dismissed")
+    await add(docA, "Dismissed by the owner", "dismissed")
+
+    expect((await list("?status=dismissed")).obligations.map((o) => o.action))
+      // The two that were really dismissed stay.
+      .toEqual(["Cancelled in Things", "Dismissed by the owner"])
+    expect((await list()).obligations.map((o) => o.action)).not.toContain(
+      "Renew passport"
+    )
+
+    // Dismissed at last, the newest version is the to-do's record.
+    db.prepare("UPDATE obligations SET status = 'dismissed' WHERE id = ?").run(
+      edited
+    )
+    expect(
+      (await list("?status=dismissed")).obligations.map((o) => o.action)
+    ).toEqual([
+      "Renew passport (edited)",
+      "Cancelled in Things",
+      "Dismissed by the owner",
+    ])
+  })
+
   test("filters by direction", async () => {
     const owedId = await insertObligation(db, {
       entityId: propertyId,

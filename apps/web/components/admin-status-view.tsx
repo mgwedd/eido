@@ -11,6 +11,7 @@ import { Label } from "@eido/ui/components/label"
 import { AdminStatusSkeleton } from "@/components/skeletons"
 import { Switch } from "@eido/ui/components/switch"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import { useAdmin } from "@/components/admin-step-up"
 import {
   actingMessage,
@@ -403,6 +404,10 @@ function useStatus() {
     setState({ status: "loading" })
     setAttempt((n) => n + 1)
   }, [])
+  useRetryOnReturn(
+    state.status === "unreachable" || state.status === "error",
+    retry
+  )
   return { state, setState, retry, admin }
 }
 

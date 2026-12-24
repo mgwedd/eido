@@ -154,6 +154,7 @@ describe("POST /proposals with the Apple connector configured", () => {
         {
           intentId: "int_1",
           kind: "apple.reminder_create",
+          title: "Call Cleo",
           tier: "approval",
           state: "pending",
           activityHref: "/activity?intent=int_1",
@@ -430,7 +431,7 @@ describe("POST /proposals errors", () => {
     expect(server?.completions()).toEqual([])
   })
 
-  test("past the hourly limit the route answers busy and asks no model", async () => {
+  test("past the hourly limit the route answers rate_limited and asks no model", async () => {
     const deps = await proposerDeps([reply([])], fakeGate(), {
       limiter: createProposalLimiter({ maxProposalsPerHour: 1 }),
     })
@@ -439,9 +440,9 @@ describe("POST /proposals errors", () => {
       (await post(handle, { text: "Remind me to call Cleo" })).status
     ).toBe(200)
     const second = await post(handle, { text: "Remind me to call Cleo" })
-    expect(second.status).toBe(503)
+    expect(second.status).toBe(429)
     expect(await errorOf(second)).toEqual({
-      code: "busy",
+      code: "rate_limited",
       message: "too many proposals this hour",
     })
     expect(server?.completions()).toHaveLength(1)

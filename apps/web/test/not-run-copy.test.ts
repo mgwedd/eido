@@ -1,0 +1,104 @@
+import { describe, expect, test } from "vitest"
+
+import { notRunCopy } from "../lib/not-run-copy"
+
+const refused = (code: string, connector = "gmail") =>
+  notRunCopy({ kind: "email.send", connector, outcome: "refused", code })
+const failed = (code: string, connector = "gmail") =>
+  notRunCopy({ kind: "email.send", connector, outcome: "failed", code })
+
+describe("notRunCopy", () => {
+  test("a write that was never started was not refused", () => {
+    expect(refused("not_started")).toEqual({
+      label: "Not run",
+      text: "Approved, but it never ran. Nothing was sent. Retry to run it now.",
+      canSettle: false,
+    })
+  })
+
+  test("a signed-out Mac says to sign in and retry", () => {
+    expect(refused("session_unavailable", "things").text).toBe(
+      "Your Mac was signed out, so nothing was sent. Sign in, then retry."
+    )
+  })
+
+  test("a connector that was off is named and leads to Connectors", () => {
+    expect(refused("connector_unavailable")).toMatchObject({
+      text: "Gmail was off or paused, so nothing was sent. Check it under Connectors, then retry.",
+      link: { href: "/connectors", label: "Open connectors" },
+    })
+  })
+
+  test("an upstream error does not claim nothing happened", () => {
+    expect(failed("upstream_error").text).toBe(
+      "Gmail did not confirm it. Check there before you ask again."
+    )
+    expect(failed("upstream_error").text).not.toMatch(/nothing/i)
+  })
+
+  test("a code with no words of its own still gives a step, and is not printed", () => {
+    expect(refused("some_new_code").text).toBe(
+      "Eido would not run it. Nothing was sent. Retry, or ask for it again."
+    )
+    expect(
+      notRunCopy({
+        kind: "file.move",
+        connector: "files",
+        outcome: "failed",
+        code: "file_io",
+      }).text
+    ).toBe("It did not go through. Check the folder before you ask again.")
+    expect(failed("constructor").text).toBe(
+      "It did not go through. Check Gmail before you ask again."
+    )
+  })
+
+  test("an unknown outcome asks the owner, except where the gate takes no answer", () => {
+    const unknown = (code: string) =>
+      notRunCopy({ kind: "email.send", outcome: "unknown", code })
+    for (const code of ["outcome_unknown", "outcome_unresolved"])
+      expect(unknown(code)).toEqual({
+        label: "Unknown",
+        text: "Eido can't tell whether this went through. Check the app it was for, then say which. Eido won't send it again.",
+        canSettle: true,
+      })
+    expect(unknown("changed_during_execution").canSettle).toBe(false)
+  })
+})
+
+describe("the gate's codes", () => {
+  // What `executor.ts`, its writers and `messages/refusal.ts` leave on an approved write.
+  test.each([
+    "session_unavailable",
+    "connector_unavailable",
+    "connector_misconfigured",
+    "unknown_writer",
+    "file_helper_unavailable",
+    "root_not_allowed",
+    "missing_approval",
+    "invalid_restore_source",
+    "hash_mismatch",
+    "item_changed",
+    "event_changed",
+    "automation_denied",
+    "unknown_script",
+    "unknown_op",
+    "invalid_request",
+    "conversation_not_allowed",
+    "conversation_not_found",
+    "conversation_not_direct",
+    "participants_changed",
+    "service_changed",
+    "undelivered",
+    "upstream_error",
+    "file_exists",
+    "file_not_found",
+    "file_content_changed",
+    "file_root_changed",
+    "file_root_not_approved",
+  ])("%s has its own words and never shows as a code", (code) => {
+    const { text } = failed(code)
+    expect(text).not.toBe(failed("some_new_code").text)
+    expect(text).not.toContain("_")
+  })
+})

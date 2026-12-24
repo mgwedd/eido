@@ -87,6 +87,18 @@ describe("gate local file reads", () => {
       expect(logs).not.toContain(secret)
   })
 
+  it("records a read that did not work as one, with its code and no path", async () => {
+    const f = await fixture()
+    f.helper.mockResolvedValue({
+      ok: false,
+      code: "not_found",
+      message: "gone",
+    })
+    await f.files.perform(READ)
+    expect(auditRows(f.db).at(-1)?.action).toBe("files.read.failed.not_found")
+    expect(loggedText(f.db)).not.toContain(READ.path)
+  })
+
   it("never calls the helper for unknown or tampered root authority", async () => {
     const f = await fixture()
     expect(await f.files.perform({ ...READ, root: "unknown" })).toMatchObject({

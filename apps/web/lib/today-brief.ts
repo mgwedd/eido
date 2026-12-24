@@ -69,14 +69,15 @@ export function filterRenderableBriefLines(
   })
 }
 
-/** Formats generation time, e.g. "7:02 AM". */
-export function formatBriefTime(isoString: string): string {
+/** Formats generation time, e.g. "7:02 AM", in `timeZone` or this device's. */
+export function formatBriefTime(isoString: string, timeZone?: string): string {
   try {
     const date = new Date(isoString)
     if (isNaN(date.getTime())) return ""
     return new Intl.DateTimeFormat("en-US", {
       hour: "numeric",
       minute: "2-digit",
+      timeZone,
     }).format(date)
   } catch {
     return ""
@@ -120,9 +121,10 @@ export function isBriefFromEarlierDay(briefDate: string, now: Date): boolean {
 /** Formats the header info line: generation time or "Date · Time" if earlier. */
 export function formatBriefHeaderMeta(
   brief: Pick<CoreApiBrief, "date" | "generatedAt">,
-  now: Date
+  now: Date,
+  timeZone?: string
 ): string {
-  const time = formatBriefTime(brief.generatedAt)
+  const time = formatBriefTime(brief.generatedAt, timeZone)
   if (isBriefFromEarlierDay(brief.date, now)) {
     const date = formatBriefDate(brief.date)
     return `${date} · ${time}`

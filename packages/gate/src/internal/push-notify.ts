@@ -1,5 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import type { GatePushOutcome } from "@eido/schemas"
 import { apnsTokens, removeApnsToken } from "./apns-tokens"
 import type { ApnsToken } from "./apns-tokens"
 import { append } from "./audit"
@@ -126,7 +127,7 @@ export type Delivery = {
  * it did not answer). The row hash covers it, so the status cannot be edited afterwards, and a
  * reader of the log sees it without the payload (#40).
  */
-export function deliveryAction(delivery: Delivery): string {
+export function deliveryAction(delivery: Delivery): GatePushOutcome {
   if (
     delivery.outcome === "refused_egress" ||
     delivery.outcome === "unavailable"
@@ -214,7 +215,7 @@ export function createPushNotifier(options: PushOptions) {
     key: string | undefined,
     current: number,
     wait: { ttlSeconds: number; topic?: string },
-    record: (action: string) => void
+    record: (action: GatePushOutcome) => void
   ): Promise<Delivery> {
     const finish = (delivery: Delivery): Delivery => {
       record(deliveryAction(delivery))
@@ -271,7 +272,7 @@ export function createPushNotifier(options: PushOptions) {
     category: ApnsCategory,
     id: string,
     current: number,
-    event: string
+    event: AlertType
   ): Promise<Delivery> {
     const apns = options.apns
     if (apns === undefined) return { outcome: "unavailable" }
@@ -326,7 +327,7 @@ export function createPushNotifier(options: PushOptions) {
     const subscriptions = pushSubscriptions(options.db)
     if (subscriptions.length > 0) {
       const key = await options.privateKey()
-      const prefix = type === "pending" ? "push." : `push.${type}_`
+      const prefix = type === "pending" ? "push." : (`push.${type}_` as const)
       for (const subscription of subscriptions)
         deliveries.push(
           await deliver(

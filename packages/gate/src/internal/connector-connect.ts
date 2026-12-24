@@ -13,6 +13,7 @@ import {
   recordConnectorReadSuccess,
   releaseConnectorProbe,
 } from "./connector-health"
+import type { ReadAttempt } from "./connector-health"
 import { withoutStoppedAlert } from "./connector-stopped"
 import { autoPinManifest, disableOutdatedPin } from "./connectors"
 import { apiError } from "./http"
@@ -36,8 +37,10 @@ export type ProbeOutcome =
   | "ok"
   | "auth_failed"
   | "handshake_failed"
+  | "unreachable"
   | "timeout"
   | "unavailable"
+  | "payment_required"
   | "session_unavailable"
 export type ConnectorProbe = () => Promise<ProbeOutcome>
 export type ConnectorProbes = Readonly<Record<string, ConnectorProbe>>
@@ -64,12 +67,46 @@ export function bridgeProbe(
   }
 }
 
-async function runProbe(probe: ConnectorProbe): Promise<ProbeOutcome> {
+/** Runs a probe; one that throws counts as unavailable. */
+export async function runProbe(probe: ConnectorProbe): Promise<ProbeOutcome> {
   try {
     return await probe()
   } catch {
     return "unavailable"
   }
+}
+
+/** Whether the connector's health was written since this attempt began, a new credential included. */
+function isStale(
+  db: DatabaseSync,
+  name: string,
+  attempt: ReadAttempt
+): boolean {
+  const row = db
+    .prepare("SELECT health_generation FROM connectors WHERE name = ?")
+    .get(name)
+  return row?.["health_generation"] !== attempt.generation
+}
+
+/**
+ * Records what a probe saw through the health transitions a read makes (#24). A probe that health
+ * moved on from while it ran records nothing: it may have used the credential the owner has just
+ * replaced, and its refusal must not turn the repaired connector off.
+ */
+export function recordProbeOutcome(
+  db: DatabaseSync,
+  name: string,
+  attempt: ReadAttempt,
+  outcome: ProbeOutcome,
+  at: number
+): void {
+  if (isStale(db, name, attempt)) return
+  if (outcome === "ok") recordConnectorReadSuccess(db, name, attempt, at)
+  else if (outcome === "auth_failed") disableConnectorAfterAuthFailure(db, name)
+  else if (outcome === "session_unavailable") {
+    markConnectorSessionUnavailable(db, name)
+    releaseConnectorProbe(db, name, attempt)
+  } else recordConnectorReadFailure(db, name, outcome, attempt, at)
 }
 
 /** POST /connectors/{name}/connected, or undefined when the request is another route. */
@@ -157,18 +194,11 @@ export async function checkConnector(
   const attempt = beginConnectorRead(db, name, started)
   const outcome = await withoutStoppedAlert(db, name, async () => {
     const probed = await runProbe(probe)
-    if (probed === "auth_failed") disableConnectorAfterAuthFailure(db, name)
+    recordProbeOutcome(db, name, attempt, probed, now())
     return probed
   })
-  const finished = now()
-  if (outcome === "ok") recordConnectorReadSuccess(db, name, attempt, finished)
-  else if (outcome === "session_unavailable") {
-    markConnectorSessionUnavailable(db, name)
-    releaseConnectorProbe(db, name, attempt)
-  } else if (outcome !== "auth_failed")
-    recordConnectorReadFailure(db, name, outcome, attempt, finished)
   append(db, {
-    actor: "admin",
+    actor: "owner",
     action: "connector.connected",
     target: name,
     detailHash: payloadHash({ outcome, reenabled: disabled }),
@@ -177,7 +207,9 @@ export async function checkConnector(
   // send the owner to the signed re-pin. A connector that still works keeps its pin.
   if (
     (outcome === "unavailable" ||
+      outcome === "payment_required" ||
       outcome === "handshake_failed" ||
+      outcome === "unreachable" ||
       outcome === "timeout") &&
     disableOutdatedPin(db, name, reviewed?.(name))
   )

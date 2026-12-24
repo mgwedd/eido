@@ -95,6 +95,24 @@ describe("briefInputsReady", () => {
     expect(await ready({ status, health: retryAt(AFTER) })).toBe(false)
   })
 
+  test("waits for a connector held back because its read failed on this Mac", async () => {
+    const heldBack = (lastError: string) =>
+      ready({
+        status: [synced("proton", AFTER)],
+        health: () =>
+          Promise.resolve([
+            record("gmail", {
+              health: "open",
+              consecutiveFailures: 3,
+              lastError,
+              nextAttemptAt: "2026-11-02T07:36:00.000Z",
+            }),
+          ]),
+      })
+    expect(await heldBack("unreachable")).toBe(false)
+    expect(await heldBack("timeout")).toBe(true)
+  })
+
   test("is not ready while the gate cannot say", async () => {
     expect(
       await ready({ health: () => Promise.reject(new Error("no gate")) })

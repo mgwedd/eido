@@ -244,11 +244,11 @@ Core environment:
 
 Assign each SimpleFIN account an entity in Settings, under SimpleFIN accounts. Until an account has one, none of its transactions are stored, and connector health says how many accounts need one. Assigning an entity to an account that has already synced reads its older transactions once (one request, back as far as `EIDO_SIMPLEFIN_MAX_RANGE_DAYS`), when the daily budget allows.
 
-SimpleFIN allows 24 requests a day and 90 days per request. The manifest's daily limit defaults to that; set `EIDO_SIMPLEFIN_REQUESTS_PER_DAY` when building the manifest (`connector-manifest simplefin`) to pin a lower one (the committed copy the Admin page pins declares 24, so place this one first). When the limit is spent the proxy answers `daily_limit` and core waits for the next day.
+SimpleFIN allows 24 requests a day and 90 days per request. The manifest's daily limit defaults to that; set `EIDO_SIMPLEFIN_REQUESTS_PER_DAY` when building the manifest (`connector-manifest simplefin`) to pin a lower one (the committed copy the Admin page pins declares 24, so place this one first). When the limit is spent the proxy answers `daily_limit` and core waits for the next day. A read that fails before it connects (the name does not resolve, or the connection is refused or unreachable) is given back to the budget, so a Mac that is awake and offline does not spend the day's reads; a timeout or a reset is not given back, because SimpleFIN may have counted it.
 
 ### What the fakes prove (#1096)
 
-`packages/gate/src/internal/fakes/fake-simplefin.test-support.ts` is a fake SimpleFIN Bridge: the claim host, the access URL, Basic auth, 24 requests per UTC day and 90 days per request. `fake-simplefin.test.ts` and `connect/simplefin-claim.test.ts` prove the claim is made once, from `beta-bridge.simplefin.org` only. `egress-simplefin-fake.test.ts` proves the gate's own budget refuses request 25, an upstream 402, 429 or over-range 400 passes through without disabling the connector (a 429 also backs the connector off as `rate_limited`), and a revoked access URL disables it with one audit row. `packages/gate/src/account-day.test.ts` syncs a bank account in core through the proxy.
+`packages/gate/src/internal/fakes/fake-simplefin.test-support.ts` is a fake SimpleFIN Bridge: the claim host, the access URL, Basic auth, 24 requests per UTC day and 90 days per request. `fake-simplefin.test.ts` and `connect/simplefin-claim.test.ts` prove the claim is made once, from `beta-bridge.simplefin.org` only. `egress-simplefin-fake.test.ts` proves the gate's own budget refuses request 25, an upstream 402, 429 or over-range 400 passes through without disabling the connector (a 429 also backs the connector off as `rate_limited`, and a 402 as `payment_required`), and a revoked access URL disables it with one audit row. `packages/gate/src/account-day.test.ts` syncs a bank account in core through the proxy.
 
 Only a live account shows the status code and text Bridge answers with for its own over-limit and over-range cases. The gate treats an upstream 401 or 403 as a revoked credential, so if Bridge answers 403 for the limit, the connector would be disabled; the "daily limit" box below records which it is.
 
@@ -377,7 +377,9 @@ For example, `EIDO_EXTRACTION_BACKFILL_CONFIG={"enabled":true,"perTick":10,"maxA
 - The same health shows on `/connectors` in the web app, which reads it from the gate. It shows healthy once the check passes.
 - When the check fails, the line gives the reason:
   - `auth_failed`: the credential was refused; run connect again.
-  - `handshake_failed`, `timeout` or `unavailable`: the upstream could not be reached; the gate retries with backoff.
+  - `unreachable`: no connection was opened, so nothing left the Mac; usually it has no internet. The gate allows another read within a minute.
+  - `handshake_failed`, `timeout` or `unavailable`: the upstream did not answer, or answered with an error; the gate retries with backoff. For Proton Mail, `handshake_failed` means Bridge is not running or refused the connection.
+  - `payment_required`: SimpleFIN answered 402; it reads nothing until its bill is paid, and the gate keeps trying with backoff.
   - `rate_limited`: Google answered 429, or a 403 naming a rate limit; the gate waits at least the `Retry-After` it sent (see "Google request budget and back-off").
 
 ## Not verified by the tests

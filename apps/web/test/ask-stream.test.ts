@@ -86,7 +86,7 @@ describe("readAskStream", () => {
       onText
     )
     expect(heard).toEqual(["The invoice "])
-    expect(end).toEqual({ status: "error" })
+    expect(end).toEqual({ status: "error", reason: "network" })
   })
 
   test("a network failure partway is an error", async () => {
@@ -95,7 +95,7 @@ describe("readAskStream", () => {
       body([event("delta", { text: "The" })], new TypeError("network")),
       onText
     )
-    expect(end).toEqual({ status: "error" })
+    expect(end).toEqual({ status: "error", reason: "network" })
   })
 
   test("an error event ends the stream as an error, whatever follows it", async () => {
@@ -110,7 +110,19 @@ describe("readAskStream", () => {
       ]),
       onText
     )
-    expect(end).toEqual({ status: "error" })
+    expect(end).toEqual({ status: "error", reason: "busy" })
+  })
+
+  test("only core's busy code says the model is not answering", async () => {
+    const reasonFor = async (data: unknown) =>
+      readAskStream(body([event("error", data)]), collect().onText)
+    expect(
+      await reasonFor({ error: { code: "invalid", message: "Lorem ipsum" } })
+    ).toEqual({ status: "error", reason: "other" })
+    expect(await reasonFor({ code: "busy" })).toEqual({
+      status: "error",
+      reason: "other",
+    })
   })
 
   test("a final answer that fails the schema is an error", async () => {
@@ -119,7 +131,7 @@ describe("readAskStream", () => {
       body([event("final", { ...answered, status: "invented" })]),
       onText
     )
-    expect(end).toEqual({ status: "error" })
+    expect(end).toEqual({ status: "error", reason: "other" })
   })
 
   test.each([
@@ -130,6 +142,7 @@ describe("readAskStream", () => {
     const { heard, onText } = collect()
     expect(await readAskStream(body([chunk]), onText)).toEqual({
       status: "error",
+      reason: "other",
     })
     expect(heard).toEqual([])
   })

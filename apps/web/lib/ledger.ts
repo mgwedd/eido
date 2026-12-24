@@ -1,6 +1,9 @@
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
+  validateCoreApiError,
   validateCoreApiObligationList,
+  validateCoreApiObligationState,
+  type CoreApiError,
   type CoreApiObligationList,
 } from "@eido/schemas"
 
@@ -108,4 +111,64 @@ export function parseObligationParam(
   if (!/^[1-9][0-9]*$/.test(raw)) return null
   const id = Number(raw)
   return Number.isSafeInteger(id) ? id : null
+}
+
+/** The local state changes core has for an obligation, and the status each leaves it in. */
+const CHANGED_TO = { done: "done", resolve: "done", reopen: "open" } as const
+export type ObligationChange = keyof typeof CHANGED_TO
+
+export type ObligationChangeFailure =
+  CoreApiError["error"]["code"] | "network" | "unreadable"
+
+/** What one change came to. `changed` only for a 200 that says this obligation is in the new state. */
+export type ObligationChangeOutcome =
+  { status: "changed" } | { status: "failed"; reason: ObligationChangeFailure }
+
+/** Changes an obligation's state in core. It is local and reversible, never an external write. */
+export async function requestObligationChange(
+  obligationId: number,
+  change: ObligationChange
+): Promise<ObligationChangeOutcome> {
+  let response: Response
+  try {
+    response = await tracedFetch(
+      `${OBLIGATIONS_URL}/${obligationId}/${change}`,
+      {
+        method: "POST",
+        cache: "no-store",
+        // Core refuses a change that is not JSON, and wants the body empty.
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }
+    )
+  } catch {
+    return { status: "failed", reason: "network" }
+  }
+
+  if (response.status === 401) {
+    return { status: "failed", reason: "unauthenticated" }
+  }
+
+  let body: unknown
+  try {
+    body = await response.json()
+  } catch {
+    return { status: "failed", reason: "unreadable" }
+  }
+
+  if (response.status === 200) {
+    const state = validateCoreApiObligationState(body)
+    if (
+      !state.ok ||
+      state.value.id !== obligationId ||
+      state.value.status !== CHANGED_TO[change]
+    ) {
+      return { status: "failed", reason: "unreadable" }
+    }
+    return { status: "changed" }
+  }
+
+  const error = validateCoreApiError(body)
+  if (!error.ok) return { status: "failed", reason: "unreadable" }
+  return { status: "failed", reason: error.value.error.code }
 }

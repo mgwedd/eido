@@ -5,8 +5,11 @@ import Link from "next/link"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { LooksPaid } from "@/components/looks-paid"
 import { DueSoonSkeleton } from "@/components/skeletons"
 import { cn } from "@eido/ui/lib/utils"
+import { useLooksPaid } from "@/hooks/use-looks-paid"
+import { ledgerObligationUrl } from "@/lib/today-brief"
 import {
   documentSpanUrl,
   DUE_SOON_DESKTOP_LIMIT,
@@ -14,7 +17,9 @@ import {
   filterDueSoon,
   formatDueText,
   limitDueSoon,
+  moreDueText,
   obligationStatusChip,
+  openLedgerUrl,
   sortDueSoon,
   type DueSoonEntry,
   type DueSoonState,
@@ -24,10 +29,13 @@ import {
 
 interface DueSoonCardProps {
   state: DueSoonState
+  /** Any moment of the day the rows are counted from. */
   now: Date
   activeEntity: string
   onSelectEntity: (entityId: string) => void
   onRetry: () => void
+  /** The owner closed or reopened a bill here, so what else counts open bills is out of date. */
+  onChanged?: () => void
   pendingDraftObligationIds?: ReadonlySet<number>
 }
 
@@ -78,7 +86,7 @@ function EntityFilter({
       role="group"
       aria-label="Filter by entity"
       className={cn(
-        "inline-flex h-[30px] items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs text-muted-foreground",
+        "inline-flex h-11 items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs text-muted-foreground",
         className
       )}
     >
@@ -115,14 +123,42 @@ function EntityFilter({
   )
 }
 
+/** The way to the rows the card leaves out; nothing when it shows them all. */
+function MoreLink({
+  hidden,
+  truncated,
+  href,
+  className,
+}: {
+  hidden: number
+  truncated: boolean
+  href: string
+  className?: string
+}) {
+  if (hidden === 0) return null
+  return (
+    <Link
+      href={href}
+      className={cn(
+        "inline-flex min-h-11 items-center self-start text-sm underline underline-offset-2",
+        className
+      )}
+    >
+      {moreDueText(hidden, truncated)}
+    </Link>
+  )
+}
+
 export function DueSoonCard({
   state,
   now,
   activeEntity,
   onSelectEntity,
   onRetry,
+  onChanged,
   pendingDraftObligationIds,
 }: DueSoonCardProps) {
+  const looksPaid = useLooksPaid(onChanged)
   const readyEntries: DueSoonEntry[] =
     state.status === "ready" ? state.entries : []
   const readyEntities: FilterEntity[] =
@@ -130,8 +166,12 @@ export function DueSoonCard({
 
   const filtered = filterDueSoon(readyEntries, activeEntity)
   const sorted = sortDueSoon(filtered)
-  const desktopRows = limitDueSoon(sorted, DUE_SOON_DESKTOP_LIMIT)
-  const phoneRows = limitDueSoon(sorted, DUE_SOON_PHONE_LIMIT)
+  const desktopRows = limitDueSoon(sorted, DUE_SOON_DESKTOP_LIMIT, now)
+  const phoneRows = limitDueSoon(sorted, DUE_SOON_PHONE_LIMIT, now)
+  const more = {
+    truncated: state.status === "ready" && state.truncated === true,
+    href: openLedgerUrl(activeEntity),
+  }
 
   const activeEntityObj = readyEntities.find((e) => e.id === activeEntity)
   const emptyMessage =
@@ -143,22 +183,31 @@ export function DueSoonCard({
 
   return (
     <Card role="region" aria-labelledby="due-soon-heading">
-      <CardHeader className="flex flex-col gap-3 space-y-0 pb-3 sm:flex-row sm:items-center sm:justify-between">
+      <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0 pb-3">
         <h2
           id="due-soon-heading"
           className="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
         >
           Due soon · next 90 days
         </h2>
-        {readyEntities.length > 0 ? (
-          <div className="hidden sm:block">
-            <EntityFilter
-              entities={readyEntities}
-              activeEntity={activeEntity}
-              onSelectEntity={onSelectEntity}
-            />
-          </div>
-        ) : null}
+        <div className="flex items-center gap-4">
+          {readyEntities.length > 0 ? (
+            <div className="hidden sm:block">
+              <EntityFilter
+                entities={readyEntities}
+                activeEntity={activeEntity}
+                onSelectEntity={onSelectEntity}
+                className="lg:h-[30px]"
+              />
+            </div>
+          ) : null}
+          <Link
+            href="/ledger"
+            className="inline-flex min-h-11 items-center text-xs underline lg:min-h-0"
+          >
+            Open Ledger
+          </Link>
+        </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {readyEntities.length > 0 ? (
@@ -199,24 +248,24 @@ export function DueSoonCard({
 
         {state.status === "ready" && sorted.length > 0 ? (
           <>
-            {/* Desktop Table: minimum 680px inside bordered scroll container */}
+            {/* Desktop table: it fits the wide column at 1280, and scrolls in a narrower one */}
             <div className="hidden overflow-x-auto rounded-lg border border-border md:block">
-              <table className="w-full min-w-[680px] text-left text-sm">
+              <table className="w-full min-w-[540px] text-left text-sm">
                 <thead>
                   <tr className="border-b border-border bg-muted/30 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                    <th scope="col" className="px-4 py-2.5">
+                    <th scope="col" className="px-3 py-2.5">
                       Obligation
                     </th>
-                    <th scope="col" className="px-4 py-2.5">
+                    <th scope="col" className="px-3 py-2.5">
                       Entity
                     </th>
-                    <th scope="col" className="px-4 py-2.5">
+                    <th scope="col" className="px-3 py-2.5">
                       Due
                     </th>
-                    <th scope="col" className="px-4 py-2.5">
+                    <th scope="col" className="px-3 py-2.5">
                       Source
                     </th>
-                    <th scope="col" className="px-4 py-2.5">
+                    <th scope="col" className="px-3 py-2.5">
                       Status
                     </th>
                   </tr>
@@ -235,20 +284,29 @@ export function DueSoonCard({
                         key={row.id}
                         className="transition-colors hover:bg-muted/40"
                       >
-                        <td className="px-4 py-3 font-medium text-foreground">
-                          <div className="flex flex-col">
+                        <td className="px-3 py-1 font-medium text-foreground">
+                          <Link
+                            href={ledgerObligationUrl(String(row.id))}
+                            className="flex min-h-11 flex-col justify-center hover:underline"
+                          >
                             <span>{row.action}</span>
                             {row.party ? (
                               <span className="text-xs font-normal text-muted-foreground">
                                 {row.party}
                               </span>
                             ) : null}
-                          </div>
+                          </Link>
+                          <LooksPaid
+                            row={row}
+                            now={now}
+                            actions={looksPaid}
+                            className="pb-2"
+                          />
                         </td>
-                        <td className="px-4 py-3 text-muted-foreground">
+                        <td className="px-3 py-3 text-muted-foreground">
                           {row.entity.name}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-3">
                           <span
                             className={cn(
                               dueInfo.isOverdue
@@ -259,7 +317,7 @@ export function DueSoonCard({
                             {dueInfo.text}
                           </span>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-3">
                           <Link
                             href={sourceUrl}
                             aria-label={`View source for ${row.action}`}
@@ -268,7 +326,7 @@ export function DueSoonCard({
                             Source
                           </Link>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-3">
                           <StatusChip
                             status="open"
                             direction={row.direction}
@@ -281,8 +339,13 @@ export function DueSoonCard({
                 </tbody>
               </table>
             </div>
+            <MoreLink
+              {...more}
+              hidden={sorted.length - desktopRows.length}
+              className="hidden md:inline-flex lg:min-h-0"
+            />
 
-            {/* Phone List: up to 3 rows, min 44px tap targets */}
+            {/* Phone list: 3 rows and what is due today or tomorrow; the row opens the Ledger item, Source its document */}
             <div className="block md:hidden">
               <ul className="flex flex-col divide-y divide-border">
                 {phoneRows.map((row) => {
@@ -295,27 +358,23 @@ export function DueSoonCard({
                   return (
                     <li
                       key={row.id}
-                      className="flex min-h-[44px] items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                      className="flex flex-wrap items-center gap-x-3 py-1 first:pt-0 last:pb-0"
                     >
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <span className="truncate text-sm leading-snug font-medium">
-                          {row.action}
+                      <Link
+                        href={ledgerObligationUrl(String(row.id))}
+                        className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3"
+                      >
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          <span className="truncate text-sm leading-snug font-medium">
+                            {row.action}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {row.entity.name}
+                          </span>
                         </span>
-                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                          <span>{row.entity.name}</span>
-                          <span>·</span>
-                          <Link
-                            href={sourceUrl}
-                            className="text-primary underline underline-offset-4"
-                          >
-                            Source
-                          </Link>
-                        </div>
-                      </div>
-                      <div className="shrink-0 text-right">
                         <span
                           className={cn(
-                            "text-xs",
+                            "shrink-0 text-right text-xs",
                             dueInfo.isOverdue
                               ? "font-medium text-destructive"
                               : "text-muted-foreground"
@@ -323,11 +382,25 @@ export function DueSoonCard({
                         >
                           {dueInfo.text}
                         </span>
-                      </div>
+                      </Link>
+                      <Link
+                        href={sourceUrl}
+                        aria-label={`View source for ${row.action}`}
+                        className="inline-flex min-h-11 shrink-0 items-center text-xs text-primary underline underline-offset-4"
+                      >
+                        Source
+                      </Link>
+                      <LooksPaid
+                        row={row}
+                        now={now}
+                        actions={looksPaid}
+                        className="basis-full pb-1"
+                      />
                     </li>
                   )
                 })}
               </ul>
+              <MoreLink {...more} hidden={sorted.length - phoneRows.length} />
             </div>
           </>
         ) : null}

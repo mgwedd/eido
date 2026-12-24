@@ -117,6 +117,22 @@ function audits(db: ReturnType<typeof openControlDb>) {
     .all()
 }
 
+/** What Node's fetch rejects with when no name resolves, as on a Mac with no network. */
+const offline = () =>
+  new TypeError("fetch failed", {
+    cause: Object.assign(new Error("getaddrinfo ENOTFOUND"), {
+      code: "ENOTFOUND",
+      syscall: "getaddrinfo",
+    }),
+  })
+
+const healthRow = (db: ReturnType<typeof openControlDb>) =>
+  db
+    .prepare(
+      "SELECT health, consecutive_failures, last_error FROM connectors WHERE name = 'mail'"
+    )
+    .get()
+
 describe("read egress proxy", () => {
   test("invariant: proxy refuses hosts, methods, and paths outside the pinned manifest", async () => {
     const { request, upstream } = await setup()
@@ -253,6 +269,17 @@ describe("read egress proxy", () => {
     expect(auditText).not.toContain("private=query")
     expect(verifyChain(db)).toEqual({ ok: true, rows: 2 })
   })
+  test.each([404, 429, 503])(
+    "records an answer with status %i as one that failed, not as a read",
+    async (status) => {
+      const { request, upstream, db } = await setup()
+      upstream.mockResolvedValueOnce(new Response("no", { status }))
+      expect((await request()).status).toBe(status)
+      expect(audits(db).map((row) => row["action"])).toEqual([
+        `egress_allowed.failed.${status}`,
+      ])
+    }
+  )
   test.each([
     [0, "healthy", 423],
     [1, "open", 503],
@@ -328,6 +355,70 @@ describe("read egress proxy", () => {
       last_error: "handshake_failed",
       next_attempt_at: new Date(4_010).toISOString(),
     })
+  })
+
+  test("a read that never connected is recorded as unreachable", async () => {
+    const { db, request, upstream } = await setup({ now: () => 4_000 })
+    upstream.mockRejectedValueOnce(offline())
+    expect((await request()).status).toBe(502)
+    expect(healthRow(db)).toMatchObject({
+      health: "degraded",
+      consecutive_failures: 1,
+      last_error: "unreachable",
+    })
+  })
+
+  test("a caller that leaves mid-read is no failure of the service", async () => {
+    const { db, upstream, proxy } = await setup()
+    upstream.mockImplementationOnce(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new Error("aborted"))
+          )
+        })
+    )
+    const caller = new AbortController()
+    const read = fetch(proxy.baseUrl, {
+      headers: {
+        "x-eido-connector": "mail",
+        "x-eido-target": "https://api.example.com/v1/messages/one",
+      },
+      signal: caller.signal,
+    })
+    await vi.waitFor(() => expect(upstream).toHaveBeenCalledOnce())
+    caller.abort()
+    await expect(read).rejects.toThrow()
+    // The refusal is audited once the read has ended.
+    await vi.waitFor(() => expect(audits(db)).toHaveLength(1))
+    expect(healthRow(db)).toMatchObject({
+      health: "healthy",
+      consecutive_failures: 0,
+      last_error: null,
+    })
+  })
+
+  test("a probe whose caller left can be tried again at once", async () => {
+    const { db, upstream, proxy, request } = await setup({ now: () => 2_000 })
+    db.prepare(
+      `UPDATE connectors SET health = 'open', consecutive_failures = 3,
+       next_attempt_at = ?, last_error = 'unreachable' WHERE name = 'mail'`
+    ).run(new Date(2_000).toISOString())
+    upstream.mockImplementationOnce(() => new Promise(() => undefined))
+    const caller = new AbortController()
+    const read = fetch(proxy.baseUrl, {
+      headers: {
+        "x-eido-connector": "mail",
+        "x-eido-target": "https://api.example.com/v1/messages/one",
+      },
+      signal: caller.signal,
+    })
+    await vi.waitFor(() => expect(upstream).toHaveBeenCalledOnce())
+    caller.abort()
+    await expect(read).rejects.toThrow()
+    await vi.waitFor(() => expect(audits(db)).toHaveLength(1))
+    expect((await request()).status).toBe(200)
+    expect(healthRow(db)).toMatchObject({ health: "healthy" })
   })
 
   test("unknown connectors fail first", async () => {
@@ -734,6 +825,19 @@ describe("read-client token refresh", () => {
     expect(fake).toHaveBeenCalledTimes(2)
   })
 
+  test("a token refresh with no network is recorded as unreachable, and the connector stays on", async () => {
+    const fake = fakeGoogle(FRESH, () => {
+      throw offline()
+    })
+    const { request, vault, db } = await refreshable(fake)
+    await vault.delete({ ...READ, kind: "access_token" })
+    expect((await request()).status).toBe(502)
+    expect(healthRow(db)).toMatchObject({
+      health: "degraded",
+      last_error: "unreachable",
+    })
+  })
+
   test("invalid_grant disables the connector with auth_failed and audits a hash only", async () => {
     const fake = fakeGoogle(FRESH, () =>
       Response.json({ error: "invalid_grant" }, { status: 400 })
@@ -915,6 +1019,20 @@ describe("read connector health probe", () => {
     const other = await probeFor(unpinned, "https://api.example.com/v1/secrets")
     expect(await other.probe()).toBe("unavailable")
     expect(unpinned).not.toHaveBeenCalled()
+  })
+
+  test("reports unreachable when no connection was opened", async () => {
+    const context = await refreshable(fakeGoogle(TOKEN))
+    const probe = egressProbe(
+      {
+        db: context.db,
+        vault: context.vault,
+        fetch: () => Promise.reject(offline()),
+      },
+      "mail",
+      "https://api.example.com/v1/messages/probe"
+    )
+    expect(await probe()).toBe("unreachable")
   })
 
   test("reports timeout when the read outlasts its deadline", async () => {

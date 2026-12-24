@@ -116,7 +116,8 @@ describe("the Queue count after a proposal", () => {
     expect(queueLinkLabels()).toEqual(["Queue, 1 pending", "Queue, 1 pending"])
     expect(container.querySelector("header p")?.textContent).toBe("1 of 1")
     await propose("Remind me to call the plumber")
-    expect(container.querySelector("header p")?.textContent).toBe("1 of 2")
+    // The card just asked for is the one that opens.
+    expect(container.querySelector("header p")?.textContent).toBe("2 of 2")
     expect(queueLinkLabels()).toEqual(["Queue, 2 pending", "Queue, 2 pending"])
   })
 
@@ -134,7 +135,7 @@ describe("the Queue count after a decision", () => {
     stubGate(proposedOne)
     await mount()
     expect(queueLinkLabels()).toEqual(["Queue, 1 pending", "Queue, 1 pending"])
-    for (const label of ["Reject", "Skip"]) {
+    for (const label of ["Reject", "Reject without a reason"]) {
       const button = [...document.querySelectorAll("button")]
         .filter((candidate) => candidate.textContent?.startsWith(label))
         .at(-1)

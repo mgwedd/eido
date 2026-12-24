@@ -113,6 +113,7 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
       intents: result.intents.map((intent) => ({
         intentId: intent.intentId,
         kind: intent.kind,
+        ...(intent.title === undefined ? {} : { title: intent.title }),
         tier: intent.tier,
         state: intent.status,
         activityHref: activityHref(intent.intentId),

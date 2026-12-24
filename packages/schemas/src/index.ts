@@ -222,6 +222,7 @@ export {
   validateCoreApiError,
   validateCoreApiTodayDueSoon,
   validateCoreApiTodayEvents,
+  validateCoreApiThingsTodos,
   validateCoreApiBrief,
   validateCoreApiMailSignals,
   validateCoreApiAskLeanings,
@@ -295,6 +296,15 @@ export type {
   AssistantSurface,
 } from "./assistant-setting"
 export { gateAuditDisplayActor } from "./gate-audit-display"
+export {
+  GATE_AUDIT_READ_ACTIONS,
+  gateAuditActionLabel,
+} from "./gate-audit-actions"
+export type {
+  GateAuditAction,
+  GatePushOutcome,
+  GateReadOutcome,
+} from "./gate-audit-actions"
 export { allDayDate, appleEventDatesError } from "./apple-dates"
 export {
   parseMoney,

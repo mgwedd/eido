@@ -9,6 +9,7 @@ import { Card, CardContent } from "@eido/ui/components/card"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
 import { CollectionDetail } from "@/components/collection-detail"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   documentCount,
   loadCollections,
@@ -80,6 +81,7 @@ export function CollectionsView({ selectedId }: CollectionsViewProps) {
   const [list, setList] = React.useState<List>({ kind: "loading" })
   const [archived, setArchived] = React.useState<Collection | null>(null)
   const [attempt, setAttempt] = React.useState(0)
+  useRetryOnReturn(list.kind === "failed", () => setAttempt((n) => n + 1))
 
   React.useEffect(() => {
     const controller = new AbortController()

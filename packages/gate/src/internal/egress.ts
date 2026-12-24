@@ -1,13 +1,22 @@
 import { createServer } from "node:http"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
-import type { ConnectorOperation } from "@eido/schemas"
+import { validateConnectorManifest } from "@eido/schemas"
+import type { ConnectorManifest, ConnectorOperation } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
-import { egressAllowlist, getPinnedManifest } from "./connectors"
+import {
+  disableOutdatedPin,
+  egressAllowlist,
+  getPinnedManifest,
+} from "./connectors"
 import { ControlStateError } from "./control-checkpoint"
 import { connectorRevocationDeps, refreshGoogleToken } from "./oauth-refresh"
-import type { ConnectorProbe, ProbeOutcome } from "./connector-connect"
+import type {
+  ConnectorProbe,
+  ProbeOutcome,
+  ReviewedManifestReader,
+} from "./connector-connect"
 import { authorizedCall } from "./vault/authorized-call"
 import {
   ConnectorDisabledError,
@@ -16,7 +25,7 @@ import {
   markGrantRevoked,
 } from "./vault/revocation"
 import type { Vault } from "./vault/vault"
-import { takeDailyRequest } from "./connector-quota"
+import { returnDailyRequest, takeDailyRequest } from "./connector-quota"
 import { isRateLimited, parseRetryAfter } from "./google-rest"
 import {
   beginConnectorRead,
@@ -25,7 +34,7 @@ import {
   recordConnectorReadSuccess,
   releaseConnectorProbe,
 } from "./connector-health"
-import type { ReadAttempt } from "./connector-health"
+import type { ReadAttempt, ReadFailureCode } from "./connector-health"
 
 type ReadOptions = {
   db: DatabaseSync
@@ -41,6 +50,8 @@ type Options = ReadOptions & {
   maxBodyBytes?: number
   timeoutMs?: number
   random?: () => number
+  /** The reviewed manifest a pin is compared with when a basic-url read is refused for its route. */
+  reviewedManifest?: ReviewedManifestReader
 }
 
 type Route = NonNullable<ConnectorOperation["routes"]>[number]
@@ -246,6 +257,48 @@ function selectedRouteVerified(
   return match.route
 }
 
+/** The refusals that say the pin does not cover the host, method or path a read asked for. */
+const ROUTE_REFUSALS: ReadonlySet<string> = new Set([
+  "global_host_denied",
+  "connector_host_denied",
+  "connector_route_denied",
+  "operation_route_denied",
+])
+
+/** Whether `manifest` declares a read of `target`. */
+function readsTarget(manifest: ConnectorManifest, target: URL, method: string) {
+  return manifest.operations.some(
+    (operation) =>
+      operation.effect === "read" &&
+      (operation.routes ?? []).some(
+        (route) =>
+          route.host === target.hostname &&
+          route.method === method &&
+          matches(target.pathname, route.pathPattern)
+      )
+  )
+}
+
+/**
+ * A basic-url read (SimpleFIN) refused for its host or route, when the reviewed manifest is newer
+ * than the pin and does cover it: the pin is behind the code, every read is refused the same way,
+ * and no health is recorded for a refusal. Turn the connector off as outdated, which offers the
+ * owner the signed re-pin. A read neither manifest covers changes nothing.
+ */
+function disableIfPinIsBehind(
+  options: Options,
+  connector: string,
+  target: URL,
+  method: string
+): void {
+  const { db } = options
+  if (getPinnedManifest(db, connector)?.auth.type !== "basic-url") return
+  const reviewed = options.reviewedManifest?.(connector)
+  const checked = validateConnectorManifest(reviewed)
+  if (checked.ok && readsTarget(checked.value, target, method))
+    disableOutdatedPin(db, connector, reviewed)
+}
+
 /** Build the destination from the pinned host/template, with escaped request components. */
 function upstreamURL(route: Route, target: URL): string {
   const segments = target.pathname.split("/")
@@ -312,9 +365,68 @@ function basicUrlCredential(
   }
 }
 
+const NEVER_CONNECTED: ReadonlySet<unknown> = new Set([
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ENETDOWN",
+  "ETIMEDOUT",
+])
+const CONNECTING: ReadonlySet<unknown> = new Set(["getaddrinfo", "connect"])
+
+/** Node's fetch gave up opening the connection, TLS included; the request is sent only after that. */
+const CONNECT_TIMEOUT = "UND_ERR_CONNECT_TIMEOUT"
+
 /**
- * One upstream read for an `auth: basic-url` connector. There is no refresh: a 401 or 403
- * disables the connector once with `auth_failed`, audited, and the read is not retried.
+ * Whether a failed fetch never opened a connection, so the upstream cannot have counted a request:
+ * the name did not resolve, or every address refused, was unreachable or let the connection time
+ * out. A timeout once connected or a reset is not one: the request may have arrived.
+ */
+export function neverConnected(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : undefined
+  const failures: readonly unknown[] =
+    cause instanceof AggregateError ? cause.errors : [cause]
+  return (
+    failures.length > 0 &&
+    failures.every(
+      (failure) =>
+        failure instanceof Error &&
+        "code" in failure &&
+        (failure.code === CONNECT_TIMEOUT ||
+          (NEVER_CONNECTED.has(failure.code) &&
+            "syscall" in failure &&
+            CONNECTING.has(failure.syscall)))
+    )
+  )
+}
+
+/**
+ * One request counted against the connector's daily budget. One that never connected is given back,
+ * so hours offline do not spend it.
+ */
+async function countedFetch(
+  options: ReadOptions,
+  connector: string,
+  url: string,
+  init: RequestInit
+): Promise<Response> {
+  const takenAt = (options.now ?? Date.now)()
+  if (!takeDailyRequest(options.db, connector, takenAt))
+    fail(429, "daily_limit")
+  try {
+    return await (options.fetch ?? fetch)(url, init)
+  } catch (error) {
+    if (neverConnected(error))
+      returnDailyRequest(options.db, connector, takenAt)
+    throw error
+  }
+}
+
+/**
+ * One upstream read for an `auth: basic-url` connector. There is no refresh: a 401 or 403 disables
+ * the connector once with `auth_failed`, audited, and the read is not retried.
  */
 async function basicUrlRead(
   options: ReadOptions,
@@ -330,11 +442,9 @@ async function basicUrlRead(
   if (accessUrl === undefined) return fail(424, "credential_missing")
   const { authorization, secrets } = basicUrlCredential(accessUrl, new URL(url))
   init.beforeCall()
-  if (!takeDailyRequest(options.db, connector, (options.now ?? Date.now)()))
-    fail(429, "daily_limit")
   const headers = new Headers(init.headers)
   headers.set("authorization", authorization)
-  const upstream = await (options.fetch ?? fetch)(url, {
+  const upstream = await countedFetch(options, connector, url, {
     method: init.method,
     headers,
     ...(init.body === undefined ? {} : { body: init.body }),
@@ -402,14 +512,10 @@ async function authorizedRead(
         ),
       call: async (accessToken) => {
         init.beforeCall()
-        if (
-          !takeDailyRequest(options.db, connector, (options.now ?? Date.now)())
-        )
-          fail(429, "daily_limit")
         tokens.push(accessToken)
         const headers = new Headers(init.headers)
         headers.set("authorization", `Bearer ${accessToken}`)
-        const response = await (options.fetch ?? fetch)(url, {
+        const response = await countedFetch(options, connector, url, {
           method: init.method,
           headers,
           ...(init.body === undefined ? {} : { body: init.body }),
@@ -518,6 +624,7 @@ export function egressProbe(
           await upstream.text().catch(() => "")
         )
       else void upstream.body?.cancel().catch(() => undefined)
+      if (upstream.status === 402) return "payment_required"
       return upstream.ok ? "ok" : "unavailable"
     } catch (error) {
       if (
@@ -525,9 +632,16 @@ export function egressProbe(
         error instanceof ConnectorDisabledError
       )
         return "auth_failed"
+      if (neverConnected(error)) return "unreachable"
       return signal.aborted ? "timeout" : "unavailable"
     }
   }
+}
+
+/** The refusals that are a failed read, once the request was on its way. */
+const FAILURE_OF: Readonly<Partial<Record<string, ReadFailureCode>>> = {
+  upstream_timeout: "timeout",
+  upstream_failure: "handshake_failed",
 }
 
 /** Internal listener lifecycle. Only the address/request contract is consumed outside the gate. */
@@ -565,13 +679,19 @@ export async function startEgressProxy(
           .finally(() => controller.signal.removeEventListener("abort", abort))
       })
     }
-    const disconnect = () => controller.abort()
+    let callerLeft = false
+    const disconnect = () => {
+      callerLeft = true
+      controller.abort()
+    }
     res.on("close", disconnect)
     let connector = ""
     let attempt: ReadAttempt | undefined
     let upstreamReadStarted = false
     let probeOutcomeRecorded = false
     let tokens: readonly string[] = []
+    let requested: URL | undefined
+    const method = req.method ?? "GET"
     const work = async () => {
       const connectorHeader = req.headers["x-eido-connector"]
       connector = typeof connectorHeader === "string" ? connectorHeader : ""
@@ -584,7 +704,7 @@ export async function startEgressProxy(
         const target = targetURL(
           typeof targetHeader === "string" ? targetHeader : ""
         )
-        const method = req.method ?? "GET"
+        requested = target
         const route = selectedRoute(db, connector, target, method, true)
         attempt = beginConnectorRead(
           db,
@@ -677,13 +797,18 @@ export async function startEgressProxy(
         // least the upstream's Retry-After, not a success that lets the next read hit it again.
         const rateLimited = isRateLimited(upstream.status, responseBody)
         // 402 is SimpleFIN Bridge saying a payment is due: reads fail until it is made, so the
-        // connector backs off like an unavailable upstream instead of reporting healthy.
+        // connector backs off like an unavailable upstream, with its own code, instead of
+        // reporting healthy.
         if (upstream.status >= 500 || upstream.status === 402 || rateLimited) {
           const at = (options.now ?? Date.now)()
           recordConnectorReadFailure(
             db,
             connector,
-            rateLimited ? "rate_limited" : "unavailable",
+            rateLimited
+              ? "rate_limited"
+              : upstream.status === 402
+                ? "payment_required"
+                : "unavailable",
             attempt,
             at,
             options.random ?? Math.random,
@@ -703,7 +828,10 @@ export async function startEgressProxy(
         }
         append(db, {
           actor: "system",
-          action: "egress_allowed",
+          action:
+            upstream.status < 400
+              ? "egress_allowed"
+              : `egress_allowed.failed.${String(upstream.status)}`,
           target: connector,
           detailHash: payloadHash({ ...summary, status: upstream.status }),
         })
@@ -721,44 +849,30 @@ export async function startEgressProxy(
           : error instanceof Refusal
             ? error
             : new Refusal(502, "upstream_failure")
-        if (attempt?.probe === true && !probeOutcomeRecorded) {
-          if (
-            upstreamReadStarted &&
-            (refusal.reason === "upstream_timeout" ||
-              refusal.reason === "upstream_failure")
-          ) {
+        if (attempt !== undefined && !probeOutcomeRecorded) {
+          // Core stopping or giving up mid-read says nothing about the service. A read that never
+          // connected does, and counts even when it was the token refresh before the read.
+          const failure = callerLeft
+            ? undefined
+            : neverConnected(caught)
+              ? "unreachable"
+              : upstreamReadStarted
+                ? FAILURE_OF[refusal.reason]
+                : undefined
+          if (failure !== undefined)
             recordConnectorReadFailure(
               db,
               connector,
-              refusal.reason === "upstream_timeout"
-                ? "timeout"
-                : "handshake_failed",
+              failure,
               attempt,
               (options.now ?? Date.now)(),
               options.random ?? Math.random
             )
-          } else {
-            releaseConnectorProbe(db, connector, attempt)
-          }
+          else releaseConnectorProbe(db, connector, attempt)
           probeOutcomeRecorded = true
-        } else if (
-          attempt !== undefined &&
-          !attempt.probe &&
-          upstreamReadStarted &&
-          (refusal.reason === "upstream_timeout" ||
-            refusal.reason === "upstream_failure")
-        ) {
-          recordConnectorReadFailure(
-            db,
-            connector,
-            refusal.reason === "upstream_timeout"
-              ? "timeout"
-              : "handshake_failed",
-            attempt,
-            (options.now ?? Date.now)(),
-            options.random ?? Math.random
-          )
         }
+        if (requested !== undefined && ROUTE_REFUSALS.has(refusal.reason))
+          disableIfPinIsBehind(options, connector, requested, method)
         append(db, {
           actor: "system",
           action: "egress_refused",

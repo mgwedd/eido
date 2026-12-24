@@ -1,10 +1,17 @@
 "use client"
 
+import { TriangleAlert } from "lucide-react"
 import Link from "next/link"
 
+import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { ConnectorsCardSkeleton } from "@/components/skeletons"
+import {
+  MAC_OFFLINE,
+  connectorNotice,
+  macOffline,
+} from "@/lib/connector-problem"
 import type { Connector } from "@/lib/connectors"
 import {
   catalogConnectorRows,
@@ -24,6 +31,33 @@ const DOT_CLASS: Readonly<Record<ConnectorDot, string>> = {
   disabled: "border border-muted-foreground bg-transparent",
   unavailable: "bg-muted-foreground/50",
   "not-connected": "border border-muted-foreground bg-transparent",
+}
+
+/** On a phone the card is at the end of Today, so what needs the owner gets one line above the day. */
+export function ConnectorNoticeLine({
+  state,
+  now,
+}: {
+  state: ConnectorsCardState
+  now: Date
+}) {
+  const notice =
+    state.status === "ready" ? connectorNotice(state.connectors, now) : null
+  if (notice === null) return null
+  return (
+    <Alert role={undefined} className="lg:hidden">
+      <TriangleAlert aria-hidden />
+      <AlertDescription>
+        <p role="status">{notice.text}</p>
+        <Link
+          href={notice.href}
+          className="inline-flex min-h-11 items-center underline"
+        >
+          {notice.linkLabel}
+        </Link>
+      </AlertDescription>
+    </Alert>
+  )
 }
 
 /** The Connectors card on Today: one row per built-in connector: the gate's health where it reports one, else Not connected. */
@@ -46,13 +80,21 @@ export function ConnectorsCard({
           >
             Connectors
           </h2>
-          <Link href="/connectors" className="text-xs underline">
+          <Link
+            href="/connectors"
+            className="inline-flex min-h-11 items-center text-xs underline lg:min-h-0"
+          >
             Open connectors
           </Link>
         </div>
         {state.status === "ready" ? (
           <p role="status" className="text-xs text-muted-foreground">
-            {connectorSummary(state.connectors)}
+            {connectorSummary(state.connectors, now)}
+          </p>
+        ) : null}
+        {state.status === "ready" && macOffline(state.connectors) ? (
+          <p role="status" className="text-sm" data-slot="offline-notice">
+            {MAC_OFFLINE}
           </p>
         ) : null}
       </CardHeader>
@@ -97,12 +139,12 @@ export function ConnectorsCard({
                     {row.detail}
                   </span>
                 )}
-                {row.connect === null ? null : (
+                {row.link === null ? null : (
                   <Link
-                    href={row.connect.href}
-                    className="pl-4 text-xs underline"
+                    href={row.link.href}
+                    className="inline-flex min-h-11 items-center self-start pl-4 text-xs underline lg:min-h-0"
                   >
-                    {row.connect.label}
+                    {row.link.label}
                   </Link>
                 )}
               </li>

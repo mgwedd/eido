@@ -59,7 +59,9 @@ export function createFileReads(
       clearConnectorSessionUnavailable(db, FILES_CONNECTOR)
       append(db, {
         actor: "data-plane",
-        action: `files.${request.op}`,
+        action: result.ok
+          ? `files.${request.op}`
+          : `files.${request.op}.failed.${result.code}`,
         target: request.root,
         detailHash: payloadHash({ op: request.op, ok: result.ok }),
       })

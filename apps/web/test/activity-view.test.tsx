@@ -12,6 +12,7 @@ import {
   chainOk,
   contentCopyRow,
   documentOpenRow,
+  entry,
   executedRow,
   executedUndoneRow,
   history,
@@ -105,15 +106,118 @@ test("shows the verified banner with the count and rows newest first with real d
   expect(actions).toEqual(["normal", "alert", "refused", "normal"])
   expect(text()).toContain("Alert")
   expect(text()).toContain("Refused")
-  expect(text()).toContain("c41a7e09")
-  expect(text()).not.toContain("c41a7e09c41a")
+  expect(text()).not.toContain(INTENT_ID)
+  expect(text()).not.toContain("c41a7e09")
   for (const label of ["you", "auto"]) expect(text()).toContain(label)
   expect(container.textContent).not.toMatch(/undo/i)
-  const link = container.querySelector(
-    `a[href="/activity?intent=${INTENT_ID}"]`
+})
+
+test("every step of a change says which to-do it was about", async () => {
+  serve((url) =>
+    url.includes("/audit/chain")
+      ? Response.json(chainOk)
+      : page([
+          { ...executedRow, title: "Buy stamps" },
+          { ...intentRow, title: "Buy stamps" },
+          alertRow,
+        ])
   )
-  expect(link).not.toBeNull()
-  expect(container.querySelector('a[href*="markread"]')).toBeNull()
+  await render()
+  const rows = [...container.querySelectorAll("li")].map((li) => li.textContent)
+  expect(rows[0]).toContain("Buy stamps")
+  expect(rows[1]).toContain("Buy stamps")
+  expect(rows[2]).not.toContain("Buy stamps")
+  expect(
+    container.querySelector('button[aria-label="Undo: Buy stamps"]')
+  ).not.toBeNull()
+})
+
+/** Opens every row, so what each one holds can be read. */
+const openAll = () =>
+  act(() => {
+    for (const toggle of container.querySelectorAll<HTMLButtonElement>(
+      "li button[aria-expanded=false]"
+    ))
+      toggle.click()
+  })
+
+test("the code, the id and the way to every step are in the opened row", async () => {
+  serve((url) =>
+    url.includes("/audit/chain")
+      ? Response.json(chainOk)
+      : page([intentRow, autoRow])
+  )
+  await render()
+  openAll()
+  const [intent, other] = [...container.querySelectorAll("li")]
+  expect(intent?.querySelector("dl")?.textContent).toContain(
+    "intent.transition"
+  )
+  expect(intent?.querySelector("dl")?.textContent).toContain(INTENT_ID)
+  expect(intent?.querySelector("a")?.getAttribute("href")).toBe(
+    `/activity?intent=${INTENT_ID}`
+  )
+  expect(other?.querySelector("dl")?.textContent).toContain("message-batch-1")
+  expect(other?.querySelector("a")).toBeNull()
+})
+
+const readRow = entry(140, {
+  actor: "data-plane",
+  displayActor: "auto",
+  action: "things.read.lists",
+  target: "things",
+})
+const showReads = async () => {
+  const toggle = container.querySelector<HTMLElement>('[role="switch"]')
+  await act(async () => {
+    toggle?.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+  return toggle
+}
+
+test("Activity asks for the actions first; Show reads brings back every row and off hides them again", async () => {
+  serve((url) =>
+    url.includes("/audit/chain")
+      ? Response.json(chainOk)
+      : url.includes("view=actions")
+        ? page([{ ...intentRow, description: "You approved it" }])
+        : page([readRow, intentRow])
+  )
+  await render()
+  expect(text()).toContain("You approved it")
+  expect(text()).not.toContain("Read Things lists")
+  expect((await showReads())?.getAttribute("aria-checked")).toBe("true")
+  expect(text()).toContain("Read Things lists")
+  await showReads()
+  expect(text()).not.toContain("Read Things lists")
+})
+
+test("a page asked for before Show reads was pressed does not land in the new list", async () => {
+  let release: (r: Response) => void = () => undefined
+  const fetchMock = serve((url) => {
+    if (url.includes("/audit/chain")) return Response.json(chainOk)
+    if (url.includes("view=actions"))
+      return url.includes("before=")
+        ? new Promise<Response>((resolve) => (release = resolve))
+        : page([intentRow], 120)
+    return url.includes("before=")
+      ? page([documentOpenRow])
+      : page([readRow, intentRow], 120)
+  })
+  await render()
+  await click("Load more")
+  await showReads()
+  release(page([refusedRow]))
+  await settle()
+  expect(text()).toContain("Read Things lists")
+  expect(text()).not.toContain("Refused")
+  // The next page is of the list on screen, and the abandoned one does not block it.
+  await click("Load more")
+  expect(urlOf(fetchMock.mock.lastCall?.[0] ?? "")).toBe(
+    "/api/gate/audit?limit=50&before=120"
+  )
+  expect(text()).toContain("Viewed document")
 })
 
 test("a row opens to the exact time and the whole hash, and closes again", async () => {
@@ -160,6 +264,7 @@ test("renders sensitive read and local AI access rows with human-readable labels
   expect(text()).not.toContain("audit.access.instruction_change")
 
   // Verify no raw subject text or sensitive excerpts are present
+  openAll()
   expect(text()).toContain("hmac:v1:1:fingerprint:taggeddoc")
   expect(text()).not.toMatch(/excerpt|prompt|diagnosis|secret/i)
 })
@@ -230,8 +335,8 @@ test("Load more passes the lowest seq, adds the next page without duplicates, th
     .map(([u]) => urlOf(u))
     .filter((u) => u.includes("/audit?"))
   expect(auditCalls).toEqual([
-    "/api/gate/audit?limit=50",
-    "/api/gate/audit?limit=50&before=51",
+    "/api/gate/audit?limit=50&view=actions",
+    "/api/gate/audit?limit=50&before=51&view=actions",
   ])
   expect(seqs()).toBe(99)
   expect(
@@ -262,7 +367,7 @@ test("empty, error with Retry (chain banner still shown), and offline", async ()
     url.includes("/audit/chain") ? Response.json(chainOk) : page([])
   )
   await render()
-  expect(text()).toContain("No activity yet.")
+  expect(text()).toContain("Nothing done yet.")
 
   let mode: "error" | "ok" = "error"
   serve((url) =>
@@ -277,7 +382,7 @@ test("empty, error with Retry (chain banner still shown), and offline", async ()
   expect(text()).toContain("Audit chain verified")
   mode = "ok"
   await click("Retry")
-  expect(text()).toContain("email.markRead")
+  expect(seqs()).toBe(1)
 
   serve(() => "network")
   await render()
@@ -305,7 +410,9 @@ test("the only request that is not a GET is the undo, and nothing is stored on t
   expect(localStorage.length).toBe(0)
   expect(sessionStorage.length).toBe(0)
   expect(
-    container.querySelector("input, textarea, [contenteditable]")
+    container.querySelector(
+      "input:not([type=checkbox]), textarea, [contenteditable]"
+    )
   ).toBeNull()
 })
 
@@ -317,10 +424,12 @@ const undoButtons = () =>
   [...container.querySelectorAll("button")].filter(
     (b) => b.textContent === "Undo"
   )
-/** A row found by its short detail hash. */
-const rowOf = (entry: { detailHash: string }) =>
+/** What the executed fixture rows say. */
+const DONE = "Did what was approved or allowed"
+/** A row found by its words. */
+const rowOf = (words: string) =>
   [...container.querySelectorAll("li")].find((li) =>
-    li.textContent?.includes(entry.detailHash.slice(0, 8))
+    li.textContent?.includes(words)
   )
 
 test("Undo appears only on available rows; done rows say Undone; a double click issues one call", async () => {
@@ -333,7 +442,7 @@ test("Undo appears only on available rows; done rows say Undone; a double click 
   )
   await render()
   expect(undoButtons()).toHaveLength(1)
-  expect(rowOf(executedRow)?.textContent).toMatch(/Undo$/)
+  expect(rowOf(DONE)?.textContent).toMatch(/Undo$/)
   const statuses = [...container.querySelectorAll('li [role="status"]')].map(
     (el) => el.textContent
   )
@@ -361,11 +470,11 @@ test("after Undo the row says Undone and the new audited entry appears", async (
       : page([executedRow, intentRow])
   })
   await render()
-  expect(text()).not.toContain("9a0c4d5e")
+  expect(text()).not.toContain("Undid a change")
   await click("Undo")
   expect(auditGets(fetchMock)).toHaveLength(2)
-  expect(rowOf(executedRow)?.textContent).toContain("Undone")
-  expect(rowOf(undoRow)?.textContent).toContain("undo")
+  expect(rowOf(DONE)?.textContent).toContain("Undone")
+  expect(rowOf("Undid a change")).toBeDefined()
   expect(seqs()).toBe(3)
   expect(undoButtons()).toHaveLength(0)
 })
@@ -380,7 +489,7 @@ test("a refused undo shows the error with Retry, re-reads the log once, keeps th
   )
   await render()
   await click("Undo")
-  expect(rowOf(executedRow)?.querySelector('[role="alert"]')?.textContent).toBe(
+  expect(rowOf(DONE)?.querySelector('[role="alert"]')?.textContent).toBe(
     "Could not undo."
   )
   expect(seqs()).toBe(3)
@@ -403,8 +512,8 @@ test("an unconfirmed undo that the refreshed log shows as done becomes Undone", 
   })
   await render()
   await click("Undo")
-  expect(rowOf(executedRow)?.textContent).toContain("Undone")
-  expect(rowOf(executedRow)?.querySelector('[role="alert"]')).toBeNull()
+  expect(rowOf(DONE)?.textContent).toContain("Undone")
+  expect(rowOf(DONE)?.querySelector('[role="alert"]')).toBeNull()
 })
 
 test("a failed refresh after an undo leaves the list as it was", async () => {
@@ -422,7 +531,7 @@ test("a failed refresh after an undo leaves the list as it was", async () => {
   await render()
   await click("Undo")
   expect(seqs()).toBe(2)
-  expect(rowOf(executedRow)?.textContent).toContain("Undone")
+  expect(rowOf(DONE)?.textContent).toContain("Undone")
   expect(text()).not.toContain("Could not read the audit log.")
 })
 

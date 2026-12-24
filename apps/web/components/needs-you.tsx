@@ -7,10 +7,17 @@ import * as React from "react"
 
 import { validateGatePendingIntentList } from "@eido/schemas"
 import { Badge } from "@eido/ui/components/badge"
-import { Button, buttonVariants } from "@eido/ui/components/button"
+import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemTitle,
+} from "@eido/ui/components/item"
 import { NeedsYouSkeleton } from "@/components/skeletons"
 import {
+  ConnectorNoticeLine,
   ConnectorsCard,
   type ConnectorsCardState,
 } from "@/components/connectors-card"
@@ -22,22 +29,32 @@ import { DueSoonCard } from "@/components/due-soon-card"
 import { MorningBriefCard } from "@/components/morning-brief-card"
 import { PhoneMoreLinks } from "@/components/phone-more-links"
 import { TodayEventsCard, useTodayEvents } from "@/components/today-events-card"
-import { loadAudit } from "@/lib/activity"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useThingsTodos } from "@/hooks/use-things-todos"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { loadConnectors } from "@/lib/connectors"
-import { formatWaiting } from "@/lib/relative-time"
 import {
-  describeKind,
+  loadNotRun,
+  needsOwner,
+  notRunSummary,
+  NOT_RUN_ANCHOR,
+  type NotRunItem,
+} from "@/lib/exec-outcome"
+import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
+import {
   formatToday,
   needsYouSummary,
+  pendingLabel,
   selectNeedsYou,
   type PendingIntent,
 } from "@/lib/today"
 import { loadLatestBrief, type BriefState } from "@/lib/today-brief"
+import { loadDoneAutomatically } from "@/lib/today-done"
 import {
   loadDueSoon,
   loadEntities,
   LOCAL_STORAGE_ENTITY_KEY,
+  ownerDay,
   type DueSoonState,
   type FilterEntity,
 } from "@/lib/today-due-soon"
@@ -48,19 +65,35 @@ type NeedsYouState =
   | { status: "loading" }
   | { status: "error" }
   | { status: "unauthenticated" }
-  | { status: "ready"; intents: PendingIntent[] }
+  | {
+      status: "ready"
+      intents: PendingIntent[]
+      /** Changes that did not go through and need the owner; null when that could not be read. */
+      notRun: NotRunItem[] | null
+    }
 
+/**
+ * What waits for approval and what did not go through, in one read, so the count never says
+ * "Nothing" between the two.
+ */
 async function loadPending(signal: AbortSignal): Promise<NeedsYouState> {
   try {
-    const response = await tracedFetch(PENDING_URL, {
-      cache: "no-store",
-      signal,
-    })
+    const [response, notRun] = await Promise.all([
+      tracedFetch(PENDING_URL, { cache: "no-store", signal }),
+      loadNotRun(signal),
+    ])
     if (response.status === 401) return { status: "unauthenticated" }
     if (!response.ok) return { status: "error" }
     const parsed = validateGatePendingIntentList(await response.json())
     return parsed.ok
-      ? { status: "ready", intents: parsed.value.intents }
+      ? {
+          status: "ready",
+          intents: parsed.value.intents,
+          notRun:
+            notRun.status === "ready"
+              ? needsOwner(notRun.items, new Date())
+              : null,
+        }
       : { status: "error" }
   } catch {
     return { status: "error" }
@@ -88,10 +121,11 @@ function useNeedsYou(): {
         return
       }
       setLoadedAt(new Date())
-      setState(next)
+      setState(keepShown<NeedsYouState>(next))
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
@@ -103,6 +137,7 @@ function useNeedsYou(): {
 function useMorningBrief(): {
   state: BriefState
   retry: () => void
+  refresh: () => void
 } {
   const [state, setState] = React.useState<BriefState>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
@@ -122,18 +157,21 @@ function useMorningBrief(): {
       } else if (result.status === "ok") {
         setState({ status: "ready", brief: result.brief })
       } else {
-        setState({ status: "error" })
+        setState(keepShown<BriefState>({ status: "error" }))
       }
     })
     return () => controller.abort()
   }, [attempt])
+  /** Reads it again behind what it shows. */
+  const refresh = React.useCallback(() => setAttempt((n) => n + 1), [])
+  useRefreshOnReturn(refresh)
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
     setAttempt((n) => n + 1)
   }, [])
 
-  return { state, retry }
+  return { state, retry, refresh }
 }
 
 function signedOut() {
@@ -157,13 +195,16 @@ function useConnectors(): {
       if (controller.signal.aborted) return
       if (result.status === "unauthenticated") return signedOut()
       setState(
-        result.status === "ready"
-          ? { status: "ready", connectors: result.connectors }
-          : { status: "error" }
+        keepShown<ConnectorsCardState>(
+          result.status === "ready"
+            ? { status: "ready", connectors: result.connectors }
+            : { status: "error" }
+        )
       )
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
@@ -184,17 +225,20 @@ function useDoneAutomatically(): {
 
   React.useEffect(() => {
     const controller = new AbortController()
-    void loadAudit(controller.signal).then((result) => {
+    void loadDoneAutomatically(controller.signal).then((result) => {
       if (controller.signal.aborted) return
       if (result.status === "unauthenticated") return signedOut()
       setState(
-        result.status === "ready"
-          ? { status: "ready", entries: result.entries }
-          : { status: "error" }
+        keepShown<DoneAutomaticallyState>(
+          result.status === "ready"
+            ? { status: "ready", entries: result.entries }
+            : { status: "error" }
+        )
       )
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
@@ -203,7 +247,7 @@ function useDoneAutomatically(): {
 
   /** Re-reads after an undo answer; a failed read keeps the rows on screen. */
   const refresh = React.useCallback(() => {
-    void loadAudit(new AbortController().signal).then((result) => {
+    void loadDoneAutomatically(new AbortController().signal).then((result) => {
       if (result.status === "unauthenticated") return signedOut()
       if (result.status === "ready")
         setState({ status: "ready", entries: result.entries })
@@ -253,13 +297,16 @@ function useDueSoon(): {
           status: "ready",
           entries: dueSoonRes.data.entries,
           entities: Array.from(entityMap.values()),
+          today: ownerDay(dueSoonRes.data),
+          truncated: dueSoonRes.data.nextOffset !== null,
         })
       } else {
-        setState({ status: "error" })
+        setState(keepShown<DueSoonState>({ status: "error" }))
       }
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
@@ -305,17 +352,54 @@ function useEntityFilter() {
   return { activeEntity, setEntity }
 }
 
+/** Every waiting proposal, and one for all the changes that did not go through: they are one stop. */
+function needsYouCount(state: NeedsYouState): number {
+  if (state.status !== "ready") return 0
+  return (
+    state.intents.length +
+    (state.notRun !== null && state.notRun.length > 0 ? 1 : 0)
+  )
+}
+
+/** The way to the changes that did not go through. It leaves when they are settled or a week old. */
+function NotRunRow({ items }: { items: readonly NotRunItem[] }) {
+  const { title, detail } = notRunSummary(items)
+  return (
+    <Item
+      variant="outline"
+      size="sm"
+      className="min-h-11 flex-nowrap items-start hover:bg-muted"
+      render={<Link href={`/activity#${NOT_RUN_ANCHOR}`} />}
+    >
+      <ItemContent className="min-w-0">
+        <ItemTitle className="line-clamp-none break-words">{title}</ItemTitle>
+        <span className="text-xs text-muted-foreground">{detail}</span>
+      </ItemContent>
+      <ItemActions>
+        <Badge variant="destructive">Check</Badge>
+      </ItemActions>
+    </Item>
+  )
+}
+
 function NeedsYouCard({
   state,
   now,
   onRetry,
+  todos = NO_TODOS,
 }: {
   state: NeedsYouState
   now: Date
   onRetry: () => void
+  /** What Things calls the to-dos proposals name by id. */
+  todos?: ThingsTodos
 }) {
   const shown = state.status === "ready" ? selectNeedsYou(state.intents) : []
-  const total = state.status === "ready" ? state.intents.length : 0
+  const hidden =
+    state.status === "ready" ? state.intents.length - shown.length : 0
+  const total = needsYouCount(state)
+  const notRun = state.status === "ready" ? state.notRun : []
+  const nothing = shown.length === 0 && notRun !== null && notRun.length === 0
   return (
     <Card role="region" aria-labelledby="needs-you-heading">
       <CardHeader>
@@ -345,61 +429,76 @@ function NeedsYouCard({
             </Button>
           </>
         ) : null}
-        {state.status === "ready" && shown.length === 0 ? (
+        {state.status === "ready" && nothing ? (
           <p role="status" className="text-sm text-muted-foreground">
             Nothing waiting for you.
           </p>
         ) : null}
-        {state.status === "ready" && shown.length > 0 ? (
+        {state.status === "ready" && total > 0 ? (
           <>
             <p role="status" className="sr-only">
               {needsYouSummary(total)}
             </p>
-            <ul className="flex flex-col divide-y divide-border">
+            <ul className="flex flex-col gap-2">
+              {notRun !== null && notRun.length > 0 ? (
+                <li>
+                  <NotRunRow items={notRun} />
+                </li>
+              ) : null}
               {shown.map((intent) => {
-                const isConfirm = intent.kind === "confirm.field"
-                const title =
-                  isConfirm && intent.title
-                    ? intent.title
-                    : describeKind(intent.kind)
-                const subtitle =
-                  isConfirm && intent.subtitle
-                    ? intent.subtitle
-                    : formatWaiting(intent.createdAt, now)
-
+                const { title, detail } = pendingLabel(intent, now, todos)
                 return (
-                  <li
-                    key={intent.id}
-                    className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                  >
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-sm font-medium">{title}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {subtitle}
-                      </span>
-                    </div>
-                    {isConfirm ? (
-                      <div className="flex items-center gap-2">
-                        <Badge className="border-confirm-border bg-confirm text-confirm-foreground hover:bg-confirm/80">
-                          Confirm
-                        </Badge>
+                  <li key={intent.id}>
+                    <Item
+                      variant="outline"
+                      size="sm"
+                      className="min-h-11 flex-nowrap items-start hover:bg-muted"
+                      render={
                         <Link
                           href={`/queue?intent=${encodeURIComponent(intent.id)}`}
-                          className={
-                            buttonVariants({ variant: "outline", size: "sm" }) +
-                            " h-7 text-xs"
-                          }
-                        >
-                          Review
-                        </Link>
-                      </div>
-                    ) : (
-                      <Badge variant="outline">Approval</Badge>
-                    )}
+                        />
+                      }
+                    >
+                      <ItemContent className="min-w-0">
+                        <ItemTitle className="line-clamp-none break-words">
+                          {title}
+                        </ItemTitle>
+                        <span className="text-xs text-muted-foreground">
+                          {detail}
+                        </span>
+                      </ItemContent>
+                      <ItemActions>
+                        {intent.kind === "confirm.field" ? (
+                          <Badge className="border-confirm-border bg-confirm text-confirm-foreground">
+                            Confirm
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline">Approval</Badge>
+                        )}
+                      </ItemActions>
+                    </Item>
                   </li>
                 )
               })}
             </ul>
+            {hidden > 0 ? (
+              <Link
+                href="/queue"
+                className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-2"
+              >
+                {`${String(hidden)} more in the Queue`}
+              </Link>
+            ) : null}
+          </>
+        ) : null}
+        {notRun === null ? (
+          <>
+            <p role="alert" className="text-sm">
+              Couldn&apos;t check whether your changes went through.
+            </p>
+            <Button variant="outline" onClick={onRetry} className="self-start">
+              Retry
+            </Button>
           </>
         ) : null}
       </CardContent>
@@ -407,15 +506,24 @@ function NeedsYouCard({
   )
 }
 
+const NONE: readonly PendingIntent[] = []
+
 const subscribeNever = () => () => undefined
-/** The date line comes from the browser's clock and time zone; the server renders none. */
+/** The date line comes from the browser's clock, so the server renders none. */
 const readToday = () => formatToday(new Date())
 
 function TodayView() {
   const router = useRouter()
   const { state: needsState, loadedAt, retry: retryNeeds } = useNeedsYou()
+  const todos = useThingsTodos(
+    needsState.status === "ready" ? needsState.intents : NONE
+  )
   const { state: eventsState, retry: retryEvents } = useTodayEvents()
-  const { state: briefState, retry: retryBrief } = useMorningBrief()
+  const {
+    state: briefState,
+    retry: retryBrief,
+    refresh: refreshBrief,
+  } = useMorningBrief()
   const { state: dueSoonState, retry: retryDueSoon } = useDueSoon()
   const {
     state: doneState,
@@ -425,16 +533,24 @@ function TodayView() {
   const { state: connectorsState, retry: retryConnectors } = useConnectors()
   const { activeEntity, setEntity } = useEntityFilter()
 
-  const today = React.useSyncExternalStore(
+  const deviceDay = React.useSyncExternalStore(
     subscribeNever,
     readToday,
     () => null
   )
+  // The brief, the events and what is due are for the day in the owner's profile time zone, so
+  // the date above them is too: abroad, the phone can be a day ahead.
+  const ownersDay =
+    dueSoonState.status === "ready" ? dueSoonState.today : undefined
+  const day = ownersDay?.date ?? loadedAt
+  const today =
+    ownersDay === undefined ? deviceDay : formatToday(ownersDay.date)
 
   const subtitle = [
     today,
-    needsState.status === "ready"
-      ? needsYouSummary(needsState.intents.length)
+    needsState.status === "ready" &&
+    (needsState.notRun !== null || needsState.intents.length > 0)
+      ? needsYouSummary(needsYouCount(needsState))
       : null,
   ]
     .filter(Boolean)
@@ -451,8 +567,8 @@ function TodayView() {
       </header>
 
       {/* Responsive layout:
-          Desktop: 2 columns with wide column (Today's events + Morning brief + Due soon) and narrow column (Needs you).
-          Phone: single column ordered Needs you -> Today's events -> Morning brief -> Due soon. */}
+          Desktop: 2 columns with wide column (Today's events + Morning brief + Due soon) and narrow column (Needs you + Connectors).
+          Phone: single column ordered Needs you -> a connector that needs you -> Today's events -> Morning brief -> Due soon -> Done automatically -> Connectors. */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <div className="order-2 flex flex-col gap-6 lg:order-1 lg:col-span-2">
           <TodayEventsCard
@@ -462,17 +578,19 @@ function TodayView() {
           />
           <MorningBriefCard
             state={briefState}
-            now={loadedAt}
+            now={day}
+            timeZone={ownersDay?.timeZone}
             onRetry={retryBrief}
             onOpenQueue={(href) => router.push(href)}
             onSignedOut={signedOut}
           />
           <DueSoonCard
             state={dueSoonState}
-            now={loadedAt}
+            now={day}
             activeEntity={activeEntity}
             onSelectEntity={setEntity}
             onRetry={retryDueSoon}
+            onChanged={refreshBrief}
           />
           <DoneAutomaticallyCard
             state={doneState}
@@ -481,17 +599,24 @@ function TodayView() {
             onSignedOut={signedOut}
           />
         </div>
-        <div className="order-1 flex flex-col gap-6 lg:order-2 lg:col-span-1">
-          <NeedsYouCard
-            state={needsState}
-            now={loadedAt}
-            onRetry={retryNeeds}
-          />
-          <ConnectorsCard
-            state={connectorsState}
-            now={loadedAt}
-            onRetry={retryConnectors}
-          />
+        {/* On phones the column dissolves: what needs you leads, the connector list ends the page. */}
+        <div className="contents lg:order-2 lg:col-span-1 lg:flex lg:flex-col lg:gap-6">
+          <div className="order-1 flex flex-col gap-6">
+            <NeedsYouCard
+              state={needsState}
+              now={loadedAt}
+              onRetry={retryNeeds}
+              todos={todos}
+            />
+            <ConnectorNoticeLine state={connectorsState} now={loadedAt} />
+          </div>
+          <div className="order-3">
+            <ConnectorsCard
+              state={connectorsState}
+              now={loadedAt}
+              onRetry={retryConnectors}
+            />
+          </div>
         </div>
       </div>
     </>

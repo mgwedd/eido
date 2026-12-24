@@ -24,16 +24,18 @@ import { createAppleRunner } from "./internal/apple/runner"
 import type { AppleHelperConfig } from "./internal/apple/runner"
 import { eventKitAgentConfig } from "./internal/apple/helper-agent-config"
 import type { EventKitAgentConfig } from "./internal/apple/helper-agent-config"
-import { appleProbe, createAppleReads } from "./internal/apple/apple-adapter"
+import {
+  appleProbe,
+  createAppleReads,
+  watchReminders,
+} from "./internal/apple/apple-adapter"
 import {
   APPLE_WRITERS,
   createAppleTransport,
 } from "./internal/apple/apple-writers"
-import {
-  createThingsReads,
-  thingsProbe,
-} from "./internal/things/things-adapter"
+import { thingsProbe } from "./internal/things/things-adapter"
 import { thingsRunner } from "./internal/things/runner"
+import { watchThings } from "./internal/things/things-settled"
 import { createSessionBridge } from "./internal/session-bridge/client"
 import { sessionBridgeConfig } from "./internal/session-bridge/config"
 import { messagesReaderConfig } from "./internal/messages/config"
@@ -53,6 +55,7 @@ import {
 } from "./internal/things/things-writers"
 import { verifyChain } from "./internal/audit"
 import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
+import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
 import { openControlDb } from "./internal/control-db"
 import { createExecutor, writerLookup } from "./internal/executor"
@@ -1035,8 +1038,14 @@ export async function runGate(
       config.appleHelper,
       appleBridge === undefined ? {} : { bridge: appleBridge }
     )
-    const apple = createAppleReads(appleRunner)
-    const things = createThingsReads(thingsRunner(sessionBridge))
+    const apple = watchReminders(createAppleReads(appleRunner), {
+      db,
+      now: () => now().getTime(),
+    })
+    const things = watchThings(thingsRunner(sessionBridge), {
+      db,
+      now: () => now().getTime(),
+    })
     const messages =
       config.messagesReader === undefined
         ? undefined
@@ -1212,6 +1221,11 @@ export async function runGate(
       nativeFiles
     )
     const execute = (id: string) => executor.execute(id)
+    // The owner is waiting on these: a decision or a retry.
+    const executeApproved = async (id: string) => {
+      await recheckOpenConnector({ db, probes, now: () => now().getTime() }, id)
+      return execute(id)
+    }
     // The data plane and the assistant run only what needs no approval, and drop its result.
     const executeAlone = executeUnasked(db, execute, (outcome) =>
       notifier?.notifyUnaskedExecution(outcome)
@@ -1245,7 +1259,7 @@ export async function runGate(
           allowedHosts,
           basePath: options.basePath,
           now,
-          execute,
+          execute: executeApproved,
           undo: (id) => executor.undo(id),
         })
       let handler = handlerFor([])
@@ -1268,6 +1282,8 @@ export async function runGate(
       egressProxy = await startEgressProxy({
         ...egressOptions,
         port: config.egress.port,
+        reviewedManifest: (connector) =>
+          readReviewedManifest(config.dataDir, connector),
         now: () => now().getTime(),
       })
     }

@@ -1,4 +1,7 @@
 import { validateIntent } from "@eido/schemas"
+import type { GateAuditActor } from "@eido/schemas"
+import { RESOLVED_HAPPENED, RESOLVED_NOT_HAPPENED } from "./resolve-unknown"
+import { SETTLED_REASONS, isSettledReason } from "./settled-reasons"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
   gmail: "Gmail",
@@ -16,10 +19,10 @@ function inConnector(connector: string | undefined): string {
 }
 
 /**
- * A short sentence for an automatic execution on the Today card (#696), built from the
- * stored intent's kind, counts and pinned connector. It never carries message bodies,
- * subjects, file names or any model text. Returns undefined for a payload that is not a
- * valid intent and for kinds with no sentence, so the reader falls back to the action name.
+ * A short sentence for an executed change on Today and Activity (#696), built from the stored
+ * intent's kind, counts and pinned connector. It never carries message bodies, subjects, names,
+ * file names or any model text. Returns undefined for a payload that is not a valid intent, so
+ * the reader falls back to the action's label.
  */
 export function describeIntent(payloadJson: string): string | undefined {
   let value: unknown
@@ -58,6 +61,73 @@ export function describeIntent(payloadJson: string): string | undefined {
       return "Added a project in Things"
     case "reminder.create":
       return "Added a reminder"
+    case "email.draft":
+      return `Saved an email draft${inConnector(intent.connector)}`
+    case "email.send":
+      return "Sent an email"
+    case "email.reply":
+      return "Replied to an email"
+    case "email.forward":
+      return "Forwarded an email"
+    case "calendar.create":
+      return "Sent a calendar invitation"
+    case "calendar.edit":
+      return "Changed a calendar event"
+    case "calendar.delete":
+      return "Cancelled a calendar event"
+    case "apple.event_create":
+      return "Added an event in Apple Calendar"
+    case "apple.event_update":
+      return "Changed an event in Apple Calendar"
+    case "apple.reminder_create":
+      return "Added a reminder in Apple Reminders"
+    case "apple.reminder_complete":
+      return "Completed a reminder in Apple Reminders"
+    case "messages.send":
+      return "Sent a text message"
+    case "file.create":
+      return "Created a file"
+    case "file.rename":
+      return "Renamed a file"
+    case "file.move":
+      return "Moved a file"
+    case "file.delete":
+      return "Moved a file to eido's trash"
+    case "confirm.field":
+      return "Confirmed a detail from a document"
+  }
+}
+
+/**
+ * What a suggested change moved to, and who moved it, from the state change its audit row
+ * recorded. Undefined for a move no sentence fits, so the reader falls back to the action's label.
+ */
+export function describeTransition(
+  to: string,
+  actor: GateAuditActor,
+  reason: unknown
+): string | undefined {
+  const yours = actor === "approver"
+  switch (to) {
+    case "pending":
+      return "Asked for your approval"
+    case "approved":
+      return yours ? "You approved it" : "Allowed by your permission settings"
+    case "rejected":
+      if (reason === "edited") return "Replaced by your edit"
+      if (yours) return "You rejected it"
+      if (isSettledReason(reason)) return SETTLED_REASONS[reason]
+      return actor === "policy"
+        ? "Not allowed by eido's rules"
+        : "Stopped, because it no longer matched what was shown"
+    case "executed":
+      return reason === RESOLVED_HAPPENED
+        ? "You said that it went through"
+        : undefined
+    case "failed":
+      return reason === RESOLVED_NOT_HAPPENED
+        ? "You said that it did not go through"
+        : undefined
     default:
       return undefined
   }

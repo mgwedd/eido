@@ -67,6 +67,116 @@ test("lists pending intents from the gate, oldest first, and counts them in the 
   ).toContain("2 items need you")
 })
 
+test("says how many more wait when the card does not show them all", async () => {
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      ...pendingIntents[0],
+      id: `i-${String(i)}`,
+    }))
+  let intents = many(7)
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) =>
+      Promise.resolve(
+        toUrlString(url).includes("/api/gate/approvals")
+          ? Response.json({ intents })
+          : new Response(null, { status: 404 })
+      )
+    )
+  )
+  const card = () =>
+    container.querySelector('[aria-labelledby="needs-you-heading"]')
+  const more = () => card()?.querySelector('a[href="/queue"]')?.textContent
+  await render()
+  expect(card()?.querySelectorAll("li")).toHaveLength(5)
+  expect(more()).toBe("2 more in the Queue")
+  act(() => root.unmount())
+  root = createRoot(container)
+  intents = many(5)
+  await render()
+  expect(more()).toBeUndefined()
+})
+
+test("changes that did not go through are one row to the Did not run section, counted once", async () => {
+  const at = new Date(Date.now() - 60_000).toISOString()
+  const items = [
+    { id: "w-1", kind: "things.add_todo", outcome: "failed", code: "x", at },
+    { id: "w-2", kind: "email.send", outcome: "refused", code: "x", at },
+  ]
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) => {
+      const urlStr = toUrlString(url)
+      if (urlStr.includes("/api/gate/approvals"))
+        return Promise.resolve(Response.json({ intents: [] }))
+      return Promise.resolve(
+        urlStr.includes("/executions/not-run")
+          ? Response.json({ items })
+          : new Response(null, { status: 404 })
+      )
+    })
+  )
+  await render()
+  const links = container.querySelectorAll(
+    '[aria-labelledby="needs-you-heading"] li a'
+  )
+  expect(links).toHaveLength(1)
+  expect(links[0]?.getAttribute("href")).toBe("/activity#did-not-run")
+  expect(links[0]?.textContent).toContain("2 changes did not go through")
+  expect(container.textContent).toContain("1 item needs you")
+  expect(container.textContent).not.toContain("Nothing")
+})
+
+test("abroad, the date and what is due follow the owner's own time zone", async () => {
+  // Already the 24th on this device, still the 23rd at home.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 24, 1) })
+  try {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>((url) =>
+        Promise.resolve(
+          toUrlString(url).includes("/today/due-soon")
+            ? Response.json({
+                timezone: "America/Denver",
+                fromDate: "2026-12-23",
+                throughDate: "2027-03-22",
+                entries: [
+                  {
+                    id: 1,
+                    action: "Lorem ipsum",
+                    party: null,
+                    dueAt: "2026-12-23",
+                    direction: null,
+                    entity: {
+                      id: "e-1",
+                      name: "Personal",
+                      kind: "personal",
+                      tag: "personal",
+                    },
+                    source: {
+                      documentId: "1".repeat(64),
+                      span: { start: 0, end: 5 },
+                    },
+                  },
+                ],
+                nextOffset: null,
+              })
+            : new Response(null, { status: 404 })
+        )
+      )
+    )
+    await render()
+    expect(
+      container.querySelector("h1")?.nextElementSibling?.textContent
+    ).toContain("Wednesday, December 23")
+    const due = container.querySelector('[aria-labelledby="due-soon-heading"]')
+    expect(due?.querySelector("ul li")?.textContent).toContain("Today")
+    expect(due?.textContent).not.toContain("overdue")
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test("a malformed response is an error, not a list", async () => {
   const fetchMock = vi.fn<typeof fetch>((url) => {
     const urlStr = toUrlString(url)
@@ -115,6 +225,44 @@ test("Retry asks the gate again and shows the list", async () => {
   ).toHaveLength(2)
 })
 
+test("coming back reads every card again, and one that cannot be read keeps its rows", async () => {
+  let gate: () => Promise<Response> = () =>
+    Promise.resolve(Response.json({ intents: pendingIntents }))
+  let events: () => Promise<Response> = () =>
+    Promise.resolve(Response.json(eventsReply))
+  const asked: string[] = []
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) => {
+      const urlStr = toUrlString(url)
+      asked.push(urlStr.split("?")[0] ?? "")
+      if (urlStr.includes("/api/gate/approvals")) return gate()
+      if (urlStr.includes("/today/events")) return events()
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+  )
+  await render()
+  const firstReads = asked.splice(0).sort()
+  const list = '[aria-labelledby="needs-you-heading"]'
+
+  gate = () => Promise.resolve(Response.json({ intents: [pendingIntents[0]] }))
+  events = () => Promise.reject(new TypeError("network"))
+  await act(async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000)
+    window.dispatchEvent(new Event("focus"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  vi.restoreAllMocks()
+  expect(asked.sort()).toEqual(firstReads)
+  expect(container.querySelectorAll(`${list} li`)).toHaveLength(1)
+  expect(container.textContent).toContain("1 item needs you")
+  const shown = container.querySelector(
+    '[aria-labelledby="today-events-heading"]'
+  )
+  expect(shown?.querySelectorAll("li")).toHaveLength(3)
+  expect(shown?.querySelector('[role="alert"]')).toBeNull()
+})
+
 test("a 401 sends the user to Unlock, remembering the page", async () => {
   const replace = vi.fn()
   vi.stubGlobal("location", { pathname: "/", search: "?x=1", replace })
@@ -129,7 +277,7 @@ test("a 401 sends the user to Unlock, remembering the page", async () => {
   expect(container.querySelector("[role=alert]")).toBeNull()
 })
 
-test("renders confirm.field row with title, confidence subtitle, blue Confirm chip and Review link", async () => {
+test("renders confirm.field row with title, confidence subtitle, blue Confirm chip, all of it a link to its card", async () => {
   const confirmIntent = {
     id: "intent-confirm-1",
     kind: "confirm.field",
@@ -138,7 +286,7 @@ test("renders confirm.field row with title, confidence subtitle, blue Confirm ch
     origin: "proactive",
     createdAt: "2026-10-18T08:00:00.000Z",
     title: "Confirm Total: CHF 1,200.00",
-    subtitle: "Extracted from a scan · confidence 0.71",
+    subtitle: "Read from a scan · 71% sure",
   } as const
   const fetchMock = vi.fn<typeof fetch>((url) => {
     const urlStr = toUrlString(url)
@@ -154,13 +302,79 @@ test("renders confirm.field row with title, confidence subtitle, blue Confirm ch
   )
   expect(row).not.toBeNull()
   expect(row?.textContent).toContain("Confirm Total: CHF 1,200.00")
-  expect(row?.textContent).toContain("Extracted from a scan · confidence 0.71")
+  expect(row?.textContent).toContain("Read from a scan · 71% sure")
   expect(row?.textContent).toContain("Confirm")
   const reviewLink = row?.querySelector(
     'a[href="/queue?intent=intent-confirm-1"]'
   )
   expect(reviewLink).not.toBeNull()
-  expect(reviewLink?.textContent).toContain("Review")
+  expect(reviewLink?.textContent).toContain("Confirm Total: CHF 1,200.00")
+})
+
+test("a row opens its own card and is named by the gate's title, or by what Things calls the to-do", async () => {
+  const waiting = {
+    tier: "approval",
+    state: "pending",
+    origin: "reactive",
+  } as const
+  const asked: string[] = []
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) => {
+      const urlStr = toUrlString(url)
+      if (urlStr.includes("/things/todos")) {
+        asked.push(urlStr)
+        return Promise.resolve(
+          Response.json({
+            todos: [{ id: "t/1", title: "Water the ferns", status: "open" }],
+          })
+        )
+      }
+      if (!urlStr.includes("/api/gate/approvals"))
+        return Promise.resolve(new Response(null, { status: 404 }))
+      return Promise.resolve(
+        Response.json({
+          intents: [
+            {
+              ...waiting,
+              id: "i-add",
+              kind: "things.add_todo",
+              title: "Buy stamps",
+              createdAt: "2026-10-18T06:00:00.000Z",
+            },
+            {
+              ...waiting,
+              id: "i-done",
+              kind: "things.complete_todo",
+              thingsTodoId: "t/1",
+              createdAt: "2026-10-18T07:00:00.000Z",
+            },
+            {
+              ...waiting,
+              id: "i-gone",
+              kind: "things.cancel_todo",
+              thingsTodoId: "t-unknown",
+              createdAt: "2026-10-18T08:00:00.000Z",
+            },
+          ],
+        })
+      )
+    })
+  )
+  await render()
+  const links = [
+    ...container.querySelectorAll('[aria-labelledby="needs-you-heading"] li a'),
+  ]
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    "/queue?intent=i-add",
+    "/queue?intent=i-done",
+    "/queue?intent=i-gone",
+  ])
+  const text = links.map((link) => link.textContent)
+  expect(text[0]).toMatch(/^Buy stampsThings · Add a to-do · Waiting/)
+  expect(text[1]).toMatch(/^Water the fernsThings · Complete a to-do · Waiting/)
+  expect(text[2]).toMatch(/^Things · Cancel a to-doWaiting/)
+  expect(asked).toEqual(["/api/core/things/todos?ids=t%2F1,t-unknown"])
 })
 
 const EVENTS_SELECTOR = '[aria-labelledby="today-events-heading"]'
@@ -293,4 +507,27 @@ test("opening a deferred confirm card from the brief navigates in the app, not w
     "/queue?intent=intent-extraction-fixture"
   )
   expect(assign).not.toHaveBeenCalled()
+})
+
+test("on a phone what needs you leads and the connector list ends the page", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(null, { status: 404 }))
+    )
+  )
+  await render()
+  /** The place of a card on a phone: the order class of the grid item it is in. */
+  const place = (heading: string) => {
+    const item = container
+      .querySelector(`[aria-labelledby="${heading}"]`)
+      ?.closest('[class*="order-"]:not(.contents)')
+    return Number(/(?:^| )order-(\d)/.exec(item?.className ?? "")?.[1])
+  }
+  const headings = [
+    "needs-you-heading",
+    "morning-brief-heading",
+    "today-connectors-heading",
+  ]
+  expect(headings.map(place)).toEqual([1, 2, 3])
 })

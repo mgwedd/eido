@@ -16,6 +16,7 @@ import { Card, CardContent } from "@eido/ui/components/card"
 import { Progress } from "@eido/ui/components/progress"
 import { AdminModelsSkeleton } from "@/components/skeletons"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import { useAdmin } from "@/components/admin-step-up"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 import {
@@ -305,6 +306,10 @@ function AdminModelView() {
     setState({ status: "loading" })
     setAttempt((n) => n + 1)
   }, [])
+  useRetryOnReturn(
+    state.status === "unreachable" || state.status === "error",
+    retry
+  )
 
   const running = state.status === "ready" && anyRunning(state.tasks)
   React.useEffect(() => {

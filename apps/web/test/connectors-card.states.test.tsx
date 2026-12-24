@@ -3,6 +3,7 @@ import { ConnectorsCard } from "../components/connectors-card"
 import {
   appleUnavailable,
   gmail,
+  macOfflineConnectors,
   sharedBridgeOpen,
   thingsUnavailable,
 } from "./fixtures/connectors"
@@ -24,13 +25,13 @@ describeStates("Today: connectors", [
     state: "empty (nothing pinned yet)",
     render: card({ status: "ready", connectors: [] }),
     role: "status",
-    message: "0 manifests pinned · 0 breakers open",
+    message: "Nothing is connected yet.",
   },
   {
     state: "populated",
     render: card({ status: "ready", connectors: [...sharedBridgeOpen] }),
     role: "status",
-    message: "4 manifests pinned · 2 breakers open",
+    message: "2 of 4 working",
   },
   {
     state: "unavailable (signed out on the Mac)",
@@ -40,9 +41,22 @@ describeStates("Today: connectors", [
     }),
     role: "status",
     selector: "li:nth-child(7)",
-    message: "ThingsUnavailableSigned out on the Mac",
+    message: "ThingsUnavailableYour Mac is signed out. Sign in on the Mac.",
   },
-
+  {
+    state: "the Mac is offline (said once, above the rows)",
+    render: card({ status: "ready", connectors: [...macOfflineConnectors] }),
+    role: "status",
+    selector: '[data-slot="offline-notice"]',
+    message: "Your Mac is offline. Eido catches up by itself when it is back.",
+  },
+  {
+    state: "a row the offline line explains",
+    render: card({ status: "ready", connectors: [...macOfflineConnectors] }),
+    role: "status",
+    selector: "li:nth-child(1)",
+    message: "GmailPaused",
+  },
   {
     state: "error",
     render: card({ status: "error" }),

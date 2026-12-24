@@ -4,6 +4,7 @@ import Link from "next/link"
 import * as React from "react"
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
+import { LooksPaid } from "@/components/looks-paid"
 import { ListSkeleton } from "@/components/skeletons"
 import {
   Table,
@@ -14,6 +15,8 @@ import {
   TableRow,
 } from "@eido/ui/components/table"
 import { cn } from "@eido/ui/lib/utils"
+import { useLooksPaid } from "@/hooks/use-looks-paid"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   loadLedgerObligations,
   parseObligationParam,
@@ -213,7 +216,15 @@ export function LedgerView({
   const [error, setError] = React.useState<string | null>(null)
   const [refreshKey, setRefreshKey] = React.useState<number>(0)
 
-  // Fetch entities once on mount
+  const looksPaid = useLooksPaid()
+  /** The row's status, with a bill marked as paid here already done. */
+  const statusOf = (row: ObligationItem) =>
+    looksPaid.markOf(row)?.status === "paid" ? "done" : row.status
+
+  const retry = React.useCallback(() => setRefreshKey((k) => k + 1), [])
+  useRetryOnReturn(error !== null, retry)
+
+  // The entities, read again with a retry: they failed with the list
   React.useEffect(() => {
     const controller = new AbortController()
     void (async () => {
@@ -223,7 +234,7 @@ export function LedgerView({
       }
     })()
     return () => controller.abort()
-  }, [])
+  }, [refreshKey])
 
   // Look the focused obligation up by id, so it is found whatever page the list holds it on
   React.useEffect(() => {
@@ -239,7 +250,7 @@ export function LedgerView({
       setFocusLookupDone(true)
     })()
     return () => controller.abort()
-  }, [focusId])
+  }, [focusId, refreshKey])
 
   // Fetch obligations whenever filters or refreshKey change
   React.useEffect(() => {
@@ -378,7 +389,8 @@ export function LedgerView({
               Tracking and obligations across all entities.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          {/* On a phone the row of views below is the way to these */}
+          <div className="hidden items-center gap-2 md:flex">
             <Link
               href="/ledger/replies"
               className={cn(
@@ -397,21 +409,12 @@ export function LedgerView({
             >
               Transactions
             </Link>
-            <Link
-              href="/documents"
-              className={cn(
-                buttonVariants({ variant: "outline", size: "sm" }),
-                "min-h-[44px] px-3 font-medium md:hidden"
-              )}
-            >
-              Documents
-            </Link>
           </div>
         </div>
 
         {/* Sub-nav */}
         <div
-          className="flex items-center gap-1.5"
+          className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 md:mx-0 md:px-0"
           role="navigation"
           aria-label="Ledger views"
         >
@@ -419,7 +422,7 @@ export function LedgerView({
             href="/ledger"
             className={cn(
               buttonVariants({ variant: "secondary", size: "sm" }),
-              "h-8 px-3 text-xs"
+              "min-h-11 shrink-0 px-3 text-xs md:min-h-8"
             )}
           >
             Obligations
@@ -428,7 +431,7 @@ export function LedgerView({
             href="/ledger/replies"
             className={cn(
               buttonVariants({ variant: "ghost", size: "sm" }),
-              "h-8 px-3 text-xs"
+              "min-h-11 shrink-0 px-3 text-xs md:min-h-8"
             )}
           >
             Replies owed
@@ -437,7 +440,7 @@ export function LedgerView({
             href="/ledger/transactions"
             className={cn(
               buttonVariants({ variant: "ghost", size: "sm" }),
-              "h-8 px-3 text-xs"
+              "min-h-11 shrink-0 px-3 text-xs md:min-h-8"
             )}
           >
             Transactions
@@ -446,7 +449,7 @@ export function LedgerView({
             href="/documents"
             className={cn(
               buttonVariants({ variant: "ghost", size: "sm" }),
-              "h-8 px-3 text-xs md:hidden"
+              "min-h-11 shrink-0 px-3 text-xs md:hidden"
             )}
           >
             Documents
@@ -495,7 +498,7 @@ export function LedgerView({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setRefreshKey((k) => k + 1)}
+            onClick={retry}
             className="min-h-[44px] self-start"
           >
             Retry
@@ -555,7 +558,7 @@ export function LedgerView({
                         row.id === focusedRowId && FOCUSED_ROW_CLASS
                       )}
                     >
-                      <TableCell className="px-4 py-3 font-medium text-foreground">
+                      <TableCell className="px-4 py-3 font-medium whitespace-normal text-foreground">
                         <div className="flex flex-col">
                           <span>{row.action}</span>
                           {row.party ? (
@@ -564,6 +567,12 @@ export function LedgerView({
                             </span>
                           ) : null}
                         </div>
+                        <LooksPaid
+                          row={row}
+                          now={now}
+                          actions={looksPaid}
+                          className="pt-1"
+                        />
                       </TableCell>
                       <TableCell className="px-4 py-3 text-muted-foreground">
                         {row.entity.name}
@@ -579,7 +588,7 @@ export function LedgerView({
                           {dueInfo.text}
                         </span>
                       </TableCell>
-                      <TableCell className="px-4 py-3">
+                      <TableCell className="px-4 py-3 whitespace-normal">
                         <Link
                           href={sourceViewerUrl}
                           aria-label={`View source for ${row.action}`}
@@ -590,7 +599,7 @@ export function LedgerView({
                       </TableCell>
                       <TableCell className="px-4 py-3">
                         <StatusChip
-                          status={row.status}
+                          status={statusOf(row)}
                           direction={row.direction}
                           hasPendingDraft={row.hasDraftIntent}
                         />
@@ -653,11 +662,12 @@ export function LedgerView({
                         </Link>
                       </div>
                       <StatusChip
-                        status={row.status}
+                        status={statusOf(row)}
                         direction={row.direction}
                         hasPendingDraft={row.hasDraftIntent}
                       />
                     </div>
+                    <LooksPaid row={row} now={now} actions={looksPaid} />
                   </li>
                 )
               })}

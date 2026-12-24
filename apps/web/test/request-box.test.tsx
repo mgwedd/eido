@@ -6,6 +6,7 @@ import QueuePage from "../app/(shell)/queue/page"
 import { QueueWorkspace } from "../components/queue-workspace"
 import { RequestBox, refusedMessage } from "../components/request-box"
 import { takeAskSeed } from "../lib/ask-seed"
+import { clearTextDrafts, readTextDraft } from "../lib/text-draft"
 import {
   ambiguousReply,
   needsCalendarReply,
@@ -45,6 +46,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  clearTextDrafts()
   vi.unstubAllGlobals()
 })
 
@@ -81,6 +83,41 @@ async function submit() {
   })
 }
 
+describe("RequestBox draft", () => {
+  const open = () =>
+    flush(() => root.render(<RequestBox onProposed={() => undefined} />))
+  const leaveAndReturn = async () => {
+    act(() => root.unmount())
+    root = createRoot(container)
+    await open()
+  }
+
+  test("what was typed is still there after leaving the page", async () => {
+    await open()
+    await type("Remind me to call the plumber")
+    await leaveAndReturn()
+    expect(textarea().value).toBe("Remind me to call the plumber")
+  })
+
+  test("a request in flight is not offered again after leaving the page", async () => {
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => {}))
+    await open()
+    await type("Remind me to call the plumber")
+    await submit()
+    expect(textarea().value).toBe("Remind me to call the plumber")
+    await leaveAndReturn()
+    expect(textarea().value).toBe("")
+  })
+
+  test("a request that failed is kept again", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Load failed")))
+    await open()
+    await type("Remind me to call the plumber")
+    await submit()
+    expect(readTextDraft("request")).toBe("Remind me to call the plumber")
+  })
+})
+
 describe("RequestBox", () => {
   test("sends the request to /proposals, clears the box, lists each intent with its Activity link and tells the queue to reload", async () => {
     const fetcher = vi.fn<typeof fetch>(() =>
@@ -97,7 +134,7 @@ describe("RequestBox", () => {
       '{"text":"Remind me to call the plumber"}'
     )
     expect(textarea().value).toBe("")
-    expect(onProposed).toHaveBeenCalledTimes(1)
+    expect(onProposed.mock.calls).toEqual([["intent-approval-1"]])
     const links = [...container.querySelectorAll("li a")]
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
       "/activity?intent=intent-approval-1",
@@ -107,9 +144,66 @@ describe("RequestBox", () => {
       row.textContent?.replace(/Activity$/, "")
     )
     expect(rows).toEqual([
-      "approvalemail.sendpending · waiting in Queue below",
-      "autothings.add_todoexecuted",
+      "Email · SendSent to the Queue for your approval",
+      "Buy stampsThings · Add a to-doDone",
     ])
+  })
+
+  test("with the model down, one press proposes the words as a to-do and opens its card in the queue", async () => {
+    const sent: [string, unknown][] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>((input, init) => {
+        const url = typeof input === "string" ? input : ""
+        sent.push([
+          url,
+          typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        ])
+        return Promise.resolve(
+          url === "/api/core/intents"
+            ? Response.json({
+                id: "intent-kept-4",
+                tier: "approval",
+                state: "pending",
+              })
+            : Response.json(
+                { error: { code: "busy", message: "busy" } },
+                { status: 503 }
+              )
+        )
+      })
+    )
+    const onProposed = vi.fn()
+    await flush(() => root.render(<RequestBox onProposed={onProposed} />))
+    await type("Buy printer paper Thursday")
+    await submit()
+    // What is typed after the failure is a different thought.
+    await type("something typed meanwhile")
+    await flush(() => choiceButton("Add it to Things as written")?.click())
+    expect(sent.at(-1)).toEqual([
+      "/api/core/intents",
+      {
+        intent: {
+          kind: "things.add_todo",
+          args: { title: "Buy printer paper Thursday" },
+        },
+        origin: "reactive",
+      },
+    ])
+    expect(onProposed.mock.calls).toEqual([["intent-kept-4"]])
+    expect(container.querySelector("li")?.textContent).toBe(
+      "Buy printer paper ThursdayThings · Add a to-doSent to the Queue for your approvalActivity"
+    )
+    expect(choiceButton("Add it to Things as written")).toBeUndefined()
+  })
+
+  test("with the Mac out of reach the words cannot be kept there, so it is not offered", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Load failed")))
+    await flush(() => root.render(<RequestBox onProposed={() => {}} />))
+    await type("Buy printer paper Thursday")
+    await submit()
+    expect(container.querySelector('[role="alert"]')).not.toBeNull()
+    expect(choiceButton("Add it to Things as written")).toBeUndefined()
   })
 
   test("Propose is disabled for an empty or blank box, and the counter follows the text", async () => {

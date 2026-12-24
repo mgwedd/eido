@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { GateAuditActor } from "@eido/schemas"
 import { ControlStateError, requireControlState } from "./control-checkpoint"
 import { rejectWithoutWriter } from "./intents"
 import { loadPolicy, setPolicyOverrides } from "./policy"
@@ -88,7 +89,7 @@ export function reloadPolicy(): string[] {
 /** Signed local-admin mutation, with immediate refresh of the running gate's policy. */
 export function applyPolicyOverrides(
   value: unknown,
-  actor: string,
+  actor: GateAuditActor,
   request: unknown
 ): string[] {
   const gate = runningGate()
