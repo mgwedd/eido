@@ -3129,8 +3129,8 @@ const thingsTodo = (
   project: null,
   dueDate: null,
   activationDate: null,
-  modificationDate: "2026-12-01T10:00:00Z",
-  creationDate: "2026-12-01T09:00:00Z",
+  modificationDate: "2026-12-01",
+  creationDate: "2026-12-01",
   ...overrides,
 })
 
@@ -3174,7 +3174,10 @@ describe("createThingsSyncRuntime", () => {
       log: (event, fields) => logged.push([event, fields]),
     })()
     expect(logged).toEqual([
-      ["things_synced", { fetched: "2", ingested: "2", obligations: "1" }],
+      [
+        "things_synced",
+        { fetched: "2", ingested: "2", obligations: "1", retired: "0" },
+      ],
     ])
     expect(committed).toBe(1)
     expect(
@@ -3206,6 +3209,37 @@ describe("createThingsSyncRuntime", () => {
     await sync()
     expect(logged).toEqual(["things_synced"])
     expect(committed).toBe(1)
+    db.close()
+  })
+
+  it("signals a batch when a to-do was only retired, and logs a lookup that failed", async () => {
+    const db = dbWithEntity()
+    const logged: string[] = []
+    let committed = 0
+    let todos = [thingsTodo("t-1"), thingsTodo("t-2")]
+    let getItem: ThingsClient["getItem"] = () =>
+      Promise.resolve({ ...thingsTodo("t-1"), status: "canceled" })
+    const sync = createThingsSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+      client: {
+        ...clientOf(() => Promise.resolve(todos)),
+        getItem: (id) => getItem(id),
+      },
+      entities,
+      onBatchCommitted: () => (committed += 1),
+      log: (event) => logged.push(event),
+    })
+    await sync()
+    todos = [thingsTodo("t-2")]
+    await sync()
+    expect(committed).toBe(2)
+    expect(logged).toEqual(["things_synced", "things_synced"])
+    todos = []
+    getItem = () => Promise.reject(new Error("socket closed"))
+    await sync()
+    expect(committed).toBe(2)
+    expect(logged.slice(2)).toEqual(["things_lookup_failed"])
     db.close()
   })
 
@@ -3495,7 +3529,7 @@ describe("runDataPlane Things sync", () => {
         })
         state.todos = [
           thingsTodo("t-1"),
-          thingsTodo("t-2", { modificationDate: "2026-12-02T10:00:00Z" }),
+          thingsTodo("t-2", { modificationDate: "2026-12-02" }),
         ]
         vi.advanceTimersByTime(THINGS_SYNC_INTERVAL_MS)
         await vi.waitFor(() => expect(todoIds(plane)).toEqual(["t-1", "t-2"]), {
