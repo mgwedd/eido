@@ -1,20 +1,21 @@
 import { tracedFetch } from "@/lib/traced-fetch"
 import { validateCoreApiConfirmCardResponse } from "@eido/schemas"
 
-/** Core's route that opens the confirm card behind a deferred extraction brief line. */
+/** Core's route that opens the confirm card behind an extraction brief line. */
 export const CONFIRM_CARD_URL = "/api/core/extractions/confirm-card"
 
 /**
  * What one request for a confirm card came to. `opened` carries core's queue address for the
- * pending card; every refusal or unreadable answer is `failed`.
+ * pending card; `confirmed` means core found nothing left to confirm; every other refusal or unreadable answer is `failed`.
  */
 export type ConfirmCardOutcome =
   | { status: "opened"; queueHref: string }
+  | { status: "confirmed" }
   | { status: "unauthenticated" }
   | { status: "failed" }
 
 /**
- * Asks core for the confirm card of a deferred extraction line. Core returns the pending card
+ * Asks core for the confirm card of an extraction line. Core returns the pending card
  * (200) or proposes one through the gate (201); the owner still approves it in the queue.
  */
 export async function requestConfirmCard(
@@ -28,6 +29,7 @@ export async function requestConfirmCard(
       body: JSON.stringify({ extractionId }),
     })
     if (response.status === 401) return { status: "unauthenticated" }
+    if (response.status === 404) return { status: "confirmed" }
     if (response.status !== 200 && response.status !== 201)
       return { status: "failed" }
     const parsed = validateCoreApiConfirmCardResponse(await response.json())
