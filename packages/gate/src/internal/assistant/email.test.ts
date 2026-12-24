@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
 import type { GateAssistantEmailRules } from "@eido/schemas"
 import { simpleParser } from "mailparser"
-import { issueNonce, verifyApproval } from "../approvals"
 import { batchEligible } from "../batch-kinds"
 import { createExecutor } from "../executor"
 import { gmailWriteTransport } from "../gmail-transport"
@@ -17,17 +16,12 @@ import {
 } from "../intents"
 import { mailSenders } from "../mail-senders"
 import type { MailSender } from "../mail-senders"
-import { beginRegistration, registerCredential } from "../credentials"
 import { loadPolicy, preparePolicyChange, setPolicyOverrides } from "../policy"
 import {
-  assertion,
   auditRows,
   controlAuthorization,
-  deviceChallenge,
-  registration,
+  passkeyApprover,
   setup,
-  testAuthenticator,
-  WEBAUTHN,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { InMemoryVault } from "../vault/vault"
@@ -38,7 +32,7 @@ import {
   prepareAssistantAccess,
   setAssistantAccess,
 } from "./access"
-import { SUGGESTED_EMAIL_RULES } from "./email-rules"
+import { SUGGESTED_EMAIL_RULES, confirmedDomains } from "./email-rules"
 import { createAssistantServer } from "./mcp"
 
 // `propose_email` from the remote client's call to Gmail's door, with a fake Gmail behind fetch:
@@ -168,31 +162,7 @@ async function made(
       content: { text: string }[]
     }
   }
-  const auth = testAuthenticator()
-  const begun = beginRegistration(s.db, "admin")
-  if (!begun.ok) throw new Error("enrolment refused")
-  if (
-    !registerCredential(
-      s.db,
-      WEBAUTHN,
-      "admin",
-      registration(auth, begun.challenge)
-    ).ok
-  )
-    throw new Error("enrolment refused")
-  const approve = (id: string) => {
-    const prepared = issueNonce(s.db, id)
-    if (!prepared.ok) throw new Error(prepared.code)
-    const result = verifyApproval(s.db, WEBAUTHN, {
-      intentId: id,
-      nonce: prepared.nonce,
-      assertion: assertion(
-        auth,
-        deviceChallenge(prepared.payloadHash, id, prepared.nonce)
-      ),
-    })
-    if (!result.ok) throw new Error("approval refused")
-  }
+  const approve = passkeyApprover(s.db)
   return {
     s,
     gmail,
@@ -278,6 +248,7 @@ describe("propose_email", () => {
       kind: "email.send",
       connector: "gmail",
       from: SENDER,
+      recipientDomains: [{ domain: "example.com", kind: "business" }],
       args: {
         to: ["ada@example.com"],
         cc: ["bea@example.com"],
@@ -297,6 +268,8 @@ describe("propose_email", () => {
       "Hi Ada,\n\nCould we meet at ten? ☕️ 👩‍💻\n\nBest,\nSam"
     )
     expect(mail.attachments).toEqual([])
+    // How eido counts a domain is the owner's business, not the recipient's.
+    expect(m.gmail.sent[0]).not.toMatch(/x-eido|business/i)
     expect(await m.status(email.id)).toEqual({
       proposals: [{ proposalId: email.id, state: "executed" }],
     })
@@ -498,7 +471,7 @@ describe("the email rules", () => {
     expect(state).toBe("pending")
     expect(m.gmail.sent).toEqual([])
     expect(m.note(id)).toContain(
-      "You haven't approved a new email to someone it goes to before."
+      "Eido hasn't asked you about a domain it goes to before."
     )
     expect(next).not.toMatch(/approved an email|first|rule/)
     expect(JSON.stringify(await m.status(id))).not.toContain("first")
@@ -574,7 +547,7 @@ describe("the email rules", () => {
     )
     if (!edited.ok) throw new Error(edited.code)
     // The reason it waited may not hold for the edited one.
-    expect(m.note(edited.intentId)).not.toContain("You haven't approved")
+    expect(m.note(edited.intentId)).not.toContain("Check that business")
     m.approve(edited.intentId)
     await m.execute(edited.intentId)
     expect(m.gmail.sent).toHaveLength(1)
@@ -655,6 +628,7 @@ describe("the email rules", () => {
 
   it("do not let an email that a rule sent vouch for its recipients", async () => {
     const m = await made("rules", { business: "any" })
+    m.approve((await m.email({ to: ["bea@example.com"] })).id)
     expect((await m.email()).state).toBe("executed")
     m.sign({
       tools: [{ name: "propose_email", enabled: true, approval: "rules" }],
@@ -751,6 +725,182 @@ describe("the email rules", () => {
     const text = JSON.stringify(reply)
     expect(text).toContain("The owner has rules for which emails go at once")
     expect(text).not.toMatch(/example\.com"|first email|perDay/)
+  })
+})
+
+describe("how eido counts a domain", () => {
+  type Kind = "business" | "personal" | "provider"
+  /** The owner opens the card, changes how eido counts the domains, and maybe signs. */
+  const correct = (
+    m: Awaited<ReturnType<typeof made>>,
+    id: string,
+    kinds: Record<string, Kind>,
+    args: Record<string, unknown> = {}
+  ) => {
+    const before = m.payload(id) as { args: Record<string, unknown> }
+    return editIntent(
+      m.s.db,
+      m.s.policy,
+      id,
+      {
+        ...before,
+        args: { ...before.args, ...args },
+        recipientDomains: Object.entries(kinds).map(([domain, kind]) => ({
+          domain,
+          kind,
+        })),
+      },
+      "approver"
+    )
+  }
+  const editedId = (result: ReturnType<typeof correct>) => {
+    if (!result.ok) throw new Error(result.errors?.join() ?? result.code)
+    return result.intentId
+  }
+  const domains = (m: Awaited<ReturnType<typeof made>>, id: string) =>
+    (m.payload(id) as { recipientDomains?: unknown }).recipientDomains
+
+  it("shows each domain once, in To, Cc and Bcc, with a mail provider as one", async () => {
+    const m = await made()
+    const { id } = await m.email({
+      to: ["ada@example.com", "bea@example.com"],
+      cc: ["cy@gmail.com"],
+      bcc: ["dee@example.org"],
+    })
+    expect(domains(m, id)).toEqual([
+      { domain: "example.com", kind: "business" },
+      { domain: "gmail.com", kind: "provider" },
+      { domain: "example.org", kind: "business" },
+    ])
+  })
+
+  it("waits for a domain the owner was never shown, even when any business may go", async () => {
+    const m = await made("rules", { business: "any" })
+    const first = await m.email()
+    expect(first.state).toBe("pending")
+    expect(m.note(first.id)).toContain("Check that business or personal")
+    // Neither a card that only waits nor one they turned down is an answer.
+    expect((await m.email({ subject: "Two" })).state).toBe("pending")
+    decidePending(m.s.db, first.id, "rejected", "approver", {})
+    const third = await m.email({ subject: "Three" })
+    expect(third.state).toBe("pending")
+    m.approve(third.id)
+    expect((await m.email({ subject: "Four" })).state).toBe("executed")
+    expect((await m.email({ to: ["ada@example.org"] })).state).toBe("pending")
+  })
+
+  it("keeps a correction to personal as a rule, over the allow list too, until the owner changes it back", async () => {
+    const m = await made("rules", { business: "any" })
+    const stale = await m.email({ subject: "Older" })
+    const older = await m.email({ subject: "Older still" })
+    const first = await m.email()
+    const personal = editedId(
+      correct(m, first.id, { "example.com": "personal" })
+    )
+    // Changed but not signed is no answer yet.
+    expect(domains(m, (await m.email({ subject: "Between" })).id)).toEqual([
+      { domain: "example.com", kind: "business" },
+    ])
+    m.approve(personal)
+    await m.execute(personal)
+    expect(m.gmail.sent).toHaveLength(1)
+    // An older card that still says business does not undo it, with its text edited or not.
+    m.approve(stale.id)
+    m.approve(
+      editedId(
+        correct(m, older.id, { "example.com": "business" }, { body: "Other" })
+      )
+    )
+    m.sign({
+      tools: [{ name: "propose_email", enabled: true, approval: "rules" }],
+      email: {
+        ...SUGGESTED_EMAIL_RULES,
+        business: "any",
+        allow: ["example.com"],
+      },
+    })
+    const held = await m.email({ subject: "Later" })
+    expect(held.state).toBe("pending")
+    expect(m.note(held.id)).toContain("personal address")
+    expect(domains(m, held.id)).toEqual([
+      { domain: "example.com", kind: "personal" },
+    ])
+    const back = editedId(correct(m, held.id, { "example.com": "business" }))
+    // Signed after one more edit, it is still their change.
+    const again = editedId(
+      correct(m, back, { "example.com": "business" }, { subject: "Edited" })
+    )
+    m.approve(again)
+    expect((await m.email({ subject: "Last" })).state).toBe("executed")
+  })
+
+  it("never counts a mail provider as a business, or a domain the card did not show", async () => {
+    const m = await made("rules", { business: "any" })
+    const { id } = await m.email({ cc: ["cy@gmail.com"] })
+    const shown = {
+      "example.com": "business",
+      "gmail.com": "provider",
+    } as const
+    for (const [kinds, args] of [
+      [{ ...shown, "gmail.com": "business" }, {}],
+      [{ ...shown, "gmail.com": "personal" }, {}],
+      [{ ...shown, "example.com": "provider" }, {}],
+      [{ ...shown, "example.org": "business" }, {}],
+      [{ ...shown, "example.org": "business" }, { to: ["ada@example.org"] }],
+      [shown, { cc: [] }],
+    ] as const)
+      expect(correct(m, id, kinds, { ...args })).toMatchObject({
+        ok: false,
+        code: "invalid_payload",
+      })
+    const added = editedId(
+      correct(m, id, shown, { to: ["ada@example.com", "bea@example.org"] })
+    )
+    m.approve(added)
+    await m.execute(added)
+    expect(m.gmail.sent).toHaveLength(1)
+    // The one they typed was sent, but how eido counts its domain was not on the card.
+    expect((await m.email({ to: ["bea@example.org"] })).state).toBe("pending")
+    expect((await m.email({ to: ["cy@gmail.com"] })).state).toBe("pending")
+  })
+
+  it("lets nobody but the gate say how it counts one", async () => {
+    const m = await made()
+    const refused = (remote: boolean, kind: Kind, to = "ada@example.com") =>
+      propose(m.s.db, m.s.policy, {
+        intent: {
+          kind: "email.send",
+          connector: "gmail",
+          from: SENDER,
+          recipientDomains: [{ domain: "example.com", kind }],
+          args: { ...EMAIL, to: [to] },
+        },
+        origin: "reactive",
+        remote,
+      })
+    expect(refused(false, "business").ok).toBe(false)
+    expect(refused(true, "personal").ok).toBe(false)
+    expect(refused(true, "business", "ada@example.org").ok).toBe(false)
+    expect(refused(true, "business").ok).toBe(true)
+    // An email of the owner's own says nothing about the domain.
+    const own = propose(m.s.db, m.s.policy, {
+      intent: { kind: "email.send", connector: "gmail", args: EMAIL },
+      origin: "reactive",
+    })
+    if (!own.ok) throw new Error(own.code)
+    m.approve(own.intentId)
+    expect(confirmedDomains(m.s.db).size).toBe(0)
+  })
+
+  it("reads an answer only from a payload the signature covers", async () => {
+    const m = await made("rules", { business: "any" })
+    const { id } = await m.email()
+    m.approve(id)
+    expect([...confirmedDomains(m.s.db)]).toEqual([["example.com", "business"]])
+    m.s.db
+      .prepare("UPDATE approvals SET bundle_hash = 'other' WHERE intent_id = ?")
+      .run(id)
+    expect(confirmedDomains(m.s.db).size).toBe(0)
   })
 })
 

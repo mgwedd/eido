@@ -294,3 +294,28 @@ describe("a form with no picker", () => {
     expect(requested).toEqual([])
   })
 })
+
+describe("how Eido counts a domain", () => {
+  test("offers Business or Personal for it, and submits the one picked", async () => {
+    serve({})
+    const payload = JSON.stringify({
+      ...(JSON.parse(EMAIL_PAYLOAD) as object),
+      recipientDomains: [
+        { domain: "example.invalid", kind: "business" },
+        { domain: "gmail.com", kind: "provider" },
+      ],
+    })
+    await render(payload)
+    expect(select("gmail.com")).toBeFalsy()
+    expect(optionTexts(select("example.invalid"))).toEqual([
+      "Business",
+      "Personal",
+    ])
+    expect(select("example.invalid")?.value).toBe("business")
+    pick(select("example.invalid"), "personal")
+    submit()
+    expect(buildEditedIntent(payload, submitted[0] ?? {})).toMatchObject({
+      recipientDomains: [{ domain: "example.invalid", kind: "personal" }],
+    })
+  })
+})

@@ -233,7 +233,7 @@ describe("the email rules", () => {
     const business = field("Business addresses")
     expect(texts(business as HTMLSelectElement)).toEqual([
       "Send if I've approved a new email to that address before",
-      "Send to any business address",
+      "Send to any address at a business I've confirmed",
       "Always ask",
     ])
     expect(business.value).toBe("known_address")
@@ -284,9 +284,9 @@ describe("the email rules", () => {
     ])
   })
 
-  test("warns only while any business address may be sent to", async () => {
+  test("warns only while any address at a business may be sent to", async () => {
     const warning =
-      "Anyone can set up a business address, so this is the least safe choice."
+      "This lets an email go to anyone at a business you've confirmed, so it's the least safe choice."
     await open(signedEmailView)
     expect(container.textContent).not.toContain(warning)
     const business = field("Business addresses")

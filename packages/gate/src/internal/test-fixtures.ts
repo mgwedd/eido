@@ -14,6 +14,7 @@ import type {
   Intent,
   GateAuditActor,
 } from "@eido/schemas"
+import { issueNonce, verifyApproval } from "./approvals"
 import type { ApprovalAssertion } from "./approvals"
 import { pinManifest, prepareManifestPin } from "./connectors"
 import type {
@@ -38,6 +39,7 @@ import type {
   PolicyOptions,
   StoredAttendees,
 } from "./policy"
+import { beginRegistration, registerCredential } from "./credentials"
 import type { Registration } from "./credentials"
 import type { WebAuthnConfig } from "./webauthn"
 
@@ -656,4 +658,33 @@ export function socketAddress(
   return platform === "win32"
     ? `\\\\.\\pipe\\eido-gate-${basename(dir)}-${name}`
     : join(dir, name)
+}
+
+/** Enrols one passkey and answers with what signs an intent with it, as the owner's device does. */
+export function passkeyApprover(db: DatabaseSync): (id: string) => void {
+  const auth = testAuthenticator()
+  const begun = beginRegistration(db, "admin")
+  if (!begun.ok) throw new Error("enrolment refused")
+  if (
+    !registerCredential(
+      db,
+      WEBAUTHN,
+      "admin",
+      registration(auth, begun.challenge)
+    ).ok
+  )
+    throw new Error("enrolment refused")
+  return (id) => {
+    const prepared = issueNonce(db, id)
+    if (!prepared.ok) throw new Error(prepared.code)
+    const result = verifyApproval(db, WEBAUTHN, {
+      intentId: id,
+      nonce: prepared.nonce,
+      assertion: assertion(
+        auth,
+        deviceChallenge(prepared.payloadHash, id, prepared.nonce)
+      ),
+    })
+    if (!result.ok) throw new Error("approval refused")
+  }
 }

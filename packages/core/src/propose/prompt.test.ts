@@ -195,6 +195,7 @@ describe("replySchemaFor", () => {
     expect(email?.properties?.["kind"]?.const).toBe("email.send")
     expect(email?.properties?.["args"]).toBeDefined()
     expect(email?.properties?.["from"]).toBeUndefined()
+    expect(email?.properties?.["recipientDomains"]).toBeUndefined()
   })
 
   test("with no kind offered only a none reply remains", () => {

@@ -987,3 +987,67 @@ describe("the Calendar, List and Folder pickers", () => {
     expect(hasEdits(MOVE, { toPath: "archive" })).toBe(true)
   })
 })
+
+describe("how eido counts each domain", () => {
+  const payload = JSON.stringify({
+    kind: "email.send",
+    connector: "gmail",
+    from: "owner@example.invalid",
+    recipientDomains: [
+      { domain: "example.com", kind: "business" },
+      { domain: "gmail.com", kind: "provider" },
+      { domain: "example.org", kind: "personal" },
+    ],
+    args: {
+      to: ["ada@Example.com"],
+      cc: ["bea@gmail.com", "cy@example.org"],
+      subject: "Hi",
+      body: "Hello",
+    },
+  })
+  const domainsWith = (values: Record<string, string>) =>
+    (buildEditedIntent(payload, values) as { recipientDomains?: unknown })
+      .recipientDomains
+
+  test("each domain is a choice after the recipients, but not a mail provider's", () => {
+    expect(
+      editableFields(payload).map(({ key, initial }) => [key, initial])
+    ).toEqual([
+      ["from", "gmail:owner@example.invalid"],
+      ["to", "ada@Example.com"],
+      ["cc", "bea@gmail.com, cy@example.org"],
+      ["bcc", ""],
+      ["domain:example.com", "business"],
+      ["domain:example.org", "personal"],
+      ["subject", "Hi"],
+      ["body", "Hello"],
+    ])
+  })
+
+  test("a changed choice is an edit, and nothing else in the payload moves", () => {
+    const values = { "domain:example.com": "personal" }
+    expect(hasEdits(payload, values)).toBe(true)
+    expect(buildEditedIntent(payload, values)).toEqual({
+      ...(JSON.parse(payload) as object),
+      recipientDomains: [
+        { domain: "example.com", kind: "personal" },
+        { domain: "gmail.com", kind: "provider" },
+        { domain: "example.org", kind: "personal" },
+      ],
+    })
+  })
+
+  test("a domain leaves with its last recipient, and a typed one is not answered for", () => {
+    expect(
+      domainsWith({
+        to: "dee@example.net",
+        cc: "cy@example.org",
+        "domain:gmail.com": "business",
+      })
+    ).toEqual([{ domain: "example.org", kind: "personal" }])
+    expect(domainsWith({ "domain:gmail.com": "business" })).toContainEqual({
+      domain: "gmail.com",
+      kind: "provider",
+    })
+  })
+})

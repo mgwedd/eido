@@ -121,13 +121,18 @@ export interface PromptInput {
   appleTargets?: readonly PromptPart[]
 }
 
-/** An intent's schema without `from`: the gate sets the sending address, never the model. */
-function withoutSender(branch: JsonSchema): JsonSchema {
-  if (branch.properties?.["from"] === undefined) return branch
+/** What only the gate sets on an email: the sending address, and how it counts each domain. */
+const GATE_SETS = ["from", "recipientDomains"]
+
+/** An intent's schema without what the gate sets, so the model never writes it. */
+function withoutGateFields(branch: JsonSchema): JsonSchema {
+  if (branch.properties === undefined) return branch
   return {
     ...branch,
     properties: Object.fromEntries(
-      Object.entries(branch.properties).filter(([name]) => name !== "from")
+      Object.entries(branch.properties).filter(
+        ([name]) => !GATE_SETS.includes(name)
+      )
     ),
   }
 }
@@ -156,7 +161,7 @@ export function replySchemaFor(kinds: readonly string[]): JsonSchema {
             .filter((branch) =>
               offered.has(String(branch.properties?.["kind"]?.const))
             )
-            .map(withoutSender),
+            .map(withoutGateFields),
         },
       },
     },

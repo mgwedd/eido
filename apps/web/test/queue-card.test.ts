@@ -473,3 +473,29 @@ describe("card titles", () => {
     expect(buildCard("email.send", '{"kind":"email.send"}')?.fields).toEqual([])
   })
 })
+
+test("each domain an email goes to is named beside its recipients, with how Eido counts it", () => {
+  const view = buildCard(
+    "email.send",
+    JSON.stringify({
+      kind: "email.send",
+      connector: "gmail",
+      from: "owner@example.invalid",
+      recipientDomains: [
+        { domain: "example.com", kind: "business" },
+        { domain: "gmail.com", kind: "provider" },
+        { domain: "example.org", kind: "personal" },
+      ],
+      args: { subject: "Hi", body: "Hello", to: ["ada@example.com"] },
+    })
+  )
+  expect(view?.fields.map(({ label, value }) => [label, value])).toEqual([
+    ["From", "owner@example.invalid (Gmail)"],
+    ["To", "ada@example.com"],
+    ["Domain", "example.com: Business"],
+    ["Domain", "gmail.com: Personal"],
+    ["Domain", "example.org: Personal"],
+    ["Subject", "Hi"],
+    ["Message", "Hello"],
+  ])
+})

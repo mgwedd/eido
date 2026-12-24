@@ -17,7 +17,7 @@ export type EmailRulesDraft = {
 
 export const BUSINESS_LABELS: Readonly<Record<BusinessRule, string>> = {
   known_address: "Send if I've approved a new email to that address before",
-  any: "Send to any business address",
+  any: "Send to any address at a business I've confirmed",
   ask: "Always ask",
 }
 

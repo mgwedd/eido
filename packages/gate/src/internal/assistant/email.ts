@@ -11,7 +11,7 @@ import {
   requiredText,
 } from "./args"
 import type { Args } from "./args"
-import { plainAddress } from "./email-rules"
+import { plainAddress, recipientDomains } from "./email-rules"
 import type { AssistantContext, ToolResult } from "./types"
 
 // `propose_email` (ADR 0019, decision 9): a new plain-text email from one of the owner's own
@@ -188,6 +188,7 @@ export async function proposeEmail(
     kind: "email.send" as const,
     connector: sender.connector,
     from: sender.address,
+    recipientDomains: recipientDomains(context.db, args),
     args,
   }
   const hash = payloadHash(intent)

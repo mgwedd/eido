@@ -17,6 +17,8 @@ import type {
 import {
   decidedBefore,
   HOLD_WORDS,
+  domainsProblem,
+  recipientDomains,
   judgeEmail,
   withoutHold,
 } from "./assistant/email-rules"
@@ -268,23 +270,28 @@ function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
   }
 }
 
+/** What the intent stored under `id` holds; undefined when there is none or it cannot be read. */
+function storedPayload(db: DatabaseSync, id: string): Intent | undefined {
+  const row = db
+    .prepare("SELECT payload_json FROM intents WHERE id = ?")
+    .get(id)
+  if (row === undefined) return undefined
+  const checked = check(JSON.parse(String(row["payload_json"])))
+  return checked.ok ? checked.intent : undefined
+}
+
 /** Whether `next`, a messages.send, names the same conversation, recipient and service as intent `id`. */
 function sameRecipient(
   db: DatabaseSync,
   id: string,
   next: Extract<Intent, { kind: "messages.send" }>
 ): boolean {
-  const row = db
-    .prepare("SELECT payload_json FROM intents WHERE id = ?")
-    .get(id)
-  if (row === undefined) return false
-  const before = check(JSON.parse(String(row["payload_json"])))
+  const before = storedPayload(db, id)
   return (
-    before.ok &&
-    before.intent.kind === "messages.send" &&
-    before.intent.args.conversation === next.args.conversation &&
-    before.intent.args.to === next.args.to &&
-    before.intent.args.service === next.args.service
+    before?.kind === "messages.send" &&
+    before.args.conversation === next.args.conversation &&
+    before.args.to === next.args.to &&
+    before.args.service === next.args.service
   )
 }
 
@@ -660,6 +667,28 @@ function remoteMode(input: ProposeInput, kind: string): RemoteMode {
     : "each"
 }
 
+/**
+ * How eido counts the domains is the gate's to say, and only on a remote assistant's email: what
+ * the owner approves there becomes a rule, so no caller may word it.
+ */
+function domainsAsCounted(
+  db: DatabaseSync,
+  input: ProposeInput,
+  checked: Checked
+): Checked {
+  if (
+    !checked.ok ||
+    checked.intent.kind !== "email.send" ||
+    checked.intent.recipientDomains === undefined
+  )
+    return checked
+  return input.remote === true &&
+    payloadHash(checked.intent.recipientDomains) ===
+      payloadHash(recipientDomains(db, checked.intent.args))
+    ? checked
+    : { ok: false, errors: ["$.recipientDomains: only the gate sets it"] }
+}
+
 /** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
 export function propose(
   db: DatabaseSync,
@@ -675,7 +704,7 @@ export function propose(
     !("sensitivity" in rawIntent)
       ? { ...rawIntent, sensitivity: "sensitive" }
       : rawIntent
-  const validated = check(intentToValidate)
+  const validated = domainsAsCounted(db, input, check(intentToValidate))
   const checked = validated.ok ? bindConnector(db, validated) : validated
   if (!checked.ok) {
     append(db, {
@@ -995,6 +1024,11 @@ export function editIntent(
     !sameRecipient(db, originalId, checked.intent)
   )
     return refuse("forbidden", ["recipient_changed"])
+  const problem =
+    checked.intent.kind === "email.send"
+      ? domainsProblem(checked.intent, storedPayload(db, originalId))
+      : undefined
+  if (problem !== undefined) return refuse("invalid_payload", [problem])
   // A pending remote proposal stays approval, whatever its kind's own tier says.
   const decision = escalateRemote(
     escalateInjected(

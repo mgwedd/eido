@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest"
 import type { GateAssistantEmailRules } from "@eido/schemas"
-import { setup } from "../test-fixtures"
+import { passkeyApprover, setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
+import { propose } from "../intents"
 import {
   SUGGESTED_EMAIL_RULES,
   checkedEmailRules,
@@ -11,6 +12,7 @@ import {
   looksWeighty,
   plainAddress,
   plainDomain,
+  recipientDomains,
 } from "./email-rules"
 
 let current: Setup | undefined
@@ -150,12 +152,33 @@ describe("judgeEmail", () => {
     )
   }
   const any = { business: "any" } as const
+  /** The owner signs an email that shows example.com as a business; it is not sent. */
+  const confirm = () => {
+    current ??= setup()
+    const { db, policy } = current
+    const args = { to: ["cy@example.com"], subject: "Hi", body: "Hello" }
+    const stored = propose(db, policy, {
+      intent: {
+        kind: "email.send",
+        recipientDomains: recipientDomains(db, args),
+        args,
+      },
+      origin: "reactive",
+      remote: true,
+    })
+    if (!stored.ok) throw new Error(stored.code)
+    passkeyApprover(db)(stored.intentId)
+  }
 
-  it("holds a first email, even to a business, under the suggested rules", () => {
+  it("holds a domain the owner was not shown, then a first email to an address there", () => {
+    expect(judge({})).toEqual({ go: false, hold: "first_domain" })
+    expect(judge(any)).toEqual({ go: false, hold: "first_domain" })
+    confirm()
     expect(judge({})).toEqual({ go: false, hold: "first_email" })
   })
 
   it("lets a business address go when the owner asked for any", () => {
+    confirm()
     expect(judge(any)).toEqual({ go: true, rule: "business" })
     expect(judge({ business: "ask" })).toEqual({
       go: false,
@@ -166,6 +189,7 @@ describe("judgeEmail", () => {
   it.each(["to", "cc", "bcc"] as const)(
     "holds the whole email for one personal address in %s",
     (field) => {
+      confirm()
       expect(
         judge(any, {
           [field]: ["ada@example.com", "eve@gmail.com"].slice(
@@ -191,7 +215,7 @@ describe("judgeEmail", () => {
     })
     expect(
       judge({ allow: ["ada@example.com"] }, { to: ["ada+x@example.com"] })
-    ).toEqual({ go: false, hold: "first_email" })
+    ).toEqual({ go: false, hold: "first_domain" })
   })
 
   it.each([
@@ -225,16 +249,16 @@ describe("judgeEmail", () => {
   it("matches a listed domain exactly, never a subdomain, a parent or a look-alike", () => {
     const rules = { allow: ["example.com"] }
     expect(judge(rules)).toEqual({ go: true, rule: "listed" })
-    for (const domain of [
-      "mail.example.com",
-      "example.com.evil.net",
-      "notexample.com",
-      "examp1e.com",
-      "example.co",
-    ])
+    for (const [domain, hold] of [
+      ["mail.example.com", "first_domain"],
+      ["example.com.evil.net", "first_domain"],
+      ["notexample.com", "first_domain"],
+      ["examp1e.com", "lookalike"],
+      ["example.co", "lookalike"],
+    ] as const)
       expect(judge(rules, { to: [`ada@${domain}`] })).toEqual({
         go: false,
-        hold: "first_email",
+        hold,
       })
   })
 
@@ -293,6 +317,7 @@ describe("judgeEmail", () => {
   })
 
   it("holds an email to more than five people, and one from a saved draft", () => {
+    confirm()
     const to = Array.from({ length: 6 }, (_, i) => `p${String(i)}@example.com`)
     expect(judge(any, { to })).toEqual({ go: false, hold: "many_recipients" })
     expect(judge(any, { to: to.slice(1) })).toEqual({

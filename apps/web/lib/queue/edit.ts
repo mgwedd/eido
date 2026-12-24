@@ -1,5 +1,6 @@
 import type { GateEditRequest } from "@eido/schemas"
 import { mailAccountValue, parseMailAccount } from "@/lib/queue/mail-account"
+import { recipientDomains, stillUsed } from "@/lib/queue/recipient-domains"
 
 export type EditField = {
   key: string
@@ -10,7 +11,8 @@ export type EditField = {
    * "date" is a calendar date (yyyy-mm-dd), "toggle" is a boolean switch ("true" or "false"),
    * "when" is the Things schedule (today, this evening, someday or a date), "checklist" is a list
    * of to-do items whose value is a JSON array of strings (empty text for none), "filename" is
-   * the last segment of a path and "choice" is one of the options its `source` lists.
+   * the last segment of a path, "choice" is one of the options its `source` lists and "domain" is
+   * how eido counts one domain the email goes to: "business" or "personal".
    */
   type:
     | "text"
@@ -24,6 +26,7 @@ export type EditField = {
     | "checklist"
     | "filename"
     | "choice"
+    | "domain"
   /**
    * What a "choice" lists: the writable Apple calendars, the Apple reminder lists, the folders of
    * the approved file root named by `root`, or the accounts eido can send mail from. A calendar or
@@ -34,7 +37,7 @@ export type EditField = {
   /** The approved file root a "folders" choice lists, from the payload's `root`. */
   root?: string
   /** Fields that share a group sit together under one legend, for example "When". */
-  group?: "When"
+  group?: "When" | "How Eido counts each domain"
   /** The payload may leave it out: the form still offers it, empty, so the owner can add it. */
   optional?: boolean
   /** A "when" field that also offers This evening: only a to-do or project being added can take it. */
@@ -302,6 +305,24 @@ function initialValue(
   }
 }
 
+const DOMAIN_KEY = "domain:"
+
+/** One choice for each domain on the card. A mail provider has none: it is always personal. */
+const domainFields = (whole: Record<string, unknown>): EditField[] =>
+  recipientDomains(whole["recipientDomains"]).flatMap(({ domain, kind }) =>
+    kind === "provider"
+      ? []
+      : [
+          {
+            key: `${DOMAIN_KEY}${domain}`,
+            label: domain,
+            type: "domain",
+            group: "How Eido counts each domain",
+            initial: kind,
+          },
+        ]
+  )
+
 /**
  * The fields the owner can change before approving: the kind's designed fields that the payload
  * carries, and its optional ones even when the payload left them out. Empty for a kind with no
@@ -310,7 +331,7 @@ function initialValue(
 export function editableFields(payload: string): EditField[] {
   const parsed = parse(payload)
   if (parsed === undefined) return []
-  return (FORMS[parsed.kind] ?? []).flatMap((spec) => {
+  const fields = (FORMS[parsed.kind] ?? []).flatMap((spec): EditField[] => {
     const initial =
       spec.source === "mailAccounts"
         ? mailAccountValue(parsed.whole["connector"], parsed.whole["from"])
@@ -323,6 +344,15 @@ export function editableFields(payload: string): EditField[] {
       ? [{ ...spec, initial, root }]
       : []
   })
+  // Right after the recipients they are about.
+  const at = fields.findIndex((field) => field.key === SUBJECT.key)
+  return at === -1
+    ? fields
+    : [
+        ...fields.slice(0, at),
+        ...domainFields(parsed.whole),
+        ...fields.slice(at),
+      ]
 }
 
 function splitList(text: string): string[] {
@@ -397,7 +427,8 @@ const removedWhenEmpty = (field: EditField) =>
  * The whole edited intent: the original payload with the changed values in place. A field left as
  * it was keeps its original value exactly, and what the form does not show (the connector, the
  * sensitivity mark, ids, hashes, flags) is kept as it was. Another From account sets the connector
- * and the address together. Switching All day rewrites Starts and Ends too, so
+ * and the address together. How eido counts a domain stays only while the email goes there: one
+ * the owner types here was not on the card, so it carries no answer. Switching All day rewrites Starts and Ends too, so
  * the pair stays a valid all-day or timed event. Emptying an optional field removes it.
  */
 export function buildEditedIntent(
@@ -420,7 +451,7 @@ export function buildEditedIntent(
     const text = values[field.key] ?? field.initial
     const rewrite =
       text !== field.initial || (field.followsAllDay === true && allDayChanged)
-    if (!rewrite) continue
+    if (!rewrite || field.type === "domain") continue
     if (field.source === "mailAccounts") {
       account = parseMailAccount(text)
       continue
@@ -428,7 +459,19 @@ export function buildEditedIntent(
     if (text === "" && removedWhenEmpty(field)) delete args[field.key]
     else args[field.key] = convert(field, text, { args: parsed.args, allDay })
   }
-  return { ...parsed.whole, ...account, args }
+  if (parsed.whole["recipientDomains"] === undefined)
+    return { ...parsed.whole, ...account, args }
+  const domains = stillUsed(
+    recipientDomains(parsed.whole["recipientDomains"]),
+    args
+  ).map((entry) => {
+    const picked = values[`${DOMAIN_KEY}${entry.domain}`]
+    return entry.kind !== "provider" &&
+      (picked === "business" || picked === "personal")
+      ? { ...entry, kind: picked }
+      : entry
+  })
+  return { ...parsed.whole, ...account, recipientDomains: domains, args }
 }
 
 /** True when the field's value differs from what the card shows. */

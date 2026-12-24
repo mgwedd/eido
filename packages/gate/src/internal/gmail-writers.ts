@@ -446,13 +446,15 @@ function mailIntent(
       subject,
       body,
     }
-    const intent: Intent =
+    const domains = domainsIn(mail.headers.get(DOMAINS_HEADER.toLowerCase()))
+    const intent: unknown =
       kind === "email.draft"
         ? { kind, ...on(connector), args: common }
         : {
             kind,
             ...on(connector),
             ...(from === undefined ? {} : { from }),
+            ...(domains === undefined ? {} : { recipientDomains: domains }),
             args: {
               ...common,
               ...(typeof id === "string" ? { draftId: id } : {}),
@@ -464,6 +466,28 @@ function mailIntent(
   })
 }
 
+type RecipientDomains = Extract<
+  Intent,
+  { kind: "email.send" }
+>["recipientDomains"]
+
+/**
+ * How eido counts each domain, carried so the executor reads back exactly what was signed. Like
+ * the body length it stops at the transport, which writes the message Gmail gets anew.
+ */
+const DOMAINS_HEADER = "X-Eido-Recipient-Domains"
+
+const domainsIn = (header: unknown) =>
+  typeof header !== "string"
+    ? undefined
+    : header
+        .split(/\s+/)
+        .filter((entry) => entry !== "")
+        .map((entry) => {
+          const [domain, kind] = entry.split("=")
+          return { domain, kind }
+        })
+
 async function rawMessage(
   args: {
     to: string[]
@@ -472,7 +496,8 @@ async function rawMessage(
     subject: string
     body: string
   },
-  from?: string
+  from?: string,
+  domains?: RecipientDomains
 ): Promise<string> {
   const composer = new MailComposer({
     ...(from === undefined ? {} : { from }),
@@ -486,6 +511,16 @@ async function rawMessage(
         key: "X-Eido-Body-Length",
         value: String(Array.from(args.body).length),
       },
+      ...(domains === undefined
+        ? []
+        : [
+            {
+              key: DOMAINS_HEADER,
+              value: domains
+                .map(({ domain, kind }) => `${domain}=${kind}`)
+                .join(" "),
+            },
+          ]),
     ],
     disableFileAccess: true,
     disableUrlAccess: true,
@@ -516,7 +551,11 @@ export const gmailSendWriter = {
   kind: "email.send",
   async buildRequest(intent) {
     if (intent.kind !== "email.send") throw new Error("wrong intent kind")
-    const raw = await rawMessage(intent.args, intent.from)
+    const raw = await rawMessage(
+      intent.args,
+      intent.from,
+      intent.recipientDomains
+    )
     return {
       method: "POST",
       url: `https://${GMAIL_HOST}${intent.args.draftId === undefined ? GMAIL_SEND_PATH : GMAIL_DRAFT_SEND_PATH}`,

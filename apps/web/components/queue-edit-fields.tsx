@@ -25,9 +25,12 @@ import {
   choiceNoun,
   shownOptions,
 } from "@/lib/queue/edit-choices"
+import { DOMAIN_LABELS } from "@/lib/queue/recipient-domains"
 
 /** A changed field gets the confirm colour's border, the design's blue outline. */
 const CHANGED = "data-[changed=true]:border-confirm-foreground"
+const SELECT =
+  "w-full [&_select]:min-h-11 [&_select]:data-[changed=true]:border-confirm-foreground"
 /** The same outline around a control made of several parts. */
 const CHANGED_BOX =
   "rounded-lg border border-transparent data-[changed=true]:border-confirm-foreground"
@@ -74,7 +77,7 @@ function ChoiceControl({
         value={value}
         disabled={disabled || load.status !== "ready"}
         data-changed={changed}
-        className="w-full [&_select]:min-h-11 [&_select]:data-[changed=true]:border-confirm-foreground"
+        className={SELECT}
         onChange={(event) => onChange(event.target.value)}
       >
         {options.map((option) => (
@@ -357,6 +360,20 @@ function FieldControl(props: ControlProps) {
       )
     case "choice":
       return <ChoiceControl {...props} />
+    case "domain":
+      return (
+        <NativeSelect
+          {...shared}
+          className={SELECT}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {(["business", "personal"] as const).map((kind) => (
+            <NativeSelectOption key={kind} value={kind}>
+              {DOMAIN_LABELS[kind]}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      )
     case "when":
       return <WhenControl {...props} />
     case "tags":
@@ -440,7 +457,11 @@ export function QueueEditField({
   const shown: EditField = dateOnly ? { ...field, type: "date" } : field
   return (
     <Field>
-      <FieldLabel id={`${id}-label`} htmlFor={id}>
+      <FieldLabel
+        id={`${id}-label`}
+        htmlFor={id}
+        className={field.type === "domain" ? "break-all" : undefined}
+      >
         {field.label}
       </FieldLabel>
       <FieldControl

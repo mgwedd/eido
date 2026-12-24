@@ -85,10 +85,15 @@ export function EmailRulesEditor({
               id={`${id}-business-warning`}
               className="text-sm text-status-warn"
             >
-              Anyone can set up a business address, so this is the least safe
-              choice.
+              This lets an email go to anyone at a business you&apos;ve
+              confirmed, so it&apos;s the least safe choice.
             </p>
           ) : null}
+          <FieldDescription>
+            A domain Eido hasn&apos;t shown you waits. The first email there
+            says whether Eido counts it as business or personal, and you can
+            change that before you approve.
+          </FieldDescription>
         </Field>
         <Field orientation="horizontal" className="min-h-11">
           <FieldLabel htmlFor={`${id}-sensitive`}>

@@ -25,6 +25,24 @@
       "maxLength": 254,
       "description": "The address it is sent from. The gate sets it on an email a remote assistant proposed, so the owner signs the sender too, and the gate refuses to send from any other address. Leave it out otherwise."
     },
+    "recipientDomains": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "domain": { "type": "string", "minLength": 3, "maxLength": 253 },
+          "kind": {
+            "type": "string",
+            "enum": ["business", "personal", "provider"],
+            "description": "`provider` is a mail provider, or a name eido cannot read: always personal, and the owner cannot change it."
+          }
+        },
+        "required": ["domain", "kind"],
+        "additionalProperties": false
+      },
+      "description": "How eido counts each domain the email goes to. The gate sets it on an email a remote assistant proposed, so the owner sees it, can correct it, and signs it with the email. Leave it out otherwise."
+    },
     "args": {
       "type": "object",
       "properties": {

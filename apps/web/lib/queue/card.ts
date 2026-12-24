@@ -1,6 +1,7 @@
 import type { GateIntentHistory, GateRejectReason } from "@eido/schemas"
 import { mailAccountLabel } from "@/lib/connectors"
 import type { ChoiceSource } from "@/lib/queue/edit"
+import { DOMAIN_LABELS, recipientDomains } from "@/lib/queue/recipient-domains"
 import { describeKind, kindAction } from "@/lib/today"
 
 export type CardField = {
@@ -27,8 +28,13 @@ export type CardView = {
 
 type Args = Readonly<Record<string, unknown>>
 
-/** The parts of an intent payload the card shows; `from` and `connector` stand beside `args`. */
-type Payload = { args: Args; connector?: unknown; from?: unknown }
+/** The parts of an intent payload the card shows; all but `args` stand beside it. */
+type Payload = {
+  args: Args
+  connector?: unknown
+  from?: unknown
+  recipientDomains?: unknown
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -46,6 +52,7 @@ function parsePayload(payload: string): Payload | undefined {
     args: isRecord(parsed["args"]) ? parsed["args"] : {},
     connector: parsed["connector"],
     from: parsed["from"],
+    recipientDomains: parsed["recipientDomains"],
   }
 }
 
@@ -336,9 +343,19 @@ function fromField(kind: string, payload: Payload): CardField[] {
   return value === "" ? [] : [{ label: "From", value }]
 }
 
+/** Who an email goes to: how Eido counts their domains is shown right after these. */
+const RECIPIENTS = ["to", "cc", "bcc"]
+
+/** One row for each domain an email from Claude goes to, with how Eido counts it. */
+const domainFields = (payload: Payload): CardField[] =>
+  recipientDomains(payload.recipientDomains).map(({ domain, kind }) => ({
+    label: "Domain",
+    value: `${domain}: ${DOMAIN_LABELS[kind]}`,
+  }))
+
 /**
  * The card as a pure function of the stored payload text: a fixed title per kind, the account an
- * email is from, and one labelled field per payload argument. Nothing is interpreted as markup and
+ * email is from, and how Eido counts each domain it goes to, and one labelled field per payload argument. Nothing is interpreted as markup and
  * no argument is hidden (apart from message hashes), so what is shown is what is signed.
  * Returns undefined when the payload cannot be read, so the card has no Approve.
  */
@@ -358,24 +375,28 @@ export function buildCard(
   })
   const id = args["id"]
   const todoId = isThings(kind) && typeof id === "string" ? id : undefined
+  const field = (key: string): CardField => {
+    const source = SOURCES[key]
+    const remark = passedRemark(kind, key, args[key], now)
+    return {
+      label: labelFor(kind, key),
+      value: fieldText(kind, key, args),
+      ...(BLOCK_FIELDS.has(key) ? { block: true } : {}),
+      ...(source ? { source } : {}),
+      ...(key === "id" && todoId !== undefined ? { todo: true } : {}),
+      ...(remark === undefined ? {} : { remark }),
+    }
+  }
   return {
     heading: describeKind(kind),
     title: titleFor(kind, args),
     ...(todoId === undefined ? {} : { todoId }),
-    fields: fromField(kind, parsed).concat(
-      keys.map((key) => {
-        const source = SOURCES[key]
-        const remark = passedRemark(kind, key, args[key], now)
-        return {
-          label: labelFor(kind, key),
-          value: fieldText(kind, key, args),
-          ...(BLOCK_FIELDS.has(key) ? { block: true } : {}),
-          ...(source ? { source } : {}),
-          ...(key === "id" && todoId !== undefined ? { todo: true } : {}),
-          ...(remark === undefined ? {} : { remark }),
-        }
-      })
-    ),
+    fields: [
+      ...fromField(kind, parsed),
+      ...keys.filter((key) => RECIPIENTS.includes(key)).map(field),
+      ...domainFields(parsed),
+      ...keys.filter((key) => !RECIPIENTS.includes(key)).map(field),
+    ],
   }
 }
 

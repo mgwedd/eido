@@ -9,6 +9,7 @@ import type { SensitivityConfig } from "../sensitivity"
 // address, a domain or a text the gate is unsure about waits for the owner.
 
 type EmailSend = Extract<Intent, { kind: "email.send" }>
+type RecipientDomain = NonNullable<EmailSend["recipientDomains"]>[number]
 
 /** The signed rule that let an email go; the audit row names it. */
 export type EmailRule = "listed" | "known_address" | "business"
@@ -19,6 +20,7 @@ export type EmailHold =
   | "personal"
   | "lookalike"
   | "business_ask"
+  | "first_domain"
   | "first_email"
   | "secret"
   | "link"
@@ -245,6 +247,103 @@ export function approvedRecipients(db: DatabaseSync): ReadonlySet<string> {
   return known
 }
 
+/** The stored email.send an owner's passkey approved, or undefined when it cannot be read. */
+const emailOf = (row: Record<string, unknown> | undefined) => {
+  if (row === undefined) return undefined
+  const checked = validateIntent(JSON.parse(String(row["payload_json"])))
+  return checked.ok && checked.value.kind === "email.send"
+    ? checked.value
+    : undefined
+}
+
+const kindIn = (email: EmailSend | undefined, domain: string) =>
+  email?.recipientDomains?.find((entry) => entry.domain === domain)?.kind
+
+/**
+ * What the owner made of each domain: the one the emails they approved with their passkey showed
+ * them, corrected or not. There is no other list, so nothing but a signature adds to it.
+ *
+ * A domain they marked personal stays so until they change it back themselves. An older card that
+ * still says business does not, since they may not have looked at that line again.
+ */
+export function confirmedDomains(
+  db: DatabaseSync
+): ReadonlyMap<string, "business" | "personal"> {
+  const rows = db
+    .prepare(
+      `SELECT i.payload_json, i.edited_from FROM intents i JOIN approvals a ON a.intent_id = i.id
+       WHERE i.kind = 'email.send' AND i.tier = 'approval' AND a.decision = 'approved' AND a.bundle_hash = i.payload_hash
+       ORDER BY a.decided_at, a.rowid`
+    )
+    .all()
+  const editedFrom = db.prepare(
+    "SELECT payload_json, edited_from FROM intents WHERE id = ?"
+  )
+  const changedFromPersonal = (from: unknown, domain: string): boolean => {
+    for (let id = from; typeof id === "string";) {
+      const row = editedFrom.get(id)
+      if (kindIn(emailOf(row), domain) === "personal") return true
+      id = row?.["edited_from"]
+    }
+    return false
+  }
+  const confirmed = new Map<string, "business" | "personal">()
+  for (const row of rows)
+    for (const { domain, kind } of emailOf(row)?.recipientDomains ?? []) {
+      if (kind === "provider" || isPersonalDomain(domain)) continue
+      if (
+        kind === "business" &&
+        confirmed.get(domain) === "personal" &&
+        !changedFromPersonal(row["edited_from"], domain)
+      )
+        continue
+      confirmed.set(domain, kind)
+    }
+  return confirmed
+}
+
+/** Every domain an email goes to, each once, with how eido counts it now. */
+export function recipientDomains(
+  db: DatabaseSync,
+  args: EmailSend["args"]
+): RecipientDomain[] {
+  const confirmed = confirmedDomains(db)
+  return [...new Set(recipientsOf(args).map(domainOf))].map((domain) => ({
+    domain,
+    kind: isPersonalDomain(domain)
+      ? "provider"
+      : (confirmed.get(domain) ?? "business"),
+  }))
+}
+
+/**
+ * What is wrong with the domains of an email the owner edited, if anything: each has to be one
+ * the card showed and the email still goes to, and a mail provider stays one, whatever they pick.
+ */
+export function domainsProblem(
+  edited: EmailSend,
+  original: Intent | undefined
+): string | undefined {
+  const entries = edited.recipientDomains ?? []
+  const shown = new Set(
+    original?.kind === "email.send"
+      ? original.recipientDomains?.map((entry) => entry.domain)
+      : []
+  )
+  const used = new Set(recipientsOf(edited.args).map(domainOf))
+  if (new Set(entries.map((entry) => entry.domain)).size !== entries.length)
+    return "a domain is listed twice"
+  for (const { domain, kind } of entries) {
+    if (!used.has(domain) || !shown.has(domain))
+      return `${domain} was not among the domains shown`
+    if ((kind === "provider") !== isPersonalDomain(domain))
+      return isPersonalDomain(domain)
+        ? `${domain} cannot count as a business: anyone can have an address there`
+        : `${domain} is not a mail provider`
+  }
+  return undefined
+}
+
 /**
  * What the owner already decided about an email like this one: they turned down or changed one to
  * the same people with the same subject, or the same email was sent, or may have been. Whichever
@@ -327,7 +426,8 @@ type Judged = { rule: EmailRule } | { hold: EmailHold }
 function judge(
   address: string,
   rules: GateAssistantEmailRules,
-  known: ReadonlySet<string>
+  known: ReadonlySet<string>,
+  confirmed: ReturnType<typeof confirmedDomains>
 ): Judged {
   // An address the gate cannot read is one it cannot place.
   if (plainAddress(address) === undefined) return { hold: "personal" }
@@ -342,15 +442,20 @@ function judge(
     return { hold: "listed_ask" }
   const allow = new Set(rules.allow.map((entry) => entry.toLowerCase()))
   if (allow.has(address)) return { rule: "listed" }
-  if (isPersonalDomain(domain)) return { hold: "personal" }
+  // The owner's own correction wins over a domain they listed.
+  if (isPersonalDomain(domain) || confirmed.get(domain) === "personal")
+    return { hold: "personal" }
   if (allow.has(domain)) return { rule: "listed" }
   if (rules.business === "ask") return { hold: "business_ask" }
-  if (known.has(address)) return { rule: "known_address" }
-  if (rules.business === "known_address") return { hold: "first_email" }
-  const knownDomains = [...known].map(domainOf)
+  const isConfirmed = confirmed.has(domain)
+  if (isConfirmed && known.has(address)) return { rule: "known_address" }
+  const knownDomains = [...[...known].map(domainOf), ...confirmed.keys()]
   const listed = [...allow, ...ask].filter((entry) => !entry.includes("@"))
   if (looksLike(domain, [...PERSONAL_DOMAINS, ...knownDomains, ...listed]))
     return { hold: "lookalike" }
+  // eido only guesses that a domain it does not know is a business, so the owner sees it first.
+  if (!isConfirmed) return { hold: "first_domain" }
+  if (rules.business === "known_address") return { hold: "first_email" }
   return { rule: "business" }
 }
 
@@ -372,9 +477,10 @@ export function judgeEmail(
     return { go: false, hold: "personal" }
   const text = `${intent.args.subject}\n${intent.args.body}`
   const known = approvedRecipients(db)
+  const confirmed = confirmedDomains(db)
   let widest = 0
   for (const address of recipients) {
-    const judged = judge(address, rules, known)
+    const judged = judge(address, rules, known, confirmed)
     if ("hold" in judged) return { go: false, hold: judged.hold }
     widest = Math.max(widest, WIDTH.indexOf(judged.rule))
   }
@@ -426,6 +532,8 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
   lookalike:
     "Someone it goes to has a domain that looks like another one you know.",
   business_ask: "Your rules ask for every business address.",
+  first_domain:
+    "Eido hasn't asked you about a domain it goes to before. Check that business or personal is right for each one, and choose Edit if it isn't. Eido keeps your answer when you approve.",
   first_email:
     "You haven't approved a new email to someone it goes to before. Once this one is sent, later emails to the business addresses in To may go without asking.",
   secret: "The text may hold a password, a code or an account number.",
