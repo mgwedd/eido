@@ -11,7 +11,9 @@ process.env["NEXT_TELEMETRY_DISABLED"] = "1"
 // reloads when opened at https://<host>.ts.net:8443. Only the hostname is matched, not the port.
 const tailnetHost = process.env["EIDO_TAILNET_HOST"]
 
-// About on the Settings page: the package version and the build id (the git commit). Without git no id is baked in and the page omits the row.
+// About on the Settings page: the package version and the build id (the git commit). Without git no
+// id is baked in and the page omits the row. The stack's web names the commit it was started from
+// instead (EIDO_RUNNING_COMMIT, lib/settings.ts): a build from turbo's cache bakes in an older one.
 function buildId(): string {
   try {
     return execFileSync("git", ["rev-parse", "--short=12", "HEAD"], {

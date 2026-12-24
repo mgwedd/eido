@@ -147,15 +147,20 @@ export function chainReason(status: ChainStatus): string | null {
 
 export type AboutInfo = { version: string; buildId: string | null }
 
-/** Version and build id baked in at build time by next.config.ts; the build id is absent when none was available. */
+/**
+ * The version baked in by next.config.ts, and the commit that runs: `runningCommit`, which the
+ * stack recorded when it started this process, else the one baked in at build time. The baked one
+ * can be old, since a build whose files did not change comes from turbo's cache. Null for neither.
+ */
 export function aboutInfo(
   env: Readonly<Record<string, string | undefined>> = {
     NEXT_PUBLIC_APP_VERSION: process.env.NEXT_PUBLIC_APP_VERSION,
     NEXT_PUBLIC_BUILD_ID: process.env.NEXT_PUBLIC_BUILD_ID,
-  }
+  },
+  runningCommit?: string
 ): AboutInfo | null {
   const version = env["NEXT_PUBLIC_APP_VERSION"]
   if (!version) return null
-  const buildId = env["NEXT_PUBLIC_BUILD_ID"]
+  const buildId = runningCommit?.slice(0, 12) || env["NEXT_PUBLIC_BUILD_ID"]
   return { version, buildId: buildId ? buildId : null }
 }

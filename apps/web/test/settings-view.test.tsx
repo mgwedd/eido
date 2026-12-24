@@ -84,11 +84,11 @@ const healthy: Routes = {
   "/api/core/entities": ok({ entities: [household] }),
 }
 
-async function render() {
+async function render(runningCommit?: string) {
   await act(async () => {
     root.render(
       <ThemeProvider>
-        <SettingsView />
+        <SettingsView runningCommit={runningCommit} />
       </ThemeProvider>
     )
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -333,6 +333,13 @@ test("about shows the build's version and id", async () => {
   await render()
   expect(text()).toContain("9.9.9")
   expect(text()).toContain("deadbeef0001")
+})
+
+test("about shows the commit the stack started, not an older one baked into the build", async () => {
+  gate(healthy)
+  await render("0123456789abcdef0123456789abcdef01234567")
+  expect(text()).toContain("0123456789ab")
+  expect(text()).not.toContain("deadbeef0001")
 })
 
 test("no control edits permissions; the passkey controls are Revoke and Add", async () => {

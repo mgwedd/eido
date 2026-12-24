@@ -87,6 +87,7 @@ const FLAG_KEYS: ReadonlySet<string> = new Set([
   "EIDO_GATE_SIMPLEFIN",
   "EIDO_DEV_VAULT",
   "EIDO_FILES_SYNC",
+  "EIDO_UPDATE_CHECK",
 ])
 
 /** Settings core reads as one inline JSON object (not a path); core checks the object's fields. */
