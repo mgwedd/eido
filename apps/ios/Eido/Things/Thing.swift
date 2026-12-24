@@ -6,7 +6,7 @@ enum ThingKind: String, CaseIterable, Sendable {
     case day, waiting, bills, replies
     case documents, document, money, done, chats
     case clean, connections
-    case you, devices, look, health, recovery
+    case you, devices, look, setup, update, health, recovery
 }
 
 enum ThingGroup: String, CaseIterable, Sendable {
@@ -71,9 +71,15 @@ struct Thing: Identifiable, Sendable {
         Thing(kind: .look, title: "Look and alerts", group: .settings, symbol: "paintpalette",
               phrases: ["settings", "look", "alerts", "notifications", "look and alerts"],
               words: "theme dark light notifications settings"),
+        Thing(kind: .setup, title: "Set up eido", group: .settings, symbol: "checklist",
+              phrases: ["set up eido", "set up", "setup", "finish setup", "what's left to set up"],
+              words: "guide steps start features turn on", opensFull: true),
+        Thing(kind: .update, title: "Update eido", group: .settings, symbol: "arrow.down.circle",
+              phrases: ["update eido", "update", "updates", "is there an update", "what's new"],
+              words: "new version install upgrade", opensFull: true),
         Thing(kind: .health, title: "Is eido healthy", group: .settings, symbol: "waveform.path.ecg",
               phrases: ["health", "status", "is eido healthy", "is eido ok"],
-              words: "status backup version running"),
+              words: "status doctor problems backup record running"),
         Thing(kind: .recovery, title: "Recovery", group: .settings, symbol: "lifepreserver",
               phrases: ["recovery", "recovery key"],
               words: "recovery key lost cancel"),

@@ -41,7 +41,8 @@ final class PictureTests: XCTestCase {
         for (title, name) in [("Bills and dates", "bills"), ("Replies you owe", "replies"), ("Documents", "documents"),
                               ("Money", "money"), ("Past chats", "chats"), ("You and your accounts", "you"),
                               ("Passkeys and devices", "devices"), ("Look and alerts", "look"),
-                              ("Is eido healthy", "health"), ("Recovery", "recovery")] {
+                              ("Set up eido", "guide"), ("Update eido", "update"), ("Is eido healthy", "health"),
+                              ("Recovery", "recovery")] {
             demo.open(title)
             keep(name)
         }

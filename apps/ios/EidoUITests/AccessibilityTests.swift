@@ -10,7 +10,8 @@ final class AccessibilityTests: XCTestCase {
         let demo = DemoApp.launch(.light)
         demo.enter()
         try audit("chat", demo)
-        for title in ["Waiting for you", "Bills and dates", "What eido did", "Clean a text", "Connections", "Look and alerts"] {
+        for title in ["Waiting for you", "Bills and dates", "What eido did", "Clean a text", "Connections", "Look and alerts",
+                      "Set up eido", "Update eido", "Is eido healthy"] {
             demo.open(title)
             try audit(title, demo)
         }

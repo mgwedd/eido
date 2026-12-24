@@ -37,6 +37,8 @@ struct ThingView: View {
         case .you: YouCard(session: session)
         case .devices: DevicesCard(session: session)
         case .look: LookCard(session: session)
+        case .setup: SetupCard(session: session, feature: ref.params["feature"], size: size)
+        case .update: UpdateCard(session: session, size: size)
         case .health: HealthCard(session: session)
         case .recovery: RecoveryCard(session: session)
         }

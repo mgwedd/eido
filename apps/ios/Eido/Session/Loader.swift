@@ -98,6 +98,8 @@ final class Loader<Value> {
 /// Shows what a `Loader` holds: the answer, the wait, or why there is none and a way to try again.
 struct Loaded<Value, Content: View>: View {
     let loader: Loader<Value>
+    /// Said in place of a problem while the Mac is expected to be away for a moment.
+    var awayNote: String?
     @ViewBuilder let content: (Value) -> Content
 
     var body: some View {
@@ -107,7 +109,9 @@ struct Loaded<Value, Content: View>: View {
             } else if loader.problem == nil {
                 LoadingNote(isSlow: loader.isSlow)
             }
-            if let problem = loader.problem {
+            if let awayNote, loader.value != nil, loader.problem != nil {
+                Text(verbatim: awayNote).modifier(Aside())
+            } else if let problem = loader.problem {
                 ProblemNote(text: message(problem), action: ("Try again", { Task { await loader.refresh() } }))
             }
         }

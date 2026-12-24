@@ -45,6 +45,8 @@ struct CheckedControl: Equatable, Sendable {
     let nonce: String
     let payloadHash: String
     let payload: JSONValue
+    /// The payload exactly as the gate wrote it, for a route that takes it back.
+    let payloadText: String
     let challenge: String
 
     /// Throws `ControlProblem.different` when the gate prepared anything else than `expected`.
@@ -62,6 +64,7 @@ struct CheckedControl: Equatable, Sendable {
         nonce = prepared.nonce
         payloadHash = hash
         self.payload = payload
+        payloadText = prepared.payload
         self.challenge = challenge
     }
 }

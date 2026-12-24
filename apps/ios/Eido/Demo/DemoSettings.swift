@@ -1,6 +1,6 @@
 import Foundation
 
-/// The demo's owner, devices, health and recovery. Edits are kept for as long as the demo is open.
+/// The demo's owner, devices and recovery. Edits are kept for as long as the demo is open.
 enum DemoSettings {
     struct State {
         var profile: [String: JSONValue]
@@ -47,7 +47,6 @@ enum DemoSettings {
         if let reply = you(request, &world) { return reply }
         if let reply = businesses(request, &world) { return reply }
         if let reply = devices(request, &world) { return reply }
-        if let reply = health(request, world) { return reply }
         return recovery(request, &world)
     }
 
@@ -165,27 +164,6 @@ enum DemoSettings {
 
     private static func keyList(_ world: DemoWorld) -> JSONValue {
         ["passkeys": .array(world.settings.keys.map { .object($0) })]
-    }
-
-    // MARK: Health
-
-    private static func health(_ request: DemoRequest, _ world: DemoWorld) -> DemoReply? {
-        if request.matches("GET", "/api/gate/admin/stack") {
-            let parts: [JSONValue] = ["gate", "web", "core", "llama"].map { (name: String) -> JSONValue in
-                ["name": .string(name), "state": "running", "controllable": .bool(name == "core" || name == "llama")]
-            }
-            return .ok(["supervisor": "available", "jobs": ["processes": .array(parts), "tasks": []]])
-        }
-        if request.matches("GET", "/api/gate/admin/doctor") {
-            let passed: [JSONValue] = ["node", "dependencies", "tailscale", "keychain", "vault", "llama-health", "disk"]
-                .map { (id: String) -> JSONValue in ["id": .string(id), "status": "ok", "summary": "Fine"] }
-            return .ok(["checks": .array(passed)])
-        }
-        if request.matches("GET", "/api/gate/backup/status") {
-            return .ok(["status": "fresh", "lastSuccess": demoStamp(world.now.addingTimeInterval(-9 * 3600))])
-        }
-        if request.matches("GET", "/api/gate/audit/chain") { return .ok(["ok": true, "rows": 4213]) }
-        return nil
     }
 
     // MARK: Recovery

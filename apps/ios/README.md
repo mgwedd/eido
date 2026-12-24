@@ -12,7 +12,8 @@ What is in this version:
 - Voice Ask: tap Talk, ask out loud, hear the answer, and keep talking hands-free until you tap Stop (see Voice).
 - Cards: a shortcut, the Everything list or a plain phrase ("what's waiting") opens a card without asking the model. `Things/Thing.swift` is the list of them, with the names, groups, order and phrases the web app uses. A card can also open over the chat at full size.
 - Approvals: a proposal is shown in full, as the message, event or change it is, and is approved with Face ID, turned down, or edited. Up to ten of your own plans can be approved together with one Face ID (see Approving).
-- Your day, bills and dates, replies you owe, documents, transactions, past chats, what eido did (with undo, try again and settle), the text cleaner, connections, profile, devices, alerts, health and recovery are cards too.
+- Your day, bills and dates, replies you owe, documents, transactions, past chats, what eido did (with undo, try again and settle), the text cleaner, connections, profile, devices, alerts and recovery are cards too.
+- Setup, updates and health: the guided setup, installing a new version of eido on the Mac with Face ID, and what is wrong with its one next step, all in the Mac's own words (see Setup, updates and health).
 - The demo: "Try the demo" on the setup screen opens the whole app on made-up data, answered inside the app by `Demo/DemoServer.swift`. It connects to nothing, says it is a demo on the chat, and drops its data when you leave.
 - Push notifications: the app registers with APNs, tells the gate its token, and opens the matching card when you tap a notification.
 - Follow-up proposals: an answer that carries follow-ups lists each with its label. "Propose this change" sends the intent to core (`POST /api/core/intents`), which decides whether it needs approval; the app then shows where it went and opens it: the approval, or the entry in What eido did. Proposing never approves.
@@ -117,6 +118,18 @@ A decision is sent once. When no answer comes back, or a 5xx, the screen says th
 Changes to eido's own settings go through `ControlApproval`: the gate prepares, the phone checks that the prepared change is the one asked for and computes the challenge `["eido.control.v1", purpose, target, id, payloadHash, nonce]` itself, and Face ID signs it.
 
 The three layouts are tested against `packages/schemas/vectors`, the same files the gate and the web app use.
+
+## Setup, updates and health
+
+The steps, checks, words and buttons of these three cards come from the Mac. The app holds no list of its own, so a step added there shows here without a new app.
+
+- **Set up eido** and **Is eido healthy** draw `GET /api/gate/setup`. A step shows what it lets eido or a company read or do beside its button, always. The Mac notices most steps by itself; the card reads again while one waits for that. What was done or left for later is written down on the Mac (`POST /api/gate/setup/records`), so the setup goes on where it stopped.
+- A button opens another card, asks for a repair that is safe to run twice (`POST /api/gate/setup/repairs`), or has eido write a setting (`POST /api/gate/setup/settings`). For a setting, and for starting or stopping a part, the gate wants a Face ID match from the last five minutes. That one is signed as a sign-in and approves nothing.
+- What only the Mac can do is shown with where to do it: a Terminal command, whole and with a copy button, or a pane of System Settings. A link opens only on https and at a site eido's own steps use; any other address is shown as text. A card this app does not have says to open it in eido on the Mac. Secrets are typed on the Mac, never here.
+- **Update eido** draws `GET /api/gate/update`. Install signs one offer: the exact version, the one it replaces, the offer and when it ends, under purpose `policy.set` and target `stack_update:install` (ADR 0024). The app builds that from what is on screen and signs nothing else. It then follows the update. eido is away for about a minute of it, which the card says and does not call an error. If no answer to the approval came back, it says so and looks whether an update started. Only the Mac's answer says that it went in, went back or got stuck.
+- The iPhone app itself updates through the App Store or TestFlight.
+
+The backup and the record of every step come from `GET /api/gate/backup/status` and `GET /api/gate/audit/chain`, and the parts that run from `GET /api/gate/admin/stack`.
 
 ## Wire format
 

@@ -20,15 +20,16 @@ final class OwnerSigner {
         self.origin = origin
     }
 
-    /// `reason` is what the Face ID prompt says.
-    func sign(challenge: String, reason: String) async throws -> DeviceAssertion {
+    /// `reason` is what the Face ID prompt says. A sign-in, which confirms again that the owner is
+    /// there, has a type of its own, so it can never pass for an approval.
+    func sign(challenge: String, reason: String, as type: CeremonyType = .get) async throws -> DeviceAssertion {
         guard !isSigning else { throw Busy() }
         isSigning = true
         defer { isSigning = false }
         guard let spki = WireFormat.spki(x963PublicKey: try signer.publicKey()) else {
             throw DeviceKeyError.keyMissing
         }
-        let ceremony = WireFormat.ceremony(type: .get, challenge: challenge, rpId: origin.rpId, origin: origin)
+        let ceremony = WireFormat.ceremony(type: type, challenge: challenge, rpId: origin.rpId, origin: origin)
         let signature = try await signer.sign(ceremony.signedMessage, reason: reason)
         return DeviceAssertion(
             credentialId: WireFormat.credentialId(spki: spki),

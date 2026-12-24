@@ -1,0 +1,101 @@
+import Foundation
+import Observation
+
+/// The guided setup: what the Mac says is left, and the step this person is at. What was done or left
+/// for later is written down on the Mac, so the card can be closed at any step.
+@MainActor
+@Observable
+final class SetupModel {
+    let loader: Loader<SetupPage>
+    let restart = RestartWait()
+    /// Nil until the Mac answered once.
+    private(set) var walk: SetupWalk?
+    private(set) var isRecording = false
+    private(set) var problem: String?
+    /// Counts the owner's own moves, so the card starts reading again for the step they came to.
+    private(set) var moves = 0
+
+    private let session: Session
+    private let wanted: String?
+
+    init(session: Session, feature: String?) {
+        self.session = session
+        wanted = feature
+        let api = session.gate.api
+        loader = session.loader { try await SetupPage.read(api) }
+    }
+
+    /// The page with its steps, once there is one.
+    private var page: SetupPage? {
+        guard let page = loader.value, !page.isMacAway else { return nil }
+        return page
+    }
+
+    /// The step on screen, or nil for the list.
+    var step: StepAt? { walk?.key.flatMap { page?.step($0) } }
+
+    func read() async {
+        await loader.refresh()
+        guard loader.problem == nil, let page else { return }
+        walk = walk?.taking(page) ?? SetupWalk(page, feature: wanted)
+    }
+
+    /// Reads again while the Mac is away, and while it is the Mac that notices the step is done.
+    func wait(after tries: Int) -> Duration? {
+        if loader.problem == .refused { return nil }
+        if loader.problem == nil, page != nil, step?.step.waitsForMac != true { return nil }
+        return Pace.gentle(tries)
+    }
+
+    // MARK: Moving
+
+    /// Opens what needs this person, or one feature.
+    func open(_ feature: String? = nil) { move { page, _ in SetupWalk(page, feature: feature) } }
+    func next() { move { page, walk in walk.going(.next, in: page) } }
+    func back() { move { page, walk in walk.goingBack(in: page) } }
+
+    private func move(_ to: (SetupPage, SetupWalk) -> SetupWalk) {
+        guard let page, let walk else { return }
+        problem = nil
+        moves += 1
+        self.walk = to(page, walk)
+    }
+
+    /// Writes down on the Mac that a step was done or left for later, then goes on.
+    func record(_ at: StepAt, _ state: GateActs.StepRecord) async {
+        guard !isRecording else { return }
+        isRecording = true
+        problem = nil
+        let answer = await GateActs(session).record(at, state)
+        isRecording = false
+        guard answer == .taken else {
+            problem = answer.problem
+            if answer == .unclear { session.changed() }
+            return
+        }
+        // Its check may have passed meanwhile, and the next step be on screen already.
+        if step?.key == at.key { move { page, walk in walk.going(state == .done ? .done : .later, in: page) } }
+        session.changed()
+    }
+
+    /// The Mac took a setting or a repair.
+    func taken() {
+        restart.begin()
+        session.changed()
+    }
+
+    // MARK: In words
+
+    var title: String? {
+        guard let page, loader.problem == nil || restart.note != nil else { return nil }
+        return Self.title(left: page.forPerson.count)
+    }
+
+    nonisolated static func title(left: Int) -> String {
+        switch left {
+        case 0: "All set"
+        case 1: "1 step left"
+        default: "\(left) steps left"
+        }
+    }
+}

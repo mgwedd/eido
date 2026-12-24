@@ -42,7 +42,8 @@ final class DemoServer: HTTPTransport, @unchecked Sendable {
     private func answer(_ request: DemoRequest) -> DemoReply {
         let parts: [(DemoRequest, inout DemoWorld) -> DemoReply?] = [
             DemoApprovals.answer, DemoDay.answer, DemoActivity.answer, DemoLibrary.answer,
-            DemoClean.answer, DemoConnections.answer, DemoSettings.answer, DemoEditing.answer, DemoChat.answer,
+            DemoClean.answer, DemoConnections.answer, DemoSettings.answer, DemoSetup.answer, DemoUpdate.answer,
+            DemoEditing.answer, DemoChat.answer,
         ]
         for part in parts {
             if let reply = part(request, &world) { return reply }
@@ -109,6 +110,8 @@ struct DemoWorld {
     var clean: DemoClean.State
     var connections: DemoConnections.State
     var settings: DemoSettings.State
+    var setup: DemoSetup.State
+    var update: DemoUpdate.State
     var chat: DemoChat.State
 
     init(now: Date) {
@@ -120,6 +123,8 @@ struct DemoWorld {
         clean = .init(now: now)
         connections = .init(now: now)
         settings = .init(now: now)
+        setup = .init(now: now)
+        update = .init(now: now)
         chat = .init(now: now)
     }
 
