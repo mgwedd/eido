@@ -86,7 +86,12 @@ export function parseEdgeConfig(args: readonly string[]): EdgeConfig {
 }
 
 // The parts of ipn.ServeConfig (`tailscale serve status --json`) this script reads.
-type Handler = { Proxy?: string; Path?: string; Text?: string }
+type Handler = {
+  Proxy?: string
+  Path?: string
+  Text?: string
+  Redirect?: string
+}
 type TcpPortHandler = {
   HTTPS?: boolean
   HTTP?: boolean

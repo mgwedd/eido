@@ -12,7 +12,7 @@ import {
 } from "@eido/schemas"
 
 import type { Env, Plane, Platform } from "../stack/config.ts"
-import { meetsEngines } from "../stack/doctor.ts"
+import { meetsEngines } from "../stack/facts/mac.ts"
 import type { Ask } from "./checks.ts"
 import type { History } from "./history.ts"
 import { runView, type Journal } from "./journal.ts"

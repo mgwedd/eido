@@ -130,7 +130,9 @@ describe("a trial", () => {
     const bad = setUp({ settings: { text: "" } })
     bad.w.deps.env = {}
     expect(await bad.run(true, building)).toBe(1)
-    expect(bad.w.err.join("\n")).toContain("FAIL keychain")
+    expect(bad.w.err.join("\n")).toContain(
+      "vault.keychain: EIDO_GATE_KEYCHAIN_PATH is not set"
+    )
   })
 
   it("is for the update alone", async () => {

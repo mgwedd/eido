@@ -17,6 +17,7 @@ import {
   routesFor,
   type CheckResult,
   type EdgeConfig,
+  type Problem,
 } from "./serve-routes.ts"
 
 export type RunResult = { code: number; stdout: string; stderr: string }
@@ -32,7 +33,7 @@ const USAGE =
   "usage: serve-routes plan|check|apply|measure [--port N] [--web-port N] [--core-port N] [--gate-port N]"
 
 async function tailscaleJson(
-  deps: Deps,
+  deps: Pick<Deps, "tailscale">,
   args: readonly string[]
 ): Promise<string> {
   const run = await deps.tailscale(args)
@@ -43,7 +44,10 @@ async function tailscaleJson(
   return run.stdout
 }
 
-async function readCheck(deps: Deps, config: EdgeConfig): Promise<CheckResult> {
+async function readCheck(
+  deps: Pick<Deps, "tailscale">,
+  config: EdgeConfig
+): Promise<CheckResult> {
   const serve = parseServeConfig(
     await tailscaleJson(deps, ["serve", "status", "--json"])
   )
@@ -56,6 +60,13 @@ async function readCheck(deps: Deps, config: EdgeConfig): Promise<CheckResult> {
   )
   return result
 }
+
+/** What is wrong with Eido's routes now; throws when Tailscale does not answer. Changes nothing. */
+export const readServeProblems = async (
+  tailscale: Deps["tailscale"],
+  config: EdgeConfig
+): Promise<readonly Problem[]> =>
+  (await readCheck({ tailscale }, config)).problems
 
 function printResult(
   deps: Deps,
