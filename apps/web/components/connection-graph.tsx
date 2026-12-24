@@ -96,7 +96,7 @@ export function ConnectionGraph({
         <span
           aria-hidden
           className={cn(
-            "col-start-1 grid size-12 place-items-center self-center rounded-full border-2 border-flow text-xs font-semibold @min-[18rem]/graph:col-start-3",
+            "col-start-1 flex size-12 items-center justify-center self-center rounded-full border-2 border-flow text-xs font-semibold @min-[18rem]/graph:col-start-3",
             allRows
           )}
         >
