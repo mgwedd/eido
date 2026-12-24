@@ -73,7 +73,7 @@ describe("connectorProblem", () => {
     ])
     expect(told("things")).toEqual([
       "The Mac does not let Eido use Things.",
-      "Allow it under Automation in Privacy & Security on the Mac, then reconnect.",
+      "On the Mac, open System Settings > Privacy & Security > Automation and turn on Things under “node”, the program that runs Eido. Then reconnect.",
       "/admin/connectors#connector-things",
     ])
     expect(told("apple-eventkit")).toEqual([
@@ -187,6 +187,42 @@ describe("connectorProblem", () => {
     expect(
       connectorProblem(failing("proton-mail", "handshake_failed"), NOW)
     ).toMatchObject({ why: "Proton Bridge did not answer.", needsOwner: false })
+  })
+
+  test("a slow answer from Things now and then is Eido's to retry", () => {
+    const slow = { ...failing("things", "timeout"), lastSuccessAt: SOON }
+    expect(connectorProblem(slow, NOW)).toEqual({
+      why: "Things took too long to answer.",
+      step: `That can happen with long lists. Eido tries again at ${formatTime(SOON)}.`,
+      needsOwner: false,
+    })
+  })
+
+  test("Things that keeps not answering, or never has, sends the owner to the Mac's screen", () => {
+    const stuck = {
+      why: "Things is not answering.",
+      step: `Look at the Mac's screen. If macOS asks whether “node” may control Things, allow it. If Things is showing a message, close it. Eido tries again at ${formatTime(SOON)}.`,
+      needsOwner: true,
+    }
+    const never = failing("things", "timeout")
+    expect(connectorProblem(never, NOW)).toEqual(stuck)
+    const open: Connector = { ...never, health: "open", lastSuccessAt: SOON }
+    expect(connectorProblem(open, NOW)).toEqual(stuck)
+  })
+
+  test("Things that is not open says to open it, and needs the owner once it stays so", () => {
+    const closed = failing("things", "not_open")
+    expect(connectorProblem(closed, NOW)).toEqual({
+      why: "Things is not open on the Mac.",
+      step: `Open it there. Eido tries again at ${formatTime(SOON)}.`,
+      needsOwner: false,
+    })
+    expect(
+      connectorProblem({ ...closed, health: "open" }, NOW)?.needsOwner
+    ).toBe(true)
+    expect(connectorProblem(failing("things", "unavailable"), NOW)?.why).toBe(
+      "Things is not working right now."
+    )
   })
 
   test("a signed-out Mac says so, and Messages names its own reader", () => {

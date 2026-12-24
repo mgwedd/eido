@@ -135,6 +135,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   rate_limited: "rate_limited",
   "Daily limit": "daily_limit",
   timeout: "timeout",
+  not_open: "app_not_open",
   handshake_failed: "handshake_failed",
 }
 

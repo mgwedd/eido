@@ -55,6 +55,12 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 - Cause: the `com.eido.llama-server` LaunchAgent was never installed, or you are not on a Mac. Until a model is downloaded and the agent installed, inference is off and the stack starts without it.
 - Fix: run `pnpm --filter @eido/infra llama install`, then `pnpm --filter @eido/infra llama status`. Download and switch models from Admin, Model (or `llama fetch` and `llama use <id>`); the steps are in `infra/llama-server.md`. A model that has not passed the chat template check is refused.
 
+## Things does not answer
+
+- Symptom: Connectors says "Things took too long to answer." or "Things is not answering.", or core's log has `things_sync_failed`.
+- Cause: a long list (every to-do in it takes about a dozen questions, and Things answers one at a time), a message or window in Things that waits for you, or macOS asking whether `node` may control Things.
+- Fix: look at the Mac's screen, then run `pnpm stack:gate connect things`. It reads the short list of areas and changes nothing in Things. `healthy` means that access works and Things answers, so a long list is the cause. `auth_failed` means macOS refused: turn on Things under `node` in System Settings, Privacy & Security, Automation. `timeout` means that even a short question gets no answer: quit and open Things. `not_open` means that Things is not running.
+
 ## Messages: the reader is missing or has no Full Disk Access
 
 - Symptom: `pnpm stack:doctor` reports the Messages reader as "not installed (optional)", "not running; log in as the owner and check ~/Library/Logs/eido-dev/messages-reader.err.log", "the socket refused this account", or "no Full Disk Access". The Messages connector reads nothing.

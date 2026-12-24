@@ -61,7 +61,7 @@ function accessRefused(name: string): ConnectorProblem {
   if (name === "things")
     return {
       why: "The Mac does not let Eido use Things.",
-      step: "Allow it under Automation in Privacy & Security on the Mac, then reconnect.",
+      step: "On the Mac, open System Settings > Privacy & Security > Automation and turn on Things under “node”, the program that runs Eido. Then reconnect.",
       ...reconnect(name, "Reconnect"),
       needsOwner: true,
     }
@@ -127,8 +127,39 @@ export function failureWhy(name: string, code: string | undefined): string {
   if (code === "payment_required")
     return `${service} needs a payment before it answers.`
   if (code === "rate_limited") return `${service} asked Eido to slow down.`
+  if (code === "not_open") return `${service} is not open on the Mac.`
+  if (code === "timeout" && name === "things")
+    return "Things took too long to answer."
   if (code === "unavailable") return `${service} is not working right now.`
   return `${service} did not answer.`
+}
+
+/**
+ * Things is an app on the Mac that answers one question at a time. A slow answer now and then is a
+ * long list. When it has never answered, or not once in the last reads, something on the Mac's
+ * screen is usually in the way: a window in Things, or macOS asking whether Eido may use it. Eido
+ * cannot see which.
+ */
+function thingsFailing(
+  connector: Connector,
+  why: string,
+  retry: string
+): ConnectorProblem | null {
+  const stuck = connector.health === "open"
+  if (connector.lastError === "not_open")
+    return { why, step: `Open it there. ${retry}`, needsOwner: stuck }
+  if (connector.lastError !== "timeout") return null
+  if (stuck || connector.lastSuccessAt === undefined)
+    return {
+      why: "Things is not answering.",
+      step: `Look at the Mac's screen. If macOS asks whether “node” may control Things, allow it. If Things is showing a message, close it. ${retry}`,
+      needsOwner: true,
+    }
+  return {
+    why,
+    step: `That can happen with long lists. ${retry}`,
+    needsOwner: false,
+  }
 }
 
 /** A connector that is on but failing: Eido retries, and says when. */
@@ -150,6 +181,10 @@ function failing(connector: Connector, now: Date): ConnectorProblem {
       step: `If this lasts, check the Mac's internet connection. ${step}`,
       needsOwner: false,
     }
+  if (name === "things") {
+    const problem = thingsFailing(connector, why, step)
+    if (problem !== null) return problem
+  }
   // Bridge is an app on the Mac: when it keeps not answering, it is closed or signed out. The gate
   // tries one that refuses the connection again every minute.
   if (isBridge(name) && connector.health === "open")

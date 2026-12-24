@@ -291,6 +291,14 @@ export const THINGS_FRESH_MS = 2 * 60_000
 export const THINGS_ASK_WAIT_MS = 3000
 /** How long the morning brief waits for that read. */
 export const THINGS_BRIEF_WAIT_MS = 30_000
+/**
+ * After a run that failed, Things is left alone for this many times as long as the run took, and at
+ * most until the next read would be due. A failure that came at once is tried again at the next tick;
+ * one that kept Things busy until a time limit is not repeated every minute.
+ */
+export const THINGS_REST_FACTOR = 5
+/** The gate and its client end every read before this, so a run that took longer met a sleep. */
+const THINGS_RUN_MAX_MS = 5 * 60_000
 /** A longer gap between two ticks means the Mac slept, so Things is read at once. */
 const THINGS_WAKE_GAP_MS = 3 * 60_000
 export const MESSAGES_SYNC_INTERVAL_MS = 60_000
@@ -999,8 +1007,8 @@ async function waitAtMost(work: Promise<void>, waitMs: number): Promise<void> {
  * One Things to-do sync run at a time. The gate's connector health decides whether a run may read
  * Things: while the connector is open, disabled or waiting for its probe (the session bridge is
  * down, Automation was denied), the run is skipped without a request. A failure logs a fixed
- * reason, never the error text. Only a finished read counts as one, so after a skipped or failed run
- * the next tick tries again.
+ * reason, never the error text. Only a finished read counts as one, so after a skipped run the next
+ * tick tries again, and so it does after a failed one once Things had its rest (`THINGS_REST_FACTOR`).
  */
 export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
   const { gate, log, onBatchCommitted, syncStatus, readEveryMs, ...options } =
@@ -1009,8 +1017,13 @@ export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
   let running: Promise<void> | undefined
   let readAt: number | undefined
   let tickAt: number | undefined
-  const olderThan = (ms: number): boolean =>
-    readAt === undefined || now() - readAt >= ms
+  let restUntil = 0
+  const due = (ms: number): boolean =>
+    now() >= restUntil && (readAt === undefined || now() - readAt >= ms)
+  const restAfter = (took: number): void => {
+    if (took <= THINGS_RUN_MAX_MS)
+      restUntil = now() + Math.min(took * THINGS_REST_FACTOR, readEveryMs)
+  }
   const read = (): Promise<void> => {
     running ??= (async () => {
       const startedAt = now()
@@ -1032,6 +1045,9 @@ export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
         })
         onBatchCommitted?.()
       } catch (error) {
+        // Without an entity every list was read; the owner's pick is what the next run waits for.
+        if (syncFailureReason(error) !== "entity_required")
+          restAfter(now() - startedAt)
         syncStatus?.failed(THINGS_CONNECTOR, error)
         log("things_sync_failed", { reason: syncFailureReason(error) })
       } finally {
@@ -1042,13 +1058,15 @@ export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
   }
   return {
     tick: async () => {
-      if (tickAt !== undefined && now() - tickAt > THINGS_WAKE_GAP_MS)
+      if (tickAt !== undefined && now() - tickAt > THINGS_WAKE_GAP_MS) {
         readAt = undefined
+        restUntil = 0
+      }
       tickAt = now()
-      if (olderThan(readEveryMs)) await read()
+      if (due(readEveryMs)) await read()
     },
     freshen: async (waitMs) => {
-      if (olderThan(THINGS_FRESH_MS)) await waitAtMost(read(), waitMs)
+      if (due(THINGS_FRESH_MS)) await waitAtMost(read(), waitMs)
     },
     idle: async () => {
       await running

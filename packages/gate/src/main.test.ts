@@ -51,11 +51,13 @@ import {
   createAuditClient,
   createProtonMailClient,
   createConnectClient,
+  createThingsClient,
 } from "./internal/client"
 import { runningGate } from "./internal/runtime"
 import {
   TEST_OWNER_UID,
   socketDir,
+  startFakeSessionBridge,
 } from "./internal/session-bridge/fake-session-bridge.test-support"
 import {
   CALENDAR_OPS,
@@ -70,6 +72,7 @@ import {
   sample,
   signedPin,
   socketAddress,
+  THINGS_OPS,
   testAuthenticator,
   WEBAUTHN,
 } from "./internal/test-fixtures"
@@ -2595,3 +2598,47 @@ describe("production profile audit wiring", () => {
     }
   })
 })
+
+describe.skipIf(process.platform === "win32")(
+  "runGate with the session bridge",
+  () => {
+    it("asks Things for one list at a time, whoever wants one", async () => {
+      const { dir: bridgeDir, remove } = socketDir()
+      const bridge = await startFakeSessionBridge(
+        () => ({ hang: true }),
+        join(bridgeDir, "bridge.sock")
+      )
+      const c: GateConfig = {
+        ...config(),
+        sessionBridge: {
+          socketPath: bridge.socketPath,
+          ownerUid: TEST_OWNER_UID,
+        },
+      }
+      const gate = await runGate(c)
+      try {
+        signedPin(runningGate().db, {
+          ...manifest("things", THINGS_OPS),
+          egress: { hosts: [] },
+        })
+        const things = createThingsClient({ socketPath: c.socketPath })
+        const reads = [
+          things.listTodos("Today"),
+          things.listTodos("Today"),
+          things.listTodos("Inbox"),
+        ].map((read) => read.catch(() => undefined))
+        await vi.waitFor(() => expect(bridge.connections()).toBeGreaterThan(0))
+        // Long enough for the other two to arrive, were they not kept waiting.
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        expect(bridge.requests).toEqual([
+          expect.objectContaining({ script: "list-todos", argv: ["Today"] }),
+        ])
+        await bridge.close()
+        await Promise.all(reads)
+      } finally {
+        await gate.close()
+        remove()
+      }
+    })
+  }
+)

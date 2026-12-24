@@ -14,6 +14,7 @@ import {
 } from "../connector-health"
 import type { ThingsReads } from "./things-adapter"
 import { ThingsError } from "./runner"
+import type { ThingsFailure } from "./runner"
 
 export const THINGS_CONNECTOR = "things"
 
@@ -43,6 +44,15 @@ function audit(
   })
 }
 
+/** What whoever asked is told, the assistant included: why, and what to do next. */
+const FAILURE_WORDS: Readonly<Record<ThingsFailure, string>> = {
+  timeout:
+    "Things did not answer in time. Nothing was read or changed. A long list can take it a while, so try again in a few minutes",
+  not_open:
+    "Things is not open on the Mac, so nothing was read. Open Things there, then try again",
+  busy: "Things is still answering an earlier read, so this one was not started. Try again in a minute",
+}
+
 function handleFailure(
   db: DatabaseSync,
   actor: GateAuditActor,
@@ -50,12 +60,15 @@ function handleFailure(
   error: unknown
 ): Reply {
   const code = error instanceof ThingsError ? error.code : "things_unavailable"
+  const reason = error instanceof ThingsError ? error.reason : undefined
   const message =
     code === "automation_denied"
-      ? "macOS Automation permission denied for Things"
+      ? "macOS does not let Eido use Things. The owner can allow it on the Mac, in System Settings > Privacy & Security > Automation"
       : code === "session_unavailable"
         ? "The owner's session is unavailable"
-        : "Things is unavailable"
+        : reason === undefined
+          ? "Things is unavailable"
+          : FAILURE_WORDS[reason]
   audit(db, actor, action, `failed.${code}`, {})
   return apiError(502, code, message)
 }
@@ -147,7 +160,7 @@ export async function thingsRoute(
       "unavailable",
       reason === "connector_disabled"
         ? "connector is disabled"
-        : "connector is waiting for its next read probe"
+        : "Things did not answer earlier, so Eido waits before it asks again. Try again in a few minutes"
     )
   }
 
@@ -170,7 +183,15 @@ export async function thingsRoute(
     } else if (code === "session_unavailable") {
       markConnectorSessionUnavailable(db, THINGS_CONNECTOR)
     } else {
-      recordConnectorReadFailure(db, THINGS_CONNECTOR, "unavailable", attempt)
+      const reason = err instanceof ThingsError ? err.reason : undefined
+      // A read that never got its turn says nothing about Things.
+      if (reason !== "busy")
+        recordConnectorReadFailure(
+          db,
+          THINGS_CONNECTOR,
+          reason ?? "unavailable",
+          attempt
+        )
     }
     return reply
   } finally {

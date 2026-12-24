@@ -150,6 +150,19 @@ describe("thingsProbe", () => {
     )
   })
 
+  test.each(["timeout", "not_open"] as const)(
+    "a Things that failed with %s is named so",
+    async (reason) => {
+      const runner: ThingsScriptRunner = () =>
+        Promise.reject(
+          new ThingsError("things_unavailable", "away", { reason })
+        )
+      await expect(thingsProbe(createThingsReads(runner))()).resolves.toBe(
+        reason
+      )
+    }
+  )
+
   test.each([
     new ThingsError("session_unavailable", "bridge down"),
     new ThingsError("things_unavailable", "Things is not running"),

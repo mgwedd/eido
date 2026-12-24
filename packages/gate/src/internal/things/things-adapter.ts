@@ -82,7 +82,8 @@ export function createThingsReads(
  * Explicit owner reconnect (#1021): one read of the areas list, which needs Eido's Automation
  * access to Things and writes nothing. The outcome is bounded: Things content never leaves
  * the probe, and only a refused Automation permission counts as `auth_failed`, so only that
- * lets the check re-enable a connector the gate disabled for it.
+ * lets the check re-enable a connector the gate disabled for it. A Things that did not answer in
+ * time, or is not open, is named as such.
  */
 export function thingsProbe(
   reads: Pick<ThingsReads, "listAreas">
@@ -92,8 +93,10 @@ export function thingsProbe(
       await reads.listAreas()
       return "ok"
     } catch (error) {
-      return error instanceof ThingsError && error.code === "automation_denied"
-        ? "auth_failed"
+      if (!(error instanceof ThingsError)) return "unavailable"
+      if (error.code === "automation_denied") return "auth_failed"
+      return error.reason === "timeout" || error.reason === "not_open"
+        ? error.reason
         : "unavailable"
     }
   }

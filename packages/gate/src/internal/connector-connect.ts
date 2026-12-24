@@ -40,6 +40,7 @@ export type ProbeOutcome =
   | "unreachable"
   | "timeout"
   | "unavailable"
+  | "not_open"
   | "payment_required"
   | "session_unavailable"
 export type ConnectorProbe = () => Promise<ProbeOutcome>
@@ -207,6 +208,7 @@ export async function checkConnector(
   // send the owner to the signed re-pin. A connector that still works keeps its pin.
   if (
     (outcome === "unavailable" ||
+      outcome === "not_open" ||
       outcome === "payment_required" ||
       outcome === "handshake_failed" ||
       outcome === "unreachable" ||
