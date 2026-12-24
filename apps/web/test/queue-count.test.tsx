@@ -85,6 +85,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount())
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   document.body.innerHTML = ""
 })
@@ -133,7 +134,7 @@ describe("Queue nav badge", () => {
     }
   })
 
-  test("recounts when the window regains focus", async () => {
+  test("recounts when the owner comes back after a while", async () => {
     const gate = stubGate(
       Response.json({ intents: intents(1) }),
       Response.json({ intents: intents(2) })
@@ -141,6 +142,7 @@ describe("Queue nav badge", () => {
     await mount()
     expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 1 pending")
     await act(async () => {
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000)
       window.dispatchEvent(new Event("focus"))
       await flush()
     })
@@ -162,6 +164,8 @@ describe("Queue nav badge", () => {
         setAppBadge,
         serviceWorker: {
           getRegistration: () => Promise.resolve({ getNotifications }),
+          addEventListener: () => {},
+          removeEventListener: () => {},
         },
       })
     })

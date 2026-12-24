@@ -29,6 +29,7 @@ import { DueSoonCard } from "@/components/due-soon-card"
 import { MorningBriefCard } from "@/components/morning-brief-card"
 import { PhoneMoreLinks } from "@/components/phone-more-links"
 import { TodayEventsCard, useTodayEvents } from "@/components/today-events-card"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { loadConnectors } from "@/lib/connectors"
@@ -96,10 +97,11 @@ function useNeedsYou(): {
         return
       }
       setLoadedAt(new Date())
-      setState(next)
+      setState(keepShown<NeedsYouState>(next))
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
@@ -130,11 +132,12 @@ function useMorningBrief(): {
       } else if (result.status === "ok") {
         setState({ status: "ready", brief: result.brief })
       } else {
-        setState({ status: "error" })
+        setState(keepShown<BriefState>({ status: "error" }))
       }
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
@@ -165,13 +168,16 @@ function useConnectors(): {
       if (controller.signal.aborted) return
       if (result.status === "unauthenticated") return signedOut()
       setState(
-        result.status === "ready"
-          ? { status: "ready", connectors: result.connectors }
-          : { status: "error" }
+        keepShown<ConnectorsCardState>(
+          result.status === "ready"
+            ? { status: "ready", connectors: result.connectors }
+            : { status: "error" }
+        )
       )
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
@@ -196,13 +202,16 @@ function useDoneAutomatically(): {
       if (controller.signal.aborted) return
       if (result.status === "unauthenticated") return signedOut()
       setState(
-        result.status === "ready"
-          ? { status: "ready", entries: result.entries }
-          : { status: "error" }
+        keepShown<DoneAutomaticallyState>(
+          result.status === "ready"
+            ? { status: "ready", entries: result.entries }
+            : { status: "error" }
+        )
       )
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
@@ -263,11 +272,12 @@ function useDueSoon(): {
           entities: Array.from(entityMap.values()),
         })
       } else {
-        setState({ status: "error" })
+        setState(keepShown<DueSoonState>({ status: "error" }))
       }
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })

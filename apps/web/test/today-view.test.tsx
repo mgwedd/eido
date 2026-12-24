@@ -115,6 +115,44 @@ test("Retry asks the gate again and shows the list", async () => {
   ).toHaveLength(2)
 })
 
+test("coming back reads every card again, and one that cannot be read keeps its rows", async () => {
+  let gate: () => Promise<Response> = () =>
+    Promise.resolve(Response.json({ intents: pendingIntents }))
+  let events: () => Promise<Response> = () =>
+    Promise.resolve(Response.json(eventsReply))
+  const asked: string[] = []
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) => {
+      const urlStr = toUrlString(url)
+      asked.push(urlStr.split("?")[0] ?? "")
+      if (urlStr.includes("/api/gate/approvals")) return gate()
+      if (urlStr.includes("/today/events")) return events()
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+  )
+  await render()
+  const firstReads = asked.splice(0).sort()
+  const list = '[aria-labelledby="needs-you-heading"]'
+
+  gate = () => Promise.resolve(Response.json({ intents: [pendingIntents[0]] }))
+  events = () => Promise.reject(new TypeError("network"))
+  await act(async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000)
+    window.dispatchEvent(new Event("focus"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  vi.restoreAllMocks()
+  expect(asked.sort()).toEqual(firstReads)
+  expect(container.querySelectorAll(`${list} li`)).toHaveLength(1)
+  expect(container.textContent).toContain("1 item needs you")
+  const shown = container.querySelector(
+    '[aria-labelledby="today-events-heading"]'
+  )
+  expect(shown?.querySelectorAll("li")).toHaveLength(3)
+  expect(shown?.querySelector('[role="alert"]')).toBeNull()
+})
+
 test("a 401 sends the user to Unlock, remembering the page", async () => {
   const replace = vi.fn()
   vi.stubGlobal("location", { pathname: "/", search: "?x=1", replace })

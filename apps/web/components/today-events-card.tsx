@@ -8,6 +8,7 @@ import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { TodayEventsSkeleton } from "@/components/skeletons"
 import { cn } from "@eido/ui/lib/utils"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   eventsSummary,
@@ -45,13 +46,16 @@ export function useTodayEvents(): {
         return
       }
       setState(
-        result.status === "ok"
-          ? { status: "ready", data: result.data }
-          : { status: "error" }
+        keepShown<TodayEventsState>(
+          result.status === "ok"
+            ? { status: "ready", data: result.data }
+            : { status: "error" }
+        )
       )
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
