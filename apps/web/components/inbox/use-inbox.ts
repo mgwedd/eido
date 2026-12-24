@@ -75,9 +75,11 @@ const SETTLED: ReadonlySet<GateMailSortStatus["state"]> = new Set([
   "failed",
 ])
 
+const OFFLINE = "Can't reach eido. Nothing was cleared."
+const CHANGED = "Your inbox changed. Nothing was cleared."
+
 function clearFailure(failure: Failure, total: number): string {
-  if (failure.reason === "offline")
-    return "Can't reach eido. Nothing was cleared."
+  if (failure.reason === "offline") return OFFLINE
   if (failure.reason === "refused")
     switch (failure.code) {
       case "connector_paused":
@@ -230,6 +232,8 @@ export function useInbox() {
   /** Whether one of the edits now being saved was refused. */
   const unsaved = React.useRef(false)
   const asked = React.useRef(0)
+  /** Core's last answer. None while the card shows an edit that no answer holds yet. */
+  const latest = React.useRef<CoreApiCatchUp>(undefined)
 
   /** Shows an answer from core, unless an edit or a later question has overtaken it. */
   const take = React.useCallback(
@@ -246,8 +250,10 @@ export function useInbox() {
           )
         return undefined
       }
-      if (question === asked.current && pending.current === 0)
+      if (question === asked.current && pending.current === 0) {
+        latest.current = result.value
         setLoad({ status: "ready", data: result.value })
+      }
       return result.value
     },
     []
@@ -331,6 +337,7 @@ export function useInbox() {
       if (pending.current === 0) unsaved.current = false
       pending.current += 1
       asked.current += 1
+      latest.current = undefined
       setLoad((current) =>
         current.status === "ready"
           ? { status: "ready", data: applyUpdate(current.data, update) }
@@ -347,7 +354,11 @@ export function useInbox() {
           unsaved.current = true
           setNotice({ text: "That change was not saved. Try again." })
         }
-        if (pending.current === 0) await refresh()
+        if (pending.current === 0) {
+          const now = await refresh()
+          // Also when a later question has overtaken this one: its answer holds the edits.
+          if (pending.current === 0) latest.current ??= now
+        }
         return result.ok
       })
       saves.current = saved
@@ -395,29 +406,36 @@ export function useInbox() {
   const clear = async () => {
     if (data === undefined || phase.step !== "idle") return
     setPhase({ step: "preparing" })
-    if (pending.current > 0) {
+    // After an edit, only core's next answer says which messages the groups hold.
+    let held: CoreApiCatchUp | undefined = data
+    if (latest.current === undefined) {
       await saves.current
-      // The edit that was refused has said so, and the numbers on the button were not true.
-      if (unsaved.current) return setPhase({ step: "idle" })
+      if (unsaved.current) {
+        // It has said so, and the numbers on the button were not true.
+        unsaved.current = false
+        return setPhase({ step: "idle" })
+      }
+      held = latest.current ?? (await refresh())
     }
     setNotice(undefined)
+    const stop = (text: string, now?: CoreApiCatchUp) => {
+      setNotice({ text, lines: now && differences(data, now) })
+      setPhase({ step: "idle" })
+    }
+    if (held === undefined) return stop(OFFLINE)
     const shown = included(data.groups)
-    const result = await requestClear({
-      groups: shown.map(({ id, count, change }) => ({ id, count, change })),
+    const groups = shown.flatMap(({ id, count, change }) => {
+      const digest = held.groups.find((group) => group.id === id)?.digest
+      return digest === undefined ? [] : [{ id, count, change, digest }]
     })
+    if (groups.length < shown.length) return stop(CHANGED, held)
+    const result = await requestClear({ groups })
     if (!result.ok) {
       if (result.reason === "signed_out") return goToUnlock()
-      if (result.reason === "refused" && result.code === "changed") {
-        const now = await refresh()
-        setNotice({
-          text: "Your inbox changed. Nothing was cleared.",
-          lines: now && differences(data, now),
-        })
-      } else {
-        const total = shown.reduce((sum, group) => sum + group.count, 0)
-        setNotice({ text: clearFailure(result, total) })
-      }
-      return setPhase({ step: "idle" })
+      if (result.reason === "refused" && result.code === "changed")
+        return stop(CHANGED, await refresh())
+      const total = shown.reduce((sum, group) => sum + group.count, 0)
+      return stop(clearFailure(result, total))
     }
     const intentIds = result.value.intents.map(({ intentId }) => intentId)
     setProposed((current) => [...intentIds, ...current])
