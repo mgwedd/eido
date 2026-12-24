@@ -2,51 +2,69 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { Button, buttonVariants } from "@eido/ui/components/button"
+import type {
+  CoreApiMailList,
+  CoreApiMailRow,
+  CoreApiMailSender,
+} from "@eido/schemas"
 import {
   BusinessFilter,
   CardFoot,
-  LinkRow,
   ListNote,
   LoadFailed,
   LoadingRows,
   OpenButton,
-  RowActions,
-  RowLink,
 } from "@/components/list-parts"
 import { useReachability } from "@/components/reachability"
+import { Detail, type Item } from "@/components/replies/detail"
+import { MailSearch, type Known } from "@/components/replies/mail-search"
+import { Note } from "@/components/replies/parts"
+import type { Signing } from "@/components/replies/reply-box"
+import { Group, OpenPane, ReplyRow } from "@/components/replies/row"
+import type { Said } from "@/components/replies/sender-actions"
+import {
+  OPEN,
+  useClosing,
+  type Closable,
+} from "@/components/replies/use-closing"
+import { useReplies } from "@/components/replies/use-replies"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
-import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { useBusinesses } from "@/hooks/use-businesses"
 import { useCardKeys } from "@/hooks/use-card-keys"
-import {
-  useObligationMarks,
-  type ObligationMarks,
-} from "@/hooks/use-obligation-marks"
 import { usePages } from "@/hooks/use-pages"
+import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { loadConnectors, type Connector } from "@/lib/connectors"
 import { loadLedgerObligations, type ObligationItem } from "@/lib/ledger"
 import {
-  draftFailureMessage,
-  getPartialCoverageNotice,
-  getReplySubject,
-  moveRowFocus,
-  requestDraftReply,
-  resolveFailureMessage,
-  sortReplies,
+  isFiltered,
+  loadMail,
+  NO_FILTERS,
+  type MailFilters,
+} from "@/lib/replies/core"
+import { closingFailure, owingSubject, pausedMail } from "@/lib/replies/owing"
+import { isAnswered, markOf, phaseNow, phaseWord } from "@/lib/replies/phase"
+import { oneLine } from "@/lib/replies/plain"
+import {
+  answerBy,
+  count,
+  dayText,
+  longestFirst,
+  partyName,
   waitedText,
-  type DraftReplyState,
-} from "@/lib/replies"
+  waiterOf,
+  waitingTitle,
+  type Channel,
+  type Waiter,
+} from "@/lib/replies/waiter"
 import { thingHref } from "@/lib/things"
-import { documentParams } from "@/lib/viewer-url"
 
 const CARD_ROWS = 5
 /** The most core sends at once. */
 const MOST_ROWS = 200
 
-/** The mail connectors, for the line that says whose threads are missing. */
-function useMailConnectors(): readonly Connector[] {
+/** Accounts that are paused, for the line that says whose mail is missing. */
+function usePausedMail(): string | null {
   const [connectors, setConnectors] = React.useState<readonly Connector[]>([])
   const [attempt, setAttempt] = React.useState(0)
   React.useEffect(() => {
@@ -61,221 +79,192 @@ function useMailConnectors(): readonly Connector[] {
     return () => controller.abort()
   }, [attempt])
   useRefreshOnReturn(() => setAttempt((n) => n + 1))
-  return connectors
+  return pausedMail(connectors)
 }
 
-/** The drafts asked for here, by obligation. */
-function useDrafts() {
-  const [drafts, setDrafts] = React.useState<
-    ReadonlyMap<number, DraftReplyState>
-  >(new Map())
-  // A ref, so a second press in the same tick finds the request in flight.
-  const inFlight = React.useRef(new Set<number>())
-  const draft = (row: ObligationItem) => {
-    if (
-      row.hasDraftIntent ||
-      drafts.get(row.id)?.status === "saved" ||
-      inFlight.current.has(row.id)
-    )
-      return
-    inFlight.current.add(row.id)
-    const set = (state: DraftReplyState) =>
-      setDrafts((current) => new Map(current).set(row.id, state))
-    set({ status: "pending" })
-    void requestDraftReply(row.id).then((outcome) => {
-      inFlight.current.delete(row.id)
-      set(
-        outcome.status === "saved"
-          ? { status: "saved", intentId: outcome.intentId }
-          : { status: "failed", reason: outcome.reason }
-      )
-    })
-  }
-  return { drafts, draft }
+/** What comes with the replies: the rest of the mail, and the ledger's side of it. */
+interface Rest {
+  list: CoreApiMailList
+  owed: readonly ObligationItem[]
+  owing: readonly ObligationItem[]
 }
 
-/** Draft, then the way to the draft it wrote. */
-function DraftButton({
-  row,
-  state,
-  offline,
-  onDraft,
-}: {
-  row: ObligationItem
-  state: DraftReplyState | undefined
-  offline: boolean
-  onDraft: () => void
-}) {
-  const saved = state?.status === "saved" || row.hasDraftIntent === true
-  const pending = state?.status === "pending"
-  return (
-    <>
-      {saved ? (
-        <Link
-          href={thingHref(
-            "done",
-            state?.status === "saved" ? { intent: state.intentId } : {}
-          )}
-          className={buttonVariants({
-            variant: "ghost",
-            className: "min-h-11",
-          })}
-        >
-          <span role="status">Draft saved</span>
-        </Link>
-      ) : (
-        <Button
-          variant="outline"
-          className="min-h-11"
-          disabled={offline || pending}
-          aria-busy={pending}
-          aria-label={`Draft a reply to ${row.party ?? "Unknown"}`}
-          title={offline ? "Unavailable offline" : undefined}
-          onClick={onDraft}
-        >
-          {pending ? "Drafting…" : "Draft"}
-        </Button>
-      )}
-      {pending ? (
-        <span role="status" className="sr-only">
-          Drafting reply…
-        </span>
-      ) : null}
-    </>
-  )
+/** One line of the list, and what it opens. */
+interface Line {
+  key: string
+  item: Item
+  title: string
+  detail: string
+  aside: string | null
+  channel?: Channel
+  /** What Done closes, for what is the owner's to close. */
+  closable?: Closable
 }
 
-function ReplyRow({
-  row,
-  now,
-  marks,
-  offline,
-  drafting,
-}: {
-  row: ObligationItem
+const ofWaiter = (waiter: Waiter, now: Date): Line => ({
+  key: `reply ${waiter.id}`,
+  item: { group: "waiter", waiter },
+  title: waiter.who,
+  detail: [
+    waiter.about,
+    ...(waiter.deadline === null ? [] : [answerBy(waiter.deadline, now)]),
+    ...(waiter.unread === true ? ["unread"] : []),
+  ].join(", "),
+  aside: waitedText(waiter.since, now),
+  channel: waiter.channel,
+  closable: {
+    source: waiter,
+    obligationIds: waiter.obligationIds,
+    finish: "resolve",
+  },
+})
+
+const ofOwing = (row: ObligationItem, now: Date): Line => ({
+  key: `owing ${String(row.id)}`,
+  item: { group: "doc", doc: row.source.documentId },
+  title: oneLine(row.party, "Unknown"),
+  detail: owingSubject(row),
+  aside: waitedText(row.source.occurredAt ?? null, now),
+  closable: { source: row, obligationIds: [row.id], finish: "resolve" },
+})
+
+const ofPerson = (row: CoreApiMailRow, now: Date): Line => ({
+  key: `mail ${row.documentId}`,
+  item: { group: "person", row },
+  title: partyName(row.sender),
+  detail: [
+    oneLine(row.subject, "No subject"),
+    ...(row.unread === true ? ["unread"] : []),
+  ].join(", "),
+  aside: waitedText(row.date, now),
+  channel: row.kind,
+})
+
+const ofDate = (
+  date: CoreApiMailList["deadlines"][number],
   now: Date
-  marks: ObligationMarks
-  offline: boolean
-  /** Only a reply the owner owes can be drafted. */
-  drafting?: { state: DraftReplyState | undefined; onDraft: () => void }
-}) {
-  const { status, saving, failed, changed } = marks.stateOf(row)
-  const open = status === "open"
-  const waited =
-    row.source.occurredAt === undefined
-      ? null
-      : waitedText(row.source.occurredAt, now)
-  const who = row.party ?? "Unknown"
-  const draftFailed =
-    drafting?.state?.status === "failed" ? drafting.state.reason : undefined
-  return (
-    <LinkRow data-owed-row={drafting === undefined ? undefined : row.id}>
-      <ThingRow
-        mark={
-          <span className="flex w-3.5 shrink-0 justify-center">
-            <Dot
-              mark={!open ? "so" : drafting === undefined ? "past" : "waits"}
-            />
-          </span>
-        }
-        title={
-          <RowLink
-            href={thingHref(
-              "document",
-              documentParams(row.source.documentId, row.source.span)
-            )}
-          >
-            {who}
-          </RowLink>
-        }
-        detail={
-          <>
-            {getReplySubject(row)}
-            {open ? (
-              waited === null ? null : (
-                `, ${waited}`
-              )
-            ) : (
-              <>
-                {", "}
-                <span role={changed ? "status" : undefined}>done</span>
-              </>
-            )}
-          </>
-        }
-      >
-        <RowActions>
-          {open && drafting !== undefined ? (
-            <DraftButton
-              row={row}
-              state={drafting.state}
-              offline={offline}
-              onDraft={drafting.onDraft}
-            />
-          ) : null}
-          <Button
-            variant="ghost"
-            className="min-h-11"
-            disabled={offline || saving}
-            aria-busy={saving}
-            aria-label={`${open ? "Done" : "Undo"}: ${who}`}
-            title={offline ? "Unavailable offline" : undefined}
-            onClick={() => (open ? marks.finish(row) : marks.reopen(row))}
-          >
-            {open ? "Done" : "Undo"}
-          </Button>
-        </RowActions>
-      </ThingRow>
-      {failed === undefined ? null : (
-        <p role="alert" className="pb-2 pl-6.5 text-sm text-destructive">
-          {resolveFailureMessage(failed)}
-        </p>
-      )}
-      {draftFailed === undefined ? null : (
-        <p
-          role="alert"
-          className="relative z-1 pb-2 pl-6.5 text-sm text-destructive"
-        >
-          {draftFailureMessage(draftFailed)}
-          {draftFailed === "connector_paused" ? (
-            <>
-              {" "}
-              <Link
-                href={thingHref("connections")}
-                className="font-medium underline underline-offset-4"
-              >
-                Open Connections
-              </Link>
-            </>
-          ) : null}
-        </p>
-      )}
-    </LinkRow>
-  )
+): Line => ({
+  key: `date ${String(date.obligationId)}`,
+  item: { group: "date", row: date.row },
+  title: oneLine(date.action, "Something is due"),
+  detail: partyName(date.row.sender),
+  aside: dayText(date.dueAt, now),
+  closable: {
+    source: date,
+    obligationIds: [date.obligationId],
+    finish: "done",
+  },
+})
+
+const ofSender = (sender: CoreApiMailSender, notImportant: boolean): Line => ({
+  key: `from ${String(sender.own)} ${sender.address}`,
+  item: { group: "sender", sender, notImportant },
+  title:
+    sender.address === "unknown" && sender.name === null
+      ? "Unknown sender"
+      : partyName(sender),
+  detail: [
+    oneLine(sender.newest.subject, "No subject"),
+    // Null is not known, which says nothing either way.
+    ...(sender.unread !== null && sender.unread > 0
+      ? [`${String(sender.unread)} unread`]
+      : []),
+  ].join(", "),
+  aside: count(sender.messages, "message"),
+  channel: sender.kind,
+})
+
+interface QuietGroup {
+  name: string
+  title: string
+  lines: readonly Line[]
 }
+
+/** The rest of the list, each group behind its heading. */
+function quietGroups(
+  { list, owing }: Rest,
+  { filtered, business }: { filtered: boolean; business: boolean },
+  now: Date
+): QuietGroup[] {
+  const { people, deadlines, others, notImportant, totals } = list
+  return [
+    {
+      name: "owing",
+      title: `You wait for ${count(owing.length, "reply", "replies")}`,
+      // The ledger has no search, so with one these would not be what was asked for.
+      lines: filtered ? [] : owing.map((row) => ofOwing(row, now)),
+    },
+    // Core does not say which business the rest of the mail is for.
+    ...(business
+      ? []
+      : [
+          {
+            name: "people",
+            title: `${count(people.length, "other conversation")} with people`,
+            lines: people.map((row) => ofPerson(row, now)),
+          },
+          {
+            name: "dates",
+            title: `${count(deadlines.length, "date")} in your mail`,
+            lines: deadlines.map((date) => ofDate(date, now)),
+          },
+          {
+            name: "others",
+            title: `${count(totals.messages, "other message")} from ${count(totals.senders, "sender")}`,
+            lines: others.map((sender) => ofSender(sender, false)),
+          },
+          {
+            name: "notImportant",
+            title: `${count(notImportant.length, "sender")} not important`,
+            lines: notImportant.map((sender) => ofSender(sender, true)),
+          },
+        ]),
+  ].filter(({ lines }) => lines.length > 0)
+}
+
+/** What the owner opened: a line, or a message an address names. Null is nothing on purpose. */
+type Opened = { key: string } | { doc: string } | null
 
 export interface RepliesViewProps {
-  initialEntity?: string
+  initialEntity?: string | undefined
+  /** A message of the conversation to open. */
+  initialDoc?: string | undefined
   size?: ThingSize
   now?: Date
 }
 
-/** Who waits for the owner, and full size also whom the owner waits for. */
+/**
+ * Who waits for the owner's answer, by mail and by text, each with its reply. Full size has the
+ * rest of the mail too, behind headings.
+ */
 export function RepliesView({
   initialEntity = "all",
+  initialDoc,
   size = "full",
   now = new Date(),
 }: RepliesViewProps) {
   const full = size === "full"
   const [entity, setEntity] = React.useState(initialEntity)
+  const [filters, setFilters] = React.useState<MailFilters>(NO_FILTERS)
+  const [known, setKnown] = React.useState<Known | null>(null)
+  const [opened, setOpened] = React.useState<Opened>(
+    initialDoc === undefined ? null : { doc: initialDoc }
+  )
+  const [turned, setTurned] = React.useState<ReadonlySet<string>>(new Set())
+  const [said, setSaid] = React.useState<Said | null>(null)
   const businesses = useBusinesses()
-  const offline = useReachability() !== "reachable"
-  const notice = getPartialCoverageNotice(useMailConnectors())
-  const { state, retry } = usePages<ObligationItem, readonly ObligationItem[]>(
-    entity,
+  const paused = usePausedMail()
+  const signing: Signing = {
+    offline: useReachability() !== "reachable",
+    enrolled: usePasskeyEnrolled(),
+  }
+  const filtered = isFiltered(filters)
+  const business = entity !== "all"
+  const { state, reload, retry } = usePages<Waiter, Rest>(
+    JSON.stringify([entity, filters]),
     async (_offset, signal) => {
       // Asked per direction, so other obligations never fill the page.
-      const load = (direction: "owed" | "waiting") =>
+      const ledger = (direction: "owed" | "waiting") =>
         loadLedgerObligations(signal, {
           entity,
           status: "open",
@@ -283,121 +272,317 @@ export function RepliesView({
           order: "newest",
           limit: MOST_ROWS,
         })
-      const [owed, waiting] = await Promise.all([load("owed"), load("waiting")])
+      const [mail, owed, owing] = await Promise.all([
+        loadMail(filters, signal),
+        ledger("owed"),
+        ledger("waiting"),
+      ])
+      if (!mail.ok)
+        return {
+          status:
+            mail.reason === "unauthenticated" ? "unauthenticated" : "error",
+        }
       if (owed.status !== "ok") return owed
-      if (waiting.status !== "ok") return waiting
+      if (owing.status !== "ok") return owing
+      const list = mail.value
+      setKnown(list)
+      const byId = new Map(owed.data.obligations.map((row) => [row.id, row]))
+      const waiters = longestFirst(
+        list.needsReply
+          .filter(
+            ({ obligationIds }) =>
+              !business || obligationIds.some((id) => byId.has(id))
+          )
+          .map((reply) => waiterOf(reply, byId))
+      )
+      const answered = (waiter: Waiter) =>
+        isAnswered(phaseNow(undefined, waiter.live))
       return {
         status: "ok",
         page: {
-          rows: sortReplies(owed.data.obligations),
+          // One that is answered stays listed until its mail is read back, after those who wait.
+          rows: [
+            ...waiters.filter((waiter) => !answered(waiter)),
+            ...waiters.filter(answered),
+          ],
           nextOffset: null,
-          extra: sortReplies(waiting.data.obligations),
+          extra: {
+            list,
+            owed: owed.data.obligations,
+            owing: owing.data.obligations,
+          },
         },
       }
     }
   )
-  const marks = useObligationMarks("resolve")
-  const { drafts, draft } = useDrafts()
+  const page = state.status === "ready" ? state.page : null
+  const waiters = page?.rows ?? []
+  const replies = useReplies(waiters)
+  const closing = useClosing()
 
-  const ready = state.status === "ready" ? state.page : null
-  const owed = ready === null ? [] : ready.rows
-  const waiting = ready === null ? [] : ready.extra
-  const shown = full ? owed : owed.slice(0, CARD_ROWS)
-  const hidden = owed.length - shown.length
-  useThingTitle(
-    ready !== null && owed.length === 0 ? "You owe no replies" : null
+  const waits = (waiter: Waiter) =>
+    !isAnswered(replies.phaseOf(waiter)) &&
+    closing.stateOf({ source: waiter }).status !== "done"
+  const waiting = waiters.filter(waits)
+  useThingTitle(page === null || filtered ? null : waitingTitle(waiting))
+
+  const lines = waiters.map((waiter) => ofWaiter(waiter, now))
+  const groups =
+    page === null || !full
+      ? []
+      : quietGroups(page.extra, { filtered, business }, now)
+  const all = [...lines, ...groups.flatMap((group) => group.lines)]
+  const lineOfDoc = (doc: string) =>
+    lines.find(
+      ({ item }) => item.group === "waiter" && item.waiter.docs.includes(doc)
+    )
+  const opens =
+    opened === null
+      ? undefined
+      : "key" in opened
+        ? all.find(({ key }) => key === opened.key)
+        : lineOfDoc(opened.doc)
+  /** A conversation the address names and no reply is owed in: it stands above the list. */
+  const loose =
+    opened !== null && "doc" in opened && opens === undefined
+      ? opened.doc
+      : undefined
+  const firstWaiting = lines.find(
+    ({ item }) => item.group === "waiter" && waits(item.waiter)
   )
+  const open = opens ?? (full && loose === undefined ? firstWaiting : undefined)
+
+  const listed = full
+    ? lines
+    : lines.filter(
+        ({ item }) =>
+          item.group === "waiter" &&
+          !isAnswered(phaseNow(undefined, item.waiter.live))
+      )
+  const top = listed.slice(0, full ? undefined : CARD_ROWS)
+  const shown =
+    open === undefined || top.includes(open) || !lines.includes(open)
+      ? top
+      : [open, ...top.slice(0, CARD_ROWS - 1)]
+  const hidden = listed.filter((line) => !shown.includes(line)).length
 
   const root = React.useRef<HTMLDivElement>(null)
-  const keys = useCardKeys(root, "j k d", (event) => {
-    const focused = document.activeElement
-      ?.closest("[data-owed-row]")
-      ?.getAttribute("data-owed-row")
-    const current = shown.find((row) => String(row.id) === focused)
+  const rowButtons = () => [
+    ...(root.current?.querySelectorAll<HTMLElement>("[data-reply-row]") ?? []),
+  ]
+  const focusRow = (key: string) =>
+    rowButtons()
+      .find((button) => button.dataset["replyRow"] === key)
+      ?.focus()
+  const finish = ({ key, closable }: Line) => {
+    if (closable === undefined) return
+    // The row stays, says so and has Undo; what it had open is over.
+    if (open?.key === key) {
+      setOpened(null)
+      focusRow(key)
+    }
+    closing.finish(closable)
+  }
+
+  const keys = useCardKeys(root, "j k Escape d", (event) => {
+    const buttons = rowButtons()
+    const key =
+      document.activeElement?.closest<HTMLElement>("[data-reply-item]")
+        ?.dataset["replyItem"]
     if (event.key === "j" || event.key === "k") {
-      const next = moveRowFocus(
-        shown.map((row) => row.id),
-        current?.id ?? null,
-        event.key === "j" ? "next" : "previous"
+      if (buttons.length === 0) return
+      event.preventDefault()
+      const at = buttons.findIndex(
+        (button) => button.dataset["replyRow"] === key
       )
-      if (next === null) return
+      const to = at === -1 ? 0 : event.key === "j" ? at + 1 : at - 1
+      buttons[Math.min(Math.max(to, 0), buttons.length - 1)]?.focus()
+    } else if (event.key === "Escape") {
+      // Full size always shows one, and there Escape is the way back to the chat.
+      if (full || open === undefined) return
       event.preventDefault()
-      // The row's link takes the focus, so Enter opens the thread by itself.
-      root.current
-        ?.querySelector<HTMLElement>(`[data-owed-row="${String(next)}"] a`)
-        ?.focus()
-    } else if (event.key === "d" && !event.repeat && current !== undefined) {
+      setOpened(null)
+      focusRow(open.key)
+    } else if (event.key === "d" && !event.repeat) {
+      const line = all.find((candidate) => candidate.key === key)
+      if (line?.closable === undefined) return
       event.preventDefault()
-      if (!offline && marks.stateOf(current).status === "open") draft(current)
+      if (!signing.offline && closing.stateOf(line.closable).status === "open")
+        finish(line)
     }
   })
 
-  const rowsOf = (rows: readonly ObligationItem[], owedRows: boolean) =>
-    rows.map((row) => (
-      <ReplyRow
-        key={row.id}
-        row={row}
+  const detailOf = (item: Item, line?: Line) =>
+    page === null ? null : (
+      <Detail
+        key={line?.key ?? "loose"}
+        item={item}
+        list={page.extra.list}
+        owed={page.extra.owed}
+        replies={replies}
+        signing={signing}
+        full={full}
         now={now}
-        marks={marks}
-        offline={offline}
-        {...(owedRows
-          ? {
-              drafting: {
-                state: drafts.get(row.id),
-                onDraft: () => draft(row),
-              },
-            }
-          : {})}
+        saving={
+          line?.closable !== undefined &&
+          closing.stateOf(line.closable).status === "saving"
+        }
+        onDone={
+          line?.closable === undefined ||
+          closing.stateOf(line.closable).status === "done"
+            ? undefined
+            : () => finish(line)
+        }
+        onRead={
+          line !== undefined
+            ? undefined
+            : (docs) => {
+                const [found] = docs.flatMap((doc) => lineOfDoc(doc) ?? [])
+                if (found !== undefined) setOpened({ key: found.key })
+              }
+        }
+        onSaid={(next) => {
+          setSaid(next)
+          reload()
+        }}
       />
-    ))
+    )
 
+  const rowOf = (line: Line) => {
+    const { item, closable } = line
+    const phase =
+      item.group === "waiter" ? replies.phaseOf(item.waiter) : undefined
+    const state = closable === undefined ? OPEN : closing.stateOf(closable)
+    const isOpen = open?.key === line.key
+    return (
+      <ReplyRow
+        key={line.key}
+        itemKey={line.key}
+        title={line.title}
+        detail={line.detail}
+        aside={(phase && phaseWord(phase)) ?? line.aside}
+        {...(line.channel === undefined ? {} : { channel: line.channel })}
+        {...(phase === undefined ? {} : { mark: markOf(phase) })}
+        open={isOpen}
+        staysOpen={full}
+        closing={state}
+        offline={signing.offline}
+        failed={
+          state.failed === undefined ? null : closingFailure(state.failed)
+        }
+        onToggle={() => {
+          setSaid(null)
+          setOpened(isOpen ? null : { key: line.key })
+        }}
+        onUndo={() => {
+          if (closable !== undefined) closing.undo(closable)
+        }}
+      >
+        {isOpen ? detailOf(item, line) : null}
+      </ReplyRow>
+    )
+  }
+
+  const owing = page?.extra.owing.length ?? 0
   return (
-    <div ref={root} {...keys} className="@container flex flex-col gap-3">
+    <div
+      ref={root}
+      {...keys}
+      className="@container flex flex-col gap-3"
+      onKeyDown={(event) => {
+        // Out of the text and back to its row, before Escape means anything else.
+        if (event.key !== "Escape" || !(event.target instanceof HTMLElement))
+          return
+        if (event.target.tagName !== "TEXTAREA" || open === undefined) return
+        event.preventDefault()
+        event.stopPropagation()
+        focusRow(open.key)
+      }}
+    >
       {full ? (
-        <BusinessFilter
-          businesses={businesses}
-          value={entity}
-          onChange={setEntity}
-        />
+        <>
+          <MailSearch known={known} filters={filters} onChange={setFilters} />
+          <BusinessFilter
+            businesses={businesses}
+            value={entity}
+            onChange={setEntity}
+          />
+        </>
       ) : null}
+      {said === null ? null : (
+        <div className="flex flex-wrap items-center gap-x-3">
+          <Note alert={said.alert}>{said.text}</Note>
+          {said.intentId === undefined ? null : (
+            <Link
+              href={thingHref("done", { intent: said.intentId })}
+              className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+            >
+              See it
+            </Link>
+          )}
+        </div>
+      )}
       {state.status === "loading" ? (
         <LoadingRows label="Loading replies…" rows={full ? 6 : 3} />
-      ) : state.status !== "ready" ? (
+      ) : page === null ? (
         <LoadFailed message="Couldn't load your replies." onRetry={retry} />
       ) : (
         <>
-          {notice === null ? null : <ListNote>{notice}</ListNote>}
-          {owed.length === 0 ? (
-            <ListNote>Nobody is waiting to hear from you.</ListNote>
-          ) : (
-            <ThingRows aria-label="Waiting for you">
-              {rowsOf(shown, true)}
-            </ThingRows>
+          {paused === null ? null : <ListNote>{paused}</ListNote>}
+          {loose === undefined ? null : (
+            <OpenPane label="Conversation">
+              {detailOf({ group: "doc", doc: loose })}
+            </OpenPane>
           )}
-          {full ? (
-            <section aria-labelledby="replies-waiting">
-              <h3 id="replies-waiting" className="pt-3 font-medium">
-                You are waiting for
-              </h3>
-              {waiting.length === 0 ? (
-                <ListNote>Nobody owes you a reply.</ListNote>
-              ) : (
-                <ThingRows aria-labelledby="replies-waiting">
-                  {rowsOf(waiting, false)}
-                </ThingRows>
-              )}
-            </section>
-          ) : hidden > 0 || waiting.length > 0 ? (
+          {listed.length === 0 ? (
+            <ListNote>
+              {filtered
+                ? "No reply you owe matches."
+                : "Nobody is waiting to hear from you."}
+            </ListNote>
+          ) : null}
+          <div
+            {...(full ? { "data-full": "" } : {})}
+            className="flex flex-col @3xl:data-full:grid @3xl:data-full:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] @3xl:data-full:gap-x-6"
+          >
+            {shown.length === 0 ? null : (
+              <ul aria-label="Waiting for you" className="contents">
+                {shown.map(rowOf)}
+              </ul>
+            )}
+            {groups.map(({ name, title, lines: rows }) => {
+              // A search opens every group; a press turns that one round either way.
+              const turn = `${name} ${String(filtered)}`
+              const isOpen = turned.has(turn) !== filtered
+              return (
+                <Group
+                  key={name}
+                  title={title}
+                  open={isOpen}
+                  onToggle={() =>
+                    setTurned((current) => {
+                      const next = new Set(current)
+                      if (!next.delete(turn)) next.add(turn)
+                      return next
+                    })
+                  }
+                >
+                  {rows.map(rowOf)}
+                </Group>
+              )
+            })}
+          </div>
+          {full && page.extra.list.truncated ? (
+            <ListNote>
+              Only the newest messages are listed. Search for older ones.
+            </ListNote>
+          ) : null}
+          {!full && (hidden > 0 || owing > 0) ? (
             <CardFoot>
-              <OpenButton
-                kind="replies"
-                params={entity === "all" ? {} : { entity }}
-              >
+              <OpenButton kind="replies" params={business ? { entity } : {}}>
                 {[
                   ...(hidden > 0 ? [`${String(hidden)} more`] : []),
-                  ...(waiting.length > 0
-                    ? [`${String(waiting.length)} owed to you`]
-                    : []),
+                  ...(owing > 0 ? [`${String(owing)} owed to you`] : []),
                 ].join(", ")}
               </OpenButton>
             </CardFoot>

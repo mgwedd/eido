@@ -49,6 +49,7 @@ import {
   revokedPasskey,
 } from "./fixtures/settings"
 import { briefWith } from "./fixtures/today"
+import { kai, mailList, owes, preparedFor, thread } from "./fixtures/replies"
 import { eventsReply } from "./fixtures/today-events"
 import { groceries, page, rent } from "./fixtures/transactions"
 import { serveAnswers, settled, type Answers } from "./thing-gate"
@@ -138,6 +139,14 @@ const ANSWERS: Answers = {
         ? []
         : many(9, (id) => bill(id + 1)),
     nextOffset: null,
+  }),
+  "/api/core/mail": {
+    ...mailList,
+    needsReply: many(9, (id) => owes([id + 20], kai.row)),
+  },
+  "/api/core/mail/thread": thread,
+  "/api/core/replies/prepared": ({ searchParams }: URL) => ({
+    replies: [preparedFor(Number(searchParams.get("ids")))],
   }),
   "/api/core/documents": {
     documents: many(8, (index) =>
@@ -334,7 +343,7 @@ const MORE: readonly [ThingKind, string][] = [
   ["you", "Addresses and businesses"],
   ["model", "All models, routes and keys"],
   ["devices", "Alerts, recovery and revoked keys"],
-  ["look", "22 more shortcuts"],
+  ["look", "23 more shortcuts"],
   ["health", "all checks and version"],
   ["dev", "Services, logs and config"],
 ]

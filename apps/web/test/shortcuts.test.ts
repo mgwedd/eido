@@ -153,7 +153,8 @@ test("the legend lists the Replies you owe keys", () => {
   ).toEqual([
     "j: Next",
     "k: Previous",
-    "Enter: Open the thread",
-    "d: Draft reply",
+    "Enter: Open it",
+    "Esc: Close it",
+    "d: Done",
   ])
 })

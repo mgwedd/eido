@@ -12,6 +12,7 @@ import { ApprovalCard, type Decision } from "@/components/queue-approval"
 import { QueueBatch } from "@/components/queue-batch"
 import { useRefreshQueueCount } from "@/components/queue-count"
 import { useReachability } from "@/components/reachability"
+import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import {
   useOpenThing,
   useThingTitle,
@@ -24,7 +25,6 @@ import { useCardKeys } from "@/hooks/use-card-keys"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { formatDayTime, loadAudit } from "@/lib/activity"
-import { loadCredentialStatus } from "@/lib/auth/unlock"
 import { queueBanner } from "@/lib/exec-outcome"
 import { whoAsked } from "@/lib/queue/acts"
 import { loadQueue } from "@/lib/queue/api"
@@ -90,20 +90,6 @@ function useQueue(held: boolean) {
           : current
       ),
   }
-}
-
-/** Whether the gate has a passkey for this device; undefined until it answers, and when it cannot. */
-function usePasskeyEnrolled(): boolean | undefined {
-  const [enrolled, setEnrolled] = React.useState<boolean>()
-  React.useEffect(() => {
-    const controller = new AbortController()
-    void loadCredentialStatus(controller.signal).then((result) => {
-      if (controller.signal.aborted) return
-      setEnrolled(result.ok ? result.status.enrolled : undefined)
-    })
-    return () => controller.abort()
-  }, [])
-  return enrolled
 }
 
 const clock = (date: Date) =>

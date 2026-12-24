@@ -57,8 +57,9 @@ const LEGEND: readonly LegendGroup[] = [
     items: [
       { keys: ["j"], label: "Next" },
       { keys: ["k"], label: "Previous" },
-      { keys: ["Enter"], label: "Open the thread" },
-      { keys: ["d"], label: "Draft reply" },
+      { keys: ["Enter"], label: "Open it" },
+      { keys: ["Esc"], label: "Close it" },
+      { keys: ["d"], label: "Done" },
     ],
   },
 ]
