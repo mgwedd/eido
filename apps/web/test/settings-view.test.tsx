@@ -244,7 +244,8 @@ test("permissions name each kind of action in words, once, with what Eido does w
   expect(rows).toEqual([
     "Reminders · Create reminderRuns without asking",
     "Email · SendNeeds approval",
-    "Files · Move file to trashNot allowed",
+    // The tip's text is always there for a screen reader.
+    "Files · Move file to trashNot allowedIts connector was set up without this.",
   ])
   expect(
     container.querySelector(
