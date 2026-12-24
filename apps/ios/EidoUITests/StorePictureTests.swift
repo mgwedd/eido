@@ -1,6 +1,6 @@
 import XCTest
 
-/// The six App Store pictures, from the demo. CI makes them on the two iPhone sizes Apple asks for.
+/// The six App Store pictures, from the demo. CI makes them on the largest iPhone, the size Apple asks for.
 @MainActor
 final class StorePictureTests: XCTestCase {
     private var count = 0

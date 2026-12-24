@@ -86,31 +86,31 @@ struct SetupPageTests {
     }
 
     private static let bridge = [
-        SetupAction.Field(key: "EIDO_BRIDGE_USERNAME", ask: "Username from Bridge", hint: nil, value: nil),
-        SetupAction.Field(key: "EIDO_BRIDGE", ask: "Bridge", hint: nil, value: nil),
-        SetupAction.Field(key: "EIDO_SYNC", ask: nil, hint: nil, value: "1"),
+        SetupAction.Field(key: "MADE_UP_USERNAME", ask: "Username from Bridge", hint: nil, value: nil),
+        SetupAction.Field(key: "MADE_UP_KIND", ask: "Bridge", hint: nil, value: nil),
+        SetupAction.Field(key: "MADE_UP_SYNC", ask: nil, hint: nil, value: "1"),
     ]
 
     @Test("a setting is sent trimmed with its fixed values, and not at all while a field is empty")
     func settings() {
-        #expect(SetupActionWords.settings(Self.bridge, typed: ["EIDO_BRIDGE_USERNAME": " sam ", "EIDO_BRIDGE": "a"]) == [
-            GateActs.Setting(key: "EIDO_BRIDGE_USERNAME", value: "sam"), GateActs.Setting(key: "EIDO_BRIDGE", value: "a"),
-            GateActs.Setting(key: "EIDO_SYNC", value: "1"),
+        #expect(SetupActionWords.settings(Self.bridge, typed: ["MADE_UP_USERNAME": " sam ", "MADE_UP_KIND": "a"]) == [
+            GateActs.Setting(key: "MADE_UP_USERNAME", value: "sam"), GateActs.Setting(key: "MADE_UP_KIND", value: "a"),
+            GateActs.Setting(key: "MADE_UP_SYNC", value: "1"),
         ])
-        let typed = ["EIDO_BRIDGE_USERNAME": "  ", "EIDO_BRIDGE": "a"]
+        let typed = ["MADE_UP_USERNAME": "  ", "MADE_UP_KIND": "a"]
         #expect(SetupActionWords.settings(Self.bridge, typed: typed) == nil)
-        #expect(SetupActionWords.empty(Self.bridge, typed: typed) == ["EIDO_BRIDGE_USERNAME": "Fill this in."])
+        #expect(SetupActionWords.empty(Self.bridge, typed: typed) == ["MADE_UP_USERNAME": "Fill this in."])
     }
 
     @Test("the Mac's reason lands under the field it names, in that field's own words")
     func refusedField() {
-        #expect(SetupActionWords.refused(Self.bridge, "EIDO_BRIDGE_USERNAME does not take that value here")
-            == ["EIDO_BRIDGE_USERNAME": "Username from Bridge does not take that value here."])
+        #expect(SetupActionWords.refused(Self.bridge, "MADE_UP_USERNAME does not take that value here")
+            == ["MADE_UP_USERNAME": "Username from Bridge does not take that value here."])
         #expect(SetupActionWords.refused(Self.bridge, "something else") == nil)
     }
 
     @Test("a field for a secret is never asked for on the iPhone", arguments: [
-        ("EIDO_BRIDGE_PASSWORD", true), ("EIDO_CLIENT_SECRET", true), ("EIDO_API_KEY", true), ("EIDO_GOOGLE_CLIENT_ID", false),
+        ("MADE_UP_PASSWORD", true), ("MADE_UP_CLIENT_SECRET", true), ("MADE_UP_API_KEY", true), ("MADE_UP_CLIENT_ID", false),
     ])
     func secrets(key: String, isSecret: Bool) {
         #expect(SetupAction.Field(key: key, ask: "Type it", hint: nil, value: nil).isSecret == isSecret)

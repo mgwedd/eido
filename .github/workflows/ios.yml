@@ -28,21 +28,11 @@ jobs:
     name: ${{ matrix.part }}
     # Apple silicon runners have waited for hours. The app is the same on an Intel simulator.
     runs-on: macos-26-intel
-    timeout-minutes: 75
+    timeout-minutes: 170
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: tests
-            only: -only-testing:EidoTests
-          - part: light
-            only: -only-testing:EidoUITests/PictureTests/testLight
-          - part: dark
-            only: -only-testing:EidoUITests/PictureTests/testDark
-          - part: large text
-            only: -only-testing:EidoUITests/PictureTests/testLargeText
-          - part: accessibility
-            only: -only-testing:EidoUITests/AccessibilityTests -only-testing:EidoUITests/StorePictureTests
+        part: [tests, pictures]
     defaults:
       run:
         working-directory: apps/ios
@@ -51,10 +41,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Generate the project
+        # The release itself, since Homebrew builds it from source on an Intel Mac.
+        env:
+          XCODEGEN: 2.45.4
+          XCODEGEN_SHA256: 090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef
         run: |
           xcodebuild -version
-          command -v xcodegen || brew install --quiet xcodegen
-          xcodegen
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen"
       - name: Start the simulator
         # It boots while the app builds.
         run: xcrun simctl boot 'iPhone 17'
@@ -67,37 +63,40 @@ jobs:
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath build/derived CODE_SIGN_IDENTITY=- -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
             | tee build.log | grep --line-buffered -E "error:|warning: .*\.swift|\*\* " || { tail -60 build.log; exit 1; }
-      - name: Wait for the simulator
-        timeout-minutes: 15
-        run: xcrun simctl bootstatus 'iPhone 17' -b
       - name: Test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'tests' }}
+        timeout-minutes: 45
+        run: ./scripts/ci-test.sh unit 'iPhone 17' EidoTests
+      - name: Audit for VoiceOver, contrast and large text
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'tests' }}
+        timeout-minutes: 60
+        run: ./scripts/ci-test.sh audit 'iPhone 17' EidoUITests/AccessibilityTests
+      - name: Walk through the demo, light
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'pictures' }}
         timeout-minutes: 35
-        run: |
-          set -o pipefail
-          xcodebuild test-without-building \
-            -project Eido.xcodeproj -scheme Eido ${{ matrix.only }} \
-            -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 1500 \
-            -derivedDataPath build/derived -resultBundlePath build/Eido.xcresult CODE_SIGN_IDENTITY=- 2>&1 \
-            | tee test.log | grep --line-buffered -E "error:|failed|✘|AUDIT|\*\* |Executed|Test (Case|run)" || { tail -80 test.log; exit 1; }
+        run: ./scripts/ci-test.sh light 'iPhone 17' EidoUITests/PictureTests/testLight
+      - name: Walk through the demo, dark
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'pictures' }}
+        timeout-minutes: 35
+        run: ./scripts/ci-test.sh dark 'iPhone 17' EidoUITests/PictureTests/testDark
+      - name: Walk through the demo, large text
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'pictures' }}
+        timeout-minutes: 35
+        run: ./scripts/ci-test.sh large 'iPhone 17' EidoUITests/PictureTests/testLargeText
+      - name: Take the App Store pictures
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'pictures' }}
+        timeout-minutes: 25
+        run: ./scripts/ci-test.sh store 'iPhone 17 Pro Max' EidoUITests/StorePictureTests
       - name: Gather the pictures
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part != 'tests' }}
-        run: |
-          mkdir -p build/pictures
-          xcrun xcresulttool export attachments --path build/Eido.xcresult --output-path build/exported
-          # Each picture goes by the name its test gave it, not the id the result bundle uses.
-          jq -r '.[].attachments[] | select(.exportedFileName | endswith(".png")) | [.exportedFileName, .suggestedHumanReadableName] | @tsv' \
-            build/exported/manifest.json | while IFS=$'\t' read -r file name; do
-            cp "build/exported/$file" "build/pictures/${name%%_*}.png"
-          done
-          ls build/pictures
-      - name: Keep the pictures and the log
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ./scripts/ci-pictures.sh
+      - name: Keep the pictures and the logs
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: iphone ${{ matrix.part }}
+          name: iphone-${{ matrix.part }}
           path: |
             apps/ios/build/pictures
-            apps/ios/test.log
+            apps/ios/build/*.log
           if-no-files-found: ignore
           retention-days: 14
