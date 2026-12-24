@@ -24,40 +24,44 @@ enum SQLValue {
 final class ReadOnlyDatabase {
   private let handle: OpaquePointer
 
-  /// Opens `path` read-only. The file is first opened with `open(2)` so a TCC refusal is told
-  /// apart from a missing file: `EPERM` and `EACCES` mean no Full Disk Access.
   init(path: String) throws {
-    let probe = Darwin.open(path, O_RDONLY | O_CLOEXEC)
-    guard probe >= 0 else {
-      throw errno == EPERM || errno == EACCES
-        ? ChatDBError.noFullDiskAccess : ChatDBError.unavailable
-    }
-    Darwin.close(probe)
+    // Ordinary permissions show here; a macOS privacy refusal shows only when the file is opened.
+    guard Darwin.access(path, R_OK) == 0 else { throw Self.refusal(errno) }
     var db: OpaquePointer?
     let opened = sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
     guard opened == SQLITE_OK, let db else {
       if let db { sqlite3_close_v2(db) }
-      throw Self.error(for: opened)
+      throw Self.openError(path)
     }
     handle = db
     // Messages writes while the reader reads; a reader waits briefly instead of failing.
     sqlite3_busy_timeout(db, 2_000)
-    // SQLite opens the file lazily: this first read is where a refused or broken file fails.
+    // SQLite opens the file lazily: this first read is where a refused or broken file fails. The
+    // initialiser owns the connection now, so `deinit` closes it when this throws.
     do {
       _ = try rows("SELECT count(*) FROM sqlite_master") { _ in 0 }
     } catch {
-      sqlite3_close_v2(db)
-      throw error
+      throw Self.openError(path)
     }
   }
 
   deinit { sqlite3_close_v2(handle) }
 
-  private static func error(for code: Int32) -> ChatDBError {
-    switch code & 0xff {
-    case SQLITE_PERM, SQLITE_AUTH, SQLITE_CANTOPEN: return .noFullDiskAccess
-    default: return .unavailable
+  /// Why SQLite could not read `path`. The file is opened directly only after SQLite failed:
+  /// closing any descriptor of a file drops every lock this process holds on it, those of a read on
+  /// another connection included.
+  private static func openError(_ path: String) -> ChatDBError {
+    let probe = Darwin.open(path, O_RDONLY | O_CLOEXEC)
+    guard probe < 0 else {
+      Darwin.close(probe)
+      return .unavailable
     }
+    return refusal(errno)
+  }
+
+  /// `EPERM` and `EACCES` mean no Full Disk Access; anything else, no such file included, does not.
+  private static func refusal(_ code: Int32) -> ChatDBError {
+    code == EPERM || code == EACCES ? .noFullDiskAccess : .unavailable
   }
 
   /// The column names of `table`, empty when the table does not exist.
@@ -84,7 +88,7 @@ final class ReadOnlyDatabase {
     while true {
       let step = sqlite3_step(statement)
       if step == SQLITE_DONE { break }
-      guard step == SQLITE_ROW else { throw Self.error(for: step) }
+      guard step == SQLITE_ROW else { throw ChatDBError.unavailable }
       result.append(try map(Row(statement: statement)))
     }
     return result

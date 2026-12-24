@@ -246,6 +246,35 @@ final class ChatDBSyncTests: XCTestCase {
     XCTAssertEqual(page.messages.last?.content, .text("Lorem with attachment"))
   }
 
+  func testABodyIsReadFromTheArchiveWhenTheTextShowsNothing() throws {
+    let fixture = try FixtureDB()
+    let chat = try fixture.chat(directChat, style: 45, handles: [])
+    for (index, text) in ["", " \u{FFFC}"].enumerated() {
+      try fixture.message(
+        "archived-\(index)", chat: chat, at: Int64(index),
+        ["text": text, "attributedBody": typedStream("Lorem \(index)")])
+    }
+    let page = try ChatDB(path: fixture.path).sync(chats: [directChat], cursor: nil, limit: 10)
+    XCTAssertEqual(page.messages.map(\.content), [.text("Lorem 0"), .text("Lorem 1")])
+  }
+
+  func testAJoinRowWithoutItsMessageDoesNotEndTheSyncEarly() throws {
+    let fixture = try FixtureDB()
+    let chat = try fixture.chat(directChat, style: 45, handles: [])
+    try fixture.message("kept-1", chat: chat, at: 0, ["text": "Lorem"])
+    try fixture.insert("chat_message_join", ["chat_id": chat, "message_id": Int64(2)])
+    try fixture.insert(
+      "message", ["ROWID": Int64(3), "guid": "kept-3", "text": "Ipsum", "date": appleNanos(1)])
+    try fixture.insert("chat_message_join", ["chat_id": chat, "message_id": Int64(3)])
+    let db = try ChatDB(path: fixture.path)
+    let first = try db.sync(chats: [directChat], cursor: nil, limit: 2)
+    XCTAssertEqual(guids(first), ["kept-1"])
+    XCTAssertTrue(first.more)
+    let second = try db.sync(chats: [directChat], cursor: first.nextCursor, limit: 2)
+    XCTAssertEqual(guids(second), ["kept-3"])
+    XCTAssertFalse(second.more)
+  }
+
   func testUnsentWithoutRetractionDateIsReadFromTheSummaryInfo() throws {
     let fixture = try FixtureDB()
     let alex = try fixture.handle("alex@example.invalid")
@@ -323,18 +352,71 @@ final class ChatDBReadTests: XCTestCase {
       [
         Conversation(
           guid: smsChat, service: "SMS", style: "direct", displayName: nil,
-          participants: ["+15550101"], lastMessageAt: "2023-03-08T20:28:26.000Z"),
+          participants: ["+15550101"], lastMessageAt: "2023-03-08T20:28:26.000Z",
+          writtenTo: false),
         Conversation(
           guid: groupChat, service: "iMessage", style: "group", displayName: "Hiking crew",
           participants: ["alex@example.invalid", "+15550101", "sam@example.invalid"],
-          lastMessageAt: "2023-03-08T20:28:25.000Z"),
+          lastMessageAt: "2023-03-08T20:28:25.000Z", writtenTo: false),
         Conversation(
           guid: directChat, service: "iMessage", style: "direct", displayName: nil,
-          participants: ["alex@example.invalid"], lastMessageAt: "2023-03-08T20:28:20.000Z"),
+          participants: ["alex@example.invalid"], lastMessageAt: "2023-03-08T20:28:20.000Z",
+          writtenTo: true),
         Conversation(
           guid: quietChat, service: "iMessage", style: "group", displayName: nil,
-          participants: ["+15550101", "sam@example.invalid"], lastMessageAt: nil),
+          participants: ["+15550101", "sam@example.invalid"], lastMessageAt: nil,
+          writtenTo: false),
       ])
+  }
+
+  func testWrittenToNeedsARealMessageFromTheOwner() throws {
+    let fixture = try FixtureDB()
+    let alex = try fixture.handle("alex@example.invalid")
+    let kinds: [(name: String, fields: [String: Any?], written: Bool)] = [
+      ("real", ["text": "Lorem", "is_from_me": 1], true),
+      ("received", ["text": "Lorem", "handle_id": alex], false),
+      ("tapback", ["text": "Liked", "is_from_me": 1, "associated_message_type": 2001], false),
+      ("rename", ["text": nil, "is_from_me": 1, "item_type": 2], false),
+      ("system", ["text": "Lorem", "is_from_me": 1, "is_system_message": 1], false),
+    ]
+    for (index, kind) in kinds.enumerated() {
+      let chat = try fixture.chat(kind.name, style: 45, handles: [alex])
+      // A later received message: the owner's need not be the newest.
+      try fixture.message("mine-\(index)", chat: chat, at: 0, kind.fields)
+      try fixture.message("theirs-\(index)", chat: chat, at: 1, ["text": "Ipsum", "handle_id": alex])
+    }
+    let written = try ChatDB(path: fixture.path).conversations().filter(\.writtenTo).map(\.guid)
+    XCTAssertEqual(written, kinds.filter { $0.written }.map { $0.name })
+  }
+
+  func testTheLastMessageTimeDoesNotNeedMessagesCopyOfIt() throws {
+    // Without the column, and with copies that were never filled in.
+    for omitting in ["chat_message_join.message_date", nil] {
+      let fixture = try FixtureDB(omitting: omitting)
+      let chat = try fixture.chat(directChat, style: 45, handles: [])
+      for (guid, seconds) in [("newer", Int64(60)), ("older", Int64(0))] {
+        let message = try fixture.message(guid, chat: nil, at: seconds, ["text": "Lorem"])
+        try fixture.insert("chat_message_join", ["chat_id": chat, "message_id": message])
+      }
+      XCTAssertEqual(
+        try ChatDB(path: fixture.path).conversations().map(\.lastMessageAt),
+        ["2023-03-08T20:27:40.000Z"], omitting ?? "zero")
+    }
+  }
+
+  func testAChatForAnyServiceHasOneParticipantAndTheNewestMessagesService() throws {
+    let fixture = try FixtureDB()
+    let imessage = try fixture.handle("+15555550101", service: "iMessage")
+    let sms = try fixture.handle("+15555550101", service: "SMS")
+    let chat = try fixture.chat(
+      "any;-;+15555550101", style: 45, service: "any", handles: [imessage, sms])
+    try fixture.message("any-1", chat: chat, at: 0, ["text": "Lorem", "handle_id": imessage])
+    try fixture.message(
+      "any-2", chat: chat, at: 1, ["text": "Ipsum", "handle_id": sms, "service": "RCS"])
+    let conversations = try ChatDB(path: fixture.path).conversations()
+    XCTAssertEqual(conversations.map(\.participants), [["+15555550101"]])
+    XCTAssertEqual(conversations.map(\.service), ["RCS"])
+    XCTAssertEqual(conversations.map(\.style), ["direct"])
   }
 
   func testPresentKeepsOnlyGuidsStillJoinedToARequestedChat() throws {
@@ -388,6 +470,15 @@ final class ChatDBReadTests: XCTestCase {
       XCTAssertEqual($0 as? ChatDBError, .noFullDiskAccess)
     }
     XCTAssertThrowsError(try ChatDB(path: fixture.directory + "/absent.db")) {
+      XCTAssertEqual($0 as? ChatDBError, .unavailable)
+    }
+  }
+
+  func testAFileThatIsNoDatabaseIsUnavailable() throws {
+    let fixture = try FixtureDB()
+    let path = fixture.directory + "/other.db"
+    try Data(repeating: 0x41, count: 8_192).write(to: URL(fileURLWithPath: path))
+    XCTAssertThrowsError(try ChatDB(path: path)) {
       XCTAssertEqual($0 as? ChatDBError, .unavailable)
     }
   }

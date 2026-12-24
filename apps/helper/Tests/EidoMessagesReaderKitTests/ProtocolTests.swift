@@ -25,6 +25,10 @@ final class RequestParseTests: XCTestCase {
       .present(chats: ["c1"], guids: ["g1", "g2"]))
     XCTAssertEqual(parse(#"{"op":"tail","chat":"c1","limit":50}"#), .tail(chat: "c1", limit: 50))
     XCTAssertEqual(parse(#"{"op":"tail","chat":"c1","limit":1}"#), .tail(chat: "c1", limit: 1))
+    XCTAssertEqual(
+      parse(#"{"op":"names","handles":["+15555550101","sam@example.org"]}"#),
+      .names(handles: ["+15555550101", "sam@example.org"]))
+    XCTAssertEqual(parse(#"{"op":"ask_contacts"}"#), .askContacts)
   }
 
   func testMalformedRequestsAreRejected() {
@@ -54,10 +58,19 @@ final class RequestParseTests: XCTestCase {
       #"{"op":"tail","chats":["c1"],"limit":5}"#,
       #"{"op":"tail","chat":"has space","limit":5}"#,
       #"{"op":"tail","chat":"c1","limit":5,"extra":1}"#,
+      #"{"op":"names"}"#, #"{"op":"names","handles":[]}"#, #"{"op":"names","handles":[""]}"#,
+      #"{"op":"names","handles":["a",7]}"#, #"{"op":"names","handles":["a"],"x":1}"#,
+      #"{"op":"names","handles":["\#(String(repeating: "a", count: 321))"]}"#,
+      #"{"op":"ask_contacts","x":1}"#,
     ]
     for json in rejected { XCTAssertNil(parse(json), json) }
-    let tooManyChats = (0...200).map { "\"c\($0)\"" }.joined(separator: ",")
-    XCTAssertNil(parse(#"{"op":"sync","chats":[\#(tooManyChats)],"cursor":null,"limit":1}"#))
+    let chats = (0..<1_000).map { "\"c\($0)\"" }.joined(separator: ",")
+    XCTAssertNotNil(parse(#"{"op":"sync","chats":[\#(chats)],"cursor":null,"limit":1}"#))
+    XCTAssertNil(parse(#"{"op":"sync","chats":[\#(chats),"c1000"],"cursor":null,"limit":1}"#))
+    XCTAssertNil(parse(#"{"op":"present","chats":[\#(chats),"c1000"],"guids":["g1"]}"#))
+    let handles = (0..<2_000).map { "\"h\($0)\"" }.joined(separator: ",")
+    XCTAssertNotNil(parse(#"{"op":"names","handles":[\#(handles)]}"#))
+    XCTAssertNil(parse(#"{"op":"names","handles":[\#(handles),"h2000"]}"#))
     let tooManyGuids = (0...5_000).map { "\"g\($0)\"" }.joined(separator: ",")
     XCTAssertNil(parse(#"{"op":"present","chats":["c1"],"guids":[\#(tooManyGuids)]}"#))
   }
@@ -66,8 +79,13 @@ final class RequestParseTests: XCTestCase {
 final class HandlerTests: XCTestCase {
   let buildHash = String(repeating: "0f", count: 32)
 
-  func handler(_ path: String, responseLimit: Int = ReaderFrame.responseLimit) -> ReaderHandler {
-    ReaderHandler(databasePath: path, buildSHA256: buildHash, responseLimit: responseLimit)
+  func handler(
+    _ path: String, contacts: FakeContacts = FakeContacts(),
+    responseLimit: Int = ReaderFrame.responseLimit
+  ) -> ReaderHandler {
+    ReaderHandler(
+      databasePath: path, buildSHA256: buildHash, contacts: directory(contacts),
+      responseLimit: responseLimit)
   }
 
   func testStatusReportsTheBuildHashAndFullDiskAccess() throws {
@@ -75,6 +93,7 @@ final class HandlerTests: XCTestCase {
     let status = try result(handler(fixture.path).handle(Data(#"{"op":"status"}"#.utf8), peer: .gate))
     XCTAssertEqual(status["buildSha256"] as? String, buildHash)
     XCTAssertEqual(status["fullDiskAccess"] as? Bool, true)
+    XCTAssertEqual(status["contacts"] as? String, "not_asked")
 
     XCTAssertEqual(chmod(fixture.path, 0), 0)
     defer { chmod(fixture.path, 0o644) }
@@ -94,6 +113,49 @@ final class HandlerTests: XCTestCase {
     let denied = try result(handler(fixture.path).handle(Data(#"{"op":"doctor"}"#.utf8), peer: .owner))
     XCTAssertEqual(denied["fullDiskAccess"] as? Bool, false)
     XCTAssertTrue(denied["counts"] is NSNull)
+    XCTAssertEqual(denied["contacts"] as? String, "not_asked")
+  }
+
+  func testStatusAndDoctorReportContactsWithoutPrompting() throws {
+    let fixture = try standardFixture()
+    let contacts = FakeContacts(.denied)
+    let reader = handler(fixture.path, contacts: contacts)
+    for op in ["status", "doctor"] {
+      let reply = try result(reader.handle(Data(#"{"op":"\#(op)"}"#.utf8), peer: .owner))
+      XCTAssertEqual(reply["contacts"] as? String, "denied", op)
+    }
+    XCTAssertEqual(contacts.requests, 0)
+  }
+
+  func testNamesAnswersTheMatchesWithoutOpeningTheDatabase() throws {
+    let contacts = FakeContacts(
+      .granted, cards: [ContactCard(name: "Sam Example", phones: ["+1 555 555 0101"], emails: [])])
+    let reader = handler("/absent/chat.db", contacts: contacts)
+    let body = Data(#"{"op":"names","handles":["+15555550101","+15555550102"]}"#.utf8)
+    let reply = try result(reader.handle(body, peer: .gate))
+    XCTAssertEqual(reply["contacts"] as? String, "granted")
+    XCTAssertEqual(
+      reply["names"] as? [[String: String]], [["handle": "+15555550101", "name": "Sam Example"]])
+    XCTAssertEqual(code(reader.handle(body, peer: .owner)), "not_permitted")
+  }
+
+  func testNamesAreEmptyWithoutAccessAndAFailedReadIsUnavailable() throws {
+    let body = Data(#"{"op":"names","handles":["+15555550101"]}"#.utf8)
+    let refused = try result(handler("/absent/chat.db").handle(body, peer: .gate))
+    XCTAssertEqual(refused["contacts"] as? String, "not_asked")
+    XCTAssertEqual((refused["names"] as? [Any])?.count, 0)
+    let broken = FakeContacts(.granted, failing: true)
+    XCTAssertEqual(
+      code(handler("/absent/chat.db", contacts: broken).handle(body, peer: .gate)), "unavailable")
+  }
+
+  func testAskContactsAnswersTheNewStateToTheOwnerToo() throws {
+    let contacts = FakeContacts(answer: .granted)
+    let reply = try result(
+      handler("/absent/chat.db", contacts: contacts).handle(
+        Data(#"{"op":"ask_contacts"}"#.utf8), peer: .owner))
+    XCTAssertEqual(reply as? [String: String], ["contacts": "granted"])
+    XCTAssertEqual(contacts.requests, 1)
   }
 
   func testDatabaseFailuresAnswerTheirCodes() throws {
@@ -175,6 +237,7 @@ final class HandlerTests: XCTestCase {
     XCTAssertEqual(conversations.map { $0["guid"] as? String }, [smsChat, groupChat, directChat, quietChat])
     XCTAssertTrue(conversations[0]["displayName"] is NSNull)
     XCTAssertTrue(conversations[3]["lastMessageAt"] is NSNull)
+    XCTAssertEqual(conversations.map { $0["writtenTo"] as? Bool }, [false, false, true, false])
 
     let present = try result(
       reader.handle(
@@ -233,25 +296,45 @@ final class TypedStreamTests: XCTestCase {
   }
 }
 
+/// The shared cases both implementations of the rule are held to.
+private struct OneTimeCodeCases: Decodable {
+  let redacted: [String]
+  let kept: [String]
+
+  static func load() throws -> OneTimeCodeCases {
+    var root = URL(fileURLWithPath: #filePath)
+    for _ in 0..<5 { root.deleteLastPathComponent() }
+    let file = root.appendingPathComponent("fixtures/messages/one-time-codes.json")
+    return try JSONDecoder().decode(OneTimeCodeCases.self, from: Data(contentsOf: file))
+  }
+}
+
 final class OneTimeCodeTests: XCTestCase {
-  func testCodesWithAKeywordAreFound() {
-    for text in [
-      "Your verification code is 482913", "Use OTP 5512 to sign in", "Your PIN: 0042",
-      "Dein Bestätigungscode lautet 1234", "Ihre TAN: 771234", "Kennwort 55667788",
-      "Votre code de sécurité : 98765", "Mot de passe à usage unique 4321",
-      "G-482913", "Enter one-time passcode 123456.",
-    ] {
-      XCTAssertTrue(OneTimeCode.contains(text), text)
-    }
+  func testEverySharedCodeIsFound() throws {
+    let cases = try OneTimeCodeCases.load().redacted
+    XCTAssertFalse(cases.isEmpty)
+    for text in cases { XCTAssertTrue(OneTimeCode.contains(text), text) }
   }
 
-  func testOrdinaryTextIsKept() {
-    for text in [
-      "Lunch at 12:30 on Friday 2024", "Code review at 3", "Your code is 123456789",
-      "Spinning class 2024", "Captain 4455 reporting", "G-1234567", "Lorem ipsum dolor",
-    ] {
-      XCTAssertFalse(OneTimeCode.contains(text), text)
+  func testEverySharedOrdinaryTextIsKept() throws {
+    let cases = try OneTimeCodeCases.load().kept
+    XCTAssertFalse(cases.isEmpty)
+    for text in cases { XCTAssertFalse(OneTimeCode.contains(text), text) }
+  }
+
+  func testAMixedCodeCountsOnlyNearAKeyword() {
+    let gap = String(repeating: "lorem ", count: 14)
+    XCTAssertFalse(OneTimeCode.contains("Your code. \(gap) Gate AB12CD"))
+    XCTAssertTrue(OneTimeCode.contains("Gate AB12CD. \(gap) Gate 7KQ2XZ, your code"))
+  }
+
+  /// The sender writes the text, so no text may make a pattern slow.
+  func testLongHostileTextIsReadQuickly() {
+    let start = Date()
+    for unit in ["code ", "a1b2 ", "a-", "1 ", "a.b/", "https://a.b/a1-", "code a-"] {
+      _ = OneTimeCode.contains("code " + String(repeating: unit, count: 100_000 / unit.count))
     }
+    XCTAssertLessThan(Date().timeIntervalSince(start), 20)
   }
 }
 
