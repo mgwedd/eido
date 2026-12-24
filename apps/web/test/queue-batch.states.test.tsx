@@ -51,12 +51,15 @@ async function step(action: () => void) {
 const until = (container: HTMLElement, text: string) =>
   waitUntil(() => ready(container, text), `"${text}" never became ready`)
 
-/** Opens batch mode with both eligible proposals ticked. */
-async function selected(container: HTMLElement) {
+async function opened(container: HTMLElement) {
   await until(container, "Approve several")
   await step(() => press(container, "Approve several"))
-  await step(() => tick(container, "todo-1"))
-  await step(() => tick(container, "reminder-2"))
+}
+
+/** Batch mode with both eligible proposals ticked. */
+async function selected(container: HTMLElement) {
+  await opened(container)
+  await step(() => press(container, "Select all"))
 }
 
 /** Asks for the review of a batch whose payloads cannot be prepared, and waits for the reason. */
@@ -97,9 +100,28 @@ const batch = 'section[aria-label="Batch approval"]'
 
 describeStates("Queue batch approval", [
   {
+    state: "nothing ticked yet",
+    render: render(),
+    settle: opened,
+    role: "status",
+    selector: `${batch} [role=status]`,
+    message: "Choose 2 to 10",
+  },
+  {
     state: "selecting",
     render: render(),
     settle: selected,
+    role: "status",
+    selector: `${batch} [role=status]`,
+    message: "2 of 2 selected",
+  },
+  {
+    state: "too few selected",
+    render: render(),
+    settle: async (container) => {
+      await selected(container)
+      await step(() => tick(container, "todo-1"))
+    },
     role: "status",
     selector: `${batch} [role=status]`,
     message: "Choose 2 to 10",
@@ -128,7 +150,7 @@ describeStates("Queue batch approval", [
     settle: reviewRefused,
     role: "alert",
     message:
-      "A payload hash does not match what the gate stored (things.add_todo). Nothing was signed.",
+      "A payload hash does not match what the gate stored (Things · Add a to-do). Nothing was signed.",
   },
   {
     state: "reviewing",

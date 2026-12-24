@@ -73,6 +73,12 @@
             "minLength": 64,
             "maxLength": 64,
             "description": "Target mail message for reply and forward intents, projected from the stored payload for phishing signals."
+          },
+          "thingsTodoId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "The Things to-do a proposal is about, projected from the stored payload so the list can say which one. Sent by the phone listener only."
           }
         },
         "required": ["id", "kind", "tier", "state", "origin", "createdAt"],
