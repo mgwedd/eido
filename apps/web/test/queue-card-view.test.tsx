@@ -330,6 +330,38 @@ describe("Queue card", () => {
     )
   })
 
+  test("a folded text can be opened full size, on the same approval", async () => {
+    const payload = JSON.stringify({
+      args: {
+        body: "A sentence that goes on. ".repeat(60),
+        subject: "Hi",
+        to: ["x@example.invalid"],
+      },
+      kind: "email.reply",
+    })
+    const open = vi.fn()
+    routed({
+      payload,
+      hash: createHash("sha256").update(payload).digest("hex"),
+    })
+    await render(open)
+    await click("Full size")
+    expect(open).toHaveBeenCalledWith(
+      "waiting",
+      { intent: "intent-a" },
+      { full: true }
+    )
+  })
+
+  test("a payload that did not match can be read again", async () => {
+    routed({ hash: "0".repeat(64) })
+    const view = await render()
+    routed()
+    await click("Read it again")
+    expect(view.querySelector('[role="alert"]')).toBeNull()
+    expect(button("Send")?.disabled).toBe(false)
+  })
+
   test("the hash is computed from the payload bytes and changes with them", async () => {
     const changed = PAYLOAD.replace("Hello there", "Hello there!")
     const changedHash = createHash("sha256").update(changed).digest("hex")
