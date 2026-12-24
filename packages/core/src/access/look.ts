@@ -69,7 +69,7 @@ export interface Look {
    * Whether the thread a mail is in counts as sensitive, from what was judged before: so it does
    * when any of its mails does, or was not judged yet. Those are judged next.
    */
-  sensitiveThreads: (signal: AbortSignal) => Promise<(mail: string) => boolean>
+  sensitive: (signal: AbortSignal) => Promise<(mail: string) => boolean>
   look: (job: LookJob, signal: AbortSignal) => Promise<GateAssistantLookFacts>
   texts: (
     job: LookTextsJob,
@@ -267,7 +267,7 @@ export function createLook(deps: LookDeps): Look {
   }
 
   return {
-    async sensitiveThreads(signal) {
+    async sensitive(signal) {
       const model = await within(MODEL_WAIT_MS, signal, (deadline) =>
         orNothing(deps.model(), deadline)
       )

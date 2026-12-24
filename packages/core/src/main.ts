@@ -2026,11 +2026,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     handle: async (job, signal) => {
       switch (job.kind) {
         case "reply_tracking":
-          return replyTracking(
-            db,
-            new Date(),
-            await look.sensitiveThreads(signal)
-          )
+          return replyTracking(db, new Date(), await look.sensitive(signal))
         case "look":
           return look.look(job, signal)
         case "look_texts":

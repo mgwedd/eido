@@ -235,7 +235,7 @@ describe("look", () => {
   })
 })
 
-describe("sensitiveThreads", () => {
+describe("whether a thread is sensitive", () => {
   const thread = (id: string, body: string): void => {
     addDocs(db, [
       {
@@ -253,9 +253,9 @@ describe("sensitiveThreads", () => {
     const model = fakeModel({
       topic: (_, item) => (item.includes("surgery") ? 0.9 : 0.02),
     })
-    const { look, sensitiveThreads, wanted } = setUp(model)
+    const { look, sensitive: judgedBefore, wanted } = setUp(model)
     const ofAll = async () => {
-      const sensitive = await sensitiveThreads(never)
+      const sensitive = await judgedBefore(never)
       return [sensitive(sha("a")), sensitive(sha("b")), sensitive(sha("other"))]
     }
     // Nothing is judged yet, so all of it counts as sensitive and is judged next.
@@ -278,8 +278,8 @@ describe("sensitiveThreads", () => {
     const away = setUp(model, {
       model: () => Promise.reject(new Error("away")),
     })
-    expect((await away.sensitiveThreads(never))(sha("a"))).toBe(true)
-    const back = await setUp(model).sensitiveThreads(never)
+    expect((await away.sensitive(never))(sha("a"))).toBe(true)
+    const back = await setUp(model).sensitive(never)
     expect([back(sha("a")), back(sha("gone"))]).toEqual([false, true])
   })
 })
