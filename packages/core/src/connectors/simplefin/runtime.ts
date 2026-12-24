@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { GateConnectorHealth } from "@eido/schemas"
 import { createHealthAwareSync, dailyBudgetSpent } from "../health-aware-sync"
 import type { ConnectorHealthReader } from "../health-aware-sync"
+import type { SyncStatusRecorder } from "../sync-status"
 import { countUnassignedAccounts, pendingBackfillAccounts } from "./accounts"
 import { scrubUrls, SimpleFinError } from "./client"
 import type { SimpleFinClient } from "./client"
@@ -23,6 +24,7 @@ export interface SimpleFinRuntimeOptions {
   config?: Partial<SimpleFinConfig>
   /** The local time of day to sync at; absent: every SIMPLEFIN_SYNC_INTERVAL_MS. */
   syncTime?: SyncTime
+  syncStatus?: SyncStatusRecorder
   log: (event: string, fields?: Readonly<Record<string, string>>) => void
   now?: () => number
 }
@@ -103,8 +105,10 @@ export function createSimpleFinRuntime(
         })
       )
       if (result.status === "skipped") {
+        options.syncStatus?.idle(SIMPLEFIN_CONNECTOR)
         return { status: "refused", reason: "connector_unavailable" }
       }
+      options.syncStatus?.synced(SIMPLEFIN_CONNECTOR)
       errors = result.result.errors
       localFailure = undefined
       options.log("simplefin_synced", {
@@ -118,6 +122,7 @@ export function createSimpleFinRuntime(
     } catch (error) {
       if (error instanceof SimpleFinError) {
         if (error.code === "daily_limit") return deferred()
+        options.syncStatus?.failed(SIMPLEFIN_CONNECTOR, error)
         options.log("simplefin_sync_failed", { reason: error.code })
         // Bridge's own words (a payment is due, a bad request) are for the owner; the rest is local.
         if (
@@ -131,6 +136,7 @@ export function createSimpleFinRuntime(
         error instanceof Error ? error.message : "unknown error"
       )
       localFailure = reason
+      options.syncStatus?.failed(SIMPLEFIN_CONNECTOR, error)
       options.log("simplefin_sync_failed", { reason })
       return { status: "refused", reason: "sync_failed" }
     }

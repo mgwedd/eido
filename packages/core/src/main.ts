@@ -156,6 +156,7 @@ import {
   syncFailureReason,
   type SyncStatusRecorder,
 } from "./connectors/sync-status"
+import { EntityRequiredError } from "./connectors/ingest-entity"
 import type { IngestEntities } from "./connectors/ingest-entity"
 import { THINGS_CONNECTOR, syncThingsTodos } from "./connectors/things/sync"
 import {
@@ -812,6 +813,7 @@ export function createGmailSyncRuntime(
           }
         )
         if (run.status === "synced") input.syncStatus?.synced(GMAIL_CONNECTOR)
+        else input.syncStatus?.idle(GMAIL_CONNECTOR)
       } catch (error) {
         input.syncStatus?.failed(GMAIL_CONNECTOR, error)
         input.log("gmail_sync_failed", {
@@ -864,7 +866,7 @@ export function createProtonSyncRuntime(
         if (run.status === "synced") {
           input.syncStatus?.synced(PROTON_HEALTH_NAME)
           input.onBatchCommitted?.()
-        }
+        } else input.syncStatus?.idle(PROTON_HEALTH_NAME)
       } catch (error) {
         input.syncStatus?.failed(PROTON_HEALTH_NAME, error)
         input.log("proton_sync_failed", {
@@ -890,6 +892,7 @@ type AppleCalendarSyncRuntime = Omit<AppleCalendarSyncOptions, "onCalendar"> & {
   /** Called with each enabled calendar the Helper lists, so the Profile page can assign it. */
   onCalendar?: AppleCalendarSyncOptions["onCalendar"]
   onBatchCommitted?: () => void
+  syncStatus?: SyncStatusRecorder
   log: DataPlane["log"]
 }
 
@@ -900,7 +903,7 @@ type AppleCalendarSyncRuntime = Omit<AppleCalendarSyncOptions, "onCalendar"> & {
 export function createAppleCalendarSyncRuntime(
   input: AppleCalendarSyncRuntime
 ): () => Promise<void> {
-  const { gate, log, onBatchCommitted, ...options } = input
+  const { gate, log, onBatchCommitted, syncStatus, ...options } = input
   let running: Promise<void> | undefined
   return async () => {
     if (running !== undefined) return running
@@ -910,7 +913,19 @@ export function createAppleCalendarSyncRuntime(
           APPLE_CALENDAR_CONNECTOR,
           () => syncAppleCalendars(options)
         )
-        if (run.status === "skipped") return
+        if (run.status === "skipped")
+          return syncStatus?.idle(APPLE_CALENDAR_CONNECTOR)
+        const failure = run.result.calendars.find(
+          (calendar) => calendar.status === "failed"
+        )
+        if (failure === undefined) syncStatus?.synced(APPLE_CALENDAR_CONNECTOR)
+        else
+          syncStatus?.failed(
+            APPLE_CALENDAR_CONNECTOR,
+            failure.reason === "entity_required"
+              ? new EntityRequiredError(APPLE_CALENDAR_CONNECTOR)
+              : failure.reason
+          )
         for (const calendar of run.result.calendars) {
           if (calendar.status === "synced")
             log("apple_calendar_synced", {
@@ -959,7 +974,8 @@ export function createAppleCalendarSyncRuntime(
           disabled.some((c) => c.retired > 0)
         )
           onBatchCommitted?.()
-      } catch {
+      } catch (error) {
+        syncStatus?.failed(APPLE_CALENDAR_CONNECTOR, error)
         log("apple_calendar_sync_failed", { reason: "run_failed" })
       } finally {
         running = undefined
@@ -1034,7 +1050,7 @@ export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
         const run = await healthAwareSyncRunner(gate)(THINGS_CONNECTOR, () =>
           syncThingsTodos(options)
         )
-        if (run.status === "skipped") return
+        if (run.status === "skipped") return syncStatus?.idle(THINGS_CONNECTOR)
         readAt = startedAt
         syncStatus?.synced(THINGS_CONNECTOR)
         const { itemsIngested, itemsRetired, lookupFailed } = run.result
@@ -1149,7 +1165,7 @@ export function createDriveSyncRuntime(
           maxReads,
         })
       )
-      if (outcome.status === "skipped") return
+      if (outcome.status === "skipped") return syncStatus?.idle(DRIVE_CONNECTOR)
       const { checked, inserted, failed, waiting } = outcome.result
       if (checked || inserted > 0) syncStatus?.synced(DRIVE_CONNECTOR)
       if (inserted > 0 || failed > 0)

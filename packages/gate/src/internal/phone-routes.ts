@@ -135,6 +135,7 @@ import {
   lookDriveRoute,
   prepareDriveRoute,
 } from "./proton-drive/routes"
+import { setupRoute } from "./phone/setup"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -254,6 +255,10 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/proton-drive/prepare", tier: "session" },
   { method: "POST", path: "/proton-drive/complete", tier: "signed" },
   { method: "POST", path: "/proton-drive/look", tier: "elevated" },
+  { method: "GET", path: "/setup", tier: "session" },
+  { method: "POST", path: "/setup/records", tier: "session" },
+  { method: "POST", path: "/setup/settings", tier: "elevated" },
+  { method: "POST", path: "/setup/repairs", tier: "session" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
@@ -559,6 +564,11 @@ function route(
       return prepareMessagesConversationsRoute(request, state)
     case "/messages/conversations/complete":
       return completeMessagesConversationsRoute(request, state)
+    case "/setup":
+    case "/setup/records":
+    case "/setup/settings":
+    case "/setup/repairs":
+      return setupRoute(state, path, request)
     case "/admin/stack":
     case "/admin/doctor":
     case "/admin/stack/start":
