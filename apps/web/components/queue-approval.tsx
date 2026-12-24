@@ -25,6 +25,7 @@ import {
   RoomProvider,
 } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { Exact, UnseenNote } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import {
@@ -94,6 +95,8 @@ type Action =
   | { status: "signing" }
   | { status: "cancelled" }
   | { status: "error"; message: string }
+  /** The gate no longer takes what is on screen, so it has to be read again before another try. */
+  | { status: "refused"; message: string }
 
 type RejectCode = (typeof REJECT_REASONS)[number]["code"]
 
@@ -147,9 +150,12 @@ const ACTION = "min-h-11 px-3.5 text-base @md:px-4 @md:text-sm"
 
 /** Which way a touch drags the card. A mouse selects the text instead. */
 function useSwipe({
+  off,
   onRight,
   onLeft,
 }: {
+  /** The owner is signing, editing or choosing a reason: a swipe decides nothing now. */
+  off: boolean
   onRight: () => void
   onLeft: () => void
 }) {
@@ -162,21 +168,21 @@ function useSwipe({
     setDragging(false)
     setDx(0)
   }
+  /** React also hands over what happens in a sheet opened from the card, which stands outside it. */
+  const isMine = ({ target, currentTarget }: React.PointerEvent) =>
+    !off && target instanceof Node && currentTarget.contains(target)
   return {
-    dx,
+    dx: off ? 0 : dx,
     props: {
-      style: swipeStyle(dx, dragging, reducedMotion),
+      style: swipeStyle(off ? 0 : dx, dragging, reducedMotion),
       onPointerDown: (event: React.PointerEvent) => {
-        if (event.pointerType === "mouse") return
+        if (event.pointerType === "mouse" || !isMine(event)) return
         start.current = event.clientX
       },
       onPointerMove: (event: React.PointerEvent) => {
         if (start.current === null) return
         // Released outside the card before it became a swipe, so no pointerup arrived here.
-        if (event.buttons === 0) {
-          start.current = null
-          return
-        }
+        if (event.buttons === 0 || !isMine(event)) return stop()
         const moved = event.clientX - start.current
         if (!dragging) {
           if (Math.abs(moved) < SWIPE_START_PX) return
@@ -186,8 +192,9 @@ function useSwipe({
         }
         setDx(moved)
       },
-      onPointerUp: () => {
-        const outcome = swipeOutcome(dx)
+      onPointerUp: (event: React.PointerEvent) => {
+        const outcome =
+          start.current !== null && isMine(event) ? swipeOutcome(dx) : "none"
         stop()
         if (outcome === "approve") onRight()
         if (outcome === "reject") onLeft()
@@ -332,6 +339,7 @@ export function ApprovalCard({
     readable &&
     !busy &&
     !offline &&
+    action.status !== "refused" &&
     (strength === "tap" || passkeyEnrolled)
   const canTurnDown = !isConfirm && !busy && !offline
   const canConfirm = isConfirm && readable && !busy && !offline
@@ -367,15 +375,23 @@ export function ApprovalCard({
     }
     if (result.error.code === "cancelled")
       return setAction({ status: "cancelled" })
+    if (result.error.code !== "verification_failed")
+      return setAction({ status: "error", message: result.error.message })
+    // Often the same proposal was opened somewhere else since, which ends what was read here.
     setAction({
-      status: "error",
+      status: "refused",
       message:
-        result.error.code !== "verification_failed"
-          ? result.error.message
-          : strength === "tap"
-            ? "This one takes your passkey. Nothing was done. Reload to sign it."
-            : "Signature refused. The gate logged this. Nothing was sent.",
+        strength === "tap"
+          ? "This one takes your passkey. Nothing was done."
+          : "Signature refused. The gate logged this. Nothing was sent.",
     })
+  }
+
+  /** Shows what the gate holds now. Approving it is another press. */
+  const readAgain = () => {
+    setAction({ status: "idle" })
+    reload()
+    article.current?.focus()
   }
 
   const submitEdit = async (values: Record<string, string>) => {
@@ -495,6 +511,7 @@ export function ApprovalCard({
   })
 
   const swipe = useSwipe({
+    off: held,
     onRight: () => {
       if (canApprove) void approve()
       if (canConfirm) void confirm()
@@ -539,7 +556,7 @@ export function ApprovalCard({
         id={`title-${intent.id}`}
         className="sr-only text-lg font-semibold break-words @3xl:not-sr-only"
       >
-        {title}
+        <Exact>{title}</Exact>
       </h3>
       {swipeLabel ? (
         <p aria-hidden className="text-sm font-semibold">
@@ -601,7 +618,7 @@ export function ApprovalCard({
             />
             <QueueFactsProvider value={facts}>
               <RoomProvider value={room}>
-                <ApprovalBody intent={prepared} />
+                <ApprovalBody intent={prepared} said={act.to} />
               </RoomProvider>
             </QueueFactsProvider>
           </>
@@ -619,6 +636,7 @@ export function ApprovalCard({
               onChange={(event) => setCorrection(event.target.value)}
               disabled={busy}
             />
+            <UnseenNote text={correction} />
           </Field>
         ) : null}
         {busy ? (
@@ -639,6 +657,14 @@ export function ApprovalCard({
         ) : null}
         {action.status === "error" ? (
           <OutcomeLine role="alert">{action.message}</OutcomeLine>
+        ) : null}
+        {action.status === "refused" ? (
+          <div className="flex flex-col items-start gap-2">
+            <OutcomeLine role="alert">{action.message}</OutcomeLine>
+            <Button variant="outline" className="min-h-11" onClick={readAgain}>
+              Read it again
+            </Button>
+          </div>
         ) : null}
         <NotShown />
         {canApprove && strength === "tap" ? (

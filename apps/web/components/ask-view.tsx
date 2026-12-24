@@ -299,7 +299,8 @@ export function AskScreen({
   )
   const stored = transcript.status === "ready" ? transcript.turns : []
   const empty = stored.length === 0 && entries.length === 0
-  const off = actions.busy || offline || thread.archived
+  const closed = offline || thread.archived
+  const off = closed || actions.busy
   const typing = () => document.activeElement?.id === ASK_INPUT_ID
 
   const entryRow = (entry: ChatEntry, index: number) => {
@@ -443,7 +444,11 @@ export function AskScreen({
                   rows={1}
                   value={input}
                   maxLength={REQUEST_MAX_LENGTH}
-                  disabled={off}
+                  disabled={closed}
+                  // Not off while a question runs: that would drop the focus, and the keys typed
+                  // ahead would go to the page.
+                  readOnly={actions.busy}
+                  aria-busy={actions.busy}
                   placeholder="Ask, or say what to do"
                   enterKeyHint="send"
                   autoComplete="off"
@@ -908,7 +913,9 @@ export function AskView() {
   const onProposed: OnProposed = (request, response) => {
     recount()
     const waiting = response.intents.find(({ state }) => state === "pending")
-    if (waiting !== undefined) open("waiting", { intent: waiting.intentId })
+    // It comes when the answer does, maybe under a key already on its way down.
+    if (waiting !== undefined)
+      open("waiting", { intent: waiting.intentId }, { unasked: true })
     const seed = rejectionSeed(request, response)
     if (
       seed === undefined ||

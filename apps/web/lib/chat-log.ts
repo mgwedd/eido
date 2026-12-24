@@ -52,7 +52,7 @@ export type ChatAction =
       full: boolean
       /** The owner's words, when typing them opened it. */
       said?: string
-      /** The chat opened it by itself, so it leaves the keyboard alone. */
+      /** The chat opened it by itself, so the keyboard and what is full size stay where they are. */
       unasked?: boolean
     }
   | { type: "touch"; id: string }
@@ -104,8 +104,9 @@ function openCard(
   action: Extract<ChatAction, { type: "open" }>
 ): ChatLog {
   const { id, kind, params, said } = action
+  const unasked = action.unasked === true
   // From a full-size card the next one is full size too, and Back returns to the first.
-  const full = action.full || log.full !== null
+  const full = !unasked && (action.full || log.full !== null)
   const key = thingKey(kind, params)
   const same = shownEntries(log)
     .filter(isCard)
@@ -126,6 +127,8 @@ function openCard(
       thingKey(entry.kind, entry.params) !== key
     )
       return [entry]
+    // The one the owner has full size stays there, and is a fold once they close it.
+    if (unasked && entry.id === log.full) return [{ ...entry, folded: true }]
     return entry.folded || entry.id === last ? [] : [{ ...entry, folded: true }]
   })
   const words: ChatEntry[] =
@@ -141,12 +144,9 @@ function openCard(
   return {
     ...log,
     entries: [...before, ...words, card],
-    active: id,
-    full: full ? id : null,
-    show: {
-      id: words[0]?.id ?? id,
-      ...(action.unasked === true ? {} : { focus: id }),
-    },
+    active: unasked ? log.active : id,
+    full: full ? id : unasked ? log.full : null,
+    show: { id: words[0]?.id ?? id, ...(unasked ? {} : { focus: id }) },
   }
 }
 

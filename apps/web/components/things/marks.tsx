@@ -1,6 +1,8 @@
 import type * as React from "react"
 import { ChevronRight } from "lucide-react"
 
+import { Exact } from "@/components/exact"
+
 // The one visual rule: solid is so, dashed waits for the owner, a gap or red is stopped.
 
 export type Mark = "so" | "waits" | "stopped" | "past"
@@ -23,7 +25,10 @@ export function Dot({ mark }: { mark: Mark }) {
   )
 }
 
-/** Where something goes: from, a line, to. Dashed until the owner approves it. */
+/**
+ * Where something goes: from, a line, to. Dashed until the owner approves it. Both ends stand whole,
+ * however long: an address cut short could be anybody's.
+ */
 export function FlowLine({
   from,
   to,
@@ -33,11 +38,14 @@ export function FlowLine({
   to: string
   mark: Mark
 }) {
-  const end = "min-w-0 truncate rounded-full border bg-card px-3.5 py-1.5"
+  const end =
+    "rounded-2xl border bg-card px-3.5 py-1.5 [overflow-wrap:anywhere]"
   const line = "min-w-6 flex-1 border-t-2"
   return (
     <div className="flex items-center text-sm font-medium" data-mark={mark}>
-      <span className={end}>{from}</span>
+      <span className={`${end} max-w-1/2 shrink-0`}>
+        <Exact>{from}</Exact>
+      </span>
       {mark === "stopped" ? (
         <span aria-hidden className="flex min-w-14 flex-1 gap-3">
           <span className={`${line} border-destructive`} />
@@ -53,7 +61,9 @@ export function FlowLine({
         aria-hidden
         className={`-ml-1 size-4 shrink-0 ${mark === "waits" ? "text-wait" : mark === "stopped" ? "text-destructive" : "text-flow"}`}
       />
-      <span className={end}>{to}</span>
+      <span className={`${end} min-w-0`}>
+        <Exact>{to}</Exact>
+      </span>
     </div>
   )
 }

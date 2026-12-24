@@ -269,13 +269,33 @@ describe("a request that core needs a choice for", () => {
       "Which calendar should this event go on?"
     )
     expect(container.textContent).not.toContain("Nothing was proposed")
+    act(() => box().focus())
     await press("Work")
+    // It opened by itself, so what is typed next still goes to the box.
+    expect(document.activeElement).toBe(box())
     expect(asks.mock.calls[1]?.[1]?.body).toBe(
       '{"text":"Lunch with Cleo on Friday","picks":{"appleCalendar":"cal-work"}}'
     )
     expect(card("waiting").textContent).toContain(
       'waiting {"intent":"intent-approval-1"}'
     )
+  })
+
+  test("what opens with an answer leaves the keyboard alone, and it goes back to the box", async () => {
+    asks.mockResolvedValueOnce(
+      Response.json({
+        ...answered,
+        route: "propose",
+        followUps: [],
+        citations: [],
+        proposalResult: proposedOne,
+      })
+    )
+    await mount()
+    await send("Remind me to buy paper")
+    expect(cards()).toEqual(["day", "waiting"])
+    expect(card("waiting").contains(document.activeElement)).toBe(false)
+    expect(document.activeElement).toBe(box())
   })
 
   test.each([

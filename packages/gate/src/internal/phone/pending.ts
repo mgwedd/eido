@@ -3,6 +3,7 @@ import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
 import { isRemoteIntent, pendingIntents, putUpAgain } from "../intents"
+import { markUnseen } from "../unseen"
 
 type Summary = GatePendingIntentList["intents"][number]
 
@@ -44,28 +45,80 @@ export function displayOf(
   }
 }
 
-/** When a proposed new event would be; nothing for any other kind, or a payload that no longer checks out. */
-function eventOf(payloadJson: string): Pick<Summary, "event"> {
+/** The most of one address or file name in a title. */
+const MAX_NAME_CHARS = 200
+
+function shortName(text: string): string {
+  const marked = [...markUnseen(text)]
+  return marked.length <= MAX_NAME_CHARS
+    ? marked.join("")
+    : `${marked.slice(0, MAX_NAME_CHARS).join("")}…`
+}
+
+/** "dana@example.invalid and 2 more", or undefined for a draft that names nobody yet. */
+function peopleOf(to: readonly string[]): string | undefined {
+  const [first] = to
+  if (first === undefined) return undefined
+  const more = to.length > 1 ? ` and ${String(to.length - 1)} more` : ""
+  return `${shortName(first)}${more}`
+}
+
+/**
+ * Who a waiting email goes to, or the name a file has now, in the words of its own approval. Never
+ * a subject or any of the text: those are read in the approval, whole.
+ */
+function reachOf(intent: Intent): string | undefined {
+  const about = (words: string, named: string | undefined, after = "") =>
+    named === undefined ? undefined : `${words} ${named}${after}`
+  const file = (path: string) => shortName(path.split("/").at(-1) || path)
+  switch (intent.kind) {
+    case "email.send":
+      return about("Email to", peopleOf(intent.args.to))
+    case "email.draft":
+      return about("Draft to", peopleOf(intent.args.to))
+    case "email.reply":
+      return about("Reply to", peopleOf(intent.args.to))
+    case "email.forward":
+      return about("Forward to", peopleOf(intent.args.to))
+    case "file.create":
+      return about("Create", file(intent.args.path))
+    case "file.rename":
+      return about("Rename", file(intent.args.path))
+    case "file.move":
+      return about("Move", file(intent.args.path))
+    case "file.delete":
+      return about("Move", file(intent.args.path), " to trash")
+    default:
+      return undefined
+  }
+}
+
+/**
+ * What only the list of waiting proposals says: who an email goes to or which file it is, and when
+ * a proposed new event would be. Nothing when the payload no longer checks out.
+ */
+function waitingOf(payloadJson: string): Pick<Summary, "title" | "event"> {
   let checked: ReturnType<typeof validateIntent>
   try {
     checked = validateIntent(JSON.parse(payloadJson))
   } catch {
     return {}
   }
-  if (
-    !checked.ok ||
-    (checked.value.kind !== "apple.event_create" &&
-      checked.value.kind !== "calendar.create")
-  )
-    return {}
-  const { start, end, allDay } = checked.value.args
-  return { event: { start, end, allDay } }
+  if (!checked.ok) return {}
+  const { kind, args } = checked.value
+  if (kind === "apple.event_create" || kind === "calendar.create") {
+    const { start, end, allDay } = args
+    return { event: { start, end, allDay } }
+  }
+  const title = reachOf(checked.value)
+  return title === undefined ? {} : { title }
 }
 
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
- * what waits, when a new event would be, and the hash of each payload, which a tap on several names;
+ * what waits, who a waiting email goes to, which file it is, when a new event would be, and the hash
+ * of each payload, which a tap on several names;
  * and, for any kind, that a remote assistant proposed it. Only the phone listener adds them: its
  * session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
@@ -97,7 +150,7 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
         ? {}
         : {
             ...displayOf(summary.kind, payload.json),
-            ...eventOf(payload.json),
+            ...waitingOf(payload.json),
             payloadHash: payload.hash,
           }),
     }

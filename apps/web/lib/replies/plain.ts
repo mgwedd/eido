@@ -1,15 +1,36 @@
 // Message text, names and subjects come from outside: they are shown as text, never as markup or
 // links, and what a person cannot see in them is taken out or made visible.
 
-/** Core's own set (core/connectors/mail/html-text.ts): zero width, direction marks and tags. */
-const HIDDEN =
-  /[\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]|[\u{e0000}-\u{e007f}]|(?![\n\t])\p{Cc}/gu
+// What a person cannot see, or what reorders what they see: control and format characters, direction
+// marks, tags, fillers and lone halves of a character. Kept are the joiners and marks that belong
+// to an emoji, or that letters of another script need.
+const UNSEEN = new RegExp(
+  [
+    String.raw`\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|[\ufe0e\ufe0f])?(?:\u200d\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\ufe0f)?)*`,
+    String.raw`[0-9#*]\ufe0f\u20e3`,
+    String.raw`(?<=(?![\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])[\p{L}\p{M}])[\u200c\u200d]`,
+    String.raw`(?<=\p{Script=Han})[\u{e0100}-\u{e01ef}]`,
+    String.raw`((?![\n\t])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Default_Ignorable_Code_Point}\u2800])`,
+  ].join("|"),
+  "gu"
+)
+
+const lines = (text: string): string =>
+  text.replace(/\r\n|[\u2028\u2029]/g, "\n")
+
+const replaceUnseen = (text: string, mark: string): string =>
+  lines(text).replace(UNSEEN, (kept, unseen?: string) =>
+    unseen === undefined ? kept : mark
+  )
 
 /** Text from outside without its invisible and direction-changing characters. */
-export const plain = (text: string): string => text.replace(HIDDEN, "")
+export const plain = (text: string): string => replaceUnseen(text, "")
 
 /** What is about to be signed: a character that cannot be seen shows as a mark instead. */
-export const exact = (text: string): string => text.replace(HIDDEN, "\ufffd")
+export const exact = (text: string): string => replaceUnseen(text, "\ufffd")
+
+/** Whether `text` holds something a person cannot see. */
+export const hasUnseen = (text: string): boolean => plain(text) !== lines(text)
 
 /** The same on one line, and `none` when nothing is left to read. */
 export const oneLine = (text: string | null, none: string): string =>
