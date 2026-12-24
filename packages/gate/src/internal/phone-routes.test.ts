@@ -1,14 +1,12 @@
 import { createECDH, createHash, randomBytes } from "node:crypto"
-import {
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  ACCESS_AREAS,
+  ACCESS_DIAL,
+  KIND_ACCESS,
   REVIEWED_MANIFESTS,
   validateConnectorManifest,
   validateGateAuditChainStatus,
@@ -58,7 +56,7 @@ import {
   recordConnectorReadSuccess,
 } from "./connector-health"
 import { checkDrift, getConnectorState, manifestHash } from "./connectors"
-import { payloadHash } from "./canonical"
+import { canonicalize, payloadHash } from "./canonical"
 import { prepareControlApproval } from "./control-approvals"
 import {
   MemoryControlStore,
@@ -67,6 +65,7 @@ import {
 import { GoogleFlows } from "./google-connect"
 import { InMemoryVault } from "./vault/vault"
 import { pendingIntents, propose } from "./intents"
+import type { ProposeInput } from "./intents"
 import { recordProbe } from "./push-reliability"
 import { revokeCredential } from "./credentials"
 import { checkEnrolmentCode, issueEnrolmentCode } from "./enrolment"
@@ -2411,6 +2410,155 @@ describe("phoneHandler: approvals", () => {
     expect(executed).toEqual({ ok: false, code: "connector_unavailable" })
     expect(transport).not.toHaveBeenCalled()
     expect(intentState(id)).toBe("approved")
+  })
+
+  describe("a tap (POST /intents/:id/tap)", () => {
+    const TAPPED = Object.entries(KIND_ACCESS)
+      .filter(([, access]) => access.confirm === "tap")
+      .map(([kind]) => kind)
+
+    /** A waiting step of any kind, also of one no connector here could run. */
+    function waiting(
+      kind: Intent["kind"],
+      extra: Partial<ProposeInput> = {}
+    ): string {
+      const stored = propose(s.db, s.policy, {
+        intent: sample("things.add_todo", { title: `For ${kind}` }),
+        origin: "reactive",
+        waits: true,
+        ...extra,
+      })
+      if (!stored.ok || stored.state !== "pending") throw new Error("no step")
+      const intent = sample(kind)
+      s.db
+        .prepare(
+          "UPDATE intents SET kind = ?, payload_json = ?, payload_hash = ? WHERE id = ?"
+        )
+        .run(kind, canonicalize(intent), payloadHash(intent), stored.intentId)
+      return stored.intentId
+    }
+    const tap = (id: string, options: Options = {}) =>
+      call("POST", `/intents/${id}/tap`, { cookie, body: {}, ...options })
+
+    it("approves a step that only the owner sees, runs it, and logs who said yes", async () => {
+      const id = waiting("things.add_todo")
+      const execute = vi.fn(() =>
+        Promise.resolve({ ok: true as const, upstreamRef: "x", result: null })
+      )
+      const reply = await tap(id, { execute })
+      expect(reply.status).toBe(200)
+      expect(reply.body).toMatchObject({
+        intentId: id,
+        state: "approved",
+        nudge: false,
+      })
+      expect(execute).toHaveBeenCalledWith(id)
+      expect(
+        auditRows(s.db)
+          .filter((row) => row.target === id)
+          .at(-1)
+      ).toMatchObject({ actor: "approver", action: "intent.transition" })
+      expect(s.db.prepare("SELECT intent_id FROM tap_approvals").all()).toEqual(
+        [{ intent_id: id }]
+      )
+      expect([(await tap(id)).status, code(await tap(id))]).toEqual([
+        409,
+        "already_decided",
+      ])
+      expect(execute).toHaveBeenCalledTimes(1)
+    })
+
+    it("needs a session, a JSON body with nothing in it, and a step that is there", async () => {
+      const id = waiting("things.add_todo")
+      expect((await tap(id, { cookie: undefined })).status).toBe(401)
+      for (const body of [[], { confirm: "tap" }, { kind: "email.send" }, null])
+        expect((await tap(id, { body })).status).toBe(400)
+      expect((await tap("nothing")).status).toBe(404)
+      expect((await tap("x".repeat(65))).status).toBe(400)
+      expect(intentState(id)).toBe("pending")
+    })
+
+    it("invariant: a tap never approves a kind that tells others or cannot be undone, at any dial and under any line", async () => {
+      const ways = [
+        (id: string) => tap(id),
+        (id: string) =>
+          call("POST", `/approvals/${id}/decision`, {
+            cookie,
+            body: { intentId: id, decision: "approved" },
+          }),
+      ]
+      for (const act of [undefined, 1, 2] as const)
+        for (let dial = 0; dial < ACCESS_DIAL.length; dial++) {
+          signedAccess(s.db, {
+            dial,
+            lines:
+              act === undefined
+                ? []
+                : ["eido", "claude"].flatMap((party) =>
+                    ACCESS_AREAS.map((area) => ({
+                      party,
+                      thing: `area:${area}`,
+                      act,
+                    }))
+                  ),
+          })
+          for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
+            if (TAPPED.includes(kind)) continue
+            const id = waiting(kind)
+            for (const way of ways) {
+              const reply = await way(id)
+              expect([reply.status, code(reply)], kind).toEqual([
+                403,
+                "verification_failed",
+              ])
+            }
+            expect(intentState(id), kind).toBe("pending")
+            // Turning one down never needs more than a tap.
+            await call("POST", `/approvals/${id}/decision`, {
+              cookie,
+              body: { intentId: id, decision: "rejected" },
+            })
+            expect(intentState(id), kind).toBe("rejected")
+          }
+        }
+      expect(s.db.prepare("SELECT 1 FROM tap_approvals").get()).toBeUndefined()
+    })
+
+    it("invariant: a tap never approves flagged material, whatever its kind", async () => {
+      for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
+        const id = waiting(kind, { injection: { reasons: ["fence-tag"] } })
+        expect((await tap(id)).status, kind).toBe(403)
+        expect(intentState(id), kind).toBe("pending")
+      }
+    })
+
+    it("is enough for each kind the table says it is", async () => {
+      for (const kind of TAPPED as Intent["kind"][])
+        expect((await tap(waiting(kind))).status, kind).toBe(200)
+      expect(TAPPED).toContain("things.update_todo")
+    })
+
+    it("lets go of a step whose area the owner has closed since", async () => {
+      signedAccess(s.db, { dial: 1 })
+      const id = waiting("things.add_todo", { party: "claude" })
+      signedAccess(s.db, {})
+      const reply = await tap(id)
+      expect([reply.status, code(reply)]).toEqual([403, "forbidden"])
+      expect(intentState(id)).toBe("rejected")
+    })
+
+    it("refuses a step whose stored words are not the ones that were proposed", async () => {
+      const id = waiting("things.add_todo")
+      s.db
+        .prepare(
+          "UPDATE intents SET payload_json = replace(payload_json, '\"title\"', '\"title\" ') WHERE id = ?"
+        )
+        .run(id)
+      const reply = await tap(id)
+      expect([reply.status, code(reply)]).toEqual([403, "verification_failed"])
+      expect(intentState(id)).toBe("rejected")
+      expect(auditRows(s.db).at(-1)?.action).toBe("alert.approval_mismatch")
+    })
   })
 
   it("refuses approval of external intent without assertion", async () => {
