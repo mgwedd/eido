@@ -149,12 +149,12 @@ enum ControlProblem: Error, Equatable, Sendable {
     init(_ error: any Error, sent: Bool = false) {
         switch error {
         case let problem as ControlProblem: self = problem
-        case DeviceKeyError.cancelled, is OwnerSigner.Busy: self = .cancelled
-        case is CancellationError: self = sent ? .unconfirmed : .cancelled
+        case _ where sent && APIError.isUnclear(error): self = .unconfirmed
+        case DeviceKeyError.cancelled, is OwnerSigner.Busy, is CancellationError: self = .cancelled
         case DeviceKeyError.biometryFailed: self = .faceNotMatched
         case DeviceKeyError.keyMissing: self = .keyMissing
-        case APIError.unreachable: self = sent ? .unconfirmed : .offline
-        case APIError.invalidResponse: self = sent ? .unconfirmed : .refused("invalid_response")
+        case APIError.unreachable: self = .offline
+        case APIError.invalidResponse: self = .refused("invalid_response")
         case APIError.http(let status, let code):
             if status == 401 {
                 self = .sessionEnded
@@ -164,7 +164,7 @@ enum ControlProblem: Error, Equatable, Sendable {
                 self = .refused(code)
             } else if status >= 500 {
                 // Not the gate's own answer: whatever stands between the phone and the gate gave up.
-                self = sent ? .unconfirmed : .offline
+                self = .offline
             } else {
                 self = .refused("unknown")
             }

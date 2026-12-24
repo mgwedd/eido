@@ -189,7 +189,7 @@ final class ConfirmFieldModel {
         } catch where Self.isClosed(error) {
             // The value is saved, and the card is closed.
         } catch {
-            problem = ConfirmFieldProblem(message: "The value is saved, but this card is still open. Try again to close it.")
+            problem = ConfirmFieldProblem(message: "The value is saved, but this card may still be open. Try again to close it.")
             await checkSession(error)
             return false
         }
@@ -197,9 +197,18 @@ final class ConfirmFieldModel {
         return true
     }
 
-    /// A tap closes the card, unless its document was flagged: then the gate wants a signature.
+    /// A tap closes the card, unless its document was flagged: then the gate wants a signature. A gate
+    /// that does not name what it wants still says that it was flagged.
+    private var needsSignature: Bool {
+        switch approval.prepared.confirm {
+        case "passkey": true
+        case nil: approval.prepared.injection != nil
+        default: false
+        }
+    }
+
     private func close() async throws {
-        guard approval.prepared.confirm == "passkey" else { return try await session.gate.confirm(field) }
+        guard needsSignature else { return try await session.gate.confirm(field) }
         _ = try await session.approver.approve(approval, reason: "Confirm the \(field.label.lowercased())")
     }
 
@@ -249,7 +258,7 @@ final class ConfirmFieldModel {
                 : "eido could not read that. Write it another way.")
         case APIError.http(_, "not_found"):
             ConfirmFieldProblem(message: "eido no longer has this reading, so there is nothing to confirm.", canClear: true)
-        case APIError.http(let status, _) where status < 500:
+        case _ where !APIError.isUnclear(error):
             ConfirmFieldProblem(message: "eido turned this down. Nothing was saved.")
         default:
             // Saving the same value twice changes nothing.

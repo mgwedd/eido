@@ -225,7 +225,7 @@ enum YouText {
     /// A change core did not take, or did not answer.
     static func notSaved(_ error: any Error) -> String {
         switch error {
-        case APIError.unreachable: "No answer came back, so it is not known whether this was saved."
+        case _ where APIError.isUnclear(error): "No answer came back, so it is not known whether this was saved."
         case let refusal as SettingsRefusal where refusal.status == 401: "You were signed out. Nothing was saved."
         case let refusal as SettingsRefusal where refusal.code == "entity_in_use": stillUsed(refusal.referencedBy)
         default: "Not saved. Try again."

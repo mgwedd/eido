@@ -63,7 +63,7 @@ final class ActivityChanges {
                 "Not tried again. Your settings no longer let this run without asking. Ask for it again, then approve it."
             case APIError.http(let status, _) where status == 404 || status == 409:
                 "Not tried again. It is no longer waiting to run."
-            case APIError.http(_, _):
+            case _ where !APIError.isUnclear(error):
                 "Your Mac could not run it."
             default:
                 "No answer came back, so it is not known whether it ran. It never runs twice."
@@ -77,7 +77,7 @@ final class ActivityChanges {
             id, happened: happened,
             saved: happened ? "Saved as done." : "Saved as not done. Ask for it again if you still want it.",
             turnedDown: "It may still be running. Try again in a minute.",
-            unsaved: "Your answer was not saved. Try again.",
+            unsaved: "Your answer does not show as saved. Try again.",
             unseen: "Can't reach your Mac, so it is not known whether your answer was saved.")
     }
 
@@ -87,7 +87,7 @@ final class ActivityChanges {
         await settle(
             id, happened: false, saved: "Discarded. \(nothing)",
             turnedDown: "This can't be discarded here. \(nothing)",
-            unsaved: "This was not discarded. Try again. \(nothing)",
+            unsaved: "This does not show as discarded. Try again. \(nothing)",
             unseen: "Can't reach your Mac, so it is not known whether this was discarded. \(nothing)")
     }
 
@@ -102,7 +102,7 @@ final class ActivityChanges {
             switch error {
             case APIError.http(let status, _) where status == 404 || status == 409:
                 "This can't be made again from here. Ask for it again."
-            case APIError.http(_, _):
+            case _ where !APIError.isUnclear(error):
                 "Your Mac could not make it again. Nothing was sent."
             default:
                 "No answer came back, so it is not known whether a new one was made. Look in Waiting for you. Nothing was sent."
@@ -121,7 +121,7 @@ final class ActivityChanges {
             switch error {
             case APIError.http(let status, _) where status == 404 || status == 409:
                 "This draft can't be discarded from here. Delete it in the mail app."
-            case APIError.http(_, _):
+            case _ where !APIError.isUnclear(error):
                 "Your Mac could not do that. The draft is still there."
             default:
                 "No answer came back. Look in Waiting for you before you try again. The draft is still there."

@@ -150,6 +150,17 @@ struct SettingsYouTests {
         #expect(t.model.failure == "No answer came back, so it is not known whether this was saved.")
     }
 
+    @Test("a change that failed on the Mac's side is not called unsaved either, and a refused one is")
+    func failedAnswer() async throws {
+        let t = try Self()
+        t.gate.answers("PATCH /api/core/profile", 500, #"{"error":{"code":"internal","message":"No."}}"#)
+        #expect(await !t.model.save(name: "Sam", zone: "UTC", signOff: ""))
+        #expect(t.model.failure == "No answer came back, so it is not known whether this was saved.")
+        t.gate.answers("PATCH /api/core/profile", 409, #"{"error":{"code":"conflict","message":"No."}}"#)
+        #expect(await !t.model.save(name: "Sam", zone: "UTC", signOff: ""))
+        #expect(t.model.failure == "Not saved. Try again.")
+    }
+
     @Test("an account whose connection no longer reports it can still be taken off its business")
     func forgottenAccount() {
         let accounts = OwnedAccount.all(

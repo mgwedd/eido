@@ -97,7 +97,7 @@ struct SettingsControlApprovalTests {
     }
 
     @Test("a signed change without a clear answer reads as unknown, never as failed", arguments: [
-        "no answer", "a proxy's 502", "an unreadable answer",
+        "no answer", "a proxy's 502", "the gate's own 503", "an unreadable answer",
     ])
     func unconfirmed(_ answer: String) async throws {
         let t = try Self()
@@ -105,6 +105,7 @@ struct SettingsControlApprovalTests {
             switch answer {
             case "no answer": throw URLError(.networkConnectionLost)
             case "a proxy's 502": return (502, "bad gateway")
+            case "the gate's own 503": return (503, #"{"error":{"code":"unavailable","message":"No."}}"#)
             default: return (200, "{}")
             }
         }

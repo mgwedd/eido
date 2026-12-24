@@ -243,6 +243,18 @@ struct ApprovalModelTests {
         #expect(t.gate.count("decision") == 1)
     }
 
+    @Test("turning down that failed on the Mac's side is not known either, and a refusal still waits")
+    func turnDownUnclear() async throws {
+        let t = try Self()
+        await t.model.open()
+        t.gate.answerDecision(400, #"{"error":{"code":"invalid_request","message":"No."}}"#)
+        await t.model.turnDown(nil)
+        #expect(t.model.step == .ready)
+        t.gate.answerDecision(500, #"{"error":{"code":"internal","message":"No."}}"#)
+        await t.model.turnDown(nil)
+        #expect(t.model.step == .unconfirmed("No answer came back, so this may or may not be turned down."))
+    }
+
     @Test("an edit shows the new proposal from the top, and approving it signs that one")
     func edited() async throws {
         let t = try Self()

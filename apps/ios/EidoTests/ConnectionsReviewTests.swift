@@ -271,4 +271,12 @@ struct ConnectionsModelTests {
         #expect(BankSync.notice(status: 409, BankSync(status: "synced", reason: nil, nextSyncAt: nil)).isProblem)
         #expect(!BankSync.notice(status: 200, BankSync(status: "synced", reason: nil, nextSyncAt: nil)).isProblem)
     }
+
+    @Test("a sync that failed on the Mac's side may have read the bank, and only a refusal did not", arguments: [
+        (500, "No answer came back, so it is not known whether the bank was read."),
+        (404, "eido could not sync the bank."),
+    ])
+    func bankUnknown(status: Int, words: String) {
+        #expect(BankSync.notice(status: status, nil).text == words)
+    }
 }

@@ -96,6 +96,26 @@ struct ActivityChangesTests {
         #expect(t.changes.notes["a"]?.text == "Not tried again. It is no longer waiting to run.")
     }
 
+    @Test("a try that failed on the Mac's side may have run, whatever the answer calls it", arguments: [
+        (500, "No answer came back, so it is not known whether it ran. It never runs twice."),
+        (400, "Your Mac could not run it."),
+    ])
+    func tryAgainUnclear(status: Int, words: String) async throws {
+        let t = try Self()
+        t.gate.set("executions/a/retry", status, ActivityFakeGate.refusal("already_decided"))
+        await t.changes.tryAgain("a")
+        #expect(t.changes.notes["a"]?.text == words)
+    }
+
+    @Test("a new proposal that failed on the Mac's side may be there")
+    func againUnclear() async throws {
+        let t = try Self()
+        t.gate.set("approvals/a/again", 500, ActivityFakeGate.refusal("internal"))
+        #expect(await t.changes.again("a") == nil)
+        #expect(t.changes.notes["a"]?.text
+            == "No answer came back, so it is not known whether a new one was made. Look in Waiting for you. Nothing was sent.")
+    }
+
     @Test("the owner's answer is sent as it was given")
     func answers() async throws {
         let t = try Self()
@@ -116,7 +136,7 @@ struct ActivityChangesTests {
         open.gate.set("executions/not-run", 200, Self.listed)
         await open.changes.say("a", happened: false)
         #expect(open.changes.settled.isEmpty)
-        #expect(open.changes.notes["a"]?.text == "Your answer was not saved. Try again.")
+        #expect(open.changes.notes["a"]?.text == "Your answer does not show as saved. Try again.")
 
         let offline = try Self()
         await offline.changes.say("a", happened: false)
