@@ -3,6 +3,7 @@ import path from "node:path"
 import { runInNewContext } from "node:vm"
 import { TRACE_HEADER, isTraceId } from "@eido/schemas"
 import { describe, expect, test } from "vitest"
+import { REFRESH_MESSAGE } from "../hooks/use-refresh-on-return"
 import { QUEUE_TAG } from "../lib/queue/app-badge"
 
 type Kind = "static" | "navigation" | "api-read" | "network-only"
@@ -297,7 +298,11 @@ describe("push notification routing", () => {
     const opened: string[] = []
     const focused: string[] = []
     const shown: { title: string; options: unknown }[] = []
-    let windows: { url: string; focus: () => Promise<void> }[] = []
+    let windows: {
+      url: string
+      focus: () => Promise<void>
+      postMessage: (message: unknown) => void
+    }[] = []
     const worker = {
       location: { origin: ORIGIN },
       registration: {
@@ -365,11 +370,12 @@ describe("push notification routing", () => {
           focused.push("activity")
           return Promise.resolve()
         },
+        postMessage: (message) => focused.push(String(message)),
       },
     ]
     click(event)
     await waited
-    expect(focused).toEqual(["activity"])
+    expect(focused).toEqual([REFRESH_MESSAGE, "activity"])
     expect(opened).toEqual([`${ORIGIN}/activity`])
   })
 
@@ -460,6 +466,7 @@ describe("push notification routing", () => {
           focused.push("queue")
           return Promise.resolve()
         },
+        postMessage: (message: unknown) => focused.push(String(message)),
       },
     ]
     const worker = {
@@ -497,7 +504,8 @@ describe("push notification routing", () => {
     }
     click(event)
     await waited
-    expect(focused).toEqual(["queue"])
+    // An open page is told to read again: a focus alone would leave what it showed before the push.
+    expect(focused).toEqual([REFRESH_MESSAGE, "queue"])
     expect(opened).toEqual([])
     windows = []
     click(event)

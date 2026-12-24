@@ -6,6 +6,7 @@ import Link from "next/link"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { formatTime, formatTimestamp, intentHref } from "@/lib/activity"
 import { displayName } from "@/lib/connectors"
@@ -267,6 +268,7 @@ function useNotRun(onSettled: () => void) {
   }, [attempt, show])
 
   const reload = React.useCallback(() => setAttempt((n) => n + 1), [])
+  useRefreshOnReturn(reload)
 
   const retry = React.useCallback(
     (id: string) => {
