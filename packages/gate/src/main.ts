@@ -100,7 +100,7 @@ import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
 import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
-import { accessLayers } from "./internal/access/layers"
+import { accessState } from "./internal/access/layers"
 import { createAssistantServer } from "./internal/assistant/mcp"
 import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
@@ -1312,7 +1312,7 @@ export async function runGate(
       const ceiling = config.assistant.surfaces
       const access = {
         party: REMOTE_ASSISTANT,
-        layers: () => accessLayers(state().db),
+        access: () => accessState(state().db),
       }
       const server = createAssistantServer({
         offers: () => offeredTools(state().db, ceiling, access),

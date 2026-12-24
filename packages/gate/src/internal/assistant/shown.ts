@@ -8,9 +8,9 @@ import {
 import type {
   AccessArea,
   AccessDecision,
+  AccessFacts,
   AccessTopicMatches,
 } from "@eido/schemas"
-import type { PlaceFacts } from "../decisions/groups"
 import { decideItem } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
 import type { AssistantContext } from "./types"
@@ -20,7 +20,7 @@ import type { AssistantContext } from "./types"
 
 export const HIDDEN = "[hidden]"
 
-type Access = Pick<AssistantContext, "party" | "layers" | "policy">
+type Access = Pick<AssistantContext, "party" | "access" | "policy">
 
 export type Shown = {
   level: AccessDecision
@@ -33,6 +33,20 @@ export type Shown = {
   /** A date or time, or that it is hidden. */
   when: <T extends string | null>(value: T) => T | typeof HIDDEN
 }
+
+/**
+ * Who an item core reports is from and with. A chat is named by a number or by an address, so each
+ * is tried as both. The kinds of sender are what core knows of whoever sent it: without them,
+ * nobody could tell, which only closes.
+ */
+export const factsOf = (
+  addresses: readonly string[],
+  senderKinds?: readonly string[]
+): AccessFacts => ({
+  addresses,
+  handles: addresses,
+  ...(senderKinds === undefined ? {} : { senderKinds }),
+})
 
 /** A value the owner's sensitivity rules flag. */
 export function flagged(access: Access, values: readonly string[]): boolean {
@@ -57,11 +71,14 @@ export function showItem(
   item: {
     id?: string
     values: readonly string[]
-    facts?: PlaceFacts
+    facts?: AccessFacts
     matches?: AccessTopicMatches
   }
 ): Shown | "nothing" | "count" | "withheld" {
-  const level = decideItem(access.layers(), access.party, { area, ...item })
+  const level = decideItem(access.access().layers, access.party, {
+    area,
+    ...item,
+  })
   const zone = seeZone(level.see)
   if (zone === "nothing" || zone === "count") return zone
   if (level.hide.includes("sensitive") && flagged(access, item.values))

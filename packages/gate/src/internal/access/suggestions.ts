@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { areaThing, decide, KIND_ACCESS, validateIntent } from "@eido/schemas"
+import { areaThing, KIND_ACCESS, validateIntent } from "@eido/schemas"
 import type {
   AccessAct,
   GateAccessLine,
@@ -8,8 +8,9 @@ import type {
   Intent,
 } from "@eido/schemas"
 import { payloadHash } from "../canonical"
-import { isRemoteIntent } from "../intents"
-import { groupsOf } from "./groups"
+import { decideStep } from "../decisions/places"
+import type { StepRules } from "../decisions/places"
+import { partyOf } from "../intents"
 
 // What eido suggests from how the owner answered (ADR 0023): ask less where they read and approved
 // every time, and stop where they turned it down every time. It counts answers and names no
@@ -24,19 +25,6 @@ export const REFLEX_MS = 3_000
 const MOST_SUGGESTIONS = 10
 
 type Answer = "read" | "reflex" | "rejected" | "changed"
-
-/** Who a change goes to, for the people and companies it touches. */
-function recipients(intent: Intent): string[] {
-  const { args } = intent
-  return ["to", "cc", "bcc", "guests"].flatMap((field) => {
-    const value: unknown = Object.entries(args).find(
-      ([name]) => name === field
-    )?.[1]
-    return [value]
-      .flat()
-      .filter((entry): entry is string => typeof entry === "string")
-  })
-}
 
 /** How the owner answered every change that waited for them since `from`. */
 function answered(db: DatabaseSync, from: number) {
@@ -107,7 +95,7 @@ function lineWith(
 /** At most ten, the ones resting on the most answers first. */
 export function accessSuggestions(
   db: DatabaseSync,
-  layers: readonly GateAccessRules[],
+  rules: StepRules,
   now: number
 ): GateAccessSuggestion[] {
   const tallies = new Map<string, Tally>()
@@ -126,15 +114,8 @@ export function accessSuggestions(
     )
       continue
     const { area } = KIND_ACCESS[kind]
-    const party = isRemoteIntent(db, String(row["id"])) ? "claude" : "eido"
-    const { act, actFrom } = decide(
-      layers,
-      {
-        area,
-        groups: groupsOf(layers, { addresses: recipients(checked.value) }),
-      },
-      party
-    )
+    const party = partyOf(db, String(row["id"]))
+    const { act, actFrom } = decideStep(rules, party, checked.value)
     const thing = actFrom === "dial" ? areaThing(area) : actFrom
     const key = JSON.stringify([party, kind, thing])
     const tally = tallies.get(key) ?? {
@@ -166,7 +147,15 @@ export function accessSuggestions(
         const id = suggestionId(tally, suggests)
         return declined(db, id)
           ? []
-          : [{ id, suggests, kind, answers, line: lineWith(layers, tally, to) }]
+          : [
+              {
+                id,
+                suggests,
+                kind,
+                answers,
+                line: lineWith(rules.layers, tally, to),
+              },
+            ]
       }
       if (
         tally.answers.read >= RELAX_AFTER &&
@@ -192,11 +181,11 @@ export function accessSuggestions(
 /** Records that the owner does not want a suggestion. False when it is not one eido offers now. */
 export function declineSuggestion(
   db: DatabaseSync,
-  layers: readonly GateAccessRules[],
+  rules: StepRules,
   id: string,
   now: number
 ): boolean {
-  if (!accessSuggestions(db, layers, now).some((offer) => offer.id === id))
+  if (!accessSuggestions(db, rules, now).some((offer) => offer.id === id))
     return false
   db.prepare(
     "INSERT OR IGNORE INTO access_suggestions_declined (id, declined_at) VALUES (?, ?)"

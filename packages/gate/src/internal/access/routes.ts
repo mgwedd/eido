@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  accessOffers,
   validateGateAccessCompletion,
   validateGateAccessSuggestionAnswer,
   validateGateAccessValue,
@@ -10,12 +11,14 @@ import type {
   GateAccessView,
   GateControlNarrow,
 } from "@eido/schemas"
+import { stepRules } from "../decisions/step-rules"
 import { fileRoots } from "../files/file-roots"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { inferenceRoutes } from "../inference/assignments"
 import { messagesAllowlist } from "../messages/allowlist"
 import { OpensAccess, OwnerTableInvalid } from "../owner-table"
+import { expireAllClosed } from "../intents"
 import { settleToken } from "../pass/routes"
 import type { PassRouteState } from "../pass/routes"
 import { passSettings } from "../pass/settings"
@@ -32,6 +35,7 @@ import {
   accessTable,
   AccessStale,
   closeAccess,
+  partiesIn,
 } from "./layers"
 import { accessSuggestions, declineSuggestion } from "./suggestions"
 
@@ -45,7 +49,8 @@ type AccessRouteState = {
 }
 
 function accessView(db: DatabaseSync, now: number): GateAccessView {
-  const { verified, chosen, layers } = accessState(db)
+  const state = accessState(db)
+  const { verified, chosen, layers, carried } = state
   const [signed, closed] = layers
   const rules = closed ?? signed
   if (rules === undefined) throw new Error("no access rules")
@@ -54,7 +59,18 @@ function accessView(db: DatabaseSync, now: number): GateAccessView {
     chosen,
     rules,
     hash: accessHash(layers),
-    suggestions: verified ? accessSuggestions(db, layers, now) : [],
+    suggestions: verified
+      ? accessSuggestions(db, stepRules(db, state), now)
+      : [],
+    review:
+      verified && accessOffers(rules, chosen, partiesIn([rules])).length > 0,
+    ...(carried === undefined
+      ? {}
+      : {
+          carried: [...carried].flatMap(([kind, act]) =>
+            act === 0 ? [] : [{ kind, act }]
+          ),
+        }),
   }
 }
 
@@ -131,6 +147,8 @@ export async function completeAccessRoute(
       ? refusal(error)
       : apiError(409, "already_decided", "the access rules were refused")
   }
+  // What waits and may no longer be done is let go now, not when someone next opens it.
+  expireAllClosed(state.db)
   return viewed(state.db, now)
 }
 
@@ -147,6 +165,7 @@ export async function closeAccessRoute(
   } catch (error) {
     return refusal(error)
   }
+  expireAllClosed(state.db)
   return viewed(state.db, now)
 }
 
@@ -160,8 +179,14 @@ export async function declineSuggestionRoute(
   if (!parsed.ok) return parsed.reply
   const checked = validateGateAccessSuggestionAnswer(parsed.value)
   if (!checked.ok) return invalid("a suggestion", checked.errors)
-  const { layers } = accessState(state.db)
-  if (!declineSuggestion(state.db, layers, checked.value.id, now().getTime()))
+  if (
+    !declineSuggestion(
+      state.db,
+      stepRules(state.db),
+      checked.value.id,
+      now().getTime()
+    )
+  )
     return apiError(404, "not_found", "eido does not suggest that now")
   return viewed(state.db, now)
 }

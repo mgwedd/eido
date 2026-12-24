@@ -5,6 +5,7 @@ import {
   accessRulesProblem,
   areaThing,
   CLOSED_RULES,
+  matchEntry,
   opensAccess,
   validateGateAccessRules,
   validateGateAccessValue,
@@ -28,8 +29,8 @@ import {
   ownerTable,
   OwnerTableUnverified,
 } from "../owner-table"
+import type { CarriedActs } from "../decisions/places"
 import { firstRules } from "./first-rules"
-import { matchEntry } from "./groups"
 
 // The owner's access rules as every decision in the gate reads them (ADR 0023). Whoever decides
 // passes what this returns to `decide` from @eido/schemas; nothing else says who gets what.
@@ -46,8 +47,10 @@ export class AccessStale extends Error {
 
 /** What is wrong with rules, or undefined. An entry that can match nothing would close nothing. */
 function problem(rules: GateAccessRules): string | undefined {
-  const lost = rules.groups.find((group) =>
-    group.match.some((entry) => matchEntry(entry) === undefined)
+  const lost = rules.groups.find(
+    (group) =>
+      group.kind !== "sender" &&
+      group.match.some((entry) => matchEntry(entry) === undefined)
   )
   return (
     accessRulesProblem(rules) ??
@@ -87,10 +90,15 @@ const UNVERIFIED: GateAccessRules = {
 export type AccessState = {
   /** Whether the stored rules match what the owner signed and closed. */
   verified: boolean
-  /** Whether the owner ever signed rules here. What eido never offered before waits for that. */
+  /**
+   * Whether the owner has rules of their own: signed ones, or the defaults they were shown and took
+   * nothing from, which opens nothing and so was not signed.
+   */
   chosen: boolean
   /** The rules in force, for `decide`: what was signed, then what the owner closed since. */
   layers: readonly GateAccessRules[]
+  /** To-do changes that still do as an earlier setting said, until the owner chooses. */
+  carried?: CarriedActs
 }
 
 function checkedRules(value: unknown): GateAccessRules {
@@ -107,12 +115,21 @@ function verifiedState(db: DatabaseSync): AccessState {
   return withControlView(db, () =>
     walkChainOnce(db, () => {
       const signed = accessTable.approved(db)
-      const base = signed?.rules ?? firstRules(db)
-      const closed = storedNarrowing(db, ACCESS_TARGET)
+      const first = signed === undefined ? firstRules(db) : undefined
+      const base = signed?.rules ?? first?.rules ?? CLOSED_RULES
+      const stored = storedNarrowing(db, ACCESS_TARGET)
+      const closed = stored === undefined ? undefined : checkedRules(stored)
+      // The first rules leave the dial closed, so a higher one that opened nothing is the answer to
+      // the defaults (`takeOffers`), and nobody is asked again.
+      const chosen =
+        signed !== undefined || (closed !== undefined && closed.dial > 0)
       return {
         verified: true,
-        chosen: signed !== undefined,
-        layers: closed === undefined ? [base] : [base, checkedRules(closed)],
+        chosen,
+        layers: closed === undefined ? [base] : [base, closed],
+        ...(chosen || first === undefined || first.carried.size === 0
+          ? {}
+          : { carried: first.carried }),
       }
     })
   )

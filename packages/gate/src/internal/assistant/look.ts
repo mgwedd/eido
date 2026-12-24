@@ -21,7 +21,7 @@ import { payloadHash } from "../canonical"
 import { decideItem } from "../decisions/places"
 import { onlyKeys, optionalInteger, oneOf, optionalText } from "./args"
 import type { Args } from "./args"
-import { HIDDEN } from "./shown"
+import { factsOf, HIDDEN } from "./shown"
 import type { AssistantContext, ToolResult } from "./types"
 import { WorkUnavailable } from "./work"
 import type { WorkJob } from "./work"
@@ -102,11 +102,10 @@ function decideFact(
   area: LookArea,
   fact: Fact
 ): AccessDecision {
-  return decideItem(context.layers(), context.party, {
+  return decideItem(context.access().layers, context.party, {
     area,
     id: fact.id,
-    // A chat is named by a number or by an address, so each is tried as both.
-    facts: { addresses: fact.addresses, handles: fact.addresses },
+    facts: factsOf(fact.addresses, fact.senderKinds),
     matches: fact.matches,
   })
 }
@@ -201,7 +200,7 @@ export async function look(
   })
   const days = optionalInteger(args, "days", 1, 365) ?? DEFAULT_DAYS
   const limit = optionalInteger(args, "limit", 1, LOOK_MOST) ?? DEFAULT_LIMIT
-  const layers = context.layers()
+  const { layers } = context.access()
   if (widest(layers, area, context.party).see === 0)
     return {
       outcome: "refused",

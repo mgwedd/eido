@@ -2524,11 +2524,13 @@ describe("phoneHandler: approvals", () => {
       expect(s.db.prepare("SELECT 1 FROM tap_approvals").get()).toBeUndefined()
     }, 30_000)
 
-    it("invariant: a tap never approves flagged material, whatever its kind", async () => {
+    it("invariant: a tap never approves flagged material, but for a change to the owner's own to-dos", async () => {
       for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
         const id = waiting(kind, { injection: { reasons: ["fence-tag"] } })
-        expect((await tap(id)).status, kind).toBe(403)
-        expect(intentState(id), kind).toBe("pending")
+        const { area, confirm } = KIND_ACCESS[kind]
+        const enough = area === "todos" && confirm === "tap"
+        expect((await tap(id)).status, kind).toBe(enough ? 200 : 403)
+        expect(intentState(id), kind).toBe(enough ? "approved" : "pending")
       }
     })
 

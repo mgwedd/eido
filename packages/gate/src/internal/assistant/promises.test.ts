@@ -341,6 +341,7 @@ function oddRules(seed: number): GateAccessRules {
     "item:calendar:e1",
   ]
   return {
+    edition: 1,
     dial: pick([...ACCESS_DIAL.keys()]),
     groups,
     lines: some(things).flatMap((thing): GateAccessLine[] => {
@@ -361,6 +362,7 @@ function oddRules(seed: number): GateAccessRules {
 }
 
 const ALL_OPEN: GateAccessRules = {
+  edition: 1,
   dial: ACCESS_DIAL.length - 1,
   groups: [],
   lines: ACCESS_AREAS.map((area) => ({
@@ -375,7 +377,7 @@ const ALL_OPEN: GateAccessRules = {
 const RULES: [string, GateAccessRules][] = [
   ...ACCESS_DIAL.map(({ name }, dial): [string, GateAccessRules] => [
     `the dial at ${name}`,
-    { dial, groups: [], lines: [] },
+    { edition: 1, dial, groups: [], lines: [] },
   ]),
   ["every line open to every word", ALL_OPEN],
   ...Array.from({ length: 24 }, (_, i): [string, GateAccessRules] => [

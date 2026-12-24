@@ -3,9 +3,9 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import type { GateAccessValue } from "@eido/schemas"
+import type { GateAccessRules } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { accessTable } from "./access/layers"
+import { accessHash, accessLayers, accessTable } from "./access/layers"
 import { append, verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
 import {
@@ -165,20 +165,19 @@ function policyOptions(): PolicyOptions {
 }
 
 /** The owner's access rules (ADR 0023): eido asks before anything it does with mail. */
-const RULES: GateAccessValue = {
-  rules: {
-    dial: 0,
-    groups: [],
-    lines: [{ party: "eido", thing: "area:email", act: 1 }],
-  },
-  replaces: "0".repeat(64),
+const RULES: GateAccessRules = {
+  edition: 1,
+  dial: 0,
+  groups: [],
+  lines: [{ party: "eido", thing: "area:email", act: 1 }],
 }
 
 function setRules(db: DatabaseSync, owner: TestAuthenticator): void {
-  const prepared = accessTable.prepare(db, RULES)
+  const value = { rules: RULES, replaces: accessHash(accessLayers(db)) }
+  const prepared = accessTable.prepare(db, value)
   accessTable.set(
     db,
-    RULES,
+    value,
     sign(owner, {
       ...prepared,
       purpose: "policy.set",
@@ -311,7 +310,10 @@ describe("forged control state in the database file", () => {
     const { db } = start()
     enrol(db, owner)
     setRules(db, owner)
-    const forged = { ...RULES, rules: { ...RULES.rules, lines: [] } }
+    const forged = {
+      rules: { ...RULES, lines: [] },
+      replaces: "0".repeat(64),
+    }
     db.prepare(
       "UPDATE approved_access_rules SET payload_json = ?, payload_hash = ?"
     ).run(JSON.stringify(forged), payloadHash(forged))

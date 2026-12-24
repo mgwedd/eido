@@ -51,6 +51,16 @@
               "maxLength": 40
             },
             "description": "The kinds of sender whoever sent it is, by id. Left out when core cannot tell."
+          },
+          "names": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "Every name eido knows on it, so the gate can hide them in the answer. Never sent on."
           }
         },
         "required": ["area", "id", "addresses", "matches", "sensitive"],

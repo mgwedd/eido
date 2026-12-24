@@ -1,11 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
-import { foldText, groupThing, validateIntent } from "@eido/schemas"
-import type {
-  GateAccessRules,
-  GateAssistantEmailRules,
-  Intent,
-} from "@eido/schemas"
+import { foldText, parseThing, validateIntent } from "@eido/schemas"
+import type { Intent } from "@eido/schemas"
 import { decideRecipient } from "../decisions/places"
+import type { StepRules } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
 
@@ -40,15 +37,6 @@ export type EmailVerdict =
 
 /** The most emails that go without asking in any rolling day. */
 export const EMAILS_UNASKED_PER_DAY = 10
-
-/** What the old access page suggested, for its table. */
-export const SUGGESTED_EMAIL_RULES: GateAssistantEmailRules = {
-  business: "known_address",
-  holdSensitive: true,
-  perDay: 10,
-  allow: [],
-  ask: [],
-}
 
 /** An email to more people than this waits, whoever they are. */
 export const MAX_UNASKED_RECIPIENTS = 5
@@ -261,7 +249,7 @@ const domainsIn = (json: unknown): RecipientDomain[] =>
   typeof json === "string" ? (JSON.parse(json) as RecipientDomain[]) : []
 
 /** What the owner made of a domain. A personal domain's subdomains are personal with it. */
-function madeOf(
+export function madeOf(
   confirmed: Confirmed,
   domain: string
 ): "business" | "personal" | undefined {
@@ -453,19 +441,28 @@ export function looksWeighty(text: string, config: SensitivityConfig): boolean {
 type Judged = { rule: EmailRule } | { hold: EmailHold }
 
 /** Who asks to send, and the owner's rules in force now. */
-export type EmailAccess = {
-  layers: readonly GateAccessRules[]
-  party: string
-}
+export type EmailAccess = StepRules & { party: string }
 
 /** The people and companies whose lines count for email. One that names no area counts everywhere. */
 const people = (layers: EmailAccess["layers"]) =>
   layers.flatMap((layer) =>
     layer.groups.filter(
       ({ kind, areas }) =>
-        kind !== "topic" && (areas.length === 0 || areas.includes("email"))
+        (kind === "person" || kind === "company") &&
+        (areas.length === 0 || areas.includes("email"))
     )
   )
+
+/** Whether a line speaks of this group and nothing more, for email. */
+function speaksOf(thing: string, group: string): boolean {
+  const parsed = parseThing(thing)
+  return (
+    parsed?.kind === "group" &&
+    parsed.ids.length === 1 &&
+    parsed.ids[0] === group &&
+    (parsed.area === undefined || parsed.area === "email")
+  )
+}
 
 /**
  * Whether a line that lets this party go ahead names exactly this address or domain. A line for a
@@ -482,7 +479,7 @@ function names({ layers, party }: EmailAccess, wanted: string) {
         layer.lines.some(
           (line) =>
             line.party === party &&
-            line.thing === groupThing(group.id) &&
+            speaksOf(line.thing, group.id) &&
             line.act === 2
         )
       )
@@ -499,11 +496,13 @@ function judge(
   if (plainAddress(address) === undefined) return { hold: "personal" }
   const domain = domainOf(address)
   const { act, actFrom } = decideRecipient(
-    access.layers,
+    access,
     access.party,
     "email",
     address
   )
+  // A line for a kind of sender says who it is about and names nobody, so it lets nothing past the
+  // checks below.
   const listed = actFrom.startsWith("group:")
   if (act < 2) return { hold: listed ? "listed_ask" : "asks" }
   if (listed && names(access, address)) return { rule: "listed" }
@@ -558,37 +557,6 @@ export function judgeEmail(
   if (holds((text) => looksWeighty(text, config)))
     return { go: false, hold: "sensitive_text" }
   return { go: true, rule }
-}
-
-/**
- * Checks and normalizes the rules before they are signed: every entry is a plain address or
- * domain, once, in lower case. A personal provider's whole domain cannot be let through, because
- * anyone can open a mailbox there; one address at it can. Throws with a message for the owner.
- */
-export function checkedEmailRules(
-  rules: GateAssistantEmailRules
-): GateAssistantEmailRules {
-  const entries = (list: readonly string[], name: string) => {
-    const seen = new Set<string>()
-    for (const entry of list) {
-      const plain = entry.includes("@")
-        ? plainAddress(entry)?.toLowerCase()
-        : plainDomain(entry)
-      if (plain === undefined)
-        throw new Error(`${name} holds an entry that is no address or domain`)
-      if (plain !== entry)
-        throw new Error(`${name} entries must be in lower case`)
-      if (seen.has(plain)) throw new Error(`${name} lists an entry twice`)
-      if (name === "allow" && !plain.includes("@") && isPersonalDomain(plain))
-        throw new Error(
-          `allow cannot hold ${plain}: anyone can have an address there, so list the address`
-        )
-      seen.add(plain)
-    }
-  }
-  entries(rules.allow, "allow")
-  entries(rules.ask, "ask")
-  return rules
 }
 
 /** Said on the card whenever a domain is new, since approving answers for it whatever the rules. */

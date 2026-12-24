@@ -1,7 +1,9 @@
 import {
+  decide,
   joinReading,
   maskedText,
   maskText,
+  parseThing,
   seeZone,
   validateGateAssistantReplyTracking,
   validateGateAssistantWorkFailure,
@@ -33,40 +35,32 @@ export type ReplyTrackingResult =
  * What the party gets of a thread nobody can place: a name is not an address, so any line for a
  * person, a company or one email may be this thread's, and the most private of them all holds.
  */
-function leastOfMail({ layers, party }: AssistantContext) {
-  const now = layers()
+function leastOfMail({ access, party }: AssistantContext) {
+  const now = access().layers
   const mail = { area: "email" } as const
   const lines = now
     .flatMap((layer) => layer.lines)
     .filter((line) => line.party === party && line.see !== undefined)
-  return [
-    ...lines.flatMap(({ thing }) =>
-      thing.startsWith("item:email:")
-        ? [decideItem(now, party, { ...mail, id: thing.slice(11) })]
-        : []
-    ),
-    ...now
-      .flatMap((layer) => layer.groups)
-      .filter(
-        (group) =>
-          group.kind !== "topic" &&
-          lines.some((line) => line.thing === `group:${group.id}`)
-      )
-      .map(({ match }) =>
-        decideItem(now, party, {
-          ...mail,
-          facts: {
-            addresses: match.map((entry) =>
-              entry.includes("@") ? entry : `any@${entry}`
+  return lines
+    .flatMap(({ thing }) => {
+      const parsed = parseThing(thing)
+      if (parsed?.kind === "item" && parsed.area === "email")
+        return [decideItem(now, party, { ...mail, id: parsed.id })]
+      return parsed?.kind === "group" &&
+        (parsed.area === undefined || parsed.area === "email")
+        ? [
+            decide(
+              now,
+              { ...mail, groups: parsed.ids.map((id) => ({ id, sure: 100 })) },
+              party
             ),
-            handles: match,
-          },
-        })
-      ),
-  ].reduce(
-    (least, level) => ({ ...least, ...joinReading(least, level) }),
-    decideItem(now, party, mail)
-  )
+          ]
+        : []
+    })
+    .reduce(
+      (least, level) => ({ ...least, ...joinReading(least, level) }),
+      decideItem(now, party, mail)
+    )
 }
 
 type Thread = GateAssistantReplyTracking["threads"][number]

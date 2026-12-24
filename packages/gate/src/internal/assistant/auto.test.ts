@@ -11,7 +11,7 @@ import { createExecutor } from "../executor"
 import type { GateRequest, Reply } from "../http"
 import { editIntent, intentStatus, propose } from "../intents"
 import { tapApproval } from "../approvals"
-import { accessLayers } from "../access/layers"
+import { accessState } from "../access/layers"
 import type { ProposeInput } from "../intents"
 import {
   auditRows,
@@ -99,7 +99,7 @@ function made(connector: ConnectorManifest = shippedThings()) {
     policy: s.policy,
     dataPlane,
     party: "claude",
-    layers: () => accessLayers(s.db),
+    access: () => accessState(s.db),
     execute: (id) => {
       ran.push(id)
       return Promise.resolve({ ok: true })
@@ -255,7 +255,7 @@ describe("text in a change that may run", () => {
     expect(actionsFor(s, done.id)).toContain("intent.remote_auto")
   })
 
-  const flagged = [
+  const wordy = [
     ["a title", "propose_things_todo", { title: "Therapy session" }],
     [
       "a word broken up by an invisible character",
@@ -280,11 +280,11 @@ describe("text in a change that may run", () => {
     ],
   ] as const
 
-  it.each(flagged)("waits with flagged text in %s", async (_, name, args) => {
+  // It is the owner's own list, nobody else sees it, and the change can be undone.
+  it.each(wordy)("runs with a private word in %s", async (_, name, args) => {
     const { context, ran } = made()
-    const waiting = await answer(name, args, context)
-    expect(waiting).toMatchObject({ state: "pending", next: PLAIN_WAIT })
-    expect(ran).toEqual([])
+    const done = await answer(name, args, context)
+    expect(ran).toEqual([done.id])
   })
 
   it("holds an update to one to-do whose own line asks, while others run", async () => {
@@ -369,12 +369,12 @@ describe("what still waits where changes may run", () => {
     expect(ran).toEqual([])
   })
 
-  it("a proposal core marked sensitive", () => {
+  it("nothing in a to-do core marked as private, which runs", () => {
     const { s } = made()
-    const byGate = remote(s, "things.schedule_todo", {
+    const marked = remote(s, "things.schedule_todo", {
       sensitivity: "sensitive",
     })
-    expect(byGate.tier).toBe("approval")
+    expect(marked.tier).toBe("auto")
   })
 
   it("a proactive proposal", () => {
@@ -394,100 +394,41 @@ describe("what still waits where changes may run", () => {
   })
 })
 
-describe("the hourly cap on runs without asking", () => {
-  async function runTwenty(context: AssistantContext) {
-    // Across tools: 10 new to-dos and 10 reschedules, a minute apart.
-    for (let n = 0; n < 10; n += 1) {
-      await answer(...add(`To-do ${String(n)}`), context)
-      await answer(
-        "propose_things_schedule",
-        { id: "t1", when: `2027-01-${String(n + 10)}` },
-        context
-      )
-      vi.setSystemTime(Date.now() + MINUTE)
-    }
-  }
-
-  it("holds the 21st across tools, says why, and resumes once the hour passes", async () => {
-    const { s, context, ran } = made()
-    await runTwenty(context)
-    expect(ran).toHaveLength(20)
-    const held = await answer(...add("One more"), context)
-    expect(held.state).toBe("pending")
-    expect(held.next).toBe(
-      `20 changes already ran without asking in the last hour, so this one was held. ${PLAIN_WAIT}`
+it("runs every change of a long run, with no limit on how many", async () => {
+  const { s, context, ran } = made()
+  // Across tools: 60 new to-dos and 60 reschedules, all within a minute.
+  for (let n = 0; n < 60; n += 1) {
+    expect((await answer(...add(`To-do ${String(n)}`), context)).state).toBe(
+      "approved"
     )
-    expect(ran).toHaveLength(20)
-    expect(actionsFor(s, held.id)).toContain("intent.tier_escalated")
-    expect(actionsFor(s, held.id)).not.toContain("intent.remote_auto")
-    // The first two runs were at START; they leave the window an hour later.
-    vi.setSystemTime(START + 60 * MINUTE - 1)
-    expect((await answer(...add("Still held"), context)).state).toBe("pending")
-    vi.setSystemTime(START + 60 * MINUTE)
-    await answer(...add("Runs again"), context)
-    expect(ran).toHaveLength(21)
-  })
-
-  it("is counted from the audit rows on disk, not from this process's memory", async () => {
-    const { s, context, ran } = made()
-    for (let n = 0; n < 20; n += 1)
-      append(s.db, {
-        actor: "policy",
-        action: "intent.remote_auto",
-        target: `earlier-${String(n)}`,
-        detailHash: payloadHash({ n }),
-      })
-    expect((await answer(...add("After a restart"), context)).state).toBe(
-      "pending"
-    )
-    expect(ran).toEqual([])
-  })
-
-  it("does not count what eido ran for itself", async () => {
-    const { s, context, ran } = made()
-    for (let n = 0; n < 25; n += 1)
-      expect(
-        propose(s.db, s.policy, {
-          intent: sample("things.add_todo", { title: `Own ${String(n)}` }),
-          origin: "reactive",
-        })
-      ).toMatchObject({ ok: true, tier: "auto" })
-    await answer(...add("First from the connector"), context)
-    expect(ran).toHaveLength(1)
-  })
-
-  it("holds a text edit too, with the same answer, and gives flagged text its own", async () => {
-    const { context } = made()
-    await runTwenty(context)
-    const ordinary = await answer(...add("Buy milk"), context)
-    expect(ordinary.next).toContain("20 changes already ran")
-    const edit = await answer(
-      "propose_things_update",
-      { id: "t1", title: "New name" },
+    await answer(
+      "propose_things_schedule",
+      { id: "t1", when: n % 2 === 0 ? "today" : "tomorrow" },
       context
     )
-    expect(edit).toMatchObject({ state: "pending", next: ordinary.next })
-    const flagged = await answer(...add("Therapy session"), context)
-    expect(flagged.state).toBe("pending")
-  })
+  }
+  expect(ran).toHaveLength(120)
+  expect(
+    auditRows(s.db).some((row) => row.action === "intent.tier_escalated")
+  ).toBe(false)
+})
 
-  it("leaves a held to-do editable and still needing approval", async () => {
-    const { s, context } = made()
-    await runTwenty(context)
-    const held = await answer(...add("Held"), context)
-    // The rules would let this kind run; the edit must not make it run, or refuse it.
-    const edited = editIntent(
-      s.db,
-      context.policy,
-      held.id,
-      { kind: "things.add_todo", args: { title: "Held, reworded" } },
-      "approver"
-    )
-    expect(edited).toMatchObject({ ok: true, tier: "approval" })
-    if (!edited.ok) throw new Error(edited.code)
-    expect(tapApproval(s.db, edited.intentId, new Date())).toMatchObject({
-      ok: true,
-    })
+it("keeps a change that waited waiting once the owner edits it, where the rules would now let it run", async () => {
+  const { s, context } = made()
+  openRules(s.db, 1)
+  const held = await answer(...add("Held"), context)
+  openRules(s.db, 2)
+  const edited = editIntent(
+    s.db,
+    context.policy,
+    held.id,
+    { kind: "things.add_todo", args: { title: "Held, reworded" } },
+    "approver"
+  )
+  expect(edited).toMatchObject({ ok: true, tier: "approval" })
+  if (!edited.ok) throw new Error(edited.code)
+  expect(tapApproval(s.db, edited.intentId, new Date())).toMatchObject({
+    ok: true,
   })
 })
 

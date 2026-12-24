@@ -3,6 +3,7 @@ import {
   ACCESS_PARTIES,
   areaThing,
   decide,
+  groupsOf,
   KIND_ACCESS,
   validateGateAccessRules,
 } from "@eido/schemas"
@@ -14,8 +15,10 @@ import type {
   Intent,
 } from "@eido/schemas"
 import { afterEach, describe, expect, it } from "vitest"
-import { SUGGESTED_EMAIL_RULES } from "../assistant/email-rules"
+import { EMAILS_UNASKED_PER_DAY } from "../assistant/email-rules"
 import { openControlDb } from "../control-db"
+import { decideStep } from "../decisions/places"
+import { stepRules } from "../decisions/step-rules"
 import {
   CALENDAR_OPS,
   FILE_OPS,
@@ -27,7 +30,6 @@ import {
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { firstRules } from "./first-rules"
-import { groupsOf } from "./groups"
 import { accessLayers, accessState } from "./layers"
 import {
   oldEmailWent,
@@ -108,7 +110,14 @@ const emailOn = (
   email: Partial<GateAssistantEmailRules>
 ): GateAssistantAccess => ({
   tools: [{ name: "propose_email", enabled: true, approval: "rules" }],
-  email: { ...SUGGESTED_EMAIL_RULES, ...email },
+  email: {
+    business: "known_address",
+    holdSensitive: true,
+    perDay: 10,
+    allow: [],
+    ask: [],
+    ...email,
+  },
 })
 
 /** A line's level for the assistant, for an email to one address or a whole area. */
@@ -131,7 +140,7 @@ const level = (
 describe("the first rules", () => {
   it("give what an untouched gate offered: the planning tools, each step asking", () => {
     const db = openControlDb(":memory:")
-    const layers = [firstRules(db)]
+    const layers = [firstRules(db).rules]
     expect(validateGateAccessRules(layers[0]).ok).toBe(true)
     expect(level(layers, "todos")).toMatchObject({
       see: 100,
@@ -311,7 +320,15 @@ describe("invariant: the update never lets anyone do or see what the owner had r
         items.filter(() => next(one) === 0)
       const pick = <T>(items: readonly [T, ...T[]]): T =>
         items[next(items.length)] ?? items[0]
-      const seen = { read: 0, busy: 0, ran: 0, listed: 0, known: 0, held: 0 }
+      const seen = {
+        read: 0,
+        busy: 0,
+        ran: 0,
+        listed: 0,
+        known: 0,
+        held: 0,
+        apart: 0,
+      }
 
       for (let run = 0; run < 160; run++) {
         const reversible = next(5) > 0
@@ -442,12 +459,22 @@ describe("invariant: the update never lets anyone do or see what the owner had r
                 domain !== "gmail.com"))
           if (goes && !oldEmailWent(old, address, known))
             throw wrong(`an email to ${address} waited`)
-          if (
-            goes &&
-            (access.email?.perDay ?? 0) < SUGGESTED_EMAIL_RULES.perDay
-          )
+          if (goes && (access.email?.perDay ?? 0) < EMAILS_UNASKED_PER_DAY)
             throw wrong("more emails go in a day")
           if (goes) seen[listed ? "listed" : "known"]++
+        }
+
+        // Each to-do change does exactly what its own tool did, whatever the other tools say.
+        const steps = stepRules(s.db)
+        for (const [name, kind] of THINGS_TOOLS) {
+          const did = !oldOffered(old, name)
+            ? 0
+            : oldProposalRan(old, name, kind, operationFor(kind, reversible))
+              ? 2
+              : 1
+          const { act } = decideStep(steps, "claude", sample(kind))
+          if (act !== did) throw wrong(`${kind} went from ${did} to ${act}`)
+          if (level(layers, "todos").act !== act) seen.apart++
         }
 
         for (const [kind, { area, unasked }] of Object.entries(KIND_ACCESS)) {
