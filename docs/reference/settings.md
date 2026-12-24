@@ -85,6 +85,26 @@ The directory under `apps/web` the web app is served from.
 - Change: set by the stack.
 - Risk: none; do not set it by hand.
 
+### `EIDO_RUNNING_COMMIT`
+
+The commit the running web app was started from, shown as Build in Settings, About. A build whose files did not change comes from a cache, so the commit baked into it can be older than what runs.
+
+- Default: set by the stack, from the commit it records at each start.
+- Values: a git commit.
+- Change: set by the stack.
+- Risk: none; do not set it by hand.
+
+### `EIDO_UPDATE_CHECK`
+
+Whether doctor and the Admin Status page also ask GitHub if eido has a newer version. It is off until you turn it on, because it is a request that leaves this Mac. The question is `git ls-remote` for this public repository's `main`, the read that `git pull` starts with. It is asked at most once a day, only when you open one of the two, never on a timer; without an answer they go on without it.
+
+It is not telemetry. It goes only to the repository eido comes from, over https, without your SSH key or a password git has stored, and carries nothing about you, this Mac or how you use eido. GitHub sees what it sees of any git client: your IP address and git's version. Whether the pulled code runs, and whether the dependencies are current, is read on this Mac and is always checked.
+
+- Default: unset, which is off.
+- Values: `1` (ask) or `0`.
+- Change: `stack.env`; the next doctor or Admin page reads it.
+- Risk: with `1`, GitHub can see that a git client at your IP address asks about eido, at most once a day. Without it you learn of a new version only by looking.
+
 ### `EIDO_CORE_PORT`
 
 The local port core listens on. Core always binds 127.0.0.1. The web app reads it too, to reach core.

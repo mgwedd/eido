@@ -87,7 +87,14 @@ Secrets never go in it: tokens and passwords live in the gate's vault. `infra/st
 
 ### Doctor
 
-`pnpm stack:doctor` checks node against `engines` and node_modules, Tailscale and its MagicDNS host, the key names in `apps/web/.env.local` (never their values) and that `APP_BASE_URL` includes `https://<host>:8443`, the gate keychain (a regular file, mode 0600, unlocked), the VAPID subject (warn), the llama pin and `/health`, the Gmail client ids (warn), and that the ports are free or held by the running stack. `--no-serve` skips Tailscale and the `APP_BASE_URL` check.
+`pnpm stack:doctor` checks node against `engines` and node_modules, Tailscale and its MagicDNS host, the key names in `apps/web/.env.local` (never their values) and that `APP_BASE_URL` includes `https://<host>:8443`, the gate keychain (a regular file, mode 0600, unlocked), the VAPID subject (warn), the llama pin and `/health`, the Gmail client ids (warn), and that the ports are free or held by the running stack. It also reports what runs now, which a start does not wait for:
+
+- `stack`: a process whose pid file is there and which is gone fails with its name and log, and so does a last start that failed, with the reason (`run/start-failed`). A stack you stopped is ok.
+- `update`: warns with "Pulled but not running yet" when the checkout is at another commit than the one the stack recorded when it started (`run/running-commit`), "Dependencies out of date" when `pnpm-lock.yaml` is not the one last installed, and, only with `EIDO_UPDATE_CHECK=1`, "A newer version is on GitHub". That one is off by default because it is a request to GitHub ([settings](../docs/reference/settings.md) says what it carries); it is asked at most once a day, and the Admin page never waits for the answer and shows it the next time it is opened. The first two are read on this machine. The fix is one command.
+- `relay`: with `EIDO_ASSISTANT_RELAY_URL` set, whether the relay answers on its agent port. It is asked without a token, so 401 means it is up.
+- `disk`: warns below 5 GB free.
+
+When something fails or an update waits, doctor ends with one line, `Next: <command>`; `pnpm stack:status` does the same when it exits 1. `--no-serve` skips Tailscale and the `APP_BASE_URL` check.
 
 ### Windows and Linux
 

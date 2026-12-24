@@ -34,6 +34,7 @@ const FORM: Record<SettingKey, ValueForm | "hidden"> = {
   EIDO_PASS_CLI_PATH: "hidden",
   EIDO_PASS_CLI_SHA256: "hidden",
   EIDO_FILES_SYNC: "flag",
+  EIDO_UPDATE_CHECK: "flag",
   EIDO_WEBAUTHN_RP_ID: "hidden",
   EIDO_WEBAUTHN_ORIGIN: "hidden",
   EIDO_GOOGLE_REDIRECT_URI: "hidden",

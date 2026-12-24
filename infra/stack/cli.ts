@@ -62,18 +62,22 @@ import {
   pathsFor,
   pidFilePath,
   planeOf,
+  runFilePath,
   type Env,
   type Mode,
   type Platform,
   type ProcessName,
   type ProcessSpec,
+  type RunFile,
   type StackConfig,
   stackDirOf,
   loginReaderBinary,
 } from "./config.ts"
 import {
+  checkStack,
   failed,
   formatCheck,
+  nextCommand,
   runDoctor,
   type Check,
   type DoctorDeps,
@@ -113,6 +117,7 @@ import {
   answers,
   POLL_MS,
   parsePidRecord,
+  recordRuns,
   startInOrder,
   stopRecord,
   waitReady,
@@ -180,6 +185,8 @@ export type Deps = {
   sha256: (path: string) => Promise<string>
   /** Asks the Messages reader's socket for its `doctor` answer (#1147). */
   readerDoctor: DoctorDeps["readerDoctor"]
+  freeBytes: DoctorDeps["freeBytes"]
+  remoteMain: DoctorDeps["remoteMain"]
   interactive: SetupDeps["interactive"]
   ask: SetupDeps["ask"]
   out: (line: string) => void
@@ -405,6 +412,8 @@ export function doctorDeps(deps: Deps): DoctorDeps {
     sha256: deps.sha256,
     now: deps.clock.now,
     readerDoctor: deps.readerDoctor,
+    freeBytes: deps.freeBytes,
+    remoteMain: deps.remoteMain,
   }
 }
 
@@ -421,6 +430,8 @@ async function doctor(deps: Deps, flags: Flags): Promise<number> {
       ? "doctor: no failures"
       : `doctor: ${failures} failure${failures === 1 ? "" : "s"}`
   )
+  const next = nextCommand(checks)
+  if (next !== undefined) deps.out(`Next: ${next}`)
   return failures === 0 ? 0 : 1
 }
 
@@ -438,6 +449,7 @@ async function preflight(
   const checks = await runDoctor(doctorDeps(deps), {
     serve: flags.serve,
     quick: true,
+    starting: true,
     // Only prod's gate unlocks its own keychain (#1380).
     unlocking: mode === "prod",
   })
@@ -551,6 +563,37 @@ async function gate(
   )
 }
 
+/** Writes `text` to a run file, or removes the file when there is none. */
+function remember(
+  deps: Deps,
+  config: StackConfig,
+  name: RunFile,
+  text: string | undefined
+): void {
+  const path = runFilePath(config, name)
+  if (text !== undefined) deps.files.write(path, `${text}\n`)
+  else if (deps.files.exists(path)) deps.files.remove(path)
+}
+
+/** The commit this checkout is at; undefined without git. */
+async function headCommit(deps: Deps): Promise<string | undefined> {
+  const run = await deps.exec("git", ["-C", deps.repoRoot, "rev-parse", "HEAD"])
+  const commit = run.stdout.trim()
+  return run.code === 0 && commit !== "" ? commit : undefined
+}
+
+/** Web shows the commit it runs in Settings, About: the one `launchAll` recorded. */
+function withCommit(
+  deps: Deps,
+  config: StackConfig,
+  spec: ProcessSpec
+): ProcessSpec {
+  const commit = deps.files.read(runFilePath(config, "running-commit"))?.trim()
+  return spec.name !== "web" || commit === undefined || commit === ""
+    ? spec
+    : { ...spec, env: { ...spec.env, EIDO_RUNNING_COMMIT: commit } }
+}
+
 /**
  * Starts `specs` in order, each once the one before answers, with a pid file each. On a failure
  * it reports it, stops what it started and returns the failure.
@@ -563,7 +606,8 @@ export async function launchInOrder(
   background: boolean
 ): Promise<{ started: Started[]; failure: string | undefined }> {
   const probe = probeWith(deps.fetch)
-  const { started, failure } = await startInOrder(specs, {
+  const named = specs.map((spec) => withCommit(deps, config, spec))
+  const { started, failure } = await startInOrder(named, {
     launch: (spec) => {
       const launched = deps.launch(spec, {
         logFile: logFile(config, spec.name),
@@ -602,13 +646,16 @@ export async function launchInOrder(
   })
   if (failure !== undefined) {
     const last = started.at(-1)?.spec.name ?? specs[0]?.name ?? "gate"
-    deps.err(`FAIL: ${failure}; see ${logFile(config, last)}`)
+    const reason = `${failure}; see ${logFile(config, last)}`
+    deps.err(`FAIL: ${reason}`)
     await stopAll(
       deps,
       config,
       started.map((s) => s.spec.name)
     )
-  }
+    // For doctor: the pid files are gone now, as they are after a deliberate stop.
+    remember(deps, config, "start-failed", reason)
+  } else remember(deps, config, "start-failed", undefined)
   return { started, failure }
 }
 
@@ -621,9 +668,7 @@ export async function isRunning(
   const record = readRecord(deps, config, name)
   return (
     record !== undefined &&
-    (await argsOf(deps.exec, record.pid, deps.platform))?.includes(
-      record.marker
-    ) === true
+    (await recordRuns(record, (pid) => argsOf(deps.exec, pid, deps.platform)))
   )
 }
 
@@ -652,6 +697,7 @@ async function launchAll(
 ): Promise<{ started: Started[]; failure: string | undefined }> {
   for (const dir of config.privateDirs) deps.files.ensurePrivateDir(dir)
   if (mode === "prod") deps.webBuild.swap()
+  remember(deps, config, "running-commit", await headCommit(deps))
   return await launchInOrder(
     deps,
     config,
@@ -709,8 +755,11 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
     return 1
   }
 
-  if (mode === "prod" && !(await buildProd(deps, "nothing was started")))
+  if (mode === "prod" && !(await buildProd(deps, "nothing was started"))) {
+    deps.files.ensurePrivateDir(config.runDir)
+    remember(deps, config, "start-failed", "the build of the web app failed")
     return 1
+  }
 
   const { started, failure } = await launchAll(
     deps,
@@ -778,6 +827,8 @@ async function stop(deps: Deps): Promise<number> {
     deps.out("No stack pid files; nothing to stop.")
   await stopAll(deps, config, names)
   forgetHeal(deps, config)
+  remember(deps, config, "start-failed", undefined)
+  remember(deps, config, "running-commit", undefined)
   let left = 0
   for (const spec of config.processes) {
     const listeners = await listenersOn(deps.exec, spec.port, deps.platform)
@@ -1022,13 +1073,8 @@ const PLANE_NOT_UPDATED =
 /** Whether the plane was last applied from the commit this checkout is at (`.plane-commit`). */
 async function planeIsCurrent(deps: Deps): Promise<boolean> {
   const applied = deps.files.read(ownerPlaneLayout(deps).commitFile)?.trim()
-  const head = await deps.exec("git", [
-    "-C",
-    deps.repoRoot,
-    "rev-parse",
-    "HEAD",
-  ])
-  return head.code === 0 && applied === head.stdout.trim()
+  const head = await headCommit(deps)
+  return head !== undefined && applied === head
 }
 
 /**
@@ -1086,7 +1132,7 @@ async function startReplacement(
 export const HEAL_CONFIRM_MS = 15_000
 
 const healPath = (config: StackConfig): string =>
-  pathsFor(config.platform).join(config.runDir, "heal.json")
+  runFilePath(config, "heal.json")
 
 function readHeal(deps: Deps, config: StackConfig): HealState | undefined {
   const text = deps.files.read(healPath(config))
@@ -1094,11 +1140,10 @@ function readHeal(deps: Deps, config: StackConfig): HealState | undefined {
 }
 
 const writeHeal = (deps: Deps, config: StackConfig, state: HealState): void =>
-  deps.files.write(healPath(config), `${JSON.stringify(state)}\n`)
+  remember(deps, config, "heal.json", JSON.stringify(state))
 
-function forgetHeal(deps: Deps, config: StackConfig): void {
-  if (deps.files.exists(healPath(config))) deps.files.remove(healPath(config))
-}
+const forgetHeal = (deps: Deps, config: StackConfig): void =>
+  remember(deps, config, "heal.json", undefined)
 
 /** What `heal` finds: what runs, what crashed, and what it remembers of earlier tries. */
 type HealFinding = {
@@ -1296,7 +1341,13 @@ async function status(deps: Deps, flags: Flags): Promise<number> {
         await readEventKitAgentState({ ...deps, uid: deps.uid })
       )
     )
-  return healthy === expected && serveCode === 0 ? 0 : 1
+  if (healthy === expected && serveCode === 0) return 0
+  // A stack that was only stopped needs starting; anything else, doctor names with its fix.
+  const { check, running } = await checkStack(doctorDeps(deps), config)
+  deps.out(
+    `Next: ${check.status === "fail" || running || config.plane === "split" ? "pnpm stack:doctor" : "pnpm stack:prod --background"}`
+  )
+  return 1
 }
 
 /**
