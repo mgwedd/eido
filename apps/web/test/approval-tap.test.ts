@@ -13,6 +13,7 @@ const payload = '{"args":{"title":"Buy stamps"},"kind":"things.add_todo"}'
 const step = (intentId: string): GatePrepareApproval => ({
   intentId,
   kind: "things.add_todo",
+  party: "eido",
   origin: "reactive",
   state: "pending",
   payload,

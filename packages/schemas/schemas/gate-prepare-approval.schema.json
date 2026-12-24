@@ -14,6 +14,12 @@
       "minLength": 1,
       "maxLength": 64
     },
+    "party": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Who asked for it: eido, or a party of the access rules."
+    },
     "origin": {
       "$ref": "gate-intent-origin.schema.json"
     },
@@ -83,6 +89,7 @@
   "required": [
     "intentId",
     "kind",
+    "party",
     "origin",
     "state",
     "payload",

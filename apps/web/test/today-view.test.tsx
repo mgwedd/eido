@@ -135,8 +135,22 @@ test("says how many more wait when the card does not show them all", async () =>
 test("changes that did not go through are one row to the Did not run section, counted once", async () => {
   const at = new Date(Date.now() - 60_000).toISOString()
   const items = [
-    { id: "w-1", kind: "things.add_todo", outcome: "failed", code: "x", at },
-    { id: "w-2", kind: "email.send", outcome: "refused", code: "x", at },
+    {
+      id: "w-1",
+      kind: "things.add_todo",
+      party: "claude",
+      outcome: "failed",
+      code: "x",
+      at,
+    },
+    {
+      id: "w-2",
+      kind: "email.send",
+      party: "eido",
+      outcome: "refused",
+      code: "x",
+      at,
+    },
   ]
   vi.stubGlobal(
     "fetch",

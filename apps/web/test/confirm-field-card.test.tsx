@@ -241,6 +241,7 @@ describe("ConfirmField Card in Queue", () => {
           Response.json({
             intentId: "intent-c1",
             kind: "confirm.field",
+            party: "eido",
             origin: "proactive",
             state: "pending",
             payload: CONFIRM_PAYLOAD,
@@ -569,6 +570,7 @@ describe("ConfirmField Card in Queue", () => {
             Response.json({
               intentId: "intent-c1",
               kind: "confirm.field",
+              party: "eido",
               origin: "proactive",
               state: "pending",
               payload: numPayload,

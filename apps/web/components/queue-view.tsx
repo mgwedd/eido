@@ -501,18 +501,7 @@ function ApprovalCard({
       return onDecided("Already decided")
     // The gate's one meaning of this here: the rules changed since it was asked, and it is over.
     if (result.error.code === "forbidden")
-      return onDecided(
-        CLOSED_TEXT,
-        undefined,
-        undefined,
-        ruleOf({
-          kind: intent.kind,
-          // The gate writes the note only on what another party asked for.
-          ...(card.prepared.rationaleFrom === "gate"
-            ? { party: "claude" }
-            : {}),
-        })
-      )
+      return onDecided(CLOSED_TEXT, undefined, undefined, ruleOf(card.prepared))
     if (result.error.code === "payload_changed") {
       setAction({ status: "idle" })
       return setCard({ status: "mismatch" })

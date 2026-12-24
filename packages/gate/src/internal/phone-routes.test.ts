@@ -67,7 +67,7 @@ import {
 import { GoogleFlows } from "./google-connect"
 import { InMemoryVault } from "./vault/vault"
 import { ownerApproved } from "./decisions/run"
-import { pendingIntents, propose } from "./intents"
+import { editIntent, pendingIntents, propose } from "./intents"
 import type { ProposeInput } from "./intents"
 import { recordProbe } from "./push-reliability"
 import { revokeCredential } from "./credentials"
@@ -2836,6 +2836,23 @@ describe("phoneHandler: approvals", () => {
       expect(intentState(id)).toBe("rejected")
     })
 
+    it("says who asked for a step, and that the note on another party's is its own", async () => {
+      signedAccess(s.db, { dial: 1 })
+      for (const party of ["eido", "claude"]) {
+        const id = waiting("email.send", { party, rationale: "Lorem ipsum." })
+        const reply = await call("POST", `/approvals/${id}/nonce`, {
+          cookie,
+          body: {},
+        })
+        const parsed = validateGatePrepareApproval(reply.body)
+        if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+        expect(parsed.value.party).toBe(party)
+        expect(parsed.value.rationaleFrom).toBe(
+          party === "eido" ? undefined : "gate"
+        )
+      }
+    })
+
     it("refuses a step whose stored words are not the ones that were proposed", async () => {
       const id = waiting("things.add_todo")
       s.db
@@ -3037,6 +3054,39 @@ describe("phoneHandler: approvals", () => {
         [rename]: { title: "Buy blue paint", thingsTodoId: "todo-8" },
         [mail]: { title: undefined, thingsTodoId: undefined },
       })
+    })
+
+    it("says who asked for each, also for one the owner edited", async () => {
+      signedAccess(s.db, { dial: 2 })
+      const failed = (party: string): string => {
+        const proposed = propose(s.db, s.policy, {
+          intent: sample("email.send"),
+          origin: "reactive",
+          waits: true,
+          party,
+        })
+        if (!proposed.ok) throw new Error("not proposed")
+        const edited = editIntent(
+          s.db,
+          s.policy,
+          proposed.intentId,
+          sample("email.send", { subject: "Edited" }),
+          "approver"
+        )
+        if (!edited.ok) throw new Error(edited.code)
+        attempt(edited.intentId, "execute.failed.upstream_error")
+        setState(edited.intentId, "failed")
+        return edited.intentId
+      }
+      const [own, asked] = [failed("eido"), failed("claude")]
+      const reply = await call("GET", "/executions/not-run", { cookie })
+      const parsed = validateGateNotRunList(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      expect(
+        Object.fromEntries(
+          parsed.value.items.map(({ id, party }) => [id, party])
+        )
+      ).toEqual({ [own]: "eido", [asked]: "claude" })
     })
 
     it("lists a failure when the executor moved the intent to failed", async () => {

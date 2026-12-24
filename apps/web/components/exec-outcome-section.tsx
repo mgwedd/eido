@@ -85,7 +85,12 @@ function NotRunItem({
   const copy = notRunCopy(
     outcome === row.outcome
       ? row
-      : { kind: row.kind, connector: row.connector, outcome }
+      : {
+          kind: row.kind,
+          party: row.party,
+          connector: row.connector,
+          outcome,
+        }
   )
   const short = shortId(row.id)
   return (

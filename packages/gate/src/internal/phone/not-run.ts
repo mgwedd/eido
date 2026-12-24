@@ -3,6 +3,7 @@ import type { GateNotRunList } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
 import { intentBindings } from "../connectors"
+import { partyOf } from "../intents"
 import { RESOLVED_NOT_HAPPENED } from "../resolve-unknown"
 import type { Clock } from "../sessions"
 import { isExecuting } from "./approvals"
@@ -113,9 +114,11 @@ export function notRunList(state: PhoneState, now: Clock): Reply {
     const kind = String(row["kind"])
     const payloadJson = String(row["payload_json"])
     const connector = connectorOf(state.db, kind, payloadJson)
+    const id = String(row["id"])
     items.push({
-      id: String(row["id"]),
+      id,
       kind,
+      party: partyOf(state.db, id),
       ...(connector === undefined ? {} : { connector }),
       ...displayOf(kind, payloadJson),
       outcome: notRunOutcome(code, storedState),

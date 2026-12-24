@@ -69,6 +69,7 @@ function stubGate() {
           Response.json({
             intentId: "intent-a",
             kind: "email.reply",
+            party: "eido",
             origin: "reactive",
             state: "pending",
             payload: PAYLOAD,
