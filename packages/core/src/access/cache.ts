@@ -1,7 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import { TOPIC_LINE, summaryMaker } from "./summary"
+import { TOPIC_LINE, hideKey, summaryMaker } from "./summary"
+import type { HiddenFrom } from "./summary"
 import { topicKey } from "./topics"
 import type { AccessTopic } from "./topics"
 import { unitKey } from "./units"
@@ -42,22 +43,30 @@ export interface StoredSummary {
   text: string
 }
 
-/** The longest summary made in at most `length` characters. */
+/** The longest summary made in at most `length` characters with exactly this hidden from it. */
 export function readSummary(
   db: DatabaseSync,
   unit: Unit,
   length: number,
+  hidden: HiddenFrom,
   modelId: string
 ): StoredSummary | undefined {
   const row = db
     .prepare(
       `SELECT s.cap, s.text FROM access_summaries s JOIN access_items i ON i.item = s.item
-       WHERE i.item = ? AND i.version = ? AND s.maker = ? AND s.cap <= ?
+       WHERE i.item = ? AND i.version = ? AND s.hide = ? AND s.maker = ? AND s.cap <= ?
          -- The line that says what a conversation is about is no summary.
          AND (s.cap = ? OR s.cap > ${String(TOPIC_LINE)})
        ORDER BY s.cap DESC LIMIT 1`
     )
-    .get(unitKey(unit), unit.version, summaryMaker(modelId), length, length)
+    .get(
+      unitKey(unit),
+      unit.version,
+      hideKey(hidden.hide),
+      summaryMaker(modelId, hidden),
+      length,
+      length
+    )
   return row === undefined
     ? undefined
     : { cap: Number(row["cap"]), text: String(row["text"]) }
@@ -133,12 +142,13 @@ export function writeSummary(
   unit: Unit,
   cap: number,
   text: string,
+  hidden: HiddenFrom,
   modelId: string
 ): Promise<boolean> {
   return keep(db, unit, (item) => {
     db.prepare(
-      "INSERT OR REPLACE INTO access_summaries (item, cap, maker, text) VALUES (?, ?, ?, ?)"
-    ).run(item, cap, summaryMaker(modelId), text)
+      "INSERT OR REPLACE INTO access_summaries (item, cap, hide, maker, text) VALUES (?, ?, ?, ?, ?)"
+    ).run(item, cap, hideKey(hidden.hide), summaryMaker(modelId, hidden), text)
   })
 }
 

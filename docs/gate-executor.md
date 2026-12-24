@@ -25,7 +25,7 @@ A proposal that waits and that the rules no longer allow leaves the queue as `re
 
 `POST /api/gate/intents/:id/tap` with `{}` (session tier) approves one waiting intent of a kind a tap is enough for, and runs it. The reply is the same `GateDecisionResult` as for a signed decision. A kind that needs the passkey, flagged material outside to-dos, or a change that was altered and put up again (ADR 0024) answers 403, and the caller cannot say which it is: the gate looks at the stored row.
 
-`POST /api/gate/intents/tap` takes several intent ids and approves them together, for steps a tap is enough for. It is all or nothing, as the signed batch below: one id that is not pending, is closed by the rules or needs the passkey is named in the reply, and nothing is approved.
+`POST /api/gate/intents/tap` (session tier) takes 1 to 50 items, each an intent id and the hash of the payload the owner was shown, and approves them together, for steps a tap is enough for. It is all or nothing, as the signed batch below: one that is not pending, was changed, is closed by the rules or needs the passkey is named in the reply, and nothing is approved. Then they run in order, and the reply is the batch's `GateBatchDecisionResult`.
 
 A tap writes a `tap_approvals` row with the payload hash and never an `approvals` row, so nothing can read it as a signature. Like a signature it keeps a copy of what was approved, in `approved_payloads` (ADR 0024).
 
@@ -37,7 +37,7 @@ After success, one SQLite transaction records the upstream reference, result, in
 
 A Things inverse is the gate's own `ThingsRestore` (`things/things-undo.ts`, ADR 0019 decision 6), built from a read before and after the write and bound to the change's kind and returned id. `restore-item.applescript` compares the item with the state eido left and restores in the same run. If they differ it writes nothing, the Undo is refused as `item_changed`, and its claim is released. Its Undo is offered exactly when such an inverse is stored.
 
-A run is several changes in a row that one party made without asking. "What eido did" shows it as one line with one Undo. That undoes each change through the same path as a single undo, newest first, and leaves out what recorded no inverse or was changed since. The answer names what was left as it is.
+A run is several changes in a row that one party made without asking. "What eido did" shows it as one line with one Undo, which sends `POST /api/gate/executions/undo` (session tier) with up to 200 intent ids. The gate takes each change back through the same path as a single undo, newest first, and one that cannot be undone does not stop the rest. The reply (`GateUndoRunResult`) says for each id whether it is `undone`, was `already_undone`, `cannot` be (it recorded no inverse, or was changed since), could not be tried (`unavailable`), may have been (`unknown`) or is still `running` after 20 seconds.
 
 ## Approving several at once
 

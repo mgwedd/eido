@@ -630,12 +630,12 @@ function PassPanel({ connection, data, full }: PanelProps) {
         <OpenButton
           connection={connection}
           label={connection.mark === "none" ? "Connect" : "Choose"}
-          what={connection.mark === "none" ? "Proton Pass" : "keys"}
+          what={connection.mark === "none" ? "a password manager" : "keys"}
           onOpen={choose}
         />
       </Standing>
       <Options
-        label="Keys read from Proton Pass"
+        label={`Keys read from ${connection.name}`}
         rows={
           data.pass.status === "ready"
             ? data.pass.view.settings.keys.map((key) => ({

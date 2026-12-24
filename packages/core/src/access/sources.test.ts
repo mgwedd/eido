@@ -15,6 +15,7 @@ import {
   fakeModel,
   layer,
   line,
+  nothingUnasked,
   personGroup,
   rulesOf,
   topicGroup,
@@ -73,7 +74,7 @@ const ask = (model: FakeModel, rules: AccessRules, party = "claude") =>
     { question: "What about the survey?", party, rules },
     {
       db,
-      reader: createUnitReader(db, () => new Set()),
+      reader: createUnitReader(db, () => new Set(), nothingUnasked),
       model,
       queue: model.queue,
       budgetTokens: 3_000,
@@ -307,6 +308,23 @@ describe("a remote question", () => {
     ).toMatchObject({ status: "answered" })
   })
 
+  it("finds a mail by who it is from only while names are shown", async () => {
+    addDocs(db, [
+      {
+        ...mail({ id: "a", date: "2030-01-05T08:00:00.000Z", body: "Hello." }),
+        names: [{ role: "from", name: "Cleo Varn" }],
+        entityId,
+      },
+    ])
+    expect(
+      await ask(modelFor(["cleo"]), rulesOf(layer([every()])))
+    ).toMatchObject({ status: "answered" })
+    for (const hide of ["people", "contact"] as const)
+      expect(
+        await ask(modelFor(["cleo"]), rulesOf(layer([every([hide])])))
+      ).toMatchObject({ status: "no_match" })
+  })
+
   it("goes past closed mails to find open ones further down", async () => {
     letters(
       ...Array.from({ length: 25 }, (_, i) => ({
@@ -338,7 +356,7 @@ describe("judging for a question", () => {
     const model = fakeModel({ topic: () => 0.05 })
     const { access } = createAskSources({
       db,
-      reader: createUnitReader(db, () => new Set()),
+      reader: createUnitReader(db, () => new Set(), nothingUnasked),
       model,
       rules: rulesOf(layer([every(["sensitive"])])),
       party: "claude",
@@ -369,7 +387,7 @@ describe("judging for a question", () => {
     const sources = (signal: AbortSignal, judgeMs: number) =>
       createAskSources({
         db,
-        reader: createUnitReader(db, () => new Set()),
+        reader: createUnitReader(db, () => new Set(), nothingUnasked),
         model: stuck,
         rules,
         party: "claude",

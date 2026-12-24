@@ -46,7 +46,7 @@ import {
   sessionNotice,
 } from "@/lib/connectors"
 import { loadDrive } from "@/lib/proton-drive"
-import { loadPass } from "@/lib/proton-pass"
+import { loadPass } from "@/lib/password-manager"
 import { loadFileRoots } from "@/lib/settings"
 import type { ThingParams } from "@/lib/things"
 
@@ -213,7 +213,7 @@ export function ConnectionsBody({
   asked?: string | undefined
   /** Shows this one connection and no graph. */
   only?: string | undefined
-  /** The day the Proton Pass token's expiry is measured from. */
+  /** The day the password manager token's expiry is measured from. */
   today: Date
   onRetry: () => void
 }) {

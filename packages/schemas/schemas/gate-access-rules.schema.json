@@ -28,6 +28,10 @@
       "items": {
         "$ref": "gate-access-line.schema.json"
       }
+    },
+    "linesOnly": {
+      "const": true,
+      "description": "The lines are the whole answer: the to-do changes that still did as a setting from before the rules said have ended. The owner says so with a tap, and only a signature takes it back."
     }
   },
   "required": ["edition", "dial", "groups", "lines"],

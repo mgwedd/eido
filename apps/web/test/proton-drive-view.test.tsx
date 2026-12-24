@@ -174,6 +174,12 @@ describe("adding a folder", () => {
     ])
   })
 
+  test("keeps a browser from filling a saved login into either secret", async () => {
+    await open(EMPTY)
+    expect(field("Share link").autocomplete).toBe("new-password")
+    expect(field("Password on the link").autocomplete).toBe("new-password")
+  })
+
   test("asks for a name and for a whole share link before anything is sent", async () => {
     const calls = await open(EMPTY)
     type("Share link", NEW_LINK)

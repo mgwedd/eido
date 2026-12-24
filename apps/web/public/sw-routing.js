@@ -31,7 +31,7 @@ var SENSITIVE_SEGMENTS = [
   // Who gets what, and the names, addresses and topics in it (ADR 0023).
   "access",
   "control",
-  // The Proton Pass settings and item titles (ADR 0021).
+  // The password manager settings and item titles (ADR 0021).
   "pass",
   // The Proton Drive folders and file names (ADR 0022).
   "proton-drive",

@@ -13,12 +13,14 @@ import {
   fakeModel,
   layer,
   line,
+  nothingUnasked,
   personGroup,
   rulesOf,
   senderGroup,
   topicGroup,
 } from "./access.test-support"
 import type { FakeModel } from "./access.test-support"
+import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import { createAhead } from "./ahead"
 import type { Ahead } from "./ahead"
 import { createLook } from "./look"
@@ -39,7 +41,7 @@ let ahead: Ahead | undefined
 beforeEach(async () => {
   const fixture = await ledgerFixture()
   db = fixture.db
-  reader = createUnitReader(db, () => new Set())
+  reader = createUnitReader(db, () => new Set(), nothingUnasked)
   await syncTexts(db, fixture.property.id, [
     text("t1", "2030-01-10T09:00:00.000Z", SAID),
     ownText("t2", "2030-01-10T09:01:00.000Z", "Which survey?"),
@@ -95,6 +97,7 @@ async function byLooking(rules: GateAccessRules, using: FakeModel) {
     opensArea: ahead.opensArea,
     worthJudging: ahead.worthJudging,
     wanted: ahead.want,
+    terms: ahead.terms,
     now: () => NOW,
   })
   const facts = await look(
@@ -106,7 +109,7 @@ async function byLooking(rules: GateAccessRules, using: FakeModel) {
   const words = await texts(
     {
       kind: "look_texts",
-      items: [{ id: id ?? "", part: "every", cap: 0 }],
+      items: [{ id: id ?? "", part: "every", cap: 0, hide: [] }],
     },
     never
   )
@@ -180,6 +183,7 @@ describe("invariant: texts nobody opened", () => {
       opensArea: () => facts.open,
       worthJudging: () => true,
       wanted: () => undefined,
+      terms: () => SENSITIVE_TERMS,
       now: () => NOW,
     })
     const { items } = await look(
@@ -192,7 +196,7 @@ describe("invariant: texts nobody opened", () => {
       await texts(
         {
           kind: "look_texts",
-          items: [{ id: items[0]?.id ?? "", part: "every", cap: 0 }],
+          items: [{ id: items[0]?.id ?? "", part: "every", cap: 0, hide: [] }],
         },
         never
       )

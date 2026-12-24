@@ -81,6 +81,10 @@ describe("changeStrength", () => {
       "passkey"
     )
     expect(strength({ ...before, token: "set" })).toBe("passkey")
+    expect(strength({ ...before, manager: "proton_pass" })).toBe("tap")
+    expect(strength({ manager: "bitwarden", token: "keep", keys: [] })).toBe(
+      "passkey"
+    )
     expect(
       strength({ ...before, keys: [{ ...key("lumo"), field: "other" }] })
     ).toBe("passkey")

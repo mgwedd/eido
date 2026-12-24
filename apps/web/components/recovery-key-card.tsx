@@ -1,12 +1,13 @@
 "use client"
 
 import * as React from "react"
-import { Check, Copy, Download, TriangleAlert } from "lucide-react"
+import { Check, Copy, Download, KeyRound, TriangleAlert } from "lucide-react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { Checkbox } from "@eido/ui/components/checkbox"
+import { RecoveryKeyField } from "@/components/recovery-key-field"
 import {
   RECOVERY_KEY_FILE,
   keyLines,
@@ -15,10 +16,12 @@ import {
 
 const COPIED_MS = 2_000
 
-type CopyState = "idle" | "copied" | "failed"
+type SaveState = "idle" | "offered" | "copied" | "failed"
 
-const COPY_MESSAGE: Record<CopyState, string> = {
+const SAVE_MESSAGE: Record<SaveState, string> = {
   idle: "",
+  offered:
+    "Accept the offer to save. If your password manager made none, copy the key and add it there yourself.",
   copied: "Copied",
   failed: "This browser did not allow copying. Save the key as a file instead.",
 }
@@ -48,7 +51,7 @@ function RecoveryKeyPanel({
   onContinue: () => void
 }) {
   const [saved, setSaved] = React.useState(false)
-  const [copy, setCopy] = React.useState<CopyState>("idle")
+  const [save, setSave] = React.useState<SaveState>("idle")
   const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined
   )
@@ -59,10 +62,10 @@ function RecoveryKeyPanel({
     clearTimeout(timer.current)
     try {
       await navigator.clipboard.writeText(recoveryKey)
-      setCopy("copied")
-      timer.current = setTimeout(() => setCopy("idle"), COPIED_MS)
+      setSave("copied")
+      timer.current = setTimeout(() => setSave("idle"), COPIED_MS)
     } catch {
-      setCopy("failed")
+      setSave("failed")
     }
   }, [recoveryKey])
 
@@ -84,14 +87,37 @@ function RecoveryKeyPanel({
         </span>
       </div>
 
+      {/* Sending a form with a new password in it is what makes a manager offer to save it. */}
+      <form
+        aria-label="Save in your password manager"
+        className="flex flex-col gap-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          clearTimeout(timer.current)
+          setSave("offered")
+        }}
+      >
+        {/* Not read-only, which some managers skip; what is typed over the key is dropped. */}
+        <RecoveryKeyField
+          purpose="save"
+          value={recoveryKey}
+          onChange={() => undefined}
+        />
+        <Button type="submit" size="lg" className="h-12 rounded-xl">
+          <KeyRound aria-hidden />
+          Save in password manager
+        </Button>
+      </form>
+
       <div className="flex flex-col gap-2">
         <Button
           type="button"
           size="lg"
+          variant="outline"
           onClick={() => void copyKey()}
           className="h-12 rounded-xl"
         >
-          {copy === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
+          {save === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
           Copy key
         </Button>
         <Button
@@ -105,7 +131,7 @@ function RecoveryKeyPanel({
           Save as file
         </Button>
         <p role="status" className="min-h-4 text-xs text-muted-foreground">
-          {COPY_MESSAGE[copy]}
+          {SAVE_MESSAGE[save]}
         </p>
       </div>
 
@@ -113,7 +139,9 @@ function RecoveryKeyPanel({
         <TriangleAlert aria-hidden />
         <AlertDescription>
           Shown once. Eido keeps no copy it can show again. A password manager
-          is the best place for it, and for all your passwords.
+          is the best place for it, and for all your passwords. If your passkey
+          is in the same one, keep a printed copy too: losing the manager would
+          lose both.
         </AlertDescription>
       </Alert>
 

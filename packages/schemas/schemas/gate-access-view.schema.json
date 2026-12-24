@@ -34,7 +34,7 @@
     "carried": {
       "type": "array",
       "maxItems": 10,
-      "description": "To-do changes the owner once set apart, that still do more than the to-do line in `rules` says: 2 runs without asking, 1 waits. Until the owner signs rules; closing the to-do line ends it too, and taking nothing from the defaults does not.",
+      "description": "To-do changes the owner once set apart, that still do more than the to-do line in `rules` says: 2 runs without asking, 1 waits. Until the owner signs rules, sends rules with `linesOnly`, or allows less in the to-do line; taking nothing from the defaults does not end it.",
       "items": {
         "title": "GateAccessCarried",
         "type": "object",

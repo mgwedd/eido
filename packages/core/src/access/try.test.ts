@@ -21,6 +21,7 @@ import {
   fakeModel,
   layer,
   line,
+  nothingUnasked,
   personGroup,
   senderGroup,
   topicGroup,
@@ -67,7 +68,7 @@ const handlerFor = (model: FakeModel | undefined) =>
               body,
               model,
               SENSITIVE_TERMS,
-              createSenderReader(fixture.db, () => new Set()),
+              createSenderReader(fixture.db, () => new Set(), nothingUnasked),
               signal
             ),
         }),
@@ -238,6 +239,23 @@ describe("POST /access/try", () => {
     expect(said(got.text)).toBe(
       "survey booked survey booked survey booked survey booked survey booked survey"
     )
+  })
+
+  it("hides before the model writes the summary, as a reader's look does", async () => {
+    const model = fakeModel({ summary: (item) => item.slice(-200) })
+    const got = await answer(
+      model,
+      request(layer([line("area:email", 60, ["numbers", "contact"])]), {
+        text: "The survey is paid to account 4471 2290. Write to eve@example.org.",
+      })
+    )
+    expect(model.summarized()).toBe(1)
+    // The judging before it reads the whole item, and gives only how sure it is.
+    const written = model.prompts.at(-1)
+    expect(written).toContain("The survey is paid to")
+    expect(written).not.toMatch(/4471|eve@example/)
+    expect(got.summarized).toBe(true)
+    expect(JSON.stringify(got)).not.toMatch(/4471|eve@example/)
   })
 
   it("gives a payment as its own line, and says what a text is about", async () => {

@@ -20,6 +20,7 @@ import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { FlatCard as Card } from "@/components/flat-card"
+import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 import {
   closeSetting,
   outcomeMessage,
@@ -217,16 +218,7 @@ function AddFolder({
     }
   }
 
-  const secret = {
-    type: "password",
-    autoComplete: "off",
-    autoCorrect: "off",
-    autoCapitalize: "off",
-    spellCheck: false,
-    "data-1p-ignore": true,
-    "data-lpignore": "true",
-    disabled: busy,
-  } as const
+  const secret = { ...SECRET_INPUT, disabled: busy }
   return (
     <Card role="group" aria-labelledby={`${id}-title`}>
       <CardHeader>
@@ -255,6 +247,7 @@ function AddFolder({
             />
           </Field>
           <Field data-invalid={problem !== null || undefined}>
+            <SavedAs name="eido Proton Drive link" />
             <FieldLabel htmlFor={`${id}-link`}>Share link</FieldLabel>
             <Input ref={link} id={`${id}-link`} {...secret} />
             <FieldDescription>

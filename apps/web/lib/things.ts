@@ -239,7 +239,7 @@ export const THINGS = [
     icon: MessageSquare,
     full: true,
   },
-  { kind: "pass", title: "Proton Pass", icon: KeyRound, full: true },
+  { kind: "pass", title: "Password manager", icon: KeyRound, full: true },
   { kind: "drive", title: "Proton Drive", icon: HardDrive, full: true },
   {
     kind: "you",

@@ -11,8 +11,12 @@ import { parseEnv } from "node:util"
 import {
   ASSISTANT_RELAY_URL_ENV,
   ASSISTANT_SURFACES_ENV,
+  BWS_SERVER_URL_ENV,
+  OP_ACCOUNT_HOST_ENV,
   parseAssistantSetting,
+  parseBitwardenServer,
   parseHeadroomSetting,
+  parseOnePasswordHost,
 } from "@eido/schemas"
 
 import { OVERRIDES as LLAMA_OVERRIDES } from "../llama/config.ts"
@@ -77,6 +81,8 @@ const PATH_KEYS: ReadonlySet<string> = new Set([
   "EIDO_GATE_KEYCHAIN_PATH",
   "EIDO_FILE_HELPER_PATH",
   "EIDO_PASS_CLI_PATH",
+  "EIDO_OP_CLI_PATH",
+  "EIDO_BWS_CLI_PATH",
   "EIDO_BRIDGE_CERT_PATH",
   "EIDO_GATE_VAULT_FILE",
   "EIDO_HEADROOM_SOCKET",
@@ -106,6 +112,14 @@ const isJsonObject = (value: string): boolean => {
   } catch {
     return false
   }
+}
+
+/** Where a password manager's command connects, checked by the reader the gate and `host plane` use. */
+const PASSWORD_MANAGER_KEYS: Readonly<
+  Record<string, (settings: Env) => unknown>
+> = {
+  [OP_ACCOUNT_HOST_ENV]: parseOnePasswordHost,
+  [BWS_SERVER_URL_ENV]: parseBitwardenServer,
 }
 
 /** Settings core reads as a positive integer. */
@@ -147,6 +161,13 @@ export const API_REFUSED_KEYS: ReadonlySet<string> = new Set([
   "EIDO_EVENTKIT_HELPER_SHA256",
   "EIDO_PASS_CLI_PATH",
   "EIDO_PASS_CLI_SHA256",
+  "EIDO_OP_CLI_PATH",
+  "EIDO_OP_CLI_SHA256",
+  "EIDO_BWS_CLI_PATH",
+  "EIDO_BWS_CLI_SHA256",
+  // These choose where a password manager's access token is sent, and which host may be reached.
+  "EIDO_BWS_SERVER_URL",
+  "EIDO_OP_ACCOUNT_HOST",
   "EIDO_DEV_VAULT",
   "EIDO_GATE_VAULT_FILE",
   // Moving the gate between the owner's login and the plane's daemons is a host change.
@@ -191,6 +212,14 @@ export function settingProblem(key: string, value: string): string | undefined {
   if (key === "EIDO_HEADROOM_URL" && value !== "") {
     try {
       parseHeadroomSetting({ [key]: value })
+    } catch (error) {
+      return (error as Error).message
+    }
+  }
+  const parseManager = PASSWORD_MANAGER_KEYS[key]
+  if (parseManager !== undefined) {
+    try {
+      parseManager({ [key]: value })
     } catch (error) {
       return (error as Error).message
     }

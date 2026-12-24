@@ -183,6 +183,7 @@ export {
   validateGatePassSaved,
   validateGatePassSettings,
   validateGatePassView,
+  validatePassManager,
   validateGateProtonDriveCompletion,
   validateGateProtonDriveContent,
   validateGateProtonDriveFolders,
@@ -270,7 +271,6 @@ export {
   validateCoreApiSimpleFinAccountList,
   validateCoreApiSimpleFinAssignmentRequest,
   validateCoreApiConfirmExtractionRequest,
-  validateCoreApiConfirmExtractionResponse,
   validateCoreApiConfirmCardRequest,
   validateCoreApiConfirmCardResponse,
   validateCoreApiObligationList,
@@ -303,7 +303,11 @@ export { WEB_PUSH_HOSTS } from "./web-push"
 export { APNS_HOSTS } from "./apns"
 export type { ApnsEnvironment } from "./apns"
 export { INFERENCE_VENDOR_HOSTS } from "./inference-vendors"
-export { FORBIDDEN_SETTINGS_TOOLS } from "./settings-tools"
+export {
+  FORBIDDEN_SETTINGS_TOOLS,
+  isForbiddenSettingsTool,
+  isSettingsProposalRoute,
+} from "./settings-tools"
 export {
   HEADROOM_DEFAULT_PORT,
   HEADROOM_SOCKET_ENV,
@@ -311,6 +315,15 @@ export {
   parseHeadroomSetting,
 } from "./headroom-setting"
 export type { HeadroomLoopbackHost, HeadroomSetting } from "./headroom-setting"
+export {
+  BWS_SERVER_URL_ENV,
+  OP_ACCOUNT_HOST_ENV,
+  PASS_MANAGER_NAMES,
+  PASS_MANAGERS,
+  parseBitwardenServer,
+  parseOnePasswordHost,
+} from "./pass-managers"
+export type { BitwardenServer } from "./pass-managers"
 export {
   ASSISTANT_RELAY_URL_ENV,
   ASSISTANT_SURFACES,

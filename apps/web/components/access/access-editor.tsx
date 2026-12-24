@@ -75,6 +75,11 @@ type Side =
   /** `fills`: the blank of the sentence that what is added goes into. */
   | { kind: "group"; editing?: GateAccessGroup; fills?: "topic" | "who" }
 
+const DONE: BarNotice = {
+  role: "status",
+  text: "Done. It took effect at once.",
+}
+
 const pairKey = ({ thing, party }: AccessPair) => `${thing} ${party}`
 
 export type AccessEditorProps = {
@@ -230,13 +235,14 @@ export function AccessEditor({
       dispatch({ type: "adopt", view: outcome.view, keep: false })
       setAdvice(null)
       setAdvised(new Set())
-      setNotice({
-        role: "status",
-        text:
-          asked === "passkey"
-            ? "Opened with your passkey. It’s in force."
-            : "Done. It took effect at once.",
-      })
+      setNotice(
+        asked === "passkey"
+          ? {
+              role: "status",
+              text: "Opened with your passkey. It’s in force.",
+            }
+          : DONE
+      )
       return
     }
     if (outcome.status === "stale")
@@ -355,7 +361,7 @@ export function AccessEditor({
         onRelease={common.onRelease}
         onSelect={open}
       />
-      {view.verified && !view.chosen ? (
+      {view.verified && (!view.chosen || (view.carried ?? []).length > 0) ? (
         <div className="flex flex-col border-b px-4 pb-1 @2xl/access:px-6">
           <p className="flex min-h-11 items-center gap-1 text-sm text-muted-foreground">
             Your earlier settings
@@ -364,8 +370,16 @@ export function AccessEditor({
             </InfoTip>
           </p>
           <AccessCarried
-            carried={view.carried}
-            ends="This ends once you sign rules here or answer the new defaults."
+            view={view}
+            ends="This goes on until you end it or sign rules here."
+            onSave={onSave}
+            onEnded={(next) => {
+              dispatch({ type: "adopt", view: next, keep: edited })
+              setNotice(DONE)
+            }}
+            onStale={(next) =>
+              dispatch({ type: "adopt", view: next, keep: true })
+            }
           />
         </div>
       ) : null}
