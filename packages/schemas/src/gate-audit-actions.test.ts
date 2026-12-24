@@ -36,6 +36,15 @@ describe("gateAuditActionLabel", () => {
       "Not undone: the item changed in Things since eido changed it",
     ],
     ["execute.failed.upstream_error", "Did not work"],
+    [
+      "routine.refused.account",
+      "A step of a routine did not run: there is no account it can send from",
+    ],
+    [
+      "routine.refused.stopped",
+      "A step of a routine did not run: you changed or stopped the routine",
+    ],
+    ["routine.refused.failed", "A step of a routine did not run"],
     ["egress_allowed.failed.503", "A connected service answered with an error"],
   ])("says that %s did not work, and why when it can", (action, label) => {
     expect(gateAuditActionLabel(action)).toBe(label)
@@ -59,6 +68,14 @@ describe("gateAuditActionLabel", () => {
     [
       "push.apns_recovery_unavailable",
       "Couldn't send a notification about account recovery",
+    ],
+    [
+      "push.routine_not_run_sent.201",
+      "Sent a notification about a routine that did not run",
+    ],
+    [
+      "push.apns_routine_result_failed.500",
+      "Couldn't send a notification about a routine that has something to show",
     ],
     ["push.apns_registered", "Notifications were turned on for the app"],
   ])("tells the notification %s apart", (action, label) => {
