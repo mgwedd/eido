@@ -75,6 +75,25 @@ An intent that was not stopped this way, or was discarded, answers 409 `already_
 
 A pending intent whose to-do or reminder is already as it asks is withdrawn: `pending` to `rejected`, actor `system`, with the reason `todo_completed`, `todo_canceled` or `reminder_completed` (`packages/gate/src/internal/settled.ts`). It uses the same conditional update as every decision (`decidePending`), so an approval and a withdrawal cannot both win, and it never reaches the executor. The evidence is only what Things answered when the gate asked it for that one to-do by id, as one whole row, or what the Eido Helper listed for reminders. A Things list is never evidence: its rows hold the text of other to-dos, which could be made to look like one. Core and the assistant can start a read but cannot say what it found, and no route takes a withdrawal. An intent whose current nonce is less than ten minutes old is skipped, because preparing a card issues that nonce. The assistant's proposal status says `rejected` with no reason.
 
+## Routines
+
+A routine (ADR 0025) is a list of steps the owner signed on target `routines`. Core says when one runs, and asks the gate for one step of one run at a time (`packages/gate/src/internal/routines/run.ts`). A routine has no access of its own: each change goes through `propose` as one of eido's own, and `runProblem` has the last word on it like on any other.
+
+| Data-plane route             | What it does                                                                                                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /routines`              | The routines in force, each with the time from which it counts. 503 `unavailable` while the Keychain is locked, and core goes on with the list it had               |
+| `POST /routines/check`       | What would become of a step: `runs`, `waits` (for a tap or the passkey) or `not_run` with why, and the change as it would be. Stores nothing, not even an audit row |
+| `POST /routines/:id/propose` | Proposes one step of one run. 201 when it is new, 200 with the same intent when it was asked for before                                                             |
+| `POST /routines/:id/alert`   | One push for each run and kind: something to show (`result`, only when the owner asked for alerts) or a step that did not run (`not_run`)                           |
+
+- **Whose words.** An `email` or `todo` step is filled in by the gate from the signed list and the date of the run. A request that brings any text for one is refused. A `write` step brings the change the local model wrote; it is stored with `waits`, so no rule lets it run unasked. An email of either kind takes the passkey every time.
+- **Which runs.** The routine is in force and on, has not ended, and has the step. A date is one it runs on, not before it was turned on (with a day of leeway for time zones), not later than today anywhere on earth, and not older than the last date it proposed for. A mail or a bill fits only a routine that listens for one, and starts at most 20 runs a day. The routine is looked up again in the transaction that stores the intent.
+- **Once.** `routine_intents` holds one row for each routine, run and step, and its key refuses a second. It is append-only.
+- **Never two to answer.** Before a new change is stored, what earlier runs of the same step still have waiting about the same thing ends as `rejected` with the reason `lapsed`, an edit of it too. When a routine is deleted or its steps change, what it has waiting ends as `routine_changed`. Pausing keeps it.
+- **Refusals** answer 403 `rules`, or 409 `connection`, `account`, `stopped`, `limit` or `failed`, store no intent, and leave a `routine.refused.<why>` audit row. A change that is not a valid one answers 422 like `POST /intents`.
+
+`GET /api/gate/approvals` and the prepared approval name the routine behind a change, with when its last one was carried out, from the gate's own rows.
+
 ## Proactive intents
 
 The gate picks an intent's tier from the access rules and the guards in `policy.ts` (ADR 0023), then applies its origin. An intent proposed with `origin: "proactive"` (one the assistant raised on its own, for example from triage) whose tier resolves to `auto` is raised to `approval`: it is stored `pending` and reaches the owner as a card, and the executor refuses it until the owner approved it, with a tap or the passkey as its kind needs. The owner asked for a `reactive` or `task` intent, so those keep their `auto` tier. `forbidden` stays `forbidden`, and a tier is never lowered. The raise is `escalateProactive` in `packages/gate/src/internal/policy.ts`, applied in `propose` and `editIntent`. It only tightens; the access rules do not change.

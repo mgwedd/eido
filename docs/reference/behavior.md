@@ -69,6 +69,20 @@ When someone wrote a password down in a mail, a text or a note, My day says so i
 - "Approve several" starts with nothing ticked. "Select all" ticks every proposal that may be approved together, up to 10, except those whose to-do is already finished in Things when you press it. Each one that has to be approved on its own says why. You review every field before you confirm.
 - Sign-in to the web app is separate from approval and is set up as `docs/adr/0011-web-sign-in-secrets.md` and `docs/auth0-setup.md` describe.
 
+## Routines
+
+A routine is something eido does by itself: at a time that repeats, when mail from someone arrives or answers you, or before a bill is due (`docs/adr/0025-routines.md`). The morning brief is the one it starts with.
+
+- **Turning one on, changing it or resuming it takes your passkey. Pausing and deleting take a tap.**
+- **A routine may do no more than eido may.** Each change it wants is decided by your access rules at that moment. A to-do runs if you let eido add those. An email waits for your passkey every single time. Anything the model wrote waits for you too.
+- **Emails and to-dos in your own words stay your words.** Only dates are filled in, such as {month} or {next 5}. Nothing from a mail or a file gets into them.
+- **It runs once for each day, mail or bill it is for**, however often the Mac restarts. Mail or bills start one at most 20 times a day.
+- **Only the newest waits.** When a routine runs again before you answered, the older change is let go, and What eido did says so. The same happens when you change what a routine does, or delete it. Pausing keeps what waits.
+- The approval says which routine asked, and when its last one was carried out.
+- **You hear of it** when something waits for you or a step did not run. When it only has something to show, you choose. The alert names no routine.
+- Claude can suggest a routine, if your rules let it ask for what is in it. It does nothing until you turn it on, and at most five wait.
+- If the stored routines cannot be verified, only the morning brief runs until you sign them again.
+
 ## What eido did and "Done automatically"
 
 - This card lists what eido changed, what it asked you, what was refused or failed, and every sign-in or settings change, newest first, in plain words. Open a row for its exact time, code, id and hash.
