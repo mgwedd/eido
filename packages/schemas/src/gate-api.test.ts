@@ -25,6 +25,7 @@ import {
   validateGateIntentStatus,
   validateGateLoginOptions,
   validateGateLoginRequest,
+  validateGateMailFlagList,
   validateGateMailFolderList,
   validateGateMailFolderState,
   validateGateMailMessagePage,
@@ -1372,6 +1373,21 @@ describe("Proton mail read routes", () => {
     expect(
       errorsOf(validateGateMailFolderState({ uidValidity: "1", uidNext: 0 }))
     ).toEqual(["$.uidNext: must be at least 1"])
+  })
+
+  test("a flag list carries a Message-ID and a read state, and nothing else", () => {
+    const entry = { messageId: "<a@example.invalid>", seen: false }
+    expect(
+      validateGateMailFlagList({ messages: [entry], truncated: false }).ok
+    ).toBe(true)
+    expect(
+      errorsOf(
+        validateGateMailFlagList({
+          messages: [{ ...entry, subject: "x" }],
+          truncated: false,
+        })
+      )
+    ).toEqual(["$.messages[0].subject: unknown key"])
   })
 
   test("a message page carries raw base64 and the skipped UIDs", () => {

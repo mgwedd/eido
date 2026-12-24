@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMailFlagList",
+  "description": "Response of GET /mail/proton/folders/:folder/flags?since=YYYY-MM-DD (#1424): the messages the folder received since that day, newest first, at most 2000 of them. truncated is true when the folder holds more. No subject, address or body.",
+  "type": "object",
+  "properties": {
+    "messages": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "title": "GateMailMessageFlags",
+        "description": "One message: its Message-ID header as sent (proton:<folder>:<uidValidity>:<uid> when it has none) and whether it was read.",
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "seen": {
+            "type": "boolean"
+          }
+        },
+        "required": ["messageId", "seen"],
+        "additionalProperties": false
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": ["messages", "truncated"],
+  "additionalProperties": false
+}

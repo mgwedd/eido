@@ -25,7 +25,7 @@ Two processes, two SQLite files, one narrow API between them.
     - `GET /intents/:id/history` returns the state transitions.
     - `POST /audit` appends one hash-only `audit.profile.*` row for a profile change in core (#181), or `audit.ledger.*` row for a local obligation state change (#104). See "How the data plane uses the client".
     - `GET /connector-health` returns only each connector's health, consecutive failure count, bounded error code and next attempt time. Health changes are written only by the gate after observing an upstream read; core cannot set health or clear an open breaker.
-    - When Proton Bridge is configured (#195): `GET /mail/proton/folders`, `GET /mail/proton/folders/:folder/state` and `GET /mail/proton/folders/:folder/messages?fromUid=&limit=`. See "Proton mail reads".
+    - When Proton Bridge is configured (#195): `GET /mail/proton/folders`, `GET /mail/proton/folders/:folder/state`, `GET /mail/proton/folders/:folder/messages?fromUid=&limit=` and `GET /mail/proton/folders/:folder/flags?since=YYYY-MM-DD` (#1424). See "Proton mail reads".
     - When Things 3 is configured (#302): `GET /things/lists/:list`, `GET /things/items/:id`, `GET /things/projects`, `GET /things/areas`, `GET /things/tags`. See "Things reads".
     - An open connector admits one read probe after its persisted backoff. The gate reserves it atomically and closes the breaker only after that read succeeds; failed probes reopen with a longer backoff. Writes stay refused while the connector is open.
     - Every other method or path returns 404.
@@ -34,7 +34,7 @@ Two processes, two SQLite files, one narrow API between them.
     - The gate writes an audit row for every proposal it accepts or refuses, including the refusals before parsing (`intent.request_refused.*`).
   - Control listener, at `EIDO_GATE_CONTROL_SOCKET` (mode 0600). It serves the same reads plus `GET /audit/chain` and `GET /audit/control` (the control checkpoint's enforced flag and deny reason, #916). Its path is never in the data plane's configuration.
 - **Room for more listeners.** Each listener is a handler mounted on the same server wrapper (`createGateServer` in `packages/gate/src/internal/http.ts`), with its own socket or port. The phone listener (#85: loopback TCP behind `tailscale serve`, session-checked, with approve and reject) and the Mac-local admin listener (#78) are added as further handlers, without changing the data-plane listener or this split. The web transport is ADR 0004 (#178).
-- **Client.** `createIntentClient({ socketPath })` from `@eido/gate` (`packages/gate/src/index.ts`, the only public entry) is the data plane's way into the gate for intents. It offers `propose`, `status`, `history`, `listPending` and the read-only `getConnectorHealth`. Its sibling `createAuditClient({ socketPath })` offers `record`, for `POST /audit`. The third, `createProtonMailClient({ socketPath })` (#195), offers `listFolders`, `folderState` and `fetchRaw` over the mail read routes. These clients are the data plane's only ways into the gate.
+- **Client.** `createIntentClient({ socketPath })` from `@eido/gate` (`packages/gate/src/index.ts`, the only public entry) is the data plane's way into the gate for intents. It offers `propose`, `status`, `history`, `listPending` and the read-only `getConnectorHealth`. Its sibling `createAuditClient({ socketPath })` offers `record`, for `POST /audit`. The third, `createProtonMailClient({ socketPath })` (#195), offers `listFolders`, `folderState`, `fetchRaw` and `listFlags` over the mail read routes. These clients are the data plane's only ways into the gate.
   - Every response is parsed with its schema from `@eido/schemas`.
   - If the gate cannot be reached, a call rejects within 2 s with `GateUnavailableError`. Nothing is queued and nothing silently succeeds.
   - A refusal rejects with `GateRequestError`: status, code, and the field errors for a 422.
@@ -72,9 +72,10 @@ An [RFC 9497](https://www.rfc-editor.org/rfc/rfc9497.html) OPRF or VOPRF could b
 
 - The gate reads Proton Bridge over IMAP for core and returns raw RFC 5322 messages, base64-encoded; core parses them. The gate never parses bodies.
 - `fromUid` is required (1 to 2^32-1). `limit` defaults to 50 and is capped at 100. A page holds at most 32 MiB; a message over 25 MiB is not returned and its UID is listed in `skipped`. Folder listings return at most 1000 folders.
+- `flags` returns the Message-ID and read state of the messages received since `since`, newest first, at most 2000, with `truncated` when there are more. The gate opens the folder with EXAMINE and fetches flags and the Message-ID header with BODY.PEEK, so it changes no flag and returns no subject, address or body. A message with no Message-ID is named `proton:<folder>:<uidValidity>:<uid>`.
 - An unknown folder is 404. A bad query or folder encoding is 400. Bridge unreachable is 502 `handshake_failed`; a refused password is 502 `auth_failed`, and the gate does not log in again with that password until the vault holds a new one. Any other Bridge failure is 500 with no Bridge text.
 - Each call writes one audit row (actor `data-plane`, target `proton-mail`) whose detail hash covers counts only: folders, messages, skipped and bytes. Folder names, subjects and bodies are never in the audit log.
-- The client's fetch call allows 60 s; the other calls keep the 2 s timeout.
+- The client allows 60 s for every mail read, above the gate's own waits on Bridge.
 - Writes do not use these routes. Approved mail intents run through the executor's Bridge writers (`packages/gate/src/internal/bridge/writers.ts`), which accept only the pinned `proton-mail` connector with password auth and no HTTP egress.
 
 ## Things reads (#302)

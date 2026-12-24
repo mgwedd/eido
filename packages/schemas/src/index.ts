@@ -93,6 +93,7 @@ export {
   validateGateIntentStatus,
   validateGateLoginOptions,
   validateGateLoginRequest,
+  validateGateMailFlagList,
   validateGateMailFolderList,
   validateGateMailFolderState,
   validateGateMailMessagePage,
