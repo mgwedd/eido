@@ -28,6 +28,8 @@ export function notices(
   if (last !== undefined && !last.seen && last.result !== "installed")
     return { text: "The last update did not go in", thing: "update" }
   if (problem !== null && worst?.level === "stop") return problem
+  if (setup?.mac === "not-answering")
+    return { text: "Part of eido is not answering", thing: "health" }
 
   const mine = setup === undefined ? [] : forPerson(setup)
   const afterUpdate =

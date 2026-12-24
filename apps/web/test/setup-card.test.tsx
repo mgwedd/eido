@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { act } from "react"
 import { expect, test, vi } from "vitest"
 import type { GateSetup } from "@eido/schemas"
 import SetupCard from "@/components/setup/setup-card"
@@ -93,8 +94,11 @@ test("Later is kept on the Mac and the next step comes; Back returns to it", asy
   expect(card.button("Set up Example calendar, Off")).toBeUndefined()
   await card.press("1 more you could use")
   expect(card.button("Set up Example calendar, Off")).toBeDefined()
+  card.button("Continue")?.focus()
   await card.press("Continue")
   expect(heading()).toEqual(["Do phone"])
+  // The button that had the focus is gone; Tab goes on inside the card.
+  expect(document.activeElement).toBe(card.box().firstElementChild)
 })
 
 test("a Later the Mac did not take keeps the step and says so", async () => {
@@ -125,12 +129,12 @@ test("a command is copied, and its step makes way when the check passes, while t
 
   const sight = vi.spyOn(document, "visibilityState", "get")
   sight.mockReturnValue("hidden")
-  document.dispatchEvent(new Event("visibilitychange"))
+  act(() => void document.dispatchEvent(new Event("visibilitychange")))
   await card.pass(60_000)
   expect(gate.reads("/setup")).toBe(1)
 
   sight.mockReturnValue("visible")
-  document.dispatchEvent(new Event("visibilitychange"))
+  act(() => void document.dispatchEvent(new Event("visibilitychange")))
   table["/setup"] = json({
     ...fresh,
     features: fresh.features.map((one) =>
@@ -425,4 +429,46 @@ test("a pane that is one switch is named once", async () => {
     ),
   })
   expect(card.text().match(/FileVault/g)).toHaveLength(2)
+})
+
+test("a step that proves itself while Later is on its way does not cost the next one", async () => {
+  vi.useFakeTimers()
+  let answer: (response: Response) => void = () => undefined
+  const table: Table = {
+    "/setup": json(fresh),
+    "/setup/records": () => new Promise((resolve) => (answer = resolve)),
+  }
+  await open(table)
+  await card.press("Later")
+  table["/setup"] = json({
+    ...fresh,
+    features: fresh.features.map((one) => ({
+      ...one,
+      steps: one.steps.map((s) =>
+        s.id === "phone" ? { ...s, state: "done" } : s
+      ),
+    })),
+    forYou: fresh.forYou.filter((key) => key !== "basics/phone"),
+  } satisfies GateSetup)
+  await card.pass(4_000)
+  expect(heading()).toEqual(["Do start"])
+  answer(Response.json({}))
+  await card.pass(1_000)
+  expect(heading()).toEqual(["Do start"])
+})
+
+test("an answer that never comes counts as none, and is asked for again", async () => {
+  vi.useFakeTimers()
+  const table: Table = {
+    "/setup": () => new Promise<Response>(() => undefined),
+  }
+  await open(table)
+  await card.pass(19_000)
+  expect(card.region("setup")).toBeUndefined()
+  expect(card.alert()).toBeUndefined()
+  await card.pass(1_000)
+  expect(card.alert()).toBe("eido is not answering on the Mac.")
+  table["/setup"] = json(fresh)
+  await card.pass(4_000)
+  expect(heading()).toEqual(["Do phone"])
 })

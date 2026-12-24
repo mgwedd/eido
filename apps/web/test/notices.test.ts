@@ -45,6 +45,13 @@ test("what stops eido, with how much else is wrong", () => {
   })
 })
 
+test("without the part that runs eido, silence is not taken for health", () => {
+  expect(notices(setup({ mac: "not-answering" }), undefined)).toEqual({
+    text: "Part of eido is not answering",
+    thing: "health",
+  })
+})
+
 test("after an update: what to look at, else that it is in", () => {
   expect(notices(fresh, update({ last: last() }))?.text).toBe(
     "Four things to look at after the update"

@@ -312,6 +312,8 @@ export default function SetupCard({ params, size }: ThingProps) {
   const [position, setPosition] = React.useState<Position | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [problem, setProblem] = React.useState<string | null>(null)
+  /** The person has moved here, so taking the focus does not take it from the chat. */
+  const moved = React.useRef(false)
 
   const { live, refresh } = useLive(
     loadSteps,
@@ -329,6 +331,14 @@ export default function SetupCard({ params, size }: ThingProps) {
         at === null ? startAt(setup, wanted) : takeIn(setup, at)
       )
   )
+
+  // Moving on takes away the button that was pressed; the keyboard then goes on from the card.
+  const box = React.useRef<HTMLDivElement>(null)
+  const shown = position?.key
+  React.useEffect(() => {
+    if (moved.current && document.activeElement === document.body)
+      box.current?.focus()
+  }, [shown])
 
   if (live.status === "failed")
     return <CardFailed why={live.why} onRetry={refresh} />
@@ -348,18 +358,27 @@ export default function SetupCard({ params, size }: ThingProps) {
       setProblem(refused)
       return
     }
+    moved.current = true
     setPosition((now) =>
-      now === null ? now : goOn(setup, now, state === "done" ? "done" : "later")
+      // Its check may have passed meanwhile, and the next step be on screen already.
+      now?.key === step.key
+        ? goOn(setup, now, state === "done" ? "done" : "later")
+        : now
     )
     refresh()
   }
   const move = (next: Position) => {
+    moved.current = true
     setProblem(null)
     setPosition(next)
   }
 
   return (
-    <div className="@container flex flex-col gap-3">
+    <div
+      ref={box}
+      tabIndex={-1}
+      className="@container flex flex-col gap-3 outline-none"
+    >
       <p role="status" data-region="setup" className="sr-only">
         {position.said}
       </p>
