@@ -114,7 +114,7 @@ describe("the access ceremony", () => {
     ).toBe(false)
   })
 
-  it("shows before a relay is set what will hold once it is", async () => {
+  it("shows before a relay is set what will hold once it is", () => {
     // Asked first in the setup: a list that reads all off would be signed all off.
     const enabled = (body: unknown) => {
       const view = validateGateAssistantAccessView(body)
