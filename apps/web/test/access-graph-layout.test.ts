@@ -58,7 +58,7 @@ test("the fence runs between what is on the Mac and what is outside", () => {
   expect(y).toBeLessThan(layout.boxes.get("claude")?.y ?? 0)
   expect(layout.headings.map((heading) => heading.text)).toEqual([
     "Areas",
-    "People and topics",
+    "Senders and topics",
     "On your Mac",
     "Outside",
   ])

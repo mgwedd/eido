@@ -5,19 +5,18 @@ import * as React from "react"
 import {
   ACCESS_AREAS,
   AREA_WORDS,
+  SENDER_KINDS,
+  type AccessArea,
   type GateAccessGroup,
   type GateAccessRules,
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-} from "@eido/ui/components/field"
+import { Field, FieldError, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { Textarea } from "@eido/ui/components/textarea"
 import { Toggle } from "@eido/ui/components/toggle"
+import { CHIP } from "@/components/access/access-controls"
+import { InfoTip } from "@/components/info-tip"
 import {
   draftOf,
   EMPTY_GROUP,
@@ -26,34 +25,55 @@ import {
 } from "@/lib/access/group-draft"
 
 const KINDS = [
-  { kind: "person", label: "Person" },
-  { kind: "company", label: "Company" },
+  { kind: "sender", label: "Kind of sender" },
   { kind: "topic", label: "Topic" },
+  { kind: "company", label: "Company" },
+  { kind: "person", label: "Person" },
 ] as const
 
-const CHIP =
-  "min-h-11 px-3.5 font-normal text-muted-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-
-/** Adds a person, company or topic to draw lines from, or changes one. It only changes the draft. */
+/**
+ * Adds a kind of sender, topic, company or person to draw lines from, or changes one. It only
+ * changes the draft.
+ */
 export function AccessGroupForm({
   rules,
   editing,
+  fills,
+  area,
   onSave,
   onCancel,
 }: {
   rules: GateAccessRules
   editing?: GateAccessGroup
+  /** The blank of a sentence it is for. */
+  fills?: "topic" | "who"
+  /** Where a new topic is looked for to start with. */
+  area: AccessArea
   onSave: (group: GateAccessGroup) => void
   onCancel: () => void
 }) {
   const id = React.useId()
   const heading = React.useRef<HTMLHeadingElement>(null)
   const [draft, setDraft] = React.useState(() =>
-    editing === undefined ? EMPTY_GROUP : draftOf(editing)
+    editing !== undefined
+      ? draftOf(editing)
+      : fills === "topic"
+        ? { ...EMPTY_GROUP, kind: "topic" as const, areas: [area] }
+        : fills === "who"
+          ? { ...EMPTY_GROUP, kind: "company" as const }
+          : EMPTY_GROUP
   )
   const [problem, setProblem] = React.useState<GroupProblem | null>(null)
   React.useEffect(() => heading.current?.focus(), [])
   const topic = draft.kind === "topic"
+  // The sentence lists the kinds of sender itself.
+  const kinds = KINDS.filter(({ kind }) =>
+    fills === undefined
+      ? true
+      : fills === "topic"
+        ? kind === "topic"
+        : kind === "company" || kind === "person"
+  )
 
   const wrong = (field: GroupProblem["field"]) =>
     problem?.field === field ? (
@@ -84,11 +104,17 @@ export function AccessGroupForm({
         tabIndex={-1}
         className="text-lg font-semibold outline-none"
       >
-        {editing === undefined ? "Add to the graph" : `Change ${editing.name}`}
+        {editing !== undefined
+          ? `Change ${editing.name}`
+          : fills === "topic"
+            ? "Add a topic"
+            : fills === "who"
+              ? "Add someone"
+              : "Add to the graph"}
       </h2>
-      {editing === undefined ? (
+      {editing === undefined && kinds.length > 1 ? (
         <div role="group" aria-label="Kind" className="flex flex-wrap gap-1.5">
-          {KINDS.map(({ kind, label }) => (
+          {kinds.map(({ kind, label }) => (
             <Toggle
               key={kind}
               variant="outline"
@@ -104,23 +130,59 @@ export function AccessGroupForm({
           ))}
         </div>
       ) : null}
-      <Field data-invalid={problem?.field === "name" || undefined}>
-        <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
-        <Input
-          id={`${id}-name`}
-          value={draft.name}
-          maxLength={80}
-          autoComplete="off"
-          className="h-11"
-          onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-          {...described("name")}
-        />
-        {wrong("name")}
-      </Field>
+      {draft.kind === "sender" ? (
+        <Field data-invalid={problem?.field === "sender" || undefined}>
+          <div
+            role="group"
+            aria-label="Which kind of sender"
+            className="flex flex-wrap gap-1.5"
+            {...described("sender")}
+          >
+            {SENDER_KINDS.map(({ id: kind, name }) => (
+              <Toggle
+                key={kind}
+                variant="outline"
+                pressed={draft.sender === kind}
+                onPressedChange={() => {
+                  setDraft({ ...draft, sender: kind })
+                  setProblem(null)
+                }}
+                className={CHIP}
+              >
+                {name}
+              </Toggle>
+            ))}
+          </div>
+          {wrong("sender")}
+        </Field>
+      ) : (
+        <Field data-invalid={problem?.field === "name" || undefined}>
+          <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
+          <Input
+            id={`${id}-name`}
+            value={draft.name}
+            maxLength={80}
+            autoComplete="off"
+            className="h-11"
+            onChange={(event) =>
+              setDraft({ ...draft, name: event.target.value })
+            }
+            {...described("name")}
+          />
+          {wrong("name")}
+        </Field>
+      )}
       {topic ? (
         <>
           <Field>
-            <FieldLabel htmlFor={`${id}-about`}>What belongs to it</FieldLabel>
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor={`${id}-about`}>
+                What belongs to it
+              </FieldLabel>
+              <InfoTip label="About what belongs to it">
+                A few words help the model on your Mac. It’s still a guess.
+              </InfoTip>
+            </div>
             <Input
               id={`${id}-about`}
               value={draft.about}
@@ -131,9 +193,6 @@ export function AccessGroupForm({
                 setDraft({ ...draft, about: event.target.value })
               }
             />
-            <FieldDescription>
-              A few words help. It’s still a guess.
-            </FieldDescription>
           </Field>
           <Field data-invalid={problem?.field === "areas" || undefined}>
             <span id={`${id}-areas`} className="text-sm font-medium">
@@ -169,7 +228,7 @@ export function AccessGroupForm({
             {wrong("areas")}
           </Field>
         </>
-      ) : (
+      ) : draft.kind === "sender" ? null : (
         <Field data-invalid={problem?.field === "match" || undefined}>
           <FieldLabel htmlFor={`${id}-match`}>
             Email addresses, domains or phone numbers

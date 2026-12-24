@@ -39,8 +39,8 @@ const settle = () =>
   act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
-async function show() {
-  act(() => root.render(<AccessView />))
+async function show(params: Record<string, string> = {}) {
+  act(() => root.render(<AccessView params={params} />))
   await settle()
 }
 async function press(name: string) {
@@ -88,27 +88,31 @@ test("closing goes to the gate in one request, over the rules on screen", async 
   })
 })
 
-test("a session that ended sends the owner to sign in, and back here after", async () => {
-  const replace = vi
-    .spyOn(window.location, "replace")
-    .mockImplementation(() => undefined)
-  window.history.replaceState({}, "", "/settings/access")
+test("a session that ended offers the way back here, and a draft stays on screen", async () => {
+  window.history.replaceState({}, "", "/settings/access?thing=area:docs")
+  const signIn = () =>
+    [...container.querySelectorAll("a")]
+      .find((link) => link.textContent === "Sign in")
+      ?.getAttribute("href")
+  const back =
+    "/unlock?next=%2Fsettings%2Faccess%3Fthing%3Darea%3Adocs&expired=1"
   stubOwnerGate({ "/access": json(401, {}) })
   await show()
-  expect(replace).toHaveBeenCalledWith(
-    "/unlock?next=%2Fsettings%2Faccess&expired=1"
-  )
-  replace.mockClear()
+  expect(signIn()).toBe(back)
 
   stubOwnerGate({
     "/access": json(200, accessView()),
     "/access/close": json(401, {}),
   })
-  act(() => root.render(<AccessView key="again" />))
+  act(() => root.render(<AccessView key="again" params={{}} />))
   await settle()
   await press("Close access")
   await press("Close now")
-  expect(replace).toHaveBeenCalledOnce()
+  expect(
+    container.querySelector("[aria-label=Changes]")?.textContent
+  ).toContain("Your session ended. Nothing changed.")
+  expect(signIn()).toBe(back)
+  expect(container.textContent).toContain("Less for Claude in")
 })
 
 test("Retry reads the rules again", async () => {
@@ -116,9 +120,9 @@ test("Retry reads the rules again", async () => {
   await show()
   stubOwnerGate({ "/access": json(200, accessView()) })
   await press("Retry")
-  expect(container.querySelector("h2.text-lg")?.textContent).toBe(
-    "Email → Claude"
-  )
+  expect(
+    container.querySelector('[aria-label="Selected line"] h2')?.textContent
+  ).toBe("Email → Claude")
 })
 
 test("the page the editor replaces sends an old link here", async () => {

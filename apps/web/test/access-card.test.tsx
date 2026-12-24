@@ -1,0 +1,305 @@
+// @vitest-environment happy-dom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import {
+  opensAccess,
+  takeOffers,
+  validateGateAccessValue,
+  type GateAccessRules,
+  type GateAccessView,
+} from "@eido/schemas"
+import AccessCard from "../components/access/access-card"
+import { REFRESH_MESSAGE } from "../hooks/use-refresh-on-return"
+import { ACCESS_HASH, accessRules, accessView } from "./fixtures/access"
+import { FakeCredential, stubPasskey } from "./admin-webauthn"
+import {
+  json,
+  preparedSettings,
+  stubOwnerGate,
+  type GateCall,
+} from "./owner-gate"
+import { waitUntil } from "./wait-until"
+
+;(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+  }: {
+    href: string
+    children: React.ReactNode
+  }) => <a href={href}>{children}</a>,
+}))
+
+let container: HTMLElement
+let root: Root
+beforeEach(() => {
+  container = document.createElement("div")
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+const settle = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+async function show(
+  params: Record<string, string> = {},
+  size: "card" | "full" = "card"
+) {
+  act(() => root.render(<AccessCard params={params} size={size} />))
+  await settle()
+}
+function button(name: string): HTMLButtonElement {
+  const found = [...container.querySelectorAll("button")].find(
+    (one) => one.textContent === name
+  )
+  if (found === undefined) throw new Error(`no button ${name}`)
+  return found
+}
+async function press(name: string) {
+  act(() => button(name).click())
+  await settle()
+  await settle()
+}
+/** The ticks' own inputs: happy-dom toggles a wrapped checkbox twice when its span is clicked. */
+const ticks = () => [
+  ...container.querySelectorAll<HTMLInputElement>("li label input"),
+]
+const sentence = () => container.querySelector("[data-sentence]")?.textContent
+
+/** Rules from earlier settings, which the owner never chose: Email opens a little, the rest not. */
+const earlier: GateAccessRules = accessRules({
+  dial: 0,
+  groups: [],
+  lines: [
+    {
+      party: "claude",
+      thing: "area:todos",
+      see: 100,
+      hide: ["numbers", "sensitive", "contact"],
+      act: 1,
+    },
+  ],
+})
+const due = accessView({ rules: earlier, chosen: false, review: true })
+const PARTIES = ["eido", "claude"]
+const take = (...ids: string[]) =>
+  takeOffers(earlier, false, PARTIES, new Set(ids))
+const answered = (rules: GateAccessRules): GateAccessView =>
+  accessView({ rules, hash: "c".repeat(64) })
+
+/** A gate that prepares and completes whatever rules it is sent. */
+function openGate(view: GateAccessView): GateCall[] {
+  return stubOwnerGate({
+    "/access": json(200, view),
+    "/access/prepare": ({ body }) => {
+      const { settings, ...prepared } = preparedSettings("access-rules", body)
+      return json(200, { ...prepared, value: settings })
+    },
+    "/access/complete": ({ body }) => {
+      const sent = validateGateAccessValue((body as { value: unknown }).value)
+      if (!sent.ok) throw new Error("not a value")
+      return json(200, answered(sent.value.rules))
+    },
+    "/access/close": ({ body }) => {
+      const sent = validateGateAccessValue(body)
+      if (!sent.ok) throw new Error("not a value")
+      return json(200, answered(sent.value.rules))
+    },
+  })
+}
+const sentTo = (calls: readonly GateCall[], path: string) =>
+  calls.filter((call) => call.path === path).map((call) => call.body)
+
+test("the one list says what each default would open and what there is today", async () => {
+  openGate(due)
+  await show()
+  const rows = [...container.querySelectorAll("li label")]
+  expect(rows.map((row) => row.textContent)).toHaveLength(6)
+  expect(rows[0]?.textContent).toBe(
+    "Claude gets a short summary of email, with account and other numbers, sensitive subjects, contact details and amounts hidden, and asks before every change.Today it gets nothing from email, and may change nothing."
+  )
+  expect(container.textContent).toContain(
+    "The main dial goes from Closed to Balanced."
+  )
+  expect(
+    [...container.querySelectorAll("[role=checkbox]")].map((box) =>
+      box.getAttribute("aria-checked")
+    )
+  ).toEqual(Array.from({ length: 6 }, () => "true"))
+  // What it opens is never behind a tooltip.
+  expect(container.querySelector("[aria-label^=About]")).toBeNull()
+})
+
+test("invariant: one passkey opens what is ticked, and nothing that is not", async () => {
+  const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
+  const calls = openGate(due)
+  await show()
+  // Texts and Money are left out.
+  for (const at of [1, 2]) act(() => ticks()[at]?.click())
+  await press("Open 4 with passkey")
+  await waitUntil(() => sentence() !== undefined, "the rules never showed")
+  const [value] = sentTo(calls, "/access/prepare")
+  expect(value).toEqual({
+    rules: take(
+      "claude email",
+      "claude docs",
+      "claude calendar",
+      "claude todos"
+    ),
+    replaces: ACCESS_HASH,
+  })
+  expect(get).toHaveBeenCalledOnce()
+  expect(sentTo(calls, "/access/close")).toEqual([])
+})
+
+test("invariant: keeping things as they are is a tap, and opens nothing", async () => {
+  const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
+  const calls = openGate(due)
+  await show()
+  expect(button("Keep things as they are").dataset["strength"]).toBe("tap")
+  await press("Keep things as they are")
+  const [value] = sentTo(calls, "/access/close")
+  expect(value).toEqual({ rules: take(), replaces: ACCESS_HASH })
+  expect(opensAccess([earlier], [take()], PARTIES)).toBe(false)
+  expect(get).not.toHaveBeenCalled()
+  // Then the rules, as they are now.
+  expect(sentence()).toBe(
+    "Claude gets nothing from email about any topic from anyone, and may change nothing."
+  )
+})
+
+test("with nothing ticked there is nothing to open", async () => {
+  openGate(due)
+  await show()
+  for (const box of ticks()) act(() => box.click())
+  expect(button("Open 0").disabled).toBe(true)
+  expect(container.textContent).not.toContain("The main dial goes")
+})
+
+test("a gate that wants the passkey to keep things gets it, and the reason is said", async () => {
+  stubOwnerGate({
+    "/access": json(200, due),
+    "/access/close": json(409, {
+      code: "opens_access",
+      message: "this opens something",
+    }),
+  })
+  await show()
+  await press("Keep things as they are")
+  expect(container.querySelector("[role=alert]")?.textContent).toBe(
+    "This opens something after all, so it needs your passkey. Nothing changed."
+  )
+  expect(button("Keep things as they are with passkey").disabled).toBe(false)
+})
+
+test("rules changed elsewhere make the list again, with what was left out still out", async () => {
+  const calls = openGate(due)
+  await show()
+  act(() => ticks()[0]?.click())
+  const now = {
+    ...due,
+    rules: { ...earlier, lines: [] },
+    hash: "d".repeat(64),
+  }
+  stubOwnerGate({
+    "/access": json(200, now),
+    "/access/close": json(409, { code: "stale", message: "changed" }),
+  })
+  await press("Keep things as they are")
+  expect(container.querySelector("[role=alert]")?.textContent).toContain(
+    "The rules changed somewhere else."
+  )
+  expect(container.querySelectorAll("li label")).toHaveLength(6)
+  expect(button("Open 5 with passkey").disabled).toBe(false)
+  expect(sentTo(calls, "/access/close")).toEqual([])
+})
+
+test("the list can wait: the rules show first", async () => {
+  openGate(due)
+  await show()
+  await press("See the rules first")
+  expect(sentence()).toMatch(/^Claude gets nothing from email/)
+  expect(container.querySelector("li label")).toBeNull()
+})
+
+test("a link opens the list, or one rule, and an unknown one the usual place", async () => {
+  openGate(accessView({ rules: earlier, chosen: false }))
+  await show({ review: "1" })
+  expect(container.querySelectorAll("li label")).toHaveLength(6)
+
+  openGate(accessView())
+  act(() => root.render(null))
+  await show({ thing: "group:boats", party: "claude" })
+  expect(sentence()).toContain("that looks to be about Boats")
+  act(() => root.render(null))
+  await show({ thing: "area:docs", party: "nobody" })
+  expect(sentence()).toMatch(/^Claude gets a short summary of email/)
+})
+
+test("coming back reads the rules again, and a draft stays over them", async () => {
+  const worker = new EventTarget()
+  vi.stubGlobal("navigator", { serviceWorker: worker, userAgent: "" })
+  stubOwnerGate({ "/access": json(200, accessView()) })
+  await show()
+  let later = Date.now()
+  const back = async () => {
+    later += 60_000
+    vi.spyOn(Date, "now").mockReturnValue(later)
+    act(() => {
+      worker.dispatchEvent(
+        new MessageEvent("message", { data: REFRESH_MESSAGE })
+      )
+    })
+    await settle()
+    vi.mocked(Date.now).mockRestore()
+  }
+  const now = accessView({
+    rules: accessRules({ dial: 5 }),
+    hash: "c".repeat(64),
+  })
+  stubOwnerGate({ "/access": json(200, now) })
+  await back()
+  expect(sentence()).toMatch(/^Claude gets every word of email/)
+  expect(container.querySelector("[aria-label=Changes]")).toBeNull()
+
+  await press("Close access")
+  stubOwnerGate({ "/access": json(500, {}) })
+  await back()
+  // A read that fails leaves everything on screen.
+  expect(container.querySelector("[aria-label=Changes]")).not.toBeNull()
+  stubOwnerGate({ "/access": json(200, accessView()) })
+  await back()
+  expect(sentence()).toMatch(/^Claude gets nothing from email/)
+  expect(
+    container.querySelector("[aria-label=Changes]")?.textContent
+  ).toContain("Relay")
+})
+
+test("a card draws fewer groups than the full size", async () => {
+  const groups = Array.from({ length: 20 }, (_, n) => ({
+    id: `person-${String(n)}`,
+    kind: "person" as const,
+    name: `Person ${String(n)}`,
+    match: [`p${String(n)}@example.com`],
+    about: "",
+    areas: [],
+  }))
+  openGate(accessView({ rules: accessRules({ groups, lines: [] }) }))
+  await show({}, "card")
+  expect(button("17 more")).toBeDefined()
+  act(() => root.render(null))
+  await show({}, "full")
+  expect(button("15 more")).toBeDefined()
+})

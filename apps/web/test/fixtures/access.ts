@@ -34,9 +34,28 @@ export const BOATS: GateAccessGroup = {
   areas: ["email", "docs"],
 }
 
+/** Two kinds of sender: one that may open something, and one anybody can be. */
+export const WRITTEN: GateAccessGroup = {
+  id: "written",
+  kind: "sender",
+  name: "Anyone I’ve written to",
+  match: ["written"],
+  about: "",
+  areas: [],
+}
+export const NEW: GateAccessGroup = {
+  id: "new",
+  kind: "sender",
+  name: "Someone I’ve never written to",
+  match: ["new"],
+  about: "",
+  areas: [],
+}
+
 export const accessRules = (
   over: Partial<GateAccessRules> = {}
 ): GateAccessRules => ({
+  edition: 1,
   dial: 3,
   groups: [ROWAN, YARD, BOATS],
   lines: [
@@ -60,6 +79,7 @@ export const accessView = (
   rules: accessRules(),
   hash: ACCESS_HASH,
   suggestions: [],
+  review: false,
   ...over,
 })
 

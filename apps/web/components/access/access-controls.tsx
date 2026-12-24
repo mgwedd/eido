@@ -22,6 +22,7 @@ import {
   levelAt,
   lineOf,
   placeOf,
+  readLimit,
   resetPart,
   sameLevel,
   setAct,
@@ -31,6 +32,10 @@ import {
 
 /** Puts edited rules in the draft. Edits with the same `hold` are one step to undo. */
 export type EditRules = (rules: GateAccessRules, hold?: string) => void
+
+/** A choice as a chip, solid when it is on. */
+export const CHIP =
+  "min-h-11 px-3.5 font-normal text-muted-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
 
 function isAct(value: number): value is AccessAct {
   return value === 0 || value === 1 || value === 2
@@ -89,6 +94,8 @@ export function AccessControls({
   const changed = !sameLevel(level, levelAt(saved, place, party.id))
   const line = lineOf(draft, selection)
   const most = actLimit(draft, selection, selection.area)
+  // A kind of sender anyone can be only takes away, so its scale ends at what there is without it.
+  const limit = readLimit(draft, selection, selection.area)
   const value = cn(
     "text-right font-medium",
     changed && "text-confirm-foreground"
@@ -105,10 +112,17 @@ export function AccessControls({
             <Slider
               aria-labelledby={`${id}-gets`}
               valueText={seeWords(level.see)}
+              max={Math.max(limit?.see ?? 100, 1)}
+              disabled={limit?.see === 0}
               value={level.see}
               onValueChange={(see) =>
                 onEdit(
-                  setReading(draft, selection, { see, hide: level.hide }),
+                  setReading(
+                    draft,
+                    selection,
+                    { see, hide: level.hide },
+                    selection.area
+                  ),
                   `see ${selection.thing} ${selection.party}`
                 )
               }
@@ -138,18 +152,25 @@ export function AccessControls({
                     key={kind}
                     variant="outline"
                     pressed={hidden}
-                    disabled={level.see === 0}
+                    disabled={
+                      level.see === 0 || limit?.hide.includes(kind) === true
+                    }
                     onPressedChange={() =>
                       onEdit(
-                        setReading(draft, selection, {
-                          see: level.see,
-                          hide: hidden
-                            ? level.hide.filter((one) => one !== kind)
-                            : [...level.hide, kind],
-                        })
+                        setReading(
+                          draft,
+                          selection,
+                          {
+                            see: level.see,
+                            hide: hidden
+                              ? level.hide.filter((one) => one !== kind)
+                              : [...level.hide, kind],
+                          },
+                          selection.area
+                        )
                       )
                     }
-                    className="min-h-11 px-3.5 font-normal text-muted-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                    className={CHIP}
                   >
                     {HIDE_WORDS[kind]}
                   </Toggle>

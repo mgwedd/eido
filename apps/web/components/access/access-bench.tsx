@@ -1,11 +1,10 @@
 "use client"
 
 import * as React from "react"
-import { ChevronDown } from "lucide-react"
+import { ChevronDown, EyeOff } from "lucide-react"
 
 import {
   AREA_WORDS,
-  groupThing,
   HIDE_WORDS,
   TOPIC_CLOSES,
   type AccessArea,
@@ -28,9 +27,15 @@ import {
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
 import { Textarea } from "@eido/ui/components/textarea"
+import { SignInLink } from "@/components/access/access-bar"
 import type { AccessTry } from "@/lib/access/api"
-import { areasOf, decidedBy, groupOf } from "@/lib/access/draft"
-import { exampleFor } from "@/lib/access/examples"
+import { areasFor, decidedBy, partsOf } from "@/lib/access/draft"
+import {
+  EXAMPLE_PARTY,
+  EXAMPLE_RULES,
+  exampleFor,
+  TOPIC_EXAMPLES,
+} from "@/lib/access/examples"
 
 /** Long enough that a drag, or a word being typed, asks the model once. */
 export const TRY_AFTER_MS = 500
@@ -42,23 +47,22 @@ export type TryAccess = (
 
 type Segments = NonNullable<AccessTryAnswer["text"]>
 
-/** Text the party gets, with a mark where something is hidden and what kind it is. */
+/** Text the party gets, with a mark that says what kind of thing is hidden there. */
 function Shown({ segments }: { segments: Segments }) {
-  return segments.map(({ text, hidden }, index) => {
-    if (hidden === undefined)
-      return <React.Fragment key={index}>{text}</React.Fragment>
-    const kind =
-      hidden === "secret" ? "Password or code, always" : HIDE_WORDS[hidden]
-    return (
+  return segments.map(({ text, hidden }, index) =>
+    hidden === undefined ? (
+      <React.Fragment key={index}>{text}</React.Fragment>
+    ) : (
       <span
         key={index}
-        title={kind}
-        className="rounded bg-primary px-1.5 py-px text-xs whitespace-nowrap text-primary-foreground"
+        className="inline-flex items-center gap-1 rounded bg-primary px-1.5 text-xs whitespace-nowrap text-primary-foreground"
       >
-        hidden<span className="sr-only">: {kind}</span>
+        <EyeOff aria-hidden className="size-3" />
+        <span className="sr-only">hidden: </span>
+        {hidden === "secret" ? "Password or code" : HIDE_WORDS[hidden]}
       </span>
     )
-  })
+  )
 }
 
 function Answer({ answer }: { answer: AccessTryAnswer }) {
@@ -101,15 +105,14 @@ function Answer({ answer }: { answer: AccessTryAnswer }) {
 function matchesOf(
   answer: AccessTryAnswer,
   rules: GateAccessRules,
-  thing: string
+  topic: string | undefined
 ): string[] {
   const name = (id: string) =>
     rules.groups.find((group) => group.id === id)?.name
   return [
     ...answer.matches.topics.flatMap(({ group, sure }) => {
       const known = name(group)
-      return known !== undefined &&
-        (sure >= TOPIC_CLOSES || groupThing(group) === thing)
+      return known !== undefined && (sure >= TOPIC_CLOSES || group === topic)
         ? [`${known} · ${String(sure)}% sure`]
         : []
     }),
@@ -127,7 +130,7 @@ function useTry(
   onTry: TryAccess
 ): {
   answer: AccessTryAnswer | null
-  problem: "busy" | "error" | null
+  problem: Exclude<AccessTry["status"], "ready"> | null
   asking: boolean
   retry: () => void
 } {
@@ -166,118 +169,51 @@ function useTry(
   return {
     answer: state.last,
     problem:
-      settled === null || settled.status === "ready"
-        ? null
-        : settled.status === "busy"
-          ? "busy"
-          : "error",
+      settled === null || settled.status === "ready" ? null : settled.status,
     asking: !empty && settled === null,
     retry: () => setAttempt((n) => n + 1),
   }
 }
 
-/**
- * What the party would get of a text, under the rules on screen. The real models, hiding and rules
- * on the Mac answer; nothing typed here is kept. It starts from an example, marked as one.
- */
-export function AccessBench({
-  rules,
-  thing,
-  area,
-  party,
-  onTry,
-  onArea,
-}: {
-  rules: GateAccessRules
-  thing: string
-  area: AccessArea
-  party: AccessParty
-  onTry: TryAccess
-  /** Looks at the group in another area. */
-  onArea: (area: AccessArea) => void
-}) {
-  const id = React.useId()
-  const group = groupOf(rules, thing)
-  const example = exampleFor(area, group)
-  const [typed, setTyped] = React.useState<Partial<typeof example>>({})
-  const sample = { ...example, ...typed }
-  const own = Object.keys(typed).length > 0
-  const { answer, problem, asking, retry } = useTry(
-    {
-      area,
-      ...(sample.who.trim() === "" ? {} : { who: sample.who }),
-      ...(sample.about.trim() === "" ? {} : { about: sample.about }),
-      text: sample.text,
-      rules,
-      party: party.id,
-    },
-    onTry
-  )
-  const areas = group === undefined ? [] : areasOf(group)
-  const found = answer === null ? [] : matchesOf(answer, rules, thing)
-  const field = (
-    name: "who" | "about",
-    label: string,
-    maxLength: number
-  ): React.ReactNode => (
-    <Field>
-      <FieldLabel htmlFor={`${id}-${name}`}>{label}</FieldLabel>
-      <Input
-        id={`${id}-${name}`}
-        value={sample[name]}
-        maxLength={maxLength}
-        autoComplete="off"
-        className="h-11"
-        onChange={(event) => setTyped({ ...typed, [name]: event.target.value })}
-      />
-    </Field>
-  )
+const PROBLEMS = {
+  busy: "The model on your Mac isn’t ready.",
+  expired: "Your session ended.",
+  error: "The test did not run.",
+} as const
 
+/** What the Mac answered, or why there is no answer. */
+function Result({
+  outcome: { answer, problem, asking, retry },
+  rules,
+  topic,
+}: {
+  outcome: ReturnType<typeof useTry>
+  rules: GateAccessRules
+  /** The topic the rule is about: how sure the model is of that one always shows. */
+  topic: string | undefined
+}) {
+  const found = answer === null ? [] : matchesOf(answer, rules, topic)
   return (
-    <section
-      aria-labelledby={`${id}-title`}
-      className="flex flex-col gap-2 text-sm"
-    >
-      <div className="flex min-h-8 items-center justify-between gap-2">
-        <h3 id={`${id}-title`} className="font-medium">
-          What {party.name} gets
-        </h3>
-        {areas.length > 1 ? (
-          <NativeSelect
-            aria-label="Example from"
-            value={area}
-            onChange={(event) => {
-              const next = areas.find((one) => one === event.target.value)
-              if (next !== undefined) onArea(next)
-            }}
-          >
-            {areas.map((one) => (
-              <NativeSelectOption key={one} value={one}>
-                {AREA_WORDS[one]}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        ) : null}
-      </div>
+    <>
       <div
         aria-busy={asking}
         className="min-h-20 rounded-xl bg-muted px-3.5 py-3 leading-relaxed wrap-anywhere"
       >
         {problem !== null ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="alert">
-              {problem === "busy"
-                ? "The model on your Mac isn’t ready."
-                : "The test did not run."}
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              className="min-h-11"
-              onClick={retry}
-            >
-              Try again
-            </Button>
+            <p role="alert">{PROBLEMS[problem]}</p>
+            {problem === "expired" ? (
+              <SignInLink />
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11"
+                onClick={retry}
+              >
+                Try again
+              </Button>
+            )}
           </div>
         ) : answer === null ? (
           <p className="text-muted-foreground">
@@ -318,6 +254,75 @@ export function AccessBench({
           ) : null}
         </div>
       )}
+    </>
+  )
+}
+
+/** The owner's rule on a text: an example of the area, or one they type. */
+function OwnTest({
+  rules,
+  thing,
+  area,
+  party,
+  onTry,
+  onArea,
+}: AccessBenchProps) {
+  const id = React.useId()
+  const parts = partsOf(rules, thing) ?? {}
+  const example = exampleFor(area, parts)
+  const [typed, setTyped] = React.useState<Partial<typeof example>>({})
+  const sample = { ...example, ...typed }
+  const own = Object.keys(typed).length > 0
+  const outcome = useTry(
+    {
+      area,
+      ...(sample.who.trim() === "" ? {} : { who: sample.who }),
+      ...(sample.about.trim() === "" ? {} : { about: sample.about }),
+      text: sample.text,
+      rules,
+      party: party.id,
+    },
+    onTry
+  )
+  // One area's own rule is tested there.
+  const areas =
+    parts.topic === undefined && parts.who === undefined ? [] : areasFor(parts)
+  const field = (
+    name: "who" | "about",
+    label: string,
+    maxLength: number
+  ): React.ReactNode => (
+    <Field>
+      <FieldLabel htmlFor={`${id}-${name}`}>{label}</FieldLabel>
+      <Input
+        id={`${id}-${name}`}
+        value={sample[name]}
+        maxLength={maxLength}
+        autoComplete="off"
+        className="h-11"
+        onChange={(event) => setTyped({ ...typed, [name]: event.target.value })}
+      />
+    </Field>
+  )
+  return (
+    <>
+      {areas.length > 1 ? (
+        <NativeSelect
+          aria-label="Example from"
+          value={area}
+          onChange={(event) => {
+            const next = areas.find((one) => one === event.target.value)
+            if (next !== undefined) onArea(next)
+          }}
+        >
+          {areas.map((one) => (
+            <NativeSelectOption key={one} value={one}>
+              {AREA_WORDS[one]}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      ) : null}
+      <Result outcome={outcome} rules={rules} topic={parts.topic?.id} />
       <Collapsible>
         <CollapsibleTrigger
           render={
@@ -360,6 +365,90 @@ export function AccessBench({
           ) : null}
         </CollapsibleContent>
       </Collapsible>
+    </>
+  )
+}
+
+/** A made-up rule on a made-up text: one outside agent, open for one topic and shut for another. */
+function TopicTest({
+  example,
+  onTry,
+}: {
+  example: (typeof TOPIC_EXAMPLES)[number]
+  onTry: TryAccess
+}) {
+  const { who, about, text, says, id } = example
+  const outcome = useTry(
+    {
+      area: "email",
+      who,
+      about,
+      text,
+      rules: EXAMPLE_RULES,
+      party: EXAMPLE_PARTY.id,
+    },
+    onTry
+  )
+  return (
+    <>
+      <p>{says}</p>
+      <Result outcome={outcome} rules={EXAMPLE_RULES} topic={id} />
+      <p className="text-xs text-muted-foreground">
+        A made-up rule, agent and email.
+      </p>
+    </>
+  )
+}
+
+const OWN = "own"
+
+type AccessBenchProps = {
+  rules: GateAccessRules
+  thing: string
+  area: AccessArea
+  party: AccessParty
+  onTry: TryAccess
+  /** Looks at the group in another area. */
+  onArea: (area: AccessArea) => void
+}
+
+/**
+ * What the party would get of a text, under the rules on screen. The real models, hiding and rules
+ * on the Mac answer; nothing typed here is kept. It starts from an example, marked as one, and can
+ * show a made-up rule for one topic instead.
+ */
+export function AccessBench(props: AccessBenchProps) {
+  const id = React.useId()
+  const [shown, setShown] = React.useState(OWN)
+  const example = TOPIC_EXAMPLES.find((one) => one.id === shown)
+  return (
+    <section
+      aria-labelledby={`${id}-title`}
+      className="flex flex-col gap-2 text-sm"
+    >
+      <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-2">
+        <h3 id={`${id}-title`} className="font-medium">
+          What {example === undefined ? props.party.name : "an outside agent"}{" "}
+          gets
+        </h3>
+        <NativeSelect
+          aria-label="Rule to test"
+          value={shown}
+          onChange={(event) => setShown(event.target.value)}
+        >
+          <NativeSelectOption value={OWN}>This rule</NativeSelectOption>
+          {TOPIC_EXAMPLES.map(({ id: one, name }) => (
+            <NativeSelectOption key={one} value={one}>
+              {`Example: ${name.toLowerCase()}`}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </div>
+      {example === undefined ? (
+        <OwnTest {...props} />
+      ) : (
+        <TopicTest key={example.id} example={example} onTry={props.onTry} />
+      )}
     </section>
   )
 }
