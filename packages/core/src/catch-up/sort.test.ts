@@ -155,6 +155,17 @@ describe("a program's mail", () => {
       Array.from({ length: 3 }, () => "newsletters: list")
     )
   })
+
+  test("a forged list mail does not make its sender a list", async () => {
+    const jane = { from: "jane@brand.example.com", list: true, subject: "Hi" }
+    expect(
+      await sorted([
+        write(jane),
+        write(jane),
+        write({ ...jane, signals: ["dmarc_fail"] }),
+      ])
+    ).toEqual(["unsure: unsure", "unsure: unsure", "suspicious: suspicious"])
+  })
 })
 
 describe("mail that has to stay", () => {

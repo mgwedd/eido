@@ -234,6 +234,31 @@ describe("the local model", () => {
     expect(model.prompts).toHaveLength(4)
   })
 
+  test("is told only what a sender's own mail says, whoever forges the address", async () => {
+    const clinic = { from: "info@clinic.example.com", name: "The Clinic" }
+    const forged = {
+      ...clinic,
+      name: "Weekly Digest",
+      subject: "Weekly digest",
+    }
+    const model = sortingModel(() => '{"category":"notices"}')
+    // Two that claim to be one message: which of them was indexed is not known.
+    const one = write(forged)
+    const { read } = start(
+      [
+        write({ ...forged, signals: ["dmarc_fail"] }),
+        one,
+        write({ ...forged, messageId: one.messageId, date: daysAgo(100) }),
+        write({ ...clinic, subject: "Colours of spring" }),
+      ],
+      { model: () => Promise.resolve({ queue: model.queue, modelId: "small" }) }
+    )
+    await read()
+    expect(model.prompts).toHaveLength(1)
+    expect(model.prompts[0]).toContain("subject: Colours of spring")
+    expect(model.prompts[0]).not.toMatch(/weekly digest/i)
+  })
+
   test("is not given a mail in which a person speaks", async () => {
     const model = sortingModel(() => '{"category":"receipts"}')
     const { read } = start(

@@ -10,7 +10,7 @@ import { counterpartyReader } from "../index/counterparty"
 import { clearGroups, followBatches } from "./batches"
 import type { BatchDeps } from "./batches"
 import { changeProblem, isUsableName } from "./change"
-import { readFacts } from "./facts"
+import { isTheirs, readFacts } from "./facts"
 import type { Facts } from "./facts"
 import {
   describeGroup,
@@ -314,9 +314,12 @@ export function createEmailCatchUp(deps: EmailCatchUpDeps): EmailCatchUp {
         ])
     )
     const nameOf = counterpartyReader(db)
-    for (const { sender, mail } of facts.messages) {
+    for (const message of facts.messages) {
+      const { sender } = message
       const found = wanted.get(sender)
-      if (found === undefined || mail === undefined) continue
+      // Anyone can write a sender's address into From, and must not steer the answer for them.
+      if (found === undefined || !isTheirs(message)) continue
+      const { mail } = message
       if (
         found.subjects.length < GUESS_SUBJECTS &&
         !found.subjects.includes(mail.subject)
