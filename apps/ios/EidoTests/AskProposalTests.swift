@@ -154,4 +154,163 @@ struct AskProposalTests {
         #expect(ask.entries.first?.proposals.isEmpty == true)
         #expect(transport.requests.allSatisfy { $0.url?.path != "/api/core/intents" })
     }
+
+    // MARK: Requests
+
+    private nonisolated static func request(_ result: String) -> String {
+        #"""
+        {"status":"answered","answer":"","citations":[],"coverage":{"searched":0,"matched":0,"readInFull":0,"label":"nothing searched"},"figures":[],"possiblyTruncated":false,"proposalResult":\#(result)}
+        """#
+    }
+
+    private nonisolated static let proposed =
+        #"{"status":"proposed","intents":[{"intentId":"i-1","kind":"things.add_todo","title":"Order rope","state":"pending"},{"intentId":"i-2","kind":"apple.reminder_create","state":"executed"}]}"#
+
+    /// A model whose question came back with `result`, and whose core answers each further request in turn.
+    private func requested(
+        _ result: String, then answers: [(path: String, status: Int, body: String)] = [], proposals: Counter = Counter()
+    ) async throws -> (AskModel, FakeTransport) {
+        let transport = FakeTransport { request in
+            let path = request.url?.path ?? ""
+            if path == "/api/core/ask" { return (200, Data(Self.request(result).utf8)) }
+            let sent = (request.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? "").contains("picks") ? 1 : 0
+            let matching = answers.filter { $0.path == path }
+            guard !matching.isEmpty else { throw URLError(.timedOut) }
+            let answer = matching[min(sent, matching.count - 1)]
+            return (answer.status, Data(answer.body.utf8))
+        }
+        let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid"))
+        let model = AskModel(core: CoreClient(api: APIClient(origin: origin, transport: transport)), onRefused: { false })
+        model.onProposed = { proposals.increment() }
+        model.draft = "Email Ada about the rope\nBlue, 20 m"
+        model.send()
+        #expect(await waitUntil { !model.isPending })
+        return (model, transport)
+    }
+
+    private func bodies(_ transport: FakeTransport, _ path: String) throws -> [JSONValue] {
+        try transport.requests.filter { $0.url?.path == path }.map {
+            try JSONDecoder().decode(JSONValue.self, from: $0.httpBody ?? Data())
+        }
+    }
+
+    @Test("a request says what was proposed, and everything that waits is read again")
+    func requestProposed() async throws {
+        let proposals = Counter()
+        let (ask, _) = try await requested(Self.proposed, proposals: proposals)
+        guard case .answered(let result)? = ask.entries.first?.request?.step else {
+            Issue.record("expected what was proposed")
+            return
+        }
+        #expect(ProposalWords.summary(result.intents) == "1 done, 1 sent for your approval")
+        #expect(result.intents.map { ProposalWords.outcome($0) } == ["Waits for you", "Done"])
+        #expect(ProposalQuestion(result) == nil)
+        #expect(ProposalWords.nothing(result) == nil)
+        #expect(proposals.value == 1)
+    }
+
+    @Test("each thing core asks first is sent back with everything picked so far")
+    func requestQuestions() async throws {
+        let (ask, transport) = try await requested(
+            #"{"status":"needs_connector","intents":[],"connectors":[{"connector":"gmail","label":"Gmail"},{"connector":"proton-mail","label":"Proton Mail"}]}"#,
+            then: [
+                ("/api/core/proposals", 200, #"{"status":"needs_choice","intents":[],"choice":{"target":"things_list","options":[{"value":"l-1","label":"Boat"}]}}"#),
+                ("/api/core/proposals", 200, Self.proposed),
+            ])
+        let id = try #require(ask.entries.first?.id)
+        await ask.choose(id, "gmail")
+        guard case .answered(let asked)? = ask.entries.first?.request?.step else {
+            Issue.record("expected the second question")
+            return
+        }
+        #expect(ProposalQuestion(asked)?.options.map(\.label) == ["Boat"])
+        await ask.choose(id, "l-1")
+        let text: JSONValue = "Email Ada about the rope\nBlue, 20 m"
+        #expect(try bodies(transport, "/api/core/proposals") == [
+            ["text": text, "connector": "gmail"],
+            ["text": text, "connector": "gmail", "picks": ["thingsList": "l-1"]],
+        ])
+        // Once it is proposed there is nothing left to pick.
+        await ask.choose(id, "l-1")
+        #expect(try bodies(transport, "/api/core/proposals").count == 2)
+    }
+
+    @Test("a request that came to nothing can be kept as a to-do in the owner's words")
+    func keepAsTodo() async throws {
+        let (ask, transport) = try await requested(
+            #"{"status":"empty","intents":[]}"#,
+            then: [("/api/core/intents", 200, #"{"id":"i-9","tier":"approval","state":"pending"}"#)])
+        let id = try #require(ask.entries.first?.id)
+        await ask.keepAsTodo(id)
+        #expect(try bodies(transport, "/api/core/intents") == [[
+            "origin": "reactive",
+            "intent": ["kind": "things.add_todo", "args": ["title": "Email Ada about the rope", "notes": "Blue, 20 m"]],
+        ]])
+        guard case .answered(let result)? = ask.entries.first?.request?.step else {
+            Issue.record("expected the to-do")
+            return
+        }
+        #expect(result.intents.map(\.intentId) == ["i-9"])
+        #expect(result.intents.map { ProposalWords.outcome($0) } == ["Waits for you"])
+        // It is not proposed twice.
+        await ask.keepAsTodo(id)
+        #expect(try bodies(transport, "/api/core/intents").count == 1)
+    }
+
+    @Test("a request with no answer may have been proposed, and is not sent again")
+    func requestUnclear() async throws {
+        let proposals = Counter()
+        let (ask, transport) = try await requested(#"{"status":"rejected","intents":[]}"#, proposals: proposals)
+        let id = try #require(ask.entries.first?.id)
+        await ask.keepAsTodo(id)
+        #expect(ask.entries.first?.request?.step
+            == .failed("No answer came back, so this may or may not be proposed. Look in Waiting for you."))
+        #expect(try bodies(transport, "/api/core/intents").count == 1)
+        #expect(proposals.value == 1)
+    }
+
+    @Test("a title too long for Things is cut, and the notes keep every word")
+    func longTodo() {
+        let long = String(repeating: "a", count: 501)
+        #expect(AskModel.todoAsWritten("\(long)\nmore") == [
+            "title": .string(String(repeating: "a", count: 500)), "notes": .string("\(long)\nmore"),
+        ])
+        #expect(AskModel.todoAsWritten("  Order rope ") == ["title": "Order rope"])
+    }
+}
+
+struct CardLinksTests {
+    @Test("only the address of a card, as eido writes it, becomes a link")
+    func pieces() {
+        #expect(CardLinks.pieces("Do it at Connections (/?open=connections).") == [
+            .text("Do it at Connections "), .card(ThingRef(.connections, [:])), .text("."),
+        ])
+        #expect(CardLinks.pieces("(/?open=waiting&intent=a%2Fb)") == [.card(ThingRef(.waiting, ["intent": "a/b"]))])
+        // The iPhone has no card for the model or for access.
+        #expect(CardLinks.pieces("Settings (/?open=model)") == [.text("Settings "), .elsewhere])
+        for text in [
+            "https://example.com/?open=connections", "[Open](https://example.com)", "(https://example.com/?open=waiting)",
+            "/?open=waiting", "(/open=waiting)", "(/?open=waiting", "(/?open=waiting&intent=a b)",
+        ] {
+            #expect(CardLinks.pieces(text) == [.text(text)])
+        }
+    }
+
+    @Test("a link in an answer leads to its card and to nothing else")
+    func addresses() throws {
+        let ref = ThingRef(.waiting, ["intent": "a/b?c&d"])
+        let url = try #require(CardLinks.url(ref))
+        #expect(CardLinks.ref(url) == ref)
+        #expect(CardLinks.ref(try #require(URL(string: "https://example.com/waiting"))) == nil)
+        #expect(CardLinks.ref(try #require(URL(string: "eido-card://nothing"))) == nil)
+        let styled = CardLinks.styled("Open Health (/?open=health) or https://example.com")
+        #expect(styled.runs.compactMap { $0.link } == [URL(string: "eido-card://health")])
+        #expect(String(styled.characters) == "Open Health (open it) or https://example.com")
+    }
+
+    @Test("an address is never read aloud")
+    func spoken() {
+        #expect(CardLinks.spoken("Do it at Connections (/?open=connections).") == "Do it at Connections.")
+        #expect(CardLinks.spoken("Do it at Settings (/?open=model), then ask.") == "Do it at Settings, then ask.")
+    }
 }

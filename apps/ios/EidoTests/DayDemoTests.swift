@@ -25,6 +25,7 @@ struct DayDemoTests {
         let before = try await core.openDueItems().items
         let late = try #require(before.first)
         #expect(before.contains { $0.looksPaid != nil })
+        #expect(before.contains { $0.amount != nil })
         try await core.changeDueItem(late.id, .done)
         let after = try await core.openDueItems().items
         #expect(after.count == before.count - 1)

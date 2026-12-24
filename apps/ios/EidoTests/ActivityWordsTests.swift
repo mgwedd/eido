@@ -13,6 +13,11 @@ struct ActivityWordsTests {
         ("things.read.items.not_found", "Looked for a to-do in Things, not found"),
         ("push.sent.201", "Sent a notification about approvals waiting"),
         ("push.apns_connector_failed.410", "Couldn't send a notification about a connector that stopped"),
+        ("altered.resend_proposed", "Put back what you approved, for you to approve again"),
+        ("altered.resend_refused.no_copy", "Did not put back what you approved"),
+        ("assistant.looked.mail", "Claude looked at some of your data"),
+        ("access.narrowed", "You took some access away"),
+        ("clean.saved", "You kept the way back for a text you cleaned"),
         ("push.refused_egress", "Couldn't send a notification about approvals waiting"),
         ("future.thing_happened", "Future thing happened"),
     ])
@@ -30,6 +35,7 @@ struct ActivityWordsTests {
 
     @Test("how a change ended decides the one thing that can be done", arguments: [
         ("refused", "session_unavailable", ActivityIssue.Remedy.tryAgain), ("refused", "a_new_code", .tryAgain),
+        ("refused", "asks_now", .nothing), ("failed", "closed", .nothing),
         ("failed", "event_changed", .nothing), ("failed", "hash_mismatch", .settleAltered),
         ("unknown", "outcome_unknown", .sayWhether), ("unknown", "changed_during_execution", .nothing),
         ("a_new_outcome", "x", .sayWhether),

@@ -71,6 +71,76 @@ struct ApprovalBatchTests {
         #expect(t.changes.value == 1)
     }
 
+    @Test("where a tap is enough for each, one tap sends the hash of what was read, with no Face ID")
+    func tapped() async throws {
+        let t = try Self()
+        for (id, title) in [("t-1", "First"), ("t-2", "Second")] {
+            t.gate.put(ApprovalScriptGate.Prepared(
+                id: id, kind: "things.add_todo", payload: ApprovalScriptGate.todo(title), confirm: "tap"))
+        }
+        t.model.choose(["t-2", "t-1"])
+        await t.model.read(t.items)
+        #expect(!t.model.needsFace)
+        t.gate.answerDecision(200, Self.results(["t-1", "t-2"]))
+        await t.model.approve()
+        #expect(t.signer.signCount == 0)
+        let sent = try #require(t.gate.transport.requests.last)
+        #expect(sent.httpMethod == "POST")
+        #expect(sent.url?.path == "/api/gate/intents/tap")
+        let body = try #require(t.gate.bodies("tap").first)
+        #expect(Set(body.keys) == ["items"])
+        #expect(body["items"] as? [[String: String]] == [
+            ["intentId": "t-1", "payloadHash": ApprovalFixture.hash(ApprovalScriptGate.todo("First"))],
+            ["intentId": "t-2", "payloadHash": ApprovalFixture.hash(ApprovalScriptGate.todo("Second"))],
+        ])
+        guard case .done(_, let results) = t.model.phase else {
+            Issue.record("the phase is \(t.model.phase)")
+            return
+        }
+        #expect(results.map(\.intentId) == ["t-1", "t-2"])
+    }
+
+    @Test("one that takes a passkey, or does not say, has all of them signed", arguments: ["passkey", nil] as [String?])
+    func mixed(confirm: String?) async throws {
+        let t = try Self()
+        t.gate.put(ApprovalScriptGate.Prepared(
+            id: "t-1", kind: "things.add_todo", payload: ApprovalScriptGate.todo("First"), confirm: "tap"))
+        t.gate.put(ApprovalScriptGate.Prepared(
+            id: "t-2", kind: "things.add_todo", payload: ApprovalScriptGate.todo("Second"), confirm: confirm))
+        t.model.choose(["t-1", "t-2"])
+        await t.model.read(t.items)
+        #expect(t.model.needsFace)
+        t.gate.answerDecision(200, Self.results(["t-1", "t-2"]))
+        await t.model.approve()
+        #expect(t.signer.signCount == 1)
+        #expect(t.gate.count("decision") == 1)
+        #expect(t.gate.count("tap") == 0)
+    }
+
+    @Test("a tap that was refused, or got no answer, is not sent again and is never signed instead")
+    func tapRefused() async throws {
+        for answer in [409, nil] as [Int?] {
+            let t = try Self()
+            for (id, title) in [("t-1", "First"), ("t-2", "Second")] {
+                t.gate.put(ApprovalScriptGate.Prepared(
+                    id: id, kind: "things.add_todo", payload: ApprovalScriptGate.todo(title), confirm: "tap"))
+            }
+            t.model.choose(["t-1", "t-2"])
+            await t.model.read(t.items)
+            if let answer {
+                t.gate.answerDecision(answer, #"{"code":"batch_refused","reason":"changed","intentId":"t-1","message":"No."}"#)
+            } else {
+                t.gate.loseDecision()
+            }
+            await t.model.approve()
+            #expect(t.model.phase == .stopped(answer == nil
+                ? BatchRules.unconfirmed
+                : "One of them changed since you read it. Read them again. It was \u{201C}First\u{201D}. Nothing was approved."))
+            #expect(t.gate.count("tap") == 1)
+            #expect(t.signer.signCount == 0)
+        }
+    }
+
     @Test("two is the least, and only what the gate allows can be chosen")
     func choosing() async throws {
         let t = try Self()

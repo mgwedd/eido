@@ -25,8 +25,8 @@ struct ActivityStory: Equatable, Sendable {
     let item: ActivityNotRun?
     /// The row for the change itself, which says what it did and whether it can be undone.
     let entry: ActivityEntry?
-    /// The checked copy of what was approved. Nil when none was kept or it does not check out.
-    let copy: KeptCopy?
+    /// What was approved and what it became. Nil when it could not be read.
+    let copy: AlteredCopy?
     let todo: ActivityTodo?
 
     var ending: Ending {
@@ -63,7 +63,7 @@ struct ActivityStory: Equatable, Sendable {
 
     /// The last step, in words.
     var lastStep: String? {
-        steps.last.map { ActivityHistoryWords.words($0, after: steps.dropLast().last) }
+        steps.last.map(ActivityHistoryWords.words)
     }
 
     var canUndo: Bool { entry?.undoState == .available }
@@ -85,10 +85,10 @@ struct ActivityStoryReader: Sendable {
         async let stopped = gate.activityNotRun()
         let steps = try await history
         let item = try await stopped.first { $0.id == id }
-        var copy: KeptCopy?
+        var copy: AlteredCopy?
         var entry: ActivityEntry?
         if let item {
-            if item.isAltered { copy = try await approvedCopy(id) }
+            if item.isAltered { copy = try await altered(id) }
         } else if let done = steps.first(where: { $0.to == "executed" }) {
             entry = try await row(id, at: done.at, near: seq)
         }
@@ -99,11 +99,11 @@ struct ActivityStoryReader: Sendable {
         return ActivityStory(id: id, steps: steps, item: item, entry: entry, copy: copy, todo: todo)
     }
 
-    /// Nil when the gate has no copy to give, or gave one that is not what was approved. What is
-    /// left to do then does not depend on it.
-    private func approvedCopy(_ id: String) async throws -> KeptCopy? {
+    /// Nil when the gate has nothing to show, or what it sent can't be read. Letting it go does not
+    /// depend on it.
+    private func altered(_ id: String) async throws -> AlteredCopy? {
         do {
-            return try await gate.activityKept(id).flatMap { KeptCopy($0) }
+            return try await gate.activityAltered(id).map(AlteredCopy.init)
         } catch where LoadProblem(error) == .failed {
             return nil
         }
@@ -127,9 +127,7 @@ struct ActivityStoryReader: Sendable {
 
 /// The steps of a change in words, oldest first.
 enum ActivityHistoryWords {
-    /// `previous` is the step before it: letting go of an altered change is not an answer about one
-    /// that ran.
-    static func words(_ step: ActivityStep, after previous: ActivityStep? = nil) -> String {
+    static func words(_ step: ActivityStep) -> String {
         let isYours = step.actor == "approver" || step.actor == "owner"
         switch step.to {
         case "proposed": return step.reason == "edited" ? "Your edit" : "Suggested"
@@ -140,25 +138,32 @@ enum ActivityHistoryWords {
             if step.reason == "undone" { return "Undone" }
             return step.reason == "owner_resolved_happened" ? "You said that it went through" : "Done"
         case "failed":
-            if step.reason == "owner_resolved_not_happened" {
-                return previous?.reason == "hash_mismatch" ? "You discarded it" : "You said that it did not go through"
+            switch step.reason {
+            case "altered_discarded": return "You discarded it"
+            case "owner_resolved_not_happened": return "You said that it did not go through"
+            case "hash_mismatch": return "Blocked, it had been altered"
+            case "closed": return closed
+            default: return "Did not go through"
             }
-            return step.reason == "hash_mismatch" ? "Blocked, it had been altered" : "Did not go through"
         default: return step.to.prefix(1).uppercased() + step.to.dropFirst()
         }
     }
 
     static func state(_ step: ActivityStep, isLast: Bool) -> FlowState {
         switch step.to {
-        case "failed": return step.reason == "owner_resolved_not_happened" ? .done : .stopped
+        case "failed":
+            return ["owner_resolved_not_happened", "altered_discarded"].contains(step.reason) ? .done : .stopped
         case "pending": return isLast ? .waiting : .done
         default: return .done
         }
     }
 
+    private static let closed = "Your rules no longer let this be done, so eido let it go"
+
     private static func rejected(_ reason: String?, isYours: Bool, actor: String) -> String {
         switch reason {
         case "edited": return "Replaced by your edit"
+        case "closed": return closed
         case "todo_completed": return "Already done in Things, so eido let it go"
         case "todo_canceled": return "Already cancelled in Things, so eido let it go"
         case "reminder_completed": return "Already done in Apple Reminders, so eido let it go"

@@ -118,8 +118,8 @@ final class ActivityLog {
             for todo in found { todos[todo.id] = todo }
         }
         for id in altered.prefix(5) {
-            guard let kept = try? await gate.activityKept(id), let checked = KeptCopy(kept) else { continue }
-            approvedNames[id] = checked.name
+            guard let altered = try? await gate.activityAltered(id) else { continue }
+            approvedNames[id] = AlteredCopy(altered).name
         }
     }
 

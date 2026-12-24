@@ -210,6 +210,9 @@ struct ApprovalOrigin: View {
     var body: some View {
         DisclosureGroup(isExpanded: $isOpen) {
             VStack(alignment: .leading, spacing: 16) {
+                if approval.prepared.rationaleFrom == "gate" {
+                    Text("Claude asked for this").foregroundStyle(Palette.secondary)
+                }
                 if let rationale = approval.prepared.rationale { note(rationale) }
                 if !ids.isEmpty { madeFrom }
                 if approval.prepared.editedFrom != nil {

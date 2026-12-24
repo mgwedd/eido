@@ -13,10 +13,20 @@ struct WaitingItem: Decodable, Equatable, Identifiable, Sendable {
     let title: String?
     let subtitle: String?
     let rationale: String?
+    /// `gate` when a remote assistant proposed it.
+    let rationaleFrom: String?
     let injection: InjectionFlag?
     /// The gate allows it to be approved together with others.
     let batchEligible: Bool?
     let thingsTodoId: String?
+    /// When a proposed new event would be. Absent for any other kind.
+    let event: Event?
+
+    struct Event: Decodable, Equatable, Sendable {
+        let start: String
+        let end: String
+        let allDay: Bool
+    }
 }
 
 /// Everything that waits for the owner, shared by the chat's shortcut, the day and the waiting card.

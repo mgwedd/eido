@@ -284,8 +284,10 @@ private struct AwaitedRow: View {
         VStack(alignment: .leading, spacing: 0) {
             ThingRow(
                 title: who,
-                detail: [ReplyWords.subject(item), ReplyWords.expected(item.day, today: today)]
-                    .compactMap { $0 }.joined(separator: ", "),
+                detail: [
+                    ReplyWords.subject(item), ReplyWords.awaited(since: item.source.occurredAt, now: Date()),
+                    ReplyWords.expected(item.day, today: today),
+                ].compactMap { $0 }.joined(separator: ", "),
                 opens: true,
                 action: { session.chat.show(ThingRef(.document, ["id": item.source.documentId])) }
             ) {

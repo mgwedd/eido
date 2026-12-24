@@ -398,12 +398,23 @@ enum ReplyWords {
 
     /// "waiting 4 days", from the day of the newest message to today.
     static func waiting(since text: String?, now: Date, zone: TimeZone = .current) -> String? {
+        days(since: text, now: now, zone: zone).map { waited($0, today: "came today") }
+    }
+
+    /// The same for an answer the owner waits for, counted from the message it is to.
+    static func awaited(since text: String?, now: Date, zone: TimeZone = .current) -> String? {
+        days(since: text, now: now, zone: zone).map { waited($0, today: "waiting since today") }
+    }
+
+    private static func waited(_ days: Int, today: String) -> String {
+        days <= 0 ? today : days == 1 ? "waiting 1 day" : "waiting \(days) days"
+    }
+
+    private static func days(since text: String?, now: Date, zone: TimeZone) -> Int? {
         guard let text, let date = ISODate.parse(text), let sent = DueDay(date, in: zone),
               let today = DueDay(now, in: zone)
         else { return nil }
-        let days = sent.days(to: today)
-        if days <= 0 { return "came today" }
-        return days == 1 ? "waiting 1 day" : "waiting \(days) days"
+        return sent.days(to: today)
     }
 
     /// "answer 2 days late" or "answer due Dec 29, in 5 days".

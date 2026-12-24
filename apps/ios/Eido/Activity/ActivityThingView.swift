@@ -79,9 +79,9 @@ struct ActivityThingView: View {
         }
     }
 
-    private func again() {
+    private func again(_ copy: AlteredCopy) {
         Task {
-            if let made = await changes.again(id) { session.chat.show(ThingRef(.waiting, ["intent": made])) }
+            if let made = await changes.again(copy) { session.chat.show(ThingRef(.waiting, ["intent": made])) }
         }
     }
 
@@ -197,7 +197,7 @@ private struct ActivityHistoryView: View {
             StateDot(state: state(index))
         } content: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(ActivityHistoryWords.words(steps[index], after: index == 0 ? nil : steps[index - 1])).foregroundStyle(Palette.ink)
+                Text(ActivityHistoryWords.words(steps[index])).foregroundStyle(Palette.ink)
                 Text(ActivityTime.dayTime(steps[index].at)).font(.subheadline).foregroundStyle(Palette.muted)
             }
         }
@@ -219,7 +219,7 @@ private struct ActivityStoryCodes: View {
                     ActivityFact(label: "Entry", value: String(entry.seq))
                     ActivityFact(label: "Hash", value: entry.detailHash)
                 }
-                if let copy = story.copy { ActivityFact(label: "Hash you approved", value: copy.kept.approvedHash) }
+                if let hash = story.copy?.approvedHash { ActivityFact(label: "Hash of what you approved", value: hash) }
             }
         } else {
             Button("Show codes") { isOpen = true }.buttonStyle(.quiet)

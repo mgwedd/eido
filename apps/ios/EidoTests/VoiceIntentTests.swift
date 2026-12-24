@@ -35,6 +35,15 @@ struct VoiceIntentTests {
         #expect(body == SentBody(transcript: "Did Avery pay the harbour invoice?", readOnly: true))
     }
 
+    @Test("the address of a card in an answer is not spoken")
+    func cardAddress() async throws {
+        let transport = FakeTransport { _ in
+            (200, Data(#"{"status":"answered","spoken":"I can't do that here. Do it at Connections (/?open=connections)."}"#.utf8))
+        }
+        let spoken = await VoiceReply.spoken(for: "Connect my mail", store: try enrolled(), transport: transport)
+        #expect(spoken == "I can't do that here. Do it at Connections.")
+    }
+
     @Test("proposals in a response are ignored and lead to no further request")
     func ignoresProposals() async throws {
         let transport = FakeTransport { _ in

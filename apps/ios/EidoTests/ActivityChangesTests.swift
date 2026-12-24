@@ -107,11 +107,31 @@ struct ActivityChangesTests {
         #expect(t.changes.notes["a"]?.text == words)
     }
 
+    private static let email =
+        #"{"args":{"body":"Yes.","subject":"Slip 22","to":["office@example.com"]},"connector":"gmail","kind":"email.send"}"#
+    private static let otherEmail = email.replacingOccurrences(of: "office@example.com", with: "eve@example.org")
+
+    /// The altered change on screen, of which `email` was approved.
+    private static func copy(cut: Bool = false) -> AlteredCopy {
+        AlteredCopy(ActivityAltered(
+            id: "a", kind: "email.send", approvedAt: "2026-05-01T09:00:00.000Z", stoppedAt: "2026-05-01T10:00:00.000Z",
+            approved: ActivityAltered.Payload(payload: cut ? String(email.prefix(30)) : email, cut: cut),
+            became: ActivityAltered.Payload(payload: otherEmail, cut: false), resend: "available", next: nil))
+    }
+
+    private static func prepared(_ payload: String) throws -> String {
+        let quoted = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+        return """
+            {"intentId":"b","kind":"email.send","origin":"reactive","state":"pending","payload":\(quoted),
+            "payloadHash":"\(ApprovalChallenge.hash(of: payload))","nonce":"n","documentIds":[],"confirm":"passkey"}
+            """
+    }
+
     @Test("a new proposal that failed on the Mac's side may be there")
     func againUnclear() async throws {
         let t = try Self()
-        t.gate.set("approvals/a/again", 500, ActivityFakeGate.refusal("internal"))
-        #expect(await t.changes.again("a") == nil)
+        t.gate.set("executions/a/altered/resend", 500, ActivityFakeGate.refusal("internal"))
+        #expect(await t.changes.again(Self.copy()) == nil)
         #expect(t.changes.notes["a"]?.text
             == "No answer came back, so it is not known whether a new one was made. Look in Waiting for you. Nothing was sent.")
     }
@@ -148,26 +168,50 @@ struct ActivityChangesTests {
     @Test("discarding says that it did not happen, and that nothing was sent")
     func discard() async throws {
         let t = try Self()
-        t.gate.set("executions/a/resolve", 200, #"{"id":"a","state":"failed"}"#)
+        t.gate.set("executions/a/altered/discard", 200, #"{"id":"a","discarded":true}"#)
         await t.changes.discard("a", kind: "email.send")
-        #expect(t.sent() == [#"POST /api/gate/executions/a/resolve {"happened":false}"#])
+        #expect(t.sent() == ["POST /api/gate/executions/a/altered/discard {}"])
         #expect(t.changes.notes["a"] == ActivityNote(text: "Discarded. Nothing was sent."))
+        #expect(t.changes.settled == ["a"])
     }
 
     @Test("the approved copy comes back as a new proposal, and a lost reply is not sent twice")
     func again() async throws {
         let t = try Self()
-        t.gate.set("approvals/a/again", 200, """
-            {"intentId":"b","kind":"email.send","origin":"reactive","state":"pending","payload":"{}",
-            "payloadHash":"h","nonce":"n","documentIds":[]}
-            """)
-        #expect(await t.changes.again("a") == "b")
-        #expect(t.sent() == ["POST /api/gate/approvals/a/again {}"])
+        t.gate.set("executions/a/altered/resend", 200, try Self.prepared(Self.email))
+        #expect(await t.changes.again(Self.copy()) == "b")
+        #expect(t.sent() == ["POST /api/gate/executions/a/altered/resend {}"])
 
         let lost = try Self()
-        #expect(await lost.changes.again("a") == nil)
+        #expect(await lost.changes.again(Self.copy()) == nil)
         #expect(lost.changes.notes["a"]?.isProblem == true)
         #expect(lost.gate.transport.requests.count == 1)
+    }
+
+    @Test("a proposal that is not the approved text on screen is not opened", arguments: [false, true])
+    func againOther(cut: Bool) async throws {
+        let t = try Self()
+        t.gate.set("executions/a/altered/resend", 200, try Self.prepared(Self.otherEmail))
+        // Of a long one only the start is on screen, and this one starts the same.
+        #expect(await t.changes.again(Self.copy(cut: cut)) == (cut ? "b" : nil))
+        #expect(t.changes.notes["a"]?.text == (cut ? nil : "It is not what you approved. Nothing was sent."))
+
+        let changed = try Self()
+        changed.gate.set(
+            "executions/a/altered/resend", 200,
+            try Self.prepared(Self.email).replacingOccurrences(of: "email.send\\\"", with: "email.trash\\\""))
+        #expect(await changed.changes.again(Self.copy(cut: cut)) == nil)
+        #expect(changed.changes.notes["a"]?.text == "It is not what you approved. Nothing was sent.")
+    }
+
+    @Test("what the owner's rules forbid now says so", arguments: ["retry", "altered/resend"])
+    func forbidden(action: String) async throws {
+        let t = try Self()
+        t.gate.set("executions/a/\(action)", 403, ActivityFakeGate.refusal("forbidden"))
+        if action == "retry" { await t.changes.tryAgain("a") } else { _ = await t.changes.again(Self.copy()) }
+        #expect(t.changes.notes["a"]?.text == "Your rules do not allow this now. Nothing was sent.")
+        // The session is fine, so it is not asked about.
+        #expect(t.checks.value == 0)
     }
 
     @Test("a refused session is checked, and nothing claims to have happened")
@@ -211,12 +255,13 @@ struct ActivityChangesTests {
 
     @Test("an altered change whose copy is missing or wrong still says that it was altered", arguments: [
         (404, #"{"error":{"code":"not_found","message":"No."}}"#),
-        (200, #"{"intentId":"a","kind":"email.send","state":"failed","approved":"{}","approvedHash":"no","current":null,"happenedAt":"2026-05-01T10:00:00.000Z"}"#),
+        (409, #"{"error":{"code":"already_decided","message":"No."}}"#),
+        (200, #"{"id":"b","kind":"email.send","stoppedAt":"2026-05-01T10:00:00.000Z","became":{"payload":"x","cut":false},"resend":"no_copy"}"#),
         (500, ""),
     ])
     func alteredWithoutCopy(status: Int, body: String) async throws {
         let t = try Self()
-        t.gate.set("approvals/a/kept", status, body)
+        t.gate.set("executions/a/altered", status, body)
         let story = try await t.story(
             Self.step("failed", reason: "hash_mismatch"),
             notRun: #"{"items":[{"id":"a","kind":"email.send","outcome":"failed","code":"hash_mismatch","at":"2026-05-01T10:00:00.000Z"}]}"#)
@@ -224,11 +269,32 @@ struct ActivityChangesTests {
         #expect(story.copy == nil)
     }
 
+    @Test("an altered change is named by what was approved, and never by what it became")
+    func alteredName() async throws {
+        let stopped =
+            #"{"items":[{"id":"a","kind":"email.send","outcome":"failed","code":"hash_mismatch","at":"2026-05-01T10:00:00.000Z"}]}"#
+        let became = String(decoding: try JSONEncoder().encode(Self.otherEmail), as: UTF8.self)
+        let approved = String(decoding: try JSONEncoder().encode(Self.email), as: UTF8.self)
+        let rest = #""id":"a","kind":"email.send","stoppedAt":"2026-05-01T10:00:00.000Z","became":{"payload":\#(became),"cut":false}"#
+
+        let known = try Self()
+        known.gate.set("executions/a/altered", 200, #"{\#(rest),"resend":"available","approved":{"payload":\#(approved),"cut":false}}"#)
+        #expect(try await known.story(Self.step("failed", reason: "hash_mismatch"), notRun: stopped).name
+            == "Email to office@example.com")
+
+        let unknown = try Self()
+        unknown.gate.set("executions/a/altered", 200, #"{\#(rest),"resend":"no_copy"}"#)
+        let story = try await unknown.story(Self.step("failed", reason: "hash_mismatch"), notRun: stopped)
+        #expect(story.name == ActivityWords.kind("email.send"))
+        #expect(story.copy?.altered.canResend == false)
+    }
+
     @Test("where a change stands comes from its last step", arguments: [
         ("rejected", "approver", nil as String?, ActivityStory.Ending.turnedDown, "You said no"),
         ("rejected", "approver", "wrong_time", .turnedDown, "You said no: wrong time"),
         ("rejected", "gate", "todo_completed", .turnedDown, "Already done in Things, so eido let it go"),
         ("failed", "approver", "owner_resolved_not_happened", .failed, "You said that it did not go through"),
+        ("rejected", "gate", "closed", .turnedDown, "Your rules no longer let this be done, so eido let it go"),
         ("pending", "policy", nil, .waiting, "Asked for your approval"),
     ])
     func endings(to: String, actor: String, reason: String?, ending: ActivityStory.Ending, words: String) async throws {
@@ -243,7 +309,7 @@ struct ActivityChangesTests {
         let t = try Self()
         let story = try await t.story(
             Self.step("failed", reason: "hash_mismatch") + ","
-                + Self.step("failed", "approver", reason: "owner_resolved_not_happened"))
+                + Self.step("failed", "approver", reason: "altered_discarded"))
         #expect(story.lastStep == "You discarded it")
     }
 }

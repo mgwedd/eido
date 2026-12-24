@@ -74,7 +74,7 @@ final class ActivityChanges {
     /// Records whether a change with an unknown ending happened. Nothing is sent and nothing runs.
     func say(_ id: String, happened: Bool) async {
         await settle(
-            id, happened: happened,
+            id, { try await self.gate.activityResolve(id, happened: happened) },
             saved: happened ? "Saved as done." : "Saved as not done. Ask for it again if you still want it.",
             turnedDown: "It may still be running. Try again in a minute.",
             unsaved: "Your answer does not show as saved. Try again.",
@@ -85,21 +85,26 @@ final class ActivityChanges {
     func discard(_ id: String, kind: String) async {
         let nothing = ActivityIssue.nothingHappened(kind)
         await settle(
-            id, happened: false, saved: "Discarded. \(nothing)",
+            id, { try await self.gate.activityDiscardAltered(id) }, saved: "Discarded. \(nothing)",
             turnedDown: "This can't be discarded here. \(nothing)",
             unsaved: "This does not show as discarded. Try again. \(nothing)",
             unseen: "Can't reach your Mac, so it is not known whether this was discarded. \(nothing)")
     }
 
-    /// Asks for a new proposal from the approved copy, and returns its id. It waits for the owner
-    /// like any other, so nothing is signed here.
-    func again(_ id: String) async -> String? {
+    /// Puts what was approved up for a new approval, and returns the id of that proposal. It must be
+    /// the text of `copy`, which is on screen, or it is not opened. Nothing is signed here.
+    func again(_ copy: AlteredCopy) async -> String? {
+        let id = copy.altered.id
         var made: String?
         await run(id) {
-            made = try await self.gate.activityAgain(id).intentId
+            let approval = try CheckedApproval(try await self.gate.activityResend(id))
+            guard copy.isApproved(approval) else { throw ApprovalProblem.changed }
+            made = approval.intentId
             return nil
         } problem: { error in
             switch error {
+            case is ApprovalProblem:
+                "It is not what you approved. Nothing was sent."
             case APIError.http(let status, _) where status == 404 || status == 409:
                 "This can't be made again from here. Ask for it again."
             case _ where !APIError.isUnclear(error):
@@ -133,12 +138,13 @@ final class ActivityChanges {
     /// The answer to a question can be lost, so the list of open ones decides: a change that has
     /// left it was settled, by this answer or an earlier one.
     private func settle(
-        _ id: String, happened: Bool, saved: String, turnedDown: String, unsaved: String, unseen: String
+        _ id: String, _ save: @escaping @MainActor () async throws -> Void, saved: String, turnedDown: String,
+        unsaved: String, unseen: String
     ) async {
         await run(id) {
             var isTurnedDown = false
             do {
-                try await self.gate.activityResolve(id, happened: happened)
+                try await save()
                 self.settled.insert(id)
                 return ActivityNote(text: saved)
             } catch APIError.http(let status, _) where status == 401 || status == 403 {
@@ -167,7 +173,9 @@ final class ActivityChanges {
         do {
             notes[id] = try await step()
         } catch {
-            if LoadProblem(error) == .refused {
+            if case APIError.http(403, "forbidden") = error {
+                notes[id] = ActivityNote(text: "Your rules do not allow this now. Nothing was sent.", isProblem: true)
+            } else if LoadProblem(error) == .refused {
                 notes[id] = ActivityNote(text: "Eido turned this down.", isProblem: true)
                 if await refused() { return }
             } else {

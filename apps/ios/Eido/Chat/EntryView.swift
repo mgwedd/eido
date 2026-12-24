@@ -11,18 +11,42 @@ struct EntryView: View {
             switch entry.state {
             case .pending:
                 LoadingNote(isSlow: false)
+                found
             case .streaming(let text):
-                Text(text).foregroundStyle(Palette.ink)
+                found
+                AnswerText(text, session: session)
             case .answered(let answer):
-                AnswerView(answer: answer, session: session)
-                FollowUpsView(entry: entry, answer: answer, session: session)
+                if let request = entry.request {
+                    ProposalReplyView(id: entry.id, request: request, session: session)
+                } else {
+                    AnswerView(answer: answer, session: session)
+                    FollowUpsView(entry: entry, answer: answer, session: session)
+                }
             case .restored(let text):
-                Text(text).foregroundStyle(Palette.ink).textSelection(.enabled)
+                AnswerText(text, session: session).textSelection(.enabled)
             case .failed(let failure):
                 ProblemNote(text: AskPresentation.message(for: failure), action: ("Try again", { session.ask.retry(entry.id) }))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// What the search found, there to open before the words about it are written.
+    @ViewBuilder
+    private var found: some View {
+        if !entry.found.isEmpty {
+            ThingRows {
+                ForEach(entry.found, id: \.documentId) { item in
+                    let place = DocumentText.source(item.source, mime: "message/rfc822")
+                    ThingRow(
+                        title: item.title.map(ApprovalText.line) ?? place, detail: item.title == nil ? nil : place,
+                        opens: true, action: { session.chat.show(ThingRef(.document, ["id": item.documentId])) },
+                        leading: {
+                            Image(systemName: "doc.text").foregroundStyle(Palette.muted).accessibilityHidden(true)
+                        })
+                }
+            }
+        }
     }
 }
 
@@ -36,7 +60,7 @@ private struct AnswerView: View {
             if answer.status != .answered, answer.answer.isEmpty {
                 Text(answer.reason ?? "Nothing in your mail, calendar or files matched.")
             } else {
-                Text(styled).textSelection(.enabled)
+                AnswerText(styled, session: session).textSelection(.enabled)
             }
             if answer.possiblyTruncated {
                 Text("This answer may be cut short. Ask again for the rest.")
@@ -83,7 +107,7 @@ private struct AnswerView: View {
     private var styled: AttributedString {
         var text = AttributedString()
         for part in AskPresentation.parts(of: answer) {
-            var piece = AttributedString(part.text)
+            var piece = part.tag == nil ? CardLinks.styled(part.text) : AttributedString(part.text)
             if part.tag != nil {
                 piece.font = .footnote
                 piece.foregroundColor = Palette.muted

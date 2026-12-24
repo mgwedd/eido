@@ -152,7 +152,7 @@ struct DayModelTests {
         let t = try Self()
         #expect(await t.model.openConfirmation(7) == nil)
         #expect(t.model.confirmations[7] == .nothingLeft)
-        t.server.answer("/api/core/extractions/confirm-card", #"{"intentId":"i-1","field":"amount","created":true,"queueHref":"/queue?intent=i-1"}"#)
+        t.server.answer("/api/core/extractions/confirm-card", #"{"intentId":"i-1","field":"amount","created":true,"queueHref":"/?open=waiting&intent=i-1"}"#)
         #expect(await t.model.openConfirmation(7) == "i-1")
         #expect(t.model.confirmations[7] == nil)
         t.server.answer("/api/core/extractions/confirm-card", "{}", status: 503)

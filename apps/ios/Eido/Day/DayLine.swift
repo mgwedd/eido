@@ -28,7 +28,9 @@ struct DayLine: View {
 
     /// The events on the line. None while the calendar can't be read: what eido kept of it may be old.
     private var plan: DayPlan {
-        let shown = model.events.value.map { $0.unavailable == nil ? $0.events : [] } ?? []
+        let shown = model.events.value.map { day in
+            day.unavailable == nil ? day.events + day.proposed(session.waiting.items) : []
+        } ?? []
         return DayPlan(events: shown, day: model.events.value?.interval ?? DateInterval(start: now, duration: 0), now: now)
     }
 
@@ -60,7 +62,7 @@ struct DayLine: View {
         if let events = model.events.value {
             if let reason = events.unavailable {
                 CalendarRow(reason: reason, gutter: gutter, session: session)
-            } else if events.events.isEmpty {
+            } else if plan.isEmpty {
                 DayRow(gutter: gutter) {
                     TrackLines(count: 1).stroke(Palette.line, style: .flow)
                 } content: {
@@ -84,13 +86,30 @@ struct DayLine: View {
             MarkRail {
                 Circle()
                     .fill(Palette.card)
-                    .overlay { Circle().strokeBorder(Palette.ink, lineWidth: 2) }
+                    .overlay {
+                        Circle().strokeBorder(
+                            event.isProposed ? Palette.waiting : Palette.ink,
+                            style: StrokeStyle(lineWidth: 2, dash: event.isProposed ? [3, 3] : []))
+                    }
                     .frame(width: 13, height: 13)
             }
         } content: {
-            TitleAndTime(title: event.name, time: "All day")
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(event.name), all day")
+            opening(event) { TitleAndTime(title: event.name, time: "All day", waits: event.isProposed) }
+                .accessibilityLabel("\(event.name), all day\(event.isProposed ? ", proposed, waits for you" : "")")
+        }
+    }
+
+    /// The words of an event. A proposed one opens the approval it waits for.
+    @ViewBuilder
+    private func opening(_ event: DayEvent, words: () -> TitleAndTime) -> some View {
+        if let intent = event.intentId {
+            Button { session.chat.show(ThingRef(.waiting, ["intent": intent])) } label: {
+                words().frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens it for you to decide")
+        } else {
+            words().accessibilityElement(children: .ignore)
         }
     }
 
@@ -149,12 +168,13 @@ struct DayLine: View {
         DayRow(gutter: gutter) {
             EventRail(tracks: tracks, bars: row.bars, color: isPast ? Palette.line : Palette.ink)
         } content: {
-            TitleAndTime(
-                title: row.event.name, time: DayWords.time(row.event, in: interval, now: now, zone: model.zone),
-                detail: size == .full ? DayWords.range(row.event, in: interval, zone: model.zone) : nil,
-                isQuiet: isPast)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(DayWords.spoken(row, in: interval, now: now, zone: model.zone))
+            opening(row.event) {
+                TitleAndTime(
+                    title: row.event.name, time: DayWords.time(row.event, in: interval, now: now, zone: model.zone),
+                    detail: size == .full ? DayWords.range(row.event, in: interval, zone: model.zone) : nil,
+                    isQuiet: isPast, waits: row.event.isProposed)
+            }
+            .accessibilityLabel(DayWords.spoken(row, in: interval, now: now, zone: model.zone))
         }
     }
 
@@ -229,6 +249,8 @@ struct TitleAndTime: View {
     var detail: String?
     var timeColor: Color = Palette.muted
     var isQuiet = false
+    /// It is only proposed.
+    var waits = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -252,7 +274,7 @@ struct TitleAndTime: View {
     }
 
     private var name: some View {
-        Text(title).font(.body).foregroundStyle(isQuiet ? Palette.muted : Palette.ink)
+        Text(title).font(.body).foregroundStyle(waits ? Palette.waiting : isQuiet ? Palette.muted : Palette.ink)
     }
 
     private var when: some View {

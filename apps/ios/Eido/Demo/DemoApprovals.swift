@@ -3,7 +3,8 @@ import Foundation
 
 /// The demo's gate: proposals that wait, each with its exact payload, hash and single-use nonce, and
 /// what becomes of them. It refuses what the real one refuses: a nonce that is not the latest, a
-/// proposal that was already decided, and a batch of anything but the owner's own to-dos.
+/// proposal that was already decided, a batch of anything but the owner's own to-dos, and a tap for
+/// what has to be signed.
 enum DemoApprovals {
     struct Proposal {
         let id: String
@@ -17,11 +18,23 @@ enum DemoApprovals {
         var isFromGate = false
         var editedFrom: String?
         var todoId: String?
+        /// A tap is never enough for it, whatever its kind.
+        var isAlwaysSigned = false
         /// The nonce of the latest preparation. Each one replaces the one before.
         var nonce: String?
 
         var hash: String { ApprovalChallenge.hash(of: payload) }
         var isBatchable: Bool { kind.hasPrefix("things.") }
+        var needsFace: Bool { isAlwaysSigned || !DemoApprovals.tapped.contains(kind) }
+
+        /// When a new event would be, for the day to show it as proposed.
+        var event: JSONValue? {
+            guard kind == "calendar.create" || kind == "apple.event_create",
+                  let args = (try? StrictJSON.parse(payload))?["args"],
+                  let start = args["start"], let end = args["end"], let allDay = args["allDay"]
+            else { return nil }
+            return ["start": start, "end": end, "allDay": allDay]
+        }
     }
 
     /// One the owner decided, for the rest of the demo to tell about.
@@ -45,6 +58,7 @@ enum DemoApprovals {
             return .ok(["intents": .array(world.approvals.waiting.map(summary))])
         }
         if request.matches("POST", "/api/gate/approvals/batch/decision") { return decideBatch(request, &world) }
+        if request.matches("POST", "/api/gate/intents/tap") { return tapSeveral(request, &world) }
         if request.matches("POST", "/api/gate/approvals/*/nonce") {
             return changing(request, &world) { proposal, world in
                 .ok(prepare(proposal, &world))
@@ -197,6 +211,10 @@ enum DemoApprovals {
         row["title"] = proposal.title.map(JSONValue.string)
         row["editedFrom"] = proposal.editedFrom.map(JSONValue.string)
         row["thingsTodoId"] = proposal.todoId.map(JSONValue.string)
+        row["rationaleFrom"] = proposal.isFromGate ? "gate" : nil
+        row["payloadHash"] = .string(proposal.hash)
+        row["event"] = proposal.event
+        if proposal.isAlwaysSigned { row["confirm"] = "passkey" }
         if proposal.isBatchable { row["batchEligible"] = true }
         return .object(row)
     }
@@ -220,7 +238,7 @@ enum DemoApprovals {
         return DemoReply(status: status, body: DemoReply.ok(.object(body)).body)
     }
 
-    private static func prepare(_ proposal: Proposal, _ world: inout DemoWorld) -> JSONValue {
+    static func prepare(_ proposal: Proposal, _ world: inout DemoWorld) -> JSONValue {
         world.approvals.count += 1
         let seed = Data("demo nonce \(world.approvals.count) \(proposal.id)".utf8)
         let nonce = Base64URL.encode(Data(SHA256.hash(data: seed)))
@@ -235,19 +253,19 @@ enum DemoApprovals {
         prepared["editedFrom"] = proposal.editedFrom.map(JSONValue.string)
         prepared["rationale"] = proposal.rationale.map(JSONValue.string)
         if proposal.isFromGate { prepared["rationaleFrom"] = "gate" }
-        prepared["confirm"] = tapped.contains(proposal.kind) ? "tap" : "passkey"
+        prepared["confirm"] = proposal.needsFace ? "passkey" : "tap"
         return .object(prepared)
     }
 
     /// The kinds the gate takes a tap for: eido can undo them and nobody else is told.
-    private static let tapped: Set<String> = [
+    fileprivate static let tapped: Set<String> = [
         "email.draft", "email.label", "email.archive", "email.markRead", "file.create", "file.rename", "file.move",
         "things.add_todo", "things.update_todo", "things.schedule_todo", "things.complete_todo", "things.cancel_todo",
         "things.add_project", "confirm.field",
     ]
 
     private static func tap(_ proposal: Proposal, _ world: inout DemoWorld) -> DemoReply {
-        guard tapped.contains(proposal.kind) else { return refuse(403, "verification_failed") }
+        guard !proposal.needsFace else { return refuse(403, "verification_failed") }
         settle(proposal, isApproved: true, reason: nil, &world)
         return .ok(["intentId": .string(proposal.id), "state": "approved", "nudge": false, "execution": "executed"])
     }
@@ -311,6 +329,29 @@ enum DemoApprovals {
             guard let nonce = proposal.nonce, item["nonce"]?.string == nonce else { return stop("stale") }
             proposals.append(proposal)
         }
+        return approve(proposals, &world)
+    }
+
+    /// Each names the hash of what was shown. All of them take a tap, or none is approved.
+    private static func tapSeveral(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply {
+        let items = request.body["items"]?.items ?? []
+        guard (1...50).contains(items.count) else { return refuse(400, "invalid_request") }
+        var proposals: [Proposal] = []
+        for item in items {
+            let id = item["intentId"]?.string ?? ""
+            func stop(_ reason: String) -> DemoReply {
+                refuse(409, "batch_refused", ["reason": .string(reason), "intentId": .string(id)])
+            }
+            guard !proposals.contains(where: { $0.id == id }) else { return stop("duplicate") }
+            guard let proposal = world.approvals.waiting.first(where: { $0.id == id }) else { return stop("not_pending") }
+            guard !proposal.needsFace else { return stop("ineligible") }
+            guard item["payloadHash"]?.string == proposal.hash else { return stop("changed") }
+            proposals.append(proposal)
+        }
+        return approve(proposals, &world)
+    }
+
+    private static func approve(_ proposals: [Proposal], _ world: inout DemoWorld) -> DemoReply {
         for proposal in proposals { settle(proposal, isApproved: true, reason: nil, &world) }
         let results = proposals.map { proposal -> JSONValue in
             ["intentId": .string(proposal.id), "execution": "executed"]
@@ -328,7 +369,7 @@ enum DemoApprovals {
             id: "demo-edit-\(world.approvals.count)", kind: proposal.kind, payload: canonical(intent), createdAt: Date(),
             title: proposal.title == nil ? nil : args["title"]?.string ?? proposal.title,
             documentIds: proposal.documentIds, rationale: proposal.rationale, isFromGate: proposal.isFromGate,
-            editedFrom: proposal.id, todoId: proposal.todoId)
+            editedFrom: proposal.id, todoId: proposal.todoId, isAlwaysSigned: proposal.isAlwaysSigned)
         world.approvals.waiting.append(edited)
         return .ok(prepare(edited, &world))
     }

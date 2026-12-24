@@ -4,20 +4,56 @@ import Foundation
 /// and an honest reply to the rest.
 enum DemoChat {
     struct State {
+        fileprivate var proposals = 0
+
         init(now: Date) {}
     }
 
     static func answer(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply? {
         if request.matches("GET", "/api/core/conversations") { return .ok(["conversations": []]) }
+        if request.matches("POST", "/api/core/ask/stop") { return DemoReply(status: 204, body: Data()) }
         return nil
+    }
+
+    /// What the owner asks to add to Things, or nil for any other question.
+    private static func todo(in question: String) -> String? {
+        for start in ["add ", "remind me to "] where question.lowercased().hasPrefix(start) {
+            let title = question.dropFirst(start.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            return title.isEmpty ? nil : title.prefix(1).uppercased() + title.dropFirst()
+        }
+        return nil
+    }
+
+    /// Puts one to-do in line and says so, as core answers a request for a change.
+    private static func proposed(_ title: String, _ world: inout DemoWorld) -> [String] {
+        world.chat.proposals += 1
+        let id = "demo-asked-\(world.chat.proposals)"
+        let payload = DemoApprovals.canonical(["kind": "things.add_todo", "args": ["title": .string(title)]])
+        world.approvals.waiting.append(DemoApprovals.Proposal(
+            id: id, kind: "things.add_todo", payload: payload, createdAt: Date(), title: title))
+        let intent: JSONValue = [
+            "intentId": .string(id), "kind": "things.add_todo", "title": .string(title), "tier": "approval",
+            "state": "pending", "activityHref": .string("/?open=done&intent=\(id)"),
+        ]
+        return [event("final", [
+            "status": "answered", "answer": "Proposed 1 change. It waits for you.", "citations": [],
+            "coverage": ["searched": 0, "matched": 0, "readInFull": 0, "label": "nothing searched"],
+            "figures": [], "followUps": [], "possiblyTruncated": false, "route": "propose",
+            "proposalResult": ["status": "proposed", "intents": [intent]],
+        ])]
     }
 
     /// The events of one answer, in the shape of core's `/ask` stream.
     static func stream(_ request: DemoRequest, _ world: inout DemoWorld) -> [String] {
         let question = request.body["question"]?.string ?? ""
+        if let title = todo(in: question) { return proposed(title, &world) }
         let answer = reply(to: question.lowercased())
-        var events = answer.text.split(separator: " ", omittingEmptySubsequences: false).enumerated()
+        let words = answer.text.split(separator: " ", omittingEmptySubsequences: false).enumerated()
             .map { index, word in event("delta", ["text": .string(index == 0 ? String(word) : " \(word)")]) }
+        let found = answer.sources.map { source -> JSONValue in
+            ["documentId": source["documentId"] ?? "", "source": source["source"] ?? "", "title": source["title"] ?? ""]
+        }
+        var events = found.isEmpty ? words : [event("found", ["items": .array(found)])] + words
         events.append(event("final", [
             "status": "answered", "answer": .string(answer.text), "citations": .array(answer.sources),
             "coverage": [
@@ -40,7 +76,7 @@ enum DemoChat {
             return (
                 "The workshop is on Thursday at 10 AM [M1]. Ada asked for the slides by Wednesday evening, and the room holds 24 [D1].",
                 [
-                    source("M1", id: "demo-mail-workshop", from: "mail", title: "Thursday workshop"),
+                    source("M1", id: "demo-mail-workshop", from: "gmail", title: "Thursday workshop"),
                     source("D1", id: "demo-doc-room", from: "files", title: "Room booking.pdf"),
                 ])
         }

@@ -36,44 +36,108 @@ struct ComparedField: Identifiable, Equatable, Sendable {
     }
 }
 
-/// The copy the owner approved of a change that was altered afterwards, checked on this iPhone: it
-/// hashes to what was approved and has one reading.
-struct KeptCopy: Equatable, Sendable {
-    let kept: ActivityKept
-    let approved: JSONValue
-    /// What the record says now, read the same way. Nil when it can't be read.
+/// An altered change as it is shown: what was approved and what it became, field by field.
+///
+/// The gate matched the approved copy to the approval before it sent it. This iPhone keeps no copy of
+/// its own, so it can't check that; it checks that what comes back to be approved again is this text.
+struct AlteredCopy: Equatable, Sendable {
+    let altered: ActivityAltered
+    /// Nil when there is no copy, or only the start of one that is too long to send.
+    let approved: JSONValue?
+    /// What was stopped. Nil when it can't be read as a change.
     let current: JSONValue?
-    /// Every field of either version, the ones that matter most first. When what it says now can't
-    /// be read, the approved fields stand alone.
+    /// Every field of either version, the ones that matter most first. With only one version to
+    /// read, its fields stand alone and none of them claims to have changed.
     let fields: [ComparedField]
 
-    /// Nil when the copy is not the one that was approved.
-    init?(_ kept: ActivityKept) {
-        guard ApprovalChallenge.hash(of: kept.approved) == kept.approvedHash,
-              let approved = try? StrictJSON.parse(kept.approved),
-              approved["kind"]?.string == kept.kind, approved["args"]?.members != nil
-        else { return nil }
-        self.kept = kept
-        self.approved = approved
-        let current = kept.current.flatMap { try? StrictJSON.parse($0) }
+    init(_ altered: ActivityAltered) {
+        self.altered = altered
+        let approved = altered.approved.flatMap(Self.read)
+        let current = Self.read(altered.became)
+        self.approved = approved?["kind"]?.string == nil ? nil : approved
         self.current = current
-        fields = Self.fields(approved, current)
+        if let approved = self.approved {
+            fields = Self.fields(approved, current)
+        } else {
+            fields = current.map { Self.fields($0, nil) } ?? []
+        }
     }
 
-    /// "Email to ada@example.com", or the title of the event or to-do.
-    var name: String {
-        let args = approved["args"]
+    private static func read(_ text: ActivityAltered.Payload) -> JSONValue? {
+        guard !text.cut, let value = try? StrictJSON.parse(text.payload), value.members != nil else { return nil }
+        return value
+    }
+
+    /// What it would have done: as it was approved, when that is known.
+    var kind: String { approved?["kind"]?.string ?? altered.kind }
+
+    /// What was stopped says the same as what was approved: something beside it did not match.
+    var isIntact: Bool {
+        guard let approved = altered.approved else { return false }
+        return approved.cut == altered.became.cut && approved.payload.utf8.elementsEqual(altered.became.payload.utf8)
+    }
+
+    /// It was put up again and decided, so nothing is left to choose.
+    var isSettled: Bool { altered.next.map { $0.state != "pending" } ?? false }
+
+    /// Whether `approval` holds the approved text on screen, byte for byte, or as far as it was sent.
+    func isApproved(_ approval: CheckedApproval) -> Bool {
+        guard let approved = altered.approved else { return false }
+        let payload = approval.prepared.payload.utf8
+        return approved.cut ? payload.starts(with: approved.payload.utf8) : payload.elementsEqual(approved.payload.utf8)
+    }
+
+    /// The hash of the whole approved text, worked out here.
+    var approvedHash: String? {
+        guard let approved = altered.approved, !approved.cut else { return nil }
+        return ApprovalChallenge.hash(of: approved.payload)
+    }
+
+    // MARK: Words
+
+    var headline: String {
+        if isIntact { return "It could not go out as you approved it" }
+        return altered.approvedAt == nil ? "It changed before it ran" : "It changed after you approved it"
+    }
+
+    /// What became of it, and what is left to do when it can't be put up again.
+    var outcome: String {
+        var parts: [String] = []
+        if !recipients.isEmpty { parts.append("To \(recipients.joined(separator: ", ")).") }
+        if altered.resend != "may_have_run" { parts.append(ActivityIssue.nothingHappened(kind)) }
+        if let note { parts.append(note) }
+        return parts.joined(separator: " ")
+    }
+
+    private var note: String? {
+        let ask = "Ask for it again if you still want it."
+        if isSettled { return "This one is settled." }
+        if altered.approvedAt == nil { return "It needed no approval. \(ask)" }
+        switch altered.resend {
+        case "available", "resent": return nil
+        case "no_copy": return "eido has no copy of what you approved. \(ask)"
+        case "copy_changed": return "The copy of what you approved was altered too. \(ask)"
+        case "may_have_run": return "It may have gone through. Check before you ask again."
+        case "already_again": return "It was asked for again since. Decide that one instead."
+        default: return ask
+        }
+    }
+
+    /// "Email to ada@example.com", or the title of the event or to-do. Nil when what was approved
+    /// can't be read: what was altered never names it.
+    var name: String? {
+        guard let args = approved?["args"] else { return nil }
         if let to = recipients.first {
-            let what = kept.kind == "messages.send" ? "Text" : "Email"
+            let what = kind == "messages.send" ? "Text" : "Email"
             return recipients.count == 1 ? "\(what) to \(to)" : "\(what) to \(to) and \(recipients.count - 1) more"
         }
-        if let title = args?["title"]?.string, !title.isEmpty { return title }
-        return ActivityWords.kind(kept.kind)
+        if let title = args["title"]?.string, !title.isEmpty { return title }
+        return ActivityWords.kind(kind)
     }
 
     /// Who the approved one goes to. Empty for a change that goes to nobody.
     var recipients: [String] {
-        guard ActivityWords.sendsEmail(kept.kind) || kept.kind == "messages.send", let args = approved["args"]
+        guard ActivityWords.sendsEmail(kind) || kind == "messages.send", let args = approved?["args"]
         else { return [] }
         if let one = args["to"]?.string { return [one] }
         return ["to", "cc", "bcc"].flatMap { args[$0]?.strings ?? [] }

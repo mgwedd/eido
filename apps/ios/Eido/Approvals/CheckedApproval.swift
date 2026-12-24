@@ -17,7 +17,8 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     let documentIds: [String]
     let editedFrom: String?
     let rationale: String?
-    /// `gate` when the gate wrote the rationale itself. Absent when the model did.
+    /// `gate` when a remote assistant proposed it: the gate then wrote the rationale, which says why
+    /// it waits. Absent when the model wrote it.
     let rationaleFrom: String?
     let injection: InjectionFlag?
     /// `tap` when the gate takes the owner's tap for this one: eido can undo it and nobody else is
@@ -53,10 +54,11 @@ struct CheckedApproval: Equatable, Sendable {
         self.payload = payload
     }
 
+    /// The hash of the payload that is shown, worked out here.
+    var payloadHash: String { ApprovalChallenge.hash(of: prepared.payload) }
+
     fileprivate var challengeItem: ApprovalChallenge.Item {
-        ApprovalChallenge.Item(
-            payloadHash: ApprovalChallenge.hash(of: prepared.payload), intentId: prepared.intentId,
-            nonce: prepared.nonce)
+        ApprovalChallenge.Item(payloadHash: payloadHash, intentId: prepared.intentId, nonce: prepared.nonce)
     }
 
     /// The challenge that approves this one proposal.

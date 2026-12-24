@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Approving several over the chat: choose them, read each one in full, then one Face ID for all.
+/// Approving several over the chat: choose them, read each one in full, then one Face ID for all, or one tap when that is enough for each.
 struct BatchScreen: View {
     let session: Session
     @State private var model: ApprovalBatchModel
@@ -237,13 +237,17 @@ struct BatchScreen: View {
     private var approveButton: some View {
         Button { Task { await model.approve() } } label: {
             HStack(spacing: 8) {
-                if isSigning { ProgressView() } else { Image(systemName: "faceid").accessibilityHidden(true) }
+                if isSigning {
+                    ProgressView()
+                } else if model.needsFace {
+                    Image(systemName: "faceid").accessibilityHidden(true)
+                }
                 Text("Approve all")
             }
         }
         .buttonStyle(.primaryWide)
         .disabled(!model.canApprove)
-        .accessibilityHint("Asks for Face ID once, for all of them")
+        .accessibilityHint(model.needsFace ? "Asks for Face ID once, for all of them" : "")
     }
 
     private var activity: some View {

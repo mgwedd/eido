@@ -28,7 +28,8 @@ struct ChatModelTests {
 
     @Test("a phrase that names a thing opens its card and asks the model nothing", arguments: [
         ("What's waiting?", ThingKind.waiting), ("what\u{2019}s waiting", .waiting), ("  MY  day ", .day),
-        ("What eido did", .done), ("connections", .connections),
+        ("What eido did", .done), ("connections", .connections), ("Show my bills, please", .bills),
+        ("who needs a reply?", .replies), ("What have you done, eido?", .done), ("Is everything working?", .health),
     ])
     func phrases(typed: String, kind: ThingKind) throws {
         let t = try Self()
@@ -97,9 +98,21 @@ struct ChatModelTests {
     func phrasesAreUnique() {
         let phrases = Thing.all.flatMap(\.phrases)
         #expect(Dictionary(grouping: phrases, by: { $0 }).filter { $0.value.count > 1 }.isEmpty)
+        for thing in Thing.all {
+            for phrase in thing.phrases + [thing.title] { #expect(Thing.matching(phrase)?.kind == thing.kind) }
+        }
     }
 
-    @Test("the search in Everything matches each word at its start, across a thing's words")
+    @Test("the cards have the web's names, groups and order")
+    func names() {
+        #expect(Thing.all.filter { $0.group == .now }.map(\.title)
+            == ["My day", "Waiting for you", "Bills and dates", "Replies you owe"])
+        #expect(Thing.all.filter { $0.group == .find }.map(\.title)
+            == ["Documents", "Money", "What eido did", "Past chats"])
+        #expect(Thing.all.filter { $0.group == .change }.map(\.title) == ["Clean a text", "Connections"])
+    }
+
+    @Test("the search in Everything finds every word, across a thing's title, phrases and words")
     func search() {
         #expect(Thing.search("gma").map(\.kind) == [.connections])
         #expect(Thing.search("dark theme").map(\.kind) == [.look])

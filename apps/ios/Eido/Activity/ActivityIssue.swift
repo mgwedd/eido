@@ -46,6 +46,8 @@ struct ActivityIssue: Equatable, Sendable {
     static func remedy(_ item: ActivityNotRun) -> Remedy {
         if item.isAltered { return .settleAltered }
         switch item.ending {
+        // It ran without asking, and would not any more: another try is refused too.
+        case .refused where item.code == "asks_now": return .nothing
         case .refused: return .tryAgain
         case .failed: return .nothing
         // The gate closed this one itself before it could learn more, so it takes no answer.
@@ -117,6 +119,10 @@ struct ActivityIssue: Equatable, Sendable {
         switch code {
         case "not_started":
             Reason(text: "Approved, but it never ran. Nothing was sent. Try again to run it now.")
+        case "asks_now":
+            Reason(text: "Your rules now ask you first, so it did not run. Ask for it again, then approve it.")
+        case "closed":
+            Reason(text: "Your rules no longer let this be done, so it was let go. Nothing was done.")
         case "session_unavailable":
             Reason(text: "Your Mac was signed out, so nothing was sent. Sign in there, then try again.")
         case "connector_unavailable":

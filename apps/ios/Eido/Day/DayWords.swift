@@ -23,7 +23,8 @@ enum DayWords {
         _ event: DayEvent, in day: DateInterval, now: Date, zone: TimeZone, locale: Locale = .current
     ) -> String {
         if event.isAllDay || (event.start <= day.start && event.end >= day.end) { return "All day" }
-        let isGoingOn = event.start <= now && now < event.end
+        // One that is only proposed is not going on, whatever the time.
+        let isGoingOn = !event.isProposed && event.start <= now && now < event.end
         guard isGoingOn || event.start < day.start else { return clock(event.start, zone, locale: locale) }
         return "until \(ending(event, in: day, zone: zone, locale: locale))"
     }
@@ -56,7 +57,9 @@ enum DayWords {
     ) -> String {
         let event = row.event
         var parts = [event.name, range(event, in: day, zone: zone, locale: locale)]
-        if event.end <= now, event.start < now {
+        if event.isProposed {
+            parts.append("proposed, waits for you")
+        } else if event.end <= now, event.start < now {
             parts.append("over")
         } else if event.start <= now {
             parts.append("going on now")
@@ -111,6 +114,11 @@ enum DayWords {
         case 2...30: return "due \(day.text(today: today, locale: locale)), in \(away) days"
         default: return "due \(day.text(today: today, locale: locale))"
         }
+    }
+
+    /// "$412.80". Nil when the document gave no amount.
+    static func amount(_ item: DueItem, locale: Locale = .current) -> String? {
+        item.amount.map { DueMoney.text(cents: $0.amountCents, currency: $0.currency, locale: locale) }
     }
 
     /// "Looks paid: $186.00 to RIVERSIDE ELEC on Oct 28". The payee is written as the bank wrote it.

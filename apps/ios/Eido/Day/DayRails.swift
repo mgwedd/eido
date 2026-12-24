@@ -98,7 +98,12 @@ struct EventRail: View {
         ZStack(alignment: .topLeading) {
             TrackLines(count: tracks).stroke(Palette.line, style: .flow)
             ForEach(bars, id: \.eventId) { bar in
-                TrackBar(bar: bar).fill(color)
+                if bar.waits {
+                    TrackBar(bar: bar).fill(Palette.card)
+                    TrackBar(bar: bar).stroke(Palette.waiting, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+                } else {
+                    TrackBar(bar: bar).fill(color)
+                }
             }
         }
     }

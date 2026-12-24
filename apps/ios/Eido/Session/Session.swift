@@ -44,6 +44,7 @@ final class Session {
         voice = VoiceLoop(recognizer: recognizer, synthesizer: synthesizer, ask: ask)
         waiting = WaitingList(gate: gate, sessionRefused: { _ = await refused() })
         chat = ChatModel(ask: ask)
+        ask.onProposed = { [weak self] in self?.changed() }
     }
 
     var approver: Approver { Approver(gate: gate, signer: signer) }

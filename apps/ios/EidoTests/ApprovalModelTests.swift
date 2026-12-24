@@ -11,6 +11,8 @@ final class ApprovalScriptGate: @unchecked Sendable {
         var kind = "email.send"
         var payload = ApprovalScriptGate.mail("a@example.com")
         var injected = false
+        /// What the gate takes for this one. Nil: it does not say.
+        var confirm: String?
     }
 
     static func mail(_ to: String) -> String {
@@ -55,7 +57,7 @@ final class ApprovalScriptGate: @unchecked Sendable {
     private func handle(_ request: URLRequest) throws -> (status: Int, body: Data) {
         guard !isDown else { throw URLError(.notConnectedToInternet) }
         let parts = (request.url?.path ?? "").split(separator: "/").map(String.init)
-        if parts.last == "decision" {
+        if parts.last == "decision" || parts.last == "tap" {
             guard !decisionIsLost else { throw URLError(.networkConnectionLost) }
             return (decision.status, Data(decision.body.utf8))
         }
@@ -71,6 +73,7 @@ final class ApprovalScriptGate: @unchecked Sendable {
             "payloadHash": ApprovalFixture.hash(item.payload), "nonce": "nonce-\(_nonces)", "documentIds": [String](),
         ]
         if item.injected { body["injection"] = ["reasons": ["hidden-characters"]] }
+        if let confirm = item.confirm { body["confirm"] = confirm }
         return (200, try JSONSerialization.data(withJSONObject: body))
     }
 }
@@ -357,13 +360,15 @@ struct ApprovalModelTests {
 struct WaitingQueueTests {
     static func item(
         _ id: String, minutesAgo: Double = 0, kind: String = "email.send", title: String? = nil, subtitle: String? = nil,
-        batch: Bool? = nil, todo: String? = nil, flagged: Bool = false
+        batch: Bool? = nil, todo: String? = nil, flagged: Bool = false, from: String? = nil,
+        event: WaitingItem.Event? = nil
     ) -> WaitingItem {
         let at = ApprovalFixture.clock.now.addingTimeInterval(-minutesAgo * 60)
         return WaitingItem(
             id: id, kind: kind, origin: "task", createdAt: at.formatted(.iso8601), editedFrom: nil, title: title,
-            subtitle: subtitle, rationale: nil, injection: flagged ? InjectionFlag(reasons: ["fence-tag"]) : nil,
-            batchEligible: batch, thingsTodoId: todo)
+            subtitle: subtitle, rationale: nil, rationaleFrom: from,
+            injection: flagged ? InjectionFlag(reasons: ["fence-tag"]) : nil, batchEligible: batch, thingsTodoId: todo,
+            event: event)
     }
 
     @Test("the oldest comes first, and Next goes on from where the owner was")
@@ -390,6 +395,21 @@ struct WaitingQueueTests {
         let plain = Self.item("c", minutesAgo: 5000, kind: "email.archive", subtitle: "From a list")
         #expect(WaitingQueue.name(plain, todo: nil) == "Email \u{00B7} Archive")
         #expect(WaitingQueue.detail(plain, todo: nil, now: now) == "From a list")
+        let asked = Self.item("d", minutesAgo: 5, kind: "things.add_todo", title: "Order rope", from: "gate")
+        #expect(WaitingQueue.detail(asked, todo: nil, now: now)
+            == "Things \u{00B7} Add a to-do \u{00B7} Claude asked \u{00B7} Waiting 5 min")
+    }
+
+    @Test("a row the gate sends is read with who asked and when its event would be")
+    func row() throws {
+        let row = #"""
+            {"id":"a","kind":"apple.event_create","origin":"task","createdAt":"2026-05-01T10:00:00.000Z","title":"Haul out",
+            "rationale":"Claude asked.","rationaleFrom":"gate","confirm":"passkey","payloadHash":"h",
+            "event":{"start":"2026-05-02T10:00:00.000Z","end":"2026-05-02T11:00:00.000Z","allDay":false}}
+            """#
+        let item = try JSONDecoder().decode(WaitingItem.self, from: Data(row.utf8))
+        #expect(item.rationaleFrom == "gate")
+        #expect(item.event == WaitingItem.Event(start: "2026-05-02T10:00:00.000Z", end: "2026-05-02T11:00:00.000Z", allDay: false))
     }
 
     @Test("the title counts what waits and is quiet when nothing does")

@@ -60,7 +60,7 @@ struct RepliesModelTests {
         let t = try Self()
         t.list([t.row(1, drafts: 2)])
         let reply = try await t.first()
-        t.server.answer("/api/core/replies/draft", #"{"intentId":"i-9","tier":"approval","state":"pending","activityHref":"/activity?intent=i-9","created":true,"kind":"email.reply"}"#)
+        t.server.answer("/api/core/replies/draft", #"{"intentId":"i-9","tier":"approval","state":"pending","activityHref":"/?open=done&intent=i-9","created":true,"kind":"email.reply"}"#)
         #expect(await t.model.draft(reply, text: "Yes, Thursday.") == "i-9")
         #expect(try t.bodies() == [["obligationId": 1, "body": "Yes, Thursday.", "send": true]])
         #expect(t.model.standing(reply) == .waits("i-9"))
@@ -72,7 +72,7 @@ struct RepliesModelTests {
         let t = try Self()
         t.list([t.row(1)])
         let reply = try await t.first()
-        t.server.answer("/api/core/replies/draft", #"{"intentId":"i-9","tier":"auto","state":"executed","activityHref":"/activity?intent=i-9","created":true,"kind":"email.draft"}"#)
+        t.server.answer("/api/core/replies/draft", #"{"intentId":"i-9","tier":"auto","state":"executed","activityHref":"/?open=done&intent=i-9","created":true,"kind":"email.draft"}"#)
         #expect(await t.model.draft(reply) == nil)
         #expect(try t.bodies() == [["obligationId": 1]])
         #expect(t.model.standing(reply) == .draftSaved("i-9"))
@@ -83,7 +83,7 @@ struct RepliesModelTests {
         let t = try Self()
         t.list([t.row(1)])
         let reply = try await t.first()
-        t.server.answer("/api/core/replies/draft", #"{"intentId":"i-9","tier":"approval","state":"pending","activityHref":"/activity?intent=i-9","created":true,"kind":"email.draft"}"#)
+        t.server.answer("/api/core/replies/draft", #"{"intentId":"i-9","tier":"approval","state":"pending","activityHref":"/?open=done&intent=i-9","created":true,"kind":"email.draft"}"#)
         _ = await t.model.draft(reply)
         let again = try await t.first()
         #expect(t.model.standing(again) == .open)
@@ -214,6 +214,14 @@ struct ReplyWordsTests {
     func waiting(sent: String, words: String) throws {
         let now = try #require(ISODate.parse("2026-10-18T08:00:00Z"))
         #expect(ReplyWords.waiting(since: sent, now: now, zone: .gmt) == words)
+    }
+
+    @Test("an answer the owner waits for is counted from the message it is to", arguments: [
+        ("2026-10-18T07:00:00Z", "waiting since today"), ("2026-10-14T12:00:00Z", "waiting 4 days"),
+    ])
+    func awaited(sent: String, words: String) throws {
+        let now = try #require(ISODate.parse("2026-10-18T08:00:00Z"))
+        #expect(ReplyWords.awaited(since: sent, now: now, zone: .gmt) == words)
     }
 
     @Test("a mail with no date does not get one")

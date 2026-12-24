@@ -45,7 +45,7 @@ enum VoiceReply {
         guard !store.isLockedByOwner else { return signIn }
         let client = VoiceTurnClient(api: APIClient(origin: origin, transport: transport))
         do {
-            return try await client.ask(String(trimmed.prefix(2000))).spoken
+            return CardLinks.spoken(try await client.ask(String(trimmed.prefix(2000))).spoken)
         } catch APIError.http(status: 401, _), APIError.http(status: 403, _) {
             return signIn
         } catch APIError.unreachable {

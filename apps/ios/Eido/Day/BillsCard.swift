@@ -146,10 +146,15 @@ private struct BillRow: View {
         VStack(alignment: .leading, spacing: 0) {
             if typeSize.isAccessibilitySize || needsRoom {
                 summary
-                actions.padding(.bottom, 8)
+                VStack(alignment: .leading, spacing: 8) {
+                    amount
+                    actions
+                }
+                .padding(.bottom, 8)
             } else {
                 HStack(spacing: 12) {
                     summary
+                    amount
                     actions
                 }
             }
@@ -157,6 +162,14 @@ private struct BillRow: View {
                 Text(problem).font(.subheadline).foregroundStyle(Palette.stopped).padding(.bottom, 8)
             }
             if isOpen { details }
+        }
+    }
+
+    /// What it asks for, as its document says it.
+    @ViewBuilder
+    private var amount: some View {
+        if let amount = DayWords.amount(item) {
+            Text(verbatim: amount).font(.body.weight(.medium).monospacedDigit()).foregroundStyle(Palette.ink)
         }
     }
 
@@ -191,7 +204,7 @@ private struct BillRow: View {
         let who = item.party ?? item.entity.name
         let when: String
         switch mark {
-        case .done?, .undoing?: when = item.looksPaid == nil ? "marked done in eido" : "marked as paid"
+        case .done?, .undoing?: when = item.isPayment ? "marked as paid" : "marked done in eido"
         case .dismissed?: when = "dismissed"
         default: when = DayWords.due(item.day, today: today)
         }
@@ -211,7 +224,7 @@ private struct BillRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Kept open as not paid.").font(.subheadline).foregroundStyle(Palette.muted)
                 HStack(spacing: 8) {
-                    settle("Done", "Mark as done")
+                    settleOpen
                     Button("Undo") { model.undoNotPaid(item) }
                         .buttonStyle(.quiet)
                         .accessibilityLabel("Undo not paid: \(item.action)")
@@ -231,9 +244,14 @@ private struct BillRow: View {
                     }
                 }
             } else {
-                settle("Done", "Mark as done")
+                settleOpen
             }
         }
+    }
+
+    @ViewBuilder
+    private var settleOpen: some View {
+        if item.isPayment { settle("Paid", "Mark as paid") } else { settle("Done", "Mark as done") }
     }
 
     private func settle(_ title: String, _ spoken: String) -> some View {

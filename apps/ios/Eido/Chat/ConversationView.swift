@@ -61,7 +61,7 @@ struct ConversationView: View {
             if latest.earlier > 0 {
                 Button("Show earlier") { limit += 40 }.buttonStyle(.outline)
             }
-            ForEach(latest.turns, id: \.id) { TurnView(turn: $0) }
+            ForEach(latest.turns, id: \.id) { TurnView(turn: $0, session: session) }
             if about?.archived == true {
                 Text("Its documents were put away, so this chat can only be read.")
                     .font(.subheadline)
@@ -87,6 +87,7 @@ struct ConversationView: View {
 
 private struct TurnView: View {
     let turn: Conversation.Turn
+    let session: Session
 
     var body: some View {
         switch turn.role {
@@ -103,8 +104,7 @@ private struct TurnView: View {
     }
 
     private var text: some View {
-        Text(verbatim: turn.text)
-            .foregroundStyle(Palette.ink)
+        AnswerText(turn.text, session: session)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
     }

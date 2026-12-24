@@ -260,7 +260,7 @@ enum CleanText {
 
     // MARK: Words on the card
 
-    static let stops: [String] = ["numbers", "private matters", "contacts", "amounts", "people", "dates"]
+    static let stops: [String] = ["numbers", "private matters", "contacts", "amounts", "people", "places, dates"]
 
     /// What is hidden at a place on the dial, in words.
     static func hidden(at dial: Double) -> String {

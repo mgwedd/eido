@@ -14,9 +14,9 @@ enum DemoClean {
     struct State {
         struct Share {
             let savedAt: Date
-            var expiresAt: Date
+            let expiresAt: Date
             /// By number: the kind and the real words.
-            var items: [Int: (type: String, value: String)]
+            let items: [Int: (type: String, value: String)]
         }
 
         var shares: [String: Share]
@@ -38,10 +38,11 @@ enum DemoClean {
         if request.matches("POST", "/api/gate/clean/save") { return save(request.body, &world) }
         if request.matches("GET", "/api/gate/clean/saved") { return list(world.clean) }
         if request.matches("POST", "/api/gate/clean/delete") {
-            guard let letters = request.body["letters"]?.string, let share = world.clean.shares[letters]
-            else { return .refuse(404, "not_found") }
-            world.clean.shares[letters] = nil
-            world.clean.gone[letters] = (share.savedAt, world.now)
+            guard let letters = request.body["letters"]?.string else { return .refuse(400, "invalid_request") }
+            // One that is gone already is no error, as on the Mac.
+            if let share = world.clean.shares.removeValue(forKey: letters) {
+                world.clean.gone[letters] = (share.savedAt, world.now)
+            }
             return list(world.clean)
         }
         if request.matches("POST", "/api/gate/clean/restore") { return restore(request.body, world.clean) }
@@ -174,10 +175,10 @@ enum DemoClean {
         guard let letters = body["letters"]?.string, let days = body["days"]?.number else { return .refuse(400, "invalid_request") }
         guard world.clean.gone[letters] == nil else { return .refuse(409, "clean_letters_taken") }
         guard world.clean.shares[letters] != nil || world.clean.shares.count < 100 else { return .refuse(409, "clean_full") }
-        var share = world.clean.shares[letters] ?? State.Share(savedAt: world.now, expiresAt: world.now, items: [:])
-        share.expiresAt = world.now.addingTimeInterval(days * 86_400)
-        share.items.merge(items(body["items"])) { _, last in last }
-        world.clean.shares[letters] = share
+        var held = world.clean.shares[letters]?.items ?? [:]
+        held.merge(items(body["items"])) { _, last in last }
+        world.clean.shares[letters] = State.Share(
+            savedAt: world.now, expiresAt: world.now.addingTimeInterval(days * 86_400), items: held)
         return list(world.clean)
     }
 

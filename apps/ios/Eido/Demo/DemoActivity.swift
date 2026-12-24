@@ -39,6 +39,8 @@ enum DemoActivity {
         fileprivate var steps: [String: [Step]] = [:]
         fileprivate var stopped: [Stopped] = []
         fileprivate var proposals = 0
+        /// The proposal made from what was approved of an altered change, by the id of that change.
+        fileprivate var resends: [String: String] = [:]
 
         init(now: Date) {
             for days in stride(from: 14, through: 3, by: -1) { quietDay(now.addingTimeInterval(TimeInterval(-days) * 86_400), days) }
@@ -182,11 +184,12 @@ enum DemoActivity {
             return .ok(["ok": true, "rows": .number(Double(world.activity.rows.count))])
         }
         if request.matches("GET", "/api/gate/executions/not-run") {
-            return .ok(["items": .array(world.activity.stopped.reversed().map(item))])
+            return .ok(["items": .array(open(world).reversed().map(item))])
         }
         if request.matches("GET", "/api/gate/approvals/*/history") { return history(request.path[3], world.activity) }
-        if request.matches("GET", "/api/gate/approvals/*/kept") { return kept(request.path[3], world) }
-        if request.matches("POST", "/api/gate/approvals/*/again") { return again(request.path[3], &world) }
+        if request.matches("GET", "/api/gate/executions/*/altered") { return altered(request.path[3], world) }
+        if request.matches("POST", "/api/gate/executions/*/altered/resend") { return resend(request.path[3], &world) }
+        if request.matches("POST", "/api/gate/executions/*/altered/discard") { return discard(request.path[3], &world) }
         if request.matches("POST", "/api/gate/executions/*/undo") { return undo(request.path[3], &world) }
         if request.matches("POST", "/api/gate/executions/*/retry") { return retry(request.path[3], &world) }
         if request.matches("POST", "/api/gate/executions/*/discard-draft") { return discardDraft(request.path[3], &world) }
@@ -262,65 +265,86 @@ enum DemoActivity {
     }
 
     private static func resolve(_ id: String, happened: Bool, _ world: inout DemoWorld) -> DemoReply {
-        guard let item = world.activity.stopped.first(where: { $0.id == id && $0.outcome != "refused" })
+        guard let item = world.activity.stopped.first(where: { $0.id == id && $0.outcome == "unknown" })
         else { return .refuse(409, "outcome_not_unknown") }
-        settle(item, happened: happened, &world)
-        return .ok(["id": .string(id), "state": happened ? "executed" : "failed"])
-    }
-
-    private static func settle(_ item: State.Stopped, happened: Bool, _ world: inout DemoWorld) {
         world.activity.stopped.removeAll { $0.id == item.id }
         world.activity.step(
-            item.id, from: item.outcome == "failed" ? "failed" : "approved", to: happened ? "executed" : "failed",
+            item.id, from: "approved", to: happened ? "executed" : "failed",
             "approver", "you", happened ? "You said that it went through" : "You said that it did not go through",
             title: item.title, at: Date(),
             reason: happened ? "owner_resolved_happened" : "owner_resolved_not_happened")
+        return .ok(["id": .string(id), "state": happened ? "executed" : "failed"])
     }
 
     // MARK: The altered email
 
-    private static func kept(_ id: String, _ world: DemoWorld) -> DemoReply {
-        guard let item = world.activity.stopped.first(where: { $0.id == id && $0.code == "hash_mismatch" })
-        else { return .refuse(404, "not_found") }
-        let approved = marinaEmail(price: "$412.80")
-        return .ok([
-            "intentId": .string(id), "kind": .string(item.kind), "state": "failed", "approved": .string(approved),
-            "approvedHash": .string(ApprovalChallenge.hash(of: approved)),
-            "current": .string(marinaEmail(price: "$912.80")), "happenedAt": demoStamp(item.at),
-        ])
+    /// What did not run and is not settled. An altered change is settled once what was approved of it
+    /// was put up again and decided.
+    private static func open(_ world: DemoWorld) -> [State.Stopped] {
+        world.activity.stopped.filter { item in
+            guard let next = world.activity.resends[item.id] else { return true }
+            return world.approvals.waiting.contains { $0.id == next }
+        }
     }
 
-    /// A new proposal from the approved copy.
-    private static func again(_ id: String, _ world: inout DemoWorld) -> DemoReply {
-        guard let item = world.activity.stopped.first(where: { $0.id == id && $0.code == "hash_mismatch" })
-        else { return .refuse(404, "not_found") }
-        settle(item, happened: false, &world)
-        return .ok(propose("\(id)-again", kind: item.kind, payload: marinaEmail(price: "$412.80"), &world))
+    private static func stoppedAsAltered(_ id: String, _ world: DemoWorld) -> State.Stopped? {
+        open(world).first { $0.id == id && $0.code == "hash_mismatch" }
+    }
+
+    private static func altered(_ id: String, _ world: DemoWorld) -> DemoReply {
+        guard let item = stoppedAsAltered(id, world) else { return .refuse(409, "already_decided") }
+        var reply: [String: JSONValue] = [
+            "id": .string(id), "kind": .string(item.kind), "approvedAt": demoStamp(item.at.addingTimeInterval(-1)),
+            "stoppedAt": demoStamp(item.at),
+            "approved": ["payload": .string(marinaEmail(price: "$412.80")), "cut": false],
+            "became": ["payload": .string(marinaEmail(price: "$912.80")), "cut": false], "resend": "available",
+        ]
+        if let next = world.activity.resends[id] {
+            reply["resend"] = "resent"
+            reply["next"] = ["id": .string(next), "state": "pending"]
+        }
+        return .ok(.object(reply))
+    }
+
+    /// What was approved, up for a new approval. Asking again answers with the same proposal.
+    private static func resend(_ id: String, _ world: inout DemoWorld) -> DemoReply {
+        guard let item = stoppedAsAltered(id, world) else { return .refuse(409, "already_decided") }
+        if let next = world.activity.resends[id], let waits = world.approvals.waiting.first(where: { $0.id == next }) {
+            return .ok(DemoApprovals.prepare(waits, &world))
+        }
+        let made = propose("\(id)-again", kind: item.kind, payload: marinaEmail(price: "$412.80"), signed: true, &world)
+        world.activity.resends[id] = made.id
+        return .ok(DemoApprovals.prepare(made, &world))
+    }
+
+    private static func discard(_ id: String, _ world: inout DemoWorld) -> DemoReply {
+        guard let item = stoppedAsAltered(id, world) else { return .refuse(409, "already_decided") }
+        if let next = world.activity.resends[id] { world.approvals.waiting.removeAll { $0.id == next } }
+        world.activity.stopped.removeAll { $0.id == id }
+        world.activity.write("altered.discarded", id, "approver", "you", title: item.title, at: Date())
+        world.activity.steps[id, default: []].append(
+            State.Step(at: Date(), from: "failed", to: "failed", actor: "approver", reason: "altered_discarded"))
+        return .ok(["id": .string(id), "discarded": true])
     }
 
     /// Moving the draft to the trash is a change of its own, so it waits for Sam too.
     private static func discardDraft(_ id: String, _ world: inout DemoWorld) -> DemoReply {
         guard id == "demo-draft" else { return .refuse(409, "unavailable") }
         let payload = #"{"args":{"messageIds":["demo-draft-message"]},"connector":"gmail","kind":"email.trash"}"#
-        let made = propose("\(id)-discard", kind: "email.trash", payload: payload, &world)
-        return .ok(["id": made["intentId"] ?? "", "tier": "approval", "state": "pending"])
+        let made = propose("\(id)-discard", kind: "email.trash", payload: payload, signed: false, &world)
+        return .ok(["id": .string(made.id), "tier": "approval", "state": "pending"])
     }
 
-    /// A proposal that waits for Sam, prepared as the gate prepares one.
+    /// A proposal that waits for Sam. `signed` when a tap is never enough for it, whatever its kind.
     private static func propose(
-        _ name: String, kind: String, payload: String, _ world: inout DemoWorld
-    ) -> JSONValue {
+        _ name: String, kind: String, payload: String, signed: Bool, _ world: inout DemoWorld
+    ) -> DemoApprovals.Proposal {
         world.activity.proposals += 1
-        let id = "\(name)-\(world.activity.proposals)"
-        world.approvals.waiting.append(
-            DemoApprovals.Proposal(id: id, kind: kind, payload: payload, createdAt: Date()))
-        let nonce = Data(repeating: UInt8(truncatingIfNeeded: world.activity.proposals), count: 32)
-        return [
-            "intentId": .string(id), "kind": .string(kind), "origin": "reactive",
-            "state": "pending", "payload": .string(payload),
-            "payloadHash": .string(ApprovalChallenge.hash(of: payload)), "nonce": .string(Base64URL.encode(nonce)),
-            "documentIds": [],
-        ]
+        let made = DemoApprovals.Proposal(
+            id: "\(name)-\(world.activity.proposals)", kind: kind, payload: payload, createdAt: Date(),
+            isAlwaysSigned: signed)
+        world.approvals.waiting.append(made)
+        return made
     }
 
     /// The email as the gate stores it: canonical JSON, its keys in order.

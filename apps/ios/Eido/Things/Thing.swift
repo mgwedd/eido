@@ -33,43 +33,47 @@ struct Thing: Identifiable, Sendable {
 
     static let all: [Thing] = [
         Thing(kind: .day, title: "My day", group: .now, symbol: "sun.max",
-              phrases: ["my day", "today", "what's today", "what's on today", "what's my day", "my schedule"],
-              words: "calendar schedule events morning brief", opensFull: true),
+              phrases: ["my day", "today", "what's today", "what's on today", "how's my day", "show my day",
+                        "what does my day look like"],
+              words: "today brief calendar schedule events morning", opensFull: true),
         Thing(kind: .waiting, title: "Waiting for you", group: .now, symbol: "tray",
-              phrases: ["what's waiting", "waiting", "waiting for me", "what needs me", "approvals", "queue"],
-              words: "approve approvals queue pending needs"),
+              phrases: ["what's waiting", "what's waiting for me", "what needs me", "what needs my approval", "approvals",
+                        "queue", "show the queue", "open the queue"],
+              words: "queue approvals approve pending needs"),
         Thing(kind: .bills, title: "Bills and dates", group: .now, symbol: "dollarsign.circle",
-              phrases: ["bills", "my bills", "what's due", "due soon", "bills and dates"],
-              words: "due pay owe obligations deadline"),
+              phrases: ["bills", "my bills", "show my bills", "bills and dates", "what's due", "what do i owe", "ledger"],
+              words: "ledger due obligations pay owe deadlines"),
         Thing(kind: .replies, title: "Replies you owe", group: .now, symbol: "arrowshape.turn.up.left",
-              phrases: ["replies", "who do i owe a reply", "replies i owe"],
-              words: "answer respond mail"),
+              phrases: ["replies", "replies i owe", "who do i owe a reply", "who is waiting for a reply",
+                        "who needs a reply"],
+              words: "respond answer owed mail email texts write"),
         Thing(kind: .documents, title: "Documents", group: .find, symbol: "doc.text",
-              phrases: ["documents", "my documents", "files", "my files"],
-              words: "files search pdf collections"),
+              phrases: ["documents", "my documents", "show my documents", "files"],
+              words: "files search upload lease"),
         Thing(kind: .money, title: "Money", group: .find, symbol: "banknote",
-              phrases: ["money", "transactions", "my transactions", "spending"],
+              phrases: ["money", "transactions", "show my transactions"],
               words: "transactions bank spending"),
         Thing(kind: .done, title: "What eido did", group: .find, symbol: "clock.arrow.circlepath",
-              phrases: ["what eido did", "activity", "history", "what did eido do", "what did you do"],
-              words: "activity log undo history blocked failed", opensFull: true),
+              phrases: ["what did you do", "what have you done", "what eido did", "activity", "history"],
+              words: "activity log undo history audit", opensFull: true),
         Thing(kind: .chats, title: "Past chats", group: .find, symbol: "bubble.left.and.bubble.right",
-              phrases: ["past chats", "my chats", "old chats"],
-              words: "conversations search threads"),
+              phrases: ["past chats", "search conversations", "search past chats"],
+              words: "conversations threads search questions"),
         Thing(kind: .clean, title: "Clean a text", group: .change, symbol: "eraser",
               phrases: ["clean a text", "clean this", "clean text", "clean before i share"],
               words: "redact hide share private cleaner", opensFull: true),
         Thing(kind: .connections, title: "Connections", group: .change, symbol: "point.3.connected.trianglepath.dotted",
-              phrases: ["connections", "connectors", "my connections"],
-              words: "gmail drive things calendar proton messages bank sign in sync", opensFull: true),
+              phrases: ["connections", "connectors", "show my connections"],
+              words: "connectors gmail calendar things bank sync sign in", opensFull: true),
         Thing(kind: .you, title: "You and your accounts", group: .settings, symbol: "person",
-              phrases: ["you and your accounts", "my accounts", "my profile"],
-              words: "name sign-off time zone business profile accounts"),
+              phrases: ["profile", "my profile", "my accounts"],
+              words: "profile name sign-off time zone business"),
         Thing(kind: .devices, title: "Passkeys and devices", group: .settings, symbol: "iphone",
-              phrases: ["devices", "passkeys", "my devices", "passkeys and devices"],
-              words: "phone remove revoke face id"),
+              phrases: ["devices", "passkeys", "my devices", "add my phone"],
+              words: "enroll phone revoke code"),
+        // The web's card also lists keyboard shortcuts, which an iPhone has none of.
         Thing(kind: .look, title: "Look and alerts", group: .settings, symbol: "paintpalette",
-              phrases: ["settings", "look", "alerts", "notifications", "look and alerts"],
+              phrases: ["settings", "notifications", "alerts", "theme"],
               words: "theme dark light notifications settings"),
         Thing(kind: .setup, title: "Set up eido", group: .settings, symbol: "checklist",
               phrases: ["set up eido", "set up", "setup", "finish setup", "what's left to set up"],
@@ -78,11 +82,11 @@ struct Thing: Identifiable, Sendable {
               phrases: ["update eido", "update", "updates", "is there an update", "what's new"],
               words: "new version install upgrade", opensFull: true),
         Thing(kind: .health, title: "Is eido healthy", group: .settings, symbol: "waveform.path.ecg",
-              phrases: ["health", "status", "is eido healthy", "is eido ok"],
-              words: "status doctor problems backup record running"),
+              phrases: ["is eido healthy", "status", "health", "is everything working"],
+              words: "status backups restart version start stop doctor problems record"),
         Thing(kind: .recovery, title: "Recovery", group: .settings, symbol: "lifepreserver",
               phrases: ["recovery", "recovery key"],
-              words: "recovery key lost cancel"),
+              words: "lost passkey key cancel"),
     ]
 
     static func of(_ kind: ThingKind) -> Thing? { all.first { $0.kind == kind } }
@@ -91,25 +95,26 @@ struct Thing: Identifiable, Sendable {
     static func matching(_ message: String) -> Thing? {
         let said = plain(message)
         guard !said.isEmpty else { return nil }
-        return all.first { $0.phrases.contains(said) || plain($0.title) == said }
+        return all.first { thing in plain(thing.title) == said || thing.phrases.contains { plain($0) == said } }
     }
 
-    /// The things the Everything list shows for `query`, in order. An empty query shows all.
+    /// The things the Everything list shows for `query`, in order: every word has to be in the title,
+    /// a phrase or the words. An empty query shows all.
     static func search(_ query: String) -> [Thing] {
         let words = plain(query).split(separator: " ")
         guard !words.isEmpty else { return all }
         return all.filter { thing in
-            let text = plain("\(thing.title) \(thing.words) \(thing.phrases.joined(separator: " "))").split(separator: " ")
-            return words.allSatisfy { word in text.contains { $0.hasPrefix(word) } }
+            let text = plain(([thing.title] + thing.phrases + [thing.words]).joined(separator: " "))
+            return words.allSatisfy { text.contains($0) }
         }
     }
 
-    /// Lower case, straight apostrophes, single spaces, and no mark at the end.
+    /// A message as phrases are compared: case, punctuation, courtesy and eido's name do not count.
     private static func plain(_ text: String) -> String {
-        text.lowercased()
-            .replacingOccurrences(of: "\u{2019}", with: "'")
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "?!. "))
+        let letters = text.lowercased().filter { $0 != "'" && $0 != "\u{2019}" }
+        var words = letters.split { !$0.isLetter && !$0.isNumber }
+        if words.count > 1, let last = words.last, last == "please" || last == "eido" { words.removeLast() }
+        return words.joined(separator: " ")
     }
 }
 

@@ -50,12 +50,30 @@ final class AskModel {
         case failed
     }
 
+    /// A question that was a request for a change, and where it stands.
+    struct Request: Equatable {
+        enum Step: Equatable {
+            case sending
+            case answered(ProposalResult)
+            case failed(String)
+        }
+
+        var step: Step
+        /// What the owner picked so far, so a request that core asks about twice keeps both.
+        var connector: String?
+        var picks = ProposalPicks()
+    }
+
     struct Entry: Identifiable, Equatable {
         let id = UUID()
         let question: String
         var state: State
         /// The state of each follow-up of an answered turn, by its position in the answer.
         var proposals: [Int: Proposal] = [:]
+        /// Set when the answer says what came of a request.
+        var request: Request?
+        /// What the search found, shown while the answer is on its way.
+        var found: [AskFoundItem] = []
         /// The owner said it and did not type it.
         var isSpoken = false
     }
@@ -65,7 +83,11 @@ final class AskModel {
 
     private let core: CoreClient
     private let onRefused: () async -> Bool
+    /// Called when a request may have put something in line.
+    @ObservationIgnored var onProposed: (@MainActor () -> Void)?
     private var task: Task<Void, Never>?
+    /// The name of the question on its way.
+    private var askId: String?
     /// The restored thread, which later questions continue. Nil: core's default thread.
     private var threadId: String?
     private var restoreStarted = false
@@ -192,13 +214,16 @@ final class AskModel {
     func retry(_ id: Entry.ID) {
         guard !isPending, let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].state = .pending
+        entries[index].found = []
         run(id)
     }
 
-    /// Stops waiting for the pending answer and takes the question back out of the thread.
+    /// Stops the pending question, here and on the Mac, and takes it back out of the thread.
     func cancel() {
+        if isPending, let askId { Task { [core] in await core.stopAsk(askId) } }
         task?.cancel()
         task = nil
+        askId = nil
         entries.removeAll { $0.state.isWorking }
     }
 
@@ -216,12 +241,15 @@ final class AskModel {
     private func run(_ id: Entry.ID) {
         guard let entry = entries.first(where: { $0.id == id }) else { return }
         let threadId = threadId
+        let askId = UUID().uuidString.lowercased()
+        self.askId = askId
         task = Task { [core] in
             let state: State
             do {
                 let answer = try await core.ask(
-                    entry.question, conversationId: threadId, spoken: entry.isSpoken
-                ) { [weak self] text in self?.append(text, to: id) }
+                    entry.question, conversationId: threadId, spoken: entry.isSpoken, askId: askId,
+                    onText: { [weak self] text in self?.append(text, to: id) },
+                    onFound: { [weak self] items in self?.show(items, for: id) })
                 state = .answered(answer)
             } catch is CancellationError {
                 return
@@ -237,6 +265,84 @@ final class AskModel {
             }
             guard !Task.isCancelled, let index = entries.firstIndex(where: { $0.id == id }) else { return }
             entries[index].state = state
+            entries[index].found = []
+            if case .answered(let answer) = state, let result = answer.proposalResult {
+                entries[index].request = Request(step: .answered(result))
+                if !result.intents.isEmpty { onProposed?() }
+            }
         }
+    }
+
+    private func show(_ items: [AskFoundItem], for id: Entry.ID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }), entries[index].state.isWorking else { return }
+        entries[index].found = items
+    }
+
+    // MARK: Requests
+
+    /// Answers core's question about a request, by sending the request again with the pick.
+    func choose(_ id: Entry.ID, _ value: String) async {
+        guard let entry = entries.first(where: { $0.id == id }), var request = entry.request,
+              case .answered(let result) = request.step, let asked = ProposalQuestion(result)
+        else { return }
+        switch asked.target {
+        case .connector: request.connector = value
+        case .appleCalendar: request.picks.appleCalendar = value
+        case .appleReminderList: request.picks.appleReminderList = value
+        case .thingsList: request.picks.thingsList = value
+        }
+        let body = ProposalRequestBody(
+            text: entry.question, connector: request.connector, picks: request.picks.isEmpty ? nil : request.picks)
+        await carryOut(id, request) { core in try await core.requestProposals(body) }
+    }
+
+    /// Proposes the owner's words as a to-do in Things, with no model reading them.
+    func keepAsTodo(_ id: Entry.ID) async {
+        guard let entry = entries.first(where: { $0.id == id }), let request = entry.request,
+              case .answered(let result) = request.step, ProposalWords.nothing(result) != nil
+        else { return }
+        let todo = Self.todoAsWritten(entry.question)
+        await carryOut(id, request) { core in
+            let made = try await core.propose(["kind": "things.add_todo", "args": todo])
+            let intent = ProposalResult.Intent(
+                intentId: made.id, kind: "things.add_todo", title: todo["title"]?.string, state: made.state, reason: nil)
+            return ProposalResult(status: "proposed", intents: [intent], reason: nil, connectors: nil, choice: nil)
+        }
+    }
+
+    /// The first line is the title and the rest are the notes. A first line too long for a title is
+    /// cut there and kept whole in the notes.
+    static func todoAsWritten(_ text: String) -> JSONValue {
+        let most = 500
+        let written = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = String(written.prefix { !$0.isNewline }).trimmingCharacters(in: .whitespaces)
+        let rest = written.drop { !$0.isNewline }.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The gate counts a title in UTF-16 units, as JavaScript does.
+        let isLong = first.utf16.count > most
+        var title = first
+        while title.utf16.count > most { title.removeLast() }
+        let notes = isLong ? written : rest
+        return notes.isEmpty
+            ? ["title": .string(title)] : ["title": .string(title), "notes": .string(notes)]
+    }
+
+    private func carryOut(
+        _ id: Entry.ID, _ request: Request, _ step: @MainActor (CoreClient) async throws -> ProposalResult
+    ) async {
+        set(id, request, .sending)
+        do {
+            set(id, request, .answered(try await step(core)))
+        } catch {
+            if LoadProblem(error) == .refused { _ = await onRefused() }
+            set(id, request, .failed(ProposalWords.failure(error)))
+        }
+        onProposed?()
+    }
+
+    private func set(_ id: Entry.ID, _ request: Request, _ step: Request.Step) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        var request = request
+        request.step = step
+        entries[index].request = request
     }
 }

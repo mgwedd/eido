@@ -72,6 +72,8 @@ struct ApprovalDemoTests {
         #expect(BatchRules.eligible(items).map(\.id) == ["demo-todo", "demo-todo-2"])
         model.choose(BatchRules.all(items, todos: [:]))
         await model.read(items)
+        // eido can undo both and nobody else is told, so a tap is enough.
+        #expect(!model.needsFace)
         await model.approve()
         guard case .done(_, let results) = model.phase else {
             Issue.record("the phase is \(model.phase)")
@@ -80,6 +82,33 @@ struct ApprovalDemoTests {
         #expect(results.map(\.execution) == ["executed", "executed"])
         let left = try await t.gate.waitingApprovals()
         #expect(left.count == 4)
+    }
+
+    @Test("a tap for what has to be signed approves none of them")
+    func tapRefused() async throws {
+        let t = Self()
+        let todo = try await t.approver.prepare("demo-todo")
+        let email = try await t.approver.prepare("demo-email")
+        let body = BatchTapBody(items: [todo, email].map {
+            BatchTapBody.Item(intentId: $0.intentId, payloadHash: $0.payloadHash)
+        })
+        await #expect(throws: BatchProblem.refused(reason: "ineligible", intentId: "demo-email")) {
+            try await t.gate.tap(body)
+        }
+        let left = try await t.gate.waitingApprovals()
+        #expect(left.count == 6)
+    }
+
+    @Test("a to-do asked for in the chat is proposed, and waits")
+    func askedFor() async throws {
+        let t = Self()
+        let answer = try await t.core.ask("Add order dock lines", onText: { _ in })
+        let intent = try #require(answer.proposalResult?.intents.first)
+        #expect(intent.state == "pending")
+        let approval = try await t.approver.prepare(intent.intentId)
+        #expect(approval.args["title"]?.string == "Order dock lines")
+        let left = try await t.gate.waitingApprovals()
+        #expect(left.contains { $0.id == intent.intentId })
     }
 
     @Test("the demo names the to-do and the documents its proposals mention")

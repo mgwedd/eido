@@ -89,22 +89,26 @@ struct ActivityComparisonTests {
         #expect(alone.map(\.text) == ["start \u{2026} "])
     }
 
-    // MARK: The kept copy
+    // MARK: An altered change
 
     private static let approved =
         #"{"args":{"body":"The price is $412.80 a month.","subject":"Slip 22","to":["office@example.com"]},"connector":"gmail","kind":"email.send"}"#
 
-    private func kept(_ approved: String = Self.approved, hashOf: String? = nil, current: String?) -> ActivityKept {
-        let hash = SHA256.hash(data: Data((hashOf ?? approved).utf8)).map { String(format: "%02x", $0) }.joined()
-        return ActivityKept(
-            intentId: "a", kind: "email.send", approved: approved, approvedHash: hash, current: current)
+    private func altered(
+        _ approved: String? = Self.approved, cut: Bool = false, became: String, resend: String = "available",
+        next: ActivityAltered.Next? = nil
+    ) -> AlteredCopy {
+        AlteredCopy(ActivityAltered(
+            id: "a", kind: "email.send", approvedAt: "2026-05-01T09:00:00.000Z", stoppedAt: "2026-05-01T10:00:00.000Z",
+            approved: approved.map { ActivityAltered.Payload(payload: $0, cut: cut) },
+            became: ActivityAltered.Payload(payload: became, cut: false), resend: resend, next: next))
     }
 
     @Test("a changed recipient comes before a changed text, and is said in words")
-    func recipient() throws {
+    func recipient() {
         let current = Self.approved.replacingOccurrences(of: "office@example.com", with: "eve@example.org")
             .replacingOccurrences(of: "412.80", with: "912.80")
-        let copy = try #require(KeptCopy(kept(current: current)))
+        let copy = altered(became: current)
         let changed = copy.fields.filter(\.isChanged)
         #expect(changed.map(\.label) == ["To", "Message"])
         #expect(changed.map(\.spokenChange) == [
@@ -115,35 +119,68 @@ struct ActivityComparisonTests {
     }
 
     @Test("a hidden copy that was added is found, and nothing else is")
-    func addedField() throws {
+    func addedField() {
         let current = Self.approved.replacingOccurrences(of: #"{"args":{"#, with: #"{"args":{"bcc":["eve@example.org"],"#)
-        let changed = try #require(KeptCopy(kept(current: current))).fields.filter(\.isChanged)
+        let changed = altered(became: current).fields.filter(\.isChanged)
         #expect(changed.map(\.label) == ["Bcc"])
         #expect(changed.first?.was == nil)
         #expect(changed.first?.spokenChange == "Bcc was added: eve@example.org")
     }
 
     @Test("a value that only changed its type is still a change")
-    func type() throws {
+    func type() {
         let current = Self.approved.replacingOccurrences(of: #""Slip 22""#, with: #"["Slip 22"]"#)
-        let changed = try #require(KeptCopy(kept(current: current))).fields.filter(\.isChanged)
+        let changed = altered(became: current).fields.filter(\.isChanged)
         #expect(changed.map(\.label) == ["Subject"])
     }
 
-    @Test("a copy that is not the one approved is not shown")
-    func wrongHash() {
-        #expect(KeptCopy(kept(hashOf: "something else", current: Self.approved)) == nil)
-        #expect(KeptCopy(kept(#"{"args":{},"args":{},"kind":"email.send"}"#, current: nil)) == nil)
-        #expect(KeptCopy(kept(#"{"args":{},"kind":"email.trash"}"#, current: nil)) == nil)
+    @Test("what it became may be anything, and then no field claims to have changed", arguments: [
+        "", "{\"args\":", "[1,2]", "paid in full", #"{"args":{},"args":{},"kind":"email.send"}"#,
+    ])
+    func unreadable(became: String) {
+        let copy = altered(became: became)
+        #expect(copy.current == nil)
+        #expect(copy.fields.contains { $0.label == "To" && $0.was == "office@example.com" })
+        #expect(!copy.fields.contains { $0.isChanged })
+        #expect(copy.name == "Email to office@example.com")
     }
 
-    @Test("when what it says now can't be read, no field claims to have changed")
-    func unreadable() throws {
-        for current in [nil, "{\"args\":"] {
-            let copy = try #require(KeptCopy(kept(current: current)))
-            #expect(copy.current == nil)
-            #expect(copy.fields.contains { $0.label == "To" && $0.was == "office@example.com" })
-            #expect(!copy.fields.contains { $0.isChanged })
-        }
+    @Test("with no copy of what was approved, what it became stands alone and names nothing")
+    func noCopy() {
+        let copy = altered(nil, became: Self.approved, resend: "no_copy")
+        #expect(copy.name == nil)
+        #expect(copy.recipients.isEmpty)
+        #expect(copy.approvedHash == nil)
+        #expect(!copy.altered.canResend)
+        #expect(copy.fields.contains { $0.label == "To" })
+        #expect(!copy.fields.contains { $0.isChanged })
+        #expect(copy.outcome == "Nothing was sent. eido has no copy of what you approved. Ask for it again if you still want it.")
+    }
+
+    @Test("only the start of a long one is never read as the whole of it")
+    func cut() {
+        let copy = altered(String(Self.approved.prefix(60)), cut: true, became: Self.approved)
+        #expect(copy.approved == nil)
+        #expect(copy.approvedHash == nil)
+        #expect(copy.name == nil)
+        #expect(!copy.isIntact)
+    }
+
+    @Test("the hash shown is worked out from the approved text here")
+    func hash() {
+        let own = SHA256.hash(data: Data(Self.approved.utf8)).map { String(format: "%02x", $0) }.joined()
+        #expect(altered(became: "x").approvedHash == own)
+    }
+
+    @Test("what can be done follows what the Mac says about putting it up again", arguments: [
+        ("available", nil as String?, true, false), ("resent", "pending", true, false), ("resent", "rejected", false, true),
+        ("already_again", nil, false, false), ("may_have_run", nil, false, false), ("a_new_word", nil, false, false),
+    ])
+    func resend(word: String, next: String?, canResend: Bool, isSettled: Bool) {
+        let copy = altered(became: "x", resend: word, next: next.map { ActivityAltered.Next(id: "b", state: $0) })
+        #expect(copy.altered.canResend == canResend)
+        #expect(copy.isSettled == isSettled)
+        // One that may have gone out never says that nothing was sent.
+        #expect(copy.outcome.contains("Nothing was sent.") == (word != "may_have_run"))
     }
 }

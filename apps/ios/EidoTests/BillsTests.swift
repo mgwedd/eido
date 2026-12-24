@@ -176,6 +176,21 @@ struct BillsModelTests {
         #expect(model.rows.map(\.id) == [1])
     }
 
+    @Test("the amount a document asks for is shown, and makes it something to pay")
+    func amount() async throws {
+        let server = FakeBills([1: "open", 2: "open"], extra: [
+            1: #""party":"Harbor Marina","dueAt":"2026-10-28","direction":null,"amount":{"amountCents":41280,"currency":"USD"}"#,
+        ])
+        let model = try model(server)
+        await model.list.refresh()
+        let bill = try item(model, 1)
+        let date = try item(model, 2)
+        #expect(DayWords.amount(bill, locale: Locale(identifier: "en_US")) == "$412.80")
+        #expect(bill.isPayment)
+        #expect(DayWords.amount(date) == nil)
+        #expect(!date.isPayment)
+    }
+
     @Test("\"not paid\" takes the hint away and changes nothing on the Mac")
     func notPaid() async throws {
         let server = FakeBills([1: "open"], extra: [

@@ -130,7 +130,7 @@ struct CleanTextTests {
     @Test("the dial says what it hides at each stop", arguments: [
         (0.0, "Passwords only"), (49, "Passwords only"), (100, "Passwords, numbers"),
         (300, "Passwords, numbers, private matters, contacts"),
-        (600, "Passwords, numbers, private matters, contacts, amounts, people, dates"),
+        (600, "Passwords, numbers, private matters, contacts, amounts, people, places, dates"),
     ])
     func dialWords(dial: Double, words: String) {
         #expect(CleanText.hidden(at: dial) == words)

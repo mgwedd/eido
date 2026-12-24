@@ -21,6 +21,8 @@ enum DayLayout {
         let reach: Double
         let begins: Bool
         let ends: Bool
+        /// It is only proposed, so it is drawn dashed.
+        var waits = false
     }
 
     /// One event's row. Its bar begins at the top of it.
@@ -65,6 +67,9 @@ enum DayLayout {
         let event: DayEvent
         let start: Date
         let end: Date
+
+        /// One that may fold away with its neighbours. A proposed one waits for an answer.
+        var isShort: Bool { end.timeIntervalSince(start) <= DayLayout.shortEvent && !event.isProposed }
 
         /// Two that begin together are at once, even when one of them has no length.
         func overlaps(_ other: Slot) -> Bool {
@@ -125,9 +130,7 @@ enum DayLayout {
         var length = 0
         var end: Date?
         for cluster in clusters[start...] {
-            guard cluster.count == 1, let slot = cluster.first,
-                  slot.end.timeIntervalSince(slot.start) <= shortEvent
-            else { break }
+            guard cluster.count == 1, let slot = cluster.first, slot.isShort else { break }
             if let end, slot.start.timeIntervalSince(end) > shortGap { break }
             end = slot.end
             length += 1
@@ -160,7 +163,7 @@ enum DayLayout {
                 guard begins || held.slot.end > from else { return nil }
                 return Bar(
                     track: held.track, eventId: held.slot.event.id, reach: reach(held.slot.end, from: from, to: to),
-                    begins: begins, ends: held.slot.end <= to)
+                    begins: begins, ends: held.slot.end <= to, waits: held.slot.event.isProposed)
             }
             return Row(event: placed[index].slot.event, bars: bars, overlaps: names(placed[index].slot, in: slots))
         }

@@ -77,7 +77,8 @@ struct GateActs {
         await send("/api/gate/setup/settings", ["set": settings], elevating: reason)
     }
 
-    /// Starts, stops or restarts a part of eido, behind Face ID in the same way.
+    /// Starts, stops or restarts a part of eido. The gate wants Face ID in the same way to start or
+    /// restart one, and not to stop it.
     func ask(_ verb: PartVerb, of part: String, reason: String) async -> ActAnswer {
         await send("/api/gate/admin/stack/\(verb.rawValue)", ["names": [part]], elevating: reason)
     }

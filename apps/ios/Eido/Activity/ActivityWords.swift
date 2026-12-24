@@ -173,6 +173,8 @@ enum ActivityWords {
         "alert.hash_mismatch": "Stopped a change that no longer matched its record",
         "alert.approval_mismatch": "Stopped an approval that did not match what was shown",
         "approval.batch": "You approved several changes at once",
+        "altered.resend_proposed": "Put back what you approved, for you to approve again",
+        "altered.discarded": "You discarded a change that had been altered",
         "intent.proposed": "Suggested a change",
         "intent.remote_proposed": "Claude suggested a change",
         "intent.remote_auto": "A change from Claude ran without asking, as you set",
@@ -224,6 +226,8 @@ enum ActivityWords {
         "policy.loaded": "eido started with your permission settings",
         "policy.changed": "You changed the permission settings",
         "policy.rejected": "Ignored permission settings that you have not signed",
+        "access.rules.changed": "You changed who gets what",
+        "access.narrowed": "You took some access away",
         "policy.sensitivity.changed": "You changed what counts as sensitive",
         "policy.sensitivity.rejected": "Ignored sensitivity settings that you have not signed",
         "owner_config.loaded": "Loaded your addresses and allowed folders",
@@ -252,6 +256,9 @@ enum ActivityWords {
         "assistant.tool_call.busy": "Claude was told to try again later",
         "assistant.tool_call.rate_limited": "Claude made too many requests",
         "assistant.tool_call.invalid_arguments": "Claude made a request wrongly",
+        "clean.saved": "You kept the way back for a text you cleaned",
+        "clean.deleted": "You deleted a saved cleaned text",
+        "clean.restored": "Put the real details back into an answer you pasted",
         "session.created": "You signed in",
         "session.logged_out": "You signed out",
         "session.stepped_up": "You confirmed with your passkey",
@@ -301,6 +308,8 @@ enum ActivityWords {
         "execute.failed.": "Did not work",
         "undo.refused.": "Not undone",
         "undo.failed.": "Undo did not work",
+        "altered.resend_refused.": "Did not put back what you approved",
+        "altered.discard_refused.": "Nothing to discard",
         "approval.refused.": "Your approval was refused",
         "approval.batch_refused.": "Approving several changes was refused",
         "approval.reject_refused.": "Your rejection was refused",
@@ -310,6 +319,7 @@ enum ActivityWords {
         "session.step_up_refused.": "A passkey confirmation was refused",
         "assistant.tool_call.": "Claude asked for something",
         "assistant.tool_call.withheld.": "Kept something private from Claude",
+        "assistant.looked.": "Claude looked at some of your data",
         "egress_allowed.failed.": "A connected service answered with an error",
     ]
 
@@ -326,6 +336,9 @@ enum ActivityWords {
     ]
 
     private static let reasons: [String: String] = [
+        "asks_now": "your rules now ask you first",
+        "closed": "your rules no longer let it be done",
+        "needs_passkey": "it takes your passkey",
         "auth_failed": "sign-in no longer works",
         "automation_denied": "the Mac does not allow it",
         "busy": "too many reads at once",

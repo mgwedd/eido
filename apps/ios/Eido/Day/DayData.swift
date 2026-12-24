@@ -1,12 +1,16 @@
 import Foundation
 
-/// One event of the day.
+/// One event of the day: in the calendar, or only proposed.
 struct DayEvent: Equatable, Identifiable, Sendable {
     let id: String
     let title: String
     let start: Date
     let end: Date
     let isAllDay: Bool
+    /// The proposal a proposed event waits for. Nil for one that is in the calendar.
+    var intentId: String?
+
+    var isProposed: Bool { intentId != nil }
 
     /// What the event is called on screen.
     var name: String { title.isEmpty ? "Untitled event" : title }
@@ -53,6 +57,31 @@ struct DayEvents: Equatable, Sendable {
         }
     }
 
+    /// The new events among what waits that would fall on this day.
+    func proposed(_ items: [WaitingItem]) -> [DayEvent] {
+        items.compactMap { item in
+            guard let event = item.event, let start = ISODate.parse(event.start), let end = ISODate.parse(event.end),
+                  let days = Self.days(event, start: start, end: end, zone: zone), days.contains(day)
+            else { return nil }
+            return DayEvent(
+                id: "proposed \(item.id)", title: item.title ?? ApprovalWords.describe(item.kind), start: start,
+                end: max(start, end), isAllDay: event.allDay, intentId: item.id)
+        }
+    }
+
+    /// The first and the last day of a proposed event. One that lasts all day has its days as they are
+    /// written, the last one not included.
+    private static func days(
+        _ event: WaitingItem.Event, start: Date, end: Date, zone: TimeZone
+    ) -> ClosedRange<DueDay>? {
+        let first = event.allDay ? DueDay(String(event.start.prefix(10))) : DueDay(start, in: zone)
+        let last = event.allDay
+            ? DueDay(String(event.end.prefix(10)))?.adding(days: -1)
+            : DueDay(max(start, end.addingTimeInterval(-0.001)), in: zone)
+        guard let first, let last else { return nil }
+        return first...max(first, last)
+    }
+
     struct Body: Decodable {
         struct Event: Decodable {
             let id: String
@@ -91,6 +120,13 @@ struct DueItem: Decodable, Equatable, Identifiable, Sendable {
     struct Source: Decodable, Equatable, Sendable {
         let documentId: String
         let title: String?
+        /// The date of the document, when it says one.
+        let occurredAt: String?
+    }
+    /// What it asks for, in the smallest unit of its currency.
+    struct Amount: Decodable, Equatable, Sendable {
+        let amountCents: Int
+        let currency: String
     }
 
     let id: Int
@@ -103,10 +139,14 @@ struct DueItem: Decodable, Equatable, Identifiable, Sendable {
     let direction: String?
     let entity: Entity
     let source: Source
+    /// Absent when its document gives none, or several.
+    let amount: Amount?
     let looksPaid: PaidHint?
 
     var day: DueDay? { dueAt.flatMap { DueDay($0) } }
     var isReply: Bool { direction != nil }
+    /// Something to pay, not only a date to keep.
+    var isPayment: Bool { amount != nil || looksPaid != nil }
 }
 
 /// What is due soon, and the day core counts from (`GET /api/core/today/due-soon`).

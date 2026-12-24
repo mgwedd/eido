@@ -104,15 +104,25 @@ struct AskModelTests {
         #expect(rechecked.value == 1)
     }
 
-    @Test("cancel takes the pending question out of the thread and ignores the late answer")
+    /// The `askId` each request to `path` named.
+    private func askIds(_ transport: FakeTransport, _ path: String) -> [String] {
+        transport.requests.filter { $0.url?.path == path }.compactMap { request in
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            return body?["askId"] as? String
+        }
+    }
+
+    @Test("cancel stops the question on the Mac too, takes it out of the thread and ignores the late answer")
     func cancel() async throws {
         let gate = AsyncGate()
         let server = try server()
+        let transport = FakeTransport { request in
+            if request.url?.path == "/api/core/ask/stop" { return (204, Data()) }
+            gate.wait()
+            return (200, Data(FakeServer.answeredBody.utf8))
+        }
         let ask = AskModel(
-            core: CoreClient(api: APIClient(origin: server.origin, transport: FakeTransport { _ in
-                gate.wait()
-                return (200, Data(FakeServer.answeredBody.utf8))
-            })), onRefused: { false })
+            core: CoreClient(api: APIClient(origin: server.origin, transport: transport)), onRefused: { false })
         ask.draft = "q"
         ask.send()
         #expect(ask.isPending)
@@ -121,6 +131,46 @@ struct AskModelTests {
         gate.open()
         try await Task.sleep(for: .milliseconds(100))
         #expect(ask.entries.isEmpty)
+    }
+
+    @Test("a stop names the question it stops, once, and each question has a name of its own")
+    func stopNames() async throws {
+        let feed = StreamFeed()
+        let (ask, transport) = try streaming(feed)
+        ask.draft = "first"
+        ask.send()
+        #expect(await waitUntil { askIds(transport, "/api/core/ask").count == 1 })
+        ask.cancel()
+        // With nothing on its way there is nothing to stop.
+        ask.cancel()
+        #expect(await waitUntil { !askIds(transport, "/api/core/ask/stop").isEmpty })
+        ask.draft = "second"
+        ask.send()
+        #expect(await waitUntil { askIds(transport, "/api/core/ask").count == 2 })
+        try await Task.sleep(for: .milliseconds(50))
+        let asked = askIds(transport, "/api/core/ask")
+        #expect(askIds(transport, "/api/core/ask/stop") == [asked[0]])
+        #expect(asked[0] != asked[1])
+        #expect(asked.allSatisfy { $0 == $0.lowercased() && UUID(uuidString: $0) != nil })
+    }
+
+    @Test("what a search found shows before the words, and goes when the answer is there")
+    func found() async throws {
+        let feed = StreamFeed()
+        let (ask, _) = try streaming(feed)
+        ask.draft = "q"
+        ask.send()
+        feed.send("event: found\ndata: {\"items\":[{\"documentId\":\"d-1\",\"source\":\"gmail\",\"title\":\"Slip 22\"},{\"documentId\":\"d-2\",\"source\":\"drive\"}]}\n\n")
+        #expect(await waitUntil { ask.entries.first?.found.count == 2 })
+        #expect(ask.entries.first?.found.map(\.title) == ["Slip 22", nil])
+        // One that can't be read shows nothing new and breaks nothing.
+        feed.send("event: found\ndata: {\"items\":7}\n\n")
+        feed.send(Self.delta("The invoice"))
+        #expect(await waitUntil { ask.entries.first?.state == .streaming("The invoice") })
+        #expect(ask.entries.first?.found.count == 2)
+        feed.send(Self.final)
+        #expect(await waitUntil { !ask.isPending })
+        #expect(ask.entries.first?.found.isEmpty == true)
     }
 
     private func streaming(_ feed: StreamFeed) throws -> (AskModel, FakeTransport) {

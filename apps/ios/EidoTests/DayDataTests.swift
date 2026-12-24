@@ -101,6 +101,29 @@ struct DayEventsTests {
         #expect(events.first?.id != events.last?.id)
     }
 
+    @Test("a proposed event is on the days it would fall on, under the approval it waits for", arguments: [
+        ("2026-10-18T14:00:00Z", "2026-10-18T15:00:00Z", false, true),
+        // 11 PM the evening before in New York, and until midnight only.
+        ("2026-10-18T03:00:00Z", "2026-10-18T04:00:00Z", false, false),
+        ("2026-10-18T03:00:00Z", "2026-10-18T04:30:00Z", false, true),
+        ("2026-10-18T00:00:00Z", "2026-10-19T00:00:00Z", true, true),
+        // The last day of an all-day event is not part of it.
+        ("2026-10-17T00:00:00Z", "2026-10-18T00:00:00Z", true, false),
+        ("2026-10-16T00:00:00Z", "2026-10-21T00:00:00Z", true, true),
+        ("soon", "2026-10-18T15:00:00Z", false, false),
+    ])
+    func proposed(start: String, end: String, allDay: Bool, isShown: Bool) throws {
+        let day = try body(#""appleCalendarAvailable":true"#)
+        let found = day.proposed([
+            WaitingQueueTests.item("mail"),
+            WaitingQueueTests.item(
+                "i-1", kind: "apple.event_create", title: "Haul out",
+                event: WaitingItem.Event(start: start, end: end, allDay: allDay)),
+        ])
+        #expect(found.map(\.intentId) == (isShown ? ["i-1"] : []))
+        #expect(found.allSatisfy { $0.isProposed && $0.isAllDay == allDay && $0.name == "Haul out" })
+    }
+
     @Test("the time shown is the owner's, and this iPhone's when core knows no zone")
     func zone() throws {
         let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
@@ -167,6 +190,20 @@ struct DayWordsTests {
         #expect(said(9) == "Boiler visit, 11:00\u{202F}AM to 12:00\u{202F}PM, overlaps with Call and Parcel")
         #expect(said(11.5).contains("going on now"))
         #expect(said(12) == "Boiler visit, 11:00\u{202F}AM to 12:00\u{202F}PM, over, overlaps with Call and Parcel")
+    }
+
+    @Test("a proposed event is never going on or over, and says that it waits")
+    func proposedWords() throws {
+        let t = try Self()
+        var event = t.event(11, 12)
+        event.intentId = "i-1"
+        let row = DayLayout.Row(event: event, bars: [], overlaps: [])
+        for hour in [9, 11.5, 13] {
+            #expect(t.time(event, at: hour) == "11:00\u{202F}AM")
+            #expect(DayWords.spoken(
+                row, in: t.day, now: t.day.start.addingTimeInterval(hour * 3600), zone: t.zone, locale: dayLocale)
+                == "Boiler visit, 11:00\u{202F}AM to 12:00\u{202F}PM, proposed, waits for you")
+        }
     }
 
     @Test("a change whose outcome is not known is not said to have failed")

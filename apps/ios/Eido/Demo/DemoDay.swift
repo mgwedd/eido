@@ -95,6 +95,7 @@ enum DemoDay {
         let document: String
         let title: String
         var direction: String?
+        var cents: Int?
         var paid: JSONValue?
     }
 
@@ -103,8 +104,8 @@ enum DemoDay {
             "amountCents": 9600, "currency": "USD", "payee": "GALE MUTUAL INS", "paidOn": .string(day(-1, world)),
         ]
         return [
-            Bill(id: Id.rent, action: "Pay $412.80 for slip 22", party: "Harbor Marina", due: -2,
-                 document: "demo-doc-lease", title: "Slip 22 lease.pdf"),
+            Bill(id: Id.rent, action: "Pay the rent for slip 22", party: "Harbor Marina", due: -2,
+                 document: "demo-doc-lease", title: "Slip 22 lease.pdf", cents: 41_280),
             Bill(id: Id.projector, action: "Return the projector", party: "Ada Moreau", due: -1,
                  document: "demo-mail-workshop", title: "Thursday workshop"),
             Bill(id: Id.room, action: "Confirm the room", party: "Ada Moreau", due: 0,
@@ -112,7 +113,7 @@ enum DemoDay {
             Bill(id: Id.lease, action: "Sign the lease for slip 22", party: "Harbor Marina", due: 1,
                  document: "demo-doc-lease", title: "Slip 22 lease.pdf"),
             Bill(id: Id.insurance, action: "Pay the boat insurance", party: "Gale Mutual", due: 3,
-                 document: "demo-doc-insurance", title: "Boat insurance.pdf", paid: paid),
+                 document: "demo-doc-insurance", title: "Boat insurance.pdf", cents: 9600, paid: paid),
             Bill(id: Id.notice, action: "Last day to give notice on slip 22", party: "Harbor Marina", due: 24,
                  document: "demo-doc-lease", title: "Slip 22 lease.pdf"),
             Bill(id: Id.proof, action: "Waiting on Gale Mutual: Proof of cover", party: "Gale Mutual", due: -3,
@@ -128,8 +129,10 @@ enum DemoDay {
             "entity": ["id": "demo-personal", "name": "Personal", "tag": "me", "kind": "personal"],
             "source": [
                 "documentId": .string(bill.document), "title": .string(bill.title), "span": ["start": 0, "end": 1],
+                "occurredAt": demoStamp(world.at(9, 0, day: -8)),
             ],
         ]
+        if let cents = bill.cents { entry["amount"] = ["amountCents": number(cents), "currency": "USD"] }
         if let paid = bill.paid, !world.day.settled.contains(bill.id) { entry["looksPaid"] = paid }
         return entry
     }
@@ -229,7 +232,7 @@ enum DemoDay {
         }
         return .ok([
             "intentId": "demo-confirm", "field": "amount", "created": false,
-            "queueHref": "/queue?intent=demo-confirm",
+            "queueHref": "/?open=waiting&intent=demo-confirm",
         ])
     }
 
@@ -314,7 +317,7 @@ enum DemoDay {
         world.day.isDrafted = true
         return .ok([
             "intentId": .string(Id.draft), "tier": "auto", "state": "executed", "kind": "email.draft",
-            "activityHref": .string("/activity?intent=\(Id.draft)"), "created": .bool(isNew),
+            "activityHref": .string("/?open=done&intent=\(Id.draft)"), "created": .bool(isNew),
         ])
     }
 

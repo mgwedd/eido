@@ -42,12 +42,27 @@ struct ActivityDemoTests {
         #expect(try await t.story("demo-altered").lastStep == "You discarded it")
     }
 
-    @Test("the approved copy comes back as a proposal that checks out")
+    @Test("the approved copy comes back as one proposal that checks out, and is always signed")
     func again() async throws {
         let t = Self()
-        let approval = try CheckedApproval(try await t.gate.activityAgain("demo-altered"))
+        let copy = try #require(try await t.story("demo-altered").copy)
+        #expect(copy.altered.canResend)
+        let made = try #require(await t.changes.again(copy))
+        #expect(await t.changes.again(copy) == made)
+        let approval = try CheckedApproval(try await t.gate.activityResend("demo-altered"))
         #expect(approval.args["to"]?.strings == ["office@harbormarina.example.com"])
         #expect(approval.args["body"]?.string?.contains("$412.80") == true)
+        #expect(approval.needsFace)
+        #expect(try await t.gate.waitingApprovals().contains { $0.id == made })
+    }
+
+    @Test("discarding an altered change takes the proposal made from it away too")
+    func discardResent() async throws {
+        let t = Self()
+        let copy = try #require(try await t.story("demo-altered").copy)
+        let made = try #require(await t.changes.again(copy))
+        await t.changes.discard("demo-altered", kind: "email.send")
+        #expect(try await t.gate.waitingApprovals().contains { $0.id == made } == false)
     }
 
     @Test("what failed runs when tried again, and can then be undone")

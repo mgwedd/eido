@@ -91,14 +91,38 @@ struct ActivityStep: Decodable, Equatable, Sendable {
     let reason: String?
 }
 
-/// What the gate kept of a change that was altered after it was approved.
-struct ActivityKept: Decodable, Equatable, Sendable {
-    let intentId: String
+/// A change the gate stopped because it was no longer what was approved (`GateAlteredApproval`).
+struct ActivityAltered: Decodable, Equatable, Sendable {
+    struct Payload: Decodable, Equatable, Sendable {
+        let payload: String
+        /// Only its start is here.
+        let cut: Bool
+    }
+
+    struct Next: Decodable, Equatable, Sendable {
+        let id: String
+        let state: String
+    }
+
+    let id: String
     let kind: String
-    let approved: String
-    let approvedHash: String
-    /// What the record says now, when it can still be read.
-    let current: String?
+    /// Absent for a change that ran without asking.
+    let approvedAt: String?
+    let stoppedAt: String
+    /// The copy kept with the approval, sent only when the gate matched it to that approval.
+    let approved: Payload?
+    /// What was stopped. Anything may have written it, so it need not be JSON.
+    let became: Payload
+    /// `available`, `resent`, or why what was approved can't be put up again.
+    let resend: String
+    /// The proposal made from the approved copy, once there is one.
+    let next: Next?
+
+    /// What was approved can be put up for a new approval, or already waits for one.
+    var canResend: Bool {
+        guard approved != nil else { return false }
+        return resend == "available" || resend == "resent" && next?.state == "pending"
+    }
 }
 
 /// How a change ended when it was run again (`GateRetryResult`).
@@ -151,12 +175,13 @@ extension GateClient {
         }
     }
 
-    /// The approved copy of an altered change and what it says now. Nil when nothing was kept.
-    func activityKept(_ intentId: String) async throws -> ActivityKept? {
+    /// What was approved of an altered change and what it became. Nil once it was settled.
+    func activityAltered(_ intentId: String) async throws -> ActivityAltered? {
         do {
-            let kept: ActivityKept = try await api.get(Self.approvalPath(intentId, "kept"))
-            return kept.intentId == intentId ? kept : nil
-        } catch APIError.http(let status, _) where status == 404 {
+            let altered: ActivityAltered = try await api.get(Self.activityPath(intentId, "altered"))
+            guard altered.id == intentId else { throw APIError.invalidResponse }
+            return altered
+        } catch APIError.http(let status, _) where status == 404 || status == 409 {
             return nil
         }
     }
@@ -165,9 +190,20 @@ extension GateClient {
         try await api.get("/api/gate/audit/chain", timeout: 60)
     }
 
-    /// A new proposal made from the approved copy. It waits for the owner like any other.
-    func activityAgain(_ intentId: String) async throws -> PreparedApproval {
-        try await api.post(Self.approvalPath(intentId, "again"), body: NoFields())
+    /// The proposal made from the approved copy, prepared. It is always signed, whatever its kind,
+    /// and asking again answers with the same one.
+    func activityResend(_ intentId: String) async throws -> PreparedApproval {
+        try await api.post(Self.activityPath(intentId, "altered/resend"), body: NoFields())
+    }
+
+    /// Lets an altered change go, with a proposal made from it that still waits.
+    func activityDiscardAltered(_ intentId: String) async throws {
+        struct Result: Decodable {
+            let id: String
+            let discarded: Bool
+        }
+        let result: Result = try await api.post(Self.activityPath(intentId, "altered/discard"), body: NoFields())
+        guard result.id == intentId, result.discarded else { throw APIError.invalidResponse }
     }
 
     /// The gate runs the change before it answers, so this waits as long as an approval does.

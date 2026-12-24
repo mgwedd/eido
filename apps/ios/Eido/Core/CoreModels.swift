@@ -18,6 +18,8 @@ struct AskAnswer: Decodable, Equatable, Sendable {
     /// Changes core offers to propose, each a validated intent. Absent from a core that sends none.
     /// Nothing runs when one is shown: proposing queues it for the owner's signed approval.
     let followUps: [FollowUp]?
+    /// Set when the question was a request for a change: what was proposed, or what core asks first.
+    var proposalResult: ProposalResult?
 
     /// Schema `ask-follow-up`. The intent is passed back to core untouched.
     struct FollowUp: Decodable, Equatable, Sendable {
@@ -70,6 +72,14 @@ struct AskAnswer: Decodable, Equatable, Sendable {
     }
 }
 
+/// Something a search found, sent before the answer's first word (`AskFound`).
+struct AskFoundItem: Decodable, Equatable, Sendable {
+    let documentId: String
+    let source: String
+    /// Absent when its text looks like it tried to give instructions.
+    let title: String?
+}
+
 struct AskRequest: Encodable, Sendable {
     let question: String
     /// The thread the question continues. Omitted, core uses its default thread.
@@ -77,6 +87,8 @@ struct AskRequest: Encodable, Sendable {
     /// True for a question the owner spoke, left out for a typed one. Core then lets no change that
     /// comes of it run by itself: each waits for a press.
     let spoken: Bool?
+    /// This question's own name, a random UUID in lower case, by which it can be stopped.
+    let askId: String?
 }
 
 /// Body of core's `POST /api/core/intents` (`GateIntentProposal`): one proposed write. Core takes
@@ -92,6 +104,7 @@ struct IntentProposalResult: Decodable, Equatable, Sendable {
 
     let id: String
     let tier: Tier
+    let state: String
 }
 
 /// The parts of core's `GET /api/core/conversations` response (`CoreApiConversationList`) the app

@@ -45,5 +45,9 @@ struct CleanDemoTests {
         #expect(model.saved.value?.count == 2)
         await model.delete(letters)
         #expect(model.saved.value?.map(\.letters) == ["KRT"])
+        // Deleting what is gone already changes nothing and is no error.
+        await model.delete(letters)
+        #expect(model.saved.value?.map(\.letters) == ["KRT"])
+        #expect(model.deleteProblem == nil)
     }
 }

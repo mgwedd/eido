@@ -169,7 +169,8 @@ struct VoiceLoopTests {
     @Test("stop while thinking withdraws the question and the late answer is not spoken")
     func stopThinking() async throws {
         let gate = AsyncGate()
-        let t = try Self(transport: FakeTransport { _ in
+        let t = try Self(transport: FakeTransport { request in
+            if request.url?.path == "/api/core/ask/stop" { return (204, Data()) }
             gate.wait()
             return (200, Data(FakeServer.answeredBody.utf8))
         })
@@ -201,7 +202,8 @@ struct VoiceLoopTests {
     @Test("cancelling the question from the thread returns the loop to listening")
     func cancelFromThread() async throws {
         let gate = AsyncGate()
-        let t = try Self(transport: FakeTransport { _ in
+        let t = try Self(transport: FakeTransport { request in
+            if request.url?.path == "/api/core/ask/stop" { return (204, Data()) }
             gate.wait()
             return (200, Data(FakeServer.answeredBody.utf8))
         })

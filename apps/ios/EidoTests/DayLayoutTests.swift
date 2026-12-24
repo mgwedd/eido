@@ -97,6 +97,15 @@ struct DayLayoutTests {
         #expect(shape(Array(short.prefix(2)) + [dayEvent("soon", 13.9, 14.25)]) == ["a-b-soon"])
     }
 
+    @Test("a short event that is only proposed never folds, and its bar says that it waits")
+    func proposed() throws {
+        var waits = dayEvent("b", 13.25, 13.75)
+        waits.intentId = "i-1"
+        #expect(shape([dayEvent("a", 13, 13.25), waits, dayEvent("c", 13.75, 14)]) == ["a", "b", "c"])
+        let cluster = try only([dayEvent("hour", 13, 14), waits])
+        #expect(cluster.rows.last?.bars.map(\.waits) == [false, true])
+    }
+
     @Test("a short event that overlaps another never folds")
     func runWithOverlap() {
         let events = [
