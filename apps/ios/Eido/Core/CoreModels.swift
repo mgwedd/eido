@@ -74,6 +74,9 @@ struct AskRequest: Encodable, Sendable {
     let question: String
     /// The thread the question continues. Omitted, core uses its default thread.
     let conversationId: String?
+    /// True for a question the owner spoke, left out for a typed one. Core then lets no change that
+    /// comes of it run by itself: each waits for a press.
+    let spoken: Bool?
 }
 
 /// Body of core's `POST /api/core/intents` (`GateIntentProposal`): one proposed write. Core takes

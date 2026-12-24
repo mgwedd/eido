@@ -43,7 +43,7 @@ struct VoiceStatus: View {
         } else if voice.isActive {
             HStack {
                 if voice.state == .thinking { ProgressView() }
-                Text(Self.label(voice.state))
+                Text(Self.label(voice.state, hearsOverSpeech: voice.hearsOverSpeech))
                     .lineLimit(3)
                 Spacer()
                 Button("Stop", action: voice.stop)
@@ -54,12 +54,12 @@ struct VoiceStatus: View {
         }
     }
 
-    static func label(_ state: VoiceState) -> String {
+    static func label(_ state: VoiceState, hearsOverSpeech: Bool) -> String {
         switch state {
         case .idle: ""
         case .listening(let heard): heard.isEmpty ? "Listening…" : heard
         case .thinking: "Thinking…"
-        case .speaking: "Speaking. Talk to interrupt."
+        case .speaking: hearsOverSpeech ? "Speaking. Talk to interrupt." : "Speaking. Then it's your turn."
         }
     }
 

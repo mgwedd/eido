@@ -135,6 +135,22 @@ struct VoiceLoopTests {
         #expect(t.recognizer.isRunning)
     }
 
+    @Test("where its own voice can't be kept out, the loop listens only once the answer has ended")
+    func noEchoCanceller() async throws {
+        let t = try Self()
+        t.recognizer.cancelsEcho = false
+        await t.askAloud("first")
+        #expect(await waitUntil { t.loop.state == .speaking })
+        #expect(!t.recognizer.isRunning)
+        // What the loudspeaker says reaches nobody.
+        t.recognizer.hear("The invoice is due Friday.")
+        #expect(t.loop.state == .speaking)
+        t.synthesizer.finishSpeaking()
+        #expect(t.loop.state == .listening(heard: ""))
+        #expect(t.recognizer.isRunning)
+        #expect(t.server.askQuestions == ["first"])
+    }
+
     // MARK: Stop
 
     @Test("stop while listening closes the microphone and clears what was heard")
@@ -313,6 +329,22 @@ struct VoiceLoopTests {
     }
 
     // MARK: Voice never approves
+
+    @Test("a question that was heard says so, also when it is asked again, and a typed one does not")
+    func spokenFlag() async throws {
+        let t = try Self()
+        t.server.configure(reachable: false)
+        await t.askAloud("Move lunch to one")
+        #expect(await waitUntil { t.loop.state == .speaking })
+        t.loop.stop()
+        t.server.configure(reachable: true)
+        t.ask.retry(try #require(t.ask.entries.first?.id))
+        #expect(await waitUntil { !t.ask.isPending })
+        t.ask.draft = "Move lunch to one"
+        t.ask.send()
+        #expect(await waitUntil { !t.ask.isPending })
+        #expect(t.server.spokenFlags == [true, nil])
+    }
 
     @Test("spoken approval words are only a question: the one request is Ask, nothing reaches the gate")
     func voiceCannotApprove() async throws {
