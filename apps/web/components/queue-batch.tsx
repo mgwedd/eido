@@ -13,6 +13,7 @@ import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
 import { Item, ItemContent, ItemTitle } from "@eido/ui/components/item"
 import { ModelNote, PayloadFields } from "@/components/approval-parts"
+import { SortApprovalBody } from "@/components/inbox/sort-approval-body"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import {
   BATCH_MAX,
@@ -142,7 +143,11 @@ function ReviewedItem({
             {view.title}
           </h3>
           {settled ? <p className="text-sm">{settled}</p> : null}
-          <PayloadFields fields={view.fields} todos={todos} />
+          {prepared.kind === "email.sort" ? (
+            <SortApprovalBody intent={prepared} />
+          ) : (
+            <PayloadFields fields={view.fields} todos={todos} />
+          )}
           {prepared.rationale ? (
             <ModelNote
               id={`${id}-note`}
@@ -315,7 +320,14 @@ function QueueBatch({
               <span className="font-medium break-words">
                 {nameOf(phase.items, todos, result.intentId)}
               </span>
-              <span>{itemText(result.execution)}</span>
+              <span>
+                {itemText(
+                  result.execution,
+                  phase.items.find(
+                    ({ prepared }) => prepared.intentId === result.intentId
+                  )?.prepared.kind
+                )}
+              </span>
             </li>
           ))}
         </ul>
