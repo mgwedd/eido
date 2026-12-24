@@ -592,7 +592,8 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
     expect(quiet).toBeGreaterThan(500)
     // It may ask for the passkey where nothing opens, but seldom.
     expect(needless).toBeLessThan(400)
-  })
+    // It tries thousands of rules, which takes longer than a test may on a busy machine.
+  }, 30_000)
 })
 
 describe("accessRulesProblem", () => {

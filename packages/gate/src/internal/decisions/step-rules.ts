@@ -1,10 +1,10 @@
 import type { DatabaseSync } from "node:sqlite"
+import { isPersonalDomain } from "@eido/schemas"
 import { accessState } from "../access/layers"
 import type { AccessState } from "../access/layers"
 import {
   approvedRecipients,
   confirmedDomains,
-  isPersonalDomain,
   madeOf,
   plainAddress,
 } from "../assistant/email-rules"

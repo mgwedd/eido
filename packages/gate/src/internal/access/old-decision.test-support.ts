@@ -4,7 +4,7 @@ import type {
   GateAssistantEmailRules,
   Intent,
 } from "@eido/schemas"
-import { isPersonalDomain } from "../assistant/email-rules"
+import { isPersonalDomain } from "@eido/schemas"
 
 // What the gate decided before the access rules, copied from the code that decided it, so a test
 // can hold the first rules against it after that code is gone. Where a copy would need more than
