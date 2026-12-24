@@ -46,6 +46,7 @@ import { runChat } from "./ask/chat"
 import type { AskDeps, AskRoutingDeps, RouteHistory } from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
+import { cleanNames as findCleanNames } from "./clean/names"
 import { voiceTurn as runVoiceTurn } from "./ask/voice"
 import type { VoiceTurnCaller } from "./ask/voice"
 import { createGateSettingsToolkit } from "./mcp"
@@ -753,6 +754,8 @@ export type DataPlane = {
   /** The Things read client: `POST /proposals` reads the projects and areas a new to-do may go in. */
   things: NonNullable<ProposalRouteDeps["things"]>
   getInferenceQueue: () => Promise<InferenceQueue>
+  /** The same queue, with every job on the local model whatever the owner's routes say. */
+  getLocalInferenceQueue: () => Promise<InferenceQueue>
   /** The model-backed digest service; Ask reads thread digests through it. */
   getDigestService: () => Promise<DigestService>
   getModelContextTokens: () => number
@@ -2025,6 +2028,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     mailOwner,
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
+    getLocalInferenceQueue: model.getLocalQueue,
     getDigestService,
     getModelContextTokens: model.getContextTokens,
     scheduleIngestedDocuments: onIngested,
@@ -2234,6 +2238,14 @@ export async function serveDataPlane(
             },
           })
         }
+  // The text stays on the Mac whatever the owner's model routes say: the local queue only.
+  const cleanNames = (text: string) =>
+    findCleanNames(text, {
+      db: plane.db,
+      ...(modelBaseUrl === undefined
+        ? {}
+        : { queue: plane.getLocalInferenceQueue }),
+    })
   const draftReply =
     modelBaseUrl === undefined
       ? undefined
@@ -2336,6 +2348,7 @@ export async function serveDataPlane(
     sendFrom: config.protonUsername,
     ...(ask === undefined ? {} : { ask }),
     ...(voiceTurn === undefined ? {} : { voiceTurn }),
+    cleanNames,
     ...(draftReply === undefined ? {} : { draftReply }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
     ...(proposeFromText === undefined

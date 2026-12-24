@@ -30,6 +30,7 @@ import type { ReplyDrafter } from "./reply-draft-route"
 import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
 import type { SimpleFinSyncer } from "./simplefin-sync-route"
 import type { VoiceTurner } from "./voice-turn-route"
+import type { CleanNamer } from "./clean-names-route"
 import { createApiServer } from "./server"
 
 // Core's API has no auth of its own: the tailnet is the trust boundary, and `tailscale serve`
@@ -108,6 +109,8 @@ export type CoreApiOptions = {
   ) => Promise<AskResult>
   /** The voice turn behind `POST /voice/turn`; unset without a local model. */
   voiceTurn?: VoiceTurner
+  /** The name finder behind `POST /clean/names`. */
+  cleanNames?: CleanNamer
   /** The drafter behind `POST /replies/draft`; unset without a local model. */
   draftReply?: ReplyDrafter
   /** The proposer behind `POST /proposals`; unset without a local model. */
@@ -189,6 +192,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       sendFrom: options.sendFrom,
       ask: options.ask,
       voiceTurn: options.voiceTurn,
+      cleanNames: options.cleanNames,
       draftReply: options.draftReply,
       proposeFromText: options.proposeFromText,
       confirmCard: options.confirmCard,

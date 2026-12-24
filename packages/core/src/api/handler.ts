@@ -142,6 +142,12 @@ import {
 import { isCollectionArchived } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
 import type { FileFoldersDeps } from "./file-folders-route"
+import {
+  CLEAN_NAMES_BODY_BYTES,
+  CLEAN_NAMES_PATH,
+  cleanNamesRoute,
+} from "./clean-names-route"
+import type { CleanNamer } from "./clean-names-route"
 import { VOICE_TURN_PATH, voiceTurnRoute } from "./voice-turn-route"
 import type { VoiceTurner } from "./voice-turn-route"
 
@@ -239,6 +245,8 @@ export interface ApiDeps {
    * task kind. When absent (no model configured), `/voice/turn` is not served.
    */
   voiceTurn?: VoiceTurner
+  /** Looks for the names in a text the owner is cleaning. Absent: `/clean/names` is not served. */
+  cleanNames?: CleanNamer
   /** Route-level events (`voice.turn` outcome). Absent: nothing is logged here. */
   log?: Logger
 }
@@ -401,7 +409,10 @@ function profileFailure(error: ProfileError): Response {
  * browser sends application/json cross-origin only after a CORS preflight, which core does not
  * answer.
  */
-async function readJson(request: Request): Promise<unknown> {
+async function readJson(
+  request: Request,
+  limit = MAX_BODY_BYTES
+): Promise<unknown> {
   const type = request.headers.get("content-type") ?? ""
   if (!/^application\/json\s*(;|$)/i.test(type)) {
     throw new HttpError(
@@ -410,11 +421,11 @@ async function readJson(request: Request): Promise<unknown> {
     )
   }
   const declared = Number(request.headers.get("content-length") ?? 0)
-  if (declared > MAX_BODY_BYTES) {
+  if (declared > limit) {
     throw new HttpError("payload_too_large", "request body too large")
   }
   const body = await request.text()
-  if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) {
+  if (new TextEncoder().encode(body).length > limit) {
     throw new HttpError("payload_too_large", "request body too large")
   }
   try {
@@ -702,6 +713,18 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       if (result.code === "busy") {
         return failure("busy", "voice is temporarily unavailable")
       }
+      return failure("invalid", "invalid input", {
+        fields: toFieldErrors(result.issues),
+      })
+    }
+
+    if (path === CLEAN_NAMES_PATH && deps.cleanNames !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const result = await cleanNamesRoute(
+        deps.cleanNames,
+        await readJson(request, CLEAN_NAMES_BODY_BYTES)
+      )
+      if (result.ok) return json(result.body)
       return failure("invalid", "invalid input", {
         fields: toFieldErrors(result.issues),
       })

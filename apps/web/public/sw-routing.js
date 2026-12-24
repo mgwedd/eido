@@ -32,6 +32,8 @@ var SENSITIVE_SEGMENTS = [
   "pass",
   // The Proton Drive folders and file names (ADR 0022).
   "proton-drive",
+  // The text cleaner: private details, and the way back to them.
+  "clean",
   "push",
   "approve",
   "sign",
