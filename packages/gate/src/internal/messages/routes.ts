@@ -96,6 +96,52 @@ const notConfigured = (): Reply =>
 const unverified = (): Reply =>
   apiError(503, "unavailable", "the Messages allowlist cannot be verified")
 
+const choiceChanged = (): Reply =>
+  apiError(
+    503,
+    "unavailable",
+    "the choice of conversations changed during the read; try again"
+  )
+
+/** What a read that worked answers, and the counts its audit row holds. */
+type Answer = {
+  body: GateMessagesSyncPage | GateMessagesPresent | GateMessagesPeople
+  counts: Readonly<Record<string, number>>
+}
+
+function answered(
+  db: DatabaseSync,
+  action: Action,
+  { body, counts }: Answer
+): Reply {
+  auditMessagesRead(db, action, undefined, counts)
+  return { status: 200, body }
+}
+
+/**
+ * `answer`, if the owner's choice is still the one it was read by. They can close a conversation
+ * while the reader answers, and what the old choice opened must not leave after that. The answer is
+ * refused whole and not filtered: the reader was not asked about what the new choice may open, and a
+ * page would move core's cursor past it. Core reads again on its next run.
+ */
+function answerIfUnchanged(
+  db: DatabaseSync,
+  action: Action,
+  choice: GateMessagesAllowlist,
+  answer: Answer
+): Reply {
+  const now = signedChoice(db)
+  if (now === undefined) {
+    auditMessagesRead(db, action, "refused.unverified", {})
+    return unverified()
+  }
+  if (payloadHash(now) !== payloadHash(choice)) {
+    auditMessagesRead(db, action, "refused.choice_changed", {})
+    return choiceChanged()
+  }
+  return answered(db, action, answer)
+}
+
 /** The reply and the reader code for a failed reader call. */
 export function readerFailure(error: unknown): { reply: Reply; code: string } {
   const code = error instanceof MessagesReaderError ? error.code : "unavailable"
@@ -124,15 +170,16 @@ export function readerFailure(error: unknown): { reply: Reply; code: string } {
 }
 
 /**
- * Runs one reader read under the connector's breaker. A missing Full Disk Access grant disables
- * the connector (the owner must grant it again), a reader that is not running marks the session
- * unavailable without counting a failure, and anything else, a `schema_mismatch` included, is a
- * breaker failure.
+ * Runs one reader read under the connector's breaker, and answers it only while `choice` is still
+ * the owner's. A missing Full Disk Access grant disables the connector (the owner must grant it
+ * again), a reader that is not running marks the session unavailable without counting a failure, and
+ * anything else, a `schema_mismatch` included, is a breaker failure.
  */
 async function guardedRead(
   db: DatabaseSync,
   action: Action,
-  read: () => Promise<Reply>
+  choice: GateMessagesAllowlist,
+  read: () => Promise<Answer>
 ): Promise<Reply> {
   // These POSTs only read; the breaker's half-open probe is admitted for reads alone.
   const attempt = beginConnectorRead(db, MESSAGES_CONNECTOR, Date.now(), "GET")
@@ -148,9 +195,9 @@ async function guardedRead(
     )
   }
   try {
-    const reply = await read()
+    const answer = await read()
     recordConnectorReadSuccess(db, MESSAGES_CONNECTOR, attempt)
-    return reply
+    return answerIfUnchanged(db, action, choice, answer)
   } catch (error) {
     const { reply, code } = readerFailure(error)
     auditMessagesRead(db, action, `failed.${code}`, {})
@@ -222,21 +269,17 @@ async function syncRoute(
     return unverified()
   }
   const { cursor, limit, only } = parsed.value
-  const nothing = (conversations: string[]): Reply => {
-    auditMessagesRead(state.db, "sync", undefined, {
-      conversations: 0,
-      messages: 0,
-    })
-    const page: GateMessagesSyncPage = {
+  const nothing = (conversations: string[]): Answer => ({
+    body: {
       conversations,
       messages: [],
       nextCursor: cursor ?? START_CURSOR,
       more: false,
-    }
-    return { status: 200, body: page }
-  }
-  if (opensNothing(choice)) return nothing([])
-  return guardedRead(state.db, "sync", async () => {
+    },
+    counts: { conversations: 0, messages: 0 },
+  })
+  if (opensNothing(choice)) return answered(state.db, "sync", nothing([]))
+  return guardedRead(state.db, "sync", choice, async () => {
     const scope = [...(await scopeForRead(reader, choice)).keys()]
     const wanted = only === undefined ? undefined : new Set(only)
     const chats =
@@ -244,18 +287,19 @@ async function syncRoute(
     if (chats.length === 0) return nothing(scope)
     const read = await reader.sync(chats, cursor, limit)
     const messages = deduped(read.messages, new Set(chats))
-    auditMessagesRead(state.db, "sync", undefined, {
-      conversations: chats.length,
-      messages: messages.length,
-      dropped: read.messages.length - messages.length,
-    })
-    const page: GateMessagesSyncPage = {
-      conversations: scope,
-      messages,
-      nextCursor: read.nextCursor,
-      more: read.more,
+    return {
+      body: {
+        conversations: scope,
+        messages,
+        nextCursor: read.nextCursor,
+        more: read.more,
+      },
+      counts: {
+        conversations: chats.length,
+        messages: messages.length,
+        dropped: read.messages.length - messages.length,
+      },
     }
-    return { status: 200, body: page }
   })
 }
 
@@ -279,17 +323,16 @@ async function presentRoute(
     return unverified()
   }
   const asked = [...new Set(parsed.value.guids)]
-  const answer = (found: ReadonlySet<string>): Reply => {
+  const answer = (found: ReadonlySet<string>): Answer => {
     const present = asked.filter((guid) => found.has(guid))
-    auditMessagesRead(state.db, "present", undefined, {
-      requested: asked.length,
-      present: present.length,
-    })
-    const reply: GateMessagesPresent = { present }
-    return { status: 200, body: reply }
+    return {
+      body: { present },
+      counts: { requested: asked.length, present: present.length },
+    }
   }
-  if (opensNothing(choice)) return answer(new Set())
-  return guardedRead(state.db, "present", async () => {
+  if (opensNothing(choice))
+    return answered(state.db, "present", answer(new Set()))
+  return guardedRead(state.db, "present", choice, async () => {
     const chats = [...(await scopeForRead(reader, choice)).keys()]
     const found = new Set<string>()
     if (chats.length === 0) return answer(found)
@@ -340,15 +383,12 @@ async function peopleRoute(
     auditMessagesRead(state.db, "people", "refused.unverified", {})
     return unverified()
   }
-  if (opensNothing(choice)) {
-    auditMessagesRead(state.db, "people", undefined, {
-      conversations: 0,
-      named: 0,
+  if (opensNothing(choice))
+    return answered(state.db, "people", {
+      body: { people: [] },
+      counts: { conversations: 0, named: 0 },
     })
-    const none: GateMessagesPeople = { people: [] }
-    return { status: 200, body: none }
-  }
-  return guardedRead(state.db, "people", async () => {
+  return guardedRead(state.db, "people", choice, async () => {
     const listed = await listForRead(reader, choice)
     const scope = messagesScope(choice, listed)
     const open = listed.filter(({ guid }) => scope.has(guid))
@@ -369,11 +409,10 @@ async function peopleRoute(
         })),
       })),
     }
-    auditMessagesRead(state.db, "people", undefined, {
-      conversations: open.length,
-      named: names.size,
-    })
-    return { status: 200, body }
+    return {
+      body,
+      counts: { conversations: open.length, named: names.size },
+    }
   })
 }
 

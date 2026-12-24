@@ -680,6 +680,120 @@ describe("POST /messages/present", () => {
   })
 })
 
+describe("a choice that changes while the reader answers", () => {
+  const all = {
+    sync: (state: MessagesRouteState) => sync(state),
+    present: (state: MessagesRouteState) => present(state, ["msg-1"]),
+    people: (state: MessagesRouteState) =>
+      messagesRoute(post("/messages/people", {}), state),
+  }
+  type Op = keyof typeof all
+
+  /** A world in which the owner signs `next` while the reader answers `during`. */
+  function changing(
+    during: "conversations" | "sync" | "present" | "names",
+    list: GateMessagesAllowlist,
+    next: (db: DatabaseSync) => void
+  ) {
+    let changed = false
+    const answering = (op: typeof during) => {
+      if (op !== during || changed) return
+      changed = true
+      next(db)
+    }
+    const { db, state } = world(
+      {
+        conversations: () => {
+          answering("conversations")
+          return writtenTo(CHAT_A)
+        },
+        sync: () => {
+          answering("sync")
+          return {
+            messages: [textMessage(1, CHAT_A, "invented closed text")],
+            nextCursor: { rowid: 1, changedAt: "1" },
+            more: false,
+          }
+        },
+        present: (_chats, guids) => {
+          answering("present")
+          return [...guids]
+        },
+        names: () => {
+          answering("names")
+          return {
+            contacts: "granted",
+            names: new Map([["ada@example.invalid", "Ada Example"]]),
+          }
+        },
+      },
+      list
+    )
+    return { db, state }
+  }
+
+  test.each<[Op, Parameters<typeof changing>[0], GateMessagesAllowlist]>([
+    ["sync", "sync", APPROVED],
+    ["sync", "sync", RULE],
+    ["present", "present", APPROVED],
+    ["people", "names", APPROVED],
+    ["people", "conversations", RULE],
+  ])(
+    "%s answers nothing the old choice opened (%s), and the next one goes by the new choice",
+    async (op, during, list) => {
+      const { db, state } = changing(during, list, (db) =>
+        sign(db, { conversations: [] })
+      )
+      const reply = await all[op](state)
+      expect(errorOf(reply)).toEqual({
+        status: 503,
+        code: "unavailable",
+        message:
+          "the choice of conversations changed during the read; try again",
+      })
+      expect(actions(db)).toEqual([
+        `messages.read.${op}.refused.choice_changed`,
+      ])
+      // The reader did answer, so its connector is as healthy as before.
+      expect(health(db)).toMatchObject({
+        health: "healthy",
+        consecutiveFailures: 0,
+      })
+      expect(JSON.stringify((await all[op](state))?.body)).not.toContain(
+        "ada@example.invalid"
+      )
+    }
+  )
+
+  test("a sync that found nothing open does not name the old scope either", async () => {
+    const { state } = changing(
+      "conversations",
+      { ...RULE, conversations: [CHAT_B] },
+      (db) => sign(db, { conversations: [] })
+    )
+    const reply = await sync(state, { cursor: null, limit: 9, only: [CHAT_C] })
+    expect(errorOf(reply).status).toBe(503)
+  })
+
+  test("a choice that no longer verifies answers nothing", async () => {
+    const { db, state } = changing("sync", APPROVED, (db) => {
+      db.prepare(
+        "UPDATE approved_messages_conversations SET payload_json = '{}'"
+      ).run()
+    })
+    expect(errorOf(await sync(state))).toMatchObject({
+      status: 503,
+      message: "the Messages allowlist cannot be verified",
+    })
+    expect(actions(db)).toEqual(["messages.read.sync.refused.unverified"])
+  })
+
+  test("the same choice signed again changes nothing", async () => {
+    const { state } = changing("sync", APPROVED, (db) => sign(db, APPROVED))
+    expect(syncPage(await sync(state)).messages).toHaveLength(1)
+  })
+})
+
 describe("messagesRoute", () => {
   test.each([
     ["GET", "/messages/sync"],
