@@ -236,10 +236,10 @@ describe("the document card", () => {
   test("nothing read in it: whose it is and where it came from instead", async () => {
     core(viewWith({ name: null }, { extractions: [] }))
     await page.show(<DocumentViewer sha256={SHA256} size="card" />)
-    expect(page.title()).toBe("drive (aaaaaaaa)")
+    expect(page.title()).toBe("Google Drive (aaaaaaaa)")
     expect(facts()).toEqual([
       "Business: Acme Corp",
-      "From: Drive",
+      "From: Google Drive",
       "Added: Mar 1, 2026",
     ])
   })
@@ -279,7 +279,7 @@ describe("a document, full size", () => {
       "Vendor: Example Roofing Co. · line 1 · verified",
       "Total: $3,250.00 · line 9 · verified",
       "Business: Acme Corp",
-      "From: Drive",
+      "From: Google Drive",
       "Added: Mar 1, 2026",
     ])
     expect(page.href("Pay invoice")).toBe("/?open=bills&obligation=10")
