@@ -19,7 +19,7 @@ import { mailSenders } from "../mail-senders"
 import type { MailSender } from "../mail-senders"
 import { mailsSentUnasked } from "../mail-unasked"
 import { accessState } from "../access/layers"
-import { mailRules, openRules } from "./rules.test-support"
+import { keyed, mailRules, openRules } from "./rules.test-support"
 import {
   auditRows,
   passkeyApprover,
@@ -141,7 +141,7 @@ async function made(
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name, arguments: args },
+      params: { name, arguments: keyed(name, args) },
     })
     if (reply === undefined || !("result" in reply))
       throw new Error(JSON.stringify(reply))

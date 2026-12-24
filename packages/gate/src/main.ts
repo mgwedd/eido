@@ -138,6 +138,7 @@ import {
 import {
   OWNER_CONFIG_FILE,
   createStoredAttendeesReader,
+  createStoredStartReader,
 } from "./internal/policy"
 import type { StoredAttendees } from "./internal/policy"
 import {
@@ -909,6 +910,7 @@ export async function runGate(
         allowedRoots: [],
         ownerConfigPath: join(config.dataDir, OWNER_CONFIG_FILE),
         storedAttendees,
+        storedStart: createStoredStartReader(tracker),
         hasWriter: writerLookup(writers),
       },
       config.webAuthn

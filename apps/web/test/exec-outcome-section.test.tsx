@@ -579,6 +579,6 @@ test("one that lapsed before it ran offers no Retry but a new proposal, which op
   ])
   act(() => again[0]?.click())
   await waitUntil(() => open.mock.calls.length > 0, "nothing opened")
-  expect(posts).toEqual([`/api/gate/intents/${FAILED_ID}/again`])
+  expect(posts).toEqual([`/api/gate/approvals/${FAILED_ID}/again`])
   expect(open).toHaveBeenCalledWith("waiting", { intent: "new-1" })
 })

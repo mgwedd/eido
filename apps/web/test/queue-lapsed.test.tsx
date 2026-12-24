@@ -97,7 +97,7 @@ function serve(gate: Gate) {
 const renews = (gate: Gate, id: string) => {
   gate.answers = {
     ...gate.answers,
-    [`/intents/${id}/again`]: () => {
+    [`/approvals/${id}/again`]: () => {
       gate.intents = [
         ...(gate.intents ?? []),
         { ...todo, id: "new-1", createdAt: "2026-10-18T10:00:00.000Z" },
@@ -376,7 +376,7 @@ describe("Propose again", () => {
     })
     await enabled("Add to-do")
     expect(
-      posts(asked, "/intents/old-1/again").map(({ body }) => body)
+      posts(asked, "/approvals/old-1/again").map(({ body }) => body)
     ).toEqual([{}])
     expect(openCard()).toBe("card-new-1")
     expect(document.activeElement?.id).toBe("card-new-1")

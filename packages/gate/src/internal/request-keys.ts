@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { hashCanonicalString, canonicalize } from "./canonical"
 
 // The name a caller gives a proposal before its first try (#1476). It is stored in the transaction
 // that stores the proposal, so after a lost answer or a crash the same request sent again finds
@@ -9,6 +10,18 @@ export type RequestKey = {
   key: string
   /** A hash of what was asked for, so a key that comes back for something else is refused. */
   call: string
+}
+
+/**
+ * The hash of what a caller asked for. A request with no canonical form is refused as a payload
+ * whatever its key, so all of those share one.
+ */
+export function callHash(asked: unknown): string {
+  try {
+    return hashCanonicalString(canonicalize(asked))
+  } catch {
+    return hashCanonicalString("")
+  }
 }
 
 /** The proposal this key names, `other` when it names a different request, or undefined. */

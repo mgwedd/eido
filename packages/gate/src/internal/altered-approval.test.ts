@@ -108,7 +108,7 @@ beforeEach(async () => {
     inverse: () => null,
   }
   const executor = () => createExecutor(s.db, [writer], transport, helper)
-  at = new Date("2030-01-01T12:00:00Z")
+  at = new Date()
   state = {
     db: s.db,
     policy: s.policy,
@@ -1004,7 +1004,9 @@ describe("never a second send", () => {
       reason: "hash_mismatch",
     })
     const { intentId } = await resent(id)
-    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
+    expect(remoteIntentStatus(s.db, id, "claude")).toMatchObject({
+      state: "pending",
+    })
     expect(
       propose(s.db, s.policy, {
         intent: email(),

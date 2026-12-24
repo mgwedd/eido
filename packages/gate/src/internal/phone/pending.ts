@@ -2,7 +2,12 @@ import { validateIntent } from "@eido/schemas"
 import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
-import { isRemoteIntent, pendingIntents, putUpAgain } from "../intents"
+import {
+  isRemoteIntent,
+  lapseFor,
+  pendingIntents,
+  putUpAgain,
+} from "../intents"
 import { markUnseen } from "../unseen"
 
 type Summary = GatePendingIntentList["intents"][number]
@@ -114,6 +119,12 @@ function waitingOf(payloadJson: string): Pick<Summary, "title" | "event"> {
   return title === undefined ? {} : { title }
 }
 
+/** Who a stored email would go to or which file it is about; nothing when it names neither. */
+export function reachIn(payloadJson: string): Pick<Summary, "title"> {
+  const { title } = waitingOf(payloadJson)
+  return title === undefined ? {} : { title }
+}
+
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
@@ -140,8 +151,12 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
   )
   return pendingIntents(db).map((summary) => {
     const payload = payloads.get(summary.id)
+    const lapse = lapseFor(db, summary.id)
     return {
       ...summary,
+      ...(lapse === undefined
+        ? {}
+        : { lapsesAt: new Date(lapse.at).toISOString() }),
       ...(isRemoteIntent(db, summary.id)
         ? { rationaleFrom: "gate" as const }
         : {}),

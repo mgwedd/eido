@@ -58,6 +58,7 @@ const TAP_REASONS = {
   not_found: "not_found",
   not_pending: "not_pending",
   closed: "not_pending",
+  lapsed: "not_pending",
   needs_passkey: "ineligible",
   mismatch: "changed",
   changed: "changed",

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import type { AssistantSurface } from "@eido/schemas"
 import { verifyChain } from "../audit"
 import { accessLayers, accessState } from "../access/layers"
-import { contextOf, openRules, workOf } from "./rules.test-support"
+import { contextOf, keyed, openRules, workOf } from "./rules.test-support"
 import { offeredTools } from "./tools"
 import {
   auditRows,
@@ -436,7 +436,9 @@ describe("tools/call", () => {
       await s.handle(
         request(1, "tools/call", {
           name: "propose_things_todo",
-          arguments: { title: "Renew passport-7f3a" },
+          arguments: keyed("propose_things_todo", {
+            title: "Renew passport-7f3a",
+          }),
         })
       )
     )
@@ -472,7 +474,10 @@ describe("tools/call", () => {
       await s.handle(
         request(1, "tools/call", {
           name: "propose_things_schedule",
-          arguments: { id: "t1", when: "soon" },
+          arguments: keyed("propose_things_schedule", {
+            id: "t1",
+            when: "soon",
+          }),
         })
       )
     )

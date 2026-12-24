@@ -538,6 +538,7 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
     expect(partyOf(s.db, edited.intentId)).toBe("scout")
     expect(remoteIntentStatus(s.db, first.intentId, "scout")).toEqual({
       state: "pending",
+      lapsesAt: expect.any(String) as string,
       edited: true,
     })
     // Another connection is told nothing of it.

@@ -1,11 +1,12 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { AccessConfirm, Intent } from "@eido/schemas"
+import type { AccessConfirm, GateLapseReason, Intent } from "@eido/schemas"
 import { ControlStateError, requireControlState } from "../control-checkpoint"
 import { letGoByEmailRule } from "../email-rule-mark"
 import {
   AGAIN_REASON,
   askedAgain,
   CLOSED_REASON,
+  lapsedBy,
   partyOf,
   putUpAgain,
 } from "../intents"
@@ -84,6 +85,7 @@ export function runProblem(
   | "connector_unavailable"
   | typeof AGAIN_REASON
   | typeof CLOSED_REASON
+  | GateLapseReason
   | undefined {
   const party = partyOf(db, step.id)
   if (step.tier === "approval") {
@@ -97,6 +99,9 @@ export function runProblem(
     )
       return "invalid_state"
   }
+  // Approved in time, but it could not run then: what it answered is over now.
+  const lapsed = lapsedBy(db, step.id, Date.now())
+  if (lapsed !== undefined) return lapsed
   let act: number
   try {
     requireControlState(db)

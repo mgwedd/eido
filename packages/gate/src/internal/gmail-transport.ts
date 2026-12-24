@@ -118,6 +118,16 @@ function profileReadUrl(db: DatabaseSync, connector: string): string {
   return `https://${GMAIL_HOST}${PROFILE_PATH_PATTERN}`
 }
 
+/** A Gmail call that Gmail answered with a status that is no success. */
+class GmailStatusError extends Error {
+  readonly status: number
+  constructor(method: string, status: number) {
+    super(`gmail ${method} failed with ${String(status)}`)
+    this.name = "GmailStatusError"
+    this.status = status
+  }
+}
+
 /**
  * One Gmail call with the compose client. Every call to Google, a retry or a failed one included,
  * takes one request from the connector's daily budget; an empty budget stops the call, with no
@@ -194,7 +204,7 @@ async function call(
       throw sendOutcomeUnknown(
         `gmail send ended with ${String(response.status)}`
       )
-    throw new Error(`gmail ${init.method} failed with ${response.status}`)
+    throw new GmailStatusError(init.method, response.status)
   }
 }
 
@@ -625,16 +635,26 @@ function writtenSince(
 /**
  * The check for a reply that goes out through Gmail, with the client that would send it. A message
  * never changes its thread, so the thread's id is read once: a waiting reply is looked at every few
- * minutes, and each read takes one request from the connector's daily budget.
+ * minutes, and each read takes one request from the connector's daily budget. A message that is gone
+ * has not moved on: the send then says so itself.
  */
 export function gmailConversation(options: Options): ConversationCheck {
   const threads = new Map<string, string>()
   return async (intent, since) => {
     if (intent.kind !== "email.reply") throw new Error("not an email reply")
     const { messageId } = intent.args
-    const threadId =
-      threads.get(messageId) ??
-      (await minimalRead(options, MESSAGE_PATH_PATTERN, messageId))["threadId"]
+    let threadId: unknown = threads.get(messageId)
+    if (threadId === undefined) {
+      try {
+        threadId = (
+          await minimalRead(options, MESSAGE_PATH_PATTERN, messageId)
+        )["threadId"]
+      } catch (error) {
+        if (error instanceof GmailStatusError && error.status === 404)
+          return false
+        throw error
+      }
+    }
     if (typeof threadId !== "string" || threadId === "")
       throw new Error("Gmail message has no thread id")
     threads.set(messageId, threadId)

@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
 import { approvedCopy, isAsApproved } from "../altered-approval"
 import { intentBindings } from "../connectors"
-import { ALTERED_DISCARDED, RESOLVED_NOT_HAPPENED } from "../intents"
+import { ALTERED_DISCARDED, RENEWED, RESOLVED_NOT_HAPPENED } from "../intents"
 import type { Clock } from "../sessions"
 import { isExecuting } from "./approvals"
 import { notRunOutcome } from "./execution-outcome"
@@ -99,7 +99,8 @@ function namedBy(db: DatabaseSync, row: Record<string, unknown>): string {
  * "it did not happen" for (#981) is `failed` with that answer on its history, so it is left out
  * too: the question is settled and nothing is waiting to run. So is an altered intent the owner
  * discarded, or whose approved version they put up again and that was decided: until then both
- * stay, so a cancelled passkey prompt loses nothing. A to-do, reminder or event is named as
+ * stay, so a cancelled passkey prompt loses nothing. One whose time was up before it ran is left out
+ * once it was put up again. A to-do, reminder or event is named as
  * the pending list names it, since the owner has to know which one to look for.
  */
 export function notRunList(state: PhoneState, now: Clock): Reply {
@@ -118,6 +119,9 @@ export function notRunList(state: PhoneState, now: Clock): Reply {
          AND NOT EXISTS (
            SELECT 1 FROM altered_resends r JOIN intents n ON n.id = r.intent_id
            WHERE r.original_id = i.id AND n.state <> 'pending')
+         AND NOT EXISTS (
+           SELECT 1 FROM intents n JOIN intent_events e ON e.intent_id = n.id
+           WHERE n.edited_from = i.id AND e.reason = '${RENEWED}')
          AND a.seq = (
            SELECT MAX(a.seq) FROM audit_log a
            WHERE a.target = i.id AND ${ATTEMPT})

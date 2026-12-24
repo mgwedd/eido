@@ -20,7 +20,6 @@ import {
 import { hashPayloadText } from "@/lib/approval/canonical"
 
 const APPROVALS_URL = "/api/gate/approvals"
-const INTENTS_URL = "/api/gate/intents"
 
 /** Why an approval step failed: a code the gate sent, or one raised on the device. */
 export type ApprovalFailure = {
@@ -116,7 +115,7 @@ export const prepareApproval = (
 export const proposeAgain = (
   intentId: string
 ): Promise<ApprovalResult<GatePrepareApproval>> =>
-  askPrepared(`${INTENTS_URL}/${encodeURIComponent(intentId)}/again`)
+  askPrepared(`${APPROVALS_URL}/${encodeURIComponent(intentId)}/again`)
 
 /** The proposal no longer waits: it was decided, or its time was up. Its history says which. */
 export const isOver = (code: string): boolean =>

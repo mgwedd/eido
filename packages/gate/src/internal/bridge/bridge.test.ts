@@ -903,18 +903,14 @@ describe("threadMoved against the fake Bridge", () => {
     expect((await page)?.messages).toHaveLength(1)
   })
 
-  it("throws when the message is gone or its bytes are another's, and when Bridge is away", async () => {
+  it("says no when the message is gone or its bytes are another's, and throws when Bridge is away", async () => {
     const { fake, bridge } = await start({
       mailboxes: { INBOX: folder([original]) },
     })
     const ask = (id: string, sha256: string) =>
       bridge.threadMoved(id, sha256, SINCE)
-    await expect(
-      ask("<gone@example.invalid>", rawSha256(target))
-    ).rejects.toMatchObject({ code: "not_found" })
-    await expect(
-      ask("<target@example.invalid>", rawSha256(first))
-    ).rejects.toMatchObject({ code: "not_found" })
+    expect(await ask("<gone@example.invalid>", rawSha256(target))).toBe(false)
+    expect(await ask("<target@example.invalid>", rawSha256(first))).toBe(false)
     await fake.close()
     await expect(
       ask("<target@example.invalid>", rawSha256(target))

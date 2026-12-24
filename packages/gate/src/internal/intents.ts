@@ -51,6 +51,8 @@ import { requireControlState } from "./control-checkpoint"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
+import { bindRequestKey, findRequestKey } from "./request-keys"
+import type { RequestKey } from "./request-keys"
 import { isSettledReason } from "./settled-reasons"
 import { atomically } from "./transaction"
 
@@ -91,6 +93,13 @@ export type ProposeInput = {
   party?: string
   /** Nothing here can run it now, so it waits whatever the rules say. */
   waits?: true
+  /** The name the caller gave this before its first try: asked for again, nothing new is made. */
+  requestKey?: RequestKey
+  /**
+   * When the event it changes begins as it stands now, where the payload does not say: such a
+   * change lapses then.
+   */
+  eventStart?: string
 }
 
 export type ProposeResult =
@@ -104,7 +113,11 @@ export type ProposeResult =
       duplicate?: true
       /** Why this email goes without asking. */
       emailRule?: EmailRule
+      /** The request key already names this one: nothing was stored or runs again. */
+      repeated?: true
     }
+  /** The request key names something else. Nothing was stored. */
+  | { ok: false; code: "key_reused"; errors: string[] }
   | { ok: false; code: "invalid_payload"; errors: string[] }
   /** The rules let this party only look. Nothing was stored. */
   | { ok: false; code: "closed"; errors: string[] }
@@ -247,12 +260,13 @@ type StoredIntent = {
   rationale: string | null
   injectionJson: string | null
   party: string | null
+  eventStart: string | null
 }
 
 function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
   const row = db
     .prepare(
-      "SELECT id, kind, payload_hash, tier, state, origin, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, party FROM intents WHERE id = ?"
+      "SELECT id, kind, payload_hash, tier, state, origin, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, party, event_start FROM intents WHERE id = ?"
     )
     .get(id)
   if (row === undefined) return undefined
@@ -269,6 +283,7 @@ function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
     rationale: optionalText(row["rationale"]),
     injectionJson: optionalText(row["injection_reasons_json"]),
     party: optionalText(row["party"]),
+    eventStart: optionalText(row["event_start"]),
   }
 }
 
@@ -478,13 +493,14 @@ type NewIntent = {
   injectionJson: string | null
   editedFrom: string | null
   party: string | null
+  eventStart: string | null
 }
 
 function insert(db: DatabaseSync, intent: NewIntent): string {
   const id = randomUUID()
   db.prepare(
-    `INSERT INTO intents (id, kind, payload_json, payload_hash, tier, state, origin, edited_from, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, party, reason, created_at)
-     VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+    `INSERT INTO intents (id, kind, payload_json, payload_hash, tier, state, origin, edited_from, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, party, event_start, reason, created_at)
+     VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
   ).run(
     id,
     intent.checked.intent.kind,
@@ -499,6 +515,7 @@ function insert(db: DatabaseSync, intent: NewIntent): string {
     intent.rationale,
     intent.injectionJson,
     intent.party,
+    intent.eventStart,
     new Date().toISOString()
   )
   return id
@@ -585,6 +602,45 @@ export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
   return partyOf(db, intentId) !== EIDO
 }
 
+/** The reasons on the first history row of an intent made from another one. */
+const EDITED = "edited"
+export const RENEWED = "renewed"
+
+/**
+ * The intent this one became: the owner's edit of it, or what they put up again after it lapsed or
+ * was altered; itself when there is none. `edited` when any step on the way was an edit.
+ */
+function latestOf(
+  db: DatabaseSync,
+  intentId: string
+): { id: string; edited: boolean } {
+  const next = db.prepare(
+    `SELECT i.id, EXISTS (SELECT 1 FROM intent_events e
+       WHERE e.intent_id = i.id AND e.from_state IS NULL AND e.reason = '${EDITED}') AS edited
+     FROM intents i WHERE i.edited_from = ?
+     UNION ALL SELECT intent_id, 0 FROM altered_resends WHERE original_id = ?`
+  )
+  let latest = { id: intentId, edited: false }
+  for (;;) {
+    const row = next.get(latest.id, latest.id)
+    if (row === undefined) return latest
+    latest = {
+      id: String(row["id"]),
+      edited: latest.edited || row["edited"] === 1,
+    }
+  }
+}
+
+/** What became of an intent, for whoever proposed it. */
+export type RemoteStatus = {
+  /** `lapsed` for one whose time was up before it ran: nothing was done. */
+  state: IntentState | "lapsed"
+  reason?: string
+  edited?: true
+  /** When it lapses if the owner does not decide, for one that waits. */
+  lapsesAt?: string
+}
+
 /**
  * The state of an intent this party proposed, with a reason code; no payload, no text. An intent
  * the owner edited, or whose approved version they put up again, is followed to its replacement,
@@ -594,24 +650,15 @@ export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
 export function remoteIntentStatus(
   db: DatabaseSync,
   intentId: string,
-  party: string
-): { state: IntentState; reason?: string; edited?: true } | undefined {
+  party: string,
+  now: number = Date.now()
+): RemoteStatus | undefined {
   if (party === EIDO || partyOf(db, intentId) !== party) return undefined
-  let id = intentId
-  let edited = false
-  for (;;) {
-    const next = db
-      .prepare(
-        `SELECT id, 1 AS edited FROM intents WHERE edited_from = ?
-         UNION ALL SELECT intent_id, 0 FROM altered_resends WHERE original_id = ?`
-      )
-      .get(id, id)
-    if (next === undefined) break
-    id = String(next["id"])
-    edited ||= next["edited"] === 1
-  }
+  const { id, edited } = latestOf(db, intentId)
+  expireLapsed(db, id, now)
   const intent = stored(db, id)
   if (intent === undefined) return undefined
+  const lapse = intent.state === "pending" ? lapseFor(db, id) : undefined
   const last = db
     .prepare(
       "SELECT reason FROM intent_events WHERE intent_id = ? ORDER BY audit_seq DESC LIMIT 1"
@@ -621,10 +668,13 @@ export function remoteIntentStatus(
   // A proposal the gate let go gives no reason, so it does not say what Things or Reminders holds.
   const reason = isSettledReason(stated) ? null : stated
   return {
-    state: intent.state,
+    state: isLapseReason(reason) ? "lapsed" : intent.state,
     // Only a code leaves the gate: anything that is not one is dropped.
     ...(reason !== null && /^[a-z0-9_]{1,64}$/.test(reason) ? { reason } : {}),
     ...(edited ? { edited: true as const } : {}),
+    ...(lapse === undefined
+      ? {}
+      : { lapsesAt: new Date(lapse.at).toISOString() }),
   }
 }
 
@@ -675,10 +725,16 @@ function pendingDuplicate(
       "SELECT id, payload_json FROM intents WHERE state = 'pending' AND kind = ? ORDER BY rowid ASC"
     )
     .all(intent.kind)
+  const now = Date.now()
   const id = rows
     .filter(isSameProposal(intent))
     .map((row) => String(row["id"]))
-    .find((candidate) => partyOf(db, candidate) === party)
+    .find(
+      (candidate) =>
+        partyOf(db, candidate) === party &&
+        // One whose time is up is let go here, so asking again makes a new one.
+        expireLapsed(db, candidate, now) === undefined
+    )
   return id === undefined ? undefined : stored(db, id)
 }
 
@@ -765,12 +821,48 @@ function domainsAsCounted(
     : { ok: false, errors: ["$.recipientDomains: only the gate sets it"] }
 }
 
+/** When the event an edit or a cancellation names begins now, as far as the gate's record says. */
+function eventStartOf(policy: Policy, intent: Intent): string | null {
+  return intent.kind === "calendar.edit" || intent.kind === "calendar.delete"
+    ? (policy.storedStart?.(intent.args.eventUid) ?? null)
+    : null
+}
+
+/** What a request key that came back finds: its proposal, or the one it became. */
+function repeatOf(
+  db: DatabaseSync,
+  { party = EIDO, requestKey }: ProposeInput
+): Extract<ProposeResult, { ok: true } | { code: "key_reused" }> | undefined {
+  if (requestKey === undefined) return undefined
+  const found = findRequestKey(db, party, requestKey)
+  if (found === undefined) return undefined
+  const latest = found === "other" ? undefined : latestOf(db, found.intentId).id
+  if (latest !== undefined) expireLapsed(db, latest, Date.now())
+  const now = latest === undefined ? undefined : stored(db, latest)
+  return now === undefined
+    ? {
+        ok: false,
+        code: "key_reused",
+        errors: ["this request key already names a different proposal"],
+      }
+    : {
+        ok: true,
+        repeated: true,
+        intentId: now.id,
+        tier: now.tier,
+        state: now.state,
+        payloadHash: now.payloadHash,
+      }
+}
+
 /** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
 export function propose(
   db: DatabaseSync,
   policy: Policy,
   input: ProposeInput
 ): ProposeResult {
+  const repeat = repeatOf(db, input)
+  if (repeat !== undefined) return repeat
   const contextPackId = input.contextPackId ?? null
   const documentIds = input.documentIds ?? []
   const rawIntent = input.intent
@@ -837,6 +929,8 @@ export function propose(
         target: waiting.id,
         detailHash: payloadHash({ payload_hash: checked.hash }),
       })
+      if (input.requestKey !== undefined)
+        bindRequestKey(db, party, input.requestKey, waiting.id)
       return {
         id: waiting.id,
         decision,
@@ -872,7 +966,10 @@ export function propose(
         input.injection === undefined ? null : JSON.stringify(input.injection),
       editedFrom: null,
       party: outside ? party : null,
+      eventStart: input.eventStart ?? eventStartOf(policy, checked.intent),
     })
+    if (input.requestKey !== undefined)
+      bindRequestKey(db, party, input.requestKey, id)
     record(db, {
       intentId: id,
       from: null,
@@ -1231,6 +1328,7 @@ export function editIntent(
       injectionJson: original.injectionJson,
       editedFrom: originalId,
       party: original.party,
+      eventStart: original.eventStart,
     })
     record(db, {
       intentId: id,
@@ -1257,6 +1355,112 @@ export function editIntent(
     state: "pending",
     payloadHash: checked.hash,
   }
+}
+
+export type RenewResult =
+  /** `created` false: the same change already waits, or this one was put up again before. */
+  | { ok: true; intentId: string; created: boolean }
+  | {
+      ok: false
+      code:
+        | "not_found"
+        | "not_lapsed"
+        | "already_decided"
+        | "began"
+        | "invalid_payload"
+        | "forbidden"
+    }
+
+/** The intent an intent that lapsed can be put up again as, when it can. */
+export function renewable(
+  db: DatabaseSync,
+  intentId: string
+):
+  | { ok: true; intent: Intent }
+  | Extract<RenewResult, { ok: false; code: string }> {
+  const refuse = (code: Extract<RenewResult, { ok: false }>["code"]) => ({
+    ok: false as const,
+    code,
+  })
+  const original = stored(db, intentId)
+  if (original === undefined) return refuse("not_found")
+  const lapsed = lapsedIntent(db, intentId)
+  if (lapsed === undefined) return refuse("not_lapsed")
+  // The change would lapse again at once.
+  if (lapsed.reason === "lapsed_event_began") return refuse("began")
+  const intent = storedPayload(db, intentId)
+  return intent === undefined || payloadHash(intent) !== original.payloadHash
+    ? refuse("invalid_payload")
+    : { ok: true, intent }
+}
+
+/**
+ * Puts a change that lapsed up again, as it was, at the owner's word: a new intent that waits for
+ * them like any other, whatever the kind's tier. Policy runs on it as it stands now. It is linked
+ * as an edit is, so whoever proposed it finds what became of it under the id and the request key
+ * they have. Asked twice, it answers with the one that waits.
+ */
+export function renewIntent(
+  db: DatabaseSync,
+  policy: Policy,
+  originalId: string,
+  messagesRefusal?: MessagesSendRefusalCode
+): RenewResult {
+  return atomically(db, () => {
+    const original = stored(db, originalId)
+    const renewed = renewable(db, originalId)
+    if (original === undefined || !renewed.ok)
+      return renewed.ok ? { ok: false, code: "not_found" } : renewed
+    const { id: latest } = latestOf(db, originalId)
+    if (latest !== originalId)
+      return stored(db, latest)?.state === "pending"
+        ? { ok: true, intentId: latest, created: false }
+        : { ok: false, code: "already_decided" }
+    const checked = check(renewed.intent)
+    if (!checked.ok) return { ok: false, code: "invalid_payload" }
+    const party = partyOf(db, originalId)
+    if (
+      messagesRefusal !== undefined ||
+      intentTier(db, policy, checked.intent, party).tier === "forbidden"
+    )
+      return { ok: false, code: "forbidden" }
+    const waiting = pendingDuplicate(db, checked.intent, party)
+    if (waiting !== undefined)
+      return { ok: true, intentId: waiting.id, created: false }
+    const id = insert(db, {
+      checked,
+      tier: "approval",
+      origin: original.origin,
+      taskId: original.taskId,
+      contextPackId: original.contextPackId,
+      documentIdsJson: original.documentIdsJson,
+      rationale:
+        original.kind === "email.send"
+          ? withoutHold(original.rationale)
+          : original.rationale,
+      injectionJson: original.injectionJson,
+      editedFrom: originalId,
+      party: original.party,
+      eventStart: original.eventStart,
+    })
+    record(db, {
+      intentId: id,
+      from: null,
+      to: "proposed",
+      actor: "approver",
+      reason: RENEWED,
+      action: "intent.proposed",
+      detailHash: payloadHash({
+        from: null,
+        to: "proposed",
+        reason: RENEWED,
+        payload_hash: checked.hash,
+        renewed_from: originalId,
+      }),
+    })
+    applyTier(db, id, { tier: "approval" })
+    return { ok: true, intentId: id, created: true }
+  })
 }
 
 /** The reason on the history row the owner's discard of an altered intent leaves. */
@@ -1410,6 +1614,7 @@ export function proposeApprovedAgain(
     injectionJson: original.injectionJson,
     editedFrom: null,
     party: original.party,
+    eventStart: original.eventStart,
   })
   record(db, {
     intentId: id,

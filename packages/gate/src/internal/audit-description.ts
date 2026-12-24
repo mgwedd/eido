@@ -1,8 +1,9 @@
-import { validateIntent } from "@eido/schemas"
+import { LAPSE_REASONS, isLapseReason, validateIntent } from "@eido/schemas"
 import type { GateAuditActor } from "@eido/schemas"
 import {
   AGAIN_REASON,
   CLOSED_REASON,
+  RENEWED,
   RESOLVED_HAPPENED,
   RESOLVED_NOT_HAPPENED,
 } from "./intents"
@@ -118,7 +119,12 @@ export function describeTransition(
   reason: unknown
 ): string | undefined {
   const yours = actor === "approver"
+  // Its time was up while it waited, or after it was approved and before it could run.
+  if (isLapseReason(reason))
+    return `${LAPSE_REASONS[reason]}, so eido let it go`
   switch (to) {
+    case "proposed":
+      return reason === RENEWED ? "You asked for it again" : undefined
     case "pending":
       return "Asked for your approval"
     case "approved":

@@ -2154,7 +2154,7 @@ describe("Gmail conversation check", () => {
     await expect(moved(intent, SINCE)).rejects.toThrow("unreadable")
   })
 
-  it("throws when Gmail answers about another thread or not at all", async () => {
+  it("throws when Gmail answers about another thread, and says no once the message is gone", async () => {
     const other = await check([], {
       id: "thread-10",
       messages: [entry("m", 1)],
@@ -2162,8 +2162,8 @@ describe("Gmail conversation check", () => {
     await expect(other.moved(intent, SINCE)).rejects.toThrow("another item")
     s?.cleanup()
     const { moved } = await check([])
-    await expect(
-      moved(sample("email.reply", { messageId: "gone" }), SINCE)
-    ).rejects.toThrow("404")
+    expect(
+      await moved(sample("email.reply", { messageId: "gone" }), SINCE)
+    ).toBe(false)
   })
 })

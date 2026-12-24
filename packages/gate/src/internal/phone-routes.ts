@@ -8,7 +8,6 @@ import {
 } from "./access/routes"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateFileRoots, GatePendingIntentList } from "@eido/schemas"
-import { issueNonce } from "./approvals"
 import { adminRoute } from "./admin-routes"
 import { apiError, NOT_FOUND } from "./http"
 import type { GateRequest, Handler, Reply } from "./http"
@@ -81,7 +80,7 @@ import {
   history,
   retry,
   resolve,
-  prepared,
+  prepare,
   decision,
   edit,
   discardDraft,
@@ -102,6 +101,9 @@ import {
   passkeyList,
 } from "./phone/pages"
 import { namedPendingIntents } from "./phone/pending"
+import { again } from "./phone/again"
+import { lapsedIntents } from "./phone/lapsed"
+import { expireAllLapsed } from "./intents"
 import {
   repinPrepare,
   repinDecision,
@@ -227,6 +229,8 @@ export const PHONE_ROUTES = [
   // A tap approves only what `confirmFor` says a tap is enough for; anything else is refused.
   { method: "POST", path: "/intents/:id/tap", tier: "session" },
   { method: "POST", path: "/intents/tap", tier: "session" },
+  // Only proposes: what it answers with is approved through the routes above.
+  { method: "POST", path: "/approvals/:id/again", tier: "session" },
   { method: "POST", path: "/executions/:id/undo", tier: "session" },
   { method: "POST", path: "/executions/undo", tier: "session" },
   { method: "POST", path: "/executions/:id/retry", tier: "session" },
@@ -404,8 +408,11 @@ function route(
     case "/passkey/recover/cancel":
       return recoverCancelRoute(state, request, now)
     case "/approvals": {
+      const at = now().getTime()
+      expireAllLapsed(state.db, at)
       const list: GatePendingIntentList = {
         intents: namedPendingIntents(state.db),
+        lapsed: lapsedIntents(state.db, at),
       }
       return { status: 200, body: list }
     }
@@ -434,17 +441,19 @@ function route(
     case "/approvals/:id/history":
       return history(state, matched.id)
     case "/approvals/:id/nonce":
-      return prepared(state, issueNonce(state.db, matched.id))
+      return prepare(state, matched.id, now)
     case "/approvals/batch/decision":
       return batchDecision(state, request, now, execute, batchReplyMs)
     case "/approvals/:id/decision":
       return decision(state, request, matched.id, now, execute)
     case "/approvals/:id/edit":
-      return edit(state, request, matched.id)
+      return edit(state, request, matched.id, now)
     case "/intents/:id/tap":
       return tap(state, request, matched.id, now, execute)
     case "/intents/tap":
       return tapMany(state, request, now, execute, batchReplyMs)
+    case "/approvals/:id/again":
+      return again(state, request, matched.id, now)
     case "/executions/undo":
       return undoRun(state, request, executeUndo, batchReplyMs)
     case "/executions/:id/undo":

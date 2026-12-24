@@ -15,7 +15,7 @@ import { REMOTE_ASSISTANT } from "../decisions/places"
 import { passkeyApprover, sample, setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { createAssistantServer } from "./mcp"
-import { contextOf, workOf } from "./rules.test-support"
+import { contextOf, keyed, workOf } from "./rules.test-support"
 import { offeredTools } from "./tools"
 
 // The promises no setting can break (ADR 0023), held against every tool at once: at each position
@@ -421,7 +421,7 @@ async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: tool.name, arguments: args },
+          params: { name: tool.name, arguments: keyed(tool.name, args) },
         })
         answers.set(tool.name, [
           ...(answers.get(tool.name) ?? []),

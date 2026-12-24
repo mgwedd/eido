@@ -125,7 +125,7 @@ export interface ProtonBridge {
    * Whether anyone wrote in the thread of this message after `since`: a message in the searched
    * folders or in Sent whose References or In-Reply-To names the thread's root, the message this
    * one answers, or this one. Drafts, Trash and Spam do not count. The message is found by its id
-   * and bytes, as `find` does; `not_found` when it is gone.
+   * and bytes, as `find` does. False when it is gone: the send then says so itself.
    */
   threadMoved(messageId: string, sha256: string, since: Date): Promise<boolean>
   /** Appends a raw message to the Drafts folder with the \Draft flag. */
@@ -722,8 +722,7 @@ export function createProtonBridge({
     threadMoved: (messageId, sha256, since) =>
       withImap(async (client) => {
         const target = await findIn(client, messageId, sha256)
-        if (target === undefined)
-          throw new BridgeError("not_found", "no such message in Bridge")
+        if (target === undefined) return false
         const headers = ["references", "in-reply-to", "message-id"] as const
         const ids = headers.flatMap((name) =>
           idsNamed(target.raw, name).slice(0, 1)
