@@ -12,6 +12,7 @@ import {
   MESSAGES_READER_UID_ENV,
 } from "../host/messages-reader.ts"
 import { parsePort } from "../tailscale/serve-routes.ts"
+import { WEB_LIVE_DIR } from "./web-build.ts"
 import {
   EVENTKIT_AGENT_DIR,
   eventKitHelperSocket,
@@ -605,6 +606,8 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
     // none of stack.env, so web is told where it listens (apps/web/lib/auth/web-session.ts).
     env: {
       EIDO_TAILNET_HOST: tailnetHost,
+      // Prod serves a copy of the build, so a later build never empties what it serves (web-build.ts).
+      ...(mode === "prod" ? { EIDO_WEB_DIST_DIR: WEB_LIVE_DIR } : {}),
       ...(plane === "split"
         ? {
             EIDO_GATE_PHONE_HOST: LOOPBACK,
