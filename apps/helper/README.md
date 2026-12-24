@@ -940,7 +940,9 @@ Replies are `{"ok":true,"result":...}` or `{"ok":false,"code":...}` with code
   that are new since `cursor.rowid` or edited or unsent since `cursor.changedAt`
   (Apple nanoseconds as a decimal string). A null cursor starts from the
   beginning. The reply's `nextCursor` resumes the sync and `more` says another
-  page is waiting.
+  page is waiting. A last page with room to spare also repeats the edits and unsends of
+  the ten minutes before `cursor.changedAt`, since one can reach the Mac late with an
+  earlier time; repeats never move the cursor.
 - `present`: which of the given message guids are still linked to the named
   chats, so core can drop messages deleted on the Mac.
 - `tail`: the newest `limit` (1 to 50) messages of the one named chat, newest

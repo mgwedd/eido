@@ -139,7 +139,7 @@ final class ChatDBSyncTests: XCTestCase {
     XCTAssertEqual(page.nextCursor.rowid, 13)
   }
 
-  func testIncrementalSyncReturnsEditsUnsendsAndNewRowsOnly() throws {
+  func testIncrementalSyncReturnsEditsUnsendsAndNewRows() throws {
     let fixture = try standardFixture()
     let db = try ChatDB(path: fixture.path)
     let chats = [directChat, groupChat]
@@ -155,19 +155,66 @@ final class ChatDBSyncTests: XCTestCase {
       (try FileManager.default.attributesOfItem(atPath: fixture.path + "-wal")[.size] as? Int) ?? 0, 0)
 
     let second = try db.sync(chats: chats, cursor: first.nextCursor, limit: 50)
-    XCTAssertEqual(guids(second), ["msg-0001", "msg-0002", "msg-0014"])
+    // Messages 4 and 5 are repeats: their changes are within ten minutes before the cursor.
+    XCTAssertEqual(guids(second), ["msg-0001", "msg-0002", "msg-0004", "msg-0005", "msg-0014"])
     XCTAssertEqual(second.messages[0].content, .text("Lorem edited"))
     XCTAssertEqual(second.messages[0].editedAt, "2023-03-08T20:30:00.000Z")
     XCTAssertEqual(second.messages[1].content, .unsent)
     XCTAssertEqual(second.nextCursor, SyncCursor(rowid: 14, changedAt: appleNanos(210)))
     XCTAssertFalse(second.more)
 
+    // Nothing new: only the changes of the last minutes come again, and the cursor stays.
     let third = try db.sync(chats: chats, cursor: second.nextCursor, limit: 50)
-    XCTAssertEqual(guids(third), [])
+    XCTAssertEqual(guids(third), ["msg-0001", "msg-0002", "msg-0004", "msg-0005"])
     XCTAssertEqual(third.nextCursor, second.nextCursor)
+    XCTAssertFalse(third.more)
   }
 
-  func testSmallPagesReturnEveryMessageExactlyOnce() throws {
+  func testAChangeThatArrivesLateIsReturnedAlthoughTheCursorIsPastIt() throws {
+    let fixture = try FixtureDB()
+    let chat = try fixture.chat(directChat, style: 45, handles: [])
+    for index in 1...3 {
+      try fixture.message("late-\(index)", chat: chat, at: Int64(index), ["text": "Lorem"])
+    }
+    let cursor = SyncCursor(rowid: 3, changedAt: appleNanos(1_000))
+    let db = try ChatDB(path: fixture.path)
+    XCTAssertEqual(guids(try db.sync(chats: [directChat], cursor: cursor, limit: 10)), [])
+
+    try fixture.exec(
+      "UPDATE message SET text = NULL, date_retracted = \(appleNanos(401)) WHERE guid = 'late-1'")
+    try fixture.exec(
+      "UPDATE message SET text = 'Older', date_edited = \(appleNanos(400)) WHERE guid = 'late-2'")
+    let page = try db.sync(chats: [directChat], cursor: cursor, limit: 10)
+    XCTAssertEqual(guids(page), ["late-1"])
+    XCTAssertEqual(page.messages.first?.content, .unsent)
+    XCTAssertEqual(page.nextCursor, cursor)
+    XCTAssertFalse(page.more)
+  }
+
+  func testRepeatedChangesNeverHoldUpTheSync() throws {
+    let fixture = try FixtureDB()
+    let chat = try fixture.chat(directChat, style: 45, handles: [])
+    for index in 1...6 {
+      try fixture.message(
+        "seen-\(index)", chat: chat, at: Int64(index),
+        ["text": "Lorem", "date_edited": appleNanos(Int64(100 + index))])
+    }
+    for index in 7...9 {
+      try fixture.message("new-\(index)", chat: chat, at: Int64(index), ["text": "Ipsum"])
+    }
+    let db = try ChatDB(path: fixture.path)
+    let start = SyncCursor(rowid: 6, changedAt: appleNanos(106))
+    // More repeats than a page holds: the new messages come first, and repeats fill what is left.
+    let first = try db.sync(chats: [directChat], cursor: start, limit: 2)
+    XCTAssertEqual(guids(first), ["new-7", "new-8"])
+    XCTAssertTrue(first.more)
+    let second = try db.sync(chats: [directChat], cursor: first.nextCursor, limit: 2)
+    XCTAssertEqual(guids(second), ["seen-6", "new-9"])
+    XCTAssertEqual(second.nextCursor, SyncCursor(rowid: 9, changedAt: appleNanos(106)))
+    XCTAssertFalse(second.more)
+  }
+
+  func testSmallPagesReturnEveryMessageOnceAndEnd() throws {
     let fixture = try standardFixture()
     let db = try ChatDB(path: fixture.path)
     var cursor: SyncCursor?
@@ -181,9 +228,11 @@ final class ChatDBSyncTests: XCTestCase {
       pages += 1
       if !page.more { break }
     } while pages < 20
+    // The last page has room for one repeat, the latest change.
     XCTAssertEqual(
-      seen, ["msg-0001", "msg-0002", "msg-0004", "msg-0005", "msg-0006", "msg-0007", "msg-0011"])
-    // Twelve rows at two per page, the last page reporting no more.
+      seen,
+      ["msg-0001", "msg-0002", "msg-0004", "msg-0005", "msg-0006", "msg-0007", "msg-0011", "msg-0005"])
+    // Eleven rows at two per page, the last page reporting no more.
     XCTAssertEqual(pages, 6)
   }
 

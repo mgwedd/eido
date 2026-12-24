@@ -165,7 +165,8 @@ public final class ChatDB {
   /// whose edit or unsend time is after `cursor.changedAt`, in change order; then, with the room
   /// left, the messages above `cursor.rowid` in ROWID order. Rows that are not returned (tapbacks,
   /// system rows, empty rows) still move the cursor, so a page can hold fewer messages than
-  /// `limit` while `more` is true. The page itself is sorted oldest first.
+  /// `limit` while `more` is true. A last page with room to spare also repeats the changes of the
+  /// `lateChange` before `cursor.changedAt`. The page itself is sorted oldest first.
   public func sync(chats: [String], cursor: SyncCursor?, limit: Int) throws -> SyncPage {
     let start = cursor ?? SyncCursor(rowid: 0, changedAt: 0)
     return try db.snapshot {
@@ -196,11 +197,24 @@ public final class ChatDB {
         next.changedAt = max(next.changedAt, added.map(\.change).max() ?? 0)
         taken = changed + added
         more = fresh.count > room
+        // Neither the cursor nor `more` depends on these, so repeats never hold up the sync.
+        if !more, added.count < room, start.changedAt > 0 {
+          taken += try fetch(
+            .repeated(
+              upTo: start.rowid, after: max(0, start.changedAt - Self.lateChange),
+              through: start.changedAt),
+            chats: chats, limit: room - added.count)
+        }
       }
       let messages = try taken.sorted { $0.rowid < $1.rowid }.compactMap(message)
       return SyncPage(messages: messages, nextCursor: next, more: more)
     }
   }
+
+  /// An edit or unsend carries the time it was made, so one that reaches the Mac late can be older
+  /// than the cursor. Ten minutes, in chat.db's nanoseconds, cover a slow delivery and clocks that
+  /// differ; the caller already has most of what is read again, and a repeat changes nothing.
+  static let lateChange: Int64 = 600 * 1_000_000_000
 
   /// Which messages `fetch` reads.
   private enum Selection {
@@ -208,6 +222,8 @@ public final class ChatDB {
     case added(after: Int64)
     /// At or below a ROWID and edited or unsent after a time, in change order.
     case changed(upTo: Int64, since: Int64)
+    /// At or below a ROWID and edited or unsent after a time up to another, latest change first.
+    case repeated(upTo: Int64, after: Int64, through: Int64)
     /// The highest ROWIDs, highest first.
     case newest
   }
@@ -262,6 +278,11 @@ public final class ChatDB {
       cut = ""
       rest = "WHERE \(change) > ? ORDER BY \(change), p.mid LIMIT ?"
       values = [.int(upTo), .int(since), .int(Int64(limit))]
+    case .repeated(let upTo, let after, let through):
+      bound = "AND j.message_id <= ?"
+      cut = ""
+      rest = "WHERE \(change) > ? AND \(change) <= ? ORDER BY \(change) DESC, p.mid LIMIT ?"
+      values = [.int(upTo), .int(after), .int(through), .int(Int64(limit))]
     }
     return try db.rows(
       """
