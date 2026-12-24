@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiCatchUpSender",
+  "type": "object",
+  "properties": {
+    "address": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 320
+    },
+    "name": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "group": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "The id of the group this sender is in."
+    },
+    "why": {
+      "type": "string",
+      "enum": [
+        "list",
+        "automatic",
+        "service",
+        "wrote_to",
+        "person",
+        "reply",
+        "deadline",
+        "starred",
+        "recent",
+        "suspicious",
+        "unsure",
+        "label",
+        "owner",
+        "model"
+      ],
+      "description": "What put it there. list: a mailing list or newsletter header. automatic: sent by a program. service: a role or no-reply address. wrote_to: the owner has written to it. label: the owner's own labels. owner: the owner moved it. model: the local model's guess."
+    }
+  },
+  "required": ["address", "name", "count", "group", "why"],
+  "additionalProperties": false,
+  "description": "One sender in the catch-up."
+}

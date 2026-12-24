@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMailSortUndoRequest",
+  "description": "Body of POST /mail/sort/:id/undo (phone, session tier): undo the whole batch, or one group of it.",
+  "type": "object",
+  "properties": {
+    "group": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 29,
+      "description": "The group's place in the batch; left out for all of it."
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMailSortStatus",
+  "description": "Response of GET /mail/sort/:id (phone, session tier): what an email.sort covers and how far it is. Senders and counts are read from the list the owner signs, not from core. Sender addresses are untrusted text.",
+  "type": "object",
+  "properties": {
+    "intentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "connector": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "waiting",
+        "running",
+        "paused",
+        "done",
+        "undoing",
+        "undone",
+        "failed",
+        "rejected"
+      ],
+      "description": "paused: the mailbox could not be reached; the gate goes on by itself. failed: nothing was changed."
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20000
+    },
+    "done": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20000
+    },
+    "undone": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20000
+    },
+    "skipped": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "title": "GateMailSortSkipped",
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "gone",
+              "moved",
+              "sender_changed",
+              "starred",
+              "refused",
+              "stopped"
+            ],
+            "description": "gone: no longer in the inbox. moved: undo found it somewhere else. starred: the owner starred it since. refused: the mailbox refused the change. stopped: the owner stopped the run."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20000
+          }
+        },
+        "required": ["reason", "count"],
+        "additionalProperties": false
+      },
+      "description": "Messages left as they were, by reason."
+    },
+    "groups": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "items": {
+        "title": "GateMailSortStatusGroup",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "change": {
+            "$ref": "mail-sort-change.schema.json"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20000
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000
+          },
+          "undone": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000
+          },
+          "senders": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "title": "GateMailSortSender",
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 320
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20000
+                }
+              },
+              "required": ["address", "count"],
+              "additionalProperties": false
+            },
+            "description": "The senders with the most messages first."
+          },
+          "senderCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000
+          }
+        },
+        "required": [
+          "name",
+          "change",
+          "count",
+          "done",
+          "undone",
+          "senders",
+          "senderCount"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "undoUntil": {
+      "description": "Until when Undo works, or null when there is nothing to undo.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "intentId",
+    "connector",
+    "state",
+    "total",
+    "done",
+    "undone",
+    "skipped",
+    "groups",
+    "undoUntil"
+  ],
+  "additionalProperties": false
+}

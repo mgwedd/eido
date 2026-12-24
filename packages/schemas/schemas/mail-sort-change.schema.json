@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MailSortChange",
+  "description": "What clearing does to each message of one group. `to` is where it goes: stay (it keeps its place in the inbox), archive, or folder (then `folder` names it). In Gmail a folder is a label, and the message leaves the inbox. `label` is added beside that, and made when the account has none by that name. Nothing here can delete a message or move one to Trash or Spam.",
+  "type": "object",
+  "properties": {
+    "to": {
+      "type": "string",
+      "enum": ["stay", "archive", "folder"]
+    },
+    "folder": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "Only with to: folder."
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "read": {
+      "type": "boolean",
+      "description": "Mark each message read."
+    }
+  },
+  "required": ["to", "read"],
+  "additionalProperties": false
+}
