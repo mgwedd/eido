@@ -96,6 +96,11 @@ export function createApiServer(
     const route = new URL(req.url ?? "/", "http://core.invalid").pathname
     const trace = traceFrom(firstHeader(req.headers[TRACE_HEADER]))
     const started = clock()
+    // Aborts when the caller goes away before its answer, so work for nobody can stop.
+    const gone = new AbortController()
+    res.once("close", () => {
+      if (!res.writableFinished) gone.abort()
+    })
     const answer = async (): Promise<Response> => {
       log("request.start", { method, route }, "debug")
       const hasBody = method !== "GET" && method !== "HEAD"
@@ -116,6 +121,7 @@ export function createApiServer(
         new Request(url, {
           method,
           headers,
+          signal: gone.signal,
           ...(body ? { body: new Uint8Array(body) } : {}),
         })
       )
