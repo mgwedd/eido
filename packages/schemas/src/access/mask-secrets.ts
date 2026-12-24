@@ -242,6 +242,20 @@ const RUNS = /[\p{L}\p{N}]+|[^\p{L}\p{N}\s]+/gu
 const isWordChar = (char: string) => /[\p{L}\p{N}]/u.test(char)
 
 /**
+ * A value from its first word to its last. The words are walked, since a pattern for the signs at
+ * the end starts again at every sign of a long run inside.
+ */
+function withoutEnds(value: string): string {
+  let start = value.length
+  let end = value.length
+  for (const { 0: word, index } of value.matchAll(/[\p{L}\p{N}]+/gu)) {
+    start = Math.min(start, index)
+    end = index + word.length
+  }
+  return value.slice(start, end)
+}
+
+/**
  * The same passwords wherever else the text has them, in any case. A value is looked for only where
  * the rarest of its words stands, since a text can hold thousands of passwords.
  */
@@ -250,7 +264,7 @@ function repeats(text: string, found: readonly Span[]): Span[] {
     found
       .flatMap(({ start, end }) => {
         const value = text.slice(start, end)
-        return [value, value.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")]
+        return [value, withoutEnds(value)]
       })
       .filter(
         (value) =>

@@ -2,10 +2,9 @@ import { validateIntent } from "@eido/schemas"
 import type { GateNotRunList } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
-import { approvedCopy } from "../altered-approval"
+import { approvedCopy, isAsApproved } from "../altered-approval"
 import { intentBindings } from "../connectors"
-import { ALTERED_DISCARDED } from "../intents"
-import { RESOLVED_NOT_HAPPENED } from "../resolve-unknown"
+import { ALTERED_DISCARDED, RESOLVED_NOT_HAPPENED } from "../intents"
 import type { Clock } from "../sessions"
 import { isExecuting } from "./approvals"
 import { notRunOutcome } from "./execution-outcome"
@@ -79,16 +78,15 @@ function connectorOf(
 }
 
 /**
- * The payload a row is named by: the stored one, or for an altered intent what the owner approved,
- * so the list never repeats what an alteration wrote.
+ * The payload a row is named by: the stored one while it is what was approved, else the kept copy
+ * of that, else none. An intent can be altered at any time, also after its write went out, and the
+ * owner is asked about this name whether it happened, so the list never repeats an alteration.
  */
-function namedBy(
-  db: DatabaseSync,
-  code: string,
-  row: Record<string, unknown>
-): string {
-  if (code !== "hash_mismatch") return String(row["payload_json"])
-  const copy = approvedCopy(db, String(row["id"]))
+function namedBy(db: DatabaseSync, row: Record<string, unknown>): string {
+  const id = String(row["id"])
+  const json = String(row["payload_json"])
+  if (isAsApproved(db, id, json)) return json
+  const copy = approvedCopy(db, id)
   return copy.ok ? copy.json : ""
 }
 
@@ -133,7 +131,7 @@ export function notRunList(state: PhoneState, now: Clock): Reply {
     storedState: unknown
   ) => {
     const kind = String(row["kind"])
-    const payloadJson = namedBy(state.db, code, row)
+    const payloadJson = namedBy(state.db, row)
     const connector = connectorOf(state.db, kind, payloadJson)
     items.push({
       id: String(row["id"]),
