@@ -15,8 +15,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
 import { startTlsCertificate, trust, type TrustDeps } from "./trust.ts"
 
-const BRIDGE =
-  "/Applications/Proton Mail Bridge.app/Contents/MacOS/bridge --noninteractive"
+const BRIDGE = { pid: 4711, command: "bridge" }
 
 /** A certificate made for this run; neither it nor its key is in the repo. */
 let cert: string
@@ -50,9 +49,18 @@ function setup(change: Partial<TrustDeps> = {}) {
   const out: string[] = []
   const err: string[] = []
   const did: unknown[] = []
+  const asked: string[] = []
   const deps: TrustDeps = {
     env: { EIDO_BRIDGE_IMAP_PORT: "1143" },
     listeners: () => Promise.resolve([BRIDGE]),
+    codesign: (args) => {
+      asked.push(args.join(" "))
+      return Promise.resolve({
+        code: args.at(-1) === `+${BRIDGE.pid}` ? 0 : 3,
+        stdout: "",
+        stderr: "",
+      })
+    },
     certificate: () => Promise.resolve(raw),
     write: (path, text) => did.push(["write", path, text]),
     certificatePath: "/stack/bridge-cert.pem",
@@ -65,7 +73,7 @@ function setup(change: Partial<TrustDeps> = {}) {
     err: (line) => err.push(line),
     ...change,
   }
-  return { deps, out, err, did }
+  return { deps, out, err, did, asked }
 }
 
 describe("trust", () => {
@@ -99,14 +107,25 @@ describe("trust", () => {
     expect(t.out[0]).toBe("ok: eido trusts this Bridge already")
   })
 
-  it("takes Bridge's own updated copy for Bridge", async () => {
+  it("asks macOS for Proton's signature on that process, before the certificate and after", async () => {
+    const t = setup()
+    expect(await trust(t.deps)).toBe(0)
+    const question =
+      '--verify -R=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "2SB5Z68H26" and (identifier "bridge" or identifier "com.protonmail.bridge") +4711'
+    expect(t.asked).toEqual([question, question])
+  })
+
+  it("says that an earlier certificate is replaced", async () => {
     const t = setup({
-      listeners: () =>
-        Promise.resolve([
-          "/Users/example/Library/Application Support/protonmail/bridge-v3/updates/3.0.0/bridge",
-        ]),
+      env: {
+        EIDO_BRIDGE_IMAP_PORT: "1143",
+        EIDO_BRIDGE_CERT_SHA256: "ab".repeat(32),
+      },
     })
     expect(await trust(t.deps)).toBe(0)
+    expect(t.out[0]).toContain(
+      `abababababababab before, ${digest.slice(0, 16)} now`
+    )
   })
 
   it.each([
@@ -118,12 +137,49 @@ describe("trust", () => {
       "nothing answers on port 1143",
     ],
     [
+      "a program that only calls itself Bridge",
+      { listeners: () => Promise.resolve([{ pid: 66, command: "bridge" }]) },
+      "port 1143 belongs to a program without Proton's signature, pid 66 (bridge)",
+    ],
+    [
       "another program on the port, even beside Bridge",
-      { listeners: () => Promise.resolve([BRIDGE, "/tmp/mail-server"]) },
-      "not Proton Mail Bridge",
+      {
+        listeners: () =>
+          Promise.resolve([BRIDGE, { pid: 66, command: "node" }]),
+      },
+      "pid 66 (node)",
+    ],
+    [
+      "no codesign to ask",
+      {
+        codesign: () =>
+          Promise.resolve({ code: 127, stdout: "", stderr: "ENOENT" }),
+      },
+      "ENOENT",
     ],
   ])("changes nothing with %s", async (_name, change, message) => {
     const t = setup(change)
+    expect(await trust(t.deps)).toBe(1)
+    expect(t.err[0]).toContain(message)
+    expect(t.did).toEqual([])
+  })
+})
+
+describe("a program that takes the port while the certificate is read", () => {
+  it.each([
+    ["another process", [{ pid: 66, command: "bridge" }], 0, "took port 1143"],
+    ["the same process, no longer Proton's", [BRIDGE], 1, "signature"],
+  ])("changes nothing: %s", async (_name, later, code, message) => {
+    let read = false
+    const t = setup({
+      listeners: () => Promise.resolve(read ? later : [BRIDGE]),
+      codesign: () =>
+        Promise.resolve({ code: read ? code : 0, stdout: "", stderr: "" }),
+      certificate: () => {
+        read = true
+        return Promise.resolve(raw)
+      },
+    })
     expect(await trust(t.deps)).toBe(1)
     expect(t.err[0]).toContain(message)
     expect(t.did).toEqual([])
@@ -142,8 +198,17 @@ describe("startTlsCertificate", () => {
 
   /** A mail server that greets with `greeting` and answers the first command with `answer`. */
   const serve = (greeting: string, answer: string, secure = false) =>
-    new Promise<{ port: number; heard: string[] }>((resolve) => {
+    new Promise<{
+      port: number
+      heard: string[]
+      /** What came over the encrypted connection, once it is over. */
+      inside: Promise<string>
+    }>((resolve) => {
       const heard: string[] = []
+      let over: (text: string) => void = () => undefined
+      const inside = new Promise<string>((done) => {
+        over = done
+      })
       const server = createServer((socket) => {
         sockets.push(socket)
         socket.on("error", () => undefined)
@@ -152,27 +217,36 @@ describe("startTlsCertificate", () => {
           heard.push(chunk.toString())
           if (answer === "") return void socket.end()
           socket.write(answer)
-          if (secure)
-            new TLSSocket(socket, {
-              isServer: true,
-              secureContext: createSecureContext({ cert, key }),
-            }).on("error", () => undefined)
+          if (!secure) return
+          let text = ""
+          new TLSSocket(socket, {
+            isServer: true,
+            secureContext: createSecureContext({ cert, key }),
+          })
+            .on("data", (data: Buffer) => (text += data.toString()))
+            .on("error", () => undefined)
+            .on("close", () => over(text))
         })
       })
       servers.push(server)
       server.listen(0, "127.0.0.1", () =>
-        resolve({ port: (server.address() as AddressInfo).port, heard })
+        resolve({
+          port: (server.address() as AddressInfo).port,
+          heard,
+          inside,
+        })
       )
     })
 
   it("reads the certificate and says nothing but STARTTLS", async () => {
-    const { port, heard } = await serve(
+    const { port, heard, inside } = await serve(
       "* OK Proton Mail Bridge\r\n",
       "a1 OK Begin TLS\r\n",
       true
     )
     expect((await startTlsCertificate(port)).equals(raw)).toBe(true)
     expect(heard).toEqual(["a1 STARTTLS\r\n"])
+    expect(await inside).toBe("")
   })
 
   it.each([

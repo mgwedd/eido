@@ -289,7 +289,7 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/setup", tier: "session" },
   { method: "POST", path: "/setup/records", tier: "session" },
   { method: "POST", path: "/setup/settings", tier: "elevated" },
-  { method: "POST", path: "/setup/repairs", tier: "session" },
+  { method: "POST", path: "/setup/repairs", tier: "elevated" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
   { method: "POST", path: "/admin/stack/stop", tier: "session" },

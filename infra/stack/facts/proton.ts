@@ -116,3 +116,15 @@ export function protonAccountFact(probe: HostProbe): Found {
       }
     : { fact: fact("proton-mail.account", "set") }
 }
+
+/** Where the gate sends invitations: without an address it writes nothing to Proton Calendar. */
+export const calendarAddressFact = (probe: HostProbe): Found => ({
+  fact: fact(
+    "proton-calendar.address",
+    ["EIDO_PROTON_CALENDAR_OWNER_ADDRESS", "EIDO_OWNER_ADDRESS"].some(
+      (key) => (probe.env[key] ?? "").trim() !== ""
+    )
+      ? "set"
+      : "off"
+  ),
+})

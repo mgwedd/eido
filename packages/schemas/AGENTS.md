@@ -20,7 +20,7 @@
 Steps:
 
 - One act each, with a title that starts with a verb. Prefer an action in the app over Terminal. A `setting` step never touches who can reach eido, what it trusts or where its secrets are; the check refuses it.
-- `done` names the codes that prove the step was done, passing trouble included (`CONNECTED`), so nobody is asked to connect again because the internet was away. Leave it out only when nothing can prove the step; then the person ticks it.
+- `done` names the codes that prove the step was done, passing trouble included (`CONNECTED`), so nobody is asked to connect again because the internet was away. Leave it out only when nothing can prove the step; then the person ticks it. When the proof comes only with a later step (a project at Google, seen once eido has its id), add `ticks: true`: the person can tick it, and the proof settles it later.
 - `opens` says what eido, Claude or a company can read or do afterwards. It is always visible. Everything else that explains goes in `tip`.
 - Raise `version` only when people who did the step must look at it again, and say why in `changed`. They get that one step back. A new step in an existing feature starts at 1.
 

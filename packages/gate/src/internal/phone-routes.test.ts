@@ -4975,20 +4975,25 @@ describe("phoneHandler: admin routes (#659)", () => {
     expect(seen).toEqual([])
   })
 
-  it("shows the setup and repairs with a session, and changes a setting only after a step-up", async () => {
+  it("shows the setup with a session, and repairs or changes a setting only after a step-up", async () => {
     enrol(auth)
     const cookie = await signIn()
     expect((await call("GET", "/setup", { cookie })).status).toBe(200)
-    const repaired = await call("POST", "/setup/repairs", {
-      cookie,
-      body: { repair: "start-core" },
-    })
-    expect(repaired.status).toBe(202)
+    const repair = { repair: "start-core" }
     const body = { set: [{ key: "EIDO_FILES_SYNC", value: "1" }] }
-    const refused = await call("POST", "/setup/settings", { cookie, body })
-    expect([refused.status, code(refused)]).toEqual([403, "step_up_required"])
-    expect(seen).toEqual(["setup []", 'repair [{"repair":"start-core"}]'])
+    for (const [path, wanted] of [
+      ["/setup/repairs", repair],
+      ["/setup/settings", body],
+    ] as const) {
+      const refused = await call("POST", path, { cookie, body: wanted })
+      expect([refused.status, code(refused)]).toEqual([403, "step_up_required"])
+    }
+    expect(seen).toEqual(["setup []"])
     await elevate(cookie)
+    expect(
+      (await call("POST", "/setup/repairs", { cookie, body: repair })).status
+    ).toBe(202)
+    expect(seen.at(-1)).toBe(`repair ${JSON.stringify([repair])}`)
     const changed = await call("POST", "/setup/settings", { cookie, body })
     expect(changed.status).toBe(202)
     expect(seen.at(-1)).toBe(`changeSettings ${JSON.stringify([body])}`)

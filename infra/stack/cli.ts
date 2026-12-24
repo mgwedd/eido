@@ -14,14 +14,16 @@
 //           1 when something stops eido. `--details` adds what was seen, `--json` prints it for a
 //           program, `--fix` runs the repairs eido can make by itself. `--here` checks with this
 //           checkout's code, also when another version runs.
-//   setup   the part of the first setup only a terminal can do (setup.ts); safe to run again
+//   setup   the part of the first setup only a terminal can do (setup.ts); safe to run again. It also
+//           makes a stack.env that cannot be read usable again (`mendStackSettings`)
 //   reload  starts gate, core and web again on the build they have, for a setting that changed
 //   gate    runs the gate's connect, enrol-code or passkeys script with the stack's gate environment
 // `pnpm stack:install`, `pnpm stack:uninstall` (#629, macOS)
 //   install    writes and loads the login agent com.eido.stack (agent.ts), which runs the
 //              supervisor at login and keeps it running; the supervisor starts the prod stack
 //   uninstall  boots the agent out and removes its plist; the stack's processes keep running
-//   boot       what the agent runs first: `prod --background`, unless a stack process already runs
+//   boot       what the agent runs first: `prod --background`, unless a stack process already runs.
+//              It puts no serve routes back that the owner took away (`routesMark`)
 //   heal       what the agent runs every minute after that: it starts again whatever crashed (a pid
 //              file whose process is gone; stop removes them), waiting longer after each try
 // `pnpm stack:update` (infra/update, ADR 0024): after a git pull, puts this checkout's commit in
@@ -89,6 +91,7 @@ import {
   reportJson,
   reportLines,
   type Diagnosis,
+  type Heard,
 } from "./doctor.ts"
 import { hostFacts } from "./facts/index.ts"
 import { loginAgentFact, PORT_VARIABLES, processesFact } from "./facts/mac.ts"
@@ -118,8 +121,10 @@ import {
 } from "./process-control.ts"
 import {
   applyStackSettings,
+  mendStackSettings,
   readStackSettings,
   stackSettingsPath,
+  wholeSettings,
   type FileStat,
   type StackSettings,
 } from "./settings.ts"
@@ -241,7 +246,12 @@ type GateScript = (typeof GATE_SCRIPTS)[number]
 const isGateScript = (value: string | undefined): value is GateScript =>
   GATE_SCRIPTS.some((script) => script === value)
 
-type Flags = { serve: boolean; background: boolean }
+type Flags = {
+  serve: boolean
+  background: boolean
+  /** Nobody asked for this start, so it opens no address the owner closed. */
+  alone?: true
+}
 
 /** What `doctor` takes besides `--no-serve`. */
 type DoctorFlags = { details: boolean; json: boolean; fix: boolean }
@@ -360,6 +370,36 @@ export async function resolveHost(deps: Deps, serve: boolean): Promise<string> {
   return serve ? await tailscaleHost(deps) : "localhost"
 }
 
+/**
+ * Whether the owner wants eido's serve routes: `on` once a start or a repair put them in place, `off`
+ * after a start with `--no-serve`, undefined on an install that has said neither yet, or has moved
+ * eido to another port since. Nothing that runs unasked puts routes back: `off` is a choice, and
+ * routes that were `on` and are gone were taken away. `pnpm stack:prod`, the button and
+ * `stack:doctor --fix` do.
+ */
+function routesMark(deps: Deps): "on" | "off" | undefined {
+  const config = configFor(deps, "prod", "localhost")
+  switch (deps.files.read(runFilePath(config, "serve-routes"))?.trim()) {
+    case "off":
+      return "off"
+    case `on ${config.edgePort}`:
+      return "on"
+    default:
+      return undefined
+  }
+}
+
+function markRoutes(deps: Deps, mark: "on" | "off"): void {
+  const config = configFor(deps, "prod", "localhost")
+  deps.files.ensurePrivateDir(config.runDir)
+  const text = mark === "on" ? `on ${config.edgePort}` : mark
+  remember(deps, config, "serve-routes", text)
+}
+
+/** The host for parts that are started again: the tailnet's, unless eido was started without it. */
+export const hostNow = (deps: Deps): Promise<string> =>
+  resolveHost(deps, routesMark(deps) !== "off")
+
 export function configFor(
   deps: Deps,
   mode: Mode,
@@ -474,6 +514,22 @@ export function hostProbe(deps: Deps): HostProbe {
   return { ...deps, exec: bounded(deps.exec), now: deps.clock.now }
 }
 
+/** What the gate and core say; undefined when the gate cannot be asked or does not answer. */
+async function askGate(deps: Deps): Promise<Heard> {
+  let socket: string | undefined
+  try {
+    const config = configFor(deps, "prod", "localhost")
+    if (config.plane === "split") return "out-of-reach"
+    socket = controlSocket(config)
+  } catch {
+    // Settings that make no config; `mac.settings` says so.
+  }
+  return (
+    (socket === undefined ? undefined : await deps.gateFacts(socket)) ??
+    "no-answer"
+  )
+}
+
 /** Everything known now: the Mac's own facts, and the gate's and core's when the gate answers. */
 async function look(
   deps: Deps,
@@ -482,20 +538,18 @@ async function look(
 ): Promise<Diagnosis> {
   const [host, gate] = await Promise.all([
     hostFacts(hostProbe(deps), { serve, kind: "full" }, unreadable),
-    unreadable === undefined
-      ? deps.gateFacts(controlSocket(configFor(deps, "prod", "localhost")))
-      : undefined,
+    askGate(deps),
   ])
   return diagnose(host, gate)
 }
 
-/** The gate's control socket; "" in split mode, where only the plane's gate user can open it. */
-export const controlSocket = (config: StackConfig): string =>
+/** The gate's control socket; none in split mode, where only the plane's gate user can open it. */
+export const controlSocket = (config: StackConfig): string | undefined =>
   config.processes.find((spec) => spec.name === "gate")?.env[
     "EIDO_GATE_CONTROL_SOCKET"
-  ] ?? ""
+  ]
 
-/** `unreadable`: why stack.env could not be read; the settings in it are then missing from `deps`. */
+/** `unreadable`: why stack.env cannot be used; `deps` then has the settings that are still whole. */
 async function doctor(
   deps: Deps,
   serve: boolean,
@@ -524,7 +578,7 @@ async function repairAll(
     )
   )
   if (wanted.size === 0) {
-    say("Nothing here is eido's to repair by itself.")
+    say("Nothing here can be repaired without you.")
     return false
   }
   // With --json the report alone goes to stdout, so a repair's own lines go where `say` does.
@@ -706,11 +760,17 @@ export async function launchInOrder(
   config: StackConfig,
   specs: readonly ProcessSpec[],
   mode: Mode,
-  background: boolean
-): Promise<{ started: Started[]; failure: string | undefined }> {
+  background: boolean,
+  wanted?: () => boolean
+): Promise<{
+  started: Started[]
+  failure: string | undefined
+  stopped?: true
+}> {
   const probe = probeWith(deps.fetch)
   const named = specs.map((spec) => withCommit(deps, config, spec))
-  const { started, failure } = await startInOrder(named, {
+  const { started, failure, stopped } = await startInOrder(named, {
+    ...(wanted === undefined ? {} : { wanted }),
     launch: (spec) => {
       const launched = deps.launch(spec, {
         logFile: logFile(config, spec.name),
@@ -747,6 +807,15 @@ export async function launchInOrder(
         return result
       }),
   })
+  if (stopped === true) {
+    deps.out("eido was stopped meanwhile, so nothing more is started.")
+    await stopAll(
+      deps,
+      config,
+      started.map((s) => s.spec.name)
+    )
+    return { started, failure: undefined, stopped }
+  }
   if (failure !== undefined) {
     const last = started.at(-1)?.spec.name ?? specs[0]?.name ?? "gate"
     const reason = `${failure}; see ${logFile(config, last)}`
@@ -789,8 +858,40 @@ async function buildProd(deps: Deps, outcome: string): Promise<boolean> {
 }
 
 /** Applies the serve routes for `config`; true when they are in place. */
-const applyRoutes = async (deps: Deps, config: StackConfig): Promise<boolean> =>
-  (await serveRoutes(["apply", ...config.serveFlags], serveDeps(deps))) === 0
+async function applyRoutes(deps: Deps, config: StackConfig): Promise<boolean> {
+  if (
+    (await serveRoutes(["apply", ...config.serveFlags], serveDeps(deps))) !== 0
+  )
+    return false
+  markRoutes(deps, "on")
+  return true
+}
+
+const serveProblems = (deps: Deps, config: StackConfig) =>
+  readServeProblems(
+    (args) => deps.exec(tailscaleBin(deps.platform), args),
+    parseEdgeConfig(config.serveFlags)
+  )
+
+/**
+ * `applyRoutes` for a start nobody asked for: routes that were there and are gone were taken away, so
+ * they stay away, and eido starts without them. The doctor says so, with the button.
+ */
+async function applyRoutesAlone(
+  deps: Deps,
+  config: StackConfig
+): Promise<boolean> {
+  if (routesMark(deps) === "on") {
+    const problems = await serveProblems(deps, config)
+    if (problems.some(({ kind }) => kind === "missing")) {
+      deps.out(
+        "eido's address was taken away at Tailscale, so it stays closed. To put it back: pnpm stack:doctor --fix"
+      )
+      return true
+    }
+  }
+  return await applyRoutes(deps, config)
+}
 
 /** Starts the processes of `config` in order, on the build `buildProd` made when `mode` is prod. */
 async function launchAll(
@@ -798,7 +899,7 @@ async function launchAll(
   config: StackConfig,
   mode: Mode,
   background: boolean
-): Promise<{ started: Started[]; failure: string | undefined }> {
+): ReturnType<typeof launchInOrder> {
   for (const dir of config.privateDirs) deps.files.ensurePrivateDir(dir)
   if (mode === "prod" && !deps.prebuilt) deps.webBuild.swap()
   remember(deps, config, "running-commit", await headCommit(deps))
@@ -811,7 +912,9 @@ async function launchAll(
       ? config.processes.map((spec) => withKeychainUnlock(spec, deps))
       : config.processes,
     mode,
-    background
+    background,
+    // One in the foreground is stopped where it runs.
+    background ? stillOwed(deps, config) : undefined
   )
 }
 
@@ -831,7 +934,8 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
     return 1
   }
 
-  if (flags.serve && !(await applyRoutes(deps, config))) {
+  const apply = flags.alone === true ? applyRoutesAlone : applyRoutes
+  if (flags.serve && !(await apply(deps, config))) {
     deps.err(
       "Nothing was started: the serve routes are not in place. Use --no-serve for backends only."
     )
@@ -844,9 +948,10 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
     return 1
   }
 
+  if (!flags.serve) markRoutes(deps, "off")
   // A start that is cut off between two parts leaves no pid file for the rest, as a stop does.
   if (flags.background) oweStart(deps)
-  const { started, failure } = await launchAll(
+  const { started, failure, stopped } = await launchAll(
     deps,
     config,
     mode,
@@ -854,7 +959,7 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
   )
   // The owner started or replaced the stack, so a restart still owed is settled either way.
   forgetHeal(deps, config)
-  if (failure !== undefined) return 1
+  if (failure !== undefined || stopped === true) return 1
 
   if (flags.serve) deps.out(`Open ${config.url}`)
   else
@@ -910,6 +1015,8 @@ async function stop(deps: Deps): Promise<number> {
       : config.processes.map((spec) => spec.name)
   if (!names.some((name) => deps.files.exists(pidFile(config, name))))
     deps.out("No stack pid files; nothing to stop.")
+  // First, so a start that is under way in another process goes no further (`stillOwed`).
+  forgetHeal(deps, config)
   await stopAll(deps, config, names)
   forgetHeal(deps, config)
   remember(deps, config, "start-failed", undefined)
@@ -1066,7 +1173,13 @@ async function boot(deps: Deps, asked = false): Promise<number> {
     )
     return 0
   }
-  return await start(deps, "prod", { serve: true, background: true })
+  return await start(
+    deps,
+    "prod",
+    asked
+      ? { serve: true, background: true }
+      : { serve: routesMark(deps) !== "off", background: true, alone: true }
+  )
 }
 
 /** How long restart waits for the agent's boot, which checks and builds before it starts anything. */
@@ -1153,20 +1266,19 @@ async function waitForAgentBoot(deps: Deps, logged: number): Promise<number> {
 
 /**
  * Everything a replacement of the running stack can fail at before anything is stopped: the
- * checks, the build and its copy, and the serve routes. The config to start, or undefined once the
- * failure is printed. Nothing that runs is touched either way.
+ * checks, the build and its copy, and the serve routes, when the owner wants them. The config to
+ * start, or undefined once the failure is printed. Nothing that runs is touched either way.
  */
 async function prepareReplacement(
   deps: Deps
 ): Promise<StackConfig | undefined> {
+  const serve = routesMark(deps) !== "off"
   try {
-    if (
-      !(await preflight(deps, { serve: true, background: true }, "prod", true))
-    )
+    if (!(await preflight(deps, { serve, background: true }, "prod", true)))
       return undefined
-    const config = configFor(deps, "prod", await resolveHost(deps, true))
+    const config = configFor(deps, "prod", await resolveHost(deps, serve))
     if (!(await buildProd(deps, "nothing was replaced"))) return undefined
-    return (await applyRoutes(deps, config)) ? config : undefined
+    return !serve || (await applyRoutesAlone(deps, config)) ? config : undefined
   } catch (error) {
     deps.err(`FAIL: ${(error as Error).message}`)
     return undefined
@@ -1254,6 +1366,13 @@ const writeHeal = (deps: Deps, config: StackConfig, state: HealState): void =>
 const forgetHeal = (deps: Deps, config: StackConfig): void =>
   remember(deps, config, "heal.json", undefined)
 
+/**
+ * Whether the start that is under way is still wanted. While one runs, `heal.json` is there, and
+ * `stack:stop` removes it.
+ */
+const stillOwed = (deps: Deps, config: StackConfig) => (): boolean =>
+  deps.files.exists(healPath(config))
+
 /** What `heal` finds: what runs, what crashed, and what it remembers of earlier tries. */
 type HealFinding = {
   running: ProcessName[]
@@ -1287,7 +1406,8 @@ async function lookForCrash(
 
 /**
  * Stops the named processes and starts them again on the build they have, with the settings as they
- * are now. Resolves with why they did not come up, or undefined.
+ * are now. Resolves with why they did not come up; undefined when they did, or when `stack:stop` ran
+ * meanwhile, after which nothing is started.
  */
 export async function restartParts(
   deps: Deps,
@@ -1298,13 +1418,26 @@ export async function restartParts(
     readRecord(deps, base, "gate")?.mode ??
     readRecord(deps, base, "web")?.mode ??
     "prod"
-  const config = configFor(deps, mode, await resolveHost(deps, true))
+  const config = configFor(deps, mode, await hostNow(deps))
+  const wanted = stillOwed(deps, config)
+  // Whoever owes the start already decides what becomes of it.
+  const mine = !wanted()
+  if (mine) oweStart(deps)
   await stopAll(deps, config, names)
   const specs = config.processes
     .filter((spec) => names.includes(spec.name))
     .map((spec) => (mode === "prod" ? withKeychainUnlock(spec, deps) : spec))
   for (const dir of config.privateDirs) deps.files.ensurePrivateDir(dir)
-  return (await launchInOrder(deps, config, specs, mode, true)).failure
+  const { failure } = await launchInOrder(
+    deps,
+    config,
+    specs,
+    mode,
+    true,
+    wanted
+  )
+  if (mine) forgetHeal(deps, config)
+  return failure
 }
 
 /**
@@ -1321,6 +1454,14 @@ export function oweStart(deps: Deps): void {
   })
 }
 
+/** Nothing is owed any more: what was started runs. */
+export const settleStart = (deps: Deps): void =>
+  forgetHeal(deps, configFor(deps, "prod", "localhost"))
+
+/** Whether a start is owed; no once `stack:stop` ran. */
+export const owesStart = (deps: Deps): boolean =>
+  stillOwed(deps, configFor(deps, "prod", "localhost"))()
+
 /** `stack reload`: every part that runs, started again on the build it has. */
 async function reload(deps: Deps): Promise<number> {
   const running = await runningNames(deps, configFor(deps, "prod", "localhost"))
@@ -1336,9 +1477,25 @@ async function reload(deps: Deps): Promise<number> {
 
 /** Starts core when it does not run; false when it already did. Core cannot run without the gate. */
 export async function startCore(deps: Deps): Promise<boolean> {
-  const base = configFor(deps, "dev", "localhost")
-  if (await isRunning(deps, base, "core")) return false
-  if (!(await isRunning(deps, base, "gate")))
+  return (await isRunning(deps, configFor(deps, "dev", "localhost"), "core"))
+    ? false
+    : await launchCore(deps)
+}
+
+/** Starts core again also while it runs: it can hang, or stop taking in what it reads. */
+async function restartCore(deps: Deps): Promise<boolean> {
+  const ran = await isRunning(deps, configFor(deps, "dev", "localhost"), "core")
+  try {
+    return await launchCore(deps)
+  } catch (error) {
+    // It ran before, so the minute's round brings it back.
+    if (ran && !(error instanceof RepairRefused)) oweStart(deps)
+    throw error
+  }
+}
+
+async function launchCore(deps: Deps): Promise<boolean> {
+  if (!(await isRunning(deps, configFor(deps, "dev", "localhost"), "gate")))
     throw new RepairRefused("stack_not_running", "the gate is not running")
   const failure = await restartParts(deps, ["core"])
   if (failure !== undefined) throw new Error(failure)
@@ -1346,18 +1503,20 @@ export async function startCore(deps: Deps): Promise<boolean> {
 }
 
 /** Puts eido's own serve routes back when one is gone; anything else on its port is left alone. */
-async function putRoutesBack(deps: Deps, alone: boolean): Promise<boolean> {
+async function putRoutesBack(deps: Deps): Promise<boolean> {
   const config = configFor(deps, "prod", await resolveHost(deps, true))
-  const problems = await readServeProblems(
-    (args) => deps.exec(tailscaleBin(deps.platform), args),
-    parseEdgeConfig(config.serveFlags)
-  )
-  if (problems.length === 0) return false
-  if (alone && problems.some(({ kind }) => kind !== "missing")) return false
+  const problems = await serveProblems(deps, config)
+  const closed = routesMark(deps) === "off"
+  if (problems.length === 0 && !closed) return false
   if (problems.some(({ kind }) => kind === "foreign" || kind === "funnel"))
     throw new Error(problems.map(({ message }) => message).join("; "))
   if (!(await applyRoutes(deps, config)))
     throw new Error("the routes are not in place; see the lines above")
+  // Started without an address, the parts turn away whoever comes in by it.
+  if (closed) {
+    const failure = await restartParts(deps, await runningNames(deps, config))
+    if (failure !== undefined) throw new Error(failure)
+  }
   return true
 }
 
@@ -1371,14 +1530,8 @@ export function isStopped(deps: Deps): boolean {
   )
 }
 
-/**
- * The repairs (repairs.ts) as this Mac makes them. `alone`: nobody asked, so routes that lead
- * somewhere else are left for the owner, and only ones that are gone are put back.
- */
-export const repairsOf = (
-  deps: Deps,
-  options: { alone?: true } = {}
-): Repairs => ({
+/** The repairs (repairs.ts) as this Mac makes them. */
+export const repairsOf = (deps: Deps): Repairs => ({
   updating: deps.updating,
   stopped: () => isStopped(deps),
   run: {
@@ -1388,8 +1541,9 @@ export const repairsOf = (
       return healed === "started"
     },
     "start-core": () => startCore(deps),
+    "restart-core": () => restartCore(deps),
     "start-model": () => startModel(deps),
-    "apply-routes": () => putRoutesBack(deps, options.alone === true),
+    "apply-routes": () => putRoutesBack(deps),
     "start-relay-agent": () =>
       startRelayAgent(deps, deps.env["EIDO_ASSISTANT_RELAY_URL"]),
     "clean-old-versions": deps.cleanVersions,
@@ -1471,7 +1625,8 @@ async function heal(
     deps.err(`FAIL: ${(error as Error).message}`)
   }
   // Gone when `stack:stop` ran meanwhile: then nothing is owed.
-  if (deps.files.exists(healPath(config))) record(!worked)
+  if (!stillOwed(deps, config)()) return "nothing"
+  record(!worked)
   if (worked) return "started"
   deps.err(
     `heal: that did not work; trying again in ${healBackoffMs(attempts) / 60_000} min`
@@ -1599,7 +1754,9 @@ async function handOver(deps: Deps, next: string): Promise<number> {
     deps.out(`Next: open ${config.url} and go on there.`)
     return 0
   }
-  const issued = await deps.enrolmentCode(controlSocket(config))
+  const socket = controlSocket(config)
+  const issued =
+    socket === undefined ? undefined : await deps.enrolmentCode(socket)
   if (issued === undefined) {
     deps.err(
       "FAIL: eido runs, but gave no code for your phone. Run pnpm stack:gate enrol-code to see why."
@@ -1776,8 +1933,22 @@ export async function main(
     try {
       fileSettings = readStackSettings(deps.files, settingsPath, deps.platform)
     } catch (error) {
-      if (parsed.command !== "doctor") throw error
-      return await doctor(deps, parsed.serve, parsed.flags, error as Error)
+      if (parsed.command === "doctor")
+        return await doctor(
+          {
+            ...deps,
+            env: applyStackSettings(
+              deps.env,
+              wholeSettings(deps.files, settingsPath)
+            ),
+          },
+          parsed.serve,
+          parsed.flags,
+          error as Error
+        )
+      if (parsed.command !== "setup" && parsed.command !== "bootstrap")
+        throw error
+      fileSettings = mendStackSettings(deps, settingsPath)
     }
     const withSettings: Deps = {
       ...deps,

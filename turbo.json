@@ -41,7 +41,7 @@
         "$TURBO_ROOT$/apps/web/components/**",
         "$TURBO_ROOT$/apps/web/lib/**"
       ],
-      "env": ["EIDO_FILE_HELPER", "EIDO_EVENTKIT_HELPER"],
+      "env": ["EIDO_FILE_HELPER", "EIDO_EVENTKIT_HELPER", "EIDO_ZSH_TESTS"],
       "outputs": ["coverage/**"]
     },
     "test:watch": {

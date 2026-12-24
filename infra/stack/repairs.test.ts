@@ -30,6 +30,7 @@ function setup(
     run: {
       "start-again": run("start-again"),
       "start-core": run("start-core"),
+      "restart-core": run("restart-core"),
       "start-model": run("start-model"),
       "apply-routes": run("apply-routes"),
       "start-relay-agent": run("start-relay-agent"),
@@ -69,23 +70,23 @@ describe("repair", () => {
 
 describe("repairsByItself", () => {
   it("does only what opens nothing and stops nothing, each minute", async () => {
-    const t = setup({ "apply-routes": () => true })
+    const t = setup({ "clean-old-versions": () => true })
     const log: string[] = []
     const round = repairsByItself(
       () => t.repairs,
       (line) => log.push(line)
     )
     await round()
-    expect(t.ran).toEqual(["apply-routes", "clean-old-versions"])
-    expect(log).toEqual(["repaired: apply-routes"])
-    expect(t.remembered()).toEqual(["apply-routes"])
+    expect(t.ran).toEqual(["clean-old-versions"])
+    expect(log).toEqual(["repaired: clean-old-versions"])
+    expect(t.remembered()).toEqual(["clean-old-versions"])
   })
 
   it("leaves a repair that failed alone for a quarter of an hour", async () => {
     let broken = true
     const t = setup({
-      "apply-routes": () => {
-        if (broken) throw new Error("Tailscale is stopped")
+      "clean-old-versions": () => {
+        if (broken) throw new Error("the disk is read-only")
         return true
       },
     })
@@ -94,9 +95,11 @@ describe("repairsByItself", () => {
       () => t.repairs,
       (line) => log.push(line)
     )
-    const tries = () => t.ran.filter((name) => name === "apply-routes").length
+    const tries = () => t.ran.length
     await round()
-    expect(log).toEqual(["repair apply-routes failed: Tailscale is stopped"])
+    expect(log).toEqual([
+      "repair clean-old-versions failed: the disk is read-only",
+    ])
     await t.w.deps.clock.sleep(RETRY_MS - 1)
     await round()
     expect(tries()).toBe(1)

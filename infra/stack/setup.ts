@@ -65,19 +65,29 @@ const set = (env: Env, key: string): string | undefined => {
   return value === undefined || value === "" ? undefined : value
 }
 
+/**
+ * Whether `path` is what is left of the keychain's usual path in a settings file that was cut short:
+ * then the keychain is where eido made it.
+ */
+export const isCutShort = (path: string, home: string): boolean =>
+  path !== defaultKeychainPath(home) &&
+  defaultKeychainPath(home).startsWith(path)
+
 /** Creates the keychain, or makes sure eido can open the one there is; false when it could not. */
 async function ensureKeychain(
   deps: SetupDeps,
   settings: StackSettings,
   directoryOf: Parameters<typeof storePassphrase>[1]
 ): Promise<boolean> {
-  const configured = set(deps.env, "EIDO_GATE_KEYCHAIN_PATH")
+  const named = set(deps.env, "EIDO_GATE_KEYCHAIN_PATH")
+  const configured =
+    named !== undefined && isCutShort(named, deps.home) ? undefined : named
   const path = configured ?? defaultKeychainPath(deps.home)
   const stat = deps.files.stat(path)
   if (stat === undefined) {
     if (path !== defaultKeychainPath(deps.home)) {
       deps.err(
-        `FAIL: EIDO_GATE_KEYCHAIN_PATH names ${path}, which does not exist; setup creates only ${defaultKeychainPath(deps.home)}`
+        `FAIL: EIDO_GATE_KEYCHAIN_PATH names ${path}, which does not exist. Put that keychain back, or take the line out of stack.env and run this again: then eido makes one at ${defaultKeychainPath(deps.home)}`
       )
       return false
     }

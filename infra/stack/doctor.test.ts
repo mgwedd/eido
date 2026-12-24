@@ -26,7 +26,7 @@ async function report(
   mac: FakeMac,
   options: { gate?: readonly Fact[]; details?: boolean } = {}
 ) {
-  const diagnosis = diagnose(await look(mac), options.gate)
+  const diagnosis = diagnose(await look(mac), options.gate ?? "no-answer")
   return reportLines(diagnosis, { details: options.details === true })
 }
 const host = (...found: Found[]) => ({ found, unchecked: [] })
@@ -134,7 +134,7 @@ describe("the report for programs", () => {
     const mac = installed()
     crash(mac, "gate", "core", "web")
     mac.jobs.delete("com.eido.stack")
-    const diagnosis = diagnose(await look(mac), undefined)
+    const diagnosis = diagnose(await look(mac), "no-answer")
     expect(reportJson(diagnosis, { details: false })).toMatchObject({
       stops: true,
       connections: "not-checked",
@@ -142,7 +142,8 @@ describe("the report for programs", () => {
       problems: [
         {
           check: "mac.processes",
-          code: "crashed",
+          code: "down",
+          says: "eido is not running.",
           level: "stop",
           fix: { kind: "repair", repair: "start-again" },
         },

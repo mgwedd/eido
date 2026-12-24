@@ -188,6 +188,12 @@ jobs:
           EIDO_EVENTKIT_HELPER: ${{ github.workspace }}/apps/helper/.build/release/eido-helper
         # The one test file that reads EIDO_EVENTKIT_HELPER; the full gate suite ran in the step above.
         run: pnpm --filter @eido/gate exec vitest run src/internal/apple/apple-native.test.ts
+      # The Linux runner has no zsh, and these scripts stand between a new owner and their keychain.
+      - name: The scripts that zsh runs (macOS)
+        if: matrix.os == 'macos-latest'
+        env:
+          EIDO_ZSH_TESTS: "1"
+        run: pnpm --filter @eido/infra exec vitest run -t "under zsh" stack/keychain-unlock.test.ts host/gate-launcher.test.ts host/keychain-passphrase.test.ts
       - name: Infra tests (windows-latest)
         if: matrix.os == 'windows-latest'
         run: pnpm turbo run test --filter=@eido/infra

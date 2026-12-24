@@ -1,5 +1,5 @@
 import { defineFeature } from "../model"
-import { guide } from "./shared"
+import { guide, makeRoom } from "./shared"
 
 const inTerminal = {
   kind: "terminal",
@@ -132,11 +132,7 @@ export const updates = defineFeature({
           says: "There is too little room on the disk for an update.",
           means:
             "It needs 6 GB for a moment, to keep the old version beside it.",
-          fix: {
-            kind: "repair",
-            label: "Remove old versions of eido",
-            repair: "clean-old-versions",
-          },
+          fix: makeRoom,
         },
         unsupported: {
           level: "note",

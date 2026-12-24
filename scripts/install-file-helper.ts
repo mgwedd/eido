@@ -1,7 +1,8 @@
 // Builds the gate's confined file helper, installs it into a directory only the gate's user can
 // write, and pins it in the stack's settings (ADR 0006, "Provenance"; #463). Where no stack is set up,
 // or the plane split runs the gate, it prints the pin for the gate's configuration instead.
-// Usage: pnpm install:file-helper <absolute install directory>
+// Usage: pnpm install:file-helper [absolute install directory]; `file-helper` in the stack's own
+// directory when it is left out.
 // Re-run it after every upgrade: the gate refuses a helper that is not the pinned one.
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -14,6 +15,7 @@ import {
   statSync,
 } from "node:fs"
 import path from "node:path"
+import { pathsFor, stackDirOf } from "../infra/stack/config.ts"
 import { stackEffects } from "../infra/stack/effects.ts"
 import { recordHelperSource } from "../infra/stack/helper-source.ts"
 import {
@@ -84,14 +86,25 @@ export function finish(
   return here.stack(["reload"])
 }
 
-function main(): number {
-  const installDir = process.argv[2]
-  if (installDir === undefined || process.argv.length !== 3)
+/** Where the helper goes: the directory given, else one of its own beside the stack's data. */
+export function installDirOf(
+  args: readonly string[],
+  { platform, env, home }: Pick<StackHere, "platform" | "env" | "home">
+): string {
+  if (args.length > 1)
     throw new Error(
-      "usage: install-file-helper.ts <absolute install directory>"
+      "usage: install-file-helper.ts [absolute install directory]"
     )
+  return (
+    args[0] ??
+    pathsFor(platform).join(stackDirOf(platform, env, home), "file-helper")
+  )
+}
+
+function main(): number {
   const checkout = path.resolve(import.meta.dirname, "..")
   const stack = stackEffects()
+  const installDir = installDirOf(process.argv.slice(2), stack)
   const root = sourceRoot(checkout, stack)
   const crate = path.join(root, "packages/gate/native/file-helper")
   const build = spawnSync(

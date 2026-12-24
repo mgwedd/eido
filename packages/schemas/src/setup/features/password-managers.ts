@@ -21,6 +21,7 @@ export const passwordManagers = defineFeature({
       optional: true,
       action: guide("See how in each manager", GUIDE),
       done: { check: "password-managers.token", codes: ["set", "expiring"] },
+      ticks: true,
     },
     {
       id: "command",

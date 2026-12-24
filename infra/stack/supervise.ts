@@ -54,7 +54,8 @@ export type Started = { spec: ProcessSpec; launched: Launched }
 
 /**
  * Launches the processes one at a time, in the order given, and starts the next only once the
- * one before it answers. On a failure it stops there: the caller stops what did start.
+ * one before it answers. On a failure it stops there: the caller stops what did start. `wanted` says
+ * no once the owner stopped eido meanwhile: then nothing more is started, and nothing has failed.
  */
 export async function startInOrder(
   specs: readonly ProcessSpec[],
@@ -64,13 +65,17 @@ export async function startInOrder(
       spec: ProcessSpec,
       launched: Launched
     ) => Promise<string | undefined>
+    wanted?: () => boolean
   }
-): Promise<{ started: Started[]; failure?: string }> {
+): Promise<{ started: Started[]; failure?: string; stopped?: true }> {
   const started: Started[] = []
+  const stopped = () => deps.wanted?.() === false
   for (const spec of specs) {
+    if (stopped()) return { started, stopped: true }
     const launched = deps.launch(spec)
     started.push({ spec, launched })
     const failure = await deps.ready(spec, launched)
+    if (stopped()) return { started, stopped: true }
     if (failure !== undefined) return { started, failure }
   }
   return { started }

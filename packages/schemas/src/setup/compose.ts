@@ -7,6 +7,7 @@ import type { Fact, Repair, SetupAction, SetupFeature } from "./model"
 const REPAIRED: Record<Repair, string> = {
   "start-again": "Started eido again after a part of it stopped by itself.",
   "start-core": "Started the part that reads your mail and files again.",
+  "restart-core": "Restarted the part that reads your mail and files.",
   "start-model": "Started the AI model again.",
   "apply-routes": "Put back the address your phone uses.",
   "start-relay-agent": "Started Claude's connection again.",

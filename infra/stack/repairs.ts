@@ -1,7 +1,8 @@
 // What eido can put right by itself (ADR 0024): each repair is safe to run twice and opens nothing.
-// The app and `pnpm stack:doctor --fix` run one when asked. The supervisor's minute timer runs three
-// without asking: a crashed process (`heal`, cli.ts), eido's own serve routes when they are gone,
-// and old versions. None runs while an update does, or after `pnpm stack:stop`.
+// The app and `pnpm stack:doctor --fix` run one when asked. The supervisor's minute timer runs two
+// without asking: a crashed process (`heal`, cli.ts) and old versions. Serve routes that are gone wait
+// for the button, since nothing tells a route Tailscale lost from one the owner took away. None runs
+// while an update does, or after `pnpm stack:stop`.
 import type { Repair } from "@eido/schemas"
 
 import {
@@ -53,7 +54,7 @@ export async function repair(deps: Repairs, name: Repair): Promise<boolean> {
 /** After a repair that failed, how long the timer leaves it alone, so it does not try every minute. */
 export const RETRY_MS = 15 * 60_000
 
-const BY_ITSELF: readonly Repair[] = ["apply-routes", "clean-old-versions"]
+const BY_ITSELF: readonly Repair[] = ["clean-old-versions"]
 
 /**
  * The timer's repairs besides `heal`, as a function to call each minute; `now` reads the settings

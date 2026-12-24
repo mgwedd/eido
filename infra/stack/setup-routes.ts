@@ -20,12 +20,15 @@ import {
 
 import {
   configFor,
+  hostNow,
   hostProbe,
   isRunning,
+  isStopped,
+  owesStart,
   oweStart,
   repairsOf,
-  resolveHost,
   restartParts,
+  settleStart,
   setupFileDeps,
   type Deps as StackDeps,
 } from "./cli.ts"
@@ -47,6 +50,7 @@ import {
   isSettingKey,
   readStackSettings,
   stackSettingsPath,
+  wholeSettings,
   type StackSettings,
 } from "./settings.ts"
 import { messageOf, parseBody, refuse, type Reply } from "./supervisor-reply.ts"
@@ -113,7 +117,8 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
     try {
       return { stack: withSettings(settingsNow()) }
     } catch (error) {
-      return { stack: withSettings({}), unreadable: error as Error }
+      const whole = wholeSettings(deps.stack.files, settingsPath())
+      return { stack: withSettings(whole), unreadable: error as Error }
     }
   }
 
@@ -255,7 +260,7 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
     if (names.length > 0)
       try {
         // Asked before anything is written: a gate started without its address refuses the phone.
-        await resolveHost(changed, true)
+        await hostNow(changed)
       } catch (error) {
         return refuse(409, "unavailable", messageOf(error))
       }
@@ -278,8 +283,14 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
       return await answer(202)
     }
     return await afterReply(write, async () => {
+      // `stack:stop` ran since the reply: the settings are read at the next start.
+      if (isStopped(old)) return
+      // Owed from here on, so a stop, which settles it, is seen at each step.
+      oweStart(old)
       const failure = await started(changed, names)
+      if (!owesStart(old)) return
       if (failure === undefined) {
+        settleStart(old)
         forgetPutBack(changed)
         return
       }
@@ -287,7 +298,7 @@ export function createSetupRoutes(deps: SetupRoutesDeps) {
       if (text === undefined) deps.stack.files.remove(path)
       else deps.writeSettings(path, text)
       deps.stack.files.write(putBackPath(old), `${failure}\n`)
-      if ((await started(old, names)) !== undefined) oweStart(old)
+      if ((await started(old, names)) === undefined) settleStart(old)
     })
   }
 

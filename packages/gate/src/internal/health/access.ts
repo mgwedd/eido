@@ -66,18 +66,13 @@ export function accessFacts(db: DatabaseSync, assistant: boolean): Fact[] {
     accessOffers(rules, state.chosen, partiesIn([rules])).length > 0
   return [
     fact("access.defaults", waits ? "waiting" : "signed"),
+    // Rules signed before the two are linked count too: the owner is asked to choose first.
+    fact(
+      "claude.tools",
+      getsSomething(state) ? (state.chosen ? "chosen" : "suggested") : "none"
+    ),
     ...(assistant
-      ? [
-          fact(
-            "claude.tools",
-            getsSomething(state)
-              ? state.chosen
-                ? "chosen"
-                : "suggested"
-              : "none"
-          ),
-          fact("things.claude", changesRun(state) ? "runs" : "asks"),
-        ]
+      ? [fact("things.claude", changesRun(state) ? "runs" : "asks")]
       : []),
   ]
 }

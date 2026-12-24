@@ -46,10 +46,13 @@ describe("accessFacts", () => {
     })
   })
 
-  it("asks nothing while nobody outside the Mac is connected", () => {
+  it("asks nothing while nobody outside the Mac is connected, but knows rules signed before", () => {
     expect(read(false)).toEqual({ "access.defaults": "nobody" })
     gate.open(rules({ lines: [todos(1)] }))
-    expect(read(false)).toEqual({ "access.defaults": "signed" })
+    expect(read(false)).toEqual({
+      "access.defaults": "signed",
+      "claude.tools": "chosen",
+    })
   })
 
   it("says when the rules leave Claude nothing, in any area or for anyone", () => {
@@ -66,7 +69,7 @@ describe("accessFacts", () => {
     gate.open(
       rules({
         groups: [harbor],
-        lines: [{ party: "claude", thing: "group:harbor", see: 45, act: 0 }],
+        lines: [{ party: "claude", thing: "group:harbor", see: 45, hide: [], act: 0 }],
       })
     )
     expect(read()["claude.tools"]).toBe("chosen")

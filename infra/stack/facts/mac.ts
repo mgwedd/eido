@@ -118,21 +118,28 @@ export function partsFact(probe: HostProbe): Found {
 const DAY_MS = 24 * 60 * 60_000
 
 /**
- * Whether the settings can be used: `problem` is why they cannot. `config` finds the note the app's
+ * Whether the settings can be used: `unreadable` is why the file cannot, `misfit` why its values,
+ * or one set in the environment, make no config. `config` finds the note the app's
  * settings leave when eido did not start with one; a day later it is no news any more.
  */
 export function settingsFact(
   probe: HostProbe,
-  problem: Error | undefined,
+  { unreadable, misfit }: { unreadable?: Error; misfit?: Error },
   config: StackConfig | undefined
 ): Found {
-  if (problem !== undefined)
+  if (unreadable !== undefined)
     return {
       fact: fact(
         "mac.settings",
-        / has mode /.test(problem.message) ? "open-to-others" : "invalid"
+        / has mode /.test(unreadable.message) ? "open-to-others" : "damaged"
       ),
-      technical: problem.message,
+      technical: unreadable.message,
+      stopsStart: true,
+    }
+  if (misfit !== undefined)
+    return {
+      fact: fact("mac.settings", "invalid"),
+      technical: misfit.message,
       stopsStart: true,
     }
   const note =
@@ -280,6 +287,8 @@ export async function processesFact(
       fact: fact("mac.processes", "restarting", parts(down)),
       technical,
     }
+  if (running.length === 0)
+    return { fact: fact("mac.processes", "down"), technical }
   return down.length === 1 && down[0] === "core" && !watched
     ? { fact: fact("mac.processes", "core-stopped"), technical }
     : { fact: fact("mac.processes", "crashed", parts(down)), technical }

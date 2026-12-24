@@ -1335,7 +1335,9 @@ export async function runGate(
       ...(driveReader === undefined ? {} : { drive: driveReader }),
       fileHelper: nativeFiles,
       files: fileReads,
-      assistantSurfaces: config.assistant?.surfaces ?? [],
+      ...(config.assistant === undefined
+        ? {}
+        : { assistantSurfaces: config.assistant.surfaces }),
       db: gate.db,
       options: gate.options,
       webAuthn: gate.webAuthn,

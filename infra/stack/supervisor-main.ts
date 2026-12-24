@@ -19,7 +19,7 @@ import { settingNames, supervisorLog } from "./log-lines.ts"
 import { createSupervisor, supervisorSocketPath } from "./supervisor.ts"
 import { serveSupervisor, writeAtomic } from "./supervisor-server.ts"
 
-/** How often the supervisor looks after eido: a crashed process, a route that is gone, an update. */
+/** How often the supervisor looks after eido: a crashed process, an old version, an update. */
 const MINUTE_MS = 60_000
 
 const uid = process.getuid?.()

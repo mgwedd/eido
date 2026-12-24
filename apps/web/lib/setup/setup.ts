@@ -40,10 +40,11 @@ export const recordStep = (
 ): Promise<GateOutcome<unknown>> =>
   callGate("/setup/records", anyJson, { body })
 
+/** Starts something again on the Mac; asks for the passkey first when the session needs it. */
 export const askRepair = (
   repair: SetupRepairRequest["repair"]
-): Promise<GateOutcome<unknown>> =>
-  callGate("/setup/repairs", anyJson, { body: { repair } })
+): Promise<ElevatedResult<unknown>> =>
+  callElevated("/setup/repairs", anyJson, { repair })
 
 /** Writes settings on the Mac; asks for the passkey first when the session needs it. */
 export const saveSettings = (
@@ -220,7 +221,7 @@ export function refusedField(
   return { [named.key]: `${reason}.` }
 }
 
-/** Repairs, ticks and Later: the line when the gate did not take one. Null when it did. */
+/** Ticks and Later: the line when the gate did not take one. Null when it did. */
 export function refusalLine(outcome: GateOutcome<unknown>): string | null {
   switch (outcome.kind) {
     case "ok":

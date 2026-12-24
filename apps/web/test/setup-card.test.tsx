@@ -337,6 +337,39 @@ test("a repair is one tap; a refused one says why and can be tried again", async
   expect(gate.reads("/setup")).toBe(2)
 })
 
+test("a repair asks for a passkey first, and does nothing without it", async () => {
+  const passkey = stubPasskey(() => Promise.reject(new Error("closed")))
+  const gate = await open({
+    "/setup": json(
+      only({ kind: "repair", label: "Restart it", repair: "restart-core" })
+    ),
+    ...elevation,
+    "/setup/repairs": () => refusal(403, "step_up_required"),
+  })
+  await card.press("Restart it")
+  expect(passkey).toHaveBeenCalledTimes(1)
+  expect(card.alert()).toBe("The passkey prompt was cancelled.")
+  expect(card.region("repair")).toBe("")
+  expect(gate.posted("/setup/repairs")).toHaveLength(1)
+})
+
+test("making room on the Mac says where, not what to switch on", async () => {
+  await open({
+    "/setup": json(
+      only({
+        kind: "mac",
+        label: "Make room on the Mac",
+        pane: "storage",
+        where: "Storage",
+      })
+    ),
+  })
+  expect(card.text()).toContain(
+    "System Settings on the Mac › General › Storage"
+  )
+  expect(card.text().match(/Storage/g)).toHaveLength(1)
+})
+
 test("when all is set the list offers what is part on or off, and folds what is on", async () => {
   await open({
     "/setup": json({ ...settled, problems: [problem()] }),

@@ -4,6 +4,7 @@
 import { fact } from "@eido/schemas"
 
 import { storedProbeArgs } from "../keychain-unlock.ts"
+import { defaultKeychainPath, isCutShort } from "../setup.ts"
 import {
   reason,
   setting,
@@ -29,6 +30,16 @@ export async function keychainFact(
     ...(stopsStart ? { stopsStart } : {}),
   })
   const path = setting(probe.env, "EIDO_GATE_KEYCHAIN_PATH")
+  const usual = defaultKeychainPath(probe.home)
+  if (
+    (path === undefined || isCutShort(path, probe.home)) &&
+    probe.files.stat(usual) !== undefined
+  )
+    return found(
+      "not-named",
+      `${usual} is there, and EIDO_GATE_KEYCHAIN_PATH ${path === undefined ? "is not set" : `says ${path}`}`,
+      true
+    )
   if (path === undefined)
     return found("missing", "EIDO_GATE_KEYCHAIN_PATH is not set", true)
   const stat = probe.files.stat(path)
@@ -48,8 +59,10 @@ export async function keychainFact(
   // Asking a locked keychain for its settings can put a password dialog on the Mac's screen. So a
   // start that opens the keychain itself does not ask, nor does the supervisor, which answers each
   // time the app looks: the gate reports a locked keychain by itself.
+  // A start that does not open it (`stack:dev`) finds it as it is now, so there it is asked.
   const looking = options.kind === "look"
-  if (stored && (options.unlocking === true || looking || !options.running))
+  const opensLater = options.kind === "full" && !options.running
+  if (stored && (options.unlocking === true || looking || opensLater))
     return found("ready", `${path}: the gate unlocks it at start`)
   if (looking)
     return found(

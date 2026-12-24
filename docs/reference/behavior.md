@@ -171,9 +171,9 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 | Route                  | Where               | Needs                                                                                                                 |
 | ---------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `GET /setup`           | Phone listener      | Session. It also answers while the supervisor is down, with what the gate and Core know.                              |
+| `GET /setup`           | Phone listener      | Session. It also answers while the supervisor is down. Steps the gate and Core prove are noted on the Mac, once.      |
 | `POST /setup/records`  | Phone listener      | Session. Marks a step done or left for later.                                                                         |
-| `POST /setup/repairs`  | Phone listener      | Session. Runs one of a fixed list of repairs that are safe to run twice.                                              |
+| `POST /setup/repairs`  | Phone listener      | A passkey step-up, as for start and stop in Admin. Runs one of a fixed list of repairs that are safe to run twice.    |
 | `POST /setup/settings` | Phone listener      | A passkey step-up. Only a setting that a declared step or fix names, checked by the gate and again by the supervisor. |
 | `GET /health/facts`    | Gate control socket | The gate's user on the Mac. For the doctor in Terminal; it also answers while signed control state is denied.         |
 | `POST /health/facts`   | Data-plane socket   | Core.                                                                                                                 |

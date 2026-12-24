@@ -5,6 +5,7 @@ import { fact } from "@eido/schemas"
 import type { ServeConfig } from "../tailscale/serve-routes.ts"
 import {
   configFor,
+  controlSocket,
   gateScriptArgs,
   isRunning,
   main,
@@ -1164,7 +1165,25 @@ describe("doctor", () => {
     expect(w.out.join("\n")).toContain(
       "Other accounts on this Mac can read eido's settings."
     )
-    expect(w.socketsAsked).toEqual([])
+    // The eido that runs is asked where the settings that are whole say it is.
+    expect(w.socketsAsked).toEqual([`${RUN}/gate-control.sock`])
+  })
+
+  it("asks the gate that still runs when a line of stack.env cannot be read", async () => {
+    const w = world({
+      env: {},
+      settings: {
+        text: `EIDO_GATE_KEYCHAIN_PATH=${KEYCHAIN}\nEIDO_GATE_CONTROL_SOCKET=/s/control.sock\nEIDO_WEB_PROT=3000\n`,
+      },
+      gateFacts: [],
+    })
+    expect(await main(["doctor"], w.deps)).toBe(1)
+    const text = w.out.join("\n")
+    expect(text).toContain("eido cannot read all of its settings.")
+    expect(text).not.toContain("did not answer")
+    expect(text).not.toContain("keychain")
+    expect(w.socketsAsked).toEqual(["/s/control.sock"])
+    expect(w.out.at(-1)).toBe("Next: pnpm stack:setup")
   })
 
   it("--fix runs the repairs its problems name, says so, and looks again", async () => {
@@ -1184,7 +1203,7 @@ describe("doctor", () => {
   it("--fix with nothing to repair, or eido stopped on purpose, starts nothing", async () => {
     const w = world()
     expect(await main(["doctor", "--fix"], w.deps)).toBe(1)
-    expect(w.out).toContain("Nothing here is eido's to repair by itself.")
+    expect(w.out).toContain("Nothing here can be repaired without you.")
     expect(w.procs).toEqual([])
   })
 
@@ -1226,9 +1245,7 @@ describe("what the last start leaves for doctor and web", () => {
     for (const p of w.procs) p.exit(1)
     w.out.length = 0
     expect(await main(["doctor"], w.deps)).toBe(1)
-    expect(w.out[2]).toBe(
-      "1. A part of eido stopped and does not stay up: the part that keeps your keys, the part that reads your mail and files and the app."
-    )
+    expect(w.out[2]).toBe("1. eido is not running.")
     expect(w.out.at(-1)).toBe("Next: pnpm stack:doctor --fix")
   })
 
@@ -1766,5 +1783,211 @@ describe("while an update is on its way (ADR 0024)", () => {
     expect(await main(["boot"], w.deps)).toBe(1)
     expect(w.err).toEqual(["FAIL: app/update.json cannot be read"])
     expect(w.procs).toEqual([])
+  })
+})
+
+describe("a stack.env that cannot be used", () => {
+  const FILE = [
+    `EIDO_GATE_KEYCHAIN_PATH=${KEYCHAIN}`,
+    "EIDO_UPDATE_CHECK=1",
+    "EIDO_WEB_PROT=3000",
+    "\u0001\u0002rubbish",
+    "",
+  ].join("\n")
+  const run = async (text: string, mode?: number, command = "setup") => {
+    const w = world({
+      env: {},
+      stored: true,
+      settings: { text, ...(mode === undefined ? {} : { mode }) },
+    })
+    const code = await main([command], w.deps)
+    return { w, code, kept: () => w.files.get(SETTINGS) ?? "" }
+  }
+  const doctorSays = async (w: ReturnType<typeof world>) => {
+    w.out.length = 0
+    await main(["doctor"], w.deps)
+    return w.out.join("\n")
+  }
+
+  it("setup keeps a copy, carries over what is whole, and names the rest", async () => {
+    const { w, code, kept } = await run(FILE)
+    expect(code).toBe(0)
+    expect(kept()).toContain(`EIDO_GATE_KEYCHAIN_PATH=${KEYCHAIN}`)
+    expect(kept()).toContain("EIDO_UPDATE_CHECK=1")
+    expect(kept()).not.toMatch(/PROT|rubbish/)
+    const copy = [...w.files.keys()].find((path) =>
+      path.startsWith(`${SETTINGS}.damaged-`)
+    )
+    expect(w.files.get(copy ?? "")).toBe(FILE)
+    expect(w.stats.get(copy ?? "")?.mode).toBe(0o100600)
+    expect(w.out).toEqual(
+      expect.arrayContaining([
+        "Left out: EIDO_WEB_PROT is not a stack setting",
+        "Left out: line 4 cannot be read",
+      ])
+    )
+    expect(await doctorSays(w)).not.toContain("settings")
+  })
+
+  it("setup finds the keychain again when the line that names it was cut off", async () => {
+    for (const cut of [
+      "",
+      `EIDO_GATE_KEYCHAIN_PATH=${KEYCHAIN.slice(0, 20)}`,
+    ]) {
+      const w = world({ env: {}, stored: true, settings: { text: cut } })
+      expect(await doctorSays(w)).toContain(
+        "eido's keychain is on this Mac, but eido's settings no longer say where."
+      )
+      expect(await main(["setup"], w.deps)).toBe(0)
+      expect(w.interactive).toEqual([])
+      expect(w.files.get(SETTINGS)).toContain(
+        `EIDO_GATE_KEYCHAIN_PATH=${KEYCHAIN}\n`
+      )
+      expect(await doctorSays(w)).not.toContain("keychain")
+    }
+  })
+
+  it("setup makes a file others can read the owner's alone, and changes nothing in it", async () => {
+    const text = `EIDO_GATE_KEYCHAIN_PATH=${KEYCHAIN}\n`
+    const { w, code } = await run(text, 0o100644)
+    expect(code).toBe(0)
+    expect(w.stats.get(SETTINGS)?.mode).toBe(0o100600)
+    expect(w.out.join("\n")).not.toContain("Left out")
+    expect(await doctorSays(w)).not.toContain("Other accounts")
+  })
+
+  it("no other command goes on with it", async () => {
+    const { w, code, kept } = await run(FILE, undefined, "reload")
+    expect(code).toBe(1)
+    expect(w.err[0]).toMatch(/stack\.env: line 4 cannot be read$/)
+    expect(kept()).toBe(FILE)
+  })
+})
+
+describe("the serve routes and who wants them", () => {
+  const served = (w: ReturnType<typeof world>) =>
+    Object.values(w.serve.Web ?? {}).flatMap(({ Handlers }) =>
+      Object.keys(Handlers ?? {})
+    )
+  const crash = (w: ReturnType<typeof world>) => {
+    for (const proc of w.procs) if (proc.alive) proc.exit(1)
+  }
+  const alive = (w: ReturnType<typeof world>) =>
+    w.procs.filter((p) => p.alive).map((p) => p.spec.name)
+  const ROUTES = ["/", "/api/core", "/api/gate"]
+
+  it("a crash after --no-serve is healed without opening an address", async () => {
+    const w = world()
+    await main(["prod", "--no-serve", "--background"], w.deps)
+    crash(w)
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(alive(w)).toEqual(["gate", "core", "web"])
+    expect(served(w)).toEqual([])
+    expect(w.tailscaleCalls).toEqual([])
+  })
+
+  it("routes taken away at Tailscale stay away through a crash and a login", async () => {
+    const w = world()
+    await main(["prod", "--background"], w.deps)
+    expect(served(w)).toEqual(ROUTES)
+    delete w.serve.Web
+    delete w.serve.TCP
+    crash(w)
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(served(w)).toEqual([])
+    await main(["stop"], w.deps)
+    w.out.length = 0
+    expect(await main(["boot"], w.deps)).toBe(0)
+    expect(alive(w)).toEqual(["gate", "core", "web"])
+    expect(served(w)).toEqual([])
+    expect(w.out.join("\n")).toContain("pnpm stack:doctor --fix")
+  })
+
+  it("the doctor offers them, and its --fix puts them back", async () => {
+    const w = world()
+    await main(["prod", "--background"], w.deps)
+    delete w.serve.Web
+    delete w.serve.TCP
+    w.out.length = 0
+    expect(await main(["doctor"], w.deps)).toBe(1)
+    expect(w.out.join("\n")).toContain("eido's address does not lead to eido.")
+    await main(["doctor", "--fix"], w.deps)
+    expect(served(w)).toEqual(ROUTES)
+  })
+
+  it("after --no-serve, --fix also starts eido again with its address", async () => {
+    const w = world()
+    await main(["prod", "--no-serve", "--background"], w.deps)
+    const origin = () =>
+      w.procs.find((p) => p.alive && p.spec.name === "gate")?.spec.env[
+        "EIDO_WEBAUTHN_ORIGIN"
+      ]
+    expect(origin()).toContain("localhost")
+    await main(["doctor", "--fix"], w.deps)
+    expect(served(w)).toEqual(ROUTES)
+    expect(origin()).toBe(`https://${HOST}:8443`)
+    // Wanted from now on, so the next login is an ordinary one.
+    expect(w.files.get(`${RUN}/serve-routes`)).toBe("on 8443\n")
+  })
+
+  it("the first login sets the address, and so does one after eido moved to another port", async () => {
+    const w = world()
+    // The extra web sign-in would have to be told the new port too.
+    w.files.delete("/repo/apps/web/.env.local")
+    expect(await main(["boot"], w.deps)).toBe(0)
+    expect(served(w)).toEqual(ROUTES)
+    await main(["stop"], w.deps)
+    w.deps.env = { ...w.deps.env, EIDO_EDGE_PORT: "9443" }
+    expect(await main(["boot"], w.deps)).toBe(0)
+    expect(Object.keys(w.serve.Web ?? {})).toContain(`${HOST}:9443`)
+  })
+})
+
+describe("stack:stop while a start is under way", () => {
+  /** Runs `stack:stop` in the middle: once `name` is launched. */
+  const stopAt = (w: ReturnType<typeof world>, name: string) => {
+    const { launch } = w.deps
+    let stopping: Promise<number> | undefined
+    w.deps.launch = (spec, options) => {
+      const launched = launch(spec, options)
+      if (spec.name === name) stopping ??= main(["stop"], w.deps)
+      return launched
+    }
+    return async () => {
+      await stopping
+      return w.procs.filter((p) => p.alive).map((p) => p.spec.name)
+    }
+  }
+
+  it.each([
+    ["the start itself", ["prod", "--background"], []],
+    ["a reload", ["reload"], [["prod", "--background"]]],
+  ])("ends %s, and nothing comes up after it", async (_name, argv, first) => {
+    const w = world()
+    for (const before of first) await main(before, w.deps)
+    const left = stopAt(w, "gate")
+    await main(argv, w.deps)
+    expect(await left()).toEqual([])
+    expect(w.files.has(`${RUN}/heal.json`)).toBe(false)
+    expect(w.files.has(`${RUN}/start-failed`)).toBe(false)
+  })
+
+  it("ends a heal, which then claims no repair", async () => {
+    const w = world()
+    await main(["prod", "--background"], w.deps)
+    for (const proc of w.procs) proc.exit(1)
+    const left = stopAt(w, "gate")
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(await left()).toEqual([])
+    expect(w.files.has(`${STACK}/setup.json`)).toBe(false)
+  })
+})
+
+describe("the gate's control socket", () => {
+  it("is none in split mode, never an empty path that Node would take for port 80", () => {
+    const w = world({ env: { EIDO_STACK_PLANE: "split" } })
+    expect(
+      controlSocket(configFor(w.deps, "prod", "localhost"))
+    ).toBeUndefined()
   })
 })

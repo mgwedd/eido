@@ -26,6 +26,7 @@ import {
   type PassphraseStep,
   type Word,
 } from "./keychain-passphrase.ts"
+import { zshTests } from "../zsh.test-support.ts"
 
 const input: PassphraseInput = {
   gateUser: "_eidogate",
@@ -327,7 +328,7 @@ if (argv[0] === "-i") {
 
 // Runs the generated scripts under the real zsh with fakes for every tool that needs root or
 // touches a keychain. Nothing here reads or writes a real keychain.
-describe.runIf(existsSync("/bin/zsh"))("the scripts under zsh", () => {
+describe.runIf(zshTests)("the scripts under zsh", () => {
   let dir = ""
   let state = ""
   let fakes: PassphraseInput = input

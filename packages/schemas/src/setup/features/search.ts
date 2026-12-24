@@ -27,7 +27,7 @@ export const search = defineFeature({
           fix: {
             kind: "repair",
             label: "Restart the reader",
-            repair: "start-core",
+            repair: "restart-core",
           },
         },
         failing: {
@@ -37,7 +37,7 @@ export const search = defineFeature({
           fix: {
             kind: "repair",
             label: "Restart the reader",
-            repair: "start-core",
+            repair: "restart-core",
           },
         },
       },

@@ -19,6 +19,7 @@ export const iphone = defineFeature({
       tip: "It takes a Mac with Xcode and an Apple developer account.",
       action: guide("How to build it", "apps/ios/README.md"),
       done: { check: "iphone.app", codes: ["enrolled"] },
+      ticks: true,
     },
     {
       id: "enrol",

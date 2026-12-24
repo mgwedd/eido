@@ -5,11 +5,12 @@ import Link from "next/link"
 import * as React from "react"
 
 import type { SetupActionView } from "@eido/schemas"
-import { Button, buttonVariants } from "@eido/ui/components/button"
+import { buttonVariants } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { SettingForm } from "@/components/setup/setting-form"
 import { TerminalCommand } from "@/components/setup/terminal-command"
-import { askRepair, refusalLine } from "@/lib/setup/setup"
+import { askRepair } from "@/lib/setup/setup"
 import { isThingKind, thingHref } from "@/lib/things"
 
 type Of<K extends SetupActionView["kind"]> = Extract<
@@ -26,6 +27,7 @@ const PANE: Record<Of<"mac">["pane"], readonly string[]> = {
   "full-disk-access": [PRIVACY, "Full Disk Access"],
   "login-items": ["General", "Login Items & Extensions"],
   filevault: [PRIVACY, "FileVault"],
+  storage: ["General", "Storage"],
 }
 
 function MacSetting({ action }: { action: Of<"mac"> }) {
@@ -59,22 +61,26 @@ function RepairButton({
   async function repair() {
     setState("busy")
     setRefusal(null)
-    const refused = refusalLine(await askRepair(action.repair))
-    setRefusal(refused)
-    setState(refused === null ? "asked" : "idle")
-    if (refused === null) onDone()
+    const outcome = await askRepair(action.repair)
+    if (outcome.status === "failed") {
+      setRefusal(outcome.message)
+      setState("idle")
+      return
+    }
+    setState("asked")
+    onDone()
   }
   const line = { idle: "", busy: "Asking the Mac…", asked: "On it." }[state]
   return (
     <div className="flex flex-col gap-2">
-      <Button
+      <ConfirmButton
+        strength="passkey"
+        action={action.label}
         variant={primary ? "default" : "outline"}
-        disabled={state === "busy"}
-        onClick={() => void repair()}
+        busy={state === "busy"}
+        onClick={repair}
         className="h-11 self-start px-4"
-      >
-        {action.label}
-      </Button>
+      />
       <p
         role="status"
         data-region="repair"

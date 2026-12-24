@@ -416,11 +416,16 @@ export const pidFilePath = (config: StackConfig, name: ProcessName): string =>
 
 /**
  * What the stack remembers of its last start, in the run directory: the commit it runs, why the
- * last start failed, what `heal` still owes (heal-state.ts), and why the last setting saved in the
- * app was put back (setup-routes.ts).
+ * last start failed, what `heal` still owes (heal-state.ts), why the last setting saved in the
+ * app was put back (setup-routes.ts), and whether the owner wants the serve routes (cli.ts,
+ * `routesMark`).
  */
 export type RunFile =
-  "running-commit" | "start-failed" | "heal.json" | "setting-put-back"
+  | "running-commit"
+  | "start-failed"
+  | "heal.json"
+  | "setting-put-back"
+  | "serve-routes"
 
 export const runFilePath = (config: StackConfig, name: RunFile): string =>
   pathsFor(config.platform).join(config.runDir, name)

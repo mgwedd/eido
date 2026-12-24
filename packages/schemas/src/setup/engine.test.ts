@@ -428,3 +428,57 @@ describe("problems", () => {
     })
   })
 })
+
+describe("a step whose proof comes from a later one", () => {
+  const project = step("project", {
+    ticks: true,
+    done: { check: "mail.connection", codes: ["healthy", "offline"] },
+  })
+  const withProject = mailWith([project, password])
+  const not = facts({ "mail.connection": "off" })
+
+  test("can be ticked, and the check that cannot see it yet takes no tick back", () => {
+    const view = featureViews(withProject, not, [], MAC)[1]?.steps[0]
+    expect(view).toMatchObject({ state: "todo", ticks: true })
+    const ticked = [record("mail/project")]
+    const seen = look(withProject, not, ticked)
+    expect(seen.states["mail/project"]).toBe("done")
+    expect(seen.next["mail"]).toBe("password")
+  })
+
+  test("is done without a tick once the later step is", () => {
+    const seen = look(withProject, facts({ "mail.connection": "healthy" }), [])
+    expect(seen.states).toMatchObject({
+      "mail/project": "done",
+      "mail/password": "done",
+    })
+  })
+})
+
+test("a note about something that was never set up is left out, a warning is not", () => {
+  const code = (level: "off" | "note" | "warn") => ({
+    level,
+    says: level,
+    ...(level === "warn" ? { fix: card } : {}),
+  })
+  const odd: SetupFeature = {
+    ...core,
+    checks: [
+      { id: "core.link", codes: { off: code("off") } },
+      {
+        id: "core.sync",
+        after: ["core.link"],
+        codes: { "not-yet": code("note"), failing: code("warn") },
+      },
+    ],
+  }
+  const seen = (sync: string) =>
+    problems([odd], facts({ "core.link": "off", "core.sync": sync })).map(
+      (problem) => problem.code
+    )
+  expect(seen("not-yet")).toEqual([])
+  expect(seen("failing")).toEqual(["failing"])
+  expect(
+    problems([odd], facts({ "core.sync": "not-yet" })).map((p) => p.code)
+  ).toEqual(["not-yet"])
+})

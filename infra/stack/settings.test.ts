@@ -171,7 +171,40 @@ describe("settingProblem", () => {
     expect(settingProblem("EIDO_BRIDGE_USERNAME", `a'b"c`)).toBe(
       "EIDO_BRIDGE_USERNAME cannot hold both quote characters"
     )
+    expect(settingProblem("EIDO_BRIDGE_USERNAME", String.raw`it's\new`)).toBe(
+      String.raw`EIDO_BRIDGE_USERNAME cannot hold both ' and \ `.trim()
+    )
+    expect(settingProblem("EIDO_BRIDGE_USERNAME", "a\u0007b")).toBe(
+      "EIDO_BRIDGE_USERNAME holds a control character"
+    )
   })
+
+  it.each([
+    String.raw`a\nb`,
+    "it's",
+    'say "hi"',
+    " spaced ",
+    "a # b",
+    "$HOME `x`",
+    "a\tb",
+  ])("what it takes is read back as it was: %j", (value) => {
+    expect(settingProblem("EIDO_BRIDGE_USERNAME", value)).toBeUndefined()
+    expect(
+      parseStackSettings(formatStackSettings({ EIDO_BRIDGE_USERNAME: value }))
+    ).toEqual({ EIDO_BRIDGE_USERNAME: value })
+  })
+
+  it.each(["EIDO_PROTON_CALENDAR_OWNER_ADDRESS", "EIDO_OWNER_ADDRESS"])(
+    "takes one address for %s, as the gate does at its start",
+    (key) => {
+      expect(settingProblem(key, " owner@example.invalid ")).toBeUndefined()
+      expect(settingProblem(key, "")).toBeUndefined()
+      for (const bad of ["owner", "a@example.invalid, b@example.invalid"])
+        expect(settingProblem(key, bad)).toBe(
+          `${key} must be one email address`
+        )
+    }
+  )
 
   it.each([
     ["EIDO_BRIDGE_HOST", "bridge.example.invalid"],
@@ -306,6 +339,27 @@ describe("parseStackSettings", () => {
       EIDO_GMAIL_CLIENT_ID: "abc.apps.example.invalid",
       EIDO_BRIDGE_SEARCH_FOLDERS: "INBOX, Archive",
     })
+  })
+
+  it.each([
+    ["a line without a value", "EIDO_UPDATE_CHECK=1\nEIDO_WEB_PO", 2],
+    ["rubbish", "\u0001\u0002x\n", 1],
+    ["a quote that never ends", "\nEIDO_BRIDGE_USERNAME='someo", 2],
+  ])(
+    "fails on %s, which node's parser takes in silence",
+    (_name, text, line) => {
+      expect(() => parseStackSettings(text)).toThrow(
+        `line ${line} cannot be read`
+      )
+    }
+  )
+
+  it("reads what people write by hand", () => {
+    expect(
+      parseStackSettings(
+        "\uFEFF# mine\r\n\r\n  export EIDO_WEB_PORT = 3100 # moved\r\nEIDO_BRIDGE_USERNAME='a' # me\r\n"
+      )
+    ).toEqual({ EIDO_WEB_PORT: "3100", EIDO_BRIDGE_USERNAME: "a" })
   })
 
   it("fails on an unknown key, naming it", () => {

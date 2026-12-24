@@ -82,7 +82,13 @@ test("words are short, plain and free of dashes, commands are one line", () => {
     }
     for (const action of actionsOf(feature)) {
       expect(action.label.length, action.label).toBeLessThanOrEqual(40)
-      if (action.kind === "terminal") expect(action.command).not.toMatch(/\n/)
+      if (action.kind === "terminal") {
+        expect(action.command).not.toMatch(/\n/)
+        // What the app takes (setup-action.schema.json).
+        expect(action.command.length, action.command).toBeLessThanOrEqual(300)
+        // An install can keep its files, its keychain and its port elsewhere.
+        expect(action.command).not.toMatch(/eido-dev|keychain-db|8443/)
+      }
       if (action.kind === "link") expect(action.url).toMatch(/^https:\/\//)
     }
   }
@@ -220,4 +226,53 @@ test("what stops eido comes first, and nothing hides it", () => {
   expect(
     seen(fact("mac.settings", "invalid"), fact("vault.keychain", "missing"))
   ).toEqual(["mac.settings invalid"])
+  // Nobody can open eido while a part is started again.
+  expect(
+    problems(features, [fact("mac.processes", "restarting", "the app")])[0]
+  ).toMatchObject({ level: "stop" })
+})
+
+test("what was never connected is not said to be unread", () => {
+  const seen = (...facts: Fact[]) =>
+    problems(features, facts).map(({ check }) => check)
+  expect(
+    seen(fact("things.connection", "off"), fact("things.sync", "not-yet"))
+  ).toEqual([])
+  expect(
+    seen(
+      fact("proton-drive.folders", "none"),
+      fact("proton-drive.sync", "not-yet")
+    )
+  ).toEqual([])
+  expect(
+    seen(fact("things.connection", "healthy"), fact("things.sync", "not-yet"))
+  ).toEqual(["things.sync"])
+})
+
+test("the reader that hangs is restarted, not only started", () => {
+  const fixes = [
+    fact("gmail.sync", "failing"),
+    fact("search.index", "failing"),
+    fact("search.index", "not-reporting"),
+  ].map((one) => problems(features, [one])[0]?.fix)
+  for (const fix of fixes)
+    expect(fix).toMatchObject({ kind: "repair", repair: "restart-core" })
+})
+
+test("no step waits for a check that only a later step can pass", () => {
+  // Two steps proved by the very same answers: the first of them cannot be proved by itself.
+  const stuck = features.flatMap((feature) =>
+    feature.steps.flatMap((step, index) => {
+      if (step.done === undefined || step.ticks === true) return []
+      const same = feature.steps
+        .slice(index + 1)
+        .some(
+          (later) =>
+            later.done?.check === step.done?.check &&
+            later.done?.codes.join() === step.done?.codes.join()
+        )
+      return same ? [`${feature.id}/${step.id}`] : []
+    })
+  )
+  expect(stuck).toEqual([])
 })

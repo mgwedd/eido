@@ -29,6 +29,7 @@ import {
   type StoreDeps,
 } from "./keychain-unlock.ts"
 import { KEYCHAIN, ok, world } from "./test-support.ts"
+import { zshTests } from "../zsh.test-support.ts"
 
 // Nothing here reads or changes the login keychain or the owner's gate keychain: the scripts run
 // against a fake `security`, or against throwaway keychains in a temporary directory.
@@ -177,6 +178,16 @@ describe("keychainFact", () => {
   it.each([
     ["nothing is stored", { stored: false, unlocking: true }],
     ["this start does not unlock", { stored: true, unlocking: false }],
+    // `stack:dev`, with nothing running yet.
+    [
+      "this start does not unlock and is the first",
+      {
+        stored: true,
+        unlocking: false,
+        running: false,
+        kind: "start" as const,
+      },
+    ],
   ])("stops at a locked keychain when %s", async (_name, options) => {
     expect(await check("", { ...options, code: 36 })).toMatchObject({
       code: "locked",
@@ -315,6 +326,70 @@ function run(
 /** What the launched program sees: its pid, arguments, environment and standard input. */
 const REPORT = `let s="";process.stdin.on("data",c=>s+=c).on("end",()=>console.log(JSON.stringify({pid:process.pid,argv:process.argv,env:process.env,stdin:s})))`
 
+const LAUNCH = String.raw`set -u
+ulimit -c 0
+security=$1 service=$2 account=$3 login=$4
+shift 4
+if pass=$("$security" find-generic-password -s "$service" -a "$account" -w "$login" </dev/null 2>/dev/null) && [[ -n "$pass" ]]; then
+  export EIDO_GATE_KEYCHAIN_UNLOCK=stdin
+  print -rn -- "$pass" | exec "$@"
+else
+  exec "$@" </dev/null
+fi`
+
+const STORE = String.raw`set -u
+umask 077
+ulimit -c 0
+export LC_ALL=C
+security=$1 keychain=$2 login=$3 service=$4
+fail() { print -u2 -r -- "stack:keychain: $1"; exit 1 }
+quote() { REPLY=${"${"}1//\\/\\\\}; REPLY="\"${"${"}REPLY//\"/\\\"}\"" }
+run() { print -r -- "$1" | "$security" -i >/dev/null }
+print -u2 -n -r -- 'Gate keychain passphrase: '
+IFS= read -rs pass || fail 'No passphrase was read. Nothing changed.'
+print -u2
+[[ -n "$pass" ]] || fail 'The passphrase is empty. Nothing changed.'
+(( ${"${"}#pass} <= 256 )) || fail 'The passphrase is longer than 256 characters. Nothing changed.'
+[[ "$pass" != *[^\ -~]* ]] || fail 'Use printable ASCII only. Nothing changed.'
+quote "$pass"; p=$REPLY
+quote "$keychain"; k=$REPLY
+quote "$login"; l=$REPLY
+quote "$security"; t=$REPLY
+run "set-keychain-password -o $p -p $p $k" || fail 'The gate keychain did not accept that passphrase. Nothing changed.'
+run "unlock-keychain -p $p $k" || fail 'The gate keychain could not be unlocked. Nothing was stored.'
+run "set-keychain-settings $k" || fail 'Auto-lock could not be turned off. Nothing was stored.'
+run "add-generic-password -U -a $k -s $service -T $t -w $p $l" || fail 'Auto-lock is off until the next lock or reboot, but the passphrase was not stored in the login keychain.'
+print -r -- 'Stored in your login keychain. The gate keychain is unlocked with auto-lock off; the next pnpm stack:prod unlocks it by itself.'`
+
+const CREATE = String.raw`set -u
+umask 077
+ulimit -c 0
+export LC_ALL=C
+security=$1 keychain=$2 login=$3 service=$4
+fail() { print -u2 -r -- "stack:keychain: $1"; exit 1 }
+quote() { REPLY=${"${"}1//\\/\\\\}; REPLY="\"${"${"}REPLY//\"/\\\"}\"" }
+run() { print -r -- "$1" | "$security" -i >/dev/null }
+[[ ! -e "$keychain" ]] || fail 'There is a keychain already. Nothing changed.'
+print -u2 -n -r -- 'New password for the keychain: '
+IFS= read -rs pass || fail 'No password was read. Nothing changed.'
+print -u2
+[[ -n "$pass" ]] || fail 'The passphrase is empty. Nothing changed.'
+(( ${"${"}#pass} <= 256 )) || fail 'The passphrase is longer than 256 characters. Nothing changed.'
+[[ "$pass" != *[^\ -~]* ]] || fail 'Use printable ASCII only. Nothing changed.'
+quote "$pass"; p=$REPLY
+quote "$keychain"; k=$REPLY
+quote "$login"; l=$REPLY
+quote "$security"; t=$REPLY
+print -u2 -n -r -- 'The same once more: '
+IFS= read -rs again || fail 'No password was read. Nothing changed.'
+print -u2
+[[ "$pass" == "$again" ]] || fail 'The two were not the same. Nothing changed.'
+run "create-keychain -p $p $k" || fail 'The keychain could not be created.'
+chmod 600 "$keychain" || fail 'The keychain was created, but is not private to you.'
+run "set-keychain-settings $k" || fail 'Auto-lock could not be turned off. Nothing was stored.'
+run "add-generic-password -U -a $k -s $service -T $t -w $p $l" || fail 'Auto-lock is off until the next lock or reboot, but the passphrase was not stored in the login keychain.'
+print -r -- 'Created, and stored in your login keychain, so eido opens it by itself.'`
+
 // zsh is only on a Mac, and a script that zsh cannot read stops every first setup. This part of the
 // two scripts means the same in bash, so it is held everywhere there is one.
 describe.skipIf(!existsSync("/bin/bash"))("the scripts' quoting", () => {
@@ -340,7 +415,21 @@ describe.skipIf(!existsSync("/bin/bash"))("the scripts' quoting", () => {
   )
 })
 
-describe.skipIf(!existsSync("/bin/zsh"))("the scripts under zsh", () => {
+// Written out, so that a change of a word, an escape or an order shows on every machine, and is run
+// under zsh before the text here follows it.
+describe("the scripts, word for word", () => {
+  it("starting the gate", () => {
+    expect(withKeychainUnlock(spec, mac).args[2]).toBe(LAUNCH)
+  })
+  it("storing a password", () => {
+    expect(STORE_SCRIPT).toBe(STORE)
+  })
+  it("creating the keychain", () => {
+    expect(CREATE_SCRIPT).toBe(CREATE)
+  })
+})
+
+describe.skipIf(!zshTests)("the scripts under zsh", () => {
   let dir: string
   let security: string
   let log: string

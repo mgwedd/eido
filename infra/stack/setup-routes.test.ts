@@ -248,6 +248,41 @@ describe("POST /setup/settings", () => {
     expect(t.w.files.has(`${RUN}/setting-put-back`)).toBe(false)
   })
 
+  it("starts nothing for somebody who stopped eido right after saving", async () => {
+    const t = setup()
+    await t.start()
+    await t.post("settings", { set: [RELAY] })
+    await main(["stop"], t.w.deps)
+    await t.supervisor.settled()
+    expect(t.pids()).toEqual({})
+    expect(t.w.files.has(`${RUN}/heal.json`)).toBe(false)
+    // Saved all the same, for the next start.
+    expect(t.w.files.get(SETTINGS)).toContain(RELAY.key)
+  })
+
+  it.each([
+    ["while the parts start again", false],
+    ["while a start that failed is put back", true],
+  ])("starts nothing more for somebody who stops eido %s", async (_, fails) => {
+    const t = setup()
+    await t.start()
+    const { launch } = t.w.deps
+    let stopped: Promise<number> | undefined
+    t.w.deps.launch = (spec, launchOptions) => {
+      const launched = launch(spec, launchOptions)
+      const isNew = spec.env[RELAY.key] !== undefined
+      if (spec.name === "gate" && isNew && fails) t.w.procs.at(-1)?.exit(1)
+      if (spec.name === "gate" && isNew !== fails)
+        stopped ??= main(["stop"], t.w.deps)
+      return launched
+    }
+    await t.post("settings", { set: [RELAY] })
+    await t.supervisor.settled()
+    expect(await stopped).toBe(0)
+    expect(t.pids()).toEqual({})
+    expect(t.w.files.has(`${RUN}/heal.json`)).toBe(false)
+  })
+
   it("leaves a start owed when the old settings do not start either", async () => {
     const t = setup()
     await t.start()
@@ -336,6 +371,40 @@ describe("POST /setup/repairs", () => {
     ])
   })
 
+  it("restarts a core that runs, which starting it does not", async () => {
+    const t = setup()
+    await t.start()
+    const before = t.pids()
+    await t.post("repairs", repairOf("restart-core"))
+    await t.supervisor.settled()
+    const after = t.pids()
+    expect(after["core"]).toBeDefined()
+    expect(after["core"]).not.toBe(before["core"])
+    expect(after["gate"]).toBe(before["gate"])
+    expect(bodyOf(await t.ask("GET", "/setup")).repaired).toMatchObject([
+      { repair: "restart-core" },
+    ])
+  })
+
+  it("owes a core that ran and did not come back, and tries again by itself", async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const t = setup(options)
+    await t.start()
+    const { launch } = t.w.deps
+    t.w.deps.launch = (spec, launchOptions) => {
+      const launched = launch(spec, launchOptions)
+      t.w.procs.at(-1)?.exit(1)
+      return launched
+    }
+    await t.post("repairs", repairOf("restart-core"))
+    await t.supervisor.settled()
+    expect(t.pids()["core"]).toBeUndefined()
+    t.w.deps.launch = launch
+    await t.w.deps.clock.sleep(10 * 60_000)
+    await t.supervisor.tend()
+    expect(t.pids()["core"]).toBeDefined()
+  })
+
   it("logs a repair that did not work and one that had nothing to do, and remembers neither", async () => {
     const t = setup()
     await t.start()
@@ -367,13 +436,17 @@ describe("POST /setup/repairs", () => {
 })
 
 describe("the minute's round", () => {
-  it("puts eido's own routes back when they are gone, and says so in the setup", async () => {
+  it("leaves routes that are gone to the person, whose press puts them back", async () => {
     const t = setup()
     await t.start()
     delete t.w.serve.Web
     delete t.w.serve.TCP
     await t.supervisor.tend()
+    expect(t.w.serve.Web).toBeUndefined()
+    await t.post("repairs", { repair: "apply-routes" })
+    await t.supervisor.settled()
     expect(Object.keys(t.w.serve.Web ?? {})).toHaveLength(1)
+    await t.w.deps.clock.sleep(5_000)
     expect(bodyOf(await t.ask("GET", "/setup")).repaired).toEqual([
       { repair: "apply-routes", at: expect.any(String) as string },
     ])

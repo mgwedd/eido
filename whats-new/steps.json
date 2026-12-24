@@ -146,6 +146,12 @@
     "title": "Connect invitations"
   },
   {
+    "step": "proton-calendar/address",
+    "version": 1,
+    "title": "Let eido put events in your calendar",
+    "optional": true
+  },
+  {
     "step": "gmail/google-project",
     "version": 1,
     "title": "Make a Google project for eido"

@@ -19,6 +19,7 @@ export const gmail = defineFeature({
     {
       ...googleProject("gmail.googleapis.com"),
       done: { check: "gmail.client", codes: ["set"] },
+      ticks: true,
     },
     {
       id: "client",
@@ -41,9 +42,9 @@ export const gmail = defineFeature({
       id: "write",
       version: 1,
       title: "Sign in to draft, send and archive",
-      tip: "Google shows this as reading, writing and sending. Each email still waits for you unless your own rules say otherwise.",
+      tip: "Google shows this as reading, writing and sending.",
       opens: [
-        "eido can draft, send and archive in your Gmail, when you approve it.",
+        "eido can draft, label and archive in your Gmail by itself. It sends or deletes only when you approve it, or by the rules you signed.",
       ],
       action: signIn,
       done: { check: "gmail.sign-in", codes: ["both", "no-reading"] },

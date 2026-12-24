@@ -1,5 +1,5 @@
 import { defineFeature } from "../model"
-import { guide } from "./shared"
+import { guide, makeRoom } from "./shared"
 
 const start = {
   kind: "terminal",
@@ -23,6 +23,12 @@ const reinstall = {
   kind: "terminal",
   label: "Install eido's parts again",
   command: "pnpm stack:update",
+} as const
+
+const checkSettings = {
+  kind: "terminal",
+  label: "Put the settings right",
+  command: "pnpm stack:setup",
 } as const
 
 const turnOnFileVault = {
@@ -118,23 +124,21 @@ export const mac = defineFeature({
         "open-to-others": {
           level: "stop",
           says: "Other accounts on this Mac can read eido's settings.",
-          means: "eido does not start until only you can.",
-          fix: {
-            kind: "terminal",
-            label: "Make them yours alone",
-            command:
-              'chmod 600 "$HOME/Library/Application Support/eido-dev/stack.env"',
-          },
+          means: "eido cannot start again until only you can.",
+          fix: { ...checkSettings, label: "Make them yours alone" },
+        },
+        damaged: {
+          level: "stop",
+          says: "eido cannot read all of its settings.",
+          means:
+            "It cannot start again like this. The command keeps a copy, saves every setting that is still whole and names the others.",
+          fix: checkSettings,
         },
         invalid: {
           level: "stop",
-          says: "One of eido's settings has a value it cannot use.",
-          means: "eido does not start. The command names the setting.",
-          fix: {
-            kind: "terminal",
-            label: "Check the settings",
-            command: "pnpm stack:setup",
-          },
+          says: "Two of eido's settings do not fit together, or one was given in Terminal and cannot be used.",
+          means: "eido cannot start again like this. The command says which.",
+          fix: { ...checkSettings, label: "See which one" },
         },
         "not-checked": {
           level: "note",
@@ -206,10 +210,18 @@ export const mac = defineFeature({
             repair: "start-core",
           },
         },
+        // A minute or so, but until it is over eido does not work.
         restarting: {
-          level: "warn",
+          level: "stop",
           says: "A part of eido stopped by itself: {detail}.",
-          means: "eido is starting it again. If this stays, start it yourself.",
+          means:
+            "eido starts it again within two minutes. If this stays, start it yourself.",
+          fix: startAgain,
+        },
+        down: {
+          level: "stop",
+          says: "eido is not running.",
+          means: "It stopped by itself and does not stay up.",
           fix: startAgain,
         },
         crashed: {
@@ -270,11 +282,7 @@ export const mac = defineFeature({
           says: "The Mac's disk is nearly full: {detail} left.",
           means:
             "Once it is full, eido cannot save anything or approve anything.",
-          fix: {
-            kind: "repair",
-            label: "Remove old versions of eido",
-            repair: "clean-old-versions",
-          },
+          fix: makeRoom,
         },
         unknown: {
           level: "note",

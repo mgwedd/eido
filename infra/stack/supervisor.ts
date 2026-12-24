@@ -548,8 +548,7 @@ export function createSupervisor(deps: SupervisorDeps) {
   }
 
   const byItself = repairsByItself(
-    () =>
-      repairsOf({ ...stack(), out: deps.log, err: deps.log }, { alone: true }),
+    () => repairsOf({ ...stack(), out: deps.log, err: deps.log }),
     (line) => deps.log(`supervisor | ${line}`)
   )
 

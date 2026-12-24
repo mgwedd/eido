@@ -27,6 +27,7 @@ export const shortcut = defineFeature({
         check: "shortcut.address",
         codes: ["on", "key-expiring", "stopped", "wrong-address"],
       },
+      ticks: true,
     },
     {
       id: "address",
