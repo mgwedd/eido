@@ -1,10 +1,19 @@
 import { describe, expect, test } from "vitest"
+import { GateRequestError } from "@eido/gate"
 import type { ThingsClient } from "@eido/gate"
 import type { GateThingsTodoItem } from "@eido/schemas"
 import { openDataDb } from "../../ledger/db"
 import { listOpenTodos } from "../../context/todos"
+import { search } from "../../index/search"
 import { listObligations } from "../../ledger/store"
-import { syncThingsTodos, THINGS_CONNECTOR, THINGS_MIME } from "./sync"
+import {
+  syncThingsTodos,
+  THINGS_CONNECTOR,
+  THINGS_LOOKUPS_PER_RUN,
+  THINGS_LOOKUP_AGAIN_MS,
+  THINGS_LOOKUP_RETRY_MS,
+  THINGS_MIME,
+} from "./sync"
 import type { IngestEntities } from "../ingest-entity"
 import { EntityRequiredError } from "../ingest-entity"
 
@@ -30,8 +39,8 @@ describe("Things sync", () => {
     project: null,
     dueDate: "2026-04-15",
     activationDate: "2026-04-01",
-    modificationDate: "2026-04-01T10:00:00Z",
-    creationDate: "2026-04-01T09:00:00Z",
+    modificationDate: "2026-04-01",
+    creationDate: "2026-04-01",
   }
 
   test("AC 9: ingests to-dos with deep link and entity; deadline creates obligation", async () => {
@@ -71,6 +80,8 @@ describe("Things sync", () => {
       itemsFetched: 1,
       itemsIngested: 1,
       obligationsCreated: 1,
+      itemsRetired: 0,
+      lookupFailed: false,
     })
 
     // Verify document was stored with correct sourceRef and entity
@@ -180,7 +191,7 @@ describe("Things sync", () => {
     })
   })
 
-  test("diffs on item id + modification date: second run with no changes ingests 0", async () => {
+  test("a run with no changes: second run with no changes ingests 0", async () => {
     const db = setupTestDb()
     const client: ThingsClient = {
       listTodos: () => Promise.resolve([sampleTodo]),
@@ -207,7 +218,7 @@ describe("Things sync", () => {
     // Modify item's modification date
     const updatedTodo: GateThingsTodoItem = {
       ...sampleTodo,
-      modificationDate: "2026-04-02T12:00:00Z",
+      modificationDate: "2026-04-02",
       status: "completed",
     }
     const modifiedClient: ThingsClient = {
@@ -370,7 +381,7 @@ describe("Things sync", () => {
         client: clientFor({
           ...sampleTodo,
           status: "completed",
-          modificationDate: "2026-04-02T12:00:00Z",
+          modificationDate: "2026-04-02",
         }),
         entities,
       })
@@ -421,7 +432,7 @@ describe("Things sync", () => {
         ...sampleTodo,
         name: "File tax return early",
         dueDate: "2026-04-10",
-        modificationDate: "2026-04-02T08:00:00Z",
+        modificationDate: "2026-04-02",
       })
       expect(summary(db)).toEqual([
         {
@@ -439,12 +450,12 @@ describe("Things sync", () => {
       await sync(db, {
         ...sampleTodo,
         dueDate: "2026-04-16",
-        modificationDate: "2026-04-02T08:00:00Z",
+        modificationDate: "2026-04-02",
       })
       await sync(db, {
         ...sampleTodo,
         dueDate: "2026-04-17",
-        modificationDate: "2026-04-03T08:00:00Z",
+        modificationDate: "2026-04-03",
       })
       expect(
         listObligations(db, { status: "open" }).map((o) => o.dueAt)
@@ -457,7 +468,7 @@ describe("Things sync", () => {
       const result = await sync(db, {
         ...sampleTodo,
         status: "completed",
-        modificationDate: "2026-04-02T12:00:00Z",
+        modificationDate: "2026-04-02",
       })
       expect(result.obligationsCreated).toBe(0)
       expect(summary(db)).toEqual([
@@ -471,7 +482,7 @@ describe("Things sync", () => {
       await sync(db, {
         ...sampleTodo,
         status: "canceled",
-        modificationDate: "2026-04-02T12:00:00Z",
+        modificationDate: "2026-04-02",
       })
       expect(summary(db).map((o) => o.status)).toEqual(["dismissed"])
     })
@@ -482,7 +493,7 @@ describe("Things sync", () => {
       await sync(db, {
         ...sampleTodo,
         dueDate: null,
-        modificationDate: "2026-04-02T12:00:00Z",
+        modificationDate: "2026-04-02",
       })
       expect(listObligations(db, { status: "open" })).toEqual([])
       expect(summary(db)).toHaveLength(1)
@@ -494,11 +505,11 @@ describe("Things sync", () => {
       await sync(db, {
         ...sampleTodo,
         status: "completed",
-        modificationDate: "2026-04-02T12:00:00Z",
+        modificationDate: "2026-04-02",
       })
       await sync(db, {
         ...sampleTodo,
-        modificationDate: "2026-04-03T12:00:00Z",
+        modificationDate: "2026-04-03",
       })
       expect(summary(db).map((o) => o.status)).toEqual(["done", "open"])
     })
@@ -521,7 +532,7 @@ describe("Things sync", () => {
       await sync(db, {
         ...sampleTodo,
         status: "completed",
-        modificationDate: "2026-04-02T12:00:00Z",
+        modificationDate: "2026-04-02",
       })
       expect(
         listObligations(db, { status: "open" }).map((o) => o.action)
@@ -535,9 +546,269 @@ describe("Things sync", () => {
       await sync(db, {
         ...sampleTodo,
         status: "completed",
-        modificationDate: "2026-04-02T12:00:00Z",
+        modificationDate: "2026-04-02",
       })
       expect(summary(db).map((o) => o.status)).toEqual(["dismissed"])
+    })
+  })
+
+  // Things' AppleScript gives a modification date with no time, so these changes keep the date.
+  describe("a second change on the same day", () => {
+    const entities: IngestEntities = {
+      entityForAccount: () => Promise.resolve(null),
+      getDefaultEntityId: () => Promise.resolve("entity-default"),
+    }
+    const sync = (
+      db: ReturnType<typeof setupTestDb>,
+      item: GateThingsTodoItem
+    ) =>
+      syncThingsTodos({
+        db,
+        client: {
+          listTodos: () => Promise.resolve([item]),
+          getItem: () => Promise.reject(new Error("unused")),
+          listByDeadline: () => Promise.resolve([]),
+          listProjects: () => Promise.resolve([]),
+          listAreas: () => Promise.resolve([]),
+          listTags: () => Promise.resolve([]),
+        },
+        entities,
+      })
+    const statuses = (db: ReturnType<typeof setupTestDb>) =>
+      listObligations(db).map((o) => `${o.action}: ${o.status}`)
+
+    test("completing a to-do on the day it was last edited closes its obligation", async () => {
+      const db = setupTestDb()
+      await sync(db, sampleTodo)
+      const result = await sync(db, { ...sampleTodo, status: "completed" })
+      expect(result).toMatchObject({ itemsIngested: 1, obligationsCreated: 0 })
+      expect(statuses(db)).toEqual(["File tax return: done"])
+    })
+
+    test("a new due date replaces the obligation", async () => {
+      const db = setupTestDb()
+      await sync(db, sampleTodo)
+      await sync(db, { ...sampleTodo, dueDate: "2026-04-20" })
+      expect(
+        listObligations(db, { status: "open" }).map((o) => o.dueAt)
+      ).toEqual(["2026-04-20"])
+    })
+
+    test("an edit that is taken back leaves one open obligation", async () => {
+      const db = setupTestDb()
+      await sync(db, sampleTodo)
+      await sync(db, { ...sampleTodo, name: "File tax return early" })
+      await sync(db, sampleTodo)
+      const again = await sync(db, sampleTodo)
+      expect(again.itemsIngested).toBe(0)
+      expect(
+        listObligations(db, { status: "open" }).map((o) => o.action)
+      ).toEqual(["File tax return"])
+    })
+
+    test("a cursor of the earlier shape re-reads nothing and opens no second obligation", async () => {
+      const db = setupTestDb()
+      await sync(db, sampleTodo)
+      db.prepare("UPDATE cursors SET cursor = ?").run(
+        JSON.stringify({ "todo-abc-123": "2026-03-01" })
+      )
+      const result = await sync(db, sampleTodo)
+      expect(result).toMatchObject({ itemsIngested: 0, obligationsCreated: 0 })
+      expect(statuses(db)).toEqual(["File tax return: open"])
+    })
+  })
+
+  describe("an open to-do that left every list", () => {
+    const entities: IngestEntities = {
+      entityForAccount: () => Promise.resolve(null),
+      getDefaultEntityId: () => Promise.resolve("entity-default"),
+    }
+    const other: GateThingsTodoItem = {
+      ...sampleTodo,
+      id: "todo-other",
+      name: "Renew passport",
+      dueDate: null,
+    }
+    const NOT_FOUND = new GateRequestError(404, "not_found", "no such item")
+
+    /** Things holding `listed`, and answering `byId` for anything asked for by id. */
+    function things(
+      listed: GateThingsTodoItem[],
+      byId: (id: string) => ReturnType<ThingsClient["getItem"]> = () =>
+        Promise.reject(NOT_FOUND)
+    ) {
+      const asked: string[] = []
+      const client: ThingsClient = {
+        listTodos: () => Promise.resolve(listed),
+        getItem: (id) => {
+          asked.push(id)
+          return byId(id)
+        },
+        listByDeadline: () => Promise.resolve([]),
+        listProjects: () => Promise.resolve([]),
+        listAreas: () => Promise.resolve([]),
+        listTags: () => Promise.resolve([]),
+      }
+      return { client, asked }
+    }
+    async function synced(items: GateThingsTodoItem[] = [sampleTodo, other]) {
+      const db = setupTestDb()
+      await syncThingsTodos({ db, client: things(items).client, entities })
+      return db
+    }
+    const status = (db: ReturnType<typeof setupTestDb>) =>
+      listObligations(db).map((o) => o.status)
+    const found = (db: ReturnType<typeof setupTestDb>) =>
+      search(db, { text: "tax return" }).map((hit) => hit.title)
+
+    test("completed in Things: its obligation is done and it is no longer open", async () => {
+      const db = await synced()
+      const { client, asked } = things([other], () =>
+        Promise.resolve({ ...sampleTodo, status: "completed" })
+      )
+      const result = await syncThingsTodos({ db, client, entities })
+      expect(result).toMatchObject({ itemsIngested: 1, obligationsCreated: 0 })
+      expect(status(db)).toEqual(["done"])
+      expect(listOpenTodos(db, "file the tax return").todos).toEqual([])
+
+      await syncThingsTodos({ db, client, entities })
+      expect(asked).toEqual(["todo-abc-123"])
+    })
+
+    test.each([
+      [
+        "cancelled",
+        () => Promise.resolve({ ...sampleTodo, status: "canceled" as const }),
+      ],
+      ["deleted", () => Promise.reject(NOT_FOUND)],
+    ])(
+      "%s in Things: its obligation is dismissed and search no longer finds it",
+      async (_, byId) => {
+        const db = await synced()
+        expect(found(db)).toEqual(["File tax return"])
+        const { client, asked } = things([other], byId)
+        const result = await syncThingsTodos({ db, client, entities })
+        expect(result).toMatchObject({ itemsIngested: 0, itemsRetired: 1 })
+        expect(status(db)).toEqual(["dismissed"])
+        expect(listOpenTodos(db, "file the tax return").todos).toEqual([])
+        expect(found(db)).toEqual([])
+        expect(db.prepare("SELECT count(*) AS n FROM documents").get()).toEqual(
+          { n: 2 }
+        )
+
+        await syncThingsTodos({ db, client, entities })
+        expect(asked).toEqual(["todo-abc-123"])
+      }
+    )
+
+    test("a deleted to-do that is put back opens one obligation again", async () => {
+      const db = await synced()
+      await syncThingsTodos({ db, client: things([other]).client, entities })
+      await syncThingsTodos({
+        db,
+        client: things([sampleTodo, other]).client,
+        entities,
+      })
+      expect(status(db)).toEqual(["dismissed", "open"])
+      expect(found(db)).toEqual(["File tax return"])
+    })
+
+    test("a to-do turned into a project that is completed closes its obligation as done", async () => {
+      const db = await synced()
+      const { client } = things([other], (id) =>
+        Promise.resolve({
+          id,
+          name: "File tax return",
+          area: null,
+          status: "completed",
+          headings: [],
+          todoCount: 0,
+        })
+      )
+      await syncThingsTodos({ db, client, entities })
+      expect(status(db)).toEqual(["done"])
+    })
+
+    test("still open in Things: it is left alone and asked for again a day later", async () => {
+      const db = await synced()
+      const { client, asked } = things([other], () =>
+        Promise.resolve(sampleTodo)
+      )
+      const start = Date.parse("2026-04-02T08:00:00Z")
+      const at = (ms: number) =>
+        syncThingsTodos({ db, client, entities, now: () => start + ms })
+      await at(0)
+      await at(THINGS_LOOKUP_AGAIN_MS - 1)
+      expect(asked).toHaveLength(1)
+      await at(THINGS_LOOKUP_AGAIN_MS)
+      expect(asked).toHaveLength(2)
+      expect(status(db)).toEqual(["open"])
+    })
+
+    test("a lookup that fails closes nothing, and is tried again an hour later", async () => {
+      const db = await synced([sampleTodo, other])
+      const { client, asked } = things([], () =>
+        Promise.reject(
+          new GateRequestError(502, "things_unavailable", "Things is away")
+        )
+      )
+      const start = Date.parse("2026-04-02T08:00:00Z")
+      const at = (ms: number) =>
+        syncThingsTodos({ db, client, entities, now: () => start + ms })
+      expect(await at(0)).toMatchObject({ lookupFailed: true, itemsRetired: 0 })
+      // The rest wait for the next run, which does not start with the one that failed.
+      expect(asked).toEqual(["todo-abc-123"])
+      await at(1)
+      expect(asked).toEqual(["todo-abc-123", "todo-other"])
+      await at(THINGS_LOOKUP_RETRY_MS)
+      expect(asked).toEqual(["todo-abc-123", "todo-other", "todo-abc-123"])
+      expect(status(db)).toEqual(["open"])
+    })
+
+    test("one list that fails closes nothing and looks nothing up", async () => {
+      const db = await synced()
+      const { client, asked } = things([other])
+      await expect(
+        syncThingsTodos({
+          db,
+          client: {
+            ...client,
+            listTodos: (list) =>
+              list === "Someday"
+                ? Promise.reject(new Error("no list"))
+                : Promise.resolve([other]),
+          },
+          entities,
+        })
+      ).rejects.toThrow("no list")
+      expect(asked).toEqual([])
+      expect(status(db)).toEqual(["open"])
+    })
+
+    test("five empty lists and nothing found by id closes nothing", async () => {
+      const db = await synced()
+      const result = await syncThingsTodos({
+        db,
+        client: things([]).client,
+        entities,
+      })
+      expect(result.itemsRetired).toBe(0)
+      expect(status(db)).toEqual(["open"])
+    })
+
+    test("a run looks up at most ten, and the next run goes on with the rest", async () => {
+      const many = Array.from({ length: 13 }, (_, n) => ({
+        ...sampleTodo,
+        id: `todo-${String(n).padStart(2, "0")}`,
+      }))
+      const db = await synced([...many, other])
+      const { client, asked } = things([other])
+      await syncThingsTodos({ db, client, entities })
+      expect(THINGS_LOOKUPS_PER_RUN).toBe(10)
+      expect(asked).toHaveLength(10)
+      await syncThingsTodos({ db, client, entities })
+      expect(asked).toHaveLength(13)
+      expect(listObligations(db, { status: "open" })).toEqual([])
     })
   })
 })

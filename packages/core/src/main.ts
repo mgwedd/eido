@@ -944,11 +944,14 @@ export function createThingsSyncRuntime(
         )
         if (run.status === "skipped") return
         syncStatus?.synced(THINGS_CONNECTOR)
-        if (run.result.itemsIngested === 0) return
+        const { itemsIngested, itemsRetired, lookupFailed } = run.result
+        if (lookupFailed) log("things_lookup_failed")
+        if (itemsIngested === 0 && itemsRetired === 0) return
         log("things_synced", {
           fetched: String(run.result.itemsFetched),
-          ingested: String(run.result.itemsIngested),
+          ingested: String(itemsIngested),
           obligations: String(run.result.obligationsCreated),
+          retired: String(itemsRetired),
         })
         onBatchCommitted?.()
       } catch (error) {
