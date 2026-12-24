@@ -65,6 +65,12 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - Core logs `connector_health_changed` to its log when a connector's health differs from the last projection it read from the gate: one record with `connector`, `from`, `to` (`healthy`, `degraded`, `open`, `unavailable` or `unknown`) and `reason` (the gate's last error code through the log redactor, or `recovered`; warn level, info on recovery). A poll that changes nothing logs nothing. A connector first seen healthy logs nothing; one first seen unhealthy logs `from: unknown`.
 - Reply tracking is described in `docs/reply-tracking.md`; mobile push in `docs/push-reliability.md`.
 
+## Morning brief
+
+- One brief is made a day, at the first minute past 07:00 in your timezone, from the ledger, with no model call.
+- After core starts, or the Mac was asleep for more than about 3 minutes, a brief that is due waits until Gmail, Proton Mail and Things have each been read to the end once and what they brought in has been extracted, so it is not made from yesterday's data. It waits 10 minutes at most. A connector that is not pinned, or is held back until its next retry, is not waited for.
+- `GET /brief/latest`, which Today shows, leaves out a line once its obligation is done or dismissed or its extraction is confirmed, and "3 more" counts only what is still open. When everything is settled the brief says so. The stored brief keeps every line, and `GET /brief/:date` serves it as it was made.
+
 ## Ask panel
 
 - The Ask panel answers from your local index with the local model. It cites the items it used.

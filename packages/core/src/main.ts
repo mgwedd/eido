@@ -68,7 +68,11 @@ import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
 import { emailConnectorChoices } from "./propose/email-connectors"
 import { createProposalLimiter } from "./propose/limiter"
 import { openIndex } from "./index/schema"
-import { DEFAULT_BRIEF_CONFIG, scheduleBrief } from "./brief/index"
+import {
+  DEFAULT_BRIEF_CONFIG,
+  briefInputsReady,
+  scheduleBrief,
+} from "./brief/index"
 import { openDataDb } from "./ledger/db"
 import {
   connectModelClient,
@@ -1851,6 +1855,17 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       timezone: (await profile.getProfile())?.timezone ?? "Etc/UTC",
     }),
     {
+      // Calendar events are not in a brief, so their sync is not waited for.
+      inputsReady: briefInputsReady({
+        connectors: [
+          ...(gmailTimer === undefined ? [] : [GMAIL_CONNECTOR]),
+          ...(protonTimer === undefined ? [] : [PROTON_HEALTH_NAME]),
+          THINGS_CONNECTOR,
+        ],
+        gate: syncGate,
+        syncStatus: syncStatus.list,
+        work: () => [extractionScheduling, replyScheduling, triageScheduling],
+      }),
       onError: (error) =>
         log("brief_failed", {
           reason: error instanceof Error ? error.message : "unknown error",

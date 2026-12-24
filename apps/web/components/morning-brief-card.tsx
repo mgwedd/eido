@@ -19,7 +19,7 @@ import { MorningBriefSkeleton } from "@/components/skeletons"
 import {
   filterRenderableBriefLines,
   formatBriefHeaderMeta,
-  deferredExtractionId,
+  confirmExtractionId,
   briefLineHref,
   type BriefDeferredLine,
   type BriefItemLine,
@@ -33,10 +33,23 @@ interface MorningBriefCardProps {
   state: BriefState
   now: Date
   onRetry: () => void
-  /** Opens the queue at a pending confirm card (a deferred extraction line). */
+  /** Opens the queue at a pending confirm card (an extraction line). */
   onOpenQueue: (href: string) => void
   /** The session expired while opening a confirm card. */
   onSignedOut: () => void
+}
+
+/** Why pressing an extraction line did not lead to its confirm card. */
+function NotOpened({ status }: { status: "confirmed" | "failed" }) {
+  return status === "confirmed" ? (
+    <p role="status" className="text-xs text-muted-foreground">
+      Already confirmed
+    </p>
+  ) : (
+    <p role="alert" className="text-xs text-destructive">
+      Couldn&apos;t open it. Try again.
+    </p>
+  )
 }
 
 export function MorningBriefCard({
@@ -47,6 +60,10 @@ export function MorningBriefCard({
   onSignedOut,
 }: MorningBriefCardProps) {
   const [openingId, setOpeningId] = React.useState<number | null>(null)
+  const [notOpened, setNotOpened] = React.useState<{
+    id: number
+    status: "confirmed" | "failed"
+  } | null>(null)
   // State lags a second click made before React re-renders; the ref closes that window.
   const opening = React.useRef(false)
   const readyBrief: CoreApiBrief | null =
@@ -68,11 +85,13 @@ export function MorningBriefCard({
     if (opening.current) return
     opening.current = true
     setOpeningId(extractionId)
+    setNotOpened(null)
     const outcome = await requestConfirmCard(extractionId)
     opening.current = false
     setOpeningId(null)
     if (outcome.status === "opened") onOpenQueue(outcome.queueHref)
     else if (outcome.status === "unauthenticated") onSignedOut()
+    else setNotOpened({ id: extractionId, status: outcome.status })
   }
 
   const headerMeta = readyBrief ? formatBriefHeaderMeta(readyBrief, now) : null
@@ -116,7 +135,7 @@ export function MorningBriefCard({
         {(state.status === "empty" ||
           (state.status === "ready" && !hasContent)) && (
           <p role="status" className="text-sm text-muted-foreground">
-            No brief yet.
+            {readyBrief?.coverageLine || "No brief yet."}
           </p>
         )}
 
@@ -126,6 +145,7 @@ export function MorningBriefCard({
               <ItemGroup aria-label="Brief items" className="gap-0!">
                 {bodyLines.map((line, idx) => {
                   const href = briefLineHref(line)
+                  const extractionId = confirmExtractionId(line)
                   return (
                     <Item
                       role="listitem"
@@ -139,7 +159,17 @@ export function MorningBriefCard({
                     >
                       <ItemContent className="min-w-0">
                         <ItemTitle className="line-clamp-none block w-full font-normal">
-                          {href === null ? (
+                          {extractionId !== null ? (
+                            <Button
+                              variant="link"
+                              className="h-auto min-h-11 max-w-full justify-start p-0 text-left font-normal whitespace-normal text-foreground md:min-h-0"
+                              disabled={openingId === extractionId}
+                              onClick={() => void openConfirmCard(extractionId)}
+                              aria-label={`Open confirm card: ${line.text}`}
+                            >
+                              {line.text}
+                            </Button>
+                          ) : href === null ? (
                             line.text
                           ) : (
                             <Link
@@ -150,6 +180,10 @@ export function MorningBriefCard({
                             </Link>
                           )}
                         </ItemTitle>
+                        {extractionId !== null &&
+                        notOpened?.id === extractionId ? (
+                          <NotOpened status={notOpened.status} />
+                        ) : null}
                       </ItemContent>
                       {line.kind === "more" ? null : (
                         <ItemActions>
@@ -182,10 +216,7 @@ export function MorningBriefCard({
                 </h3>
                 <ItemGroup className="gap-0!">
                   {deferredLines.map((line) => {
-                    const extractionId =
-                      line.kind === "deferred"
-                        ? deferredExtractionId(line)
-                        : null
+                    const extractionId = confirmExtractionId(line)
                     const href = briefLineHref(line)
                     const content = (
                       <>
@@ -241,6 +272,10 @@ export function MorningBriefCard({
                           >
                             {content}
                           </Item>
+                        ) : null}
+                        {extractionId !== null &&
+                        notOpened?.id === extractionId ? (
+                          <NotOpened status={notOpened.status} />
                         ) : null}
                       </div>
                     )
