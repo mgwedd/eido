@@ -218,3 +218,56 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     await until("Approve several")
   })
 })
+
+describe("A batch that needs no passkey", () => {
+  const todos = ["todo-1", "todo-4", "todo-5"]
+  const titled = (title: string) =>
+    JSON.stringify({ args: { title }, kind: "things.add_todo" })
+
+  test(
+    "is taken with one tap in queue order, and stops where the gate refuses",
+    async () => {
+      const [todo] = batchQueue
+      if (todo === undefined) throw new Error("no to-do")
+      fetchMock = stubBatchGate({
+        intents: todos.map((id) => ({ ...todo, id })),
+        payloads: {
+          "todo-1": titled("Call the plumber"),
+          "todo-4": titled("Buy rope"),
+          "todo-5": titled("Paint the hatch"),
+        },
+        refusesTap: "todo-4",
+      })
+      act(() => root.render(<QueueView key="taps" />))
+      await until("Approve several")
+      await step(() => press(container, "Approve several"))
+      await step(() => press(container, "Select all"))
+      await step(() => press(container, "Review 3"))
+      await until("Approve 3")
+      expect(container.textContent).not.toContain("with passkey")
+      await step(() => press(container, "Approve 3"))
+      await waitUntil(
+        () => container.querySelector("[data-execution]") !== null,
+        "no result came"
+      )
+      expect(
+        fetchMock.mock.calls
+          .map(([url]) => url)
+          .filter((url) => url.endsWith("/tap"))
+      ).toEqual([
+        "/api/gate/intents/todo-1/tap",
+        "/api/gate/intents/todo-4/tap",
+      ])
+      expect(signBatch).not.toHaveBeenCalled()
+      expect(
+        [...container.querySelectorAll("[data-execution]")].map(
+          (row) => row.textContent
+        )
+      ).toEqual(["Call the plumberDone."])
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+        "Stopped at Buy rope: Its rules changed. The rest still wait."
+      )
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+})

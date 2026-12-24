@@ -10,6 +10,8 @@ export type BatchGate = {
   intents?: readonly PendingIntent[]
   /** Payload texts by intent, instead of the fixtures' own. */
   payloads?: Readonly<Record<string, string>>
+  /** The proposal the gate does not take on a tap. */
+  refusesTap?: string
 }
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
@@ -22,6 +24,7 @@ export function stubBatchGate({
   nonce = "ok",
   intents = batchQueue,
   payloads = {},
+  refusesTap,
 }: BatchGate = {}) {
   const impl = (url: string) => {
     if (url.endsWith("/passkey/status"))
@@ -47,6 +50,13 @@ export function stubBatchGate({
       )
     }
     const tapped = /\/intents\/([^/]+)\/tap$/.exec(url)?.[1]
+    if (tapped !== undefined && tapped === refusesTap)
+      return Promise.resolve(
+        Response.json(
+          { code: "forbidden", message: "Its rules changed." },
+          { status: 403 }
+        )
+      )
     if (tapped !== undefined)
       return Promise.resolve(
         Response.json({

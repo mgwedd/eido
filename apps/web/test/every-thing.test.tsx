@@ -58,8 +58,8 @@ import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
 
-vi.mock("next/navigation", async (original) => ({
-  ...(await original<typeof import("next/navigation")>()),
+vi.mock("next/navigation", async (original: () => Promise<object>) => ({
+  ...(await original()),
   useRouter: () => ({ push: () => undefined }),
   usePathname: () => "/",
 }))

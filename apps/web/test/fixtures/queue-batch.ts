@@ -53,7 +53,8 @@ export function batchPrepared(
 ): GatePrepareApproval {
   return {
     intentId,
-    kind: intentId === "todo-1" ? "things.add_todo" : "apple.reminder_create",
+    kind:
+      intentId === "reminder-2" ? "apple.reminder_create" : "things.add_todo",
     origin: "reactive",
     state: "pending",
     payload: PAYLOADS[intentId] ?? "{}",
