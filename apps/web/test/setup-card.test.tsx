@@ -133,8 +133,6 @@ test("a command is copied, and its step makes way when the check passes, while t
   await card.pass(60_000)
   expect(gate.reads("/setup")).toBe(1)
 
-  sight.mockReturnValue("visible")
-  act(() => void document.dispatchEvent(new Event("visibilitychange")))
   table["/setup"] = json({
     ...fresh,
     features: fresh.features.map((one) =>
@@ -144,7 +142,10 @@ test("a command is copied, and its step makes way when the check passes, while t
     ),
     forYou: ["mail/connect", "mail/name"],
   } satisfies GateSetup)
-  await card.pass(4_000)
+  // Coming back looks at once.
+  sight.mockReturnValue("visible")
+  act(() => void document.dispatchEvent(new Event("visibilitychange")))
+  await card.pass(1)
   expect(heading()).toEqual(["Do connect"])
   expect(card.region("setup")).toBe("Done. Next: Do connect.")
 })
