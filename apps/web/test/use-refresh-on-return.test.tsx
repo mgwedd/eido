@@ -174,3 +174,24 @@ describe("keepShown", () => {
     expect(after("error", "offline")).toBe("offline")
   })
 })
+
+test.each([
+  ["left empty by the browser", { value: undefined }],
+  [
+    "that throws when it is read",
+    {
+      get: () => {
+        throw new DOMException("blocked", "SecurityError")
+      },
+    },
+  ],
+])("coming back still refreshes with a service worker %s", async (_, worker) => {
+  Object.defineProperty(navigator, "serviceWorker", {
+    configurable: true,
+    ...worker,
+  })
+  await mount()
+  await later(31_000)
+  await fire(window, new Event("focus"))
+  expect(refresh).toHaveBeenCalledOnce()
+})

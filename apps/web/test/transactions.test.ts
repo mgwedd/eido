@@ -208,3 +208,15 @@ describe("formatStoredTimestamp", () => {
     expect(formatStoredTimestamp("not-a-date")).toBe("not-a-date")
   })
 })
+
+test("a browser that blocks its storage keeps nothing and breaks nothing", () => {
+  const blocked = vi
+    .spyOn(window, "localStorage", "get")
+    .mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError")
+    })
+  saveCachedTransactions(page([groceries]), NOW)
+  clearCachedTransactions()
+  expect(loadCachedTransactions()).toBeNull()
+  blocked.mockRestore()
+})

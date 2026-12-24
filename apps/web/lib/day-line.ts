@@ -112,9 +112,13 @@ export function foldRuns(events: readonly DayMoment[], now: number): DayItem[] {
   return items
 }
 
+const startOf = (item: DayItem) =>
+  item.kind === "event" ? item.event.start : (item.events[0]?.start ?? 0)
+
 /**
- * What a card shows of the day: what is over folded into one line, then the next `limit` lines.
- * `more` counts the events left out.
+ * What a card shows of the day: one line for what is over, folded when it is more than one event,
+ * and the next `limit` lines. What is over never takes one of those. `more` counts the events left
+ * out.
  */
 export function cardDay(
   events: readonly DayMoment[],
@@ -123,9 +127,8 @@ export function cardDay(
 ): { items: DayItem[]; more: number } {
   const isEarlier = (event: DayMoment) => event.past && event.intentId === null
   const earlier = events.filter(isEarlier)
-  const fold = earlier.length > 1
   const items = foldRuns(
-    fold ? events.filter((event) => !isEarlier(event)) : events,
+    events.filter((event) => !isEarlier(event)),
     now
   )
   const more = items
@@ -133,12 +136,15 @@ export function cardDay(
     .reduce((n, item) => n + (item.kind === "fold" ? item.events.length : 1), 0)
   const shown = items.slice(0, limit)
   return {
-    items: fold
-      ? [
-          { kind: "fold", id: "earlier", earlier: true, events: earlier },
-          ...shown,
-        ]
-      : shown,
+    items:
+      earlier.length > 1
+        ? [
+            { kind: "fold", id: "earlier", earlier: true, events: earlier },
+            ...shown,
+          ]
+        : [...earlier.map(single), ...shown].sort(
+            (a, b) => startOf(a) - startOf(b)
+          ),
     more,
   }
 }

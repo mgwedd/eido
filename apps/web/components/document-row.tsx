@@ -52,7 +52,7 @@ export function DocumentRow({
   const about = [date, formatDocumentType(doc)]
   if (full)
     about.push(
-      formatDocumentSource(doc.source, undefined, doc.mime),
+      formatDocumentSource(doc.source, doc.mime),
       doc.entity.name
     )
   return (

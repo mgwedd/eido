@@ -252,7 +252,7 @@ function DocumentFacts({
           <dt>Business</dt>
           <dd>{doc.entity.name}</dd>
           <dt>From</dt>
-          <dd>{formatDocumentSource(doc.source, undefined, doc.mime)}</dd>
+          <dd>{formatDocumentSource(doc.source, doc.mime)}</dd>
           <dt>Added</dt>
           <dd>{formatIngestedDate(doc.ingestedAt)}</dd>
         </>

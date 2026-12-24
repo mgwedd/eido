@@ -32,7 +32,7 @@ const page = cardPage()
 const sha = (n: number) => String(n).repeat(64)
 const lease: CoreApiDocumentSummary = {
   ...member(sha(1), "Slip 22 lease.pdf", "Lease"),
-  source: "local-folder",
+  source: "files",
   sourceRef: JSON.stringify(["docs", "boat/Slip 22 lease.pdf"]),
   occurredAt: "2026-10-17T12:00:00.000Z",
   typeSource: "user",
@@ -40,7 +40,7 @@ const lease: CoreApiDocumentSummary = {
 }
 const mail: CoreApiDocumentSummary = {
   ...member(sha(2), null, null),
-  source: "proton-mail",
+  source: "proton",
   sourceRef: "msg-2",
   mime: "message/rfc822",
   keyFacts: [
@@ -179,8 +179,8 @@ describe("documents, full size", () => {
     await page.press("Proton Mail")
     await page.press("Property")
     expect(reads(asked).slice(1)).toEqual([
-      { source: "proton-mail", limit: "50" },
-      { source: "proton-mail", entity: PROPERTY.id, limit: "50" },
+      { source: "proton", limit: "50" },
+      { source: "proton", entity: PROPERTY.id, limit: "50" },
     ])
     // The other source stays on offer though none of its documents show now.
     expect(page.find("Files")).toHaveLength(1)

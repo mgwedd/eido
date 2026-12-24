@@ -8,6 +8,7 @@ import {
   subscribeBackends,
   type BackendsDown,
 } from "@/lib/backends"
+import { serviceWorkers } from "@/lib/service-worker"
 
 /** What the service worker posts to a window it brings forward (public/sw.js). */
 export const REFRESH_MESSAGE = "eido:refresh"
@@ -62,7 +63,7 @@ export function useRefreshOnReturn(
     const onMessage = (event: MessageEvent<unknown>) => {
       if (event.data === REFRESH_MESSAGE) come(true)
     }
-    const worker = "serviceWorker" in navigator ? navigator.serviceWorker : null
+    const worker = serviceWorkers()
     window.addEventListener("focus", onFocus)
     document.addEventListener("visibilitychange", onVisible)
     worker?.addEventListener("message", onMessage)
