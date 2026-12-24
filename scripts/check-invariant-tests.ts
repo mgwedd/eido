@@ -328,6 +328,43 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/altered-approval.test.ts",
     "invariant: a tap never approves what was altered and put up again, nor an edit of it",
   ],
+  // What a routine may do by itself (ADR 0025).
+  [
+    "packages/schemas/src/routines/routines.test.ts",
+    "invariant: only stopping a routine goes without a signature",
+  ],
+  [
+    "packages/gate/src/internal/routines/table.test.ts",
+    "invariant: only a passkey turns on, changes or resumes a routine",
+  ],
+  [
+    "packages/gate/src/internal/routines/table.test.ts",
+    "invariant: pausing and deleting a routine take no passkey",
+  ],
+  [
+    "packages/gate/src/internal/routines/table.test.ts",
+    "invariant: a list changed behind the gate counts for nothing",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: core cannot change the owner's words of an email or to-do step",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: nothing a routine proposes by email ever runs unasked, under any access rules",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: approving one run's email approves no other run's",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: a data-plane call can neither store, change nor start a routine that is not in force",
+  ],
+  [
+    "packages/gate/src/internal/assistant/routines.test.ts",
+    "invariant: a remote assistant's suggestion is never in force",
+  ],
 ]
 
 // The portable Wave 1 isolation tests (#56): the data plane's environment and config, the
