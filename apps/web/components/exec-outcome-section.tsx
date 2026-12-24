@@ -136,7 +136,7 @@ function NotRunItem({
             aria-label={`Retry #${short}`}
             disabled={retrying}
             onClick={() => onRetry(row.id)}
-            className="min-h-11 md:min-h-8"
+            className="min-h-11 md:pointer-fine:min-h-8"
           >
             Retry
           </Button>
@@ -148,7 +148,7 @@ function NotRunItem({
               aria-label={`It happened, #${short}`}
               disabled={settling}
               onClick={() => onSettle(row.id, true)}
-              className="min-h-11 md:min-h-8"
+              className="min-h-11 md:pointer-fine:min-h-8"
             >
               It happened
             </Button>
@@ -157,7 +157,7 @@ function NotRunItem({
               aria-label={`It didn't, #${short}`}
               disabled={settling}
               onClick={() => onSettle(row.id, false)}
-              className="min-h-11 md:min-h-8"
+              className="min-h-11 md:pointer-fine:min-h-8"
             >
               It didn&apos;t
             </Button>
@@ -166,7 +166,7 @@ function NotRunItem({
         {copy.link === undefined ? null : (
           <Link
             href={copy.link.href}
-            className="inline-flex min-h-11 items-center underline underline-offset-2 md:min-h-8"
+            className="inline-flex min-h-11 items-center underline underline-offset-2 md:pointer-fine:min-h-8"
           >
             {copy.link.label}
           </Link>
@@ -174,7 +174,7 @@ function NotRunItem({
         <Link
           href={intentHref(row.id)}
           aria-label={`History of #${short}`}
-          className="inline-flex min-h-11 items-center underline underline-offset-2 md:min-h-8"
+          className="inline-flex min-h-11 items-center underline underline-offset-2 md:pointer-fine:min-h-8"
         >
           History
         </Link>
@@ -245,7 +245,7 @@ function NotRunSection({
           <Button
             variant="outline"
             onClick={onCheckAgain}
-            className="min-h-11 md:min-h-8"
+            className="min-h-11 md:pointer-fine:min-h-8"
           >
             Check again
           </Button>
