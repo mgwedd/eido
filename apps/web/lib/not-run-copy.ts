@@ -19,6 +19,7 @@ export type NotRunCopy = {
 
 const CONNECTORS = { href: "/connectors", label: "Open connectors" }
 const FOLDERS = { href: "/settings/folders/edit", label: "Allowed folders" }
+const ACCESS = { href: "/settings/access", label: "Open access" }
 const CONVERSATIONS = {
   href: "/admin/connectors/messages",
   label: "Allowed conversations",
@@ -35,6 +36,14 @@ type Reason = { text: string; link?: NotRunCopy["link"] }
 const REASONS: Readonly<Record<string, (place: string) => Reason>> = {
   not_started: () => ({
     text: "Approved, but it never ran. Nothing was sent. Retry to run it now.",
+  }),
+  closed: () => ({
+    text: "Your access rules no longer let this be done, so it was let go. Nothing was done.",
+    link: ACCESS,
+  }),
+  asks_now: () => ({
+    text: "Your access rules now ask you first, so it did not run. Ask for it again, then approve it.",
+    link: ACCESS,
   }),
   session_unavailable: () => ({
     text: "Your Mac was signed out, so nothing was sent. Sign in, then retry.",

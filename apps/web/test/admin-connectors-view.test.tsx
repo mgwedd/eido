@@ -270,8 +270,11 @@ describe("remove", () => {
     await click(card("Gmail"), "Remove")
     expect(document.body.textContent).toContain("Remove Gmail?")
     expect(document.body.textContent).toContain(
-      "Eido deletes Gmail's tokens from the vault. Mail already indexed stays."
+      "DeletedGmail's tokens in the vault"
     )
+    expect(document.body.textContent).toContain("KeptMail already indexed")
+    // Nothing in the prompt speaks of a passkey: it is a tap.
+    expect(document.body.textContent).not.toContain("Elevated")
     await click(document.body, "Cancel")
     expect(gate.calls.some((c) => c.path.endsWith("/remove"))).toBe(false)
     expect(document.body.textContent).not.toContain("Remove Gmail?")

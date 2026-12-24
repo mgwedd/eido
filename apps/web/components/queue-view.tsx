@@ -483,6 +483,9 @@ function ApprovalCard({
     if (result.error.code === "unauthenticated") return goToUnlock()
     if (result.error.code === "already_decided")
       return onDecided("Already decided")
+    // The gate's one meaning of this here: the rules changed since it was asked, and it is over.
+    if (result.error.code === "forbidden")
+      return onDecided("Let go. Your access rules no longer let this be done.")
     if (result.error.code === "payload_changed") {
       setAction({ status: "idle" })
       return setCard({ status: "mismatch" })
@@ -495,7 +498,7 @@ function ApprovalCard({
         result.error.code !== "verification_failed"
           ? result.error.message
           : strength === "tap"
-            ? "The gate did not take this on a tap. Nothing was done."
+            ? "This one takes your passkey. Nothing was done. Reload to sign it."
             : "Signature refused. The gate logged this. Nothing was sent.",
     })
   }

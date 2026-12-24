@@ -616,6 +616,19 @@ describe("Queue card", () => {
       "Signature refused. The gate logged this. Nothing was sent."
     )
   })
+
+  test("a step the rules have since closed is let go, not left as an error", async () => {
+    routed()
+    signApproval.mockResolvedValue({
+      ok: false,
+      error: { code: "forbidden", message: "x" },
+    })
+    const view = await render()
+    await click("Approve")
+    expect(view.textContent).toContain(
+      "Let go. Your access rules no longer let this be done."
+    )
+  })
 })
 
 async function drag(article: Element, from: number, to: number) {

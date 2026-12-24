@@ -106,6 +106,8 @@ describe("notRunCopy", () => {
 describe("the gate's codes", () => {
   // What `executor.ts`, its writers and `messages/refusal.ts` leave on an approved write.
   test.each([
+    "closed",
+    "asks_now",
     "session_unavailable",
     "connector_unavailable",
     "connector_misconfigured",

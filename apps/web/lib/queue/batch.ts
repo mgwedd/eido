@@ -174,7 +174,8 @@ export function resultSummary(items: GateBatchDecisionResult["items"]): {
 const REFUSAL: Readonly<Record<BatchReason, string>> = {
   duplicate: "The batch named a proposal twice.",
   not_found: "A proposal no longer exists.",
-  not_pending: "A proposal is no longer waiting.",
+  not_pending:
+    "A proposal is no longer waiting, or your access rules no longer let it be done.",
   stale: "A proposal was opened again after you reviewed it. Review it again.",
   changed: "A proposal no longer matched its hash, and the gate rejected it.",
   ineligible: "A proposal can only be approved on its own.",
@@ -184,7 +185,7 @@ const REFUSAL: Readonly<Record<BatchReason, string>> = {
 /** What a reason means when nothing was signed. */
 const TAP_REFUSAL: Readonly<Partial<Record<BatchReason, string>>> = {
   changed: "A proposal changed since you looked at it. Review it again.",
-  ineligible: "A proposal takes your passkey.",
+  ineligible: "A proposal takes your passkey. Approve it on its own.",
 }
 
 /** Why the gate refused a batch, naming the proposal when it named one. */

@@ -207,6 +207,37 @@ describe("a waiting step that eido can undo", () => {
   )
 })
 
+test(
+  "a tap the gate will not take says that it needs the passkey",
+  async () => {
+    const [todo] = batchQueue
+    if (todo === undefined) throw new Error("no to-do")
+    stubOwnerGate({
+      "/passkey/status": json(200, { enrolled: true, sessionExpiresAt: null }),
+      "/approvals": json(200, { intents: [todo] }),
+      "/approvals/todo-1/nonce": json(
+        200,
+        batchPrepared("todo-1", hashOf("todo-1"))
+      ),
+      "/intents/todo-1/tap": json(403, {
+        code: "verification_failed",
+        message: "this one is approved with your passkey",
+      }),
+    })
+    act(() => root.render(<QueueView />))
+    await waitUntil(() => ready(container, "Approve"), "never ready")
+    act(() => press(container, "Approve"))
+    await waitUntil(
+      () =>
+        container.textContent?.includes(
+          "This one takes your passkey. Nothing was done."
+        ) === true,
+      "never said why"
+    )
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
 describe("several waiting steps that eido can undo", () => {
   const IDS = ["todo-1", "todo-2"]
   test(

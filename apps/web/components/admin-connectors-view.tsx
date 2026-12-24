@@ -6,7 +6,6 @@ import {
   CircleCheck,
   Copy,
   ExternalLink,
-  Lock,
   PenLine,
   TriangleAlert,
 } from "lucide-react"
@@ -20,31 +19,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@eido/ui/components/card"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@eido/ui/components/dialog"
 import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@eido/ui/components/sheet"
 import { AdminConnectorsSkeleton } from "@/components/skeletons"
-import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import { AdminSecretField } from "@/components/admin-secret-field"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
 import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import { DriftReview, UpdateReview } from "@/components/connector-drift-review"
-import { TierChip, useAdmin } from "@/components/admin-step-up"
+import { useAdmin } from "@/components/admin-step-up"
 import {
   APPLE,
   changeBridgePin,
@@ -318,7 +300,6 @@ function RemoveButton({
       className="min-h-11"
       onClick={() => onRemove(id)}
     >
-      <Lock aria-hidden />
       Remove
     </Button>
   )
@@ -898,69 +879,6 @@ function FoldersCard({
   )
 }
 
-/** The remove confirmation: a Dialog on desktop, a bottom Sheet on phones. Escape cancels. */
-function RemoveConfirm({
-  id,
-  onConfirm,
-  onCancel,
-}: {
-  id: string | null
-  onConfirm: (id: string) => void
-  onCancel: () => void
-}) {
-  const mobile = useIsMobile()
-  const copy = removeCopy(id ?? "")
-  const onOpenChange = (open: boolean) => {
-    if (!open) onCancel()
-  }
-  const body = (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <span className="font-heading text-base font-medium">{copy.title}</span>
-        <TierChip tier="elevated" />
-      </div>
-      <p className="text-sm text-muted-foreground">{copy.text}</p>
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          onClick={() => id !== null && onConfirm(id)}
-        >
-          {copy.button}
-        </Button>
-      </div>
-    </div>
-  )
-  if (mobile)
-    return (
-      <Sheet open={id !== null} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" showCloseButton={false} className="p-4">
-          <SheetHeader className="sr-only">
-            <SheetTitle>{copy.title}</SheetTitle>
-            <SheetDescription>{copy.text}</SheetDescription>
-          </SheetHeader>
-          {body}
-          <SheetFooter className="hidden" />
-        </SheetContent>
-      </Sheet>
-    )
-  return (
-    <Dialog open={id !== null} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false}>
-        <DialogHeader className="sr-only">
-          <DialogTitle>{copy.title}</DialogTitle>
-          <DialogDescription>{copy.text}</DialogDescription>
-        </DialogHeader>
-        {body}
-        <DialogFooter className="hidden" />
-      </DialogContent>
-    </Dialog>
-  )
-}
-
 /** The page for a state; pure, so every designed state renders on its own. */
 export function AdminConnectorsBody(
   props: React.ComponentProps<typeof ConnectorCards>
@@ -986,7 +904,6 @@ function ConnectorCards({
   actions: ConnectorActions
   onRetry: () => void
 }) {
-  const [removing, setRemoving] = React.useState<string | null>(null)
   if (state.status === "unreachable")
     return <AdminUnreachable onRetry={onRetry} />
   if (state.status === "error")
@@ -1025,7 +942,7 @@ function ConnectorCards({
         id="gmail"
         connector={find("gmail")}
         actions={actions}
-        onRemove={setRemoving}
+        onRemove={actions.remove}
         redirectUri={state.googleRedirectUri}
         clientIdConfigured={
           state.googleTargets?.["gmail"]?.clientIdConfigured ??
@@ -1042,7 +959,7 @@ function ConnectorCards({
         id="drive"
         connector={find("drive")}
         actions={actions}
-        onRemove={setRemoving}
+        onRemove={actions.remove}
         redirectUri={state.googleRedirectUri}
         clientIdConfigured={
           state.googleTargets?.["drive"]?.clientIdConfigured ??
@@ -1054,7 +971,7 @@ function ConnectorCards({
         connector={find(PROTON)}
         calendar={find("proton-calendar")}
         actions={actions}
-        onRemove={setRemoving}
+        onRemove={actions.remove}
       />
       <SimpleFinCard connector={find(SIMPLEFIN)} actions={actions} />
       <FoldersCard folders={state.folders} connector={find("files")} />
@@ -1067,14 +984,6 @@ function ConnectorCards({
       <MessagesCard
         connector={find("messages")}
         reader={state.messagesReader}
-      />
-      <RemoveConfirm
-        id={removing}
-        onConfirm={(id) => {
-          setRemoving(null)
-          actions.remove(id)
-        }}
-        onCancel={() => setRemoving(null)}
       />
     </div>
   )
@@ -1188,8 +1097,9 @@ export function AdminConnectorsView({
       remove: (id) => {
         void (async () => {
           const copy = removeCopy(id)
-          const outcome = await admin.closing(copy.button, () =>
-            removeConnector(id)
+          const outcome = await admin.tapped(
+            { action: copy.button, fields: copy.fields },
+            () => removeConnector(id)
           )
           if (outcome.kind === "cancelled") return
           if (outcome.kind === "ok") {

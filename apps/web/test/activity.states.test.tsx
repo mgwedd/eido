@@ -2,6 +2,8 @@
 import { ActivityBody, ChainBanner } from "../components/activity-view"
 import { HistoryBody } from "../components/activity-history"
 import { autoRow, chainBroken, chainOk, history } from "./fixtures/activity"
+import { expect, test } from "vitest"
+import { renderToStaticMarkup } from "react-dom/server"
 import { describeStates } from "./render-states"
 
 type List = Parameters<typeof ActivityBody>[0]["state"]
@@ -159,3 +161,16 @@ describeStates("Intent history", [
     message: "Could not read this intent's history.",
   },
 ])
+
+test("a step the owner's rules ended says so, not its code", () => {
+  const [first] = history.entries
+  if (first === undefined) throw new Error("no history")
+  const show = (reason: string) =>
+    renderToStaticMarkup(
+      hist({ status: "ready", entries: [{ ...first, reason }] })()
+    )
+  expect(show("closed")).toContain(
+    "Your access rules no longer let this be done"
+  )
+  expect(show("looks right")).toContain("looks right")
+})

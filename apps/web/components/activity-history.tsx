@@ -43,6 +43,13 @@ function useHistory(intentId: string) {
   return { state, retry }
 }
 
+/** What a code in an intent's history means; any other reason is already words. */
+const REASONS: Readonly<Record<string, string>> = {
+  closed: "Your access rules no longer let this be done",
+  asks_now: "Your access rules now ask you first",
+  needs_passkey: "It takes your passkey",
+}
+
 function HistoryRow({ entry }: { entry: HistoryEntry }) {
   return (
     <li className="flex min-h-11 border-b py-2">
@@ -61,7 +68,9 @@ function HistoryRow({ entry }: { entry: HistoryEntry }) {
             {formatTimestamp(entry.at)}
           </time>
           {entry.reason ? (
-            <span className="text-xs break-words">Reason: {entry.reason}</span>
+            <span className="text-xs break-words">
+              Reason: {REASONS[entry.reason] ?? entry.reason}
+            </span>
           ) : null}
         </span>
       </TraceLine>

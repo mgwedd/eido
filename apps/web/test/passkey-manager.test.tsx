@@ -2,7 +2,10 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import type { GateEnrolmentCodePrepared } from "@eido/schemas"
+import type {
+  GateEnrolmentCodePrepared,
+  GatePasskeyRevokePrepared,
+} from "@eido/schemas"
 import { PasskeyManager } from "../components/passkey-manager"
 import { prepareControl, submitControl } from "../lib/admin/control"
 import type { Passkey } from "../lib/settings"
@@ -13,18 +16,13 @@ import {
   revokedPasskey,
 } from "./fixtures/settings"
 
-const admin = vi.hoisted(() => ({
-  signed: vi.fn(),
-  tapped: vi.fn(),
-  sessionEnded: vi.fn(),
-}))
+const admin = vi.hoisted(() => ({ signed: vi.fn(), sessionEnded: vi.fn() }))
 vi.mock("../components/admin-step-up", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useAdmin: () => ({
     elevatedUntil: null,
     elevated: vi.fn(),
     signed: admin.signed,
-    tapped: admin.tapped,
     sessionEnded: admin.sessionEnded,
   }),
 }))
@@ -39,15 +37,24 @@ const submit = vi.mocked(submitControl)
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
 
+const revokePrepared = (fingerprint: string): GatePasskeyRevokePrepared => ({
+  id: "ctl-1",
+  purpose: "policy.set",
+  target: "credential",
+  payload: `{"action":"passkey.revoke","fingerprint":"${fingerprint}"}`,
+  payloadHash: "e".repeat(64),
+  nonce: "n".repeat(43),
+  challenge: "c".repeat(43),
+})
+
 let container: HTMLElement
 let root: Root
 
 beforeEach(() => {
-  // The prompt is confirmed at once: both run what they are given.
-  for (const confirm of [admin.signed, admin.tapped])
-    confirm.mockImplementation((_change: unknown, send: () => unknown) =>
-      send()
-    )
+  // The Sign prompt is confirmed at once: signed runs what it is given.
+  admin.signed.mockImplementation((_change: unknown, send: () => unknown) =>
+    send()
+  )
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -59,8 +66,6 @@ afterEach(() => {
   prepare.mockReset()
   submit.mockReset()
   admin.signed.mockReset()
-  admin.tapped.mockReset()
-  vi.unstubAllGlobals()
   admin.sessionEnded.mockReset()
 })
 
@@ -92,44 +97,49 @@ const revokeLabels = () =>
     .map((b) => b.getAttribute("aria-label"))
     .filter((label) => label?.startsWith("Revoke"))
 
-/** Answers POST /passkeys/revoke and keeps what was sent. */
-function stubRevoke(answer: () => Promise<Response>) {
-  const sent: unknown[] = []
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string, init?: RequestInit) => {
-      expect(url).toBe("/api/gate/passkeys/revoke")
-      sent.push(JSON.parse(typeof init?.body === "string" ? init.body : ""))
-      return answer()
-    })
-  )
-  return sent
-}
-
-test("revoke posts exactly the chosen key on a tap, then shows the gate's list", async () => {
-  const sent = stubRevoke(() =>
-    Promise.resolve(
-      Response.json({
-        passkeys: [
-          { ...activePasskey, revokedAt: "2026-10-20T09:00:00.000Z" },
-          currentPasskey,
-        ],
-      })
-    )
-  )
+test("revoke prepares, signs and posts exactly the chosen key, then shows the gate's list", async () => {
+  prepare.mockResolvedValue({
+    kind: "ok",
+    status: 200,
+    value: revokePrepared(activePasskey.fingerprint),
+  })
+  submit.mockResolvedValue({
+    kind: "ok",
+    status: 200,
+    value: {
+      passkeys: [
+        { ...activePasskey, revokedAt: "2026-10-20T09:00:00.000Z" },
+        currentPasskey,
+      ],
+    },
+  })
   render([activePasskey, currentPasskey])
   await click("Revoke passkey aaaaaaaa")
 
-  expect(sent).toEqual([{ fingerprint: activePasskey.fingerprint }])
-  expect(admin.tapped.mock.calls[0]?.[0]).toEqual({
+  expect(prepare).toHaveBeenCalledWith(
+    {
+      preparePath: "/passkeys/revoke/prepare",
+      prepareBody: { fingerprint: activePasskey.fingerprint },
+      target: "credential",
+      payload: {
+        action: "passkey.revoke",
+        fingerprint: activePasskey.fingerprint,
+      },
+    },
+    expect.any(Function)
+  )
+  expect(admin.signed.mock.calls[0]?.[0]).toEqual({
     action: "Revoke passkey",
     fields: [
       ["Key", "passkey aaaaaaaa"],
       ["Effect", "It can no longer sign in or approve"],
     ],
+    payloadHash: "e".repeat(64),
   })
-  expect(prepare).not.toHaveBeenCalled()
-  expect(admin.signed).not.toHaveBeenCalled()
+  // signed ran its send, so submitControl was called once.
+  const [, path, , extra] = submit.mock.calls[0]!
+  expect(path).toBe("/passkeys/revoke")
+  expect(extra?.()).toEqual({ fingerprint: activePasskey.fingerprint })
 
   const rows = [...container.querySelectorAll("li")]
   expect(rows[0]?.textContent).toContain("Revoked")
@@ -139,12 +149,19 @@ test("revoke posts exactly the chosen key on a tap, then shows the gate's list",
 })
 
 test("revoking this device's key warns that it signs you out, and the session ends", async () => {
-  stubRevoke(() =>
-    Promise.resolve(Response.json({ passkeys: [activePasskey] }))
-  )
+  prepare.mockResolvedValue({
+    kind: "ok",
+    status: 200,
+    value: revokePrepared(currentPasskey.fingerprint),
+  })
+  submit.mockResolvedValue({
+    kind: "ok",
+    status: 200,
+    value: { passkeys: [activePasskey] },
+  })
   render([activePasskey, currentPasskey])
   await click("Revoke passkey c2c2c2c2")
-  expect(admin.tapped.mock.calls[0]?.[0]).toMatchObject({
+  expect(admin.signed.mock.calls[0]?.[0]).toMatchObject({
     fields: [
       ["Key", "passkey c2c2c2c2"],
       ["Effect", "Signs you out on this device"],
@@ -153,12 +170,16 @@ test("revoking this device's key warns that it signs you out, and the session en
   expect(admin.sessionEnded).toHaveBeenCalledTimes(1)
 })
 
-test("closing the card changes nothing and shows no error", async () => {
-  const sent = stubRevoke(() => Promise.reject(new Error("not sent")))
-  admin.tapped.mockResolvedValue({ kind: "cancelled" })
+test("a cancelled signature changes nothing and shows no error", async () => {
+  prepare.mockResolvedValue({
+    kind: "ok",
+    status: 200,
+    value: revokePrepared(activePasskey.fingerprint),
+  })
+  admin.signed.mockResolvedValue({ kind: "cancelled" })
   render([activePasskey, currentPasskey])
   await click("Revoke passkey aaaaaaaa")
-  expect(sent).toEqual([])
+  expect(submit).not.toHaveBeenCalled()
   expect(container.querySelector('[role="alert"]')).toBeNull()
   expect(revokeLabels()).toEqual([
     "Revoke passkey aaaaaaaa",
@@ -166,17 +187,26 @@ test("closing the card changes nothing and shows no error", async () => {
   ])
 })
 
-test("an answer that is no list of passkeys is said to be one, and nothing is shown as revoked", async () => {
-  stubRevoke(() => Promise.resolve(Response.json({ odd: true })))
+test("a 401 on prepare sends the owner to sign in again", async () => {
+  prepare.mockResolvedValue({ kind: "expired" })
   render([activePasskey, currentPasskey])
   await click("Revoke passkey aaaaaaaa")
+  expect(admin.sessionEnded).toHaveBeenCalledTimes(1)
+  expect(admin.signed).not.toHaveBeenCalled()
+})
+
+test("a prepared change that does not match is not signed", async () => {
+  prepare.mockResolvedValue({ kind: "mismatch" })
+  render([activePasskey, currentPasskey])
+  await click("Revoke passkey aaaaaaaa")
+  expect(admin.signed).not.toHaveBeenCalled()
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     "Not revoked: the gate did not answer as expected. Nothing changed."
   )
 })
 
-test("Revoke is disabled while one is being revoked", async () => {
-  stubRevoke(() => new Promise(() => undefined))
+test("Revoke is disabled while a signature is pending", async () => {
+  prepare.mockReturnValue(new Promise(() => undefined))
   render([activePasskey, currentPasskey])
   await click("Revoke passkey aaaaaaaa")
   expect(button("Revoke passkey c2c2c2c2")?.disabled).toBe(true)

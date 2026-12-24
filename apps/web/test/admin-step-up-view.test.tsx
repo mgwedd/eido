@@ -276,38 +276,8 @@ describe("AdminProvider signed", () => {
   })
 })
 
-describe("AdminProvider, taking something away", () => {
+describe("AdminProvider tapped", () => {
   const ok = { kind: "ok", status: 200, value: "gone" } as const
-
-  it("runs at once without a passkey, though the session is not stepped up", async () => {
-    stubGate(null)
-    const get = stubPasskey(async () => new FakeCredential())
-    await mount()
-    let result: AdminResult<string> | undefined
-    await act(async () => {
-      result = await admin().closing("Stop core and llama", async () => ok)
-    })
-    expect(result).toEqual(ok)
-    expect(get).not.toHaveBeenCalled()
-  })
-
-  it("asks only when the gate still wants a step-up", async () => {
-    stubGate(null)
-    stubPasskey(async () => new FakeCredential())
-    await mount()
-    const run = vi
-      .fn<() => Promise<GateOutcome<string>>>()
-      .mockResolvedValueOnce({ kind: "step-up" })
-      .mockResolvedValueOnce(ok)
-    let pending: Promise<AdminResult<string>> | undefined
-    await act(async () => {
-      pending = admin().closing("Stop core and llama", run)
-    })
-    await settle()
-    expect(promptText()).toContain("Confirm it's you")
-    await click("Confirm with passkey")
-    expect(await pending).toEqual(ok)
-  })
 
   it("says what goes before the tap, and asks for no passkey", async () => {
     stubGate(null)
