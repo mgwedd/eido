@@ -5,8 +5,6 @@ import type { ComponentType } from "react"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
-import { ConnectorsBody } from "../components/connectors-view"
-import { ConnectorCardsSkeleton } from "../components/skeletons"
 import ActivityLoading from "../app/(shell)/activity/loading"
 import AdminConnectorsLoading from "../app/(shell)/admin/connectors/loading"
 import AdminDevLoading from "../app/(shell)/admin/dev/loading"
@@ -163,21 +161,5 @@ describe("every page has a loading file", () => {
     const shared = page.startsWith("settings/folders/")
     expect(found).toBe(shared ? "settings/folders" : page)
     expect(Object.keys(ROUTES)).toContain(found)
-  })
-})
-
-describe("the route skeleton and the view's own loading look the same", () => {
-  test("Connectors draws the same cards while it loads", () => {
-    act(() =>
-      root.render(
-        <ConnectorsBody
-          state={{ status: "loading" }}
-          onRetry={() => undefined}
-        />
-      )
-    )
-    const inView = container.innerHTML
-    act(() => root.render(<ConnectorCardsSkeleton />))
-    expect(inView).toContain(container.innerHTML)
   })
 })

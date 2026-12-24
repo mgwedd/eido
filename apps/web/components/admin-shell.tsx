@@ -3,14 +3,12 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { Lock, RefreshCw, ServerOff } from "lucide-react"
+import { RefreshCw, ServerOff } from "lucide-react"
 
 import { Alert, AlertAction, AlertDescription } from "@eido/ui/components/alert"
-import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
-import { AdminProvider, useAdmin } from "@/components/admin-step-up"
-import { remaining } from "@/lib/admin/elevation"
+import { AdminProvider, ElevatedChip } from "@/components/admin-step-up"
 
 /** The Admin tabs, in the design's order. Each is a page of its own. */
 const ADMIN_TABS = [
@@ -38,24 +36,6 @@ export function activeTab(pathname: string): string | undefined {
       ? pathname === "/admin"
       : pathname === tab.href || pathname.startsWith(`${tab.href}/`)
   )?.href
-}
-
-/** "Elevated · 4:12", counting down each second while the step-up lasts. */
-function ElevatedChip() {
-  const { elevatedUntil } = useAdmin()
-  const [now, setNow] = React.useState(() => Date.now())
-  React.useEffect(() => {
-    if (elevatedUntil === null) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [elevatedUntil])
-  if (elevatedUntil === null) return null
-  return (
-    <Badge variant="secondary" className="gap-1 font-mono tabular-nums">
-      <Lock aria-hidden className="size-3" />
-      Elevated · {remaining(elevatedUntil, now)}
-    </Badge>
-  )
 }
 
 /**

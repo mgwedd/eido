@@ -2,8 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
-import { SimpleFinSyncRow } from "../components/settings-view"
+import { BankSyncRow } from "../components/bank-accounts"
 import {
   health,
   MIDNIGHT_AT,
@@ -68,16 +67,12 @@ const syncCalls = (fn: ReturnType<typeof core>) =>
 
 async function mount(onSynced?: () => void) {
   await act(async () => {
-    root.render(
-      <TooltipProvider>
-        <SimpleFinSyncRow onSynced={onSynced} />
-      </TooltipProvider>
-    )
+    root.render(<BankSyncRow onSynced={onSynced} />)
     await flush()
   })
 }
 
-describe("SimpleFinSyncRow", () => {
+describe("BankSyncRow", () => {
   test("idle shows the next sync time, the request count and a live button", async () => {
     core([health()], answer(synced, 200))
     await mount()

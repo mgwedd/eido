@@ -26,7 +26,7 @@ import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import { shortHash } from "@/lib/approval/challenge"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import type { GateOutcome } from "@/lib/admin/gate"
-import { loadElevation, stepUp } from "@/lib/admin/elevation"
+import { loadElevation, remaining, stepUp } from "@/lib/admin/elevation"
 import type { SubmitOutcome } from "@/lib/admin/control"
 
 /** What the prompt shows: confirm a step-up for an elevated action, or sign one change. */
@@ -252,6 +252,24 @@ export function useAdmin(): AdminContextValue {
   return value
 }
 
+/** "Elevated · 4:12", counting down each second while the step-up lasts. */
+export function ElevatedChip() {
+  const { elevatedUntil } = useAdmin()
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    if (elevatedUntil === null) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [elevatedUntil])
+  if (elevatedUntil === null) return null
+  return (
+    <Badge variant="secondary" className="gap-1 font-mono tabular-nums">
+      <Lock aria-hidden className="size-3" />
+      Elevated · {remaining(elevatedUntil, now)}
+    </Badge>
+  )
+}
+
 /** Holds the step-up for every Admin page and renders the one prompt they share. */
 export function AdminProvider({
   children,
@@ -292,7 +310,7 @@ export function AdminProvider({
   }, [until])
 
   const sessionEnded = React.useCallback(() => {
-    router.push(expiredUnlockUrl(pathname))
+    router.push(expiredUnlockUrl(pathname + window.location.search))
   }, [router, pathname])
 
   const close = React.useCallback((done: boolean) => {

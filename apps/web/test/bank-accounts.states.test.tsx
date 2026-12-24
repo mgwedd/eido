@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { vi } from "vitest"
-import { SimpleFinAccountsSection } from "../components/settings-view"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
+import { BankAccounts } from "../components/bank-accounts"
 import {
   accountList,
   businessCard,
@@ -32,54 +31,45 @@ const section =
         input.endsWith("/entities") ? entities() : accounts()
       )
     )
-    return (
-      <TooltipProvider>
-        <SimpleFinAccountsSection />
-      </TooltipProvider>
-    )
+    return <BankAccounts onMore={() => undefined} />
   }
 
-describeStates("SimpleFIN accounts", [
+describeStates("Bank accounts", [
   {
     state: "loading",
     render: section(() => new Promise<Response>(() => undefined)),
     role: "status",
-    message: "Loading SimpleFIN accounts…",
+    message: "Loading bank accounts…",
   },
   {
     state: "empty",
     render: section(json(accountList())),
     role: "status",
-    message: "No SimpleFIN accounts yet.",
-  },
-  {
-    state: "populated",
-    render: section(json(accountList(checking, savings))),
-    role: "status",
-    message: "All accounts have an entity.",
+    message: "No accounts yet.",
   },
   {
     state: "some unassigned",
     render: section(json(accountList(checking, savings, businessCard))),
     role: "status",
-    message: "1 account needs an entity",
+    message:
+      "1 account needs a choice. Until then its transactions are not kept.",
   },
   {
     state: "no entities",
     render: section(json(accountList(businessCard)), json({ entities: [] })),
     role: "status",
-    message: "Add an entity on Profile first.",
+    message: "Add a business first, then choose what each account counts as.",
   },
   {
     state: "read failed",
     render: section(() => Promise.resolve(new Response("{}", { status: 500 }))),
     role: "alert",
-    message: "Could not read SimpleFIN accounts from core.",
+    message: "Could not read the bank accounts.",
   },
   {
     state: "core unreachable",
     render: section(() => Promise.reject(new TypeError("network"))),
     role: "status",
-    message: "Offline. SimpleFIN accounts are not stored on this device.",
+    message: "Offline. Bank accounts are not stored on this device.",
   },
 ])

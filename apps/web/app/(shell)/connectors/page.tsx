@@ -1,5 +1,5 @@
-import { ConnectorsView } from "@/components/connectors-view"
+import ConnectionsCard from "@/components/things/connections"
 
 export default function Page() {
-  return <ConnectorsView />
+  return <ConnectionsCard params={{}} size="full" />
 }

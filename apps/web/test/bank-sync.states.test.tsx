@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { vi } from "vitest"
-import { SimpleFinSyncRow } from "../components/settings-view"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
+import { BankSyncRow } from "../components/bank-accounts"
 import {
   health,
   MIDNIGHT_AT,
@@ -32,11 +31,7 @@ const row = (healthAnswer: Answer, syncAnswer?: Answer) => () => {
         : (syncAnswer ?? json({}, 500))()
     )
   )
-  return (
-    <TooltipProvider>
-      <SimpleFinSyncRow />
-    </TooltipProvider>
-  )
+  return <BankSyncRow />
 }
 
 const click = (container: HTMLElement): Promise<void> => {
@@ -44,7 +39,7 @@ const click = (container: HTMLElement): Promise<void> => {
   return Promise.resolve()
 }
 
-describeStates("SimpleFIN sync row", [
+describeStates("Bank sync row", [
   {
     state: "syncing",
     render: row(json(health()), () => new Promise<Response>(() => undefined)),

@@ -94,21 +94,19 @@ export async function saveSimpleFinEntity(
   }
 }
 
-/** The section's status line; it matches the connector health message for unassigned accounts. */
+/** How many accounts are not assigned, and what that means: core keeps none of their transactions. */
 export function unassignedSummary(accounts: readonly SimpleFinAccount[]): {
   unassigned: number
   label: string
 } {
   const unassigned = accounts.filter((a) => a.entityId === null).length
-  if (unassigned === 0)
-    return { unassigned, label: "All accounts have an entity." }
-  return {
-    unassigned,
-    label:
-      unassigned === 1
-        ? "1 account needs an entity"
-        : `${unassigned} accounts need an entity`,
-  }
+  const label =
+    unassigned === 0
+      ? ""
+      : unassigned === 1
+        ? "1 account needs a choice. Until then its transactions are not kept."
+        : `${unassigned} accounts need a choice. Until then their transactions are not kept.`
+  return { unassigned, label }
 }
 
 /** "USD · $4,210.55", "USD · −$318.40"; just the currency when SimpleFIN sent no usable balance. */
@@ -119,5 +117,5 @@ export function balanceLine(account: SimpleFinAccount): string {
 }
 
 export function saveErrorMessage(accountName: string): string {
-  return `Could not save the entity for ${accountName}. Nothing was changed.`
+  return `Could not save what ${accountName} counts as. Nothing was changed.`
 }
