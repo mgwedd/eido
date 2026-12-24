@@ -20,7 +20,7 @@ describeStates("Error page states", [
     state: "a page failed to render",
     render: () => <ErrorPage error={failure} reset={() => {}} />,
     role: "alert",
-    message: "This page failed to load.",
+    message: "This page failed to load",
   },
 ])
 
@@ -29,7 +29,7 @@ describeStates("Not found states", [
     state: "no page at the address",
     render: () => <NotFound />,
     role: "status",
-    message: "There is no page at this address.",
+    message: "There is no page at this address",
   },
 ])
 
@@ -82,7 +82,7 @@ describe("error pages", () => {
       <GlobalError error={failure} reset={() => {}} />
     )
     expect(html.startsWith('<html lang="en"')).toBe(true)
-    expect(html).toContain("This page failed to load.")
+    expect(html).toContain("This page failed to load")
     expect(html).toContain("d1g3st")
   })
 
