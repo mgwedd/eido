@@ -1,5 +1,5 @@
 import { defineFeature } from "../model"
-import { connection, openConnection, sync } from "./shared"
+import { CONNECTED, connection, guide, openConnection, sync } from "./shared"
 
 const lost = "No new Proton mail reaches eido."
 
@@ -17,11 +17,7 @@ const keepRunning = {
   command: "pnpm --filter @eido/infra bridge install",
 } as const
 
-const trust = {
-  kind: "terminal",
-  label: "Trust this Bridge",
-  command: "pnpm --filter @eido/infra bridge trust",
-} as const
+const trust = guide("How to trust it", "README.md#proton-mail-and-calendar")
 
 export const protonMail = defineFeature({
   id: "proton-mail",
@@ -92,7 +88,7 @@ export const protonMail = defineFeature({
       },
       done: {
         check: "proton-mail.account",
-        codes: ["set", "not-trusted"],
+        codes: ["set", "not-trusted", "not-read"],
       },
     },
     {
@@ -113,7 +109,7 @@ export const protonMail = defineFeature({
         "eido can read all your Proton mail on this Mac. It sends only what you approve.",
       ],
       action: enterPassword,
-      done: { check: "proton-mail.connection", codes: ["healthy"] },
+      done: { check: "proton-mail.connection", codes: CONNECTED },
     },
   ],
   checks: [

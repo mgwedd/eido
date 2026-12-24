@@ -23,7 +23,10 @@ export const shortcut = defineFeature({
         label: "Install it",
         command: "brew install tailscale && brew unlink tailscale",
       },
-      done: { check: "shortcut.address", codes: ["on", "key-expiring"] },
+      done: {
+        check: "shortcut.address",
+        codes: ["on", "key-expiring", "stopped", "wrong-address"],
+      },
     },
     {
       id: "address",
@@ -35,12 +38,16 @@ export const shortcut = defineFeature({
         "A second device named eido joins your Tailscale. It only forwards to eido.",
       ],
       action: install,
-      done: { check: "shortcut.address", codes: ["on", "key-expiring"] },
+      done: {
+        check: "shortcut.address",
+        codes: ["on", "key-expiring", "stopped", "wrong-address"],
+      },
     },
   ],
   checks: [
     {
       id: "shortcut.address",
+      after: ["phone-access.tailscale"],
       codes: {
         on: { level: "ok", says: "The short address works." },
         off: { level: "off", says: "There is no short address." },

@@ -54,76 +54,6 @@ export const mac = defineFeature({
   ],
   checks: [
     {
-      id: "mac.processes",
-      codes: {
-        running: { level: "ok", says: "eido is running." },
-        stopped: {
-          level: "stop",
-          says: "eido is stopped.",
-          means: "It was stopped on purpose and waits for you to start it.",
-          fix: start,
-        },
-        "core-stopped": {
-          level: "stop",
-          says: "The part of eido that reads your mail and files has stopped.",
-          means: "Nothing new comes in, and questions get no answer.",
-          fix: {
-            kind: "repair",
-            label: "Start it again",
-            repair: "start-core",
-          },
-        },
-        restarting: {
-          level: "warn",
-          says: "A part of eido stopped by itself: {detail}.",
-          means:
-            "eido is starting it again. If this stays, start eido yourself.",
-          fix: start,
-        },
-        crashed: {
-          level: "stop",
-          says: "A part of eido stopped and does not stay up: {detail}.",
-          fix: start,
-        },
-        "did-not-start": {
-          level: "stop",
-          says: "eido did not start the last time it tried.",
-          means: "Starting it in Terminal shows what stopped it.",
-          fix: start,
-        },
-      },
-    },
-    {
-      id: "mac.login-agent",
-      codes: {
-        on: { level: "ok", says: "eido starts when you log in." },
-        off: {
-          level: "warn",
-          says: "eido does not start when you log in.",
-          means: "After a restart of the Mac it stays off until you start it.",
-          fix: startAtLogin,
-        },
-        "not-loaded": {
-          level: "warn",
-          says: "eido starts at your next login, but nothing watches over it now.",
-          means: "If a part of eido stops today, it stays stopped.",
-          fix: startAtLogin,
-        },
-        "old-place": {
-          level: "warn",
-          says: "The Mac starts eido from an old place.",
-          means: "After a login an older version could run.",
-          fix: startAtLogin,
-        },
-        "not-here": {
-          level: "note",
-          says: "On this kind of computer eido does not start by itself.",
-          means: "Start it again after each restart.",
-          fix: start,
-        },
-      },
-    },
-    {
       id: "mac.node",
       codes: {
         ok: { level: "ok", says: "Node is new enough." },
@@ -199,13 +129,26 @@ export const mac = defineFeature({
       },
     },
     {
+      id: "mac.volume",
+      codes: {
+        ok: { level: "ok", says: "eido's data is on a safe disk." },
+        unsafe: {
+          level: "stop",
+          says: "eido's data is on a disk that does not keep files private.",
+          means:
+            "eido does not read or change files from there. Its data belongs on the Mac's own disk.",
+          fix: guide("How to move it", "docs/reference/settings.md"),
+        },
+      },
+    },
+    {
       id: "mac.ports",
       codes: {
         ok: { level: "ok", says: "Nothing else uses eido's ports." },
         taken: {
           level: "stop",
           says: "Another program uses a port that eido needs: {detail}.",
-          means: "eido cannot start until that program is closed.",
+          means: "Close that program, then start eido.",
           fix: start,
         },
         exposed: {
@@ -218,6 +161,84 @@ export const mac = defineFeature({
             label: "Restart eido",
             command: "pnpm stack:stop && pnpm stack:prod --background",
           },
+        },
+      },
+    },
+    {
+      id: "mac.processes",
+      after: [
+        "mac.node",
+        "mac.parts",
+        "mac.settings",
+        "mac.volume",
+        "mac.ports",
+        "vault.keychain",
+      ],
+      codes: {
+        running: { level: "ok", says: "eido is running." },
+        stopped: {
+          level: "stop",
+          says: "eido is stopped.",
+          means: "It was stopped on purpose and waits for you to start it.",
+          fix: start,
+        },
+        "core-stopped": {
+          level: "stop",
+          says: "The part of eido that reads your mail and files has stopped.",
+          means: "Nothing new comes in, and questions get no answer.",
+          fix: {
+            kind: "repair",
+            label: "Start it again",
+            repair: "start-core",
+          },
+        },
+        restarting: {
+          level: "warn",
+          says: "A part of eido stopped by itself: {detail}.",
+          means:
+            "eido is starting it again. If this stays, start eido yourself.",
+          fix: start,
+        },
+        crashed: {
+          level: "stop",
+          says: "A part of eido stopped and does not stay up: {detail}.",
+          fix: start,
+        },
+        "did-not-start": {
+          level: "stop",
+          says: "eido did not start the last time it tried.",
+          means: "Starting it in Terminal shows what stopped it.",
+          fix: start,
+        },
+      },
+    },
+    {
+      id: "mac.login-agent",
+      codes: {
+        on: { level: "ok", says: "eido starts when you log in." },
+        off: {
+          level: "warn",
+          says: "eido does not start when you log in.",
+          means: "After a restart of the Mac it stays off until you start it.",
+          fix: startAtLogin,
+        },
+        "not-loaded": {
+          level: "warn",
+          says: "eido starts at your next login, but nothing watches over it now.",
+          means: "If a part of eido stops today, it stays stopped.",
+          fix: startAtLogin,
+        },
+        "old-place": {
+          level: "warn",
+          says: "The Mac starts eido from an old place.",
+          means: "After a login an older version could run.",
+          fix: startAtLogin,
+        },
+        "not-here": {
+          level: "note",
+          says: "On this kind of computer eido does not start by itself.",
+          means: "Start it again after each restart.",
+          fix: start,
         },
       },
     },
@@ -239,19 +260,6 @@ export const mac = defineFeature({
         unknown: {
           level: "note",
           says: "eido cannot tell how much room is left on the disk.",
-        },
-      },
-    },
-    {
-      id: "mac.volume",
-      codes: {
-        ok: { level: "ok", says: "eido's data is on a safe disk." },
-        unsafe: {
-          level: "stop",
-          says: "eido's data is on a disk that does not keep files private.",
-          means:
-            "eido does not read or change files from there. Its data belongs on the Mac's own disk.",
-          fix: guide("How to move it", "docs/reference/settings.md"),
         },
       },
     },

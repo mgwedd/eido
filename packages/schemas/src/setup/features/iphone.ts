@@ -54,6 +54,7 @@ export const iphone = defineFeature({
     },
     {
       id: "iphone.alerts",
+      after: ["alerts.sender"],
       codes: {
         on: { level: "ok", says: "The iPhone app gets alerts." },
         off: {

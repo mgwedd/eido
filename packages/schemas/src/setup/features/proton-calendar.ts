@@ -1,5 +1,5 @@
 import { defineFeature } from "../model"
-import { connection, openConnection } from "./shared"
+import { CONNECTED, connection, openConnection } from "./shared"
 
 const lost = "Invitations sent to your Proton address wait."
 
@@ -21,7 +21,7 @@ export const protonCalendar = defineFeature({
         "eido can read invitations in your Proton mail. It answers or sends one only when you approve it.",
       ],
       action: enterPassword,
-      done: { check: "proton-calendar.connection", codes: ["healthy"] },
+      done: { check: "proton-calendar.connection", codes: CONNECTED },
     },
   ],
   checks: [

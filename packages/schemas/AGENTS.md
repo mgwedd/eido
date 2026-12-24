@@ -5,3 +5,27 @@
 - Edit the schemas under `schemas/`, then regenerate. Never hand-edit `src/generated`.
 - A schema change touches gate, core and web; say so in the PR and run the full `pnpm verify --full`.
 - Test: `pnpm turbo run typecheck lint test --filter=@eido/schemas`. Generated code is excluded from coverage; the rest is held to 90%.
+
+## Adding a feature to the setup and the doctor
+
+`src/setup` says once what each feature needs and what can go wrong (ADR 0024). The setup, health and update cards, the terminal doctor and the iPhone app all draw from it, so a feature brings no wizard, no "is it set up?" screen and no troubleshooting text of its own.
+
+1. Write `src/setup/features/<feature>.ts` with `defineFeature`; `proton-mail.ts` is a full example. Add one line to `features/index.ts`, in the place a person should meet it.
+2. Say in `facts.ts` (`CHECK_SOURCE`) which part answers each check, and report it there with `fact("<check>", "<code>")`. A code without words does not compile. A connection uses `connection()` and `sync()` from `features/shared.ts`, so the gate and core report it like every other.
+3. Run `pnpm check:setup-steps --write` and commit `whats-new/steps.json`.
+4. If people will notice the change, add `whats-new/<year>-<month>-<day>-<words>.json`: a title, one or two sentences, and `new`, `better` or `fixed`.
+
+Steps:
+
+- One act each, with a title that starts with a verb. Prefer an action in the app over Terminal. A `setting` step never touches who can reach eido, what it trusts or where its secrets are; the check refuses it.
+- `done` names the codes that prove the step was done, passing trouble included (`CONNECTED`), so nobody is asked to connect again because the internet was away. Leave it out only when nothing can prove the step; then the person ticks it.
+- `opens` says what eido, Claude or a company can read or do afterwards. It is always visible. Everything else that explains goes in `tip`.
+- Raise `version` only when people who did the step must look at it again, and say why in `changed`. They get that one step back. A new step in an existing feature starts at 1.
+
+Checks:
+
+- `stop`: it does not work. `warn`: something is missing or about to stop. `note`: worth knowing. `off`: never set up, which is a choice. `ok`.
+- `says` is what is so, `means` is what the person loses, `fix` is the one next step. Every `warn` and `stop` has a fix.
+- Look for "connected, but reads nothing" too, not only for "connected".
+- `after` names the checks that can be the cause, so one cause is told once.
+- Short plain sentences: no setting names, file paths, code words or dashes. A detail is a count, a date or the name of a part of eido, never anything of the owner's.

@@ -34,14 +34,28 @@ export const claude = defineFeature({
       tip: "The relay is a small program that passes Claude's questions to eido. Put it in a folder beside eido's.",
       only: { platform: "darwin" },
       opens: [
-        "The relay has an address on the open internet. Only Claude signed in with your passphrase gets past it.",
+        "The relay has an address on the open internet. Nobody gets past it without your passphrase.",
       ],
       action: {
         kind: "link",
         label: "Open the relay's guide",
         url: "https://github.com/mgwedd/mac-mcp-relay",
       },
-      done: { check: "claude.relay", codes: ["answering"] },
+      done: {
+        check: "claude.relay",
+        codes: ["answering", "not-answering", "not-the-relay"],
+      },
+    },
+    {
+      id: "access",
+      version: 1,
+      title: "Choose what Claude may see and do",
+      tip: "Do this before you link the two, so Claude starts with your list and not with eido's suggestion.",
+      opens: [
+        "What you turn on here goes to Claude when it asks, and so to Anthropic, the company that runs it.",
+      ],
+      action: access,
+      done: { check: "claude.tools", codes: ["chosen"] },
     },
     {
       id: "point",
@@ -70,17 +84,7 @@ export const claude = defineFeature({
       tip: "The command prints a code for the relay. The guide says where the relay takes it.",
       only: { platform: "darwin" },
       action: newLink,
-      done: { check: "claude.link", codes: ["connected"] },
-    },
-    {
-      id: "access",
-      version: 1,
-      title: "Choose what Claude may see and do",
-      opens: [
-        "What you turn on here goes to Claude when it asks, and so to Anthropic, the company that runs it.",
-      ],
-      action: access,
-      done: { check: "claude.tools", codes: ["chosen"] },
+      done: { check: "claude.link", codes: ["connected", "not-answering"] },
     },
     {
       id: "add",

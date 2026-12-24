@@ -22,7 +22,7 @@ export const aiCompanies = defineFeature({
       action: { ...open, label: "Add a key" },
       done: {
         check: "ai-companies.keys",
-        codes: ["working", "refused", "no-credit"],
+        codes: ["working", "refused", "no-credit", "not-answering"],
       },
     },
     {

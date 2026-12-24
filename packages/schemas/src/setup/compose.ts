@@ -35,9 +35,24 @@ function actionView(action: SetupAction): SetupActionView {
   }
 }
 
+/** Only the steps a fact answers for: without the Mac's records, the others would look undone. */
+function answered(
+  features: readonly SetupFeature[],
+  facts: readonly Fact[]
+): SetupFeature[] {
+  const checks = new Set(facts.map(({ check }) => check))
+  return features.map((feature) => ({
+    ...feature,
+    steps: feature.steps.filter(
+      ({ done }) => done !== undefined && checks.has(done.check)
+    ),
+  }))
+}
+
 /**
  * `mac` is the supervisor's part, or undefined while it does not answer: then the platform and
- * plane are taken as the usual ones and only what the gate and core know is shown.
+ * plane are taken as the usual ones, only what the gate and core know is shown, and nobody is sent
+ * to a step, since what the person already did or skipped is written on the Mac.
  */
 export function composeSetup(
   features: readonly SetupFeature[],
@@ -46,7 +61,12 @@ export function composeSetup(
 ): GateSetup {
   const install = mac?.install ?? { platform: "darwin", plane: "single" }
   const all = [...(mac?.facts ?? []), ...facts]
-  const views = featureViews(features, all, mac?.records ?? [], install)
+  const views = featureViews(
+    mac === undefined ? answered(features, facts) : features,
+    all,
+    mac?.records ?? [],
+    install
+  )
   return {
     mac: mac === undefined ? "not-answering" : "answering",
     features: views.map(({ steps, ...feature }) => ({
@@ -61,9 +81,12 @@ export function composeSetup(
       ...problem,
       ...(fix === undefined ? {} : { fix: actionView(fix) }),
     })),
-    forYou: forYou(views).map(
-      ({ feature, step }) => `${feature.id}/${step.id}`
-    ),
+    forYou:
+      mac === undefined
+        ? []
+        : forYou(views, mac.records).map(
+            ({ feature, step }) => `${feature.id}/${step.id}`
+          ),
     repaired: (mac?.repaired ?? []).map(({ repair, at }) => ({
       says: REPAIRED[repair],
       at,

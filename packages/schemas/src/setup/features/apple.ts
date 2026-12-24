@@ -1,5 +1,5 @@
 import { defineFeature } from "../model"
-import { connection, openConnection, sync } from "./shared"
+import { CONNECTED, connection, openConnection, sync } from "./shared"
 
 const lost = "eido does not see your calendar or reminders."
 const connect = openConnection("Connect", "apple-eventkit")
@@ -32,10 +32,10 @@ export const apple = defineFeature({
       id: "helper",
       version: 1,
       title: "Install the calendar helper",
-      tip: "It is part of eido and is built on this Mac. It needs Apple's command line tools.",
+      tip: "It is part of eido and is built on this Mac. At the end it prints two lines. Put them in eido's settings file, as it says, and restart eido.",
       only: { platform: "darwin" },
       action: installHelper,
-      done: { check: "apple.helper", codes: ["ready"] },
+      done: { check: "apple.helper", codes: ["ready", "not-running"] },
     },
     {
       id: "allow",
@@ -45,7 +45,7 @@ export const apple = defineFeature({
       only: { platform: "darwin" },
       opens: ["eido can see all your calendars and reminders on this Mac."],
       action: allow,
-      done: { check: "apple.connection", codes: ["healthy"] },
+      done: { check: "apple.connection", codes: CONNECTED },
     },
     {
       id: "connect",
@@ -56,7 +56,7 @@ export const apple = defineFeature({
       ],
       only: { platform: "darwin" },
       action: connect,
-      done: { check: "apple.connection", codes: ["healthy"] },
+      done: { check: "apple.connection", codes: CONNECTED },
     },
     {
       id: "calendars",

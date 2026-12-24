@@ -28,7 +28,7 @@ export const protonDrive = defineFeature({
         label: "Open Proton Drive",
         url: "https://drive.proton.me",
       },
-      done: { check: "proton-drive.folders", codes: ["some"] },
+      done: { check: "proton-drive.folders", codes: ["some", "no-link"] },
     },
     {
       id: "add",
@@ -36,7 +36,7 @@ export const protonDrive = defineFeature({
       title: "Give eido the link",
       opens: ["eido can read every file in that folder and the ones in it."],
       action: { ...open, label: "Add a folder" },
-      done: { check: "proton-drive.folders", codes: ["some"] },
+      done: { check: "proton-drive.folders", codes: ["some", "no-link"] },
     },
   ],
   checks: [
@@ -58,7 +58,7 @@ export const protonDrive = defineFeature({
         unsigned: {
           level: "warn",
           says: "eido cannot confirm which Proton Drive folders you added.",
-          means: "It reads none until you add them again.",
+          means: "It reads none until you sign the list again.",
           fix: open,
         },
       },
@@ -111,6 +111,11 @@ export const protonDrive = defineFeature({
         },
       },
     },
-    sync({ id: "proton-drive", name: "Proton Drive", what: "files" }),
+    sync({
+      id: "proton-drive",
+      name: "Proton Drive",
+      what: "files",
+      reached: "proton-drive.links",
+    }),
   ],
 })

@@ -84,7 +84,7 @@ export const backup = defineFeature({
       codes: {
         ready: { level: "ok", says: "Backups are set up." },
         off: {
-          level: "warn",
+          level: "note",
           says: "Nothing backs up eido.",
           means:
             "If the Mac is lost or breaks, so is everything eido learned and did for you.",
@@ -123,6 +123,7 @@ export const backup = defineFeature({
     },
     {
       id: "backup.last",
+      after: ["backup.setup"],
       codes: {
         fresh: { level: "ok", says: "The last backup is from {detail}." },
         never: {

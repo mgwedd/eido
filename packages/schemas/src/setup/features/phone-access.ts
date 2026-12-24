@@ -47,9 +47,10 @@ export const phoneAccess = defineFeature({
       id: "address",
       version: 1,
       title: "Give eido its address",
-      tip: "Only devices signed in to your Tailscale can open it.",
-      opens: ["Your own devices on Tailscale can open eido."],
-      action: applyRoutes,
+      opens: [
+        "Every device signed in to your Tailscale can open eido's address. Getting in still takes your passkey.",
+      ],
+      action: { ...applyRoutes, label: "Set the address" },
       done: { check: "phone-access.address", codes: ["ok"] },
     },
   ],
@@ -109,6 +110,7 @@ export const phoneAccess = defineFeature({
     },
     {
       id: "phone-access.address",
+      after: ["phone-access.tailscale"],
       codes: {
         ok: { level: "ok", says: "eido answers at its own address." },
         missing: {

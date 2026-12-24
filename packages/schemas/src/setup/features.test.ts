@@ -1,8 +1,17 @@
 import { expect, test } from "vitest"
 
-import { fact, FEATURES, type SetupAction, type SetupFeature } from "./index"
+import {
+  fact,
+  FEATURES,
+  sourceOf,
+  stepNotes,
+  type SetupAction,
+  type SetupFeature,
+} from "./index"
 
 const features: readonly SetupFeature[] = FEATURES
+
+const open: SetupAction = { kind: "open", label: "Open", thing: "setup" }
 
 const duplicates = (ids: readonly string[]): string[] =>
   ids.filter((id, index) => ids.indexOf(id) !== index)
@@ -84,4 +93,107 @@ test("a fact is typed from the words", () => {
   })
   // @ts-expect-error a code without words does not compile
   fact("updates.daily", "maybe")
+})
+
+/** The cards the app has, by the kinds agreed for it: a step can open no other. */
+const CARDS = [
+  "access",
+  "connections",
+  "devices",
+  "drive",
+  "folders",
+  "messages",
+  "model",
+  "pass",
+  "recovery",
+  "setup",
+  "update",
+  "you",
+]
+
+test("a step or fix opens a card the app has", () => {
+  const opened = features
+    .flatMap(actionsOf)
+    .flatMap((action) => (action.kind === "open" ? [action.thing] : []))
+  expect(opened.filter((thing) => !CARDS.includes(thing))).toEqual([])
+})
+
+test("a fix writes only settings that a step declares, which is all the Mac accepts", () => {
+  const written = (actions: readonly SetupAction[]) =>
+    actions.flatMap((action) =>
+      action.kind === "setting"
+        ? action.settings.map(({ key, value }) => `${key}=${value ?? "?"}`)
+        : []
+    )
+  const declared = new Set(
+    written(features.flatMap(({ steps }) => steps.map(({ action }) => action)))
+  )
+  expect(
+    written(features.flatMap(actionsOf)).filter((one) => !declared.has(one))
+  ).toEqual([])
+})
+
+test("a cause is a real check, and no check is its own cause", () => {
+  const causes = new Map(
+    features.flatMap(({ checks }) =>
+      checks.map(({ id, after = [] }) => [id, after] as const)
+    )
+  )
+  /** Every cause of `id`, near and far; stops at `id` itself. */
+  const behind = (id: string, seen = new Set<string>()): Set<string> => {
+    for (const cause of causes.get(id) ?? [])
+      if (!seen.has(cause)) behind(cause, seen.add(cause))
+    return seen
+  }
+  for (const id of causes.keys()) {
+    const all = behind(id)
+    expect(
+      [...all].filter((cause) => !causes.has(cause)),
+      id
+    ).toEqual([])
+    expect(all.has(id), id).toBe(false)
+  }
+})
+
+test("each check has one part of eido that answers it", () => {
+  expect(sourceOf("mac.disk")).toBe("mac")
+  expect(sourceOf("gmail.connection")).toBe("gate")
+  expect(sourceOf("gmail.sync")).toBe("core")
+  expect(sourceOf("toString")).toBeUndefined()
+})
+
+test("a step's note carries what an update has to say about it, and nothing more", () => {
+  const plain = { id: "a", version: 1, title: "Do a", action: open }
+  expect(
+    stepNotes([
+      {
+        id: "mail",
+        title: "Mail",
+        group: "mail",
+        tip: "Mail.",
+        checks: [],
+        steps: [
+          { ...plain, tip: "Hidden.", opens: ["Everything."] },
+          {
+            ...plain,
+            id: "b",
+            version: 2,
+            changed: "It moved.",
+            optional: true,
+            only: { platform: "darwin" },
+          },
+        ],
+      },
+    ])
+  ).toEqual([
+    { step: "mail/a", version: 1, title: "Do a" },
+    {
+      step: "mail/b",
+      version: 2,
+      title: "Do a",
+      changed: "It moved.",
+      optional: true,
+      only: { platform: "darwin" },
+    },
+  ])
 })

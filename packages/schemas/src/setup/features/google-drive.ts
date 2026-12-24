@@ -5,7 +5,7 @@ import {
   refusedByGoogle,
   signInLasts,
 } from "./google"
-import { connection, openConnection, sync } from "./shared"
+import { CONNECTED, connection, openConnection, sync } from "./shared"
 
 const lost = "New and changed files in Google Drive do not reach eido."
 // The gate's name for it is `drive`.
@@ -21,7 +21,7 @@ export const googleDrive = defineFeature({
       ...googleProject("drive.googleapis.com"),
       title: "Turn on Drive in your Google project",
       tip: "Use the project you made for Gmail. Without one, make it here, with a client of the type Web application.",
-      done: { check: "google-drive.connection", codes: ["healthy"] },
+      done: { check: "google-drive.connection", codes: CONNECTED },
     },
     {
       id: "client",
@@ -38,7 +38,7 @@ export const googleDrive = defineFeature({
       tip: "Leave the Drive box ticked on Google's page.",
       opens: ["eido can read every file in your Google Drive, on this Mac."],
       action: signIn,
-      done: { check: "google-drive.connection", codes: ["healthy"] },
+      done: { check: "google-drive.connection", codes: CONNECTED },
     },
   ],
   checks: [

@@ -51,7 +51,10 @@ export const protonPass = defineFeature({
       title: "Choose the key for each company",
       tip: "The card has a test that says whether each key can be read.",
       action: open,
-      done: { check: "proton-pass.keys", codes: ["readable"] },
+      done: {
+        check: "proton-pass.keys",
+        codes: ["readable", "not-readable", "not-answering"],
+      },
     },
   ],
   checks: [
