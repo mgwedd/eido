@@ -58,6 +58,11 @@ describe("Queue states", () => {
     expect(view.querySelector('[role="status"]')?.textContent).toBe(
       "Nothing is waiting"
     )
+    expect(
+      [...view.querySelectorAll("[data-mark]")].map((mark) =>
+        mark.getAttribute("data-mark")
+      )
+    ).toEqual(["so"])
     act(() => view.querySelector("button")?.click())
     expect(open).toHaveBeenCalledWith("done")
   })

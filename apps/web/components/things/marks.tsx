@@ -25,6 +25,29 @@ export function Dot({ mark }: { mark: Mark }) {
   )
 }
 
+/** A short line that ends: nothing is on its way, and nothing waits. Decoration only. */
+export function RestMark() {
+  return (
+    <span aria-hidden className="flex w-9 shrink-0 items-center">
+      <span className="flex-1 border-t-2 border-flow" />
+      <Dot mark="so" />
+    </span>
+  )
+}
+
+/** Nothing to do, said so that it looks like rest and not like something missing. */
+export function Rest({ children }: { children: string }) {
+  return (
+    <p
+      role="status"
+      className="flex min-h-11 items-center gap-3 text-muted-foreground"
+    >
+      <RestMark />
+      <span className="min-w-0">{children}</span>
+    </p>
+  )
+}
+
 /**
  * Where something goes: from, a line, to. Dashed until the owner approves it. Both ends stand whole,
  * however long: an address cut short could be anybody's.

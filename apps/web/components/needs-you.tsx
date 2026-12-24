@@ -26,7 +26,7 @@ import {
 } from "@/components/morning-brief-card"
 import { PasswordNoticeOnDay } from "@/components/password-notice"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
-import { Dot, ThingRows } from "@/components/things/marks"
+import { Dot, Rest, ThingRows } from "@/components/things/marks"
 import { TodayEvents } from "@/components/today-events-card"
 import { useNotPaid } from "@/hooks/use-looks-paid"
 import { useNow } from "@/hooks/use-now"
@@ -207,9 +207,7 @@ export function NeedsYouSection({
         <ReadProblem text="Couldn't load what needs you." onRetry={onRetry} />
       ) : null}
       {state.status === "ready" && total === 0 && notRun !== null ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Nothing waiting for you.
-        </p>
+        <Rest>Nothing waiting for you.</Rest>
       ) : null}
       {total > 0 ? (
         <>
