@@ -89,15 +89,18 @@ enum DocumentText {
         return kinds[mime] ?? (mime.hasPrefix("image/") ? "Picture" : "File")
     }
 
+    /// Where something came from, by the name people know it by.
+    static func place(_ source: String) -> String { sources[source] ?? source }
+
     static func source(_ source: String, mime: String) -> String {
-        let name = sources[source] ?? source
+        let name = place(source)
         let isAttachment = ["gmail", "proton-mail"].contains(source) && !isMail(mime)
         return isAttachment ? "\(name) attachment" : name
     }
 
     static func title(name: String?, source: String) -> String {
         if let name, !name.isEmpty { return name }
-        return "Untitled, from \(sources[source] ?? source)"
+        return "Untitled, from \(place(source))"
     }
 
     /// The line under a title in the list: "Insurance policy, Dec 5".
