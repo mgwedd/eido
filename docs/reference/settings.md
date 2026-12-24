@@ -678,16 +678,16 @@ The relay's agent port, which the gate long-polls for tool calls. Unset means th
 - Default: unset (off).
 - Values: `http://127.0.0.1:<port>` or `http://[::1]:<port>`, with no path, query or credentials. Any other address stops the gate from starting, so the token is never sent off the host.
 - Change: `stack.env` (restart). `host plane` reads the same value for the gate user's pf rule, so a new port also needs `host plane` run again.
-- Risk: high. It lets a remote assistant reach the surfaces below; every write it asks for is still a proposal you approve.
+- Risk: high. It lets a remote assistant reach what your access rules open to it. Before you set any, that is your to-dos and calendar, with private details hidden, and every change it asks for waits for you.
 
 ### `EIDO_ASSISTANT_SURFACES`
 
-The most the connector may offer, as a comma-separated list of surfaces. Which tools are on within it is the owner-signed access table (Settings, Claude access; ADR 0019).
+The most the connector may offer, as a comma-separated list of surfaces. Within it, your access rules decide what the assistant gets and may do (Settings, Who gets what; ADR 0023).
 
-- Default: unset, which allows every surface; the signed table then decides, and with no table every low-sensitivity tool is on and every proposal waits for your passkey.
-- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
+- Default: unset, which allows every surface; the access rules then decide.
+- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
 - Change: `stack.env` (restart).
-- Risk: medium to high. It caps what a signed table can turn on; set it to keep a surface off even for someone holding your phone session.
+- Risk: medium to high. It caps what the access rules can open; set it to keep a surface off even for someone who has your phone and your passkey.
 
 ## Messages
 
@@ -1133,15 +1133,19 @@ A "Push on this device" switch that subscribes or unsubscribes this device for p
 
 ### Devices and passkeys
 
-A read-only list of enrolled passkeys, shown by short fingerprint. Passkeys are enrolled and removed from the Mac (`pnpm stack:gate passkeys`, and `pnpm stack:gate enrol-code` for a new one).
+The enrolled passkeys, by short fingerprint, with a way to add a device and to revoke one. Both take your passkey. The last passkey can be revoked only on the Mac (`pnpm stack:gate passkeys`), where `pnpm stack:gate enrol-code` also makes a code for a new one. Below it is the recovery key.
 
-### Assistant behaviour
+### Access
 
-What Eido may do by itself. First the way to Claude access, where you choose what Claude can see and suggest and which of its changes run without asking. There "Propose an email" is off until you turn it on; once on, you choose whether every email Claude writes waits for your passkey or your email rules decide (what goes to businesses, whether money, contracts and links wait, a daily limit, and who is always sent to or always asked about; ADR 0019, decision 9). The first email to a domain waits unless you listed it as always OK: its card says whether Eido counts the domain as business or personal, and Eido keeps your answer. Then a read-only list of every kind of action: runs without asking, needs approval, or not allowed, with the reason. Only the Mac changes tiers, through a signed control change (`docs/gate-signed-control-changes.md`).
+Three pages about who may read or do what.
+
+- **Who gets what** (`/settings/access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in three steps: who it is for, what it is about, how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
+- **Proton Pass**: model keys eido reads from your Proton Pass ([proton-pass.md](../proton-pass.md)).
+- **Proton Drive**: shared folders eido may read and search ([proton-drive.md](../proton-drive.md)).
 
 ### Data
 
-Shows the last backup time (No backup yet, a time, or a time marked Stale after 36 hours; see `EIDO_BACKUP_STAMP_FILE`) and the allowed folder list for file sync. Folders are edited and reviewed on `settings/folders/edit` and `settings/folders/review`, and recovery is on `settings/recovery`.
+Shows the last backup time (No backup yet, a time, or a time marked Stale after 36 hours; see `EIDO_BACKUP_STAMP_FILE`) and the allowed folder list for file sync. Folders are edited and reviewed on `settings/folders/edit` and `settings/folders/review`: a new folder is signed, and removing one takes a tap. Recovery is on `settings/recovery`.
 
 ### SimpleFIN accounts
 

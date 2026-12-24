@@ -2,17 +2,18 @@
 
 <img width="1035" height="727" alt="Screenshot 2026-10-18 at 5 06 48 PM" src="https://github.com/user-attachments/assets/b81ae418-718e-4daf-9dcd-e2e5d457fc2a" />
 
-A private, local-first executive assistant for your Mac. It reads your mail, calendar and files, proposes actions, and does nothing external until you approve it with a passkey.
+A private, local-first executive assistant for your Mac. It reads your mail, calendar and files, proposes actions, and changes nothing outside without your yes or a rule of yours.
 
-- **Local inference.** The model runs on your machine. Nothing is sent to a hosted model.
-- **One door for writes.** Only the gate (`packages/gate`) holds credentials and executes external writes, and every write needs a signed approval.
+- **Local inference.** The model runs on your machine. Nothing goes to a hosted model unless you sign for it.
+- **You say who gets what.** One set of rules covers mail, texts, money, documents, calendar and to-dos, for a remote assistant and for Eido itself. Opening access takes your passkey, and closing it never does ([ADR 0023](docs/adr/0023-access-rules.md)).
+- **One door for writes.** Only the gate (`packages/gate`) holds credentials and executes external writes.
 - **Reachable from your devices.** The web app runs on the Mac behind Tailscale, with no public surface.
 
 > Status: early build. The web app has the approval queue, ask, ledger, connectors, documents and admin views; features are tracked as GitHub issues (start with the MVP epic, #5). Host hardening (vault, service supervision, sandboxing) is built Mac-first.
 
 ## How approvals work
 
-Eido proposes an action as an intent. Low-risk, reversible actions run automatically and can be undone. Anything else waits in the approval queue until you sign it with a passkey, and only then does the gate execute it. Every step is recorded in an append-only audit log.
+Eido proposes an action as an intent. Your rules say whether it is refused, waits for you or runs. What tells nobody else and can be undone takes a tap, or runs without asking where your rules let it. What others see, or what cannot be undone, waits until you sign it with a passkey, and only then does the gate execute it. The one exception is an email your rules let a remote assistant send, after fixed checks. Every step is recorded in an append-only audit log.
 
 ## Quickstart
 
