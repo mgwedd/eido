@@ -70,6 +70,7 @@ export {
   matchBucket,
 } from "./router"
 export type { RouteLog, RoutedClientDeps } from "./router"
+export { abortable, untilAborted } from "./abortable"
 export { createInferenceQueue, splitIntoBatches } from "./queue"
 export type {
   BatchedResult,

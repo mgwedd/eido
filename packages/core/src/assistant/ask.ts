@@ -2,8 +2,6 @@ import { ASK_TIMEOUT_MS } from "@eido/gate"
 import type { GateAssistantAskAnswer } from "@eido/schemas"
 import { ask } from "../ask/ask"
 import type { AskDeps } from "../ask/types"
-import type { InferenceQueue } from "../inference/queue"
-import type { ModelClient } from "../inference/types"
 import { repeatsMaterial } from "./verbatim"
 
 // A remote assistant's question (#1338, ADR 0018): core's Ask answers it over the owner's index
@@ -23,30 +21,6 @@ export type AssistantAskOptions = {
   deadlineMs?: number
 }
 
-/** `queue` whose jobs are dropped, and whose model calls are cut off, once `signal` aborts. */
-function bounded(queue: InferenceQueue, signal: AbortSignal): InferenceQueue {
-  const client = (inner: ModelClient): ModelClient => ({
-    complete: (request, options) =>
-      inner.complete(request, { ...options, signal }),
-  })
-  return {
-    run: (lane, job) =>
-      queue.run(lane, (inner) => job(client(inner)), { signal }),
-    runBatched: (items, plan, job) =>
-      queue.runBatched(
-        items,
-        plan,
-        (batch, inner) => job(batch, client(inner)),
-        {
-          signal,
-        }
-      ),
-    get pending() {
-      return queue.pending
-    },
-  }
-}
-
 export async function assistantAsk(
   question: string,
   deps: Pick<AskDeps, "db" | "queue" | "budgetTokens">,
@@ -63,7 +37,7 @@ export async function assistantAsk(
   try {
     const result = await ask(question, {
       ...deps,
-      queue: bounded(deps.queue, controller.signal),
+      signal: controller.signal,
       fenceQuestion: true,
       onMaterial: (text) => {
         material = text
