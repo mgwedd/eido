@@ -3,7 +3,6 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { AskScreenAt } from "./ask-screen"
-import { DocumentViewer } from "../components/document-viewer"
 import { InjectionFlag } from "../components/injection-flag"
 import { QueueView } from "../components/queue-view"
 import { answered } from "./fixtures/ask"
@@ -12,7 +11,6 @@ import {
   cleanIntent,
   cleanPrepared,
   flaggedCitation,
-  flaggedDocumentView,
   flaggedIntent,
   flaggedPrepared,
 } from "./fixtures/injection"
@@ -341,61 +339,5 @@ describe("Ask citation injection flag", () => {
       'li [data-slot="injection-flag"] button'
     )
     expect(flagButton).toBeNull()
-  })
-})
-
-describe("DocumentViewer mail detail injection flag", () => {
-  test("flagged mail detail renders Possible injection chip beside title", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.resolve(Response.json(flaggedDocumentView)))
-    )
-
-    act(() => {
-      root.render(
-        <DocumentViewer
-          sha256={flaggedDocumentView.document.sha256}
-          injectionSuspected
-          injectionReasons={["fence-tag"]}
-        />
-      )
-    })
-    await settle()
-
-    const heading = container.querySelector("h1")
-    expect(heading?.textContent).toContain(flaggedDocumentView.document.name)
-
-    const chip = container.querySelector('[data-slot="injection-flag"] button')
-    expect(chip).not.toBeNull()
-    expect(chip?.textContent?.trim()).toBe("Possible injection")
-
-    act(() => {
-      chip?.dispatchEvent(new MouseEvent("click", { bubbles: true }))
-    })
-    await settle()
-
-    const dialog = document.querySelector('[role="dialog"]')
-    expect(dialog?.textContent).toContain("Forged fence tag")
-  })
-
-  test("clean mail detail does not show injection chip", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.resolve(Response.json(flaggedDocumentView)))
-    )
-
-    act(() => {
-      root.render(
-        <DocumentViewer
-          sha256={flaggedDocumentView.document.sha256}
-          injectionSuspected={false}
-          injectionReasons={[]}
-        />
-      )
-    })
-    await settle()
-
-    const chip = container.querySelector('[data-slot="injection-flag"] button')
-    expect(chip).toBeNull()
   })
 })

@@ -8,15 +8,17 @@ function whole(value: string | undefined): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
-export default function DocumentCard({ params }: ThingProps) {
+export default function DocumentCard({ params, size }: ThingProps) {
   return (
     <DocumentViewer
+      key={params["id"]}
       sha256={params["id"] ?? ""}
       start={whole(params["start"])}
       end={whole(params["end"])}
       page={whole(params["page"])}
       line={whole(params["line"])}
       from={params["from"]}
+      size={size}
     />
   )
 }

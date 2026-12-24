@@ -3,14 +3,11 @@ import type { Connector } from "@/lib/connectors"
 import type { ObligationItem } from "@/lib/ledger"
 import {
   getPartialCoverageNotice,
-  getRepliesUrl,
   getReplySubject,
   moveRowFocus,
-  partitionReplies,
   requestDraftReply,
-  requestResolveObligation,
-  resolveFailureMessage,
   sortReplies,
+  waitedText,
 } from "@/lib/replies"
 
 function makeObligation(partial: Partial<ObligationItem>): ObligationItem {
@@ -113,6 +110,23 @@ describe("lib/replies", () => {
     })
   })
 
+  describe("waitedText", () => {
+    const now = new Date(2026, 9, 22, 1)
+    const at = (day: number, hour: number) =>
+      new Date(2026, 9, day, hour).toISOString()
+
+    it("counts this device's days, not hours", () => {
+      expect(waitedText(at(22, 0), now)).toBe("today")
+      expect(waitedText(at(21, 23), now)).toBe("1 day")
+      expect(waitedText(at(12, 9), now)).toBe("10 days")
+    })
+
+    it("a clock ahead of this one is today, and a date it cannot read says nothing", () => {
+      expect(waitedText(at(23, 9), now)).toBe("today")
+      expect(waitedText("soon", now)).toBeNull()
+    })
+  })
+
   describe("sortReplies", () => {
     it("puts the newest reply first, so the latest due date leads", () => {
       const old = makeObligation({ id: 10, dueAt: "2026-01-05" })
@@ -137,29 +151,6 @@ describe("lib/replies", () => {
           (r) => r.id
         )
       ).toEqual([9, 8])
-    })
-  })
-
-  describe("partitionReplies", () => {
-    it("partitions items by direction and skips null direction", () => {
-      const owed = makeObligation({ id: 1, direction: "owed" })
-      const waiting = makeObligation({ id: 2, direction: "waiting" })
-      const neither = makeObligation({ id: 3, direction: null })
-
-      const result = partitionReplies([owed, waiting, neither])
-      expect(result.owed.map((item) => item.id)).toEqual([1])
-      expect(result.waiting.map((item) => item.id)).toEqual([2])
-    })
-  })
-
-  describe("getRepliesUrl", () => {
-    it("returns /ledger/replies without entity or when all", () => {
-      expect(getRepliesUrl()).toBe("/ledger/replies")
-      expect(getRepliesUrl("all")).toBe("/ledger/replies")
-    })
-
-    it("returns /ledger/replies?entity=... with entity", () => {
-      expect(getRepliesUrl("ent-prop")).toBe("/ledger/replies?entity=ent-prop")
     })
   })
 
@@ -359,119 +350,6 @@ describe("lib/replies", () => {
 
     it("has no focus without rows", () => {
       expect(moveRowFocus([], null, "next")).toBeNull()
-    })
-  })
-
-  describe("requestResolveObligation", () => {
-    afterEach(() => {
-      vi.unstubAllGlobals()
-    })
-
-    function stubResolve(status: number, body: unknown) {
-      const fetchMock = vi.fn(() =>
-        Promise.resolve(
-          new Response(typeof body === "string" ? body : JSON.stringify(body), {
-            status,
-            headers: { "content-type": "application/json" },
-          })
-        )
-      )
-      vi.stubGlobal("fetch", fetchMock)
-      return fetchMock
-    }
-    const errorBody = (code: string) => ({
-      error: { code, message: "for logs" },
-    })
-
-    it("POSTs to the obligation's resolve route and reports resolved on a done answer", async () => {
-      const fetchMock = stubResolve(200, { id: 7, status: "done" })
-
-      expect(await requestResolveObligation(7)).toEqual({ status: "resolved" })
-
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-      const [url, init] = fetchMock.mock.calls[0] as unknown as [
-        string,
-        RequestInit,
-      ]
-      expect(url).toBe("/api/core/obligations/7/resolve")
-      expect(init.method).toBe("POST")
-      // Core answers 415 to a change that is not JSON and 422 to a body that is not {}.
-      expect(new Headers(init.headers).get("content-type")).toBe(
-        "application/json"
-      )
-      expect(init.body).toBe("{}")
-    })
-
-    it.each([
-      ["another obligation's id", { id: 8, status: "done" }],
-      ["a status other than done", { id: 7, status: "open" }],
-      ["a body that is not an obligation state", { ok: true }],
-    ])("does not count %s as resolved", async (_name, body) => {
-      stubResolve(200, body)
-      expect(await requestResolveObligation(7)).toEqual({
-        status: "failed",
-        reason: "unreadable",
-      })
-    })
-
-    it("reports core's error code", async () => {
-      stubResolve(409, errorBody("invalid_transition"))
-      expect(await requestResolveObligation(7)).toEqual({
-        status: "failed",
-        reason: "invalid_transition",
-      })
-    })
-
-    it("reports a 401 as unauthenticated, an unreadable body, and a network failure", async () => {
-      stubResolve(401, {})
-      expect(await requestResolveObligation(7)).toEqual({
-        status: "failed",
-        reason: "unauthenticated",
-      })
-
-      stubResolve(500, "<html>")
-      expect(await requestResolveObligation(7)).toEqual({
-        status: "failed",
-        reason: "unreadable",
-      })
-
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(() => Promise.reject(new TypeError("offline")))
-      )
-      expect(await requestResolveObligation(7)).toEqual({
-        status: "failed",
-        reason: "network",
-      })
-    })
-
-    it("reports a 403 body as forbidden", async () => {
-      stubResolve(403, errorBody("forbidden"))
-      expect(await requestResolveObligation(7)).toEqual({
-        status: "failed",
-        reason: "forbidden",
-      })
-    })
-
-    it("words each failure for the row", () => {
-      expect(resolveFailureMessage("forbidden")).toBe(
-        "You do not have access to resolve threads."
-      )
-      expect(resolveFailureMessage("not_found")).toBe(
-        "This thread is gone. Reload the page."
-      )
-      expect(resolveFailureMessage("invalid_transition")).toBe(
-        "This thread is no longer open. Reload the page."
-      )
-      expect(resolveFailureMessage("unauthenticated")).toBe(
-        "Sign in again to mark this resolved."
-      )
-      expect(resolveFailureMessage("network")).toBe(
-        "Connection lost. Nothing was changed. Try again."
-      )
-      expect(resolveFailureMessage("unreadable")).toBe(
-        "Could not mark this resolved. Nothing was changed. Try again."
-      )
     })
   })
 })

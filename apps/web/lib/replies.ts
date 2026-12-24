@@ -6,16 +6,7 @@ import {
   type CoreApiReplyDraftRequest,
 } from "@eido/schemas"
 import type { Connector } from "@/lib/connectors"
-import {
-  requestObligationChange,
-  type ObligationChangeFailure,
-  type ObligationItem,
-} from "@/lib/ledger"
-
-export interface PartitionedReplies {
-  owed: ObligationItem[]
-  waiting: ObligationItem[]
-}
+import type { ObligationChangeFailure, ObligationItem } from "@/lib/ledger"
 
 /**
  * Extracts a display subject for a reply obligation.
@@ -62,26 +53,6 @@ export function sortReplies(
 }
 
 /**
- * Partitions reply obligations into owed (you must reply) and waiting (waiting on others).
- */
-export function partitionReplies(
-  items: readonly ObligationItem[]
-): PartitionedReplies {
-  const owed: ObligationItem[] = []
-  const waiting: ObligationItem[] = []
-
-  for (const item of items) {
-    if (item.direction === "owed") {
-      owed.push(item)
-    } else if (item.direction === "waiting") {
-      waiting.push(item)
-    }
-  }
-
-  return { owed, waiting }
-}
-
-/**
  * The row id the `j` (next) or `k` (previous) key moves focus to. With nothing focused either key
  * lands on the first row; at either end focus stays put. No rows, no focus.
  */
@@ -98,14 +69,14 @@ export function moveRowFocus(
   return ids[Math.min(Math.max(target, 0), ids.length - 1)] ?? first
 }
 
-/**
- * Returns the URL for /ledger/replies with entity query parameter.
- */
-export function getRepliesUrl(entity?: string): string {
-  if (entity && entity !== "all") {
-    return `/ledger/replies?entity=${encodeURIComponent(entity)}`
-  }
-  return "/ledger/replies"
+/** How long ago the mail came, in this device's days: "today", "1 day", "12 days". */
+export function waitedText(occurredAt: string, now: Date): string | null {
+  const then = new Date(occurredAt)
+  if (Number.isNaN(then.getTime())) return null
+  const day = (date: Date) =>
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+  const days = Math.max(0, Math.round((day(now) - day(then)) / 86_400_000))
+  return days === 0 ? "today" : days === 1 ? "1 day" : `${String(days)} days`
 }
 
 /** Core's draft-reply route, reached through the web's core proxy. */
@@ -134,12 +105,6 @@ export type DraftReplyFailure = Extract<
   DraftReplyOutcome,
   { status: "failed" }
 >["reason"]
-
-/** Where "Draft saved" leads when the list says a draft exists but not which one. */
-export const ACTIVITY_URL = "/activity"
-
-/** Where a paused connector is resumed. */
-export const CONNECTORS_URL = "/connectors"
 
 /**
  * Asks core to draft a reply for an owed-reply obligation. Core proposes one `email.draft`
@@ -215,42 +180,21 @@ export function draftFailureMessage(reason: DraftReplyFailure): string {
   }
 }
 
-export type ResolveFailure = ObligationChangeFailure
-
-/** What one resolve request came to. `resolved` only for a 200 that says this obligation is done. */
-export type ResolveOutcome =
-  { status: "resolved" } | { status: "failed"; reason: ResolveFailure }
-
-/** One Waiting on row's resolve state in the view. A row with no entry is idle. */
-export type ResolveState =
-  { status: "pending" } | { status: "failed"; reason: ResolveFailure }
-
-/**
- * Marks an obligation resolved in core. It is a local state change, never an external write: the
- * obligation moves from open to done and the row leaves the list.
- */
-export async function requestResolveObligation(
-  obligationId: number
-): Promise<ResolveOutcome> {
-  const outcome = await requestObligationChange(obligationId, "resolve")
-  return outcome.status === "changed" ? { status: "resolved" } : outcome
-}
-
-/** The row's message for a failed resolve. Core's own message is not shown: it is for logs. */
-export function resolveFailureMessage(reason: ResolveFailure): string {
+/** The row's message for a Done or Undo that failed. Core's own message is not shown: it is for logs. */
+export function resolveFailureMessage(reason: ObligationChangeFailure): string {
   switch (reason) {
     case "not_found":
       return "This thread is gone. Reload the page."
     case "invalid_transition":
       return "This thread is no longer open. Reload the page."
     case "unauthenticated":
-      return "Sign in again to mark this resolved."
+      return "Sign in again to change this thread."
     case "forbidden":
-      return "You do not have access to resolve threads."
+      return "You do not have access to change threads."
     case "network":
       return "Connection lost. Nothing was changed. Try again."
     default:
-      return "Could not mark this resolved. Nothing was changed. Try again."
+      return "Eido could not save this. Nothing was changed. Try again."
   }
 }
 
