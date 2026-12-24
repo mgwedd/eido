@@ -10,6 +10,7 @@ import {
   mailList,
   preparedFor,
   thread,
+  waitingTexts,
 } from "./fixtures/replies"
 import { answerFetch, type Asked } from "./thing-harness"
 
@@ -71,6 +72,8 @@ export const history = (...states: string[]) => ({
 })
 
 export const LIST = "GET /api/core/mail"
+export const TEXTS = "GET /api/core/texts/waiting"
+export const CLEAR = "POST /api/core/texts/clear"
 export const THREAD = "GET /api/core/mail/thread"
 export const PREPARED = "GET /api/core/replies/prepared"
 export const PROPOSE = "POST /api/core/replies/draft"
@@ -107,6 +110,9 @@ export function serve(routes: Routes = {}) {
       nextOffset: null,
     }),
     [LIST]: mailList,
+    // Messages is not set up unless a test says so.
+    [TEXTS]: waitingTexts([]),
+    [CLEAR]: ({ body }: Asked) => body,
     [THREAD]: thread,
     [PREPARED]: ({ query }: Asked) => ({
       replies: [preparedFor(Number(query["ids"]))],

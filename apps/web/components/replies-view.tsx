@@ -2,11 +2,8 @@
 
 import * as React from "react"
 import Link from "next/link"
-import type {
-  CoreApiMailList,
-  CoreApiMailRow,
-  CoreApiMailSender,
-} from "@eido/schemas"
+import type { CoreApiTextsWaiting } from "@eido/schemas"
+import { Button } from "@eido/ui/components/button"
 import {
   BusinessFilter,
   CardFoot,
@@ -16,17 +13,35 @@ import {
   OpenButton,
 } from "@/components/list-parts"
 import { useReachability } from "@/components/reachability"
+import {
+  ChoiceBar,
+  ChoiceRow,
+  ClearButton,
+  ClearedBar,
+  ClearTip,
+} from "@/components/replies/clear-parts"
 import { Detail, type Item } from "@/components/replies/detail"
+import {
+  askingLines,
+  ofText,
+  personOf,
+  quietGroups,
+  type Line,
+  type Rest,
+} from "@/components/replies/lines"
 import { MailSearch, type Known } from "@/components/replies/mail-search"
 import { Note } from "@/components/replies/parts"
 import type { Signing } from "@/components/replies/reply-box"
-import { Group, OpenPane, ReplyRow } from "@/components/replies/row"
-import type { Said } from "@/components/replies/sender-actions"
 import {
-  OPEN,
-  useClosing,
-  type Closable,
-} from "@/components/replies/use-closing"
+  Divider,
+  Gist,
+  Group,
+  OpenPane,
+  ReplyRow,
+} from "@/components/replies/row"
+import type { Said } from "@/components/replies/sender-actions"
+import { useClearing } from "@/components/replies/use-clearing"
+import { OPEN, useClosing } from "@/components/replies/use-closing"
 import { useReplies } from "@/components/replies/use-replies"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { useBusinesses } from "@/hooks/use-businesses"
@@ -35,31 +50,23 @@ import { usePages } from "@/hooks/use-pages"
 import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { loadConnectors, type Connector } from "@/lib/connectors"
-import { loadLedgerObligations, type ObligationItem } from "@/lib/ledger"
+import { loadLedgerObligations } from "@/lib/ledger"
 import {
   isFiltered,
   loadMail,
+  loadWaitingTexts,
   NO_FILTERS,
   type MailFilters,
 } from "@/lib/replies/core"
-import { closingFailure, owingSubject, pausedMail } from "@/lib/replies/owing"
+import { closingFailure, pausedMail } from "@/lib/replies/owing"
 import { isAnswered, markOf, phaseNow, phaseWord } from "@/lib/replies/phase"
-import { oneLine } from "@/lib/replies/plain"
-import {
-  answerBy,
-  count,
-  dayText,
-  longestFirst,
-  partyName,
-  waitedText,
-  waiterOf,
-  waitingTitle,
-  type Channel,
-  type Waiter,
-} from "@/lib/replies/waiter"
+import { joinTexts } from "@/lib/replies/texts"
+import { waiterOf, waitingTitle, type Waiter } from "@/lib/replies/waiter"
 import { thingHref } from "@/lib/things"
 
 const CARD_ROWS = 5
+/** The texts that ask nothing, which a card has under those. */
+const CARD_QUIET_ROWS = 3
 /** The most core sends at once. */
 const MOST_ROWS = 200
 
@@ -82,144 +89,23 @@ function usePausedMail(): string | null {
   return pausedMail(connectors)
 }
 
-/** What comes with the replies: the rest of the mail, and the ledger's side of it. */
-interface Rest {
-  list: CoreApiMailList
-  owed: readonly ObligationItem[]
-  owing: readonly ObligationItem[]
+/** The first `most` lines, or the open one and as many as fit after it. */
+function cut(
+  lines: readonly Line[],
+  open: Line | undefined,
+  most: number | undefined
+): readonly Line[] {
+  const top = lines.slice(0, most)
+  return open === undefined || top.includes(open) || !lines.includes(open)
+    ? top
+    : [open, ...top.slice(0, -1)]
 }
 
-/** One line of the list, and what it opens. */
-interface Line {
-  key: string
-  item: Item
-  title: string
-  detail: string
-  aside: string | null
-  channel?: Channel
-  /** What Done closes, for what is the owner's to close. */
-  closable?: Closable
-}
-
-const ofWaiter = (waiter: Waiter, now: Date): Line => ({
-  key: `reply ${waiter.id}`,
-  item: { group: "waiter", waiter },
-  title: waiter.who,
-  detail: [
-    waiter.about,
-    ...(waiter.deadline === null ? [] : [answerBy(waiter.deadline, now)]),
-    ...(waiter.unread === true ? ["unread"] : []),
-  ].join(", "),
-  aside: waitedText(waiter.since, now),
-  channel: waiter.channel,
-  closable: {
-    source: waiter,
-    obligationIds: waiter.obligationIds,
-    finish: "resolve",
-  },
-})
-
-const ofOwing = (row: ObligationItem, now: Date): Line => ({
-  key: `owing ${String(row.id)}`,
-  item: { group: "doc", doc: row.source.documentId },
-  title: oneLine(row.party, "Unknown"),
-  detail: owingSubject(row),
-  aside: waitedText(row.source.occurredAt ?? null, now),
-  closable: { source: row, obligationIds: [row.id], finish: "resolve" },
-})
-
-const ofPerson = (row: CoreApiMailRow, now: Date): Line => ({
-  key: `mail ${row.documentId}`,
-  item: { group: "person", row },
-  title: partyName(row.sender),
-  detail: [
-    oneLine(row.subject, "No subject"),
-    ...(row.unread === true ? ["unread"] : []),
-  ].join(", "),
-  aside: waitedText(row.date, now),
-  channel: row.kind,
-})
-
-const ofDate = (
-  date: CoreApiMailList["deadlines"][number],
-  now: Date
-): Line => ({
-  key: `date ${String(date.obligationId)}`,
-  item: { group: "date", row: date.row },
-  title: oneLine(date.action, "Something is due"),
-  detail: partyName(date.row.sender),
-  aside: dayText(date.dueAt, now),
-  closable: {
-    source: date,
-    obligationIds: [date.obligationId],
-    finish: "done",
-  },
-})
-
-const ofSender = (sender: CoreApiMailSender, notImportant: boolean): Line => ({
-  key: `from ${String(sender.own)} ${sender.address}`,
-  item: { group: "sender", sender, notImportant },
-  title:
-    sender.address === "unknown" && sender.name === null
-      ? "Unknown sender"
-      : partyName(sender),
-  detail: [
-    oneLine(sender.newest.subject, "No subject"),
-    // Null is not known, which says nothing either way.
-    ...(sender.unread !== null && sender.unread > 0
-      ? [`${String(sender.unread)} unread`]
-      : []),
-  ].join(", "),
-  aside: count(sender.messages, "message"),
-  channel: sender.kind,
-})
-
-interface QuietGroup {
-  name: string
-  title: string
-  lines: readonly Line[]
-}
-
-/** The rest of the list, each group behind its heading. */
-function quietGroups(
-  { list, owing }: Rest,
-  { filtered, business }: { filtered: boolean; business: boolean },
-  now: Date
-): QuietGroup[] {
-  const { people, deadlines, others, notImportant, totals } = list
-  return [
-    {
-      name: "owing",
-      title: `You wait for ${count(owing.length, "reply", "replies")}`,
-      // The ledger has no search, so with one these would not be what was asked for.
-      lines: filtered ? [] : owing.map((row) => ofOwing(row, now)),
-    },
-    // Core does not say which business the rest of the mail is for.
-    ...(business
-      ? []
-      : [
-          {
-            name: "people",
-            title: `${count(people.length, "other conversation")} with people`,
-            lines: people.map((row) => ofPerson(row, now)),
-          },
-          {
-            name: "dates",
-            title: `${count(deadlines.length, "date")} in your mail`,
-            lines: deadlines.map((date) => ofDate(date, now)),
-          },
-          {
-            name: "others",
-            title: `${count(totals.messages, "other message")} from ${count(totals.senders, "sender")}`,
-            lines: others.map((sender) => ofSender(sender, false)),
-          },
-          {
-            name: "notImportant",
-            title: `${count(notImportant.length, "sender")} not important`,
-            lines: notImportant.map((sender) => ofSender(sender, true)),
-          },
-        ]),
-  ].filter(({ lines }) => lines.length > 0)
+/** What was read of the waiting texts. */
+interface TextsRead {
+  /** What core gave last: the same object while a later read of it fails. */
+  given: CoreApiTextsWaiting | null
+  failed: boolean
 }
 
 /** What the owner opened: a line, or a message an address names. Null is nothing on purpose. */
@@ -260,7 +146,11 @@ export function RepliesView({
   }
   const filtered = isFiltered(filters)
   const business = entity !== "all"
-  const { state, reload, retry } = usePages<Waiter, Rest>(
+  /** The texts read last, for a later read of them that fails. */
+  const lastTexts = React.useRef<CoreApiTextsWaiting | null>(null)
+  /** The conversations chosen to clear; null while the owner is not choosing. */
+  const [chosen, setChosen] = React.useState<ReadonlySet<string> | null>(null)
+  const { state, reload, retry } = usePages<Waiter, Rest & TextsRead>(
     JSON.stringify([entity, filters]),
     async (_offset, signal) => {
       // Asked per direction, so other obligations never fill the page.
@@ -272,44 +162,55 @@ export function RepliesView({
           order: "newest",
           limit: MOST_ROWS,
         })
-      const [mail, owed, owing] = await Promise.all([
+      const [mail, owed, owing, texts] = await Promise.all([
         loadMail(filters, signal),
         ledger("owed"),
         ledger("waiting"),
+        loadWaitingTexts(signal),
       ])
       if (!mail.ok)
         return {
           status:
             mail.reason === "unauthenticated" ? "unauthenticated" : "error",
         }
+      if (!texts.ok && texts.reason === "unauthenticated")
+        return { status: "unauthenticated" }
       if (owed.status !== "ok") return owed
       if (owing.status !== "ok") return owing
       const list = mail.value
       setKnown(list)
       const byId = new Map(owed.data.obligations.map((row) => [row.id, row]))
-      const waiters = longestFirst(
+      // Whoever may not sort texts is shown none, and that is no failure.
+      const none =
+        !texts.ok &&
+        (texts.reason === "forbidden" || texts.reason === "not_found")
+      if (!signal.aborted && (texts.ok || none))
+        lastTexts.current = texts.ok ? texts.value : null
+      const given = lastTexts.current
+      const { waiters, ...joined } = joinTexts(
         list.needsReply
           .filter(
             ({ obligationIds }) =>
               !business || obligationIds.some((id) => byId.has(id))
           )
-          .map((reply) => waiterOf(reply, byId))
+          .map((reply) => waiterOf(reply, byId)),
+        list.people,
+        given?.conversations ?? [],
+        // They cannot be searched, and core does not say which business one is for.
+        { loose: !business && !isFiltered({ ...filters, texts: false }) }
       )
-      const answered = (waiter: Waiter) =>
-        isAnswered(phaseNow(undefined, waiter.live))
       return {
         status: "ok",
         page: {
-          // One that is answered stays listed until its mail is read back, after those who wait.
-          rows: [
-            ...waiters.filter((waiter) => !answered(waiter)),
-            ...waiters.filter(answered),
-          ],
+          rows: waiters,
           nextOffset: null,
           extra: {
             list,
             owed: owed.data.obligations,
             owing: owing.data.obligations,
+            texts: joined,
+            given,
+            failed: !texts.ok && given === null && !none,
           },
         },
       }
@@ -319,23 +220,36 @@ export function RepliesView({
   const waiters = page?.rows ?? []
   const replies = useReplies(waiters)
   const closing = useClosing()
+  const clearing = useClearing(page?.extra.given ?? null, reload)
 
-  const waits = (waiter: Waiter) =>
-    !isAnswered(replies.phaseOf(waiter)) &&
-    closing.stateOf({ source: waiter }).status !== "done"
-  const waiting = waiters.filter(waits)
-  useThingTitle(page === null || filtered ? null : waitingTitle(waiting))
+  const isListed = ({ chat }: Line) =>
+    chat === undefined || !clearing.isCleared(chat)
+  const lines = askingLines(
+    waiters,
+    page?.extra.texts.asking ?? [],
+    now
+  ).filter(isListed)
+  /** The texts that ask nothing. */
+  const quiet = (page?.extra.texts.quiet ?? [])
+    .map((loose) => ofText(loose, now))
+    .filter(isListed)
+  const waiting = lines.filter(
+    ({ item }) =>
+      item.group !== "waiter" ||
+      (!isAnswered(replies.phaseOf(item.waiter)) &&
+        closing.stateOf({ source: item.waiter }).status !== "done")
+  )
+  useThingTitle(
+    page === null || filtered ? null : waitingTitle(waiting.map(personOf))
+  )
 
-  const lines = waiters.map((waiter) => ofWaiter(waiter, now))
   const groups =
     page === null || !full
       ? []
       : quietGroups(page.extra, { filtered, business }, now)
-  const all = [...lines, ...groups.flatMap((group) => group.lines)]
+  const all = [...lines, ...quiet, ...groups.flatMap((group) => group.lines)]
   const lineOfDoc = (doc: string) =>
-    lines.find(
-      ({ item }) => item.group === "waiter" && item.waiter.docs.includes(doc)
-    )
+    [...lines, ...quiet].find(({ docs }) => docs?.includes(doc))
   const opens =
     opened === null
       ? undefined
@@ -347,24 +261,27 @@ export function RepliesView({
     opened !== null && "doc" in opened && opens === undefined
       ? opened.doc
       : undefined
-  const firstWaiting = lines.find(
-    ({ item }) => item.group === "waiter" && waits(item.waiter)
-  )
-  const open = opens ?? (full && loose === undefined ? firstWaiting : undefined)
+  const open =
+    opens ??
+    (full && loose === undefined ? (waiting[0] ?? quiet[0]) : undefined)
 
   const listed = full
     ? lines
     : lines.filter(
         ({ item }) =>
-          item.group === "waiter" &&
+          item.group !== "waiter" ||
           !isAnswered(phaseNow(undefined, item.waiter.live))
       )
-  const top = listed.slice(0, full ? undefined : CARD_ROWS)
-  const shown =
-    open === undefined || top.includes(open) || !lines.includes(open)
-      ? top
-      : [open, ...top.slice(0, CARD_ROWS - 1)]
-  const hidden = listed.filter((line) => !shown.includes(line)).length
+  const shown = cut(listed, open, full ? undefined : CARD_ROWS)
+  const shownQuiet = cut(quiet, open, full ? undefined : CARD_QUIET_ROWS)
+  const hidden = listed.length + quiet.length - shown.length - shownQuiet.length
+
+  /** What Clear can take: every text that waits. */
+  const texts = [...waiting, ...quiet].flatMap(({ chat, ...line }) =>
+    chat === undefined ? [] : [{ ...line, chat, who: line.title }]
+  )
+  const chosenTexts = texts.filter(({ chat }) => chosen?.has(chat) === true)
+  const choosing = chosen !== null && texts.length > 0
 
   const root = React.useRef<HTMLDivElement>(null)
   const rowButtons = () => [
@@ -374,7 +291,17 @@ export function RepliesView({
     rowButtons()
       .find((button) => button.dataset["replyRow"] === key)
       ?.focus()
-  const finish = ({ key, closable }: Line) => {
+  const finish = ({ key, closable, chat, title }: Line) => {
+    if (chat !== undefined) {
+      // The row goes, so the keyboard goes on from the one next to it.
+      const buttons = rowButtons()
+      const at = buttons.findIndex(
+        (button) => button.dataset["replyRow"] === key
+      )
+      ;(buttons[at + 1] ?? buttons[at - 1])?.focus()
+      if (open?.key === key) setOpened(null)
+      return clearing.clear([{ chat, who: title }])
+    }
     if (closable === undefined) return
     // The row stays, says so and has Undo; what it had open is over.
     if (open?.key === key) {
@@ -383,6 +310,23 @@ export function RepliesView({
     }
     closing.finish(closable)
   }
+
+  const choose = (next: ReadonlySet<string> | null) => {
+    setSaid(null)
+    setChosen(next)
+  }
+  // The button that began or ended the choosing is gone, so the keyboard goes on from the list.
+  const focusList = React.useEffectEvent(() => {
+    if (document.activeElement !== document.body) return
+    root.current
+      ?.querySelector<HTMLElement>("[data-text-choice], [data-reply-row]")
+      ?.focus({ preventScroll: true })
+  })
+  const began = React.useRef(choosing)
+  React.useEffect(() => {
+    if (began.current !== choosing) focusList()
+    began.current = choosing
+  }, [choosing])
 
   const keys = useCardKeys(root, "j k Escape d", (event) => {
     const buttons = rowButtons()
@@ -397,6 +341,9 @@ export function RepliesView({
       )
       const to = at === -1 ? 0 : event.key === "j" ? at + 1 : at - 1
       buttons[Math.min(Math.max(to, 0), buttons.length - 1)]?.focus()
+    } else if (event.key === "Escape" && choosing) {
+      event.preventDefault()
+      choose(null)
     } else if (event.key === "Escape") {
       // Full size always shows one, and there Escape is the way back to the chat.
       if (full || open === undefined) return
@@ -405,9 +352,13 @@ export function RepliesView({
       focusRow(open.key)
     } else if (event.key === "d" && !event.repeat) {
       const line = all.find((candidate) => candidate.key === key)
-      if (line?.closable === undefined) return
+      if (line?.closable === undefined && line?.chat === undefined) return
       event.preventDefault()
-      if (!signing.offline && closing.stateOf(line.closable).status === "open")
+      if (signing.offline) return
+      if (
+        line.closable === undefined ||
+        closing.stateOf(line.closable).status === "open"
+      )
         finish(line)
     }
   })
@@ -428,8 +379,10 @@ export function RepliesView({
           closing.stateOf(line.closable).status === "saving"
         }
         onDone={
-          line?.closable === undefined ||
-          closing.stateOf(line.closable).status === "done"
+          line === undefined ||
+          (line.closable === undefined
+            ? line.chat === undefined
+            : closing.stateOf(line.closable).status === "done")
             ? undefined
             : () => finish(line)
         }
@@ -448,6 +401,13 @@ export function RepliesView({
       />
     )
 
+  const detail = (of: Line["detail"]) =>
+    typeof of === "string" ? (
+      <bdi className="line-clamp-2 [overflow-wrap:anywhere]">{of}</bdi>
+    ) : (
+      <Gist {...of} />
+    )
+
   const rowOf = (line: Line) => {
     const { item, closable } = line
     const phase =
@@ -459,10 +419,14 @@ export function RepliesView({
         key={line.key}
         itemKey={line.key}
         title={line.title}
-        detail={line.detail}
+        detail={detail(line.detail)}
         aside={(phase && phaseWord(phase)) ?? line.aside}
         {...(line.channel === undefined ? {} : { channel: line.channel })}
-        {...(phase === undefined ? {} : { mark: markOf(phase) })}
+        {...(phase !== undefined
+          ? { mark: markOf(phase) }
+          : item.group === "text" && item.loose.text.asks
+            ? { mark: "waits" as const }
+            : {})}
         open={isOpen}
         staysOpen={full}
         closing={state}
@@ -477,12 +441,54 @@ export function RepliesView({
         onUndo={() => {
           if (closable !== undefined) closing.undo(closable)
         }}
+        action={
+          item.group === "text" && !item.loose.text.asks ? (
+            <ClearButton
+              who={line.title}
+              offline={signing.offline}
+              onClear={() => finish(line)}
+            />
+          ) : null
+        }
       >
         {isOpen ? detailOf(item, line) : null}
       </ReplyRow>
     )
   }
 
+  const choiceOf = (line: Line & { chat: string }) => (
+    <ChoiceRow
+      key={line.key}
+      chat={line.chat}
+      title={line.title}
+      detail={detail(line.detail)}
+      aside={line.aside}
+      checked={chosen?.has(line.chat) === true}
+      onToggle={(on) =>
+        setChosen((current) => {
+          const next = new Set(current)
+          if (on) next.add(line.chat)
+          else next.delete(line.chat)
+          return next
+        })
+      }
+    />
+  )
+
+  const selectButton =
+    texts.length < 2 ? null : (
+      <Button
+        variant="ghost"
+        className="min-h-11 px-3 text-muted-foreground"
+        onClick={() => choose(new Set())}
+      >
+        Select texts
+      </Button>
+    )
+
+  const total = page?.extra.given?.total ?? 0
+  const given = page?.extra.given?.conversations.length ?? 0
+  const quietId = React.useId()
   const owing = page?.extra.owing.length ?? 0
   return (
     <div
@@ -499,7 +505,7 @@ export function RepliesView({
         focusRow(open.key)
       }}
     >
-      {full ? (
+      {full && !choosing ? (
         <>
           <MailSearch known={known} filters={filters} onChange={setFilters} />
           <BusinessFilter
@@ -507,6 +513,9 @@ export function RepliesView({
             value={entity}
             onChange={setEntity}
           />
+          {selectButton === null ? null : (
+            <div className="-mx-3 flex">{selectButton}</div>
+          )}
         </>
       ) : null}
       {said === null ? null : (
@@ -526,15 +535,40 @@ export function RepliesView({
         <LoadingRows label="Loading replies…" rows={full ? 6 : 3} />
       ) : page === null ? (
         <LoadFailed message="Couldn't load your replies." onRetry={retry} />
+      ) : choosing ? (
+        <>
+          <ul aria-label="Texts to choose from" className="flex flex-col">
+            {texts.map(choiceOf)}
+          </ul>
+          <ChoiceBar
+            full={full}
+            chosen={chosenTexts.length}
+            all={texts.length}
+            offline={signing.offline}
+            onClear={() => {
+              clearing.clear(chosenTexts)
+              setOpened(null)
+              choose(null)
+            }}
+            onAll={() => setChosen(new Set(texts.map(({ chat }) => chat)))}
+            onCancel={() => choose(null)}
+          />
+        </>
       ) : (
         <>
           {paused === null ? null : <ListNote>{paused}</ListNote>}
+          {page.extra.failed ? (
+            <LoadFailed
+              message="Couldn't load the texts that wait."
+              onRetry={reload}
+            />
+          ) : null}
           {loose === undefined ? null : (
             <OpenPane label="Conversation">
               {detailOf({ group: "doc", doc: loose })}
             </OpenPane>
           )}
-          {listed.length === 0 ? (
+          {listed.length === 0 && quiet.length === 0 ? (
             <ListNote>
               {filtered
                 ? "No reply you owe matches."
@@ -549,6 +583,16 @@ export function RepliesView({
               <ul aria-label="Waiting for you" className="contents">
                 {shown.map(rowOf)}
               </ul>
+            )}
+            {shownQuiet.length === 0 ? null : (
+              <>
+                <Divider id={quietId} aside={<ClearTip />}>
+                  Texts that ask nothing
+                </Divider>
+                <ul aria-labelledby={quietId} className="contents">
+                  {shownQuiet.map(rowOf)}
+                </ul>
+              </>
             )}
             {groups.map(({ name, title, lines: rows }) => {
               // A search opens every group; a press turns that one round either way.
@@ -572,21 +616,37 @@ export function RepliesView({
               )
             })}
           </div>
+          {full && total > given ? (
+            <ListNote>
+              {String(given)} of {String(total)} text conversations are listed.
+            </ListNote>
+          ) : null}
           {full && page.extra.list.truncated ? (
             <ListNote>
               Only the newest messages are listed. Search for older ones.
             </ListNote>
           ) : null}
-          {!full && (hidden > 0 || owing > 0) ? (
+          {!full && (hidden > 0 || owing > 0 || selectButton !== null) ? (
             <CardFoot>
-              <OpenButton kind="replies" params={business ? { entity } : {}}>
-                {[
-                  ...(hidden > 0 ? [`${String(hidden)} more`] : []),
-                  ...(owing > 0 ? [`${String(owing)} owed to you`] : []),
-                ].join(", ")}
-              </OpenButton>
+              {hidden > 0 || owing > 0 ? (
+                <OpenButton kind="replies" params={business ? { entity } : {}}>
+                  {[
+                    ...(hidden > 0 ? [`${String(hidden)} more`] : []),
+                    ...(owing > 0 ? [`${String(owing)} owed to you`] : []),
+                  ].join(", ")}
+                </OpenButton>
+              ) : null}
+              {selectButton}
             </CardFoot>
           ) : null}
+          {clearing.notice === null ? null : (
+            <ClearedBar
+              full={full}
+              notice={clearing.notice}
+              offline={signing.offline}
+              onUndo={clearing.undo}
+            />
+          )}
         </>
       )}
     </div>

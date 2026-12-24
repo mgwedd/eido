@@ -46,9 +46,9 @@ interface Intent {
 
 export interface Replies {
   phaseOf: (waiter: Waiter) => Phase
-  writtenOf: (waiter: Waiter) => Written
+  writtenOf: (to: Pick<Waiter, "id">) => Written
   choose: (waiter: Waiter, choice: number) => void
-  edit: (waiter: Waiter, text: string) => void
+  edit: (to: Pick<Waiter, "id">, text: string) => void
   /** Proposes the text, and signs it when the gate holds just that. */
   send: (waiter: Waiter, to: string, text: string) => void
   /** Keeps the text as a draft in the mailbox; without one, eido writes it. */
@@ -91,13 +91,14 @@ export function useReplies(waiters: readonly Waiter[]): Replies {
       waiter.live
     )
   }
-  const writtenOf = ({ id }: Waiter) => written.get(id) ?? NOTHING_WRITTEN
-  const write = (waiter: Waiter, change: (now: Written) => Written) =>
+  const writtenOf = ({ id }: Pick<Waiter, "id">) =>
+    written.get(id) ?? NOTHING_WRITTEN
+  const write = (
+    { id }: Pick<Waiter, "id">,
+    change: (now: Written) => Written
+  ) =>
     setWritten((current) =>
-      new Map(current).set(
-        waiter.id,
-        change(current.get(waiter.id) ?? NOTHING_WRITTEN)
-      )
+      new Map(current).set(id, change(current.get(id) ?? NOTHING_WRITTEN))
     )
 
   const once = (waiter: Waiter, action: () => Promise<void>) => {
@@ -273,8 +274,8 @@ export function useReplies(waiters: readonly Waiter[]): Replies {
     phaseOf,
     writtenOf,
     choose: (waiter, choice) => write(waiter, (now) => ({ ...now, choice })),
-    edit: (waiter, text) =>
-      write(waiter, (now) => ({
+    edit: (to, text) =>
+      write(to, (now) => ({
         ...now,
         edits: { ...now.edits, [now.choice]: text },
       })),

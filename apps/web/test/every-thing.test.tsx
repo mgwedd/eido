@@ -49,7 +49,15 @@ import {
   revokedPasskey,
 } from "./fixtures/settings"
 import { briefWith } from "./fixtures/today"
-import { kai, mailList, owes, preparedFor, thread } from "./fixtures/replies"
+import {
+  kai,
+  mailList,
+  owes,
+  preparedFor,
+  thread,
+  waitingTexts,
+  waitsFor,
+} from "./fixtures/replies"
 import { eventsReply } from "./fixtures/today-events"
 import { groceries, page, rent } from "./fixtures/transactions"
 import { serveAnswers, settled, type Answers } from "./thing-gate"
@@ -144,6 +152,11 @@ const ANSWERS: Answers = {
     ...mailList,
     needsReply: many(9, (id) => owes([id + 20], kai.row)),
   },
+  "/api/core/texts/waiting": waitingTexts(
+    many(5, (index) =>
+      waitsFor(`+1555010${String(index)}`, `Person ${String(index)}`, 20)
+    )
+  ),
   "/api/core/mail/thread": thread,
   "/api/core/replies/prepared": ({ searchParams }: URL) => ({
     replies: [preparedFor(Number(searchParams.get("ids")))],
@@ -334,7 +347,7 @@ describe("every thing, in the chat as it ships", slow, () => {
 const MORE: readonly [ThingKind, string][] = [
   ["waiting", "2 more"],
   ["bills", "5 more"],
-  ["replies", "4 more"],
+  ["replies", "6 more"],
   ["documents", "3 more"],
   ["collections", "3 more"],
   ["money", "3 more"],

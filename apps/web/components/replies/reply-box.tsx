@@ -137,6 +137,47 @@ function CopyButton({ text, disabled }: { text: string; disabled: boolean }) {
   )
 }
 
+/**
+ * A reply to a text that no reply is owed on. Core sends only what an owed reply is about, so this
+ * one is the owner's to copy.
+ */
+export function CopyReply({
+  id,
+  who,
+  to,
+  replies,
+  done,
+}: {
+  /** What the text in the box is kept by. */
+  id: string
+  who: string
+  /** The one person it is for; null in a group. */
+  to: string | null
+  replies: Replies
+  /** The button that sorts this without an answer. */
+  done: React.ReactNode
+}) {
+  const { choice, edits } = replies.writtenOf({ id })
+  const text = edits[choice] ?? ""
+  return (
+    <div role="group" aria-label="Your reply" className="flex flex-col gap-3">
+      {to === null ? null : <To>{exact(to)}</To>}
+      <Note>{COPY_ONLY[to === null ? "group" : "service"]}</Note>
+      <Textarea
+        aria-label={`Reply to ${who}`}
+        placeholder="Write a reply"
+        className="min-h-24"
+        value={text}
+        onChange={(event) => replies.edit({ id }, event.target.value)}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <CopyButton key={text} text={text} disabled={isUnfinished(text)} />
+        {done}
+      </div>
+    </div>
+  )
+}
+
 /** The prepared text, editable, with what can be done with it. */
 function WriteReply({
   waiter,

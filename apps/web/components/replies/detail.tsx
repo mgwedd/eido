@@ -9,21 +9,32 @@ import type {
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
+import { InjectionFlag } from "@/components/injection-flag"
+import { ClearTip } from "@/components/replies/clear-parts"
 import { Conversation } from "@/components/replies/conversation"
-import { ReplyBox, type Signing } from "@/components/replies/reply-box"
+import { Note, Said as Words } from "@/components/replies/parts"
+import {
+  CopyReply,
+  ReplyBox,
+  type Signing,
+} from "@/components/replies/reply-box"
 import { SenderActions, type Said } from "@/components/replies/sender-actions"
 import {
   useConversation,
   type Read,
 } from "@/components/replies/use-conversation"
 import type { Replies } from "@/components/replies/use-replies"
+import { FlowLine } from "@/components/things/marks"
 import type { ObligationItem } from "@/lib/ledger"
 import { oneLine } from "@/lib/replies/plain"
+import { gistOf, onlyHandle, type LooseText } from "@/lib/replies/texts"
 import { answerBy, count, partyName, type Waiter } from "@/lib/replies/waiter"
 
 /** Everything the list can open, by the group it is in. */
 export type Item =
   | { group: "waiter"; waiter: Waiter }
+  /** A text conversation that waits with no reply owed in it. */
+  | { group: "text"; loose: LooseText }
   | { group: "person"; row: CoreApiMailRow }
   | { group: "date"; row: CoreApiMailRow }
   | { group: "sender"; sender: CoreApiMailSender; notImportant: boolean }
@@ -34,6 +45,8 @@ const docOf = (item: Item): string => {
   switch (item.group) {
     case "waiter":
       return item.waiter.doc
+    case "text":
+      return item.loose.text.documentId
     case "person":
     case "date":
       return item.row.documentId
@@ -57,7 +70,12 @@ function senderOf(
       : { address: party.address, name: partyName(party), notImportant }
   switch (item.group) {
     case "waiter":
-      return of({ name: item.waiter.who, address: item.waiter.address })
+      // A mark is about one person, and a group goes by the name of all of them.
+      return item.waiter.text?.group === true
+        ? null
+        : of({ name: item.waiter.who, address: item.waiter.address })
+    case "text":
+      return of({ name: item.loose.who, address: onlyHandle(item.loose.text) })
     case "person":
       return of(item.row.sender)
     case "sender":
@@ -92,6 +110,9 @@ function Heading({
       ? [answerBy(item.waiter.deadline, now)]
       : []),
     ...(thread === null ? [] : [count(thread.total, "message")]),
+    ...(item.group === "text"
+      ? [`${String(item.loose.text.unanswered)} unanswered`]
+      : []),
     // Which of the owner's mailboxes only matters when there is more than one.
     ...(account === null || accounts.length < 2
       ? []
@@ -102,14 +123,16 @@ function Heading({
   const about =
     item.group === "waiter"
       ? item.waiter.about
-      : item.group === "sender"
-        ? oneLine(item.sender.newest.subject, "No subject")
-        : item.group === "doc"
-          ? oneLine(
-              thread?.subject ?? null,
-              thread?.kind === "text" ? "Texts" : "No subject"
-            )
-          : oneLine(item.row.subject, "No subject")
+      : item.group === "text"
+        ? (gistOf(item.loose.text, null).topic ?? "Texts")
+        : item.group === "sender"
+          ? oneLine(item.sender.newest.subject, "No subject")
+          : item.group === "doc"
+            ? oneLine(
+                thread?.subject ?? null,
+                thread?.kind === "text" ? "Texts" : "No subject"
+              )
+            : oneLine(item.row.subject, "No subject")
   return (
     <div>
       <h4
@@ -127,6 +150,51 @@ function Heading({
         </p>
       )}
     </div>
+  )
+}
+
+/** A text conversation no reply is owed in: what it is about, and a reply to copy. */
+function LooseDetail({
+  loose,
+  replies,
+  full,
+  done,
+  children,
+}: {
+  loose: LooseText
+  replies: Replies
+  full: boolean
+  done: React.ReactNode
+  /** The conversation. */
+  children: React.ReactNode
+}) {
+  const { text, who } = loose
+  const { brief } = text
+  return (
+    <>
+      <FlowLine from="You" to={who} mark="waits" />
+      {brief?.injectionSuspected === true ? (
+        <InjectionFlag injectionSuspected />
+      ) : null}
+      {full && brief !== null ? (
+        <>
+          <p className="text-muted-foreground">
+            <Words>{brief.summary.join(" ")}</Words>
+          </p>
+          {brief.outOfDate ? (
+            <Note>A newer message came after this was written.</Note>
+          ) : null}
+        </>
+      ) : null}
+      {children}
+      <CopyReply
+        id={`text ${text.chat}`}
+        who={who}
+        to={onlyHandle(text)}
+        replies={replies}
+        done={done}
+      />
+    </>
   )
 }
 
@@ -172,18 +240,24 @@ export function Detail({
   const conversation = (
     <Conversation read={read} onRetry={retry} now={now} whole={full} />
   )
+  const isText =
+    item.group === "text" ||
+    (item.group === "waiter" && item.waiter.text !== null)
   const done =
     onDone === undefined ? null : (
-      <Button
-        variant="ghost"
-        className="min-h-11 px-4"
-        disabled={signing.offline || saving}
-        aria-busy={saving}
-        title={signing.offline ? "Unavailable offline" : undefined}
-        onClick={onDone}
-      >
-        Done
-      </Button>
+      <span className="inline-flex items-center">
+        <Button
+          variant="ghost"
+          className="min-h-11 px-4"
+          disabled={signing.offline || saving}
+          aria-busy={saving}
+          title={signing.offline ? "Unavailable offline" : undefined}
+          onClick={onDone}
+        >
+          {isText ? "Clear" : "Done"}
+        </Button>
+        {isText ? <ClearTip /> : null}
+      </span>
     )
   return (
     <>
@@ -201,6 +275,15 @@ export function Detail({
         >
           {conversation}
         </ReplyBox>
+      ) : item.group === "text" ? (
+        <LooseDetail
+          loose={item.loose}
+          replies={replies}
+          full={full}
+          done={done}
+        >
+          {conversation}
+        </LooseDetail>
       ) : (
         <>
           {conversation}
