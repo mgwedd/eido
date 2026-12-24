@@ -35,6 +35,7 @@ import {
   type ProposalPicks,
   type ProposeResult,
 } from "@/lib/proposals"
+import { describeKind } from "@/lib/today"
 
 const REQUEST_INPUT_ID = "request-box-input"
 
@@ -87,8 +88,8 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
                 >
                   {intent.tier}
                 </Badge>
-                <span className="font-mono break-all text-foreground">
-                  {intent.kind}
+                <span className="text-foreground">
+                  {describeKind(intent.kind)}
                 </span>
               </span>
               <span>{intentState(intent)}</span>

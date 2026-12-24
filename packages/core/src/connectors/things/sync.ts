@@ -23,6 +23,10 @@ export const THINGS_SYNC_LISTS = [
   "Someday",
 ] as const
 
+/** The source reference a to-do's documents are stored under. */
+export const thingsTodoRef = (id: string): string =>
+  `things:///show?id=${encodeURIComponent(id)}`
+
 export interface ThingsSyncOptions {
   db: DatabaseSync
   client: ThingsClient
@@ -167,7 +171,7 @@ export async function syncThingsTodos({
       throw new EntityRequiredError(THINGS_CONNECTOR)
     }
 
-    const sourceRef = `things:///show?id=${encodeURIComponent(item.id)}`
+    const sourceRef = thingsTodoRef(item.id)
     const body = item.name + (item.notes ? `\n\n${item.notes}` : "")
     const docDigest = todoDigest(item)
 
