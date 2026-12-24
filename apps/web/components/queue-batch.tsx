@@ -249,6 +249,7 @@ function QueueBatch({
       if (code === "unauthenticated") return onUnauthenticated()
       const kind = intents.find((i) => i.id === prepared.intentId)?.kind
       const which = kind ? ` (${describeKind(kind)})` : ""
+      if (code === "lapsed") onSettled([])
       return setPhase({
         step: "selecting",
         problem:
@@ -256,7 +257,9 @@ function QueueBatch({
             ? `A payload hash does not match what the gate stored${which}. Nothing was signed.`
             : code === "network"
               ? "Couldn't reach the gate. Nothing was approved."
-              : `A proposal could not be loaded${which}. Nothing was approved.`,
+              : code === "lapsed"
+                ? `A proposal lapsed${which}. Nothing was approved.`
+                : `A proposal could not be loaded${which}. Nothing was approved.`,
       })
     }
     const items: Reviewed[] = []

@@ -46,7 +46,7 @@ const MONTH_NAMES = [
 ] as const
 
 /** Whole days from the calendar date of `now` on this device to `dueAt`; negative when it has passed. */
-function daysUntil(dueAt: string, now: Date): number {
+export function daysUntil(dueAt: string, now: Date): number {
   const [year, month, day] = dueAt.split("-").map(Number)
   return Math.round(
     (Date.UTC(year ?? 0, (month ?? 1) - 1, day) -

@@ -127,6 +127,31 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     expect(signBatch).not.toHaveBeenCalled()
   })
 
+  test("one that lapsed stops the review, and the list is read again without it", async () => {
+    const gate = fetchMock.getMockImplementation()
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith("/todo-1/nonce")
+        ? Promise.resolve(
+            Response.json(
+              { code: "lapsed", message: "It waited too long." },
+              { status: 409 }
+            )
+          )
+        : url.endsWith("/approvals")
+          ? Promise.resolve(Response.json({ intents: batchQueue.slice(1) }))
+          : (gate?.(url) ?? Promise.reject(new Error("no gate")))
+    )
+    await step(() => press(container, "Select all"))
+    await step(() => press(container, "Review 2"))
+    await waitUntil(
+      () => container.querySelector('[data-batch-item="todo-1"]') === null,
+      "the lapsed one never left"
+    )
+    expect(container.querySelector("[role=alert]")?.textContent).toBe(
+      "A proposal lapsed (Things · Add a to-do). Nothing was approved."
+    )
+  })
+
   test("signs exactly what was reviewed, in queue order", async () => {
     await review()
     await step(() => press(container, "Approve 2 with passkey"))

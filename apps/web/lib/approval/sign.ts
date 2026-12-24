@@ -68,27 +68,19 @@ export async function verifyPayload(
     : undefined
 }
 
-/**
- * Asks the gate to prepare an intent for approval: the stored payload, its hash and a fresh
- * single-use nonce. The hash is recomputed here over the payload as received; when it differs
- * from the gate's the result is a `payload_changed` failure and no approval is offered. Every call replaces the previous nonce, so sign over the latest result.
- */
-export async function prepareApproval(
-  intentId: string,
+async function askPrepared(
+  url: string,
   signal?: AbortSignal
 ): Promise<ApprovalResult<GatePrepareApproval>> {
   let response: Response
   try {
-    response = await tracedFetch(
-      `${APPROVALS_URL}/${encodeURIComponent(intentId)}/nonce`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        cache: "no-store",
-        body: "{}",
-        signal,
-      }
-    )
+    response = await tracedFetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      cache: "no-store",
+      body: "{}",
+      signal,
+    })
   } catch {
     return failure("network", "The gate could not be reached.")
   }
@@ -108,6 +100,27 @@ export async function prepareApproval(
     return failure("invalid_response", "The gate sent an unreadable approval.")
   }
 }
+
+/**
+ * Asks the gate to prepare an intent for approval: the stored payload, its hash and a fresh
+ * single-use nonce. The hash is recomputed here over the payload as received; when it differs
+ * from the gate's the result is a `payload_changed` failure and no approval is offered. Every call replaces the previous nonce, so sign over the latest result.
+ */
+export const prepareApproval = (
+  intentId: string,
+  signal?: AbortSignal
+): Promise<ApprovalResult<GatePrepareApproval>> =>
+  askPrepared(`${APPROVALS_URL}/${encodeURIComponent(intentId)}/nonce`, signal)
+
+/** Puts a lapsed change up again as a new proposal, which waits for approval like any other. */
+export const proposeAgain = (
+  intentId: string
+): Promise<ApprovalResult<GatePrepareApproval>> =>
+  askPrepared(`${INTENTS_URL}/${encodeURIComponent(intentId)}/again`)
+
+/** The proposal no longer waits: it was decided, or its time was up. Its history says which. */
+export const isOver = (code: string): boolean =>
+  code === "already_decided" || code === "lapsed"
 
 const cancelledMessage = () =>
   `${authenticatorCopy(currentAuthenticatorLabel()).subject} did not complete.`

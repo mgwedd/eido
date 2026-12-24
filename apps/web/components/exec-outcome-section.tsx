@@ -4,9 +4,13 @@ import * as React from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import Link from "next/link"
 
+import { LAPSE_REASONS, isLapseReason } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { AlteredApproval } from "@/components/altered-approval"
 import { ReadProblem } from "@/components/day-section"
+import { useRefreshQueueCount } from "@/components/queue-count"
+import { ProposeAgain } from "@/components/queue-lapsed"
+import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { signedOut } from "@/hooks/use-read"
@@ -29,6 +33,7 @@ import {
   type SettleFailure,
 } from "@/lib/exec-outcome"
 import { notRunCopy } from "@/lib/not-run-copy"
+import { canProposeAgain } from "@/lib/queue/lapsed"
 import { NO_TODOS, settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import { thingHref } from "@/lib/things"
 import { describeKind } from "@/lib/today"
@@ -71,7 +76,7 @@ function NotRunItem({
   startOpen,
   onRetry,
   onSettle,
-  onAlteredSettled,
+  onChanged,
 }: {
   row: NotRunRow
   /** What the item is called; undefined when nothing says. */
@@ -80,10 +85,13 @@ function NotRunItem({
   startOpen: boolean
   onRetry: (id: string) => void
   onSettle: (id: string, happened: boolean) => void
-  onAlteredSettled: () => void
+  /** It was settled here in another way, so the list has to be read again. */
+  onChanged: () => void
 }) {
   const [open, setOpen] = React.useState(startOpen)
   const panel = React.useId()
+  const openThing = useOpenThing()
+  const refreshCount = useRefreshQueueCount()
   // A retry's answer is the gate's newest word on the intent, ahead of the list being re-read.
   const outcome = ui?.phase === "answered" ? ui.execution : row.outcome
   const retrying = ui?.phase === "retrying"
@@ -130,7 +138,7 @@ function NotRunItem({
       {open ? (
         <div id={panel} className="flex flex-col gap-3 pb-3 text-sm">
           {altered ? (
-            <AlteredApproval intentId={row.id} onSettled={onAlteredSettled} />
+            <AlteredApproval intentId={row.id} onSettled={onChanged} />
           ) : (
             <>
               <p className="text-muted-foreground">
@@ -174,6 +182,19 @@ function NotRunItem({
               >
                 Retry
               </Button>
+            ) : null}
+            {known &&
+            isLapseReason(row.code) &&
+            canProposeAgain(LAPSE_REASONS[row.code]) ? (
+              <ProposeAgain
+                intentId={row.id}
+                title={title}
+                onProposed={(intent) => {
+                  refreshCount()
+                  onChanged()
+                  openThing("waiting", { intent })
+                }}
+              />
             ) : null}
             {copy.canSettle ? (
               <>
@@ -265,7 +286,7 @@ function NotRunSection({
               startOpen={startOpen}
               onRetry={onRetry}
               onSettle={onSettle}
-              onAlteredSettled={onCheckAgain}
+              onChanged={onCheckAgain}
             />
           ))}
         </ul>

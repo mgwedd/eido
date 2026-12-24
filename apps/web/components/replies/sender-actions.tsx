@@ -10,6 +10,7 @@ import { Button } from "@eido/ui/components/button"
 import { goToUnlock } from "@/components/approval-parts"
 import { Note } from "@/components/replies/parts"
 import { ApproveButton, type Signing } from "@/components/replies/reply-box"
+import { isOver } from "@/lib/approval/sign"
 import { approvalText, signArchive } from "@/lib/replies/approve"
 import { markSender, proposeArchive, refusalText } from "@/lib/replies/core"
 import { phaseOfIntent } from "@/lib/replies/phase"
@@ -103,7 +104,7 @@ export function SenderActions({
       })
     if (outcome.status === "failed") {
       if (outcome.code === "unauthenticated") return goToUnlock()
-      if (outcome.code === "already_decided") return decided(intentId)
+      if (isOver(outcome.code)) return decided(intentId)
       return setArchive({
         step: "held",
         intentId,
@@ -157,7 +158,7 @@ export function SenderActions({
       const result = await rejectIntent(held.intentId)
       if (result.ok) return setArchive({ step: "idle", note: null })
       if (result.error.code === "unauthenticated") return goToUnlock()
-      if (result.error.code === "already_decided") return decided(held.intentId)
+      if (isOver(result.error.code)) return decided(held.intentId)
       setArchive({ ...held, note: "It was not discarded. Try again." })
     })
 

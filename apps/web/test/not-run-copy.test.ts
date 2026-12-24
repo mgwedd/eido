@@ -36,6 +36,14 @@ describe("notRunCopy", () => {
     )
   })
 
+  test("one that lapsed after it was approved says why, in the words every screen uses", () => {
+    expect(failed("lapsed_moved_on")).toEqual({
+      label: "Lapsed before it ran",
+      text: "Lapsed. The conversation moved on. Nothing was done.",
+      canSettle: false,
+    })
+  })
+
   test("says in a few words how it ended", () => {
     expect(refused("some_new_code").label).toBe("Not allowed to run")
     expect(failed("some_new_code").label).toBe("Did not go through")
