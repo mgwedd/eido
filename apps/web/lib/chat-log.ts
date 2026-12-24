@@ -169,9 +169,10 @@ function withTurn(log: ChatLog, id: string, turn: TurnState): ChatLog {
       ...log,
       entries: log.entries.map((entry) => (entry.id === id ? said : entry)),
     }
-  // The answer to a stopped question goes before the one asked since, which stays the latest.
+  // The answer to a stopped question goes before those asked since, so the last one asked stays the
+  // latest. Ids count up.
   const asked = log.entries.findIndex(
-    (entry) => entry.type === "turn" && entry.turn.status === "running"
+    (entry) => entry.type === "turn" && Number(entry.id) > Number(id)
   )
   return {
     ...log,

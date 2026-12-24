@@ -106,17 +106,24 @@ describe("the answer to a question that was stopped", () => {
 
   test("goes before the question asked since, which stays the latest", () => {
     const log = after(
-      turn("first", "running"),
-      { type: "drop-turn", id: "first" },
-      turn("second", "running"),
-      turn("first", "error")
+      turn("1", "running"),
+      { type: "drop-turn", id: "1" },
+      turn("2", "running"),
+      turn("1", "error")
     )
-    expect(order(log)).toEqual(["first", "second"])
+    expect(order(log)).toEqual(["1", "2"])
   })
 
-  test("goes last once nothing is being asked", () => {
+  test("goes before one answered since too, and several keep the order they were asked in", () => {
     expect(
-      order(after(turn("second", "error"), turn("first", "error")))
-    ).toEqual(["second", "first"])
+      order(after(turn("3", "error"), turn("2", "error"), turn("1", "error")))
+    ).toEqual(["1", "2", "3"])
+  })
+
+  test("goes last, where it is seen, when nothing was asked since", () => {
+    expect(order(after(opens("2", "bills"), turn("1", "error")))).toEqual([
+      "2",
+      "1",
+    ])
   })
 })

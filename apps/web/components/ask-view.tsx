@@ -3,7 +3,13 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
 import { useSearchParams } from "next/navigation"
-import { ArrowUp, Folder, LayoutGrid, MessageSquare } from "lucide-react"
+import {
+  ArrowUp,
+  ChevronLeft,
+  Folder,
+  LayoutGrid,
+  MessageSquare,
+} from "lucide-react"
 import type { AccessConfirm } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
@@ -111,6 +117,24 @@ import {
 
 /** How long the answer to a stopped question is still heard, for a change that got through. */
 const STOPPED_ANSWER_MS = 60_000
+
+/** What became of a turn's cards, by the turn and then by the card's place in its answer. */
+type ByTurn<T> = Readonly<Record<string, Readonly<Record<number, T>>>>
+
+function withCard<T>(
+  states: ByTurn<T>,
+  turn: string,
+  index: number,
+  state: T
+): ByTurn<T> {
+  return { ...states, [turn]: { ...states[turn], [index]: state } }
+}
+
+function anyIs(states: ByTurn<{ status: string }>, status: string): boolean {
+  return Object.values(states).some((cards) =>
+    Object.values(cards).some((card) => card.status === status)
+  )
+}
 
 /** The shortcuts above the question box, in order. */
 const CHIPS = [
@@ -224,7 +248,8 @@ function ScopeLine({
         className="ml-auto min-h-11 shrink-0"
         onClick={onLeave}
       >
-        Back to the main chat
+        <ChevronLeft aria-hidden />
+        Main chat
       </Button>
     </div>
   )
@@ -578,14 +603,15 @@ export function AskView() {
     controller: AbortController
     askId: string
     stopped: boolean
+    /** Ends the wait for a stopped question's answer. */
+    giveUp?: ReturnType<typeof setTimeout>
   }>(undefined)
-  const [proposals, setProposals] = React.useState<
-    Record<number, ProposalState>
-  >({})
-  const [settings, setSettings] = React.useState<
-    Record<number, SettingsProposalState>
-  >({})
-  const lock = React.useRef(false)
+  const [proposals, setProposals] = React.useState<ByTurn<ProposalState>>({})
+  const [settings, setSettings] = React.useState<ByTurn<SettingsProposalState>>(
+    {}
+  )
+  /** What has the floor: a question, or a card being proposed or signed. Only it gives it back. */
+  const lock = React.useRef<object>(undefined)
   const controllers = React.useRef(new Set<AbortController>())
   const inputRef = React.useRef<HTMLTextAreaElement>(null)
   const threadId = log.thread
@@ -610,8 +636,8 @@ export function AskView() {
   const thread = threads.find(({ id }) => id === threadId) ?? MAIN_THREAD
   const busy =
     status === "running" ||
-    Object.values(proposals).some((p) => p.status === "proposing") ||
-    Object.values(settings).some((s) => s.status === "signing")
+    anyIs(proposals, "proposing") ||
+    anyIs(settings, "signing")
 
   /** Puts a card at the end of the conversation, or over it at full size. */
   function open(
@@ -859,21 +885,28 @@ export function AskView() {
 
   /** Sends words as they are to core. Asking an earlier question again takes its place away. */
   async function submit(question: string, replaces?: string) {
-    if (lock.current || offline || thread.archived || question.trim() === "")
+    if (
+      lock.current !== undefined ||
+      offline ||
+      thread.archived ||
+      question.trim() === ""
+    )
       return
-    lock.current = true
     const id = newId()
     const asked = question.trim()
     const askedAt = Date.now()
     const controller = new AbortController()
     controllers.current.add(controller)
     const askId = crypto.randomUUID()
-    const asking = { controller, askId, stopped: false }
+    const asking: NonNullable<typeof running.current> = {
+      controller,
+      askId,
+      stopped: false,
+    }
     running.current = asking
-    setProposals({})
-    setSettings({})
+    lock.current = asking
     // Asking an earlier question again leaves what is being typed.
-    setInput(question === input ? "" : input)
+    if (question === input) setInput("")
     if (replaces !== undefined) dispatch({ type: "drop-turn", id: replaces })
     const show = (turn: TurnState) => dispatch({ type: "turn", id, turn })
     let turn: Extract<TurnState, { status: "running" }> = {
@@ -897,12 +930,13 @@ export function AskView() {
       askId
     )
     controllers.current.delete(controller)
+    clearTimeout(asking.giveUp)
     if (asking.stopped) {
       if (controller.signal.aborted || loaded.status !== "ready") return
       if (typed.current === asked) setInput("")
-    } else {
+    } else if (lock.current === asking) {
       running.current = undefined
-      lock.current = false
+      lock.current = undefined
     }
     if (controller.signal.aborted) return
     if (loaded.status === "ready") {
@@ -934,7 +968,7 @@ export function AskView() {
     if (
       seed === undefined ||
       // Another question has the floor: this was a stopped one, whose words are in the box again.
-      lock.current ||
+      lock.current !== undefined ||
       log.entries.some(
         (entry) => entry.type === "retry" && entry.request === seed.request
       )
@@ -966,11 +1000,14 @@ export function AskView() {
     if (running.current !== undefined) {
       const { controller, askId } = running.current
       running.current.stopped = true
-      setTimeout(() => controller.abort(), STOPPED_ANSWER_MS)
+      running.current.giveUp = setTimeout(
+        () => controller.abort(),
+        STOPPED_ANSWER_MS
+      )
       void stopAnswer(askId)
     }
     running.current = undefined
-    lock.current = false
+    lock.current = undefined
     setInput(latest.turn.question)
     dispatch({ type: "drop-turn", id: latest.id })
   }
@@ -981,7 +1018,7 @@ export function AskView() {
     for (const controller of controllers.current) controller.abort()
     controllers.current.clear()
     running.current = undefined
-    lock.current = false
+    lock.current = undefined
     setProposals({})
     setSettings({})
     setInput("")
@@ -996,42 +1033,46 @@ export function AskView() {
   }
   async function propose(index: number) {
     if (
-      lock.current ||
+      lock.current !== undefined ||
       latest?.turn.status !== "ready" ||
-      proposals[index] !== undefined
+      proposals[latest.id]?.[index] !== undefined
     )
       return
-    const followUp = actionableFollowUps(latest.turn.result)[index]
+    const { id, turn } = latest
+    const followUp = actionableFollowUps(turn.result)[index]
     if (followUp === undefined) return
-    lock.current = true
     const controller = new AbortController()
+    lock.current = controller
     controllers.current.add(controller)
-    setProposals((previous) => ({
-      ...previous,
-      [index]: { status: "proposing" },
-    }))
+    setProposals((states) =>
+      withCard(states, id, index, { status: "proposing" })
+    )
     const loaded = await submitFollowUp(followUp.intent, controller.signal)
     controllers.current.delete(controller)
     if (controller.signal.aborted) return
-    lock.current = false
-    setProposals((previous) => ({ ...previous, [index]: loaded }))
+    lock.current = undefined
+    setProposals((states) => withCard(states, id, index, loaded))
     recount()
   }
   async function sign(index: number, strength: AccessConfirm) {
-    if (lock.current || latest?.turn.status !== "ready") return
-    const ceremony = latest.turn.result.proposals?.[index]?.ceremony
+    if (lock.current !== undefined || latest?.turn.status !== "ready") return
+    const { id, turn } = latest
+    const ceremony = turn.result.proposals?.[index]?.ceremony
+    const before = settings[id]?.[index]?.status
     if (
       ceremony === undefined ||
       !signedOnCard(ceremony) ||
-      settings[index]?.status === "saved" ||
-      settings[index]?.status === "closed"
+      before === "saved" ||
+      before === "closed"
     )
       return
-    lock.current = true
-    setSettings((previous) => ({ ...previous, [index]: { status: "signing" } }))
+    const signing = {}
+    lock.current = signing
+    setSettings((states) => withCard(states, id, index, { status: "signing" }))
     const outcome = await signProposal(ceremony, strength)
-    lock.current = false
-    setSettings((previous) => ({ ...previous, [index]: outcome }))
+    // The chat may have moved to another conversation meanwhile, with a question of its own.
+    if (lock.current === signing) lock.current = undefined
+    setSettings((states) => withCard(states, id, index, outcome))
   }
 
   const chat: Chat = {
@@ -1070,8 +1111,10 @@ export function AskView() {
                 transcript={transcript}
                 input={input}
                 actions={{
-                  proposals,
-                  settings,
+                  proposals:
+                    latest === undefined ? {} : (proposals[latest.id] ?? {}),
+                  settings:
+                    latest === undefined ? {} : (settings[latest.id] ?? {}),
                   busy,
                   onPropose: (index) => void propose(index),
                   onSign: (index, strength) => void sign(index, strength),
