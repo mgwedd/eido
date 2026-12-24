@@ -71,8 +71,8 @@
       "const": "gate"
     },
     "confirm": {
-      "description": "`passkey` when this one is always signed, whatever its kind: it is what the owner had approved of an altered change (ADR 0024).",
-      "const": "passkey"
+      "description": "How the owner confirms this one: `tap` when a tap is enough (confirmFor), `passkey` when it is signed. What the owner had approved of an altered change is always signed (ADR 0024). The gate decides again when it is confirmed.",
+      "enum": ["tap", "passkey"]
     },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"

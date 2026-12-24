@@ -2518,6 +2518,31 @@ describe("phoneHandler: approvals", () => {
       return checked.value
     }
 
+    it("is offered by the list and by the prepared step only where it is enough", async () => {
+      const flag = { injection: { reasons: ["fence-tag"] } } as const
+      const steps = [
+        { id: waiting("things.complete_todo"), confirm: "tap" },
+        { id: waiting("things.complete_todo", flag), confirm: "tap" },
+        { id: waiting("email.archive"), confirm: "tap" },
+        { id: waiting("email.archive", flag), confirm: "passkey" },
+        { id: waiting("email.send"), confirm: "passkey" },
+      ]
+      const listed = validateGatePendingIntentList(
+        (await call("GET", "/approvals", { cookie })).body
+      )
+      if (!listed.ok) throw new Error(listed.errors.join("; "))
+      for (const { id, confirm } of steps) {
+        expect(
+          listed.value.intents.find((intent) => intent.id === id)?.confirm
+        ).toBe(confirm)
+        const step = validateGatePrepareApproval(
+          (await call("POST", `/approvals/${id}/nonce`, { cookie })).body
+        )
+        if (!step.ok) throw new Error(step.errors.join("; "))
+        expect(step.value.confirm).toBe(confirm)
+      }
+    })
+
     describe("on several at once (POST /intents/tap)", () => {
       it("approves them all and runs them one after another, in the order sent", async () => {
         const first = waiting("things.add_todo")

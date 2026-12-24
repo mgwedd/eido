@@ -2,7 +2,8 @@ import { validateIntent } from "@eido/schemas"
 import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
-import { isRemoteIntent, pendingIntents, putUpAgain } from "../intents"
+import { confirmWaiting } from "../decisions/run"
+import { isRemoteIntent, pendingIntents } from "../intents"
 
 type Summary = GatePendingIntentList["intents"][number]
 
@@ -66,7 +67,7 @@ function eventOf(payloadJson: string): Pick<Summary, "event"> {
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
  * what waits, when a new event would be, and the hash of each payload, which a tap on several names;
- * and, for any kind, that a remote assistant proposed it. Only the phone listener adds them: its
+ * and, for any kind, how it is confirmed and that a remote assistant proposed it. Only the phone listener adds them: its
  * session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
@@ -92,7 +93,11 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
       ...(isRemoteIntent(db, summary.id)
         ? { rationaleFrom: "gate" as const }
         : {}),
-      ...(putUpAgain(db, summary.id) ? { confirm: "passkey" as const } : {}),
+      confirm: confirmWaiting(db, {
+        id: summary.id,
+        kind: summary.kind,
+        flagged: summary.injection !== undefined,
+      }),
       ...(payload === undefined
         ? {}
         : {

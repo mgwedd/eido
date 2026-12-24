@@ -53,8 +53,8 @@
             "const": "gate"
           },
           "confirm": {
-            "description": "`passkey` when this one is always signed, whatever its kind (ADR 0024). Sent by the phone listener only.",
-            "const": "passkey"
+            "description": "How the owner confirms this one, as in GatePrepareApproval. Sent by the phone listener only.",
+            "enum": ["tap", "passkey"]
           },
           "title": {
             "type": "string",

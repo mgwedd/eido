@@ -22,9 +22,9 @@ import {
   expireClosed,
   intentHistory,
   intentSummary,
-  putUpAgain,
 } from "../intents"
 import type { EditResult } from "../intents"
+import { confirmWaiting } from "../decisions/run"
 import { proposeDraftDiscard } from "../draft-discard"
 import { resolveUnknownOutcome } from "../resolve-unknown"
 import { worstOutcome } from "../push-notify"
@@ -64,9 +64,11 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
           ...(card.gateRationale ? { rationaleFrom: "gate" as const } : {}),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
-    ...(putUpAgain(state.db, approval.intentId)
-      ? { confirm: "passkey" as const }
-      : {}),
+    confirm: confirmWaiting(state.db, {
+      id: approval.intentId,
+      kind: card.kind,
+      flagged: card.injection !== null,
+    }),
   }
   return { status: 200, body }
 }

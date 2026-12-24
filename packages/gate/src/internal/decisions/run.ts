@@ -43,6 +43,18 @@ export function confirmStep(
     : confirmStored(kind, step.injectionJson)
 }
 
+/** `confirmStep` as the phone reads it, for a waiting intent whose injection flag is parsed. */
+export function confirmWaiting(
+  db: DatabaseSync,
+  intent: { id: string; kind: unknown; flagged: boolean }
+): AccessConfirm {
+  return confirmStep(
+    db,
+    { id: intent.id, injectionJson: intent.flagged ? "flagged" : null },
+    intent.kind
+  )
+}
+
 /** Whether the owner tapped this exact step, and it is one a tap is enough for. */
 function tapped(
   db: DatabaseSync,
