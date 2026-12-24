@@ -31,30 +31,42 @@ enum ManifestFacts {
     /// Nil when the text is not a connection's rules.
     static func of(_ manifest: JSONValue) -> Set<String>? {
         guard let all = manifest.members, let operations = manifest["operations"]?.items,
-              let sign = manifest["auth"]?.members, let scopes = manifest["auth"]?["scopes"]?.strings,
-              let network = manifest["egress"]?.members, let hosts = manifest["egress"]?["hosts"]?.items
+              let sign = manifest["auth"]?.members, let network = manifest["egress"]?.members,
+              let places = Self.places(manifest)
         else { return nil }
         var facts: [String] = []
         for operation in operations {
             guard let name = operation["name"]?.string, let terms = operation.members else { return nil }
             facts.append(name)
-            for route in operation["routes"]?.items ?? [] {
-                guard let method = route["method"]?.string, let host = route["host"]?.string,
-                      let path = route["pathPattern"]?.string else { return nil }
-                facts.append("\(name): \(method) \(host)\(path)")
-            }
             facts += lines("\(name): ", terms, without: ["name", "routes"])
         }
+        facts += lines("network: ", network, without: ["hosts"])
+        facts += lines("sign-in: ", sign, without: ["scopes"])
+        facts += lines("", all, without: ["operations", "auth", "egress", "name", "version", "description"])
+        return Set(facts.flatMap(parts)).union(places)
+    }
+
+    /// Where the rules let a connection go and what it signs in for: its network hosts, its sign-in
+    /// scopes and each tool's own routes, in that order. Nil when the text is not a connection's rules.
+    static func places(_ manifest: JSONValue) -> [String]? {
+        guard let operations = manifest["operations"]?.items, let scopes = manifest["auth"]?["scopes"]?.strings,
+              let hosts = manifest["egress"]?["hosts"]?.items else { return nil }
+        var facts: [String] = []
         for entry in hosts {
             guard let host = entry["host"]?.string, let methods = entry["methods"]?.strings,
                   let prefixes = entry["pathPrefixes"]?.strings else { return nil }
             facts += prefixes.map { "network: \(methods.joined(separator: ", ")) \(host)\($0) and below" }
         }
-        facts += lines("network: ", network, without: ["hosts"])
         facts += scopes.map { "sign-in: \($0)" }
-        facts += lines("sign-in: ", sign, without: ["scopes"])
-        facts += lines("", all, without: ["operations", "auth", "egress", "name", "version", "description"])
-        return Set(facts.flatMap(parts))
+        for operation in operations {
+            guard let name = operation["name"]?.string else { return nil }
+            for route in operation["routes"]?.items ?? [] {
+                guard let method = route["method"]?.string, let host = route["host"]?.string,
+                      let path = route["pathPattern"]?.string else { return nil }
+                facts.append("\(name): \(method) \(host)\(path)")
+            }
+        }
+        return facts.flatMap(parts)
     }
 
     private static func lines(_ prefix: String, _ members: [String: JSONValue], without skipped: [String]) -> [String] {

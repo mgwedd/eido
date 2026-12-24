@@ -12,7 +12,7 @@ struct ConnectionReviewView: View {
 
     /// One row on the line, with the line above and below it.
     private struct Row: Identifiable {
-        enum Kind: Equatable { case kept, new, gone }
+        enum Kind: Equatable { case kept, new, gone, place }
         let kind: Kind
         let line: ChangeLine
         var id: String { "\(kind) \(line.id)" }
@@ -20,7 +20,7 @@ struct ConnectionReviewView: View {
         var state: FlowState {
             switch kind {
             case .kept: .done
-            case .new: .waiting
+            case .new, .place: .waiting
             case .gone: .stopped
             }
         }
@@ -40,12 +40,22 @@ struct ConnectionReviewView: View {
             if review.new.isEmpty && review.gone.isEmpty {
                 Text("What it can do is the same. An address or a limit it uses changed.").foregroundStyle(Palette.secondary)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    flow(row, above: index == 0 ? nil : rows[index - 1].state, isLast: index == rows.count - 1)
-                }
+            list(rows)
+            if !review.places.isEmpty {
+                Text("Where it can go and what it signs in for, once you allow this")
+                    .foregroundStyle(Palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                list(review.places.map { Row(kind: .place, line: $0) })
             }
             buttons
+        }
+    }
+
+    private func list(_ rows: [Row]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                flow(row, above: index == 0 ? nil : rows[index - 1].state, isLast: index == rows.count - 1)
+            }
         }
     }
 
@@ -60,7 +70,7 @@ struct ConnectionReviewView: View {
         } content: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: row.line.title)
-                    .foregroundStyle(row.kind == .kept ? Palette.ink : row.state.color)
+                    .foregroundStyle(row.kind == .kept || row.kind == .place ? Palette.ink : row.state.color)
                 if let note = Self.note(row) {
                     Text(verbatim: note).font(.subheadline).foregroundStyle(Palette.secondary)
                 }
@@ -72,7 +82,7 @@ struct ConnectionReviewView: View {
     /// "New. Changes things, asks you first".
     private static func note(_ row: Row) -> String? {
         let mark = switch row.kind {
-        case .kept: ""
+        case .kept, .place: ""
         case .new: "New"
         case .gone: "No longer"
         }
