@@ -157,6 +157,8 @@ struct ActivityIssue: Equatable, Sendable {
             Reason(text: "The conversation switched between iMessage and SMS after you approved this, so nothing was sent. Ask for it again.")
         case "sender_changed":
             Reason(text: "The account it sends from changed since you approved it, so nothing was sent. Ask for it again.")
+        case "bad_recipient":
+            Reason(text: "One of the people it goes to was not a single email address, so nothing was sent. Ask for it again.")
         case "undelivered":
             Reason(text: "Messages tried to send it and could not deliver it. Try again in Messages.")
         case "unknown_script", "unknown_op":

@@ -44,6 +44,7 @@ jobs:
           command -v xcodegen || brew install xcodegen
           xcodegen
       - name: Build
+        id: build
         run: |
           set -o pipefail
           xcodebuild build-for-testing \
@@ -52,13 +53,26 @@ jobs:
             -derivedDataPath build/derived CODE_SIGN_IDENTITY=- -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
             | tee build.log | grep -E "error:|warning: .*\.swift|\*\* " || { tail -60 build.log; exit 1; }
       - name: Test
+        timeout-minutes: 15
         run: |
           set -o pipefail
           xcodebuild test-without-building \
-            -project Eido.xcodeproj -scheme Eido \
+            -project Eido.xcodeproj -scheme Eido -only-testing:EidoTests \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -derivedDataPath build/derived CODE_SIGN_IDENTITY=- 2>&1 \
+            | tee test.log | grep -E "error:|failed|✘|\*\* |Executed|Test run" || { tail -80 test.log; exit 1; }
+      - name: Walk through the demo
+        # A failed unit test should not hide how the screens look.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 35
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project Eido.xcodeproj -scheme Eido -only-testing:EidoUITests \
+            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 480 \
             -derivedDataPath build/derived -resultBundlePath build/Eido.xcresult CODE_SIGN_IDENTITY=- 2>&1 \
-            | tee test.log | grep -E "error:|failed|✘|AUDIT|\*\* |Executed|Test run" || { tail -80 test.log; exit 1; }
+            | tee ui.log | grep -E "error:|failed|passed|AUDIT|\*\* |Executed" || { tail -80 ui.log; exit 1; }
       - name: Gather the pictures
         if: ${{ !cancelled() }}
         run: |
