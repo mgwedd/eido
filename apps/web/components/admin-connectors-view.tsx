@@ -43,7 +43,7 @@ import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import { AdminSecretField } from "@/components/admin-secret-field"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
 import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
-import { DriftReview } from "@/components/connector-drift-review"
+import { DriftReview, UpdateReview } from "@/components/connector-drift-review"
 import { TierChip, useAdmin } from "@/components/admin-step-up"
 import {
   APPLE,
@@ -73,6 +73,7 @@ import { connectorProblem, failureWhy } from "@/lib/connector-problem"
 import {
   connectionStatus,
   connectorAnchor,
+  awaitsUpdate,
   disabledByDrift,
   displayName,
   isSetUp,
@@ -287,10 +288,17 @@ function Drift({
   onRepinned: () => void
 }) {
   const drifted = connectors.find((c) => c !== undefined && disabledByDrift(c))
+  const updatable = connectors.find((c) => c !== undefined && awaitsUpdate(c))
   return drifted !== undefined && disabledByDrift(drifted) ? (
     <DriftReview
       key={drifted.name}
       connector={drifted}
+      onRepinned={onRepinned}
+    />
+  ) : updatable !== undefined && awaitsUpdate(updatable) ? (
+    <UpdateReview
+      key={updatable.name}
+      connector={updatable}
       onRepinned={onRepinned}
     />
   ) : null

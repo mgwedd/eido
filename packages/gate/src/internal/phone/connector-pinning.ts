@@ -1,12 +1,14 @@
 import { validateGateRepinRequest } from "@eido/schemas"
 import type { GateConnectorSettings, GateRepinResult } from "@eido/schemas"
+import { plainAddress } from "../assistant/email-rules"
+import { PROTON_CONNECTOR } from "../bridge/config"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { getConnectorHealth } from "../connector-health"
 import { getConnectorState } from "../connectors"
 import { MessagesReaderError } from "../messages/reader-client"
 import type { MessagesReader } from "../messages/reader-client"
-import { applyRepin, prepareRepin } from "../repin"
+import { applyRepin, pinUpdate, prepareRepin } from "../repin"
 import type { RepinRefusal } from "../repin"
 import type { Clock } from "../sessions"
 import { storedCredentials } from "../stored-credentials"
@@ -55,6 +57,7 @@ export async function connectorSettings(
     getConnectorHealth(state.db).map((connector) => [connector.name, connector])
   )
   const stored = await storedCredentials(state.vault)
+  const protonAddress = plainAddress(state.bridge?.address ?? "")
   const connectors: GateConnectorSettings["connectors"] = state.db
     .prepare(
       "SELECT name, pinned_at, manifest_hash, last_success_at, account_email FROM connectors ORDER BY name"
@@ -68,6 +71,7 @@ export async function connectorSettings(
         throw new Error("stored connector state is incomplete")
       }
       const credentialStored = stored.connectors.get(name)
+      const update = pinUpdate(state.db, name, reviewedManifest(state, name))
       return {
         name,
         enabled: pinned.enabled,
@@ -92,7 +96,9 @@ export async function connectorSettings(
         ...(typeof row["account_email"] === "string" &&
         row["account_email"].length > 0
           ? { accountEmail: row["account_email"] }
-          : {}),
+          : name === PROTON_CONNECTOR && protonAddress !== undefined
+            ? { accountEmail: protonAddress }
+            : {}),
         ...(name === "gmail"
           ? {
               clientIdConfigured: state.google?.clientIds.gmail !== undefined,
@@ -102,6 +108,7 @@ export async function connectorSettings(
                 clientIdConfigured: state.google?.clientIds.drive !== undefined,
               }
             : {}),
+        ...(update === undefined ? {} : { update }),
         ...(pinned.drift === null || pinned.enabled
           ? {}
           : {
@@ -144,7 +151,7 @@ export async function connectorSettings(
 
 const REPIN_REFUSALS = {
   not_found: [404, "not_found", "no such connector"],
-  not_drifted: [409, "unavailable", "the connector is not disabled for drift"],
+  not_drifted: [409, "unavailable", "there is nothing new to review"],
   no_reviewed_manifest: [
     409,
     "unavailable",

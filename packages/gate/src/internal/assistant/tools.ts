@@ -11,15 +11,16 @@ import {
 } from "@eido/schemas"
 import type { AssistantSurface, GateThingsTodoItem } from "@eido/schemas"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
+import { PROTON_CONNECTOR } from "../bridge/config"
 import { getConnectorHealth } from "../connector-health"
-import type { Handler, Reply } from "../http"
+import { GMAIL_CONNECTOR } from "../gmail-writers"
+import type { Reply } from "../http"
 import {
   intentStatus,
   pendingIntents,
   propose,
   remoteIntentStatus,
 } from "../intents"
-import type { Policy } from "../policy"
 import { isDeterministicSensitive } from "../sensitivity"
 import { THINGS_CONNECTOR } from "../things/things-routes"
 import {
@@ -35,10 +36,10 @@ import {
 } from "./args"
 import type { Args } from "./args"
 import { ASK_LOCAL_PER_HOUR, askLocal, QUESTION_MAX } from "./answers"
-import type { WithheldReason } from "./answers"
+import { EMAIL_INPUT_SCHEMA, EMAIL_PER_HOUR, proposeEmail } from "./email"
 import { REPLY_TRACKING_MAX_LIMIT, replyTracking } from "./replies"
+import type { AssistantContext, ProposalApproval, ToolResult } from "./types"
 import { MAX_PENDING_ASKS } from "./work"
-import type { AssistantWork } from "./work"
 
 // The remote assistant connector's tools (#1186, ADR 0018), each in the narrowest shape its
 // surface allows. Reads go through the gate's own data-plane handler, in process, so every
@@ -47,10 +48,8 @@ import type { AssistantWork } from "./work"
 // owner's signed approval, unless the owner signed `policy` for that tool in the assistant access
 // table (ADR 0019): then the kind's own tier decides, and an auto intent runs as it would for
 // eido itself. A Things proposal tool may also be signed `auto`, which runs its changes without
-// the passkey. Every floor (Apple writes, deletes, sends) still asks for it.
-
-/** How a proposal tool's proposals are approved (ADR 0019); `each` unless the owner signed another. */
-export type ProposalApproval = "each" | "policy" | "auto"
+// the passkey. Every floor (Apple writes, deletes, sends) still asks for it, except that the
+// owner's signed email rules may let one email go (decision 9, email-rules.ts).
 
 /** Where a tool sits on the owner's access screen. */
 export type ToolGroup =
@@ -62,26 +61,7 @@ export type ToolGroup =
  */
 export type ToolSensitivity = "low" | "sensitive"
 
-export type AssistantContext = {
-  db: DatabaseSync
-  policy: Policy
-  /** The gate's data-plane handler; reads are synthetic GETs against it. */
-  dataPlane: Handler
-  notifyPending?: () => void
-  /** Runs an approved intent; an auto intent proposed under `policy` runs through it. */
-  execute?: (id: string) => Promise<unknown>
-  /** This call's approval mode, from the signed access table; `each` when absent. */
-  approval?: ProposalApproval
-  /** The work channel to core (#1337); absent, a tool that needs core fails. */
-  work?: AssistantWork
-  now: () => number
-}
-
-export type ToolResult =
-  | { outcome: "ok"; value: Record<string, unknown> }
-  | { outcome: "refused" | "failed"; message: string }
-  /** The remote client sees one fixed text; the reason goes only to the local audit. */
-  | { outcome: "withheld"; reason: WithheldReason }
+export type { AssistantContext, ProposalApproval, ToolResult }
 
 export type AssistantTool = {
   name: string
@@ -95,9 +75,9 @@ export type AssistantTool = {
   /**
    * The eido connector the tool reads or writes through. While that connector is not on (never
    * set up, or disabled), the tool is not offered: every call would fail, and a proposal could
-   * never run.
+   * never run. A tool that names several needs one of them.
    */
-  connector?: string
+  connector?: string | readonly string[]
   /** Calls per hour for this tool, on top of the server's limit across all tools. */
   perHour?: number
   /** Calls of this tool that may run at once; one more is refused as busy. */
@@ -108,6 +88,8 @@ export type AssistantTool = {
    * `description` leaves it out. Apple writes always wait, and say so themselves.
    */
   followsPolicy?: true
+  /** The tool proposes emails: its approval mode is `each` or `rules`, and nothing else. */
+  emailRules?: true
   run: (args: Args, context: AssistantContext) => Promise<ToolResult>
 }
 
@@ -178,7 +160,7 @@ export function connectorStates(
   const known = new Set(states.map((state) => state.name))
   const used = new Set(
     ASSISTANT_TOOLS.flatMap((tool) =>
-      tool.connector === undefined ? [] : [tool.connector]
+      tool.connector === undefined ? [] : tool.connector
     )
   )
   for (const name of [...used].sort())
@@ -195,8 +177,12 @@ const POLICY_SENTENCE =
 const AUTO_SENTENCE =
   "The owner let this tool run without asking: a change runs at once without their passkey, unless eido holds it for their approval (for example more than 20 such changes in an hour, or a kind of change their permissions keep on approval). The answer says which happened."
 
+const RULES_SENTENCE =
+  "The owner has rules for which emails go at once without their passkey; any other waits for their approval with it in eido. The answer says which happened, and an email that waits is not a mistake to work around."
+
 const APPROVAL_SENTENCES: Readonly<Record<ProposalApproval, string>> = {
   each: EACH_SENTENCE,
+  rules: RULES_SENTENCE,
   policy: POLICY_SENTENCE,
   auto: AUTO_SENTENCE,
 }
@@ -206,7 +192,8 @@ export function advertisedDescription(
   tool: AssistantTool,
   approval: ProposalApproval
 ): string {
-  if (tool.followsPolicy !== true) return tool.description
+  if (tool.followsPolicy !== true && tool.emailRules !== true)
+    return tool.description
   return `${tool.description} ${APPROVAL_SENTENCES[approval]}`
 }
 
@@ -701,7 +688,11 @@ async function proposal(
     intent: { kind, args: intentArgs },
     origin: "reactive",
     remote: true,
-    remoteApproval: context.approval ?? "each",
+    // Email rules are for emails alone (email.ts).
+    remoteApproval:
+      context.approval === undefined || context.approval === "rules"
+        ? "each"
+        : context.approval,
     rationale: REMOTE_RATIONALE,
   })
   if (!result.ok)
@@ -1321,6 +1312,26 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         },
       }
     },
+  },
+  {
+    name: "propose_email",
+    surface: "email",
+    connector: [GMAIL_CONNECTOR, PROTON_CONNECTOR],
+    group: "proposals",
+    sensitivity: "sensitive",
+    title: "Propose an email",
+    description:
+      "Propose a new plain-text email from the owner's own account. In eido they see the account, every recipient, the subject and the whole text, and can change any of it. No attachments, and no replies in a thread. Write it as the owner. proposal_status says whether it was sent.",
+    inputSchema: EMAIL_INPUT_SCHEMA,
+    readOnly: false,
+    emailRules: true,
+    perHour: EMAIL_PER_HOUR,
+    maxParallel: 1,
+    run: (args, context) =>
+      proposeEmail(args, context, {
+        rationale: REMOTE_RATIONALE,
+        finishes: withinPolicyWait,
+      }),
   },
   {
     name: "propose_things_todo",

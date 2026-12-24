@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import type { EditField } from "../lib/queue/edit"
 import { loadChoices, shownOptions } from "../lib/queue/edit-choices"
+import {
+  DRIVE_ACCOUNT,
+  GMAIL_ACCOUNT,
+  GMAIL_OFF,
+  PROTON_ACCOUNT,
+  PROTON_NAMELESS,
+} from "./fixtures/edit-choices"
 
 const CALENDAR: EditField = {
   key: "calendarId",
@@ -23,6 +30,14 @@ const FOLDER: EditField = {
   source: "folders",
   root: "notes",
   initial: "projects",
+}
+
+const FROM: EditField = {
+  key: "from",
+  label: "From",
+  type: "choice",
+  source: "mailAccounts",
+  initial: "gmail:owner@example.invalid",
 }
 
 const TARGETS = {
@@ -102,6 +117,45 @@ describe("loadChoices", () => {
     expect(requested).toEqual(["/api/core/files/folders?root=notes"])
   })
 
+  test("lists the mail accounts that are on and have an address, from the gate", async () => {
+    stub(
+      answer(200, {
+        connectors: [GMAIL_ACCOUNT, DRIVE_ACCOUNT, PROTON_ACCOUNT],
+      })
+    )
+    expect(await loadChoices(FROM, new AbortController().signal)).toEqual({
+      status: "ready",
+      truncated: false,
+      options: [
+        {
+          value: "gmail:owner@example.invalid",
+          label: "owner@example.invalid (Gmail)",
+        },
+        {
+          value: "proton-mail:owner@proton.example.invalid",
+          label: "owner@proton.example.invalid (Proton Mail)",
+        },
+      ],
+    })
+    expect(requested).toEqual(["/api/gate/connector-settings"])
+  })
+
+  test("leaves out a mail connector that is off or has no known address", async () => {
+    stub(answer(200, { connectors: [GMAIL_OFF, PROTON_NAMELESS] }))
+    expect(await loadChoices(FROM, new AbortController().signal)).toEqual({
+      status: "ready",
+      truncated: false,
+      options: [],
+    })
+  })
+
+  test("is an error when the gate does not list its connectors", async () => {
+    stub(answer(503, {}))
+    expect(await loadChoices(FROM, new AbortController().signal)).toEqual({
+      status: "error",
+    })
+  })
+
   test("encodes the root id in the query", async () => {
     stub(answer(200, { folders: [], truncated: false }))
     await loadChoices(
@@ -144,6 +198,15 @@ describe("shownOptions", () => {
     expect(shownOptions(CALENDAR, ready(["cal-work"]))).toEqual([
       { value: "cal-home", label: "Current calendar" },
       { value: "cal-work", label: "CAL-WORK" },
+    ])
+  })
+
+  test("a current account the gate does not list keeps its address", () => {
+    expect(shownOptions(FROM, { status: "error" })).toEqual([
+      {
+        value: "gmail:owner@example.invalid",
+        label: "owner@example.invalid (Gmail)",
+      },
     ])
   })
 

@@ -64,6 +64,11 @@ const messageSend: Route = {
   method: "POST",
   pathPattern: WRITE_PATHS.messageSend,
 }
+const draftCreate: Route = {
+  host: GMAIL_HOST,
+  method: "POST",
+  pathPattern: WRITE_PATHS.drafts,
+}
 
 // Sync's reads are pinned under the read verb they serve, so the proxy allows only these paths.
 const OPERATIONS: readonly Op[] = [
@@ -76,11 +81,11 @@ const OPERATIONS: readonly Op[] = [
   read("mail_get", [get(READ_PATHS.message)]),
   // Attachments arrive inside the raw message, so this verb has no route of its own.
   read("attachment_text", []),
-  write("draft_create", "email.draft", "reversible", "auto"),
+  write("draft_create", "email.draft", "reversible", "auto", [draftCreate]),
   write("label", "email.label", "reversible", "auto", [batchModify]),
   write("archive", "email.archive", "reversible", "auto", [batchModify]),
   write("mark_read", "email.markRead", "reversible", "auto", [batchModify]),
-  write("send", "email.send", "irreversible", "approval"),
+  write("send", "email.send", "irreversible", "approval", [messageSend]),
   write("reply", "email.reply", "irreversible", "approval", [messageSend]),
   write("forward", "email.forward", "irreversible", "approval", [messageSend]),
   write("trash", "email.trash", "reversible", "approval", [batchModify]),
@@ -92,7 +97,7 @@ const OPERATIONS: readonly Op[] = [
 export function gmailManifest(config: GmailConfig): ConnectorManifest {
   return {
     name: GMAIL_CONNECTOR,
-    version: 2,
+    version: 3,
     description:
       "Gmail through the Gmail REST API: core reads through the gate's egress proxy and proposes intents; the gate's executor writes.",
     auth: { type: "oauth2", scopes: [SCOPE_READONLY, SCOPE_MODIFY] },

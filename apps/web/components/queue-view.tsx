@@ -716,7 +716,7 @@ function ApprovalCard({
             id={`card-${intent.id}`}
             ref={heading}
             tabIndex={-1}
-            className="text-lg font-semibold outline-none"
+            className="min-w-0 text-lg font-semibold break-words outline-none"
           >
             {confirmData
               ? `Confirm ${confirmData.documentTitle ? `${confirmData.documentTitle} ` : ""}${formatFieldLabel(confirmData.field)}`
@@ -865,7 +865,11 @@ function ApprovalCard({
           <QueueContextUsed documentIds={card.prepared.documentIds} />
         ) : null}
         {card.status === "ready" && card.prepared.rationale ? (
-          <ModelNote id={`note-${intent.id}`} note={card.prepared.rationale} />
+          <ModelNote
+            id={`note-${intent.id}`}
+            note={card.prepared.rationale}
+            from={card.prepared.rationaleFrom}
+          />
         ) : null}
         <ItemFooter className="flex-wrap text-xs text-muted-foreground">
           <span>{waiting}</span>
@@ -1173,13 +1177,13 @@ function QueueView({ initialId }: { initialId?: string }) {
       : undefined
 
   const decided = (
-    id: string,
+    { id, kind }: PendingIntent,
     text: string,
     execution?: GateDecisionResult["execution"]
   ) => {
     refocus.current = true
     // An approval whose write did not run says so instead of "Approved".
-    const banner = queueBanner(execution)
+    const banner = queueBanner(execution, kind)
     setNotRun(banner)
     setMessage(
       banner
@@ -1330,9 +1334,7 @@ function QueueView({ initialId }: { initialId?: string }) {
             now={now}
             todos={todos}
             passkeyEnrolled={passkeyEnrolled !== false}
-            onDecided={(text, execution) =>
-              decided(selected.id, text, execution)
-            }
+            onDecided={(text, execution) => decided(selected, text, execution)}
             onReplaced={replaced}
             onSkip={intents.length > 1 ? () => skip(selected.id) : undefined}
             onHeld={setDeciding}

@@ -1,7 +1,12 @@
 import MailComposer from "nodemailer/lib/mail-composer"
 import { validateIntent } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
-import { BRIDGE_DESTINATIONS, bridgeDestinationFor } from "../executor"
+import {
+  BRIDGE_DESTINATIONS,
+  bridgeDestinationFor,
+  WriteRefusedError,
+} from "../executor"
+import { sentFromApproved } from "../mail-send"
 import type {
   UpstreamResult,
   UpstreamWriter,
@@ -232,6 +237,8 @@ async function run(
       return draft(bridge, intent)
     case "email.send": {
       const args = intent.args
+      if (!sentFromApproved(intent.from, bridge.identity))
+        throw new WriteRefusedError("sender_changed")
       const draftRef =
         args.draftId === undefined
           ? undefined

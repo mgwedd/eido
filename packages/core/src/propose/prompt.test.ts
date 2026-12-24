@@ -189,6 +189,15 @@ describe("replySchemaFor", () => {
     ])
   })
 
+  test("never offers the model the sending address", () => {
+    const branches = replySchemaFor(["email.send"]).oneOf ?? []
+    const [email] = branches[0]?.properties?.["intents"]?.items?.oneOf ?? []
+    expect(email?.properties?.["kind"]?.const).toBe("email.send")
+    expect(email?.properties?.["args"]).toBeDefined()
+    expect(email?.properties?.["from"]).toBeUndefined()
+    expect(email?.properties?.["recipientDomains"]).toBeUndefined()
+  })
+
   test("with no kind offered only a none reply remains", () => {
     const branches = replySchemaFor([]).oneOf ?? []
     expect(branches.map((b) => b.properties?.["result"]?.const)).toEqual([

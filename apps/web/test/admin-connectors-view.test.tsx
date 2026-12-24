@@ -604,6 +604,24 @@ describe("connected or not (#1393)", () => {
     expect(passwords(simplefinCard)).toBe(0)
   })
 
+  it("offers a newer setup beside a connector that works", async () => {
+    stubGate([
+      {
+        ...simplefin,
+        update: {
+          manifestHash: "e".repeat(64),
+          added: ["simplefin.extra"],
+          removed: [],
+        },
+      },
+    ])
+    await render()
+    const simplefinCard = card("SimpleFIN")
+    expect(simplefinCard.textContent).toContain("Connected")
+    expect(simplefinCard.textContent).toContain("+ simplefin.extra")
+    expect(button(simplefinCard, "Review and approve")).toBeTruthy()
+  })
+
   it("reads the list again after the re-pin, so the card turns Connected", async () => {
     repin.mockResolvedValueOnce({ ok: true })
     let pinned = false

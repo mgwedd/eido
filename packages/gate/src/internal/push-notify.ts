@@ -30,7 +30,7 @@ export type PushOptions = {
   /**
    * The native app's APNs sender (#1176). When set, every event that goes to a Web Push
    * subscription also goes to each registered device token, under the same window, expiry and
-   * no-retry rules. APNs sends no probes: a probe's receipt comes from a service worker.
+   * retry rules. APNs sends no probes: a probe's receipt comes from a service worker.
    */
   apns?: ApnsSender
 }
@@ -39,6 +39,15 @@ export type PushOptions = {
 const PROBE_TTL_SECONDS = 60
 /** An alert waits at the push service this long for a phone with no signal or no power. */
 const ALERT_TTL_SECONDS = 12 * 60 * 60
+/**
+ * How long to wait before an alert that reached no push service is sent again, by how often it
+ * was tried; the last one repeats. The Mac is usually offline then: on a plane, or just awake.
+ */
+const RETRY_MS = [60_000, 2 * 60_000, 5 * 60_000, 15 * 60_000] as const
+
+function retryDelay(tries: number): number {
+  return RETRY_MS[Math.min(tries, RETRY_MS.length - 1)] ?? 15 * 60_000
+}
 
 /** What an alert is about. A newer alert of one type replaces an undelivered older one. */
 type AlertType = "pending" | "recovery" | "execution" | "connector"
@@ -122,6 +131,19 @@ export type Delivery = {
   status?: number
 }
 
+/** Whether the same send may work later: no answer, a busy push service, or one in trouble. */
+function mayWorkLater(delivery: Delivery): boolean {
+  return (
+    delivery.outcome === "failed" &&
+    (delivery.status === undefined ||
+      delivery.status === 429 ||
+      delivery.status >= 500)
+  )
+}
+
+/** What one alert came to: a push service took it, none did but one may later, or none will. */
+type AlertResult = "taken" | "later" | "nobody"
+
 /**
  * The audit action's tail for a send: the outcome, then the push service's status ("error" when
  * it did not answer). The row hash covers it, so the status cannot be edited afterwards, and a
@@ -167,6 +189,18 @@ export function createPushNotifier(options: PushOptions) {
   let sending = false
   // The last alert of each type that is sent once per window, however many events ask for it.
   const lastAlert = new Map<AlertType, { at: number; need: number }>()
+  // The one alert of each type that reached no push service and is sent again until one takes it.
+  // Waiting approvals are not here: `push_state` holds theirs, so it also survives a restart.
+  type Undelivered = {
+    need: number
+    until: number
+    tries: number
+    send: () => Promise<AlertResult>
+    timer?: ReturnType<typeof setTimeout>
+  }
+  const undelivered = new Map<AlertType, Undelivered>()
+  // How often in a row the waiting approvals' push reached no push service.
+  let pendingTries = 0
 
   function dueAt(): number | undefined {
     const value = options.db
@@ -189,6 +223,12 @@ export function createPushNotifier(options: PushOptions) {
     timer.unref()
   }
 
+  function setDue(at: number): void {
+    options.db
+      .prepare("UPDATE push_state SET due_at = ? WHERE singleton = 1")
+      .run(at)
+  }
+
   function notifyPending(): void {
     if (closed) return
     atomically(options.db, () => {
@@ -197,14 +237,14 @@ export function createPushNotifier(options: PushOptions) {
           "SELECT due_at, last_attempt_at FROM push_state WHERE singleton = 1"
         )
         .get()
-      if (row?.["due_at"] !== null) return
+      if (row === undefined) return
+      const due = typeof row["due_at"] === "number" ? row["due_at"] : undefined
       const last =
-        typeof row?.["last_attempt_at"] === "number"
-          ? row["last_attempt_at"]
-          : 0
-      options.db
-        .prepare("UPDATE push_state SET due_at = ? WHERE singleton = 1")
-        .run(Math.max(now() + windowMs, last + windowMs))
+        typeof row["last_attempt_at"] === "number" ? row["last_attempt_at"] : 0
+      const next = Math.max(now() + windowMs, last + windowMs)
+      // A push already due sooner covers this one too; a later one is a retry, which it overtakes.
+      if (due !== undefined && due <= next) return
+      setDue(next)
     })
     schedule()
   }
@@ -263,8 +303,7 @@ export function createPushNotifier(options: PushOptions) {
 
   /**
    * Sends one event to one APNs device token. A 410, or a 400 `BadDeviceToken`, removes the
-   * token (audited, `system`); any other answer or none is `failed`, retried only by the next
-   * event, as for Web Push. The payload is the id-and-category one and never anything else: `id`
+   * token (audited, `system`); any other answer or none is `failed`, as for Web Push. The payload is the id-and-category one and never anything else: `id`
    * is the pending approval's id for `approval_waiting`, a fresh one for the other events.
    */
   async function deliverApns(
@@ -313,15 +352,15 @@ export function createPushNotifier(options: PushOptions) {
 
   /**
    * Sends one alert to every verified subscription and every device token. `detail` is what the
-   * payload says, hashed into each Web Push audit row. Answers whether any push service took it.
+   * payload says, hashed into each Web Push audit row.
    */
   async function alert(
     type: AlertType,
     payload: string,
     detail: Record<string, string | number>,
     apnsId: string = randomUUID()
-  ): Promise<boolean> {
-    if (closed) return false
+  ): Promise<AlertResult> {
+    if (closed) return "nobody"
     const current = now()
     const deliveries: Delivery[] = []
     const subscriptions = pushSubscriptions(options.db)
@@ -357,7 +396,53 @@ export function createPushNotifier(options: PushOptions) {
         deliveries.push(
           await deliverApns(target, APNS_CATEGORY[type], apnsId, current, type)
         )
-    return deliveries.some((delivery) => delivery.outcome === "sent")
+    if (deliveries.some((delivery) => delivery.outcome === "sent"))
+      return "taken"
+    return deliveries.some(mayWorkLater) ? "later" : "nobody"
+  }
+
+  /**
+   * Sends an alert, and when it reached no push service but may later, again after a while, for
+   * as long as a push service would have kept it for the phone. One of each type waits: the one
+   * that needs the owner most, then the newest, as on the phone. Answers whether it was taken.
+   */
+  async function alertUntilTaken(
+    type: AlertType,
+    need: number,
+    send: () => Promise<AlertResult>
+  ): Promise<boolean> {
+    const result = await send()
+    const held = undelivered.get(type)
+    if (result === "nobody" || (held !== undefined && held.need > need))
+      return result === "taken"
+    clearTimeout(held?.timer)
+    undelivered.delete(type)
+    if (result === "later" && !closed) {
+      const next: Undelivered = {
+        need,
+        until: now() + ALERT_TTL_SECONDS * 1000,
+        tries: 0,
+        send,
+      }
+      undelivered.set(type, next)
+      sendLater(type, next)
+    }
+    return result === "taken"
+  }
+
+  function sendLater(type: AlertType, held: Undelivered): void {
+    held.timer = setTimeout(() => {
+      void (async () => {
+        const result =
+          now() < held.until
+            ? await held.send().catch(() => "later" as const)
+            : "nobody"
+        if (closed || undelivered.get(type) !== held) return
+        if (result === "later") sendLater(type, held)
+        else undelivered.delete(type)
+      })()
+    }, retryDelay(held.tries++))
+    held.timer.unref()
   }
 
   /**
@@ -392,11 +477,15 @@ export function createPushNotifier(options: PushOptions) {
    * owner must see it inside the delay. The payload says only that, never why.
    */
   async function notifyRecovery(): Promise<void> {
-    await alert("recovery", recoveryPayload(), { recovery: "started" })
+    await alertUntilTaken("recovery", 0, () =>
+      alert("recovery", recoveryPayload(), { recovery: "started" })
+    )
   }
 
   const alertExecution = (outcome: ExecutionNotRun): Promise<boolean> =>
-    alert("execution", executionPayload(outcome), { execution: outcome })
+    alertUntilTaken("execution", NEED[outcome], () =>
+      alert("execution", executionPayload(outcome), { execution: outcome })
+    )
 
   /**
    * Alerts the owner at once that a write they approved did not run (#952). Not coalesced: the
@@ -424,7 +513,9 @@ export function createPushNotifier(options: PushOptions) {
    */
   async function notifyConnectorStopped(): Promise<void> {
     await alertOncePerWindow("connector", 0, () =>
-      alert("connector", connectorStoppedPayload(), { connector: "stopped" })
+      alertUntilTaken("connector", 0, () =>
+        alert("connector", connectorStoppedPayload(), { connector: "stopped" })
+      )
     )
   }
 
@@ -488,9 +579,20 @@ export function createPushNotifier(options: PushOptions) {
     sending = true
     try {
       const newest = newestPendingId(options.db)
-      if (newest === undefined) return true
       const count = pendingCount(options.db)
-      await alert("pending", pushPayload(count), { pending: count }, newest)
+      const result =
+        newest === undefined
+          ? "nobody"
+          : await alert(
+              "pending",
+              pushPayload(count),
+              { pending: count },
+              newest
+            )
+      if (result !== "later") pendingTries = 0
+      else if (dueAt() === undefined)
+        // Sent again with the count of that moment, or not at all when nothing waits any more.
+        setDue(now() + Math.max(windowMs, retryDelay(pendingTries++)))
       return true
     } finally {
       sending = false
@@ -510,6 +612,8 @@ export function createPushNotifier(options: PushOptions) {
     close: () => {
       closed = true
       if (timer !== undefined) clearTimeout(timer)
+      for (const held of undelivered.values()) clearTimeout(held.timer)
+      undelivered.clear()
       options.apns?.close()
     },
   }

@@ -429,6 +429,47 @@ test("a drift-disabled connector lists added and removed tools and reads unlike 
   )
 })
 
+test("a newer setup is shown on a connector that keeps working, and signed as what it allows", async () => {
+  const update = {
+    manifestHash: "e".repeat(64),
+    added: ["send: POST mail.example.invalid/send"],
+    removed: ["label"],
+  }
+  respond({ connectors: [{ ...gmail, update }] })
+  repin.mockResolvedValueOnce({ ok: true })
+  await render()
+  const section = container.querySelector(
+    'section[aria-label^="New setup, Gmail"]'
+  )!
+  expect(section.textContent).toContain(
+    "Everything keeps working as it is, and these changes start once you approve them."
+  )
+  expect(
+    [...section.querySelectorAll("li")].map((li) => li.textContent)
+  ).toEqual(["+ send: POST mail.example.invalid/send", "- label"])
+  expect(container.textContent).not.toContain("Manifest drift")
+  await act(async () => {
+    section.querySelector("button")!.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  expect(repin).toHaveBeenCalledWith("gmail", update, {
+    shown: update.manifestHash,
+  })
+})
+
+test("a connector that is off offers no newer setup beside its own problem", async () => {
+  respond({
+    connectors: [
+      {
+        ...driveDisabled,
+        update: { manifestHash: "e".repeat(64), added: ["x"], removed: [] },
+      },
+    ],
+  })
+  await render()
+  expect(container.textContent).not.toContain("new setup")
+})
+
 test("a manually disabled connector shows no drift section", async () => {
   respond({ connectors: [driveDisabled] })
   await render()

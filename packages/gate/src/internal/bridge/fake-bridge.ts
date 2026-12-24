@@ -48,6 +48,10 @@ export type FakeBridgeOptions = {
   omitSize?: boolean
   /** Delay every UID FETCH answer, so concurrent sessions overlap. */
   fetchDelayMs?: number
+  /** Answer RCPT for these addresses with a refusal. */
+  refuseRecipients?: readonly string[]
+  /** Take the message and close the connection without answering, or refuse it. */
+  afterData?: "drop" | "refuse"
   /** Test-only implicit TLS certificate and key. */
   implicitTls?: { cert: string; key: string }
   /** Test-only certificate and key served after STARTTLS on IMAP and SMTP. */
@@ -602,8 +606,17 @@ function smtpServer(fake: FakeState, options: FakeBridgeOptions): Server {
         fake.smtpLines.push(line)
         if (data !== undefined) {
           if (line === ".") {
+            if (options.afterData === "refuse") {
+              data = undefined
+              reply("554 5.6.0 message refused")
+              continue
+            }
             fake.sent.push({ from, to, data: data.join(CRLF) })
             data = undefined
+            if (options.afterData === "drop") {
+              socket.destroy()
+              return
+            }
             reply("250 2.0.0 queued")
           } else {
             data.push(line.startsWith("..") ? line.slice(1) : line)
@@ -664,7 +677,12 @@ function smtpServer(fake: FakeState, options: FakeBridgeOptions): Server {
           to = []
           reply("250 2.1.0 ok")
         } else if (verb === "RCPT") {
-          to.push(/<([^>]*)>/.exec(line)?.[1] ?? "")
+          const recipient = /<([^>]*)>/.exec(line)?.[1] ?? ""
+          if (options.refuseRecipients?.includes(recipient) === true) {
+            reply("550 5.1.1 no such user")
+            continue
+          }
+          to.push(recipient)
           reply("250 2.1.5 ok")
         } else if (verb === "DATA") {
           data = []

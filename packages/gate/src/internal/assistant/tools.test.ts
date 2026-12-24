@@ -161,7 +161,7 @@ describe("enabledTools", () => {
     ])
   })
 
-  it("marks every tool low sensitivity except reply tracking and local answers, which stay off until signed on", () => {
+  it("marks every tool low sensitivity except reply tracking, local answers and email, which stay off until signed on", () => {
     expect(
       ASSISTANT_TOOLS.filter((tool) => tool.sensitivity !== "low").map(
         (tool) => [tool.name, tool.sensitivity]
@@ -169,12 +169,14 @@ describe("enabledTools", () => {
     ).toEqual([
       ["reply_tracking", "sensitive"],
       ["ask_local", "sensitive"],
+      ["propose_email", "sensitive"],
     ])
   })
 
-  it("never offers a tool for money, deletes, mail or files", () => {
+  it("never offers a tool for money, deletes or files, nor one for mail but propose_email", () => {
     for (const tool of ASSISTANT_TOOLS)
-      expect(tool.name).not.toMatch(/mail|file|delete|pay|money|send/)
+      if (tool.name !== "propose_email")
+        expect(tool.name).not.toMatch(/mail|file|delete|pay|money|send/)
   })
 })
 
@@ -209,9 +211,11 @@ describe("status tools", () => {
         { name: "mail", enabled: false, health: "healthy" },
         { name: "things", enabled: true, health: "healthy" },
         { name: "apple-eventkit", enabled: false, health: "not_set_up" },
+        { name: "gmail", enabled: false, health: "not_set_up" },
+        { name: "proton-mail", enabled: false, health: "not_set_up" },
       ])
     )
-    expect(connectors).toHaveLength(5)
+    expect(connectors).toHaveLength(7)
   })
 
   it("says stopped and access_refused for a connector the gate turned off after macOS refused it", async () => {

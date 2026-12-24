@@ -80,6 +80,31 @@ export function displayName(name: string): string {
   return DISPLAY_NAMES[name] ?? name
 }
 
+/** The mail connectors eido can send from, and what their account is called beside its address. */
+const MAIL_NAMES: Readonly<Record<string, string>> = {
+  gmail: "Gmail",
+  "proton-mail": "Proton Mail",
+}
+
+/** True for a connector eido can send email from. */
+export const sendsMail = (name: string): boolean =>
+  Object.hasOwn(MAIL_NAMES, name)
+
+/** "owner@example.com (Gmail)": the account an email is sent from. */
+export function mailAccountLabel(
+  connector: string | undefined,
+  address: string | undefined
+): string {
+  const name =
+    connector === undefined
+      ? undefined
+      : sendsMail(connector)
+        ? MAIL_NAMES[connector]
+        : displayName(connector)
+  if (address === undefined) return name ?? ""
+  return name === undefined ? address : `${address} (${name})`
+}
+
 /** One line of the catalog merged with what the gate reports; `connector` is absent when the gate has no row. */
 export type CatalogRow = CatalogEntry & { connector: Connector | undefined }
 
@@ -146,6 +171,18 @@ export function statusTime(asOf: string | undefined): Date {
 
 export type DriftedConnector = Connector & {
   drift: NonNullable<Connector["drift"]>
+}
+
+/** A connector that is on and works, whose newer setup waits for the owner's signature. */
+export type UpdatableConnector = Connector & {
+  update: NonNullable<Connector["update"]>
+}
+
+/** True when eido could do more, or something else, with a connector once the owner signs for it. */
+export function awaitsUpdate(
+  connector: Connector
+): connector is UpdatableConnector {
+  return connector.enabled && connector.update !== undefined
 }
 
 /** True when the gate disabled the connector because its tool manifest drifted. */

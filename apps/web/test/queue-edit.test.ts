@@ -20,6 +20,14 @@ const SEND = JSON.stringify({
   },
 })
 
+const SEND_FROM = JSON.stringify({
+  kind: "email.send",
+  connector: "gmail",
+  from: "owner@Example.invalid",
+  sensitivity: "sensitive",
+  args: { to: ["a@example.invalid"], subject: "Quote", body: "Hello" },
+})
+
 const REPLY = JSON.stringify({
   kind: "email.reply",
   args: {
@@ -55,7 +63,7 @@ afterEach(() => {
 })
 
 describe("editableFields", () => {
-  test("an email send offers To, Subject and Message, and not cc or the draft", () => {
+  test("an email send offers To, Cc, Bcc, Subject and Message, and not the draft", () => {
     expect(editableFields(SEND)).toEqual([
       {
         key: "to",
@@ -63,8 +71,38 @@ describe("editableFields", () => {
         type: "list",
         initial: "a@example.invalid, b@example.invalid",
       },
+      {
+        key: "cc",
+        label: "Cc",
+        type: "list",
+        optional: true,
+        initial: "c@example.invalid",
+      },
+      { key: "bcc", label: "Bcc", type: "list", optional: true, initial: "" },
       { key: "subject", label: "Subject", type: "text", initial: "Quote" },
       { key: "body", label: "Message", type: "block", initial: "Hello" },
+    ])
+  })
+
+  test("an email send that names its address offers From; one that does not has no From", () => {
+    const [from] = editableFields(SEND_FROM)
+    expect(from).toEqual({
+      key: "from",
+      label: "From",
+      type: "choice",
+      source: "mailAccounts",
+      initial: "gmail:owner@example.invalid",
+    })
+    const unnamed = JSON.stringify({
+      ...(JSON.parse(SEND_FROM) as object),
+      from: undefined,
+    })
+    expect(editableFields(unnamed).map((field) => field.key)).toEqual([
+      "to",
+      "cc",
+      "bcc",
+      "subject",
+      "body",
     ])
   })
 
@@ -222,6 +260,48 @@ describe("buildEditedIntent", () => {
         body: "Hi",
         draftId: "draft-1",
       },
+    })
+  })
+
+  test("keeps the connector, the address and the sensitivity mark beside the arguments", () => {
+    expect(buildEditedIntent(SEND_FROM, { subject: "New quote" })).toEqual({
+      kind: "email.send",
+      connector: "gmail",
+      from: "owner@Example.invalid",
+      sensitivity: "sensitive",
+      args: { to: ["a@example.invalid"], subject: "New quote", body: "Hello" },
+    })
+  })
+
+  test("another From account changes the connector and the address together", () => {
+    expect(
+      buildEditedIntent(SEND_FROM, {
+        from: "proton-mail:owner@proton.example.invalid",
+      })
+    ).toEqual({
+      kind: "email.send",
+      connector: "proton-mail",
+      from: "owner@proton.example.invalid",
+      sensitivity: "sensitive",
+      args: { to: ["a@example.invalid"], subject: "Quote", body: "Hello" },
+    })
+  })
+
+  test("an emptied Bcc is sent as an empty list", () => {
+    const send = JSON.stringify({
+      kind: "email.send",
+      args: {
+        to: ["a@example.invalid"],
+        bcc: ["b@example.invalid"],
+        subject: "Quote",
+        body: "Hello",
+      },
+    })
+    expect(buildEditedIntent(send, { bcc: "" })?.["args"]).toEqual({
+      to: ["a@example.invalid"],
+      bcc: [],
+      subject: "Quote",
+      body: "Hello",
     })
   })
 
@@ -905,5 +985,69 @@ describe("the Calendar, List and Folder pickers", () => {
     })
     expect(hasEdits(MOVE, { toPath: "projects/2026" })).toBe(false)
     expect(hasEdits(MOVE, { toPath: "archive" })).toBe(true)
+  })
+})
+
+describe("how eido counts each domain", () => {
+  const payload = JSON.stringify({
+    kind: "email.send",
+    connector: "gmail",
+    from: "owner@example.invalid",
+    recipientDomains: [
+      { domain: "example.com", kind: "business" },
+      { domain: "gmail.com", kind: "provider" },
+      { domain: "example.org", kind: "personal" },
+    ],
+    args: {
+      to: ["ada@Example.com"],
+      cc: ["bea@gmail.com", "cy@example.org"],
+      subject: "Hi",
+      body: "Hello",
+    },
+  })
+  const domainsWith = (values: Record<string, string>) =>
+    (buildEditedIntent(payload, values) as { recipientDomains?: unknown })
+      .recipientDomains
+
+  test("each domain is a choice after the recipients, but not a mail provider's", () => {
+    expect(
+      editableFields(payload).map(({ key, initial }) => [key, initial])
+    ).toEqual([
+      ["from", "gmail:owner@example.invalid"],
+      ["to", "ada@Example.com"],
+      ["cc", "bea@gmail.com, cy@example.org"],
+      ["bcc", ""],
+      ["domain:example.com", "business"],
+      ["domain:example.org", "personal"],
+      ["subject", "Hi"],
+      ["body", "Hello"],
+    ])
+  })
+
+  test("a changed choice is an edit, and nothing else in the payload moves", () => {
+    const values = { "domain:example.com": "personal" }
+    expect(hasEdits(payload, values)).toBe(true)
+    expect(buildEditedIntent(payload, values)).toEqual({
+      ...(JSON.parse(payload) as object),
+      recipientDomains: [
+        { domain: "example.com", kind: "personal" },
+        { domain: "gmail.com", kind: "provider" },
+        { domain: "example.org", kind: "personal" },
+      ],
+    })
+  })
+
+  test("a domain leaves with its last recipient, and a typed one is not answered for", () => {
+    expect(
+      domainsWith({
+        to: "dee@example.net",
+        cc: "cy@example.org",
+        "domain:gmail.com": "business",
+      })
+    ).toEqual([{ domain: "example.org", kind: "personal" }])
+    expect(domainsWith({ "domain:gmail.com": "business" })).toContainEqual({
+      domain: "gmail.com",
+      kind: "provider",
+    })
   })
 })

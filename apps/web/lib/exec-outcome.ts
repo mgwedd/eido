@@ -108,12 +108,23 @@ const QUEUE_BANNER: Readonly<Record<NotRun, string>> = {
   unknown: "Approved, but Eido can't tell whether it went through.",
 }
 
+/** Whether the kind sends an email, whose Sent folder says if an unknown outcome went out. */
+export const sendsEmail = (kind: string): boolean =>
+  kind === "email.send" || kind === "email.reply" || kind === "email.forward"
+
 /** The banner for a decision reply, or null when the write ran or the reply says nothing about it. */
 export function queueBanner(
-  execution: GateDecisionResult["execution"]
+  execution: GateDecisionResult["execution"],
+  kind: string
 ): { outcome: NotRun; text: string } | null {
   if (execution === undefined || execution === "executed") return null
-  return { outcome: execution, text: QUEUE_BANNER[execution] }
+  return {
+    outcome: execution,
+    text:
+      execution === "unknown" && sendsEmail(kind)
+        ? "Approved, but Eido can't tell whether the email was sent. Look in Sent before you try again."
+        : QUEUE_BANNER[execution],
+  }
 }
 
 /** Why a retry did not produce an outcome. */

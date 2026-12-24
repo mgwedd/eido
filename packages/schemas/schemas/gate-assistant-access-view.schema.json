@@ -49,10 +49,14 @@
           },
           "approval": {
             "type": "string",
-            "enum": ["each", "policy", "auto"]
+            "enum": ["each", "policy", "auto", "rules"]
           },
           "autoAllowed": {
             "description": "Present and true when the tool may take the `auto` approval mode.",
+            "const": true
+          },
+          "rulesAllowed": {
+            "description": "Present and true when the tool may take the `rules` approval mode. Its only other mode is `each`.",
             "const": true
           },
           "connectorOff": {
@@ -75,6 +79,10 @@
     },
     "table": {
       "$ref": "gate-assistant-access.schema.json"
+    },
+    "emailRules": {
+      "description": "The email rules the table was signed with, or the ones eido suggests when it has none. Suggested rules do nothing until they are signed.",
+      "$ref": "gate-assistant-email-rules.schema.json"
     }
   },
   "required": ["verified", "tools", "table"],

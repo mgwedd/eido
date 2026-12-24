@@ -27,7 +27,7 @@ import { BRIDGE_PASSWORD_KEY, createProtonBridge, rawSha256 } from "./bridge"
 import type { FoundMessage } from "./bridge"
 import { PROTON_CONNECTOR } from "./config"
 import { rawMessage, startFakeBridge } from "./fake-bridge"
-import type { FakeBridge, FakeMessage } from "./fake-bridge"
+import type { FakeBridge, FakeBridgeOptions, FakeMessage } from "./fake-bridge"
 import {
   BRIDGE_WRITERS,
   bridgeTransport,
@@ -96,7 +96,8 @@ type World = {
 
 async function world(
   connector = protonManifest(),
-  inbox: FakeMessage[] = [{ uid: 7, raw: original, flags: [] }]
+  inbox: FakeMessage[] = [{ uid: 7, raw: original, flags: [] }],
+  smtp: Pick<FakeBridgeOptions, "refuseRecipients" | "afterData"> = {}
 ): Promise<World> {
   s = setup([connector])
   const db = s.db
@@ -104,6 +105,7 @@ async function world(
   fake = await startFakeBridge({
     username: USER,
     password: PASSWORD,
+    ...smtp,
     mailboxes: {
       INBOX: {
         uidValidity: 1700000001,
@@ -222,6 +224,61 @@ describe("Bridge writers through the executor", () => {
     ])
     expect(w.fake.sent[0]?.data).toMatch(/^Subject: Hello$/m)
     expect(writes(w.fake)).toEqual([])
+  })
+
+  const hello = {
+    kind: "email.send" as const,
+    connector: PROTON_CONNECTOR,
+    from: USER,
+    args: {
+      to: ["guest@example.invalid"],
+      cc: ["copy@example.invalid"],
+      subject: "Hello",
+      body: BODY_MARKER,
+    },
+  }
+
+  it("sends nothing when the owner signed another sending address", async () => {
+    const w = await world()
+    const id = w.propose({ ...hello, from: "other@example.invalid" })
+    approve(w, id)
+    expect(await w.run(id)).toEqual({ ok: false, code: "sender_changed" })
+    expect(w.fake.smtpCommands).toEqual([])
+  })
+
+  it("sends once under the signed address, whatever its case", async () => {
+    const w = await world()
+    const id = w.propose({ ...hello, from: USER.toUpperCase() })
+    approve(w, id)
+    expect(await w.run(id)).toMatchObject({ ok: true })
+    await w.run(id)
+    expect(w.fake.sent).toHaveLength(1)
+  })
+
+  it.each([
+    ["the connection breaks after the message", { afterData: "drop" }],
+    [
+      "Bridge refuses one of the recipients",
+      { refuseRecipients: ["copy@example.invalid"] },
+    ],
+  ] as const)(
+    "records an unknown outcome and never sends again when %s",
+    async (_, smtp) => {
+      const w = await world(protonManifest(), [], smtp)
+      const id = w.propose(hello)
+      approve(w, id)
+      expect(await w.run(id)).toEqual({ ok: false, code: "outcome_unknown" })
+      expect(await w.run(id)).toEqual({ ok: false, code: "outcome_unresolved" })
+      expect(w.fake.sent).toHaveLength(1)
+    }
+  )
+
+  it("records a failure when Bridge itself refuses the message", async () => {
+    const w = await world(protonManifest(), [], { afterData: "refuse" })
+    const id = w.propose(hello)
+    approve(w, id)
+    expect(await w.run(id)).toEqual({ ok: false, code: "upstream_error" })
+    expect(w.fake.sent).toEqual([])
   })
 
   it("sends an approved draft and moves only that draft to Trash", async () => {

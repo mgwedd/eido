@@ -144,7 +144,11 @@ function ReviewedItem({
           {settled ? <p className="text-sm">{settled}</p> : null}
           <PayloadFields fields={view.fields} todos={todos} />
           {prepared.rationale ? (
-            <ModelNote id={`${id}-note`} note={prepared.rationale} />
+            <ModelNote
+              id={`${id}-note`}
+              note={prepared.rationale}
+              from={prepared.rationaleFrom}
+            />
           ) : null}
           <p className="text-xs text-muted-foreground">
             Payload hash · <code>{shortHash(prepared.payloadHash)}</code>

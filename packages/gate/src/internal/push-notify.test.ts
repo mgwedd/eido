@@ -1089,11 +1089,19 @@ describe("alerts that wait for a phone out of reach", () => {
           headers: new Headers(init?.headers),
           text: open(init?.body as Uint8Array, target.receiver, target.auth),
         })
+        if (answer.status === 0) return Promise.reject(new Error("no network"))
         return Promise.resolve(new Response(null, { status: answer.status }))
       },
     })
-    return { s, targets, sends, notifier, clock, answer }
+    /** Lets time pass for the notifier's clock and its timers alike. */
+    const pass = async (ms: number) => {
+      clock.time += ms
+      await vi.advanceTimersByTimeAsync(ms)
+    }
+    return { s, targets, sends, notifier, clock, answer, pass }
   }
+  const MINUTE = 60_000
+  const HOUR = 60 * MINUTE
 
   function proposeOne(s: ReturnType<typeof setup>): void {
     const proposed = propose(s.db, s.policy, {
@@ -1183,6 +1191,122 @@ describe("alerts that wait for a phone out of reach", () => {
     } finally {
       r.notifier.close()
       r.s.cleanup()
+    }
+  })
+
+  it("tells the owner about waiting approvals once the Mac is online again", async () => {
+    vi.useFakeTimers()
+    const r = recorded(["one"])
+    try {
+      r.answer.status = 0
+      proposeOne(r.s)
+      r.notifier.notifyPending()
+      await r.pass(MINUTE)
+      expect(r.sends).toHaveLength(1)
+      // Offline for hours: tried less and less often, at most every 15 minutes.
+      await r.pass(MINUTE)
+      expect(r.sends).toHaveLength(2)
+      for (let i = 0; i < 180; i++) await r.pass(MINUTE)
+      const offline = r.sends.length
+      expect(offline).toBeGreaterThan(10)
+      expect(offline).toBeLessThan(18)
+      proposeOne(r.s)
+      r.answer.status = 201
+      for (let i = 0; i < 60; i++) await r.pass(MINUTE)
+      expect(r.sends.slice(offline).map((send) => send.text)).toEqual([
+        pushPayload(2),
+      ])
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+      vi.useRealTimers()
+    }
+  })
+
+  it("lets a new proposal overtake a retry, and stops retrying once nothing waits", async () => {
+    vi.useFakeTimers()
+    const r = recorded(["one"])
+    try {
+      r.answer.status = 503
+      proposeOne(r.s)
+      r.notifier.notifyPending()
+      // Tried after 1, 2, 4 and 9 minutes; the next would be 15 minutes later.
+      for (let i = 0; i < 9; i++) await r.pass(MINUTE)
+      expect(r.sends).toHaveLength(4)
+      await r.pass(MINUTE)
+      r.answer.status = 201
+      proposeOne(r.s)
+      r.notifier.notifyPending()
+      await r.pass(MINUTE)
+      expect(r.sends).toHaveLength(5)
+
+      r.answer.status = 0
+      proposeOne(r.s)
+      r.notifier.notifyPending()
+      await r.pass(MINUTE)
+      expect(r.sends).toHaveLength(6)
+      r.s.db.prepare("UPDATE intents SET state = 'rejected'").run()
+      for (let i = 0; i < 60; i++) await r.pass(MINUTE)
+      expect(r.sends).toHaveLength(6)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+      vi.useRealTimers()
+    }
+  })
+
+  it("sends an alert that reached nobody again, the worst of its type, for 12 hours at most", async () => {
+    vi.useFakeTimers()
+    const r = recorded(["one"])
+    try {
+      r.answer.status = 0
+      await r.notifier.notifyExecution("unknown")
+      await r.notifier.notifyExecution("refused")
+      await r.notifier.notifyRecovery()
+      expect(r.sends).toHaveLength(3)
+      r.answer.status = 201
+      await r.pass(MINUTE)
+      expect(r.sends.slice(3).map((send) => send.text)).toEqual([
+        executionPayload("unknown"),
+        recoveryPayload(),
+      ])
+      await r.pass(HOUR)
+      expect(r.sends).toHaveLength(5)
+
+      r.answer.status = 0
+      await r.notifier.notifyConnectorStopped()
+      for (let i = 0; i < 13; i++) await r.pass(HOUR)
+      const tried = r.sends.length
+      r.answer.status = 201
+      await r.pass(HOUR)
+      expect(r.sends).toHaveLength(tried)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not send again what a push service refused for good, or after the gate stops", async () => {
+    vi.useFakeTimers()
+    const r = recorded(["one"])
+    try {
+      r.answer.status = 403
+      proposeOne(r.s)
+      r.notifier.notifyPending()
+      await r.pass(MINUTE)
+      await r.notifier.notifyRecovery()
+      await r.pass(HOUR)
+      expect(r.sends).toHaveLength(2)
+      r.answer.status = 0
+      await r.notifier.notifyRecovery()
+      r.notifier.close()
+      await r.pass(HOUR)
+      expect(r.sends).toHaveLength(3)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+      vi.useRealTimers()
     }
   })
 

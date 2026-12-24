@@ -79,6 +79,12 @@ const SMTP_HANDSHAKE = new Set([
   "ECONNREFUSED",
 ])
 
+/** Whether the SMTP server answered with its own refusal, so the message was not taken. */
+export function smtpRefused(error: unknown): boolean {
+  const code = field(error, "responseCode")
+  return typeof code === "number" && code >= 400
+}
+
 /** Maps a nodemailer error to a BridgeError; a BridgeError passes through. */
 export function smtpError(error: unknown): BridgeError {
   if (error instanceof BridgeError) return error

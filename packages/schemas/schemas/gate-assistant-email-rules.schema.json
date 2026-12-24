@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantEmailRules",
+  "description": "The owner's rules for which emails a remote assistant proposed may go without the passkey (ADR 0019, decision 9). They count only inside the signed access table, and only while propose_email's approval mode is `rules`. Every recipient, Cc and Bcc included, has to pass; one that does not makes the whole email wait. A personal address (Gmail, iCloud, Outlook and the like, by a list the gate keeps) always waits unless `allow` names that address.",
+  "type": "object",
+  "properties": {
+    "business": {
+      "type": "string",
+      "enum": ["known_address", "any", "ask"],
+      "description": "When an email to a business address may go: `known_address` only when the owner approved a new email to that address before, `any` always, `ask` never."
+    },
+    "holdSensitive": {
+      "type": "boolean",
+      "description": "Whether an email that looks to be about money, contracts, taxes, legal matters or health, or that has a link, waits whoever it goes to. One with a password, a key or a long number waits even when this is false."
+    },
+    "perDay": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50,
+      "description": "The most emails that may go without the passkey in any rolling 24 hours."
+    },
+    "allow": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 254
+      },
+      "description": "Addresses, or business domains, whose emails need no earlier approval. A domain matches itself only, never its subdomains, and a personal provider's domain is refused."
+    },
+    "ask": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 254
+      },
+      "description": "Addresses or domains that always wait. It wins over `allow`, and a domain covers its subdomains."
+    }
+  },
+  "required": ["business", "holdSensitive", "perDay", "allow", "ask"],
+  "additionalProperties": false
+}

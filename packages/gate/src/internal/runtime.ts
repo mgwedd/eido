@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { GateAuditActor } from "@eido/schemas"
 import { ControlStateError, requireControlState } from "./control-checkpoint"
-import { rejectWithoutWriter } from "./intents"
+import { failUnstartedEmails, rejectWithoutWriter } from "./intents"
 import { loadPolicy, setPolicyOverrides } from "./policy"
 import type { Policy, PolicyOptions } from "./policy"
 import { checkWebAuthnConfig } from "./webauthn"
@@ -45,6 +45,7 @@ export function startGate(
   try {
     const { policy, errors } = loadPolicy(db, options)
     rejectWithoutWriter(db, policy)
+    failUnstartedEmails(db)
     running = { db, options, policy, webAuthn, pending: undefined }
     return errors
   } catch (error) {
@@ -70,6 +71,7 @@ export function resumeGate(): string[] {
   try {
     const { policy, errors } = loadPolicy(gate.db, gate.options)
     rejectWithoutWriter(gate.db, policy)
+    failUnstartedEmails(gate.db)
     running = { ...gate, policy, pending: undefined }
     return errors
   } catch (error) {
