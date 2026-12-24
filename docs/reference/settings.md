@@ -453,7 +453,7 @@ How many hours apart core asks Google Drive what changed. A question to Ask also
 
 ### `EIDO_THINGS_SYNC_MINUTES`
 
-How many minutes apart core reads your Things to-dos. The morning brief, a question to Ask and the request box also read them first when the last read is over 2 minutes old, and so does the Mac waking up.
+How many minutes apart core reads your Things to-dos. A routine that reads them, such as the morning brief, a question to Ask and the request box also read them first when the last read is over 2 minutes old, and so does the Mac waking up.
 
 - Default: 10.
 - Values: a positive integer.
