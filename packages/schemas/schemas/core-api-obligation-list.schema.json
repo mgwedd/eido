@@ -45,7 +45,8 @@
             },
             "required": ["documentId", "span"],
             "additionalProperties": false
-          }
+          },
+          "looksPaid": { "$ref": "core-api-looks-paid.schema.json" }
         },
         "required": [
           "id",

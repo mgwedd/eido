@@ -4,6 +4,7 @@ import Link from "next/link"
 import * as React from "react"
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
+import { LooksPaid } from "@/components/looks-paid"
 import { ListSkeleton } from "@/components/skeletons"
 import {
   Table,
@@ -14,6 +15,7 @@ import {
   TableRow,
 } from "@eido/ui/components/table"
 import { cn } from "@eido/ui/lib/utils"
+import { useLooksPaid } from "@/hooks/use-looks-paid"
 import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   loadLedgerObligations,
@@ -213,6 +215,11 @@ export function LedgerView({
   const [loadingMore, setLoadingMore] = React.useState<boolean>(false)
   const [error, setError] = React.useState<string | null>(null)
   const [refreshKey, setRefreshKey] = React.useState<number>(0)
+
+  const looksPaid = useLooksPaid()
+  /** The row's status, with a bill marked as paid here already done. */
+  const statusOf = (row: ObligationItem) =>
+    looksPaid.markOf(row)?.status === "paid" ? "done" : row.status
 
   const retry = React.useCallback(() => setRefreshKey((k) => k + 1), [])
   useRetryOnReturn(error !== null, retry)
@@ -560,6 +567,12 @@ export function LedgerView({
                             </span>
                           ) : null}
                         </div>
+                        <LooksPaid
+                          row={row}
+                          now={now}
+                          actions={looksPaid}
+                          className="pt-1"
+                        />
                       </TableCell>
                       <TableCell className="px-4 py-3 text-muted-foreground">
                         {row.entity.name}
@@ -586,7 +599,7 @@ export function LedgerView({
                       </TableCell>
                       <TableCell className="px-4 py-3">
                         <StatusChip
-                          status={row.status}
+                          status={statusOf(row)}
                           direction={row.direction}
                           hasPendingDraft={row.hasDraftIntent}
                         />
@@ -649,11 +662,12 @@ export function LedgerView({
                         </Link>
                       </div>
                       <StatusChip
-                        status={row.status}
+                        status={statusOf(row)}
                         direction={row.direction}
                         hasPendingDraft={row.hasDraftIntent}
                       />
                     </div>
+                    <LooksPaid row={row} now={now} actions={looksPaid} />
                   </li>
                 )
               })}

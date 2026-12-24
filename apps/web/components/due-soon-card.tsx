@@ -5,8 +5,10 @@ import Link from "next/link"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { LooksPaid } from "@/components/looks-paid"
 import { DueSoonSkeleton } from "@/components/skeletons"
 import { cn } from "@eido/ui/lib/utils"
+import { useLooksPaid } from "@/hooks/use-looks-paid"
 import { ledgerObligationUrl } from "@/lib/today-brief"
 import {
   documentSpanUrl,
@@ -32,6 +34,8 @@ interface DueSoonCardProps {
   activeEntity: string
   onSelectEntity: (entityId: string) => void
   onRetry: () => void
+  /** The owner closed or reopened a bill here, so what else counts open bills is out of date. */
+  onChanged?: () => void
   pendingDraftObligationIds?: ReadonlySet<number>
 }
 
@@ -151,8 +155,10 @@ export function DueSoonCard({
   activeEntity,
   onSelectEntity,
   onRetry,
+  onChanged,
   pendingDraftObligationIds,
 }: DueSoonCardProps) {
+  const looksPaid = useLooksPaid(onChanged)
   const readyEntries: DueSoonEntry[] =
     state.status === "ready" ? state.entries : []
   const readyEntities: FilterEntity[] =
@@ -290,6 +296,12 @@ export function DueSoonCard({
                               </span>
                             ) : null}
                           </Link>
+                          <LooksPaid
+                            row={row}
+                            now={now}
+                            actions={looksPaid}
+                            className="pb-2"
+                          />
                         </td>
                         <td className="px-3 py-3 text-muted-foreground">
                           {row.entity.name}
@@ -346,7 +358,7 @@ export function DueSoonCard({
                   return (
                     <li
                       key={row.id}
-                      className="flex items-center gap-3 py-1 first:pt-0 last:pb-0"
+                      className="flex flex-wrap items-center gap-x-3 py-1 first:pt-0 last:pb-0"
                     >
                       <Link
                         href={ledgerObligationUrl(String(row.id))}
@@ -378,6 +390,12 @@ export function DueSoonCard({
                       >
                         Source
                       </Link>
+                      <LooksPaid
+                        row={row}
+                        now={now}
+                        actions={looksPaid}
+                        className="basis-full pb-1"
+                      />
                     </li>
                   )
                 })}
