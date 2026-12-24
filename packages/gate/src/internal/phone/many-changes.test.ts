@@ -12,7 +12,8 @@ import {
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { RUN_GAP_MS } from "./activity-runs"
-import { MANY, MANY_WITHIN_MS, manyChanges } from "./many-changes"
+import { MANY } from "../push-notify"
+import { MANY_WITHIN_MS, manyChanges } from "./many-changes"
 
 const NOW = new Date("2030-01-01T12:00:00Z")
 

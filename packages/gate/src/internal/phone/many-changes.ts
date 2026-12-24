@@ -4,25 +4,18 @@ import type { AccessArea } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { partyOf } from "../intents"
+import { MANY } from "../push-notify"
+import type { ManyChanges } from "../push-notify"
 import { RUN_GAP_MS, runFinder } from "./activity-runs"
 import { CHANGE_QUERY } from "./pages"
 
 // Nothing holds back a party that the owner's rules let work without asking (ADR 0023). When it
 // changes very much very fast they are told, once for each run in Activity, where Undo and Stop are.
 
-/** So many changes nobody was asked about, within so long, in one run. */
-export const MANY = 100
+/** How long a run may take over so many changes. */
 export const MANY_WITHIN_MS = 10 * 60_000
 /** The row an alert leaves; its target is the party. */
 const ACTION = "changes.many"
-
-export type ManyChanges = {
-  party: string
-  /** Where all of them were made, when that is one area. */
-  area?: AccessArea
-  /** The run, as `GET /audit` names it. */
-  run: string
-}
 
 const MADE = `SELECT e.audit_seq AS seq, e.intent_id AS id, a.ts, i.kind, i.tier
   FROM executions e CROSS JOIN audit_log a ON a.seq = e.audit_seq

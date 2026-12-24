@@ -1,12 +1,10 @@
 import { createHmac, randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import type { GatePushOutcome } from "@eido/schemas"
+import type { AccessArea, GatePushOutcome } from "@eido/schemas"
 import { apnsTokens, removeApnsToken } from "./apns-tokens"
 import type { ApnsToken } from "./apns-tokens"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
-import { MANY } from "./phone/many-changes"
-import type { ManyChanges } from "./phone/many-changes"
 import { apnsPayload } from "./push-apns"
 import type { ApnsCategory, ApnsSender } from "./push-apns"
 import { encryptPush, vapidAuthorization } from "./push-crypto"
@@ -126,6 +124,17 @@ export function worstOutcome(
  */
 export function connectorStoppedPayload(): string {
   return JSON.stringify({ v: 1, connector: "stopped" })
+}
+
+/** So many changes nobody was asked about, in one run, are worth an alert. */
+export const MANY = 100
+
+export type ManyChanges = {
+  party: string
+  /** Where all of them were made, when that is one area. */
+  area?: AccessArea
+  /** The run, as `GET /audit` names it. */
+  run: string
 }
 
 /**
