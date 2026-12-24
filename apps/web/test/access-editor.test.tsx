@@ -1123,54 +1123,60 @@ function numbers(seed: number) {
   }
 }
 
+// Forty presses over the whole editor take longer than a test may on a busy machine.
+const MANY_PRESSES_MS = 30_000
 describe("invariant: opening takes the passkey, and closing never does", () => {
   const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8]
-  test.each(SEEDS)("whatever is pressed, run %i", async (seed) => {
-    const next = numbers(seed * 7919)
-    const pick = <T,>(from: readonly T[]): T => {
-      const one = from[Math.floor(next() * from.length)]
-      if (one === undefined) throw new Error("nothing to pick from")
-      return one
-    }
-    const saved = accessRules({ dial: pick([0, 1, 2, 3, 4, 5]) })
-    render(accessView({ rules: saved }))
-    const KEYS = ["Home", "End", "ArrowLeft", "ArrowRight", "PageUp"]
-    for (let step = 0; step < 40; step += 1) {
-      const what = pick(["node", "slider", "blank", "blank", "press"])
-      if (what === "node") await click(pick(all("[data-node]")))
-      else if (what === "slider")
-        key(pick(all('input[type="range"]:not(:disabled)')), pick(KEYS))
-      else if (what === "blank") {
-        const blanks = all("[data-blank]")
-        await openBlank(pick(blanks).getAttribute("data-blank") ?? "")
-        const free = options().filter(
-          (one) =>
-            one.getAttribute("aria-disabled") !== "true" &&
-            !one.textContent.startsWith("Add ")
-        )
-        if (free.length > 0) await choose(pick(free))
-      } else {
-        const free = all<HTMLButtonElement>("button").filter(
-          (one) =>
-            !one.disabled &&
-            /^(Numbers|Amounts|People|Sensitive subjects|Reset .*|Close access|Undo|Money|Texts|Remove .*)$/.test(
-              one.getAttribute("aria-label") ?? one.textContent
-            )
-        )
-        if (free.length > 0) await click(pick(free))
+  test.each(SEEDS)(
+    "whatever is pressed, run %i",
+    async (seed) => {
+      const next = numbers(seed * 7919)
+      const pick = <T,>(from: readonly T[]): T => {
+        const one = from[Math.floor(next() * from.length)]
+        if (one === undefined) throw new Error("nothing to pick from")
+        return one
       }
-      if (bar()?.querySelector("[data-strength]") == null) continue
-      const label = confirm().textContent
-      const said = strength()
-      await click(confirm())
-      const opens = opensAccess(
-        [saved],
-        [draft()],
-        ACCESS_PARTIES.map((party) => party.id)
-      )
-      expect(said, JSON.stringify(draft())).toBe(opens ? "passkey" : "tap")
-      expect(label.endsWith(" with passkey")).toBe(opens)
-      expect(onSave.mock.lastCall?.[1]).toBe(said)
-    }
-  })
+      const saved = accessRules({ dial: pick([0, 1, 2, 3, 4, 5]) })
+      render(accessView({ rules: saved }))
+      const KEYS = ["Home", "End", "ArrowLeft", "ArrowRight", "PageUp"]
+      for (let step = 0; step < 40; step += 1) {
+        const what = pick(["node", "slider", "blank", "blank", "press"])
+        if (what === "node") await click(pick(all("[data-node]")))
+        else if (what === "slider")
+          key(pick(all('input[type="range"]:not(:disabled)')), pick(KEYS))
+        else if (what === "blank") {
+          const blanks = all("[data-blank]")
+          await openBlank(pick(blanks).getAttribute("data-blank") ?? "")
+          const free = options().filter(
+            (one) =>
+              one.getAttribute("aria-disabled") !== "true" &&
+              !one.textContent.startsWith("Add ")
+          )
+          if (free.length > 0) await choose(pick(free))
+        } else {
+          const free = all<HTMLButtonElement>("button").filter(
+            (one) =>
+              !one.disabled &&
+              /^(Numbers|Amounts|People|Sensitive subjects|Reset .*|Close access|Undo|Money|Texts|Remove .*)$/.test(
+                one.getAttribute("aria-label") ?? one.textContent
+              )
+          )
+          if (free.length > 0) await click(pick(free))
+        }
+        if (bar()?.querySelector("[data-strength]") == null) continue
+        const label = confirm().textContent
+        const said = strength()
+        await click(confirm())
+        const opens = opensAccess(
+          [saved],
+          [draft()],
+          ACCESS_PARTIES.map((party) => party.id)
+        )
+        expect(said, JSON.stringify(draft())).toBe(opens ? "passkey" : "tap")
+        expect(label.endsWith(" with passkey")).toBe(opens)
+        expect(onSave.mock.lastCall?.[1]).toBe(said)
+      }
+    },
+    MANY_PRESSES_MS
+  )
 })
