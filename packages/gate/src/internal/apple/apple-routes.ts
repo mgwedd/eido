@@ -58,6 +58,20 @@ function readRequest(
   return parsed.value
 }
 
+/** What whoever asked is told, the assistant included: why, and what to do next. */
+const WORDS = {
+  disabled:
+    "Calendar and Reminders are turned off in Eido, so nothing was read. The owner can turn them on under Connectors",
+  waiting:
+    "Calendar and Reminders did not answer earlier, so Eido waits before it asks again and nothing was read. Try again in a few minutes",
+  denied:
+    "The Mac does not let Eido read Calendar and Reminders. The owner can allow Eido Helper on the Mac, in System Settings > Privacy & Security, then reconnect it under Connectors in Eido",
+  session:
+    "Calendar and Reminders can be read only while the owner is logged in to the Mac, and Eido cannot reach their login session now. Nothing was read. Try again once they have logged in",
+  unavailable:
+    "Calendar and Reminders did not answer on the Mac, so nothing was read. Try again in a few minutes",
+} as const
+
 export async function appleRoute(
   request: GateRequest,
   db: DatabaseSync,
@@ -86,7 +100,7 @@ export async function appleRoute(
     return apiError(
       503,
       "unavailable",
-      "Apple connector is disabled or waiting for its next read probe"
+      attempt.reason === "connector_disabled" ? WORDS.disabled : WORDS.waiting
     )
   }
   try {
@@ -150,18 +164,10 @@ export async function appleRoute(
     if (code === "invalid_request")
       return apiError(400, "invalid_request", "Invalid Apple read parameters")
     if (code === "permission_denied")
-      return apiError(
-        502,
-        "auth_failed",
-        "Apple Calendar or Reminders permission was denied"
-      )
+      return apiError(502, "auth_failed", WORDS.denied)
     if (code === "session_unavailable")
-      return apiError(
-        502,
-        "session_unavailable",
-        "The owner's session is unavailable"
-      )
-    return apiError(502, "unavailable", "Apple Helper is unavailable")
+      return apiError(502, "session_unavailable", WORDS.session)
+    return apiError(502, "unavailable", WORDS.unavailable)
   } finally {
     releaseConnectorProbe(db, APPLE_CONNECTOR, attempt)
   }

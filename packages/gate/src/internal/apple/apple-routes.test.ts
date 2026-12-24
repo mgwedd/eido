@@ -257,7 +257,9 @@ describe("Apple data-plane reads", () => {
       status: 502,
       body: {
         code: "session_unavailable",
-        message: "The owner's session is unavailable",
+        message: expect.stringMatching(
+          /only while the owner is logged in to the Mac.*Nothing was read\. Try again once they have logged in$/
+        ) as string,
       },
     })
   })
@@ -267,9 +269,51 @@ describe("Apple data-plane reads", () => {
     apple.listCalendars = () => Promise.reject(new Error("private event title"))
     expect(await appleRoute(req("/apple/calendars"), state.db, apple)).toEqual({
       status: 502,
-      body: { code: "unavailable", message: "Apple Helper is unavailable" },
+      body: {
+        code: "unavailable",
+        message:
+          "Calendar and Reminders did not answer on the Mac, so nothing was read. Try again in a few minutes",
+      },
     })
     expect(loggedText(state.db)).not.toContain("private event title")
+  })
+})
+
+test("says why Calendar and Reminders cannot be read, and what to do next", async () => {
+  const state = fixture()
+  const answer = async (apple: ReturnType<typeof reads>) =>
+    (await appleRoute(req("/apple/calendars"), state.db, apple))?.body
+  // A connector that is waiting is not one that is off: only the second needs the owner.
+  state.db
+    .prepare(
+      "UPDATE connectors SET health = 'open', next_attempt_at = ? WHERE name = ?"
+    )
+    .run(new Date(Date.now() + 60_000).toISOString(), APPLE_CONNECTOR)
+  expect(await answer(reads())).toEqual({
+    code: "unavailable",
+    message: expect.stringMatching(
+      /did not answer earlier.*Try again in a few minutes$/
+    ) as string,
+  })
+  state.db
+    .prepare(
+      "UPDATE connectors SET health = 'healthy', next_attempt_at = NULL WHERE name = ?"
+    )
+    .run(APPLE_CONNECTOR)
+  const denied = reads()
+  denied.listCalendars = () =>
+    Promise.reject(new AppleError("permission_denied"))
+  expect(await answer(denied)).toEqual({
+    code: "auth_failed",
+    message: expect.stringMatching(
+      /allow Eido Helper on the Mac, in System Settings > Privacy & Security/
+    ) as string,
+  })
+  expect(await answer(reads())).toEqual({
+    code: "unavailable",
+    message: expect.stringMatching(
+      /turned off in Eido.*under Connectors$/
+    ) as string,
   })
 })
 
