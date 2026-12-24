@@ -9,6 +9,7 @@ import { Card, CardContent } from "@eido/ui/components/card"
 import { BucketEditor } from "@/components/inference-bucket-editor"
 import { BucketList } from "@/components/inference-bucket-list"
 import { VendorKeys, type KeyNotice } from "@/components/inference-vendor-keys"
+import { InfoTip } from "@/components/info-tip"
 import {
   LoadingRows,
   LoadProblem,
@@ -84,12 +85,14 @@ function Empty({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => void }) {
   return (
     <Card>
       <CardContent className="flex flex-col items-start gap-3">
-        <div role="status" className="flex flex-col gap-1">
-          <h3 className="font-medium">Everything runs on this Mac</h3>
-          <p className="text-sm text-muted-foreground">
-            No buckets are set, so every request uses the local model. Add a
-            bucket to route a task kind to Apple on-device or a vendor.
-          </p>
+        <div className="flex items-center gap-1">
+          <div role="status">
+            <h3 className="font-medium">Everything runs on this Mac</h3>
+          </div>
+          <InfoTip label="What a bucket does">
+            It sends one or more kinds of work to Apple on-device or a vendor.
+            The rest stays with the local model.
+          </InfoTip>
         </div>
         <Button
           type="button"

@@ -383,18 +383,16 @@ describe("editing a bucket", () => {
   it("lets a later bucket take a kind an earlier one holds, and says it is a fall-through", async () => {
     const gate = stubGate()
     await render()
-    expect(text()).not.toContain("Fall-through")
+    expect(text()).not.toContain("An earlier bucket")
     expect(text()).not.toContain("also sits in")
     await pick("3, Extraction")
     await click(container, "digest.summarize")
     expect(text()).toContain(
-      "digest.summarize also sits in Summaries, which comes first. This bucket takes it only when that one does not match."
+      "digest.summarize also sits in Summaries, which comes first."
     )
     await apply()
     expect(text()).not.toContain("Another bucket")
-    expect(text()).toContain(
-      "Fall-through for digest.summarize: used when an earlier bucket does not match."
-    )
+    expect(text()).toContain("An earlier bucket also takes digest.summarize")
     await pick("1, Summaries")
     expect(text()).not.toContain("also sits in")
     await click(container, "Review and save")
@@ -456,6 +454,25 @@ describe("editing a bucket", () => {
       model: "model-1",
       headroomProxy: true,
     })
+  })
+
+  it("keeps what the input limit does behind its tip, and says there what Apple on-device adds", async () => {
+    stubGate()
+    await render()
+    await pick("3, Extraction")
+    typeInto(field("Max input tokens"), "")
+    expect(text()).not.toContain("A larger request skips to the next bucket.")
+    const tip = () => button(container, "What the input limit does")
+    await click(container, "What the input limit does")
+    expect(text()).toContain(
+      "A larger request skips to the next bucket. Leave it empty for no limit."
+    )
+    act(() => tip().click())
+    await click(container, "Apple on-device")
+    await click(container, "What the input limit does")
+    expect(text()).toContain(
+      "With no limit set, one too long for Apple on-device goes to the next step."
+    )
   })
 
   it("moves a bucket to Apple on-device and back to local, dropping the vendor", async () => {
@@ -890,6 +907,8 @@ describe("vendor keys", () => {
     await click(card(), "Replace Anthropic key")
     const typed = keyField()
     if (typed === null) throw new Error("no key field")
+    // What to know before signing a key away is on the page, not behind a tip.
+    expect(card().textContent).toContain("Never shown again.")
     typeInto(typed, "short")
     await act(async () => {
       button(card(), "Sign and save key").click()

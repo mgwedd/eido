@@ -12,7 +12,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { InfoTip } from "@/components/info-tip"
 import {
   AddressDialog,
@@ -653,16 +652,14 @@ function ProfileBody({
 function ProfileView({ size = "full" }: { size?: ThingSize }) {
   const { state, retry, saved } = useProfilePage()
   return (
-    <TooltipProvider>
-      <div className="flex flex-col gap-3">
-        <ProfileBody
-          state={state}
-          size={size}
-          onRetry={retry}
-          onChanged={saved}
-        />
-      </div>
-    </TooltipProvider>
+    <div className="flex flex-col gap-3">
+      <ProfileBody
+        state={state}
+        size={size}
+        onRetry={retry}
+        onChanged={saved}
+      />
+    </div>
   )
 }
 

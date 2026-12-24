@@ -108,9 +108,7 @@ function PairControls({
           onAdd={onAdd}
         />
         {tip === undefined ? null : (
-          <InfoTip label={tip.label} className="-mt-1.5">
-            {tip.text}
-          </InfoTip>
+          <InfoTip label={tip.label}>{tip.text}</InfoTip>
         )}
       </div>
       {party.reads ? (

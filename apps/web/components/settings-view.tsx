@@ -6,7 +6,6 @@ import { useTheme } from "next-themes"
 
 import { Button } from "@eido/ui/components/button"
 import { Kbd, KbdGroup } from "@eido/ui/components/kbd"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InfoTip } from "@/components/info-tip"
 import {
@@ -283,32 +282,28 @@ function SettingsView({
   if (size === "card") {
     const all = groups.flatMap((group) => group.items)
     return (
-      <TooltipProvider>
-        <div className="flex flex-col gap-3">
-          {device}
-          <Shortcuts items={all.slice(0, CARD_SHORTCUTS)} />
-          <OpenFull kind="look">
-            {all.length - CARD_SHORTCUTS} more shortcuts
-          </OpenFull>
-        </div>
-      </TooltipProvider>
+      <div className="flex flex-col gap-3">
+        {device}
+        <Shortcuts items={all.slice(0, CARD_SHORTCUTS)} />
+        <OpenFull kind="look">
+          {all.length - CARD_SHORTCUTS} more shortcuts
+        </OpenFull>
+      </div>
     )
   }
   return (
-    <TooltipProvider>
-      <div className="@container">
-        <div className="grid items-start gap-8 @2xl:grid-cols-2">
-          <Group title="This device">{device}</Group>
-          <div className="flex min-w-0 flex-col gap-6">
-            {groups.map((group) => (
-              <Group key={group.title} title={group.title}>
-                <Shortcuts items={group.items} />
-              </Group>
-            ))}
-          </div>
+    <div className="@container">
+      <div className="grid items-start gap-8 @2xl:grid-cols-2">
+        <Group title="This device">{device}</Group>
+        <div className="flex min-w-0 flex-col gap-6">
+          {groups.map((group) => (
+            <Group key={group.title} title={group.title}>
+              <Shortcuts items={group.items} />
+            </Group>
+          ))}
         </div>
       </div>
-    </TooltipProvider>
+    </div>
   )
 }
 

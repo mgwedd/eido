@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { vi } from "vitest"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { NotificationsSection } from "../components/settings-view"
 import { fakeBrowser, storeRegistration } from "./push-device"
 import { describeStates } from "./render-states"
@@ -10,11 +9,7 @@ type Options = Parameters<typeof fakeBrowser>[0]
 const section = (options: Options, storedId?: string) => () => {
   localStorage.clear()
   if (storedId) storeRegistration(storedId)
-  return (
-    <TooltipProvider>
-      <NotificationsSection device={fakeBrowser(options).device} />
-    </TooltipProvider>
-  )
+  return <NotificationsSection device={fakeBrowser(options).device} />
 }
 
 // The shared stub answers with an empty body, so rows that need the gate's list stub it.

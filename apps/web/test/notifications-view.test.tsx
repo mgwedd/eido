@@ -2,7 +2,6 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { NotificationsSection } from "../components/settings-view"
 import { prepared, serverKey } from "./fixtures/push"
 import {
@@ -76,11 +75,7 @@ async function until(check: () => void) {
 
 async function render(browser: FakeBrowser) {
   act(() => {
-    root.render(
-      <TooltipProvider>
-        <NotificationsSection device={browser.device} />
-      </TooltipProvider>
-    )
+    root.render(<NotificationsSection device={browser.device} />)
   })
   await until(() => expect(status()).not.toBe(""))
 }
@@ -294,11 +289,7 @@ test("an expired session on the status read sends the user to unlock", async () 
   gate({ "GET /api/gate/push/subscriptions": json({}, 401) })
   const replace = stubLocation()
   act(() => {
-    root.render(
-      <TooltipProvider>
-        <NotificationsSection device={fakeBrowser().device} />
-      </TooltipProvider>
-    )
+    root.render(<NotificationsSection device={fakeBrowser().device} />)
   })
   await until(() => expect(replace).toHaveBeenCalledTimes(1))
   expect(replace).toHaveBeenCalledWith("/unlock?next=%2Fsettings&expired=1")
