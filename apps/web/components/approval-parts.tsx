@@ -70,6 +70,11 @@ export function PayloadFields({
                 : "break-words"
             }
           >
+            {field.name === undefined ? null : (
+              <>
+                <bdi className="font-medium">{field.name}</bdi>{" "}
+              </>
+            )}
             {field.source ? (
               <TargetName source={field.source} id={field.value} />
             ) : (
