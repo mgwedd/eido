@@ -325,6 +325,11 @@ export function PayloadFields({
         <Facts>
           {short.map((field, index) => (
             <Fact key={`${field.label}-${String(index)}`} label={field.label}>
+              {field.name === undefined ? null : (
+                <>
+                  <bdi className="font-medium">{field.name}</bdi>{" "}
+                </>
+              )}
               {field.items ? (
                 <ItemList label={field.label} items={field.items} />
               ) : field.source ? (

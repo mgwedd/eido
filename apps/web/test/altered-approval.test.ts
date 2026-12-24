@@ -31,6 +31,32 @@ function reply(body: unknown, status = 200) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe("alteredView", () => {
+  test("a text's name changed and its number did not: the change is marked, not lost", () => {
+    const message = (name: string) =>
+      shown(
+        text({
+          kind: "messages.send",
+          args: { to: "+15555550101", name, text: "On my way." },
+        })
+      )
+    const view = alteredView(
+      altered({
+        kind: "messages.send",
+        approved: message("Sam Rivera"),
+        became: message("Sam Riviera"),
+      })
+    )
+    expect(view.spoken).toBe("To: Rivera became Riviera.")
+    expect(view.became?.[0]).toEqual({
+      label: "To",
+      pieces: [
+        { text: "Sam ", changed: false },
+        { text: "Riviera", changed: true },
+        { text: " (+15555550101)", changed: false },
+      ],
+    })
+  })
+
   test("marks the amount in both versions and keeps the rest apart", () => {
     const view = alteredView(altered())
     expect(view).toMatchObject({
