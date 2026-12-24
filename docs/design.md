@@ -23,7 +23,7 @@ Phone navigation is a four-item bottom bar: Today, Queue (with count), Ledger, A
 - A progress label ("n of N") and a toast confirm each decision. An empty queue shows a "Queue clear" end state.
 - Badges: "Approval" (orange) for gated writes, "Confirm" (blue) for fields to confirm.
 - Card content comes only from the signed payload. One thing is added beside it: the name Things has for a to-do the payload gives only by id, worded as not part of what is signed.
-- A "Needs you" row on Today is one link, at least 44px tall, to its own card (`/queue?intent=<id>`). Changes that did not go through share one row above them, which opens Did not run on Activity.
+- A "Needs you" row on Today is one link, at least 44px tall, to its own card (`/queue?intent=<id>`). Changes that did not go through share one row above them, which opens Did not run on Activity. The card shows the five oldest; when more wait, a link under them says how many and opens the queue.
 
 ## Tokens (dark theme)
 

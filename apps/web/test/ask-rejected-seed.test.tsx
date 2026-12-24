@@ -143,7 +143,7 @@ test("the conversation offers the refused request again, and a retry that works 
   await settle()
   expect(proposals(fetcher)).toHaveLength(1)
   expect(proposals(fetcher)[0]?.[1]?.body).toBe('{"text":"Email Sam"}')
-  expect(container.textContent).toContain("Proposed 1 action.")
+  expect(container.textContent).toContain("1 sent to the Queue")
 })
 
 test("a retry core answers with a mail connector question sends the request again on the connector picked", async () => {
@@ -163,5 +163,5 @@ test("a retry core answers with a mail connector question sends the request agai
     '{"text":"Email Sam"}',
     '{"text":"Email Sam","connector":"proton-mail"}',
   ])
-  expect(container.textContent).toContain("Proposed 1 action.")
+  expect(container.textContent).toContain("1 sent to the Queue")
 })

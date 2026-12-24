@@ -46,7 +46,8 @@ Settings named here are explained in [settings.md](settings.md). When something 
 
 - Activity lists what eido did, what it asked you, what was refused or failed, and every sign-in or settings change, newest first, in plain words. Open a row for its exact time, code, id and hash.
 - Background reads that worked are left out: they are nearly the whole audit log. Turn on **Show reads** to see every row. Reads that were refused or failed always show. The log itself holds everything either way.
-- "Done automatically" on Today shows the last three changes eido made on its own that can be undone or were, with the day and time, however long ago they happened.
+- Every row about one of your to-dos, reminders or events says which one: its title, or, when the change holds only a to-do's id, what Things calls it. The gate reads the name from the stored change when the page is opened and never writes it to the log. Mail, messages and files are not named.
+- "Done automatically" on Today shows the last three changes eido made on its own that can be undone or were, with what each was about and the day and time, however long ago they happened.
 - Rows written before this version do not say in their code when a file read, a Proton Drive read or a request to a connected service failed, so those older failures show only with **Show reads** on.
 
 ## Local and remote models
@@ -109,6 +110,8 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - The Ask panel answers from your local index with the local model. It cites the items it used.
 - Core goes on with a question when the phone locks or loses signal, and stores the answer in the thread. Ask then looks in the thread before anything runs again: at once, when the Mac is reachable again, and every 15 seconds for the first 5 minutes while the page is open. It shows the answer, or says whether Eido is still working on the question or never got it. "Ask again" is the only thing that runs it twice.
 - "The local model is not responding" is shown only when core says the model failed or is busy, in Ask and in the Queue's request box. When the 30 requests of the hour are used up, the box says that instead. An ended session goes to unlock.
+- When the request box comes back with nothing, because the model is down, found no action or could not use the words, or the hour's requests are used up, it offers "Add it to Things as written". That needs no model: the first line becomes the title of a new to-do and any other lines its notes. It always waits for your approval, and the queue opens on its card.
+- After a request, the box says what each change was called and what became of it, and the queue opens on the first one that waits for you.
 - Text typed in Ask or in the Queue's request box stays in the browser tab until it is sent, through a switch of pages and a reload. Signing out, locking and an ended session clear it with the rest of the kept data.
 - It can draft a proposal, which becomes an intent waiting for your approval like any other. It cannot execute a write and cannot change settings.
 - A question about your settings (connectors, tool limits, permissions, passkeys, push) runs in settings mode on the local model with the settings toolkit below. It never runs on a remote model.

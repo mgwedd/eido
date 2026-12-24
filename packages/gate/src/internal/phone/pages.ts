@@ -19,6 +19,7 @@ import { describeIntent, describeTransition } from "../audit-description"
 import { isUnsafeInverse } from "../executor"
 import { sessionCredential, sessionToken } from "../sessions"
 import type { Clock } from "../sessions"
+import { displayOf } from "./pending"
 import type { PhoneState } from "./types"
 
 /**
@@ -77,13 +78,18 @@ const COLUMNS = `a.seq, a.ts, a.actor, a.action, a.target, a.detail_hash,
        WHEN e.inverse_op IS NOT NULL AND (i.tier = 'auto' OR (i.tier = 'approval' AND (i.kind = 'file.delete' OR i.kind LIKE 'things.%'))) THEN 'available'
        ELSE 'none' END AS undo,
   e.inverse_op AS inverse_op, i.payload_json AS payload_json,
-  v.to_state AS to_state, v.reason AS reason`
+  v.to_state AS to_state, v.reason AS reason,
+  n.kind AS named_kind, n.payload_json AS named_payload`
 
-/** The records of an execution (`e`) and of an intent's state change that a row (`a`) belongs to. */
+/**
+ * The records of an execution (`e`) and of an intent's state change that a row (`a`) belongs to, and
+ * the intent the row is about (`n`), whatever the row says happened to it.
+ */
 const RECORDS = `LEFT JOIN execution_undos u ON u.intent_id = e.intent_id
   LEFT JOIN execution_attempts t ON t.intent_id = e.intent_id AND t.direction = 'undo'
   LEFT JOIN intents i ON i.id = e.intent_id
-  LEFT JOIN intent_events v ON v.audit_seq = a.seq`
+  LEFT JOIN intent_events v ON v.audit_seq = a.seq
+  LEFT JOIN intents n ON n.id = a.target`
 
 const LOG = `audit_log a LEFT JOIN executions e ON e.audit_seq = a.seq ${RECORDS}`
 
@@ -125,6 +131,8 @@ function auditEntry(
     throw new Error("stored undo state is not recognized")
   }
   const payload = row["payload_json"]
+  const namedKind = row["named_kind"]
+  const namedPayload = row["named_payload"]
   const toState = row["to_state"]
   const description =
     typeof payload === "string"
@@ -142,6 +150,9 @@ function auditEntry(
     detailHash: String(row["detail_hash"]),
     undo: state === "available" && undoAlwaysRefused(row) ? "none" : state,
     ...(description === undefined ? {} : { description }),
+    ...(typeof namedKind === "string" && typeof namedPayload === "string"
+      ? displayOf(namedKind, namedPayload)
+      : {}),
   }
 }
 

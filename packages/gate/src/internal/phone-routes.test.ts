@@ -1929,7 +1929,7 @@ describe("phoneHandler: approvals", () => {
         id,
         kind: "confirm.field",
         title: "Confirm Water Bill amount: $250.00",
-        subtitle: "Extracted from a scan · confidence 0.71",
+        subtitle: "Read from a scan · 71% sure",
       }),
     ])
   })

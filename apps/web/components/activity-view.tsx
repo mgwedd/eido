@@ -34,12 +34,14 @@ import {
   useRefreshOnReturn,
   useRetryOnReturn,
 } from "@/hooks/use-refresh-on-return"
+import { useThingsTodos } from "@/hooks/use-things-todos"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   ACTOR_LABEL,
   ROW_KIND_LABEL,
   chainBrokenMessage,
   entryConnector,
+  entryName,
   entryTitle,
   formatTime,
   formatTimestamp,
@@ -57,6 +59,7 @@ import {
   type ChainLoad,
   type RowKind,
 } from "@/lib/activity"
+import type { ThingsTodos } from "@/lib/queue/todos"
 
 type ChainState =
   { status: "loading" } | Exclude<ChainLoad, { status: "unauthenticated" }>
@@ -266,15 +269,19 @@ const KIND_ICON: Record<RowKind, React.ReactNode> = {
 /** One audit row as a tool line: what happened, who did it and when. It opens to the exact time, the code, the id and the hash. */
 function ActivityRow({
   entry,
+  todos,
   onUndoSettled,
 }: {
   entry: AuditEntry
+  /** What Things calls the to-dos the rows name by id. */
+  todos: ThingsTodos
   onUndoSettled: () => void
 }) {
   const kind = rowKind(entry.action)
   const label = ROW_KIND_LABEL[kind]
   const intentId = intentIdOf(entry)
   const connector = entryConnector(entry)
+  const name = entryName(entry, todos)
   return (
     <li
       data-kind={kind}
@@ -295,6 +302,9 @@ function ActivityRow({
               <TraceTitle className="whitespace-normal text-foreground">
                 {entryTitle(entry)}
               </TraceTitle>
+              {name === undefined ? null : (
+                <span className="min-w-0 break-words">{name}</span>
+              )}
               {connector ? <span>{connector}</span> : null}
               <span
                 className={`rounded-full border px-2 text-xs ${ACTOR_STYLE[entry.displayActor]}`}
@@ -341,6 +351,7 @@ function ActivityRow({
         <div className="flex min-h-11 shrink-0 items-center">
           <UndoControl
             executionId={entry.target}
+            name={name ?? entryTitle(entry)}
             projection={entry.undo}
             onSettled={onUndoSettled}
             onSignedOut={signedOut}
@@ -359,6 +370,7 @@ function EntryGroups({
   onUndoSettled: () => void
 }) {
   const groups = groupByDay(entries)
+  const todos = useThingsTodos(entries)
   return (
     <div className="flex flex-col">
       {groups.map((group) => (
@@ -374,6 +386,7 @@ function EntryGroups({
               <ActivityRow
                 key={entry.seq}
                 entry={entry}
+                todos={todos}
                 onUndoSettled={onUndoSettled}
               />
             ))}

@@ -238,9 +238,12 @@ describe("push notification routing", () => {
   })
 
   test.each([
-    ["refused", "Not sent: the gate refused it. Tap to review."],
-    ["failed", "Failed: nothing was sent. Tap to review."],
-    ["unknown", "Not sure it went through. Check before trying again."],
+    [
+      "refused",
+      "A change was stopped before anything was sent. Tap to see why.",
+    ],
+    ["failed", "A change did not go through. Tap to see why."],
+    ["unknown", "Not sure a change went through. Tap to say whether it did."],
   ])(
     "shows the %s execution alert with its own copy and the activity page",
     (outcome, body) => {
@@ -344,7 +347,7 @@ describe("push notification routing", () => {
       {
         title: "Eido",
         options: {
-          body: "Not sure it went through. Check before trying again.",
+          body: "Not sure a change went through. Tap to say whether it did.",
           tag: "eido-execution",
           renotify: true,
           data: { url: "/activity" },

@@ -26,6 +26,7 @@ function render(state: RequestState) {
       state={state}
       onRetry={() => {}}
       onChoose={() => {}}
+      onKeepAsTodo={() => {}}
     />
   )
 }
@@ -82,7 +83,7 @@ describeStates("Retry request designed states", [
     state: "proposed one action",
     render: () => render(done({ status: "answered", response: proposedOne })),
     role: "status",
-    message: "Proposed 1 action.",
+    message: "1 sent to the Queue",
   },
   {
     state: "refused again by policy, its row",
@@ -91,7 +92,7 @@ describeStates("Retry request designed states", [
     role: "status",
     selector: "li",
     message:
-      "approvalEmail · SendrejectedEido couldn't tell which mail connector to use for this email.Activity",
+      "Email · SendEido couldn't tell which mail connector to use for this email.Activity",
   },
   {
     state: "rejected",

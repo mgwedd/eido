@@ -278,15 +278,29 @@ test("the page has no controls other than setup links, Details, Retry and re-pin
   expect(
     [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"))
   ).toEqual([
+    "/admin/connectors#connector-proton-mail",
+    "/admin/connectors#connector-proton-mail",
     "/admin/connectors#connector-gmail",
     "/admin/connectors#connector-drive",
-    "/admin/connectors#connector-proton-mail",
-    "/admin/connectors#connector-proton-mail",
     "/admin/connectors#connector-simplefin",
     "/admin/connectors#connector-files",
     "/admin/connectors#connector-things",
     "/admin/connectors#connector-apple-eventkit",
   ])
+})
+
+test("a connector that needs the owner is the first card, since its alert does not say which", async () => {
+  respond({
+    connectors: [gmail, { ...driveDisabled, lastError: "auth_failed" }],
+  })
+  await render()
+  expect(cards()[0]?.querySelector("h2")?.textContent).toBe("Drive")
+  expect(cards()[1]?.querySelector("h2")?.textContent).toBe("Gmail")
+  respond({ connectors: [gmail] })
+  act(() => root.unmount())
+  root = createRoot(container)
+  await render()
+  expect(cards()[0]?.querySelector("h2")?.textContent).toBe("Gmail")
 })
 
 test("a gate error shows the error message with Retry", async () => {

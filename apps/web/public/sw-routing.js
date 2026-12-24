@@ -85,9 +85,9 @@ function newTraceId() {
 var MAX_RECEIPTS_PER_UPLOAD = 200
 // Copy for an approved write that did not run (#952), one line per outcome.
 var EXECUTION_BODIES = {
-  refused: "Not sent: the gate refused it. Tap to review.",
-  failed: "Failed: nothing was sent. Tap to review.",
-  unknown: "Not sure it went through. Check before trying again.",
+  refused: "A change was stopped before anything was sent. Tap to see why.",
+  failed: "A change did not go through. Tap to see why.",
+  unknown: "Not sure a change went through. Tap to say whether it did.",
 }
 
 var STATIC_PATH =

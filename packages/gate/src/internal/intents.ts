@@ -1062,7 +1062,7 @@ export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
             const docSource = args.documentSource
               ? String(args.documentSource)
               : "a scan"
-            subtitle = `Extracted from ${docSource} · confidence ${String(args.confidence)}`
+            subtitle = `Read from ${docSource} · ${String(Math.round(Number(args.confidence) * 100))}% sure`
           }
         } catch {
           // Ignore unparseable payload for display title

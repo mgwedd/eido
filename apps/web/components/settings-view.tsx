@@ -69,6 +69,7 @@ import {
   type PermissionList,
   type SectionLoad,
 } from "@/lib/settings"
+import { describeKind } from "@/lib/today"
 import {
   balanceLine,
   loadSimpleFinAccounts,
@@ -456,64 +457,52 @@ function PermissionsSection({ load }: { load: SettingsData["permissions"] }) {
     <Section
       id="assistant"
       title="Assistant behaviour"
-      tip="Each kind of action has a tier: automatic, needs your approval, or forbidden. Only the Mac changes them; this table is read-only."
+      tip="What Eido may do by itself, what waits for your approval and what it never does. This list only changes on the Mac. For what Claude suggests, open Claude access: there you can let a change run without asking."
     >
+      <SignedPageRow
+        title="Claude access"
+        description="What Claude can see and suggest, and what runs without asking"
+        href="/settings/assistant"
+      />
       {load.status === "ready" ? (
-        <>
-          <ul className="flex flex-col divide-y divide-border">
-            {load.value.tiers.map((row) => {
-              const why = reasonLabel(row.reason)
-              return (
-                <li
-                  key={row.kind}
-                  className="flex min-h-11 items-center justify-between gap-3 py-2"
-                >
-                  <span className="min-w-0 font-mono text-sm break-all">
-                    {row.kind}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1">
-                    <Badge
-                      variant={
-                        row.tier === "forbidden"
-                          ? "destructive"
-                          : row.tier === "approval"
-                            ? "default"
-                            : "outline"
-                      }
+        <ul className="flex flex-col divide-y divide-border">
+          {load.value.tiers.map((row) => {
+            const why = reasonLabel(row.reason)
+            return (
+              <li
+                key={row.kind}
+                className="flex min-h-11 items-center justify-between gap-3 py-2"
+              >
+                <span className="min-w-0 text-sm break-words">
+                  {describeKind(row.kind)}
+                </span>
+                <span className="flex shrink-0 items-center gap-1">
+                  <Badge
+                    variant={
+                      row.tier === "forbidden"
+                        ? "destructive"
+                        : row.tier === "approval"
+                          ? "default"
+                          : "outline"
+                    }
+                  >
+                    {TIER_LABELS[row.tier]}
+                  </Badge>
+                  {why ? (
+                    <InfoTip
+                      label={`Why not allowed: ${describeKind(row.kind)}`}
                     >
-                      {TIER_LABELS[row.tier]}
-                    </Badge>
-                    {why ? (
-                      <InfoTip label={`Why ${row.kind} is forbidden`}>
-                        {why}
-                      </InfoTip>
-                    ) : null}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
-          {load.value.forbiddenKinds.length > 0 ? (
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Forbidden</span>
-              <ul aria-label="Forbidden kinds" className="flex flex-wrap gap-1">
-                {load.value.forbiddenKinds.map((kind) => (
-                  <li key={kind}>
-                    <Badge variant="destructive">{kind}</Badge>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </>
+                      {why}
+                    </InfoTip>
+                  ) : null}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
       ) : (
         <SectionError load={load} what="Permissions" />
       )}
-      <SignedPageRow
-        title="Claude access"
-        description="What Claude can see and propose through eido"
-        href="/settings/assistant"
-      />
       <SignedPageRow
         title="Proton Pass"
         description="Model API keys eido reads from your Proton Pass"
