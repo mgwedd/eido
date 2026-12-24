@@ -5,6 +5,7 @@
     "email.label": "auto",
     "email.archive": "auto",
     "email.markRead": "auto",
+    "email.sort": "approval",
     "email.send": "approval",
     "email.reply": "approval",
     "email.forward": "approval",

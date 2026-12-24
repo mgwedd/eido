@@ -19,6 +19,7 @@ import { describeIntent, describeTransition } from "../audit-description"
 import { isUnsafeInverse } from "../executor"
 import { sessionCredential, sessionToken } from "../sessions"
 import type { Clock } from "../sessions"
+import type { MailSorts } from "../mail-sort/run"
 import { displayOf } from "./pending"
 import type { PhoneState } from "./types"
 
@@ -77,7 +78,8 @@ const COLUMNS = `a.seq, a.ts, a.actor, a.action, a.target, a.detail_hash,
        WHEN t.intent_id IS NOT NULL THEN 'none'
        WHEN e.inverse_op IS NOT NULL AND (i.tier = 'auto' OR (i.tier = 'approval' AND (i.kind = 'file.delete' OR i.kind LIKE 'things.%'))) THEN 'available'
        ELSE 'none' END AS undo,
-  e.inverse_op AS inverse_op, i.payload_json AS payload_json,
+  e.inverse_op AS inverse_op, i.payload_json AS payload_json, e.result AS result,
+  CASE WHEN i.kind = 'email.sort' THEN i.id END AS sort_id,
   v.to_state AS to_state, v.reason AS reason,
   n.kind AS named_kind, n.payload_json AS named_payload`
 
@@ -121,8 +123,22 @@ export function auditPageSql(view: keyof typeof VIEWS, paged: boolean): string {
     WHERE ${where}${paged ? ` AND ${seq} < ?` : ""} ORDER BY ${seq} DESC`
 }
 
+/** What Undo can do for a row, once it is not already undone. */
+function undoState(
+  row: Record<string, unknown>,
+  sorts: MailSorts | undefined
+): "available" | "none" {
+  const sortId = row["sort_id"]
+  if (typeof sortId === "string")
+    return sorts?.undoable(sortId) === true ? "available" : "none"
+  return row["undo"] === "available" && !undoAlwaysRefused(row)
+    ? "available"
+    : "none"
+}
+
 function auditEntry(
-  row: Record<string, unknown>
+  row: Record<string, unknown>,
+  sorts: MailSorts | undefined
 ): GateAuditPage["entries"][number] {
   const actor = auditActor(String(row["actor"]))
   const action = String(row["action"])
@@ -131,12 +147,13 @@ function auditEntry(
     throw new Error("stored undo state is not recognized")
   }
   const payload = row["payload_json"]
+  const result = row["result"]
   const namedKind = row["named_kind"]
   const namedPayload = row["named_payload"]
   const toState = row["to_state"]
   const description =
     typeof payload === "string"
-      ? describeIntent(payload)
+      ? describeIntent(payload, typeof result === "string" ? result : undefined)
       : action === "intent.transition" && typeof toState === "string"
         ? describeTransition(toState, actor, row["reason"])
         : undefined
@@ -148,7 +165,7 @@ function auditEntry(
     action,
     target: String(row["target"]),
     detailHash: String(row["detail_hash"]),
-    undo: state === "available" && undoAlwaysRefused(row) ? "none" : state,
+    undo: state === "done" ? state : undoState(row, sorts),
     ...(description === undefined ? {} : { description }),
     ...(typeof namedKind === "string" && typeof namedPayload === "string"
       ? displayOf(namedKind, namedPayload)
@@ -180,7 +197,7 @@ export function auditPage(state: PhoneState, request: GateRequest): Reply {
   for (const row of before === undefined
     ? statement.iterate()
     : statement.iterate(before)) {
-    const entry = auditEntry(row)
+    const entry = auditEntry(row, state.mailSorts)
     if (view === "automatic" && entry.undo === "none") continue
     if (entries.length === limit) {
       hasMore = true

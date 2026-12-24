@@ -13,6 +13,22 @@ function messages(count: number): string {
   return count === 1 ? "1 message" : `${count} messages`
 }
 
+/** How many messages a finished `email.sort` changed, from its recorded result. */
+function clearedCount(resultJson: string | undefined): number | undefined {
+  let result: unknown
+  try {
+    result = JSON.parse(resultJson ?? "null")
+  } catch {
+    return undefined
+  }
+  return typeof result === "object" &&
+    result !== null &&
+    "done" in result &&
+    typeof result.done === "number"
+    ? result.done
+    : undefined
+}
+
 function inConnector(connector: string | undefined): string {
   const name = connector === undefined ? undefined : CONNECTOR_NAMES[connector]
   return name === undefined ? "" : ` in ${name}`
@@ -26,10 +42,14 @@ function fromConnector(connector: string | undefined): string {
 /**
  * A short sentence for an executed change on Today and Activity (#696), built from the stored
  * intent's kind, counts and pinned connector. It never carries message bodies, subjects, names,
- * file names or any model text. Returns undefined for a payload that is not a valid intent, so
+ * file names or any model text. `resultJson`, the recorded result, says how much of a large change
+ * was done. Returns undefined for a payload that is not a valid intent, so
  * the reader falls back to the action's label.
  */
-export function describeIntent(payloadJson: string): string | undefined {
+export function describeIntent(
+  payloadJson: string,
+  resultJson?: string
+): string | undefined {
   let value: unknown
   try {
     value = JSON.parse(payloadJson)
@@ -48,6 +68,12 @@ export function describeIntent(payloadJson: string): string | undefined {
       return `Archived ${messages(intent.args.messageIds.length)}${inConnector(intent.connector)}`
     case "email.label":
       return `Changed labels on ${messages(intent.args.messageIds.length)}${inConnector(intent.connector)}`
+    case "email.sort": {
+      const cleared = clearedCount(resultJson) ?? intent.args.count
+      return `Cleared ${cleared.toLocaleString("en-US")} ${
+        cleared === 1 ? "email" : "emails"
+      }${inConnector(intent.connector)}`
+    }
     case "email.trash":
       return `Moved ${messages(intent.args.messageIds.length)} to trash${inConnector(intent.connector)}`
     case "email.untrash":

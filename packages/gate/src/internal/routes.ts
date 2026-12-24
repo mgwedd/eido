@@ -58,6 +58,7 @@ import { controlStatusRoute } from "./control-status-route"
 import { fileRootRoute } from "./file-root-routes"
 import { inferenceRoute } from "./inference/routes"
 import type { RemoteInference } from "./inference/proxy"
+import { sortListRoute } from "./mail-sort/routes"
 import { messagesRoute } from "./messages/routes"
 import type { MessagesReader } from "./messages/reader-client"
 import { messagesSendRefusal } from "./messages/refusal"
@@ -502,6 +503,8 @@ export function dataPlaneHandler(
     if (fileReply !== undefined) return fileReply
     const driveReply = await driveDataRoute(request, state)
     if (driveReply !== undefined) return driveReply
+    const listReply = await sortListRoute(request, state.db)
+    if (listReply !== undefined) return listReply
     const restore = restoreTrashRoute(request, state)
     if (restore !== undefined) return restore
     const routesReply = await inferenceRoute(request, state, "data")

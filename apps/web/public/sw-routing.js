@@ -32,6 +32,8 @@ var SENSITIVE_SEGMENTS = [
   "pass",
   // The Proton Drive folders and file names (ADR 0022).
   "proton-drive",
+  // Who the mail of a batch that clears an inbox is from.
+  "sort",
   "push",
   "approve",
   "sign",

@@ -29,9 +29,11 @@ import { proposeDraftDiscard } from "../draft-discard"
 import { resolveUnknownOutcome } from "../resolve-unknown"
 import { worstOutcome } from "../push-notify"
 import type { Clock } from "../sessions"
+import { sortActive } from "../mail-sort/runs"
 import { notRunOutcome } from "./execution-outcome"
 import type { NotRunOutcome } from "./execution-outcome"
 import { unaskedNow } from "./retry-tier"
+import { within } from "./reply-wait"
 import { jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
@@ -79,7 +81,16 @@ export function history(state: PhoneState, id: string): Reply {
   return { status: 200, body }
 }
 
-type ExecutionOutcome = NonNullable<GateDecisionResult["execution"]>
+/** How a write that ended did. */
+type ExecutionOutcome = Exclude<
+  NonNullable<GateDecisionResult["execution"]>,
+  "running"
+>
+
+/** Clearing an inbox can take minutes: its reply does not wait for the end. */
+const isSort = (db: DatabaseSync, id: string): boolean =>
+  db.prepare("SELECT kind FROM intents WHERE id = ?").get(id)?.["kind"] ===
+  "email.sort"
 
 /** How an approved write ended, from the executor's answer (#913); the rule for a non-success is `notRunOutcome`. */
 function executionOutcome(
@@ -147,7 +158,8 @@ export function executeUnasked(
 /**
  * Runs several approved writes one after another. All of them count as running from this call, so
  * neither a retry nor the not-run list touches one that is waiting its turn. A write that fails,
- * or throws, does not stop the rest. `done` never rejects; `outcomes` fills as they finish. The
+ * or throws, does not stop the rest. Clearing an inbox runs beside the others, since one mailbox
+ * may be slow or away while another is not. `done` never rejects; `outcomes` fills as they finish. The
  * owner approved them as one, so one alert at the end stands for all that did not run.
  */
 export function runInOrder(
@@ -158,15 +170,18 @@ export function runInOrder(
   const running = runningIn(state.db)
   for (const id of ids) running.add(id)
   const outcomes = new Map<string, ExecutionOutcome>()
-  const run = async () => {
-    for (const id of ids) {
-      try {
-        outcomes.set(id, await runCounted(state, id, execute))
-      } catch {
-        // What the write did is not known, which is what the owner is told.
-        outcomes.set(id, "unknown")
-      }
+  const one = async (id: string) => {
+    try {
+      outcomes.set(id, await runCounted(state, id, execute))
+    } catch {
+      // What the write did is not known, which is what the owner is told.
+      outcomes.set(id, "unknown")
     }
+  }
+  const run = async () => {
+    const beside = ids.filter((id) => isSort(state.db, id)).map(one)
+    for (const id of ids) if (!isSort(state.db, id)) await one(id)
+    await Promise.all(beside)
     const worst = worstOutcome(
       [...outcomes.values()].filter((outcome) => outcome !== "executed")
     )
@@ -194,6 +209,19 @@ async function runApproved(
   return outcome
 }
 
+/** Runs one approved write for a reply, which does not wait long for a cleared inbox. */
+async function runForReply(
+  state: PhoneState,
+  id: string,
+  execute: (id: string) => Promise<ExecutionResult>,
+  replyMs?: number
+): Promise<NonNullable<GateDecisionResult["execution"]>> {
+  const run = runApproved(state, id, execute)
+  return isSort(state.db, id)
+    ? ((await within(run, replyMs)) ?? "running")
+    : await run
+}
+
 /** Runs the approved write and maps the executor's answer; the intent counts as running until it answers. */
 async function runCounted(
   state: PhoneState,
@@ -213,7 +241,8 @@ export async function decision(
   request: GateRequest,
   id: string,
   now: Clock,
-  execute?: (id: string) => Promise<ExecutionResult>
+  execute?: (id: string) => Promise<ExecutionResult>,
+  replyMs?: number
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
@@ -270,7 +299,9 @@ export async function decision(
       return apiError(403, "verification_failed", "the approval was refused")
     }
     const execution =
-      execute === undefined ? undefined : await runApproved(state, id, execute)
+      execute === undefined
+        ? undefined
+        : await runForReply(state, id, execute, replyMs)
     const approved: GateDecisionResult = {
       intentId: id,
       state: "approved",
@@ -365,7 +396,8 @@ export async function undo(
   state: PhoneState,
   request: GateRequest,
   id: string,
-  executeUndo?: (id: string) => Promise<ExecutionResult>
+  executeUndo?: (id: string) => Promise<ExecutionResult>,
+  replyMs?: number
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
@@ -406,7 +438,14 @@ export async function undo(
   if (activeUndos === undefined) undoInFlight.set(state.db, undos)
   undos.add(id)
   try {
-    const result = await executeUndo(id)
+    const undone = executeUndo(id)
+    const result = isSort(state.db, id)
+      ? await within(undone, replyMs)
+      : await undone
+    if (result === undefined) {
+      const response: GateUndoResult = { id, undone: false }
+      return { status: 200, body: response }
+    }
     if (result.ok) {
       const response: GateUndoResult = { id, undone: true }
       return { status: 200, body: response }
@@ -456,7 +495,8 @@ export async function retry(
   state: PhoneState,
   request: GateRequest,
   id: string,
-  execute?: (id: string) => Promise<ExecutionResult>
+  execute?: (id: string) => Promise<ExecutionResult>,
+  replyMs?: number
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
@@ -485,7 +525,7 @@ export async function retry(
       "this intent is not an approved write waiting to run"
     )
   }
-  if (isExecuting(state.db, id)) {
+  if (isExecuting(state.db, id) || sortActive(state.db, id)) {
     return apiError(409, "already_decided", "this write is already running")
   }
   if (row["tier"] === "auto") {
@@ -504,7 +544,7 @@ export async function retry(
   try {
     const response: GateRetryResult = {
       id,
-      execution: await runApproved(state, id, execute),
+      execution: await runForReply(state, id, execute, replyMs),
     }
     return { status: 200, body: response }
   } catch {

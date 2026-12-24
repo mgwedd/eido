@@ -42,6 +42,7 @@ import { intentBindings } from "./connectors"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
+import { sortProblem } from "./mail-sort/lists"
 import { isSettledReason } from "./settled-reasons"
 import { atomically } from "./transaction"
 
@@ -466,6 +467,27 @@ function bindConnector(
   return bound
 }
 
+/**
+ * What an `email.sort` must be besides its schema. It names its messages by the hash of a list, so
+ * the list is here and says the same. Only core's own button proposes one: nothing a model or a
+ * remote assistant asks for, nothing that began with a task, and nothing from flagged material.
+ */
+function sortAsListed(
+  db: DatabaseSync,
+  input: ProposeInput,
+  checked: Checked
+): Checked {
+  if (!checked.ok || checked.intent.kind !== "email.sort") return checked
+  const problem =
+    input.remote === true ||
+    input.origin !== "reactive" ||
+    input.contextPackId !== undefined ||
+    input.injection !== undefined
+      ? "$.kind: only the owner can ask for this"
+      : sortProblem(db, checked.intent)
+  return problem === undefined ? checked : { ok: false, errors: [problem] }
+}
+
 type NewIntent = {
   checked: Extract<Checked, { ok: true }>
   tier: Tier
@@ -756,10 +778,10 @@ export function propose(
     !("sensitivity" in rawIntent)
       ? { ...rawIntent, sensitivity: "sensitive" }
       : rawIntent
-  const validated = domainsAsCounted(
+  const validated = sortAsListed(
     db,
     input,
-    check(withoutEmptyLists(intentToValidate))
+    domainsAsCounted(db, input, check(withoutEmptyLists(intentToValidate)))
   )
   const checked = validated.ok ? bindConnector(db, validated) : validated
   if (!checked.ok) {
@@ -1078,6 +1100,9 @@ export function editIntent(
   if (original.state !== "pending") return refuse("not_pending")
   if (!checked.ok) return refuse("invalid_payload", checked.errors)
   if (checked.intent.kind !== original.kind) return refuse("kind_changed")
+  // The owner changes the groups where they are made; that proposes a new list.
+  if (checked.intent.kind === "email.sort")
+    return refuse("forbidden", ["not_editable"])
   // The conversation checks need the Messages reader, which an edit does not consult: only the
   // text of a send can change, so the recipient the proposal was checked against stays the one
   // the owner signs (ADR 0017, decision 12).

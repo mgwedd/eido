@@ -107,6 +107,7 @@ export const MAIL_OPS: readonly Op[] = [
   op("set_labels", "email.label", "reversible", "auto"),
   op("archive", "email.archive", "reversible", "auto"),
   op("mark_read", "email.markRead", "reversible", "auto"),
+  op("sort", "email.sort", "reversible", "approval"),
   op("send", "email.send", "irreversible", "approval"),
   op("reply", "email.reply", "irreversible", "approval"),
   op("forward", "email.forward", "irreversible", "approval"),
@@ -145,6 +146,13 @@ const ARGS = {
   "email.label": { messageIds: ["msg-1"], add: ["work"] },
   "email.archive": { messageIds: ["msg-1"] },
   "email.markRead": { messageIds: ["msg-1"], read: true },
+  "email.sort": {
+    listSha256: SAMPLE_SHA256,
+    count: 1,
+    groups: [
+      { name: "Receipts", count: 1, change: { to: "archive", read: true } },
+    ],
+  },
   "email.send": {
     to: ["someone@example.com"],
     subject: "Hello",
@@ -237,7 +245,12 @@ export function sample(
   kind: IntentKind,
   args: Readonly<Record<string, unknown>> = {}
 ): Intent {
-  const result = validateIntent({ kind, args: { ...ARGS[kind], ...args } })
+  const result = validateIntent({
+    kind,
+    // The one kind that never goes without a connector.
+    ...(kind === "email.sort" ? { connector: "mail" } : {}),
+    args: { ...ARGS[kind], ...args },
+  })
   if (!result.ok) {
     throw new Error(`fixture ${kind} is invalid: ${result.errors.join("; ")}`)
   }
