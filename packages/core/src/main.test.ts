@@ -791,10 +791,10 @@ describe("runDataPlane", () => {
       .trim()
       .split("\n")
       .map((line): unknown => JSON.parse(line))
-      // The Things sync and the first entity report an unreachable gate on their own; this test is about start and stop.
+      // The syncs, the first entity and the health report name an unreachable gate on their own; this test is about start and stop.
       .filter(
         (line) =>
-          !/^(things_|messages_|first_entity_|assistant_work\.)/.test(
+          !/^(things_|messages_|first_entity_|health_report_|assistant_work\.)/.test(
             String(field(line, "event"))
           )
       )
@@ -2699,7 +2699,7 @@ describe("holdUntilStopped", () => {
       .map((line) => field(JSON.parse(line), "event"))
       .filter(
         (event) =>
-          !/^(things_|messages_|first_entity_|assistant_work\.)/.test(
+          !/^(things_|messages_|first_entity_|health_report_|assistant_work\.)/.test(
             String(event)
           )
       )

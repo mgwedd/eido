@@ -13,6 +13,7 @@ import {
   GateUnavailableError,
   createAuditClient,
   createEnrolmentClient,
+  createHealthClient,
   createPasskeyAdminClient,
   createIntentClient,
 } from "./client"
@@ -20,6 +21,8 @@ import type { AuditClient, IntentClient } from "./client"
 import { close, createGateServer, listen, MAX_BODY_BYTES } from "./http"
 import type { Handler } from "./http"
 import { getConnectorHealth } from "./connector-health"
+import { createCoreFacts } from "./health/core-facts"
+import type { CoreFacts } from "./health/core-facts"
 import { intentHistory, pendingIntents } from "./intents"
 import { controlHandler, dataPlaneHandler } from "./routes"
 import { runningGate, startGate, stopGate } from "./runtime"
@@ -89,6 +92,7 @@ let client: IntentClient
 let audit: AuditClient
 let profileAudit: ProfileAudit | undefined
 let profileVault: InMemoryVault
+let coreFacts: CoreFacts
 
 async function serve(handler: Handler, path: string): Promise<Server> {
   const server = createGateServer("test", handler, silent)
@@ -105,10 +109,11 @@ beforeEach(async () => {
   s = setup()
   startGate(s.db, s.options, WEBAUTHN)
   profileVault = new InMemoryVault()
+  coreFacts = createCoreFacts()
   profileAudit = await initializeProfileAudit(s.db, profileVault, "1")
   baseline = auditRows(s.db).length
   await serve(
-    dataPlaneHandler(() => ({ ...runningGate(), profileAudit })),
+    dataPlaneHandler(() => ({ ...runningGate(), profileAudit, coreFacts })),
     dataSocket
   )
   await serve(
@@ -923,6 +928,19 @@ describe("the server wrapper", () => {
 })
 
 const NOT_A_REPLY = { status: 200, body: {} }
+
+describe("core's health report", () => {
+  it("reaches the gate, and says so when the gate refuses it", async () => {
+    const health = createHealthClient({ socketPath: dataSocket })
+    const facts = [{ check: "gmail.sync", code: "failing" }]
+    await health.report(facts)
+    expect(coreFacts.read()).toEqual(facts)
+    await expect(
+      health.report([{ check: "vault.checkpoint", code: "verified" }])
+    ).rejects.toMatchObject({ status: 403 })
+    expect(coreFacts.read()).toEqual(facts)
+  })
+})
 
 describe("the client", () => {
   it("rejects every call with GateUnavailableError when no gate listens, within 2 s", async () => {

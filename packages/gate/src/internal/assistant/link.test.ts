@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { validateGateAssistantLink } from "@eido/schemas"
+import { append } from "../audit"
+import { payloadHash } from "../canonical"
 import type { GateRequest } from "../http"
 import { auditRows, loggedText, setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
@@ -8,6 +10,7 @@ import {
   ASSISTANT_LINK_PATH,
   ASSISTANT_TOKEN_KEY,
   assistantLinkRoute,
+  lastToolCall,
   tokenSha256,
 } from "./link"
 
@@ -67,5 +70,31 @@ describe("assistantLinkRoute", () => {
     expect(
       await assistantLinkRoute(post("/enrolment-codes"), { db: current.db })
     ).toBeUndefined()
+  })
+})
+
+describe("lastToolCall", () => {
+  it("is the time of the last tool call in the activity log, and of nothing else", () => {
+    current = setup()
+    const { db } = current
+    expect(lastToolCall(db)).toBeUndefined()
+    const detailHash = payloadHash({})
+    append(db, {
+      actor: "data-plane",
+      action: "assistant.tool_call.ok",
+      target: "things_list",
+      detailHash,
+    })
+    const called = auditRows(db).at(-1)?.seq
+    append(db, {
+      actor: "owner",
+      action: "assistant.link_token.issued",
+      target: "assistant-relay",
+      detailHash,
+    })
+    const ts = db
+      .prepare("SELECT ts FROM audit_log WHERE seq = ?")
+      .get(called ?? 0)?.["ts"]
+    expect(lastToolCall(db)).toBe(Date.parse(String(ts)))
   })
 })

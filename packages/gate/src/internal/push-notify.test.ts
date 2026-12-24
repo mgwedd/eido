@@ -1071,6 +1071,7 @@ describe("execution alert push (#952)", () => {
 describe("alerts that wait for a phone out of reach", () => {
   /** Every send, as the push service sees it, with what the phone decrypts. */
   function recorded(names: string[], clock = { time: 5_000 }) {
+    const came: string[] = []
     const s = setup()
     const targets = names.map((name) => subscribeWithKeys(s, name))
     const sends: { endpoint: string; headers: Headers; text: string }[] = []
@@ -1092,13 +1093,14 @@ describe("alerts that wait for a phone out of reach", () => {
         if (answer.status === 0) return Promise.reject(new Error("no network"))
         return Promise.resolve(new Response(null, { status: answer.status }))
       },
+      onAlert: (result) => came.push(result),
     })
     /** Lets time pass for the notifier's clock and its timers alike. */
     const pass = async (ms: number) => {
       clock.time += ms
       await vi.advanceTimersByTimeAsync(ms)
     }
-    return { s, targets, sends, notifier, clock, answer, pass }
+    return { s, targets, sends, notifier, clock, answer, pass, came }
   }
   const MINUTE = 60_000
   const HOUR = 60 * MINUTE
@@ -1283,6 +1285,28 @@ describe("alerts that wait for a phone out of reach", () => {
     } finally {
       r.notifier.close()
       r.s.cleanup()
+      vi.useRealTimers()
+    }
+  })
+
+  it("says what each alert came to, and nothing when there was no device to tell", async () => {
+    vi.useFakeTimers()
+    const r = recorded(["one", "two"])
+    const nobody = recorded([])
+    try {
+      await r.notifier.notifyExecution("refused")
+      r.answer.status = 503
+      await r.notifier.notifyExecution("refused")
+      r.answer.status = 403
+      await r.notifier.notifyExecution("refused")
+      expect(r.came).toEqual(["taken", "later", "nobody"])
+      await nobody.notifier.notifyExecution("refused")
+      expect(nobody.came).toEqual([])
+    } finally {
+      r.notifier.close()
+      nobody.notifier.close()
+      r.s.cleanup()
+      nobody.s.cleanup()
       vi.useRealTimers()
     }
   })
