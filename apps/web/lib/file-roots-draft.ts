@@ -3,10 +3,14 @@ import {
   type GateFileRoots,
   type GateFileRootsRequest,
 } from "@eido/schemas"
+import { thingHref } from "@/lib/things"
 
-export const FOLDER_EDITOR_URL = "/settings/folders/edit"
-/** The review page prepares the edited list kept in this tab instead of the signed one. */
-export const REVIEW_EDITED_URL = "/settings/folders/review?list=edited"
+/** Opens the review on the edited list kept in this tab instead of the signed one. */
+export const REVIEW_EDITED_URL = thingHref(
+  "folders-review",
+  { list: "edited" },
+  { full: true }
+)
 
 export const FOLDERS_READ_FAILED =
   "Could not read the allowed folders from the gate."
@@ -162,9 +166,4 @@ export function clearDraft(): void {
   } catch {
     // Blocked storage holds nothing to clear.
   }
-}
-
-/** True when this page load was opened by the editor's Review. */
-export function reviewsEditedList(search: string): boolean {
-  return new URLSearchParams(search).get("list") === "edited"
 }

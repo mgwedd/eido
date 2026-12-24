@@ -6,7 +6,7 @@ import {
   draftFromSigned,
   emptyFolder,
   readDraft,
-  reviewsEditedList,
+  REVIEW_EDITED_URL,
   saveDraft,
 } from "@/lib/file-roots-draft"
 import {
@@ -192,8 +192,6 @@ describe("the kept list", () => {
   })
 })
 
-test("only ?list=edited reviews the edited list", () => {
-  expect(reviewsEditedList("?list=edited")).toBe(true)
-  expect(reviewsEditedList("")).toBe(false)
-  expect(reviewsEditedList("?list=signed")).toBe(false)
+test("the edited list's review opens full size on that list", () => {
+  expect(REVIEW_EDITED_URL).toBe("/?open=folders-review&list=edited&full=1")
 })

@@ -1,7 +1,5 @@
 "use client"
 
-import { ArrowLeft } from "lucide-react"
-import Link from "next/link"
 import * as React from "react"
 
 import type {
@@ -11,16 +9,18 @@ import type {
 } from "@eido/schemas"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { CardContent, CardHeader } from "@eido/ui/components/card"
 import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import {
   NativeSelect,
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
+import { FlatCard as Card } from "@/components/flat-card"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import { outcomeMessage, type SettingsProposalState } from "@/lib/ask-settings"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { connectionsChanged } from "@/lib/connections"
 import type { ViewLoad } from "@/lib/owner-settings"
 import {
   checkLine,
@@ -117,9 +117,9 @@ function TokenCard({
   return (
     <Card role="group" aria-labelledby={`${id}-title`}>
       <CardHeader className="flex flex-row items-center justify-between gap-3">
-        <h2 id={`${id}-title`} className="text-base font-semibold">
+        <h3 id={`${id}-title`} className="text-base font-semibold">
           Access token
-        </h2>
+        </h3>
         <Badge variant={view.tokenSet ? "secondary" : "outline"}>
           {view.tokenSet ? "Stored" : "None"}
         </Badge>
@@ -339,11 +339,6 @@ function ProtonPassScreen({
   const canRead = view.cli === "ready" && view.tokenSet
   return (
     <>
-      <p className="text-sm text-muted-foreground">
-        eido can read a model vendor&apos;s API key from Proton Pass each time
-        it calls that vendor, instead of keeping a copy. Only the gate sees the
-        key; Claude never does. Every change here is signed with your passkey.
-      </p>
       {view.cli === "ready" ? null : (
         <p role="alert" className="text-sm text-destructive">
           {CLI_MESSAGES[view.cli]}
@@ -365,9 +360,9 @@ function ProtonPassScreen({
       />
       <Card role="group" aria-labelledby={keysId}>
         <CardHeader>
-          <h2 id={keysId} className="text-base font-semibold">
+          <h3 id={keysId} className="text-base font-semibold">
             Model API keys
-          </h2>
+          </h3>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="text-sm text-muted-foreground">
@@ -463,7 +458,9 @@ function useProtonPass() {
     void loadPass(controller.signal)
       .then((next) => {
         if (next.status === "expired") {
-          window.location.replace(expiredUnlockUrl(window.location.pathname))
+          window.location.replace(
+            expiredUnlockUrl(window.location.pathname + window.location.search)
+          )
           return
         }
         if (next.status === "ready")
@@ -489,7 +486,10 @@ function useProtonPass() {
     const outcome = await signPass(settings, readToken)
     show(signingNotice(outcome))
     setBusy(false)
-    if (outcome.status === "saved") setAttempt((n) => n + 1)
+    if (outcome.status === "saved") {
+      setAttempt((n) => n + 1)
+      connectionsChanged()
+    }
   }
 
   /** Runs a read that may ask for the passkey, and shows why when it did not work. */
@@ -551,21 +551,9 @@ function useProtonPass() {
 function ProtonPassView() {
   const state = useProtonPass()
   return (
-    <>
-      <header className="flex flex-col gap-1">
-        <Link
-          href="/settings"
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft aria-hidden className="size-4" />
-          Settings
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">Proton Pass</h1>
-      </header>
-      <div className="flex max-w-2xl flex-col gap-4">
-        <ProtonPassScreen {...state} />
-      </div>
-    </>
+    <div className="flex max-w-2xl flex-col gap-4">
+      <ProtonPassScreen {...state} />
+    </div>
   )
 }
 

@@ -3,6 +3,8 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { FolderReviewView } from "../components/folder-review-view"
+import { OpenThingProvider } from "../components/things/context"
+import { onConnectionsChanged } from "@/lib/connections"
 import type { FileRootsDevice } from "@/lib/file-roots"
 import { clearDraft, readDraft, saveDraft } from "@/lib/file-roots-draft"
 import {
@@ -71,9 +73,14 @@ function prompt() {
 
 let container: HTMLElement
 let root: Root
+/** Reviews the list the editor kept, as its Review opens it. */
+let edited: boolean
+const open = vi.fn()
 
 beforeEach(() => {
   stubWebAuthnGlobals()
+  edited = false
+  open.mockReset()
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -93,7 +100,11 @@ const PREPARING = "Asking the host to identify each folder…"
 /** WebCrypto hashing resolves over many ticks: let the page work until it leaves preparing. */
 async function render(device?: FileRootsDevice, untilPrepared = true) {
   await act(async () => {
-    root.render(<FolderReviewView device={device} />)
+    root.render(
+      <OpenThingProvider value={open}>
+        <FolderReviewView edited={edited} device={device} />
+      </OpenThingProvider>
+    )
     await settle()
   })
   if (untilPrepared)
@@ -151,10 +162,9 @@ describe("reviewing", () => {
   test("shows the challenge beside Sign", async () => {
     gate(reviewable)
     await render()
-    const card = button(/Sign with/).closest('[data-slot="card"]')
-    expect(card?.textContent).toContain(
-      challengeHex(preparedFor(identifiedRoots).challenge)
-    )
+    expect(
+      button(/Sign with/).parentElement?.parentElement?.textContent
+    ).toContain(challengeHex(preparedFor(identifiedRoots).challenge))
   })
 
   test("no signed folders asks the host for nothing", async () => {
@@ -200,6 +210,8 @@ describe("reviewing", () => {
 describe("signing", () => {
   test("Sign waits for the passkey, then stores the list", async () => {
     const urls = gate({ ...reviewable, [COMPLETE]: json({ saved: true }) })
+    const changed = vi.fn()
+    const stop = onConnectionsChanged(changed)
     const { device, approve } = prompt()
     await render(device)
     await click(button(/Sign with/))
@@ -214,6 +226,10 @@ describe("signing", () => {
       expect(status()).toBe("Allowed folders updated.")
     })
     expect(urls).toEqual([LIST, PREPARE, COMPLETE])
+    expect(changed).toHaveBeenCalledOnce()
+    stop()
+    await click(button(/^Done$/))
+    expect(open).toHaveBeenCalledWith("connections", { connector: "files" })
   })
 
   test("a refused signature says the folders are unchanged", async () => {
@@ -304,19 +320,12 @@ describe("cancelling", () => {
 })
 
 describe("an edited list", () => {
-  const openedFromEditor = (replace = vi.fn()) => {
-    vi.stubGlobal("location", {
-      ...window.location,
-      replace,
-      pathname: "/settings/folders/review",
-      search: "?list=edited",
-    })
-    return replace
-  }
+  beforeEach(() => {
+    edited = true
+  })
 
   test("an owner with no signed folders signs the first folder from the editor", async () => {
     saveDraft(firstFolderRequest)
-    openedFromEditor()
     const urls = gate({
       [PREPARE]: json(preparedFor(firstFolderIdentified)),
       [COMPLETE]: json({ saved: true }),
@@ -343,17 +352,17 @@ describe("an edited list", () => {
     expect(readDraft()).toBeUndefined()
   })
 
-  test("with no list kept, sends the owner back to the editor and asks for nothing", async () => {
-    const replace = openedFromEditor()
+  test("with no list kept, asks the host for nothing and leads back to the folders", async () => {
     const urls = gate(reviewable)
-    await render(undefined, false)
-    expect(replace).toHaveBeenCalledWith("/settings/folders/edit")
+    await render()
+    expect(status()).toBe("There is no change to review.")
     expect(urls).toEqual([])
+    await click(button(/^Choose folders$/))
+    expect(open).toHaveBeenCalledWith("folders", {}, { full: true })
   })
 
   test("Cancel drops the kept list", async () => {
     saveDraft(firstFolderRequest)
-    openedFromEditor()
     gate({ [PREPARE]: json(preparedFor(firstFolderIdentified)) })
     await render(prompt().device)
     await click(button(/^Cancel$/))

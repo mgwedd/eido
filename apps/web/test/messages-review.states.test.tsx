@@ -35,6 +35,7 @@ const body =
       reachable
       onSign={() => undefined}
       onCancel={() => undefined}
+      onDone={() => undefined}
     />
   )
 
@@ -86,6 +87,12 @@ describeStates("Messages review", [
     render: body({ status: "signed", ...reviewList() }),
     role: "status",
     message: "Signed. Allowed conversations updated.",
+  },
+  {
+    state: "nothing to review",
+    render: body({ status: "empty" }),
+    role: "status",
+    message: "There is no change to review.",
   },
   {
     state: "failed",

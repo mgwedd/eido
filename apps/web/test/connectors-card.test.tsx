@@ -61,13 +61,13 @@ test("on a fresh install every built-in connector is a row that reads Not connec
 test("Connect goes to the connector's card on the Admin page, and Messages has none", () => {
   render({ status: "ready", connectors: [] })
   expect(links(rows()[0]!)).toEqual([
-    ["Connect", "/admin/connectors#connector-gmail"],
+    ["Connect", "/?open=connections&connector=gmail"],
   ])
   expect(links(rows()[5]!)).toEqual([
-    ["Connect", "/admin/connectors#connector-files"],
+    ["Connect", "/?open=connections&connector=files"],
   ])
   expect(links(rows()[6]!)).toEqual([
-    ["Connect", "/admin/connectors#connector-things"],
+    ["Connect", "/?open=connections&connector=things"],
   ])
   expect(links(rows()[8]!)).toEqual([])
 })
@@ -92,7 +92,7 @@ test("a connector turned off by a refused sign-in links to the sign-in", () => {
     "GmailDisabledGoogle refused Eido's access. Sign in again.Reconnect"
   )
   expect(links(rows()[0]!)).toEqual([
-    ["Reconnect", "/admin/connectors#connector-gmail"],
+    ["Reconnect", "/?open=connections&connector=gmail"],
   ])
 })
 
@@ -113,5 +113,5 @@ test("the phone line names what needs the owner with its link, and is absent oth
   expect(shown.querySelector('[role="status"]')?.textContent).toBe(
     "Your Mac is signed out. Sign in on the Mac."
   )
-  expect(links(shown)).toEqual([["Open connectors", "/connectors"]])
+  expect(links(shown)).toEqual([["Open connections", "/?open=connections"]])
 })

@@ -79,12 +79,12 @@ describe("connectorRow", () => {
       dot: "disabled",
       status: "Disabled",
       detail: "Google refused Eido's access. Sign in again.",
-      link: { href: "/admin/connectors#connector-drive", label: "Reconnect" },
+      link: { href: "/?open=connections&connector=drive", label: "Reconnect" },
     })
   })
   test("disabled by drift links to the review", () => {
     expect(connectorRow(driveDrifted, NOW).link).toEqual({
-      href: "/connectors#connector-drive",
+      href: "/?open=connections&connector=drive",
       label: "Review",
     })
   })
@@ -135,25 +135,25 @@ describe("catalogConnectorRows", () => {
     expect(
       rows.map((row) => [row.name, row.status, row.link?.href ?? null])
     ).toEqual([
-      ["Gmail", "Not connected", "/admin/connectors#connector-gmail"],
-      ["Drive", "Not connected", "/admin/connectors#connector-drive"],
+      ["Gmail", "Not connected", "/?open=connections&connector=gmail"],
+      ["Drive", "Not connected", "/?open=connections&connector=drive"],
       [
         "Proton Mail (Bridge)",
         "Not connected",
-        "/admin/connectors#connector-proton-mail",
+        "/?open=connections&connector=proton-mail",
       ],
       [
         "Proton Calendar (invitations via Bridge)",
         "Not connected",
-        "/admin/connectors#connector-proton-mail",
+        "/?open=connections&connector=proton-mail",
       ],
-      ["SimpleFIN", "Not connected", "/admin/connectors#connector-simplefin"],
-      ["Local folders", "Not connected", "/admin/connectors#connector-files"],
-      ["Things", "Not connected", "/admin/connectors#connector-things"],
+      ["SimpleFIN", "Not connected", "/?open=connections&connector=simplefin"],
+      ["Local folders", "Not connected", "/?open=connections&connector=files"],
+      ["Things", "Not connected", "/?open=connections&connector=things"],
       [
         "Apple Calendar & Reminders",
         "Not connected",
-        "/admin/connectors#connector-apple-eventkit",
+        "/?open=connections&connector=apple-eventkit",
       ],
       ["Messages", "Not connected", null],
     ])
@@ -161,7 +161,7 @@ describe("catalogConnectorRows", () => {
       dot: "not-connected",
       detail: "",
       link: {
-        href: "/admin/connectors#connector-gmail",
+        href: "/?open=connections&connector=gmail",
         label: "Connect",
       },
     })

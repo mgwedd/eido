@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { GateProtonDriveView } from "@eido/schemas"
 import { ProtonDriveView } from "../components/proton-drive-view"
+import { onConnectionsChanged } from "../lib/connections"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
   json,
@@ -132,6 +133,8 @@ const sent = (calls: GateCall[], path: string) =>
 
 describe("adding a folder", () => {
   test("signs the public half of the link, sends the secret half once and shows neither again", async () => {
+    const changed = vi.fn()
+    const stop = onConnectionsChanged(changed)
     const calls = await open(ONE)
     type("Name", "Home papers")
     type("Share link", NEW_LINK)
@@ -155,6 +158,8 @@ describe("adding a folder", () => {
     expect(field("Share link").value).toBe("")
     expect(field("Password on the link").value).toBe("")
     expect(text()).toContain("Signed and saved.")
+    expect(changed).toHaveBeenCalledOnce()
+    stop()
     expect(container.innerHTML).not.toMatch(/link-secret|own words/)
   })
 

@@ -50,7 +50,7 @@ describe("connectorProblem", () => {
     expect(connectorProblem(refused("gmail"), NOW)).toEqual({
       why: "Google refused Eido's access.",
       step: "Sign in again.",
-      href: "/admin/connectors#connector-gmail",
+      href: "/?open=connections&connector=gmail",
       linkLabel: "Reconnect",
       needsOwner: true,
     })
@@ -64,22 +64,22 @@ describe("connectorProblem", () => {
     expect(told("simplefin")).toEqual([
       "SimpleFIN refused Eido's access.",
       "Add a new setup token.",
-      "/admin/connectors#connector-simplefin",
+      "/?open=connections&connector=simplefin",
     ])
     expect(told("proton-calendar")).toEqual([
       "Proton Bridge refused the password.",
       "Enter the Bridge password again.",
-      "/admin/connectors#connector-proton-mail",
+      "/?open=connections&connector=proton-mail",
     ])
     expect(told("things")).toEqual([
       "The Mac does not let Eido use Things.",
       "On the Mac, open System Settings > Privacy & Security > Automation and turn on Things under “node”, the program that runs Eido. Then reconnect.",
-      "/admin/connectors#connector-things",
+      "/?open=connections&connector=things",
     ])
     expect(told("apple-eventkit")).toEqual([
       "The Mac does not let Eido read Calendar and Reminders.",
       "Allow Eido Helper in Privacy & Security on the Mac, then reconnect.",
-      "/admin/connectors#connector-apple-eventkit",
+      "/?open=connections&connector=apple-eventkit",
     ])
   })
 
@@ -96,7 +96,7 @@ describe("connectorProblem", () => {
     expect(connectorProblem(drifted, NOW)).toEqual({
       why: "What Drive can do changed since you approved it.",
       step: "Review the change to turn it back on.",
-      href: "/connectors#connector-drive",
+      href: "/?open=connections&connector=drive",
       linkLabel: "Review",
       needsOwner: true,
     })
@@ -285,7 +285,7 @@ describe("connectorNotice", () => {
   test("one problem is told whole, with its own link", () => {
     expect(connectorNotice([refused("gmail"), driveDegraded], NOW)).toEqual({
       text: "Google refused Eido's access. Sign in again.",
-      href: "/admin/connectors#connector-gmail",
+      href: "/?open=connections&connector=gmail",
       linkLabel: "Reconnect",
     })
   })
@@ -293,8 +293,8 @@ describe("connectorNotice", () => {
     expect(connectorNotice([thingsUnavailable, appleUnavailable], NOW)).toEqual(
       {
         text: "Your Mac is signed out. Sign in on the Mac.",
-        href: "/connectors",
-        linkLabel: "Open connectors",
+        href: "/?open=connections",
+        linkLabel: "Open connections",
       }
     )
     expect(
@@ -309,8 +309,8 @@ describe("connectorNotice", () => {
       )
     ).toEqual({
       text: "Gmail, Drive and Things need you.",
-      href: "/connectors",
-      linkLabel: "Open connectors",
+      href: "/?open=connections",
+      linkLabel: "Open connections",
     })
   })
 })

@@ -1,12 +1,10 @@
 "use client"
 
-import { ArrowLeft, ScanFace, WifiOff } from "lucide-react"
-import Link from "next/link"
+import { ScanFace, WifiOff } from "lucide-react"
 import * as React from "react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { buttonVariants, Button } from "@eido/ui/components/button"
-import { Card, CardContent } from "@eido/ui/components/card"
+import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import {
   Table,
@@ -17,27 +15,26 @@ import {
   TableRow,
 } from "@eido/ui/components/table"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
-import { cn } from "@eido/ui/lib/utils"
 import { useReachability } from "@/components/reachability"
 import {
   ChangeChip,
   ConversationName,
   ServiceChip,
 } from "@/components/messages-parts"
+import { useOpenThing } from "@/components/things/context"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   authenticatorCopy,
   useAuthenticatorLabel,
   type AuthenticatorLabel,
 } from "@/lib/authenticator"
+import { connectionsChanged } from "@/lib/connections"
 import { challengeCode } from "@/lib/file-roots"
 import {
   allowlistFrom,
   browserMessagesDevice,
   loadConversations,
   MESSAGES_FAILURES,
-  MESSAGES_PICKER_URL,
-  MESSAGES_SAVED_SEARCH,
   prepareAllowlist,
   reviewRows,
   signAllowlist,
@@ -51,6 +48,8 @@ type ReviewList = { rows: readonly ReviewRow[]; list: PreparedAllowlist }
 
 type MessagesReviewState =
   | { status: "preparing" }
+  /** No edited list waits: it was signed, cancelled or never made. */
+  | { status: "empty" }
   | ({ status: "review"; refused: boolean } & ReviewList)
   | ({ status: "waiting" } & ReviewList)
   | ({ status: "signed" } & ReviewList)
@@ -70,6 +69,7 @@ function useMessagesReview(device?: MessagesDevice) {
     status: "preparing",
   })
   const signing = React.useRef<AbortController | null>(null)
+  const cancelled = React.useRef(false)
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -78,8 +78,7 @@ function useMessagesReview(device?: MessagesDevice) {
     }
     void (async () => {
       const draft = readMessagesDraft()
-      if (draft === undefined)
-        return void window.location.replace(MESSAGES_PICKER_URL)
+      if (draft === undefined) return settle({ status: "empty" })
       const load = await loadConversations(controller.signal)
       if (controller.signal.aborted) return
       if (load.status === "expired") return toUnlock()
@@ -133,9 +132,11 @@ function useMessagesReview(device?: MessagesDevice) {
       device ?? browserMessagesDevice(),
       controller.signal
     ).then((outcome) => {
+      if (cancelled.current) return
       if (outcome.ok) {
         clearMessagesDraft()
         setState({ status: "signed", rows, list })
+        connectionsChanged()
       } else if (outcome.expired) toUnlock()
       else if ("cancelled" in outcome)
         setState({ status: "review", refused: false, rows, list })
@@ -150,10 +151,13 @@ function useMessagesReview(device?: MessagesDevice) {
     })
   }, [state, device])
 
-  /** Discards the prepared list; the picker is the next page, so only the prompt needs closing. */
+  /** Discards the prepared list, so this card can no longer sign it, and closes the prompt. */
   const cancel = React.useCallback(() => {
     clearMessagesDraft()
+    cancelled.current = true
     signing.current?.abort()
+    setState({ status: "empty" })
+    connectionsChanged()
   }, [])
 
   return { state, sign, cancel }
@@ -175,7 +179,7 @@ function ReviewRows({
         {rows.map(({ conversation, change }) => (
           <li
             key={conversation.guid}
-            className="flex items-start gap-3 rounded-xl border bg-card p-3"
+            className="flex items-start gap-3 rounded-xl border p-3"
           >
             <span className="flex min-w-0 flex-1 flex-col gap-1.5">
               <ConversationName conversation={conversation} />
@@ -189,7 +193,7 @@ function ReviewRows({
       </ul>
     )
   return (
-    <div className="rounded-xl border bg-card">
+    <div>
       <Table className="[&_td]:align-top [&_td]:whitespace-normal">
         <TableHeader>
           <TableRow>
@@ -228,6 +232,7 @@ function MessagesReviewBody({
   reachable,
   onSign,
   onCancel,
+  onDone,
 }: {
   state: MessagesReviewState
   /** Phone layout: cards, and no "What you sign" card. */
@@ -236,6 +241,8 @@ function MessagesReviewBody({
   reachable: boolean
   onSign: () => void
   onCancel: () => void
+  /** Back to the picker, once there is nothing left to sign. */
+  onDone: () => void
 }) {
   if (state.status === "preparing")
     return (
@@ -250,14 +257,28 @@ function MessagesReviewBody({
         ))}
       </div>
     )
-  if (state.status === "failed")
+  if (state.status === "empty" || state.status === "failed")
     return (
-      <p role="alert" className="flex items-center gap-2 text-sm">
-        {state.unreachable ? (
-          <WifiOff aria-hidden className="size-4 shrink-0" />
-        ) : null}
-        {state.message}
-      </p>
+      <>
+        <p
+          role={state.status === "failed" ? "alert" : "status"}
+          className="flex items-center gap-2 text-sm"
+        >
+          {state.status === "failed" && state.unreachable ? (
+            <WifiOff aria-hidden className="size-4 shrink-0" />
+          ) : null}
+          {state.status === "failed"
+            ? state.message
+            : "There is no change to review."}
+        </p>
+        <Button
+          variant="outline"
+          className="min-h-11 self-start"
+          onClick={onDone}
+        >
+          Choose conversations
+        </Button>
+      </>
     )
 
   const { rows, list } = state
@@ -283,15 +304,13 @@ function MessagesReviewBody({
       ) : null}
       <ReviewRows rows={rows} compact={compact} />
       {compact ? null : (
-        <Card>
-          <CardContent className="flex flex-col gap-1">
-            <h2 className="text-sm font-semibold">What you sign</h2>
-            <p className="text-sm text-muted-foreground">
-              The gate replaces the whole list. Conversations not listed here
-              stop being readable.
-            </p>
-          </CardContent>
-        </Card>
+        <div className="flex flex-col gap-1">
+          <h3 className="text-sm font-semibold">What you sign</h3>
+          <p className="text-sm text-muted-foreground">
+            The gate replaces the whole list. Conversations not listed here stop
+            being readable.
+          </p>
+        </div>
       )}
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <p className="text-sm">
@@ -302,29 +321,16 @@ function MessagesReviewBody({
         </p>
         <div className="flex flex-col-reverse gap-2 md:flex-row">
           {signed ? (
-            <Link
-              href={`${MESSAGES_PICKER_URL}${MESSAGES_SAVED_SEARCH}`}
-              className={cn(
-                buttonVariants(),
-                "h-12 text-base md:h-9 md:text-sm"
-              )}
-            >
+            <Button className="min-h-11" onClick={onDone}>
               Done
-            </Link>
+            </Button>
           ) : (
             <>
-              <Link
-                href={MESSAGES_PICKER_URL}
-                onClick={onCancel}
-                className={cn(
-                  buttonVariants({ variant: "ghost" }),
-                  "min-h-11 md:min-h-9"
-                )}
-              >
+              <Button variant="ghost" className="min-h-11" onClick={onCancel}>
                 Cancel
-              </Link>
+              </Button>
               <Button
-                className="h-12 rounded-xl text-base md:h-9 md:rounded-lg md:text-sm"
+                className="min-h-11"
                 disabled={waiting || !reachable}
                 aria-busy={waiting}
                 onClick={onSign}
@@ -341,36 +347,28 @@ function MessagesReviewBody({
 }
 
 function MessagesReviewView({ device }: { device?: MessagesDevice }) {
+  const open = useOpenThing()
   const { state, sign, cancel } = useMessagesReview(device)
   const label = useAuthenticatorLabel()
   const reachable = useReachability() === "reachable"
   const compact = useIsMobile()
+  const picker = (saved: boolean) =>
+    open("messages", saved ? { saved: "1" } : {}, { full: true })
   return (
-    <>
-      <header className="flex flex-col gap-1">
-        <Link
-          href={MESSAGES_PICKER_URL}
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft aria-hidden className="size-4" />
-          Back to Allowed conversations
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">
-          <span className="md:hidden">Review change</span>
-          <span className="hidden md:inline">Review allowed conversations</span>
-        </h1>
-      </header>
-      <div className="flex flex-col gap-4">
-        <MessagesReviewBody
-          state={state}
-          compact={compact}
-          label={label}
-          reachable={reachable}
-          onSign={sign}
-          onCancel={cancel}
-        />
-      </div>
-    </>
+    <div className="flex flex-col gap-4">
+      <MessagesReviewBody
+        state={state}
+        compact={compact}
+        label={label}
+        reachable={reachable}
+        onSign={sign}
+        onCancel={() => {
+          cancel()
+          picker(false)
+        }}
+        onDone={() => picker(state.status === "signed")}
+      />
+    </div>
   )
 }
 

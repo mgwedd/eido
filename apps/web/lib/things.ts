@@ -222,12 +222,14 @@ export const THINGS = [
     kind: "folders-review",
     title: "Review folders",
     icon: FolderOpen,
+    params: ["list"],
     full: true,
   },
   {
     kind: "messages",
     title: "Messages",
     icon: MessageSquare,
+    params: ["saved"],
     full: true,
   },
   {
