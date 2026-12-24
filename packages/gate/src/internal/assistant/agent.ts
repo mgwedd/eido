@@ -1,5 +1,6 @@
 import type { AssistantSetting } from "@eido/schemas"
 import type { Log } from "../http"
+import type { AssistantLinkState, AssistantStatus } from "../health/seen"
 import { INTERNAL_ERROR, TOOLS_LIST_CHANGED, type JsonRpcResponse } from "./mcp"
 
 // The gate's one outbound link to the remote assistant relay (#1186, ADR 0018). The relay runs
@@ -37,21 +38,6 @@ export type AssistantAgentOptions = {
   fetch?: typeof fetch
   now?: () => number
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
-}
-
-/** How the link to the relay stands; the same words as in the log. */
-export type AssistantLinkState =
-  | "starting"
-  | "connected"
-  | "no_token"
-  | "token_unreadable"
-  | "token_refused"
-  | "relay_unreachable"
-
-export type AssistantStatus = {
-  state: AssistantLinkState
-  /** When the assistant last asked for anything; absent when it never has. */
-  lastCallAt?: number
 }
 
 export type AssistantAgent = {

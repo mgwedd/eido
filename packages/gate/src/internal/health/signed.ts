@@ -7,7 +7,6 @@ import type {
   InferenceVendor,
 } from "@eido/schemas"
 import { assistantAccessView } from "../assistant/access"
-import type { AssistantLinkState } from "../assistant/agent"
 import { ControlStateError } from "../control-checkpoint"
 import { approvedFileRoots } from "../files/file-roots"
 import { approvedInferenceRoutes } from "../inference/assignments"
@@ -20,7 +19,7 @@ import type { DriveFailure } from "../proton-drive/reader"
 import { driveSettings } from "../proton-drive/settings"
 import type { Vault } from "../vault/vault"
 import { dayOf } from "./safety"
-import type { DriveSeen, Seen } from "./seen"
+import type { AssistantLinkState, DriveSeen, Seen } from "./seen"
 import type { Stored } from "./stored"
 
 // Facts about what the owner picked and signed: folders, conversations, Proton Drive links, keys in
