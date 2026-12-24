@@ -275,7 +275,7 @@ describe("googleCallback", () => {
     })
     expect([reply.status, location(reply)]).toEqual([
       303,
-      `${WEB_ORIGIN}/admin/connectors?google=gmail&connected=healthy`,
+      `${WEB_ORIGIN}/?open=connections&google=gmail&connected=healthy`,
     ])
     expect(exchanges[0]?.get("client_secret")).toBe(SECRET)
     expect(exchanges[0]?.get("redirect_uri")).toBe(REDIRECT)
@@ -402,7 +402,7 @@ describe("googleCallback", () => {
       code: CODE,
     })
     expect(location(reply)).toBe(
-      `${WEB_ORIGIN}/admin/connectors?google=gmail&connected=unpinned`
+      `${WEB_ORIGIN}/?open=connections&google=gmail&connected=unpinned`
     )
     expect(probed).toBe(0)
     empty.cleanup()
@@ -422,7 +422,7 @@ describe("googleCallback", () => {
       code: CODE,
     })
     expect(location(reply)).toBe(
-      `${WEB_ORIGIN}/admin/connectors?google=gmail&connected=healthy`
+      `${WEB_ORIGIN}/?open=connections&google=gmail&connected=healthy`
     )
     expect(probed).toBe(1)
     expect(
@@ -438,9 +438,11 @@ describe("googleCallback", () => {
     const state = url.searchParams.get("state") ?? ""
     await callback({ state, code: CODE })
     const again = await callback({ state, code: CODE })
-    expect(location(again)).toBe(`${WEB_ORIGIN}/admin/connectors?error=expired`)
+    expect(location(again)).toBe(
+      `${WEB_ORIGIN}/?open=connections&error=expired`
+    )
     expect(location(await callback({ state: "forged", code: CODE }))).toBe(
-      `${WEB_ORIGIN}/admin/connectors?error=expired`
+      `${WEB_ORIGIN}/?open=connections&error=expired`
     )
     expect(exchanges).toHaveLength(1)
   })
@@ -451,7 +453,9 @@ describe("googleCallback", () => {
       { state: url.searchParams.get("state") ?? "", code: CODE },
       T0 + FLOW_TTL_MS
     )
-    expect(location(reply)).toBe(`${WEB_ORIGIN}/admin/connectors?error=expired`)
+    expect(location(reply)).toBe(
+      `${WEB_ORIGIN}/?open=connections&error=expired`
+    )
     expect(exchanges).toEqual([])
   })
 
@@ -466,7 +470,7 @@ describe("googleCallback", () => {
       ...answer,
     })
     expect(location(reply)).toBe(
-      `${WEB_ORIGIN}/admin/connectors?google=gmail&error=${reason}`
+      `${WEB_ORIGIN}/?open=connections&google=gmail&error=${reason}`
     )
     expect(google.flows.outcome(flow, T0 + 2000)).toEqual({
       status: "failed",
@@ -495,7 +499,7 @@ describe("googleCallback", () => {
       code: CODE,
     })
     expect(location(reply)).toBe(
-      `${WEB_ORIGIN}/admin/connectors?google=gmail&error=${reason}`
+      `${WEB_ORIGIN}/?open=connections&google=gmail&error=${reason}`
     )
     expect(await vault.get(key("refresh_token"))).toBeUndefined()
     expect(await vault.get(key("api_key"))).toBeUndefined()
@@ -509,7 +513,7 @@ describe("googleCallback", () => {
       code: CODE,
     })
     expect(location(reply)).toBe(
-      `${WEB_ORIGIN}/admin/connectors?google=gmail&error=token_endpoint_unreachable`
+      `${WEB_ORIGIN}/?open=connections&google=gmail&error=token_endpoint_unreachable`
     )
   })
 
@@ -521,7 +525,7 @@ describe("googleCallback", () => {
       code: CODE,
     })
     expect(location(reply)).toBe(
-      `${WEB_ORIGIN}/admin/connectors?google=gmail&error=token_endpoint_refused`
+      `${WEB_ORIGIN}/?open=connections&google=gmail&error=token_endpoint_refused`
     )
     expect(exchanges).toEqual([])
   })
