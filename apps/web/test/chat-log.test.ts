@@ -44,10 +44,11 @@ describe("what just happened is said once", () => {
       open("b", "day"),
       open("c", "connections", { connector: "things" })
     )
-    expect(log.entries[0]).toMatchObject({
-      folded: true,
-      params: { connector: "gmail" },
-    })
+    const [first] = log.entries
+    expect(first?.type === "card" && [first.folded, first.params]).toEqual([
+      true,
+      { connector: "gmail" },
+    ])
   })
 })
 

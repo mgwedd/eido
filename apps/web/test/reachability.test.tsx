@@ -124,9 +124,12 @@ test("registers the service worker in production", async () => {
 test("a registration the browser refuses breaks nothing", async () => {
   const unhandled = vi.fn()
   process.on("unhandledRejection", unhandled)
-  const register = vi
-    .fn()
-    .mockRejectedValue(new DOMException("blocked", "SecurityError"))
+  let asked = 0
+  // No vi.fn here: it would handle the rejection itself.
+  const register = () => {
+    asked += 1
+    return Promise.reject(new DOMException("blocked", "SecurityError"))
+  }
   vi.stubGlobal("navigator", { serviceWorker: { register } })
   vi.stubEnv("NODE_ENV", "production")
   vi.useRealTimers()
@@ -135,7 +138,7 @@ test("a registration the browser refuses breaks nothing", async () => {
     await new Promise((resolve) => setTimeout(resolve, 5))
   })
   process.off("unhandledRejection", unhandled)
-  expect(register).toHaveBeenCalledOnce()
+  expect(asked).toBe(1)
   expect(unhandled).not.toHaveBeenCalled()
 })
 
