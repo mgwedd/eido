@@ -42,15 +42,20 @@ type Rule = {
   pattern: RegExp
   /** Looks again at what the pattern found; a match it turns down stays readable. */
   accept?: (match: string, text: string, index: number) => boolean
+  /** Looks for the next find inside this one too, where the shape may take a part of the next. */
+  overlapping?: true
 }
 
 const digitCount = (text: string) => text.replace(/\D/g, "").length
 
 const LINK = /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu
 const EMAIL = /(?<![^\s<>()[\]"',;:&])[^\s<>()[\]"',;:&]+@[^\s<>()[\]"',;:&]+/gu
-/** It may go on over a line break, but not into a house number that starts the next line. */
-const INTERNATIONAL_PHONE =
-  /\+\d(?:[\d().-]|[^\S\n]|\n(?!\d{1,6}[^\S\n]+\p{L})){6,}\d/gu
+/** Taken out in this order before any other rule reads the text. */
+const LINKS: readonly Rule[] = [
+  { kind: "LINK", pattern: LINK },
+  { kind: "EMAIL", pattern: EMAIL },
+]
+const INTERNATIONAL_PHONE = /\+\d[\d\s().-]{6,}\d/g
 const STREET =
   /\b\d{1,6}\s+(?:[\p{Lu}\d][\p{L}\d.'’-]*\s+){1,4}(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle)\b\.?/giu
 /** Capitals and digits together, as in a booking or tracking code. */
@@ -70,25 +75,14 @@ const LONG_NUMBER = /\b\d{5,}\b/g
 /** What may stand between two groups of one long number. */
 const GAP = "[\\s.\\-\\u2010-\\u2015]{1,3}"
 
-/**
- * A phone number starts here: 202 555 0199, 020 7946 0999, 0664 123 4567, 06 12 34 56 78 or
- * 0171 1234567. No account or card number is grouped like this, so none goes on into it.
- */
-const PHONE_AHEAD =
-  "(?:(?:0\\d|\\d{3})[ \\u00a0.-]\\d{3,4}[ \\u00a0.-]\\d{3,4}|(?:0\\d{3}|1[38]00)[ \\u00a0.-]\\d{3}[ \\u00a0.-]\\d{3,4}|0\\d(?:[ \\u00a0.-]\\d{2}){4}|0\\d{2,3}[ \\u00a0.-]\\d{5,8})(?!\\d)"
-/** Between two groups of an IBAN. */
-const IBAN_GAP = `[\\s-](?!${PHONE_AHEAD})`
-
-/** Numbers that open an account. They go before the shorter shapes, which could take part of one. */
+/** Numbers that open an account. */
 const ACCOUNT_NUMBERS: readonly Rule[] = [
   // An IBAN: country, check digits, a bank code, then groups of four that hold a digit. Words of
   // four letters after it are left alone, unless another group with a digit follows.
   {
     kind: "NUMBER",
-    pattern: new RegExp(
-      `(?<![\\p{L}\\p{N}_])[A-Z]{2}\\d{2}(?:[A-Z\\d]{11,30}|(?:${IBAN_GAP}[A-Z\\d]{4})(?:${IBAN_GAP}(?:[A-Z]{4}${IBAN_GAP})?(?=[A-Z]{0,3}\\d)[A-Z\\d]{4}){1,7}(?:${IBAN_GAP}(?=[A-Z]{0,2}\\d)[A-Z\\d]{1,3})?)(?![\\p{L}\\p{N}_])`,
-      "giu"
-    ),
+    pattern:
+      /(?<![\p{L}\p{N}_])[A-Z]{2}\d{2}(?:[A-Z\d]{11,30}|(?:[\s-][A-Z\d]{4})(?:[\s-](?:[A-Z]{4}[\s-])?(?=[A-Z]{0,3}\d)[A-Z\d]{4}){1,7}(?:[\s-](?=[A-Z]{0,2}\d)[A-Z\d]{1,3})?)(?![\p{L}\p{N}_])/giu,
     accept: (match) =>
       digitCount(match) >= 8 && match.replace(/[\s-]/g, "").length >= 15,
   },
@@ -101,27 +95,24 @@ const ACCOUNT_NUMBERS: readonly Rule[] = [
   },
 ]
 
-/**
- * A card number in groups of four, but not a list of years. An area code before it goes too: a
- * phone number with only a space after it would otherwise lose its last groups to the card.
- */
+/** A card number in groups of four, but not a list of years. */
 const CARD_GROUPS: Rule = {
   kind: "NUMBER",
   pattern: new RegExp(
-    `(?<!\\d)(?!(?:(?:19|20)\\d{2}${GAP}){2}(?:19|20)\\d{2}(?!\\d))(?:0\\d{1,2}${GAP})?\\d{4}(?:${GAP}(?!${PHONE_AHEAD})\\d{4}){2,}(?!\\d)(?:[ \\t.\\-\\u00a0\\u2010-\\u2015]{1,3}(?!${PHONE_AHEAD})(?:\\d{3}(?!\\d)|\\d{1,2}(?!\\d|[/:.,]\\d|\\s[A-Z])))?`,
+    `(?<!\\d)(?!(?:(?:19|20)\\d{2}${GAP}){2}(?:19|20)\\d{2}(?!\\d))\\d{4}(?:${GAP}\\d{4}){2,}(?!\\d)(?:[ \\t.\\-\\u00a0\\u2010-\\u2015]{1,3}(?:\\d{3}(?!\\d)|\\d{1,2}(?!\\d|[/:.,]\\d|\\s[A-Z])))?`,
     "g"
   ),
 }
 
 /**
  * An area code of three digits, then 3-4, with any gaps and brackets and a country code or not:
- * 202 555-0199, 1(202)555-0199, 011 202 555 0199. It goes before street addresses, which would
- * otherwise take its last group for a house number. In 4444 020 7946 0999 the phone starts at 020.
+ * 202 555-0199, 1(202)555-0199, 011 202 555 0199.
  */
 const AREA_PHONE: Rule = {
   kind: "PHONE",
+  overlapping: true,
   pattern:
-    /(?<!\d)(?!\d{4}[ \u00a0.-]0\d{2}[ \u00a0.-]\d{4}[ \u00a0.-]\d{4}(?!\d))(?:\d{1,3}[ \u00a0.-]{0,2})?\(?\d{3}\)?[ \u00a0.-]{0,2}\d{3}[ \u00a0.-]?\d{4}(?!\d)/g,
+    /(?<!\d)(?:\d{1,3}[ \u00a0.-]{0,2})?\(?\d{3}\)?[ \u00a0.-]{0,2}\d{3}[ \u00a0.-]?\d{4}(?!\d)/g,
 }
 
 const NATIONAL_PHONES: readonly Rule[] = [
@@ -135,6 +126,7 @@ const NATIONAL_PHONES: readonly Rule[] = [
   // start (05.07.2027 1030) or from its middle, and not the zeros of a large round number.
   {
     kind: "PHONE",
+    overlapping: true,
     pattern:
       /(?<!\d|(?:19|20)\d{2}[./-](?:\d{2}[./-])?|\d[./-](?=\d{2}[./-](?:19|20)\d{2}(?!\d)))(?!\d{2}([./-])\d{1,2}\1(?:19|20)?\d{2}(?!\d|\1\d))\(?0(?!00)\d(?:[ \u00a0\u202f().\u2010-\u2015-]{0,3}\d){7,13}(?<=\d{2})(?!\d)/g,
   },
@@ -148,7 +140,7 @@ const NATIONAL_PHONES: readonly Rule[] = [
   { kind: "PHONE", pattern: /(?<!\d)1[38]00([ -])\d{3}\1\d{3}(?!\d)/g },
 ]
 
-/** 555-0100. After every longer phone shape, the owner's too, or it would take the end of one. */
+/** 555-0100. */
 const LOCAL_PHONE: Rule = {
   kind: "PHONE",
   pattern: /(?<![\d-])\d{3}-\d{4}(?![\d-])/g,
@@ -156,12 +148,12 @@ const LOCAL_PHONE: Rule = {
 
 const ACCOUNT_GROUPS: readonly Rule[] = [
   // A sort code. Its shape is also a short date's; a leaked account costs more than a hidden date.
-  { kind: "NUMBER", pattern: /(?<![\d-])\d{2}-\d{2}-\d{2}(?!\d)/g },
+  { kind: "NUMBER", pattern: /(?<!\d-?)\d{2}-\d{2}-\d{2}(?!\d)/g },
   // Three or more groups joined by hyphens, 8 digits or more, that are not a date with its year.
   {
     kind: "NUMBER",
     pattern:
-      /(?<![\d-])(?!(?:19|20)\d{2}-\d{1,2}-\d{1,2}(?![\d-])|\d{1,2}-\d{1,2}-(?:19|20)\d{2}(?![\d-]))\d{1,12}(?:-\d{1,12}){2,}/g,
+      /(?<!\d-?)(?!(?:19|20)\d{2}-\d{1,2}-\d{1,2}(?![\d-])|\d{1,2}-\d{1,2}-(?:19|20)\d{2}(?![\d-]))\d{1,12}(?:-\d{1,12}){2,}/g,
     accept: (match) => digitCount(match) >= 8,
   },
   // The 3-2-4 groups of a US social security number, with spaces.
@@ -244,13 +236,6 @@ function namePatterns(name: string, text: string, folded: string): RegExp[] {
   return parts.length === 1 ? single : [...full, ...single]
 }
 
-/** Kinds whose patterns already start and end where the thing itself does. */
-const WHOLE_ALREADY: ReadonlySet<LabelKind> = new Set([
-  "LINK",
-  "EMAIL",
-  "PERSON",
-])
-
 const WORD_CHARACTER = /\w/
 const DIGIT = /\d/
 /** Joins the parts of one number: 48213377/2, 555-010-4477-12, 12345,67. */
@@ -271,45 +256,94 @@ const joins = (text: string, index: number) =>
     at(text, index - 1, CODE_CHARACTER) &&
     at(text, index + 1, CODE_CHARACTER))
 
-const PHONE_NEXT = new RegExp(PHONE_AHEAD, "y")
-/** The end of a phone number written with spaces, as before the slash in 0161 496 0999/2. */
-const PHONE_BEFORE = /\d{3}\)?[ \u00a0]\d{3,4}$|\d{2}(?:[ \u00a0]\d{2}){3}$/
-
-/** Whether another number starts at `index`, which the one before must not take a part of. */
-const phoneAt = (text: string, index: number) => {
-  PHONE_NEXT.lastIndex = index
-  return PHONE_NEXT.test(text)
-}
-
 /**
  * Widens a match that stops inside a word or a run of digits to the whole of it, so no part of
  * the number stays readable next to its label.
  */
 function wholeRun(
   text: string,
-  from: number,
   start: number,
   end: number
 ): { start: number; end: number } {
   for (;;) {
-    if (start > from && at(text, start - 1, WORD_CHARACTER)) start -= 1
-    else if (
-      start - 1 > from &&
-      joins(text, start - 1) &&
-      !(
-        at(text, start, DIGIT) &&
-        PHONE_BEFORE.test(text.slice(Math.max(from, start - 12), start - 1))
-      )
-    )
-      start -= 2
+    if (at(text, start - 1, WORD_CHARACTER)) start -= 1
+    else if (start > 1 && joins(text, start - 1)) start -= 2
     else break
   }
   for (;;) {
     if (at(text, end, WORD_CHARACTER)) end += 1
-    else if (joins(text, end) && !phoneAt(text, end + 1)) end += 2
+    else if (joins(text, end)) end += 2
     else break
   }
   return { start, end }
+}
+
+type Span = { start: number; end: number; kind: LabelKind; longest: number }
+
+function* overlappingFinds(text: string, pattern: RegExp) {
+  pattern.lastIndex = 0
+  for (;;) {
+    const found = pattern.exec(text)
+    if (found === null) return
+    yield found
+    pattern.lastIndex = found.index + 1
+  }
+}
+
+/** What one rule finds, each find widened to its whole run; a name or a link ends where it ends. */
+function spansOf(
+  text: string,
+  { kind, pattern, accept, overlapping }: Rule
+): Span[] {
+  const widen = kind !== "PERSON" && kind !== "LINK" && kind !== "EMAIL"
+  const spans: Span[] = []
+  const finds = overlapping
+    ? overlappingFinds(text, pattern)
+    : text.matchAll(pattern)
+  for (const { 0: match, index } of finds) {
+    if (match === "" || accept?.(match, text, index) === false) continue
+    const last = spans.at(-1)
+    const end = index + match.length
+    // A run the find before was widened to is not walked again.
+    if (last !== undefined && end <= last.end) continue
+    const whole = widen ? wholeRun(text, index, end) : { start: index, end }
+    spans.push({ ...whole, kind, longest: match.length })
+  }
+  return spans
+}
+
+/** Spans in order, with those that overlap made one, named after the longest find in it. */
+function joined(spans: readonly Span[]): Span[] {
+  const out: Span[] = []
+  for (const span of [...spans].sort((a, b) => a.start - b.start)) {
+    const last = out.at(-1)
+    if (last === undefined || span.start >= last.end) {
+      out.push(span)
+      continue
+    }
+    const named = span.longest > last.longest ? span : last
+    out[out.length - 1] = {
+      start: last.start,
+      end: Math.max(last.end, span.end),
+      kind: named.kind,
+      longest: named.longest,
+    }
+  }
+  return out
+}
+
+function replaceSpans(
+  text: string,
+  spans: readonly Span[],
+  by: (part: string, kind: LabelKind) => string
+): string {
+  let out = ""
+  let read = 0
+  for (const { start, end, kind } of spans) {
+    out += text.slice(read, start) + by(text.slice(start, end), kind)
+    read = end
+  }
+  return out + text.slice(read)
 }
 
 /** Masks every text with one shared table, so the same value gets the same label throughout. */
@@ -345,19 +379,13 @@ export function maskTexts(
 
   const all = texts.join("\n")
   const folded = foldCase(all)
-  // The order matters: what one step takes, no later step can split. Names first, so a number
-  // joined to one by a hyphen cannot take its first letters. Account numbers go before phones, but
-  // cards in groups of four after them: a phone cannot take part of one, and such a card could
-  // take the last group of a phone before it.
   const people = new Map(
     [...names]
       .sort((a, b) => b.length - a.length)
       .flatMap((name) => namePatterns(name, all, folded))
       .map((pattern) => [String(pattern), pattern])
   )
-  const steps: Rule[] = [
-    { kind: "LINK", pattern: LINK },
-    { kind: "EMAIL", pattern: EMAIL },
+  const rules: Rule[] = [
     ...[...people.values()].map((pattern) => ({
       kind: "PERSON" as const,
       pattern,
@@ -383,44 +411,25 @@ export function maskTexts(
     { kind: "NUMBER", pattern: LONG_NUMBER },
   ]
 
-  const maskPiece = (piece: string, { kind, pattern, accept }: Rule) => {
-    const spans: { start: number; end: number }[] = []
-    for (const found of piece.matchAll(pattern)) {
-      const [match] = found
-      if (match === "" || accept?.(match, piece, found.index) === false)
-        continue
-      const last = spans.at(-1)
-      const end = found.index + match.length
-      if (last !== undefined && found.index < last.end) {
-        // The match before was widened into this one: they are one run, so one label takes both.
-        if (end > last.end)
-          last.end = wholeRun(piece, last.start, last.start, end).end
-      } else if (WHOLE_ALREADY.has(kind)) {
-        spans.push({ start: found.index, end })
-      } else spans.push(wholeRun(piece, last?.end ?? 0, found.index, end))
+  // Every rule reads the same text, and what overlaps goes under one label. So no rule can uncover
+  // a part of what another one hides, in whatever order they stand. Links and
+  // mail addresses are taken out before that: a number must not start inside one and leave the end
+  // of the next number readable.
+  const mask = (text: string): string => {
+    const spans: Span[] = []
+    let rest = text
+    for (const rule of LINKS) {
+      const links = spansOf(rest, rule)
+      rest = replaceSpans(rest, links, (link) => "<".repeat(link.length))
+      spans.push(...links)
     }
-    let out = ""
-    let read = 0
-    for (const { start, end } of spans) {
-      out += piece.slice(read, start) + labelFor(kind, piece.slice(start, end))
-      read = end
-    }
-    return out + piece.slice(read)
+    spans.push(...rules.flatMap((rule) => spansOf(rest, rule)))
+    return replaceSpans(text, joined(spans), (part, kind) =>
+      labelFor(kind, part)
+    )
   }
 
-  /** Replaces matches outside the labels already placed, so a label is never masked again. */
-  const apply = (text: string, rule: Rule): string => {
-    let out = ""
-    let read = 0
-    for (const found of text.matchAll(LABEL)) {
-      if (!originals.has(found[0])) continue
-      out += maskPiece(text.slice(read, found.index), rule) + found[0]
-      read = found.index + found[0].length
-    }
-    return out + maskPiece(text.slice(read), rule)
-  }
-
-  const masked = texts.map((text) => steps.reduce(apply, text))
+  const masked = texts.map(mask)
   return {
     texts: masked,
     restore: (text) =>

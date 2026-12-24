@@ -277,13 +277,43 @@ describe("numbers next to other numbers and words", () => {
     expect(only("Ring 0161 496 0999/0161 496 0888 now")).not.toMatch(/\d/)
   })
 
-  it("keeps a house number on the next line with its street", () => {
-    expect(
-      found("Ring +44 (672)-555-0199\n12 Oak Street").map(([kind]) => kind)
-    ).toEqual(["PHONE", "ADDRESS"])
-    expect(
-      found("5555 5555 5555 4444\n12 Oak Street").map(([kind]) => kind)
-    ).toEqual(["NUMBER", "ADDRESS"])
+  it("takes an address on the line after a number", () => {
+    for (const number of ["+44 (672)-555-0199", "5555 5555 5555 4444"])
+      expect(only(`Ring ${number}\n12 Oak Street now`)).toMatch(
+        /^Ring (?:[A-Z]+_[A-Z]{6}\s?)+ now$/
+      )
+  })
+
+  // Two numbers side by side: whichever a rule finds first, nothing of the other may stay.
+  const shapes = [
+    "202 555 0199",
+    "(202) 555-0199",
+    "+1 202 555 0199",
+    "020 7946 0999",
+    "+44 7700 900123",
+    "07700 900 123",
+    "0161 496 0999",
+    "0664 123 4567",
+    "030 12345678",
+    "06 12 34 56 78",
+    "1800 555 0199",
+    "4111 1111 1111 1234",
+    "4111111111111234",
+    "3782 822463 10005",
+    "BE00 5390 0754 7034",
+    "ES00 2100 0418 4502 0005 1332",
+    "GB00EXMP12345678901234",
+    "12-34-56",
+    "46-A303-6577",
+    "12 Oak Street",
+  ]
+  it.each(shapes)("leaves nothing of %s beside another number", (one) => {
+    for (const two of shapes)
+      for (const gap of [" ", "\n", ", ", "/", "-", " / "])
+        expect(
+          only(`Ref ${one}${gap}${two} now`).replace(/[A-Z]+_[A-Z]{6}/g, ""),
+          `${one}${gap}${two}`
+        ).toMatch(/^Ref [\s,/-]* now$/)
   })
 
   it("takes a code joined to a word", () => {
@@ -369,7 +399,7 @@ describe("many names", () => {
       "ANN lee-park wrote to Ann, Lee-Park and Bo Ann Li. ann may go."
     const { texts } = maskTexts([text], ["Bo Ann Li", "Ann Lee-Park"], {})
     expect(texts[0]?.replace(/PERSON_[A-Z]{6}/g, "#")).toBe(
-      "# wrote to # and # # #. ann may go."
+      "# wrote to # and #. ann may go."
     )
   })
 
