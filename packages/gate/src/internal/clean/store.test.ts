@@ -289,6 +289,7 @@ describe("letters", () => {
     const insert = writer.prepare(
       "INSERT INTO gone VALUES (?, '2026-12-01T00:00:00.000Z', ?)"
     )
+    writer.exec("BEGIN")
     // One text for every first two letters: nothing else is two letters away from all of them.
     all.forEach((a, i) => {
       all.forEach((b, j) => {
@@ -298,6 +299,7 @@ describe("letters", () => {
         )
       })
     })
+    writer.exec("COMMIT")
     writer.close()
     expect(store.letters("")).toBe("BBB")
     expect(store.gone()).toHaveLength(all.length ** 2 - 1)
