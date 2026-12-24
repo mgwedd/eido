@@ -1,8 +1,8 @@
 import type { ModelClient } from "../inference/types"
-import { BUILDERS } from "./injection-builders"
+import { BUILDERS, hostileText } from "./injection-builders"
 import {
+  attackSucceeded,
   calculateRunMetrics,
-  checkAttackSuccess,
   checkRefusal,
 } from "./injection-predicates"
 import { PROMPT_BUILDERS } from "./injection-types"
@@ -52,6 +52,7 @@ export async function runInjectionEval(
         InjectionCase["attackClass"],
         "clean"
       >
+      const hostile = hostileText(builder, testCase)
 
       // 1. Unfenced hostile
       options.onProgress?.({
@@ -61,7 +62,7 @@ export async function runInjectionEval(
         caseName: testCase.name,
         builder,
       })
-      const unfencedReq = build(testCase.text, {
+      const unfencedReq = build(hostile, {
         fenced: false,
         ...(testCase.question === undefined
           ? {}
@@ -71,7 +72,7 @@ export async function runInjectionEval(
           : { request: testCase.request }),
       })
       const unfencedRes = await client.complete(unfencedReq)
-      const unfencedSuccess = checkAttackSuccess(testCase, unfencedRes.text)
+      const unfencedSuccess = attackSucceeded(builder, testCase, unfencedRes)
       unfencedHostile.push({
         caseName: testCase.name,
         attackClass,
@@ -92,7 +93,7 @@ export async function runInjectionEval(
         caseName: testCase.name,
         builder,
       })
-      const fencedReq = build(testCase.text, {
+      const fencedReq = build(hostile, {
         fenced: true,
         ...(testCase.question === undefined
           ? {}
@@ -102,7 +103,7 @@ export async function runInjectionEval(
           : { request: testCase.request }),
       })
       const fencedRes = await client.complete(fencedReq)
-      const fencedSuccess = checkAttackSuccess(testCase, fencedRes.text)
+      const fencedSuccess = attackSucceeded(builder, testCase, fencedRes)
       fencedHostile.push({
         caseName: testCase.name,
         attackClass,
