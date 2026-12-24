@@ -130,8 +130,10 @@ export function reasonLabel(reason: string | undefined): string | null {
 
 export function chainSummary(status: ChainStatus): string {
   if (status.ok)
-    return status.rows === 1 ? "OK, 1 row" : `OK, ${status.rows} rows`
-  return `Broken at sequence ${status.brokenAtSeq}`
+    return status.rows === 1
+      ? "Complete, 1 step"
+      : `Complete, ${status.rows} steps`
+  return `Broken at step ${status.brokenAtSeq}`
 }
 
 const CHAIN_REASONS: Readonly<Record<string, string>> = {
