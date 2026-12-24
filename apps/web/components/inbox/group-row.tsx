@@ -20,7 +20,7 @@ import { ChangeSentence, NameForm } from "@/components/inbox/change-sentence"
 import { MessageRow, Senders } from "@/components/inbox/senders"
 import { isKept, sendersMove } from "@/lib/inbox/catch-up"
 import { DEFAULT_CHANGE } from "@/lib/inbox/change"
-import { changeWords, count, hasEffect } from "@/lib/inbox/words"
+import { changeWords, count, hasEffect, quoted } from "@/lib/inbox/words"
 
 const GROUP_NAME_MAX = 60
 
@@ -83,7 +83,7 @@ export function GroupRow({
       <Collapsible open={open} onOpenChange={onOpen}>
         <div className="flex items-center gap-3">
           <Switch
-            aria-label={`Clear ${name}`}
+            aria-label={`Clear ${quoted(name)}`}
             className="after:-inset-y-3"
             checked={group.on}
             disabled={disabled}
@@ -138,14 +138,17 @@ export function GroupRow({
                   variant="ghost"
                   className="min-h-11 self-start px-2"
                   disabled={disabled}
-                  aria-label={`Rename ${name}`}
+                  aria-label={`Rename ${quoted(name)}`}
                   onClick={() => setRenaming(true)}
                 >
                   Rename
                 </Button>
               )}
               {group.examples.length > 0 ? (
-                <ul aria-label={`Latest in ${name}`} className="divide-y">
+                <ul
+                  aria-label={`Latest in ${quoted(name)}`}
+                  className="divide-y"
+                >
                   {group.examples.map((example) => (
                     <MessageRow
                       key={example.documentId}

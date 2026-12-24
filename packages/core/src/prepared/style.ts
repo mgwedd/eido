@@ -8,7 +8,14 @@ import type { ReplyTarget, ThreadMail } from "./thread"
 // How the owner writes: a few of their own short mails, to the person they are answering first. They
 // go into the prompt as examples of tone and nothing else. What they say belongs to other
 // conversations, so mail to someone else is an example only when it holds no number, link or
-// address, and check.ts refuses a draft that takes a fact or a name from any of them.
+// address, and never when the thread or its related mail looks like it gives the model orders
+// (prompt.ts). check.ts then refuses a draft with any of these that the material does not have:
+// - a number, a day or month by its English name, a link or an address, outside a gap;
+// - from mail to someone else, five words in a row, unless another example has them too: then they
+//   are a phrase of the owner's and not one mail's news;
+// - a name of who that mail went to, or another word it has with a capital. A word that only opens
+//   its sentences is refused only inside a sentence, since any word has a capital at the start.
+// It does not catch a fact of such a mail told in other words, or in fewer than five of the same.
 
 export const MAX_SAMPLES = 4
 /** Sent mails looked at, newest first, for each of the two groups. */
@@ -27,7 +34,9 @@ const TELLS_A_FACT = /\d|@|\bhttps?:|\bwww\./iu
 export interface StyleSample {
   sha256: string
   text: string
-  /** Names of its recipients, by word, when it went to someone else. */
+  /** It went to someone other than the person who is answered. */
+  foreign: boolean
+  /** Names of its recipients, by word, when it is foreign. */
   names: readonly string[]
 }
 
@@ -120,6 +129,7 @@ export function styleSamples(
       samples.set(sha256, {
         sha256,
         text,
+        foreign: !same,
         names: same
           ? []
           : words(sha256, "to").filter((word) => !theirs.has(word)),

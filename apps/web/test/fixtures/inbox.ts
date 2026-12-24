@@ -1,4 +1,5 @@
 // Synthetic fixtures for clearing an inbox. Imported by tests only.
+import { createHash } from "node:crypto"
 import type {
   CoreApiCatchUp,
   CoreApiCatchUpExample,
@@ -35,6 +36,12 @@ export const example = (
   date: string | null = "2026-10-12T08:00:00.000Z"
 ): CoreApiCatchUpExample => ({ documentId, from, subject, date })
 
+/** Stands for which messages a group holds: another `state`, other messages. */
+export const digestOf = (group: string, state = 0): string =>
+  createHash("sha256")
+    .update(`${group} ${String(state)}`)
+    .digest("hex")
+
 export const group = (
   id: string,
   more: Partial<CoreApiCatchUpGroup> = {}
@@ -50,6 +57,7 @@ export const group = (
   senders: [],
   senderCount: 0,
   examples: [],
+  digest: digestOf(id),
   ...more,
 })
 
@@ -202,6 +210,7 @@ export function sortStatus(
             ]
           : [{ address: "orders@hardware.example.com", count: 1_912 }],
       senderCount: index === 0 ? 312 : 1,
+      starred: index === 0 ? 2 : 0,
     })),
     undoUntil: finished ? "2026-11-17T12:00:00.000Z" : null,
     ...more,

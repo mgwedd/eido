@@ -118,11 +118,13 @@ function ReviewedItem({
   todos,
   position,
   count,
+  onSortShown,
 }: {
   item: Reviewed
   todos: ThingsTodos
   position: number
   count: number
+  onSortShown: (intentId: string, shown: boolean) => void
 }) {
   const { prepared, view } = item
   const id = `batch-${prepared.intentId}`
@@ -144,7 +146,7 @@ function ReviewedItem({
           </h3>
           {settled ? <p className="text-sm">{settled}</p> : null}
           {prepared.kind === "email.sort" ? (
-            <SortApprovalBody intent={prepared} />
+            <SortApprovalBody intent={prepared} onShown={onSortShown} />
           ) : (
             <PayloadFields fields={view.fields} todos={todos} />
           )}
@@ -189,6 +191,18 @@ function QueueBatch({
   const [selected, setSelected] = React.useState<ReadonlySet<string>>(
     () => new Set()
   )
+  /** The email.sort proposals whose senders are on screen: only then can they be approved. */
+  const [sortsShown, setSortsShown] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  )
+  const showSort = React.useCallback((intentId: string, shown: boolean) => {
+    setSortsShown((current) => {
+      const next = new Set(current)
+      if (shown) next.add(intentId)
+      else next.delete(intentId)
+      return next
+    })
+  }, [])
   const controller = React.useRef<AbortController>(null)
   React.useEffect(() => () => controller.current?.abort(), [])
 
@@ -349,6 +363,10 @@ function QueueBatch({
   if (phase.step === "reviewing" || phase.step === "signing") {
     const busy = phase.step === "signing"
     const count = phase.items.length
+    const allShown = phase.items.every(
+      ({ prepared }) =>
+        prepared.kind !== "email.sort" || sortsShown.has(prepared.intentId)
+    )
     return (
       <section aria-label="Batch approval" className="flex flex-col gap-3">
         <h2 className="text-base font-semibold">Review {count} proposals</h2>
@@ -360,6 +378,7 @@ function QueueBatch({
               todos={todos}
               position={index + 1}
               count={count}
+              onSortShown={showSort}
             />
           ))}
         </ol>
@@ -382,7 +401,7 @@ function QueueBatch({
           <Button
             size="lg"
             className="min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
-            disabled={busy || offline}
+            disabled={busy || offline || !allShown}
             onClick={() => void approve(phase.items)}
           >
             Approve {count} with passkey

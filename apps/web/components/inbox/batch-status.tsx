@@ -16,6 +16,7 @@ import {
   count,
   outcomeWords,
   percent,
+  quoted,
   runningWords,
   skippedWords,
   undoUntilWords,
@@ -53,7 +54,7 @@ function Groups({
               variant="outline"
               className="min-h-11"
               disabled={doing !== undefined}
-              aria-label={`Undo ${group.name}`}
+              aria-label={`Undo ${quoted(group.name)}`}
               onClick={() => onUndo(index)}
             >
               {doing === index ? "Undoing…" : "Undo"}

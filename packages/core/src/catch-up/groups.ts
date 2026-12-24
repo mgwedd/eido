@@ -75,6 +75,19 @@ export interface Group {
   change: MailSortChange
   messages: InboxMessage[]
   why: ReadonlyMap<InboxMessage, Place["why"]>
+  /** Which messages these are, whatever their order: see `digestOf`. */
+  digest: string
+}
+
+/** Names the messages of a group, so that a clear request can say which ones the owner saw. */
+function digestOf(messages: readonly InboxMessage[]): string {
+  const identities = messages.map(({ source, mailbox, id, ref, sender }) =>
+    // Only a message without an id needs its ref: a ref is what the message says of itself.
+    JSON.stringify([source, mailbox, id, sender, ...(id === null ? [ref] : [])])
+  )
+  return createHash("sha256")
+    .update(JSON.stringify(identities.sort()))
+    .digest("hex")
 }
 
 /** The address a sender is shown and counted under. */
@@ -137,6 +150,7 @@ export function groupInbox(
         // Newest first; the sort is stable, so equal dates keep the mailbox's order.
         messages: held.sort((a, b) => time(b) - time(a)),
         why,
+        digest: digestOf(held),
       }
     })
     .sort(
@@ -223,6 +237,7 @@ export function describeGroup(
     senders: page,
     senderCount: all,
     examples: group.messages.flatMap(example).slice(0, EXAMPLES),
+    digest: group.digest,
   }
 }
 

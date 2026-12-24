@@ -1,4 +1,5 @@
 import { looksLikeRoleSender } from "../obligations/senders"
+import { isTheirs } from "./facts"
 import type { Facts, InboxMessage, Mail } from "./facts"
 import type { FiledEntry, Category, GroupKind, Why } from "./types"
 import { isCategory, KEPT, STUCK } from "./types"
@@ -95,15 +96,16 @@ const isService = (address: string): boolean =>
 
 type Verdict = "certain" | "possible" | "none"
 
-/** What the whole inbox says of its senders. */
+/** What the whole inbox says of its senders, by the mail that is theirs. */
 class Senders {
   readonly #steady: ReadonlySet<string>
   readonly #colleagues: ReadonlySet<string>
 
   constructor(facts: Facts) {
     const seen = new Map<string, { mails: number; steady: boolean }>()
-    for (const { mail } of facts.messages) {
-      if (mail === undefined) continue
+    for (const message of facts.messages) {
+      if (!isTheirs(message)) continue
+      const { mail } = message
       const { sender, bulk, reply } = mail
       const known = seen.get(sender) ?? { mails: 0, steady: true }
       known.mails += 1

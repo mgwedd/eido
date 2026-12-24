@@ -411,6 +411,7 @@ export function InboxView({ inbox, full }: { inbox: Inbox; full: boolean }) {
         ) : approval !== undefined ? (
           <ApprovalPanel
             approvals={approval.approvals}
+            lists={approval.lists}
             signing={approval.signing}
             accountName={accountName}
             notice={<NoticeLine notice={inbox.notice} />}

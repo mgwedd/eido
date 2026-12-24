@@ -6,7 +6,7 @@ import type {
   CoreApiCatchUpUpdate,
 } from "@eido/schemas"
 import { sameChange } from "@/lib/inbox/change"
-import { changeWords, count } from "@/lib/inbox/words"
+import { changeWords, count, quoted } from "@/lib/inbox/words"
 
 /** Groups that hold mail the owner most likely wants to keep in sight. Clear leaves them out. */
 const KEPT: ReadonlySet<CoreApiCatchUpGroup["kind"]> = new Set([
@@ -102,16 +102,18 @@ export function differences(
   for (const was of shown) {
     const is = now.find((group) => group.id === was.id)
     if (is === undefined) {
-      lines.push(`${was.name}: no longer included`)
+      lines.push(`${quoted(was.name)}: no longer included`)
       continue
     }
     if (is.count !== was.count)
-      lines.push(`${was.name}: ${count(is.count)}, was ${count(was.count)}`)
+      lines.push(
+        `${quoted(was.name)}: ${count(is.count)}, was ${count(was.count)}`
+      )
     if (!sameChange(is.change, was.change))
-      lines.push(`${was.name}: now ${changeWords(is.change)}`)
+      lines.push(`${quoted(was.name)}: now ${changeWords(is.change)}`)
   }
   for (const is of now)
     if (!shown.some((group) => group.id === is.id))
-      lines.push(`${is.name}: ${count(is.count)}, new`)
+      lines.push(`${quoted(is.name)}: ${count(is.count)}, new`)
   return lines
 }

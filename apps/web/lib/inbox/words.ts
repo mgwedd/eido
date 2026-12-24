@@ -7,6 +7,13 @@ export const count = (n: number): string => n.toLocaleString("en-US")
 export const emails = (n: number): string =>
   `${count(n)} ${n === 1 ? "email" : "emails"}`
 
+/**
+ * The name of a group, label or folder inside a sentence. The quotes say where it ends, so a name
+ * such as `Old, keep in inbox` does not read as part of what is said around it.
+ */
+export const quoted = (name: string): string =>
+  `“${name.replace(/["“”]/g, "'")}”`
+
 /** Whether a message with this change is out of the inbox afterwards. */
 export const leavesInbox = (change: MailSortChange): boolean =>
   change.to !== "stay"
@@ -15,17 +22,17 @@ export const leavesInbox = (change: MailSortChange): boolean =>
 export const hasEffect = (change: MailSortChange): boolean =>
   leavesInbox(change) || change.read || change.label !== undefined
 
-/** "Archive, label Receipts, mark read": everything the change does to each message. */
+/** "Archive, label “Receipts”, mark read": everything the change does to each message. */
 export function changeWords(change: MailSortChange): string {
   if (!hasEffect(change)) return "Stays"
   const parts = [
     change.to === "archive"
       ? "Archive"
       : change.to === "folder"
-        ? `Move to ${change.folder ?? ""}`
+        ? `Move to ${quoted(change.folder ?? "")}`
         : "Keep in inbox",
   ]
-  if (change.label !== undefined) parts.push(`label ${change.label}`)
+  if (change.label !== undefined) parts.push(`label ${quoted(change.label)}`)
   if (change.read) parts.push("mark read")
   return parts.join(", ")
 }

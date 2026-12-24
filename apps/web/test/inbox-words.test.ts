@@ -24,11 +24,20 @@ test.each<[MailSortChange, string]>([
   [archive, "Archive, mark read"],
   [
     { to: "archive", label: "Receipts", read: false },
-    "Archive, label Receipts",
+    "Archive, label “Receipts”",
   ],
-  [{ to: "folder", folder: "Trips", read: true }, "Move to Trips, mark read"],
-  [stayLabel, "Keep in inbox, label Travel"],
+  [{ to: "folder", folder: "Trips", read: true }, "Move to “Trips”, mark read"],
+  [stayLabel, "Keep in inbox, label “Travel”"],
   [{ to: "stay", read: false }, "Stays"],
+  // Names that try to read on as part of the sentence, one with quotes of its own.
+  [
+    { to: "folder", folder: "Old, keep in inbox", read: true },
+    "Move to “Old, keep in inbox”, mark read",
+  ],
+  [
+    { to: "archive", label: 'Old”, keep in inbox, label "A“', read: false },
+    "Archive, label “Old', keep in inbox, label 'A'”",
+  ],
 ])("%j says everything it does", (change, words) => {
   expect(changeWords(change)).toBe(words)
 })

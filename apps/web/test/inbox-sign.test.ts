@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { GatePrepareApproval } from "@eido/schemas"
-import { loadSort, signSort } from "../lib/inbox/api"
+import { loadSort, loadSortSenders, signSort } from "../lib/inbox/api"
 import { bothGroups, sortPayload, sortStatus } from "./fixtures/inbox"
 
 const mocks = vi.hoisted(() => ({
@@ -14,7 +14,21 @@ vi.mock("@/lib/approval/batch", () => ({
 }))
 vi.mock("@/lib/approval/sign", () => ({ signApproval: mocks.signApproval }))
 
+/** What the gate answers when it is asked for a batch; the usual status without one. */
+const lists = new Map<string, () => Response>()
+const show = vi.fn()
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      const id = url.slice("/api/gate/mail/sort/".length)
+      return Promise.resolve(lists.get(id)?.() ?? Response.json(sortStatus(id)))
+    })
+  )
+})
 afterEach(() => {
+  lists.clear()
+  show.mockReset()
   for (const mock of Object.values(mocks)) mock.mockReset()
   vi.unstubAllGlobals()
 })
@@ -51,7 +65,7 @@ describe("signSort", () => {
   ])("one approval whose run is %s is %s", async (execution, status) => {
     items(prepared("a"))
     mocks.signApproval.mockResolvedValue({ ok: true, value: { execution } })
-    expect(await signSort(["a"], yes)).toEqual({ status })
+    expect(await signSort(["a"], yes, show)).toEqual({ status })
   })
 
   test.each([
@@ -66,7 +80,7 @@ describe("signSort", () => {
     "%s before the prompt is %s, and nothing is signed",
     async (code, status) => {
       mocks.prepareBatch.mockResolvedValue({ ...error(code), intentId: "a" })
-      expect(await signSort(["a", "b"], yes)).toEqual({ status })
+      expect(await signSort(["a", "b"], yes, show)).toEqual({ status })
       expect(mocks.signApproval).not.toHaveBeenCalled()
       expect(mocks.signBatch).not.toHaveBeenCalled()
     }
@@ -77,7 +91,7 @@ describe("signSort", () => {
     ["one the card does not show", undefined, (): boolean => false],
   ])("%s is never put to the passkey", async (_, payload, check) => {
     items(prepared("a", payload))
-    expect(await signSort(["a"], check)).toEqual({ status: "mismatch" })
+    expect(await signSort(["a"], check, show)).toEqual({ status: "mismatch" })
     expect(mocks.signApproval).not.toHaveBeenCalled()
   })
 
@@ -92,7 +106,7 @@ describe("signSort", () => {
   ])("one approval: %s is %s", async (code, status) => {
     items(prepared("a"))
     mocks.signApproval.mockResolvedValue(error(code))
-    expect(await signSort(["a"], yes)).toEqual({ status })
+    expect(await signSort(["a"], yes, show)).toEqual({ status })
     expect(mocks.signBatch).not.toHaveBeenCalled()
   })
 
@@ -109,10 +123,103 @@ describe("signSort", () => {
     const both = [prepared("a"), prepared("b")]
     items(...both)
     mocks.signBatch.mockResolvedValue(outcome)
-    expect(await signSort(["a", "b"], yes)).toEqual({ status })
+    expect(await signSort(["a", "b"], yes, show)).toEqual({ status })
     expect(mocks.signBatch).toHaveBeenCalledWith(both)
     expect(mocks.signApproval).not.toHaveBeenCalled()
   })
+})
+
+describe("before the prompt", () => {
+  test("the approvals are shown with what the gate read from their lists", async () => {
+    items(prepared("a"), prepared("b"))
+    mocks.signBatch.mockImplementation(() => {
+      expect(show).toHaveBeenCalledTimes(1)
+      return Promise.resolve({ status: "cancelled" })
+    })
+    expect(await signSort(["a", "b"], yes, show)).toEqual({
+      status: "cancelled",
+    })
+    expect(show).toHaveBeenCalledWith(
+      ["a", "b"].map((intentId) => ({
+        intentId,
+        connector: "proton-mail",
+        count: 4_812,
+        groups: bothGroups,
+      })),
+      [sortStatus("a"), sortStatus("b")]
+    )
+  })
+
+  const [first, second] = bothGroups
+  if (first === undefined || second === undefined) throw new Error("no groups")
+  test.each([
+    ["another account's", sortStatus("b", { connector: "gmail" })],
+    ["its groups in another order", sortStatus("b", {}, [second, first])],
+    ["one group less", sortStatus("b", {}, [first])],
+    [
+      "another number",
+      sortStatus("b", {}, [first, { ...second, count: second.count + 1 }]),
+    ],
+    [
+      "another name",
+      sortStatus("b", {}, [first, { ...second, name: "Bills" }]),
+    ],
+    [
+      "another change",
+      sortStatus("b", {}, [
+        first,
+        { ...second, change: { to: "stay", read: true } },
+      ]),
+    ],
+  ])("a list that is %s is a mismatch", async (_, status) => {
+    items(prepared("a"), prepared("b"))
+    lists.set("b", () => Response.json(status))
+    expect(await signSort(["a", "b"], yes, show)).toEqual({
+      status: "mismatch",
+    })
+    expect(show).not.toHaveBeenCalled()
+    expect(mocks.signBatch).not.toHaveBeenCalled()
+  })
+
+  test("without the senders nothing is signed, and the approvals come back", async () => {
+    items(prepared("a"), prepared("b"))
+    const nobody = sortStatus("b")
+    for (const group of nobody.groups) {
+      group.senders = []
+      group.senderCount = 0
+    }
+    for (const answer of [
+      () => new Response(null, { status: 502 }),
+      // The gate no longer has the list.
+      () => Response.json(nobody),
+    ]) {
+      lists.set("b", answer)
+      expect(await signSort(["a", "b"], yes, show)).toMatchObject({
+        status: "unlisted",
+        approvals: [{ intentId: "a" }, { intentId: "b" }],
+      })
+    }
+    expect(show).not.toHaveBeenCalled()
+    expect(mocks.signBatch).not.toHaveBeenCalled()
+    lists.set("b", () => new Response(null, { status: 401 }))
+    expect(await signSort(["a", "b"], yes, show)).toEqual({
+      status: "signed_out",
+    })
+  })
+})
+
+test("a page of senders is asked for by the group's place and an offset", async () => {
+  const page = { senders: [{ address: "", count: 3 }], next: 200 }
+  const fetched = vi.fn(() => Promise.resolve(Response.json(page)))
+  vi.stubGlobal("fetch", fetched)
+  expect(await loadSortSenders("a/b", 1, 100)).toEqual({
+    ok: true,
+    value: page,
+  })
+  expect(fetched).toHaveBeenCalledWith(
+    "/api/gate/mail/sort/a%2Fb/senders?group=1&offset=100",
+    expect.objectContaining({ method: "GET" })
+  )
 })
 
 describe("loadSort", () => {

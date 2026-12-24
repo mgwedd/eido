@@ -4,7 +4,7 @@ import {
   type EmailSortIntent,
   type GateMailSortStatus,
 } from "@eido/schemas"
-import { tidy } from "@/lib/inbox/change"
+import { sameChange, tidy } from "@/lib/inbox/change"
 import type { Counted } from "@/lib/inbox/words"
 
 export type SortGroup = EmailSortIntent["args"]["groups"][number]
@@ -58,6 +58,31 @@ export const waitingApproval = (status: GateMailSortStatus): SortApproval => ({
     change,
   })),
 })
+
+/** Whether the gate read who the mail is from. Without the list it names nobody, for any group. */
+export const namesSenders = (status: GateMailSortStatus): boolean =>
+  status.groups.every(({ senders }) => senders.length > 0)
+
+/**
+ * Whether the gate's own account of a batch is about this approval, group by group: its senders
+ * are read by the place of a group, so the order counts.
+ */
+export const describes = (
+  status: GateMailSortStatus,
+  { intentId, connector, groups }: SortApproval
+): boolean =>
+  status.intentId === intentId &&
+  status.connector === connector &&
+  status.groups.length === groups.length &&
+  status.groups.every(({ name, count, change }, index) => {
+    const group = groups[index]
+    return (
+      group !== undefined &&
+      group.name === name &&
+      group.count === count &&
+      sameChange(group.change, change)
+    )
+  })
 
 type Named = Counted & { name: string }
 

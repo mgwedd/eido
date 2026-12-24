@@ -162,14 +162,14 @@ describe("clearing", () => {
     const { groups } = await ready()
     const [group] = groups
     if (group === undefined) throw new Error("no group")
-    const { id, count, change } = group
+    const { id, count, change, digest } = group
     const cleared = await call("POST", "/catch-up/clear", {
-      groups: [{ id, count, change }],
+      groups: [{ id, count, change, digest }],
     })
     expect(cleared.status).toBe(201)
     expect(validateCoreApiCatchUpClearResponse(cleared.body).ok).toBe(true)
     const stale = await call("POST", "/catch-up/clear", {
-      groups: [{ id, count: count + 1, change }],
+      groups: [{ id, count: count + 1, change, digest }],
     })
     expect(stale).toMatchObject({
       status: 409,
@@ -186,7 +186,7 @@ describe("clearing", () => {
     expect(
       (
         await call("POST", "/catch-up/clear", {
-          groups: [{ id, count, change }],
+          groups: [{ id, count, change, digest }],
         })
       ).status
     ).toBe(503)

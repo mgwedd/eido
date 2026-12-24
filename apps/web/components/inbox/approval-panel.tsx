@@ -2,19 +2,25 @@
 
 import * as React from "react"
 import { KeyRound } from "lucide-react"
+import type { GateMailSortStatus } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { ApprovalLines } from "@/components/inbox/approval-lines"
+import {
+  ApprovalLines,
+  SendersMissing,
+} from "@/components/inbox/approval-lines"
 import { WaitDot } from "@/components/inbox/marks"
 import { RunningLine } from "@/components/trace-lines"
 import type { SortApproval } from "@/lib/inbox/approval"
 import { clearWords, count } from "@/lib/inbox/words"
 
 /**
- * What the passkey signs, account by account, read from the approvals themselves. It stands on
- * screen while the prompt is up, and waits here when the prompt was closed.
+ * What the passkey signs, account by account, read from the approvals themselves, and who the mail
+ * is from, read by the gate from the lists they sign. It stands on screen while the prompt is up,
+ * and waits here when the prompt was closed.
  */
 export function ApprovalPanel({
   approvals,
+  lists,
   signing,
   accountName,
   notice,
@@ -22,6 +28,8 @@ export function ApprovalPanel({
   onChange,
 }: {
   approvals: readonly SortApproval[]
+  /** One for each approval, in their order. Without them there is nothing to approve yet. */
+  lists: readonly GateMailSortStatus[] | undefined
   signing: boolean
   accountName: (connector: string) => string
   notice: React.ReactNode
@@ -43,7 +51,7 @@ export function ApprovalPanel({
         <WaitDot />
         {clearWords(approvals.flatMap(({ groups }) => groups))}
       </h3>
-      {approvals.map((approval) => (
+      {approvals.map((approval, index) => (
         <div key={approval.intentId} className="flex flex-col">
           <p className="flex justify-between gap-3 text-sm text-muted-foreground">
             <span className="min-w-0 break-words">
@@ -55,24 +63,30 @@ export function ApprovalPanel({
               </span>
             ) : null}
           </p>
-          <ApprovalLines groups={approval.groups} />
+          <ApprovalLines approval={approval} list={lists?.[index]} />
         </div>
       ))}
       <p className="text-sm text-muted-foreground">
         Undo works for 30 days. Nothing is deleted.
       </p>
       {notice}
-      {signing ? <RunningLine label="Waiting for your passkey" /> : null}
+      {lists === undefined ? (
+        <SendersMissing loading={signing} onRetry={onApprove} />
+      ) : signing ? (
+        <RunningLine label="Waiting for your passkey" />
+      ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button
-          size="lg"
-          className="min-h-11 flex-1"
-          disabled={signing}
-          onClick={onApprove}
-        >
-          <KeyRound aria-hidden />
-          Approve
-        </Button>
+        {lists === undefined ? null : (
+          <Button
+            size="lg"
+            className="min-h-11 flex-1"
+            disabled={signing}
+            onClick={onApprove}
+          >
+            <KeyRound aria-hidden />
+            Approve
+          </Button>
+        )}
         <Button
           size="lg"
           variant="outline"

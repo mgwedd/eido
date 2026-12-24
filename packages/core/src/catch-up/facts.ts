@@ -56,6 +56,12 @@ export interface InboxMessage extends StoredEntry {
   stuck: boolean
 }
 
+/** Whether a message is its sender's own word: a forged one, or one not known for sure, is not. */
+export const isTheirs = (
+  message: InboxMessage
+): message is InboxMessage & { mail: Mail } =>
+  message.mail !== undefined && !message.mail.suspicious && !message.unclear
+
 export interface Facts {
   messages: InboxMessage[]
   /** The indexed mail of the inbox's threads that is not in the inbox. */

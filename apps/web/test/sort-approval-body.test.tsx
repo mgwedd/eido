@@ -40,10 +40,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+const onShown = vi.fn()
 const text = () => container.textContent ?? ""
 const body = (payload = sortPayload(bothGroups)) =>
   step(() =>
-    root.render(<SortApprovalBody intent={{ intentId: "s", payload }} />)
+    root.render(
+      <SortApprovalBody intent={{ intentId: "s", payload }} onShown={onShown} />
+    )
   )
 
 describe("what an approval to clear mail shows", () => {
@@ -54,20 +57,37 @@ describe("what an approval to clear mail shows", () => {
         .filter((li) => li.parentElement?.closest("li") === null)
         .map((li) => li.textContent)
     ).toEqual([
-      "NewslettersArchive, label Newsletters, mark readweekly@trailnews.example.com480No sender3and 310 more2,900",
-      "ReceiptsArchive, label Receipts, mark readorders@hardware.example.com1,9121,912",
+      "NewslettersArchive, label “Newsletters”, mark read2,9002 starredweekly@trailnews.example.com480No sender3312 senders",
+      "ReceiptsArchive, label “Receipts”, mark read1,912orders@hardware.example.com1,912",
     ])
     expect(text()).toContain("Proton Mail")
+    expect(onShown).toHaveBeenLastCalledWith("s", true)
     expect(text()).toContain("Undo works for 30 days. Nothing is deleted.")
   })
 
   test("senders of another list are not shown as this one's", async () => {
     server.set("s", { connector: "gmail" })
+    onShown.mockClear()
     await body()
+    expect(onShown).not.toHaveBeenCalledWith("s", true)
     expect(text()).not.toContain("weekly@trailnews.example.com")
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "Could not load the senders."
     )
+  })
+
+  test("a gate that names no sender has not shown them", async () => {
+    server.set("s", {
+      groups: sortStatus("s").groups.map((group) => ({
+        ...group,
+        senders: [],
+        senderCount: 0,
+      })),
+    })
+    onShown.mockClear()
+    await body()
+    expect(onShown).not.toHaveBeenCalledWith("s", true)
+    expect(has(container, "Retry")).toBe(true)
   })
 
   test("the groups stay on screen when the senders cannot be read", async () => {
@@ -77,6 +97,9 @@ describe("what an approval to clear mail shows", () => {
       "Could not load the senders."
     )
     expect(text()).toContain("2,900")
+    await step(() => control(container, "Retry").click())
+    expect(text()).toContain("weekly@trailnews.example.com")
+    expect(has(container, "Retry")).toBe(false)
   })
 
   test("a payload that does not add up says so and lists nothing", async () => {
@@ -109,11 +132,11 @@ describe("the card of an email.sort", () => {
         { label: "Account", value: "Gmail" },
         {
           label: "Newsletters",
-          value: "2,900 emails · Archive, label Newsletters, mark read",
+          value: "2,900 emails · Archive, label “Newsletters”, mark read",
         },
         {
           label: "Receipts",
-          value: "1,912 emails · Archive, label Receipts, mark read",
+          value: "1,912 emails · Archive, label “Receipts”, mark read",
         },
       ],
     })
@@ -148,16 +171,14 @@ describe("in the Queue", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     const intents = ids.map(pending)
     server.has(...ids.map((id) => sortStatus(id)))
     server.always("GET /api/gate/approvals", () => Response.json({ intents }))
-    stubPasskey()
+    const prompt = stubPasskey()
     await step(() => root.render(<QueueView />))
+    return prompt
   }
 
   test("it is approved like the others, and has no Edit", async () => {
     await queue("s")
-    await waitUntil(
-      () => text().includes("and 310 more"),
-      "the body never came"
-    )
+    await waitUntil(() => text().includes("312 senders"), "the body never came")
     expect(text()).toContain("Clear 4,812 emails")
     const approve = [...container.querySelectorAll("button")].find((button) =>
       button.textContent?.startsWith("Approve")
@@ -165,6 +186,48 @@ describe("in the Queue", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     expect(has(container, "Edit and approve")).toBe(false)
     await step(() => approve?.click())
     await waitUntil(() => text().includes(CLEARING_TEXT), "no result")
+  })
+
+  const approveButton = (label: string) =>
+    [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.startsWith(label)
+    )
+  const press = (key: string) =>
+    step(() => window.dispatchEvent(new KeyboardEvent("keydown", { key })))
+
+  test("it cannot be approved before its senders are on screen", async () => {
+    server.answer("GET /api/gate/mail/sort/s", "offline")
+    const prompt = await queue("s")
+    await waitUntil(
+      () => text().includes("Could not load the senders."),
+      "it never said so"
+    )
+    expect(approveButton("Approve")?.disabled).toBe(true)
+    await press("a")
+    expect(prompt).not.toHaveBeenCalled()
+    await step(() => control(container, "Retry").click())
+    await waitUntil(
+      () => approveButton("Approve")?.disabled === false,
+      "it never could be approved"
+    )
+    await press("a")
+    await waitUntil(() => prompt.mock.calls.length === 1, "no prompt")
+  })
+
+  test("two are not approved together while the senders of one are missing", async () => {
+    await queue("s", "t")
+    await waitUntil(() => has(container, "Approve several"), "no batch")
+    await step(() => control(container, "Approve several").click())
+    await step(() => control(container, "Select all").click())
+    server.answer("GET /api/gate/mail/sort/t", "offline")
+    await step(() => control(container, "Review 2 selected").click())
+    await waitUntil(() => has(container, "Retry"), "it never said so")
+    expect(approveButton("Approve 2")?.disabled).toBe(true)
+    await step(() => control(container, "Retry").click())
+    await waitUntil(
+      () => approveButton("Approve 2")?.disabled === false,
+      "they never could be approved"
+    )
   })
 
   test("two accounts are reviewed and approved together", async () => {

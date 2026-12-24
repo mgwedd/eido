@@ -87,6 +87,7 @@ function chosen(
     if (group === undefined || !group.on || isLocked(group.id)) return CHANGED
     if (
       group.messages.length !== wanted.count ||
+      group.digest !== wanted.digest ||
       !sameChange(group.change, wanted.change)
     )
       return CHANGED

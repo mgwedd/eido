@@ -4,6 +4,7 @@ import {
   validateCoreApiCatchUpClearResponse,
   validateCoreApiCatchUpMessages,
   validateCoreApiError,
+  validateGateMailSortSenders,
   validateGateMailSortStatus,
   type CoreApiCatchUp,
   type CoreApiCatchUpClearRequest,
@@ -11,12 +12,18 @@ import {
   type CoreApiCatchUpMessages,
   type CoreApiCatchUpUpdate,
   type CoreApiError,
+  type GateMailSortSenders,
   type GateMailSortStatus,
   type GateMailSortUndoRequest,
 } from "@eido/schemas"
 import { prepareBatch, signBatch } from "@/lib/approval/batch"
 import { signApproval } from "@/lib/approval/sign"
-import { sortApproval, type SortApproval } from "@/lib/inbox/approval"
+import {
+  describes,
+  namesSenders,
+  sortApproval,
+  type SortApproval,
+} from "@/lib/inbox/approval"
 import { tracedFetch } from "@/lib/traced-fetch"
 
 const CATCH_UP_URL = "/api/core/catch-up"
@@ -152,6 +159,19 @@ export async function loadSort(
     : result
 }
 
+/** Who the mail of the group at this place is from, in the list that is signed, by the page. */
+export const loadSortSenders = (
+  intentId: string,
+  group: number,
+  offset: number,
+  signal?: AbortSignal
+): Promise<Result<GateMailSortSenders>> =>
+  read(
+    `${sortUrl(intentId)}/senders?group=${String(group)}&offset=${String(offset)}`,
+    { method: "GET", signal },
+    validateGateMailSortSenders
+  )
+
 export const stopSort = (intentId: string): Promise<Result<undefined>> =>
   tell(`${sortUrl(intentId)}/stop`, "POST", {})
 
@@ -171,8 +191,10 @@ export type Signed =
   | { status: "signed_out" }
   /** Decided already, here or on another device: its state says how. */
   | { status: "decided" }
-  /** What the gate holds is not what `check` allows. No prompt was shown. */
+  /** What the gate holds is not what `covers` allows. No prompt was shown. */
   | { status: "mismatch" }
+  /** The gate did not say who the mail is from. No prompt was shown. */
+  | { status: "unlisted"; approvals: SortApproval[] }
   /** The gate could not be asked before the prompt, so nothing was signed. */
   | { status: "offline" }
   | { status: "refused" }
@@ -181,13 +203,19 @@ export type Signed =
 
 /**
  * Signs the given approvals with one passkey prompt. Each payload is fetched and hashed again
- * first, and `check` sees what they say before the prompt: what is signed is what is on screen.
+ * first, and `covers` sees what they say. Then `show` gets them with what the gate read from the
+ * lists they sign, which is where the senders are from, and only then the prompt goes up: what is
+ * signed is what is on screen.
  */
 export async function signSort(
   intentIds: readonly string[],
-  check: (approvals: readonly SortApproval[]) => boolean
+  covers: (approvals: readonly SortApproval[]) => boolean,
+  show: (approvals: SortApproval[], lists: GateMailSortStatus[]) => void
 ): Promise<Signed> {
-  const prepared = await prepareBatch(intentIds)
+  const [prepared, answers] = await Promise.all([
+    prepareBatch(intentIds),
+    Promise.all(intentIds.map((intentId) => loadSort(intentId))),
+  ])
   if (!prepared.ok) {
     switch (prepared.error.code) {
       case "unauthenticated":
@@ -205,8 +233,22 @@ export async function signSort(
     }
   }
   const approvals = prepared.items.map(sortApproval)
-  if (!approvals.every((a) => a !== undefined) || !check(approvals))
+  if (!approvals.every((a) => a !== undefined) || !covers(approvals))
     return { status: "mismatch" }
+  if (answers.some((list) => !list.ok && list.reason === "signed_out"))
+    return { status: "signed_out" }
+  const lists = answers.flatMap((list) =>
+    list.ok && namesSenders(list.value) ? [list.value] : []
+  )
+  if (lists.length < answers.length) return { status: "unlisted", approvals }
+  if (
+    !approvals.every((approval, index) => {
+      const list = lists[index]
+      return list !== undefined && describes(list, approval)
+    })
+  )
+    return { status: "mismatch" }
+  show(approvals, lists)
 
   const [only, ...more] = prepared.items
   // One approval has a challenge of its own; the gate takes a batch from two.

@@ -6,7 +6,6 @@ import { ChevronRight } from "lucide-react"
 import type {
   CoreApiCatchUpExample,
   CoreApiCatchUpGroup,
-  CoreApiCatchUpMessages,
   CoreApiCatchUpSender,
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
@@ -20,10 +19,9 @@ import {
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
 import { SELECT } from "@/components/inbox/change-sentence"
-import { goToUnlock } from "@/components/inbox/use-inbox"
-import { OutcomeLine } from "@/components/trace-lines"
+import { MoreButton, usePages } from "@/components/inbox/use-pages"
 import { loadGroup } from "@/lib/inbox/api"
-import { count } from "@/lib/inbox/words"
+import { count, quoted } from "@/lib/inbox/words"
 import { buildViewerUrl } from "@/lib/viewer-url"
 
 const day = (date: string): string => {
@@ -73,69 +71,10 @@ export function MessageRow({
   )
 }
 
-type Pages = {
-  loaded: CoreApiCatchUpMessages[]
-  status: "idle" | "loading" | "failed"
-}
-
-/** Pages of a group, read one at a time when asked for. */
-function usePages(group: string, sender?: string) {
-  const [pages, setPages] = React.useState<Pages>({
-    loaded: [],
-    status: "idle",
-  })
-  const reading = React.useRef<AbortController>(null)
-  React.useEffect(() => () => reading.current?.abort(), [])
-
-  const more = async (offset = 0) => {
-    reading.current?.abort()
-    const controller = new AbortController()
-    reading.current = controller
-    setPages((current) => ({ ...current, status: "loading" }))
-    const result = await loadGroup(group, { sender, offset }, controller.signal)
-    if (controller.signal.aborted) return
-    if (!result.ok && result.reason === "signed_out") return goToUnlock()
-    setPages((current) =>
-      result.ok
-        ? { loaded: [...current.loaded, result.value], status: "idle" }
-        : { ...current, status: "failed" }
-    )
-  }
-  return { ...pages, next: pages.loaded.at(-1)?.next ?? null, more }
-}
-
-function MoreButton({
-  status,
-  onClick,
-  children,
-}: {
-  status: Pages["status"]
-  onClick: () => void
-  children: string
-}) {
-  return (
-    <>
-      {status === "failed" ? (
-        <OutcomeLine role="alert">Could not load more.</OutcomeLine>
-      ) : null}
-      <Button
-        variant="ghost"
-        className="min-h-11 self-start px-2"
-        disabled={status === "loading"}
-        onClick={onClick}
-      >
-        {status === "loading"
-          ? "Loading…"
-          : status === "failed"
-            ? "Retry"
-            : children}
-      </Button>
-    </>
-  )
-}
-
 function SenderMessages({ group, sender }: { group: string; sender: string }) {
-  const { loaded, status, next, more } = usePages(group, sender)
+  const { loaded, status, next, more } = usePages((offset, signal) =>
+    loadGroup(group, { sender, offset }, signal)
+  )
   const first = React.useRef(more)
   React.useEffect(() => {
     void first.current()
@@ -184,6 +123,7 @@ function SenderRow({
 }) {
   const [open, setOpen] = React.useState(false)
   const name = sender.name ?? sender.address
+  const target = targets?.find(({ id }) => id === moved?.to)
   const undo = React.useRef<HTMLButtonElement>(null)
   // The button that was pressed is gone: its Undo takes the focus.
   const isMoved = moved !== undefined
@@ -223,7 +163,9 @@ function SenderRow({
               <span role="status" className="text-muted-foreground">
                 {moved.to === null
                   ? "Kept"
-                  : `In ${targets?.find(({ id }) => id === moved.to)?.name ?? "another group"}`}
+                  : target === undefined
+                    ? "In another group"
+                    : `In ${quoted(target.name)}`}
               </span>
               <Button
                 ref={undo}
@@ -257,9 +199,9 @@ function SenderRow({
               <NativeSelectOption value="" disabled>
                 Move
               </NativeSelectOption>
-              {targets.map(({ id, name: target }) => (
+              {targets.map(({ id, name: group }) => (
                 <NativeSelectOption key={id} value={id}>
-                  {target}
+                  {group}
                 </NativeSelectOption>
               ))}
             </NativeSelect>
@@ -302,7 +244,9 @@ export function Senders({
   onMove: (address: string, to: string | null) => Promise<boolean>
 }) {
   const [moves, setMoves] = React.useState<readonly Move[]>([])
-  const { loaded, status, next, more } = usePages(group.id)
+  const { loaded, status, next, more } = usePages((offset, signal) =>
+    loadGroup(group.id, { offset }, signal)
+  )
   const all = loaded.length > 0
   const senders = all ? loaded.flatMap((page) => page.senders) : group.senders
   const rows = withMoved(senders, moves)
@@ -329,7 +273,7 @@ export function Senders({
   const rest = group.senderCount - senders.length
   return (
     <div className="flex flex-col">
-      <ul aria-label={`Senders in ${group.name}`} className="divide-y">
+      <ul aria-label={`Senders in ${quoted(group.name)}`} className="divide-y">
         {rows.map((sender, index) => {
           const moved = moves.find(
             (made) => made.sender.address === sender.address
