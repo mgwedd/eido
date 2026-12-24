@@ -175,6 +175,18 @@ const todosLine = (rules: GateAccessRules | undefined) =>
   )
 
 /**
+ * What still does as an earlier setting said, for the screen. Nothing does once the owner changed
+ * the to-do line since: that line is then the whole answer.
+ */
+export function stillCarried({
+  layers,
+  carried,
+}: Pick<StepRules, "layers" | "carried">): CarriedActs | undefined {
+  const [signed, ...since] = layers.map((layer) => todosLine(layer)?.act)
+  return since.every((act) => act === signed) ? carried : undefined
+}
+
+/**
  * The rules as they stand for one kind of step. One setting per tool came before one line for all
  * to-dos, so a tool the owner had set apart keeps doing exactly what it did until they sign rules
  * (`first-rules.ts`). It counts in the to-do line alone: whatever else the owner closes since, and

@@ -98,11 +98,11 @@ An update opens nothing by itself. `accessOffers` works out what the newest edit
 An update cannot sign for the owner. Until they save rules of their own, `firstRules` (`packages/gate/src/internal/access/first-rules.ts`) works them out on every read from the settings they signed before, which are verified as they always were and are read by nothing else. Where the new scale has no place that means the same, the more private place is taken:
 
 - The dial is closed. Each area where the assistant could read gets a line as wide as before and no wider. An area where one of its reads was off is closed, except that free and busy times stay when only those were on.
-- A Things tool that was signed to run without asking keeps running, tool by tool, and one that was not keeps waiting. Everything else that waited still waits. This is the one thing the rules cannot say in a line, so it is kept beside them and ends when the owner saves rules or answers the list of defaults.
+- A Things tool that was signed to run without asking keeps running, tool by tool, and one that was not keeps waiting. Everything else that waited still waits. This is the one thing the rules cannot say in a line, so it is kept beside them and ends when the owner signs rules or allows less in the to-do line. Taking nothing from the list of defaults changes nothing, so it goes on.
 - Email that needed the passkey still needs it. Rules that let some emails go carry over with their two lists. A daily limit under ten means that every email waits, because the limit is now ten for everyone. An area where the owner had eido itself wait for a kind of change waits for all of them.
 - Mail, texts, money and documents stay closed to reading. That is narrower than before for an owner who had turned on reply tracking or questions to eido: both read mail, so both stop until the owner saves rules that open it.
 
-So the update shows nobody anything new and lets nobody do a new kind of thing. A test builds random old settings and checks that nothing the new rules allow was refused before. `chosen` says whether the owner has saved rules or answered the list. The first rules end when they save.
+So the update shows nobody anything new and lets nobody do a new kind of thing. A test builds random old settings and checks that nothing the new rules allow was refused before. `chosen` says whether the owner has signed rules or answered the list. The first rules end when they sign. Closing something, or taking nothing from the list, is kept beside them and does not end them.
 
 Three things do loosen with the update itself, by the owner's decision and without a signature:
 

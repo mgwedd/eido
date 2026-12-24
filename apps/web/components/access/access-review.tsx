@@ -135,7 +135,11 @@ export function AccessReview({
       )}
       <AccessCarried
         carried={view.carried}
-        ends="Either answer below ends this, and your to-do rule decides."
+        ends={
+          signed
+            ? "Either answer below takes your passkey and ends this. Then your to-do rule decides."
+            : "This ends if you open any of these. Then your to-do rule decides. It goes on if you keep things as they are."
+        }
       />
       <SaveNotice notice={notice} />
       <div className="flex flex-wrap gap-2">
@@ -151,11 +155,11 @@ export function AccessReview({
         />
         <ConfirmButton
           strength={signed ? "passkey" : "tap"}
-          // What still runs from before ends with either answer, so then not everything is kept.
+          // Rules signed with the passkey end what still runs from before, so not all is kept then.
           action={
-            (view.carried ?? []).length === 0
-              ? "Keep things as they are"
-              : "Open nothing"
+            signed && (view.carried ?? []).length > 0
+              ? "Open nothing"
+              : "Keep things as they are"
           }
           variant="outline"
           className="min-h-11"

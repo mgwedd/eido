@@ -355,7 +355,7 @@ export function AccessEditor({
         onRelease={common.onRelease}
         onSelect={open}
       />
-      {view.verified && !view.chosen ? (
+      {view.verified && (!view.chosen || (view.carried ?? []).length > 0) ? (
         <div className="flex flex-col border-b px-4 pb-1 @2xl/access:px-6">
           <p className="flex min-h-11 items-center gap-1 text-sm text-muted-foreground">
             Your earlier settings
@@ -365,7 +365,7 @@ export function AccessEditor({
           </p>
           <AccessCarried
             carried={view.carried}
-            ends="This ends once you sign rules here or answer the new defaults."
+            ends="This ends once you sign rules here, or allow less in the to-do rule."
           />
         </div>
       ) : null}
