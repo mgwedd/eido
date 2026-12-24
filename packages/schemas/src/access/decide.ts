@@ -184,22 +184,22 @@ const closest = (lines: readonly Drawn[]): Drawn[] =>
   lines.filter((line) => !lines.some((other) => closer(other, line)))
 
 function matched(lines: readonly Drawn[], place: AccessPlace): Matched[] {
-  const sure = (id: string | undefined) =>
-    id === undefined
-      ? 100
-      : Math.max(
-          -1,
-          ...place.groups
-            .filter((group) => group.id === id)
-            .map((group) => group.sure)
-        )
-  return lines.flatMap((drawn) => {
-    if (drawn.item !== undefined && drawn.item !== place.item) return []
+  // Rules can hold hundreds of lines, and this runs for each place while the owner drags a dial.
+  const sure = (id: string | undefined): number => {
+    if (id === undefined) return 100
+    let most = -1
+    for (const group of place.groups)
+      if (group.id === id && group.sure > most) most = group.sure
+    return most
+  }
+  const found: Matched[] = []
+  for (const drawn of lines) {
+    if (drawn.item !== undefined && drawn.item !== place.item) continue
     const how = Math.min(sure(drawn.topic), sure(drawn.who))
-    return how < TOPIC_CLOSES
-      ? []
-      : [{ drawn, strong: how >= TOPIC_OPENS && !drawn.closes }]
-  })
+    if (how >= TOPIC_CLOSES)
+      found.push({ drawn, strong: how >= TOPIC_OPENS && !drawn.closes })
+  }
+  return found
 }
 
 /** One layer's rules for one party in one area, ready to decide many places. */
@@ -321,9 +321,22 @@ export function decide(
   return decideAll(prepare(layers, place.area, party), place)
 }
 
-/** Where a line's `thing` shows, in each area it counts in. */
+/** The areas each group counts in, in any of the layers. */
+function areasById(
+  layers: readonly GateAccessRules[]
+): Map<string, Set<AccessArea>> {
+  const found = new Map<string, Set<AccessArea>>()
+  for (const group of layers.flatMap((layer) => layer.groups)) {
+    const areas = found.get(group.id) ?? new Set<AccessArea>()
+    for (const area of ACCESS_AREAS) if (countsIn(group, area)) areas.add(area)
+    found.set(group.id, areas)
+  }
+  return found
+}
+
+/** Where a line's `thing` shows, in each area it counts in. `areas` is from `areasById`. */
 function placesFor(
-  layers: readonly GateAccessRules[],
+  areas: ReadonlyMap<string, ReadonlySet<AccessArea>>,
   thing: string
 ): AccessPlace[] {
   const parsed = parseThing(thing)
@@ -331,13 +344,10 @@ function placesFor(
   if (parsed.kind === "area") return [{ area: parsed.area, groups: [] }]
   if (parsed.kind === "item")
     return [{ area: parsed.area, groups: [], item: parsed.id }]
-  const groups = layers.flatMap((layer) => layer.groups)
   return ACCESS_AREAS.filter(
     (area) =>
       (parsed.area === undefined || parsed.area === area) &&
-      parsed.ids.every((id) =>
-        groups.some((group) => group.id === id && countsIn(group, area))
-      )
+      parsed.ids.every((id) => areas.get(id)?.has(area) === true)
   ).map((area) => ({
     area,
     groups: parsed.ids.map((id) => ({ id, sure: 100 })),
@@ -366,8 +376,9 @@ export function widest(
   let see = 0
   let act: AccessAct = 0
   const prepared = prepare(layers, area, party)
+  const areas = areasById(layers)
   for (const thing of thingsIn(layers))
-    for (const place of placesFor(layers, thing)) {
+    for (const place of placesFor(areas, thing)) {
       if (place.area !== area) continue
       const found = decideAll(prepared, place)
       see = Math.max(see, found.see)
@@ -503,7 +514,10 @@ export function accessChanges(
   const from = before.at(-1) ?? NO_RULES
   const to = after.at(-1) ?? NO_RULES
   const both = [...before, ...after]
-  const things = thingsIn(both)
+  const areas = areasById(both)
+  const places = thingsIn(both).flatMap((thing) =>
+    placesFor(areas, thing).map((place) => ({ thing, place }))
+  )
   const meant = redefined(from, to)
   return parties.flatMap((party) => {
     const found: AccessChange[] = []
@@ -536,25 +550,24 @@ export function accessChanges(
           )
         )
       }
-      for (const thing of things)
-        for (const place of placesFor(both, thing)) {
-          if (place.area !== area) continue
-          const change = at(thing, place)
-          if (redrawn(thing)) found.push({ ...change, wider: true })
-          else if (thing === plain.thing) {
-            if (change.wider || !sameLevel(change.before, change.after))
-              found.push(change)
-          } else if (
-            opens.has(thing) ||
-            // One that only follows its area is already told by the area.
-            (!sameLevel(change.before, change.after) &&
-              !(
-                sameLevel(plain.before, change.before) &&
-                sameLevel(plain.after, change.after)
-              ))
-          )
+      for (const { thing, place } of places) {
+        if (place.area !== area) continue
+        const change = at(thing, place)
+        if (redrawn(thing)) found.push({ ...change, wider: true })
+        else if (thing === plain.thing) {
+          if (change.wider || !sameLevel(change.before, change.after))
             found.push(change)
-        }
+        } else if (
+          opens.has(thing) ||
+          // One that only follows its area is already told by the area.
+          (!sameLevel(change.before, change.after) &&
+            !(
+              sameLevel(plain.before, change.before) &&
+              sameLevel(plain.after, change.after)
+            ))
+        )
+          found.push(change)
+      }
     }
     return found
   })
