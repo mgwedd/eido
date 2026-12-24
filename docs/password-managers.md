@@ -23,7 +23,7 @@ A manager fits when its maker offers read-only access to a part of the vault you
 | Apple Passwords, Safari | Nothing                                                             | Apple gives a saved login only to an app tied to that login's website. Safari saves to the same keychain                                                   |
 | Chrome, Firefox, Brave  | Nothing                                                             | A browser fills logins on web pages. None has a documented way to share one item with another program                                                      |
 
-eido reads one manager at a time. Saving another manager's token deletes the last one's from eido.
+eido reads one manager at a time. Saving another manager's token deletes the last one's from eido. Until you pick items again, eido uses any model key you typed in before.
 
 ## 1. In the manager
 
@@ -63,7 +63,7 @@ EIDO_OP_CLI_SHA256=<the hash printed above>
 Two more settings say where the command connects, when it is not the maker's usual place:
 
 - `EIDO_OP_ACCOUNT_HOST`: your 1Password sign-in address, when it is not `my.1password.com`.
-- `EIDO_BWS_SERVER_URL`: your Bitwarden server, such as `https://vault.bitwarden.eu` in the EU.
+- `EIDO_BWS_SERVER_URL`: your Bitwarden server, such as `https://vault.bitwarden.eu` in the EU. The gate can then reach that name on port 443 and sends it the token, so name only a server you run or trust. One on your own network works.
 
 If the gate runs as its own user, run the `host plane` plan again: it adds the manager's hosts to those that user may reach.
 

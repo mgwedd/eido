@@ -52,6 +52,8 @@ describe("parseBitwardenServer", () => {
     "https://vault.example.invalid/path",
     `https://${["user", "word"].join(":")}@vault.example.invalid`,
     "https://localhost",
+    "https://vault.localhost",
+    "https://vault.localhost/",
     "https://192.0.2.1",
     "https://0x7f.1",
     "vault.example.invalid",

@@ -345,7 +345,8 @@ function ManagerCard({
           <p role="status" className="text-sm">
             eido reads {MANAGERS[signed].name} now. Saving a{" "}
             {MANAGERS[manager].name} token deletes the {MANAGERS[signed].name}{" "}
-            token from eido and clears the items you picked there.
+            token from eido and clears the items you picked there. Until you
+            pick new ones, eido uses any model key you typed in before.
           </p>
         ) : null}
       </CardContent>

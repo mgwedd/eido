@@ -461,6 +461,15 @@ describe("another password manager", () => {
     }
   )
 
+  it("deletes the last one's token even when another step fails, and says so", async () => {
+    await sign(SET, FAKE_TOKEN)
+    // Bitwarden's comes first, so a loop that stopped there would keep the Proton Pass token.
+    vi.spyOn(vault, "delete").mockRejectedValueOnce(new Error("locked"))
+    expect(status(await sign(OP, FAKE_OP_TOKEN))).toBe(503)
+    expect(await vault.get(PASS_TOKEN_KEY)).toBeUndefined()
+    expect(await vault.get(passTokenKey("onepassword"))).toBe(FAKE_OP_TOKEN)
+  })
+
   it("needs its own token: a change that keeps one is refused before it is signed", async () => {
     await sign(SET, FAKE_TOKEN)
     const reply = await preparePassRoute(

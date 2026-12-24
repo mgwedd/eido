@@ -282,6 +282,7 @@ describe("choosing the manager", () => {
     type(manager(), "onepassword")
     expect(text()).toContain("eido reads Proton Pass now.")
     expect(text()).toContain("deletes the Proton Pass token from eido")
+    expect(text()).toContain("eido uses any model key you typed in before")
     expect(text()).not.toContain("Model API keys")
     expect(text()).toContain("None")
     type(tokenField(), `OP_SERVICE_ACCOUNT_TOKEN=${OP_TOKEN}`)

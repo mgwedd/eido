@@ -177,19 +177,25 @@ export async function completePassRoute(
       return apiError(400, "invalid_request", error.message)
     return apiError(409, "already_decided", "the change was refused")
   }
-  try {
-    for (const other of PASS_MANAGER_NAMES) {
-      const key = passTokenKey(other)
-      const kept = other === manager && settings.token !== "remove"
-      if (!kept) await state.vault.delete(key)
-      else if (token !== undefined) await state.vault.set(key, token)
-      // The next read signs in with the new token, and a removed one leaves no session behind.
-      if (!kept || token !== undefined) await state.pass?.[other].forget()
-    }
-  } catch {
-    // The page reads `tokenSet` again, so the owner sees what the vault holds now.
-    return apiError(503, "unavailable", "the vault did not take the change")
+  // Every step is tried, so one that fails leaves no other manager's token or session behind.
+  let failures = 0
+  const attempt = (step: () => Promise<unknown> | undefined) =>
+    Promise.resolve()
+      .then(step)
+      .catch(() => (failures += 1))
+  const { vault, pass } = state
+  for (const other of PASS_MANAGER_NAMES) {
+    const key = passTokenKey(other)
+    const kept = other === manager && settings.token !== "remove"
+    if (!kept) await attempt(() => vault.delete(key))
+    else if (token !== undefined) await attempt(() => vault.set(key, token))
+    // The next read signs in with the new token, and a removed one leaves no session behind.
+    if (!kept || token !== undefined)
+      await attempt(() => pass?.[other].forget())
   }
+  // The page reads `tokenSet` again, so the owner sees what the vault holds now.
+  if (failures > 0)
+    return apiError(503, "unavailable", "the vault did not take the change")
   const body: GatePassSaved = { saved: true }
   return { status: 200, body }
 }
