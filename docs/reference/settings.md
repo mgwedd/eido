@@ -76,6 +76,15 @@ The local port of the web app.
 - Change: `stack.env` (restart).
 - Risk: low. A clash is refused at start with "EIDO_WEB_PORT, EIDO_CORE_PORT and EIDO_GATE_PHONE_PORT must differ".
 
+### `EIDO_WEB_DIST_DIR`
+
+The directory under `apps/web` the web app is served from.
+
+- Default: `.next`, which `next build` and `next dev` write. For a prod stack the stack sets `.next-live`, its copy of the last build, so building again never empties what it serves.
+- Values: a directory name inside `apps/web`.
+- Change: set by the stack.
+- Risk: none; do not set it by hand.
+
 ### `EIDO_CORE_PORT`
 
 The local port core listens on. Core always binds 127.0.0.1. The web app reads it too, to reach core.
