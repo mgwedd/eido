@@ -165,6 +165,17 @@ struct ApprovalModelTests {
         #expect(t.model.notice?.text == "This changed while you were reading. Read it again before you approve.")
     }
 
+    @Test("a proposal the gate took back at the press says why, and not only that it is over")
+    func takenBack() async throws {
+        let t = try Self()
+        t.gate.answerDecision(403, #"{"code":"verification_failed","message":"No."}"#)
+        await t.model.open()
+        t.gate.failPrepare(409, "already_decided")
+        await t.model.approve()
+        #expect(t.model.step == .gone(.alreadyDecided))
+        #expect(t.model.notice?.text == "Eido refused this. Nothing was approved.")
+    }
+
     @Test("a refusal that can't be followed by a fresh preparation can't be approved again")
     func spent() async throws {
         let t = try Self()

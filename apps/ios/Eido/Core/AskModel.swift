@@ -242,6 +242,12 @@ final class AskModel {
         }
     }
 
+    /// The session is over. The question goes on at the Mac, where its answer is kept.
+    func drop() {
+        task?.cancel()
+        task = nil
+    }
+
     /// Adds streamed text to the entry that is still waiting. A late piece for an entry that was
     /// cancelled or answered is dropped.
     private func append(_ text: String, to id: Entry.ID) {

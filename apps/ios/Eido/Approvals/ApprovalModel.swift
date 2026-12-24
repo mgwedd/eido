@@ -189,6 +189,8 @@ final class ApprovalModel {
         switch problem {
         case .alreadyDecided, .notFound, .closed:
             step = .gone(problem)
+            // Why, when what the owner just pressed is what ended it.
+            self.notice = notice
             changed()
         case .changed, .unreadable:
             approval = nil

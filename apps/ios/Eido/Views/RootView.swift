@@ -26,11 +26,11 @@ struct RootView: View {
 
     /// The app switcher keeps a picture of the screen, so an open session, a recovery key and the codes
     /// typed at setup are covered while the app is not in front. Face ID and a question for permission
-    /// also make the app inactive: what is being approved, and the form at setup, stay in view then.
+    /// also make the app inactive: what is being approved, the lock screen and the form at setup stay in view then.
     static func isCovered(_ phase: Phase, scene: ScenePhase, isSigning: Bool) -> Bool {
         switch phase {
-        case .launching, .locked: return false
-        case .enrolment: return scene == .background
+        case .launching: return false
+        case .locked, .enrolment: return scene == .background
         case .ready, .recoveryKey: break
         }
         switch scene {
