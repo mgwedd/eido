@@ -53,6 +53,8 @@ import {
 } from "./internal/things/things-writers"
 import { verifyChain } from "./internal/audit"
 import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
+import { recheckOpenConnector } from "./internal/connector-recheck"
+import { onConnectorStopped } from "./internal/connector-stopped"
 import { openControlDb } from "./internal/control-db"
 import { createExecutor, writerLookup } from "./internal/executor"
 import {
@@ -70,6 +72,7 @@ import type { HeadroomAddress } from "./internal/inference/headroom"
 import { createRemoteInference } from "./internal/inference/proxy"
 import { fileLog } from "./internal/log"
 import { defaultBackupStampPath } from "./internal/backup-status"
+import { executeUnasked } from "./internal/phone/approvals"
 import { phoneHandler } from "./internal/phone-routes"
 import {
   reconcileBridgePin,
@@ -1210,13 +1213,25 @@ export async function runGate(
       nativeFiles
     )
     const execute = (id: string) => executor.execute(id)
+    // The owner is waiting on these: a decision or a retry.
+    const executeApproved = async (id: string) => {
+      await recheckOpenConnector({ db, probes, now: () => now().getTime() }, id)
+      return execute(id)
+    }
+    // The data plane and the assistant run only what needs no approval, and drop its result.
+    const executeAlone = executeUnasked(db, execute, (outcome) =>
+      notifier?.notifyUnaskedExecution(outcome)
+    )
+    onConnectorStopped(db, () => {
+      void notifier?.notifyConnectorStopped().catch(() => undefined)
+    })
     // The work channel core polls for the assistant's core-backed tools (#1337); off with the
     // assistant, so GET /assistant/work answers 404 and core's poller backs off.
     if (config.assistant !== undefined) assistantWork = createAssistantWork()
     const dataPlaneRoutes = dataPlaneHandler(
       state,
       mail,
-      execute,
+      executeAlone,
       things,
       apple,
       assistantWork
@@ -1236,7 +1251,7 @@ export async function runGate(
           allowedHosts,
           basePath: options.basePath,
           now,
-          execute,
+          execute: executeApproved,
           undo: (id) => executor.undo(id),
         })
       let handler = handlerFor([])
@@ -1291,7 +1306,7 @@ export async function runGate(
             ...(current.notifyPending === undefined
               ? {}
               : { notifyPending: current.notifyPending }),
-            execute,
+            execute: executeAlone,
             ...(assistantWork === undefined ? {} : { work: assistantWork }),
             now: () => now().getTime(),
           }

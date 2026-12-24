@@ -12,6 +12,7 @@ import {
   clip,
   formatDay,
   localDay,
+  moreText,
   obligationLabel,
   plural,
   replyLabel,
@@ -435,25 +436,20 @@ function capLines(
 ): BriefLine[] {
   if (items.length <= max) return [...items]
   const collapsed = items.slice(max - 1)
-  const replies = collapsed.every((item) => item.reply === true)
-  const allDue = collapsed.every(
-    (item) => item.kind === "overdue" || item.kind === "due"
-  )
-  const noun = replies
-    ? collapsed.length === 1
-      ? " reply"
-      : " replies"
-    : allDue
-      ? " due soon"
-      : ""
+  const of = collapsed.every((item) => item.reply === true)
+    ? "replies"
+    : collapsed.every((item) => item.kind === "overdue" || item.kind === "due")
+      ? "due"
+      : "items"
   return [
     ...items.slice(0, max - 1),
     {
-      text: `${collapsed.length} more${noun}`,
+      text: moreText(collapsed.length, of),
       kind: "more",
       count: collapsed.length,
-      ledger: { type: replies ? "replies" : "ledger" },
+      ledger: { type: of === "replies" ? "replies" : "ledger" },
       ...(deferred ? { deferred } : {}),
+      rest: { of, refs: collapsed.map((item) => item.ledger) },
     },
   ]
 }

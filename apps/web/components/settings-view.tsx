@@ -1111,7 +1111,12 @@ function SettingsBody({
   )
 }
 
-function SettingsView() {
+function SettingsView({
+  runningCommit,
+}: {
+  /** The commit the stack started this app from; unset outside the stack. */
+  runningCommit?: string
+}) {
   const { state, retry } = useSettings()
   return (
     <AdminProvider>
@@ -1120,7 +1125,11 @@ function SettingsView() {
           <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
         </header>
         <div className="flex max-w-2xl flex-col gap-4">
-          <SettingsBody state={state} onRetry={retry} />
+          <SettingsBody
+            state={state}
+            onRetry={retry}
+            about={aboutInfo(undefined, runningCommit)}
+          />
         </div>
       </TooltipProvider>
     </AdminProvider>

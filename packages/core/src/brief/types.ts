@@ -27,6 +27,9 @@ export type BriefItemLine = {
   detail?: { text: string; cites: Cite[] }
 }
 
+/** What a "more" line counts: replies only, dated obligations only, or a mix. */
+export type BriefMoreKind = "replies" | "due" | "items"
+
 /**
  * Replaces the items beyond a limit and links the full list: the replies page when every one of
  * them is a reply, else the ledger.
@@ -38,6 +41,8 @@ export type BriefMoreLine = {
   ledger: { type: "ledger" | "replies" }
   /** Set on the line that closes the deferred list. */
   deferred?: boolean
+  /** What the count stands for, so it can be recounted when some of it is settled. Never served. */
+  rest?: { of: BriefMoreKind; refs: BriefLedgerRef[] }
 }
 
 /**

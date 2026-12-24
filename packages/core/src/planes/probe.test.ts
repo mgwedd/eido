@@ -51,6 +51,7 @@ describe("runProbe", () => {
           triage: {},
           extractionBackfill: { enabled: false, perTick: 5, maxAgeDays: 30 },
         },
+        thingsSyncMs: 600_000,
       },
     })
   })
