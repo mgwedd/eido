@@ -176,7 +176,8 @@ const without = (from: ReadonlySet<string>, guids: readonly string[]) => {
 
 /**
  * Opens a row that is closed or partly open, and closes one that is open, always with all its
- * chats. Closing a person the rule still opens makes them an exception to it.
+ * chats. Closing a row the rule still opens makes its number or address an exception to it; another
+ * number or address of the same person is a row of its own.
  */
 export function toggleRow(
   choice: Choice,
@@ -371,7 +372,11 @@ export function ruleText(
         : excepted.length === 1
           ? `, except ${rowLabel(first.row)}`
           : `, except ${excepted.length} people`
-    return `Eido reads everyone you have written to or write to later${but}, and only the groups you pick.`
+    const covers =
+      first === undefined
+        ? ""
+        : " An exception covers one number or address. Another one of the same person is a conversation of its own."
+    return `Eido reads everyone you have written to or write to later${but}, and only the groups you pick.${covers}`
   }
   if (signed.everyoneWrittenTo === true)
     return "Eido reads only the ones you picked, and nobody you write to later."

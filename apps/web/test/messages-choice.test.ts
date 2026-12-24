@@ -239,6 +239,31 @@ describe("the choice that is signed", () => {
     })
   })
 
+  test("closing a number closes its other forms too, and no other address", () => {
+    const [first] = entries
+    if (first === undefined) throw new Error("no entry")
+    const listed = [
+      ["whole", "+15555550101"],
+      ["local", "5555550101"],
+      ["mail", "sam@example.invalid"],
+    ].map(([guid = "", handle = ""]) => ({
+      ...first,
+      conversation: {
+        ...first.conversation,
+        guid,
+        participants: [handle],
+        writtenTo: true,
+      },
+    }))
+    const { opens } = changeOf(
+      { conversations: [] },
+      { conversations: [], everyoneWrittenTo: true, except: ["whole"] },
+      listed,
+      rowsOf(listed)
+    )
+    expect(guids(opens)).toEqual([["mail"]])
+  })
+
   test("without the rule there are no exceptions", () => {
     expect(
       allowlistOf(
@@ -313,13 +338,13 @@ describe("the rule in one sentence", () => {
       "on, with one exception named with the handle",
       { ...ruleDraft, except: ["chat-sam", "chat-sam-sms"] },
       signedList,
-      "Eido reads everyone you have written to or write to later, except Sam Rivera +15555550101, and only the groups you pick.",
+      "Eido reads everyone you have written to or write to later, except Sam Rivera +15555550101, and only the groups you pick. An exception covers one number or address. Another one of the same person is a conversation of its own.",
     ],
     [
       "on, with more exceptions counted",
       { ...ruleDraft, except: ["chat-sam", "chat-friend"] },
       signedList,
-      "Eido reads everyone you have written to or write to later, except 2 people, and only the groups you pick.",
+      "Eido reads everyone you have written to or write to later, except 2 people, and only the groups you pick. An exception covers one number or address. Another one of the same person is a conversation of its own.",
     ],
     [
       "on for everyone",

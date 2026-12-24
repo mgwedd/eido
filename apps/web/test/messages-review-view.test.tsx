@@ -208,7 +208,7 @@ describe("reviewing", () => {
     gate({ ...reviewable, [PREPARE]: json(preparedFor(ruleDraft)) })
     await render()
     expect(rule()).toBe(
-      "Eido reads everyone you have written to or write to later, except friend@example.invalid, and only the groups you pick."
+      "Eido reads everyone you have written to or write to later, except friend@example.invalid, and only the groups you pick. An exception covers one number or address. Another one of the same person is a conversation of its own."
     )
     expect(part("Opens")).toEqual([
       "Opens 3",
