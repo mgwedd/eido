@@ -39,8 +39,8 @@ import { documentParams } from "@/lib/viewer-url"
 /** The address to go back to, when the document was opened from one on this origin. */
 export function validateFromParam(from: string | undefined): string | null {
   if (!from) return null
-  if (!from.startsWith("/") || from.startsWith("//") || from.includes("\\"))
-    return null
+  // A browser drops tabs and line breaks from an address and reads `\` as `/`.
+  if (!/^\/(?!\/)/.test(from) || /[\\\t\n\r]/.test(from)) return null
   return (from.split("?")[0] ?? "").includes(":") ? null : from
 }
 

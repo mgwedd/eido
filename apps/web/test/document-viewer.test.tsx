@@ -166,6 +166,8 @@ describe("validateFromParam", () => {
     "javascript:alert(1)",
     "/\\evil.com",
     "/foo:bar",
+    "/\t/evil.com",
+    "/\n/evil.com",
   ])("refuses %s, which leaves the app", (from) => {
     expect(validateFromParam(from)).toBeNull()
   })
