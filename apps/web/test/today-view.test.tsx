@@ -57,7 +57,9 @@ test("lists pending intents from the gate, oldest first, and counts them in the 
   })
   vi.stubGlobal("fetch", fetchMock)
   await render()
-  expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/gate/approvals")
+  expect(fetchMock.mock.calls.map(([url]) => toUrlString(url))).toContain(
+    "/api/gate/approvals"
+  )
   const rows = [
     ...container.querySelectorAll('[aria-labelledby="needs-you-heading"] li'),
   ].map((li) => li.textContent)

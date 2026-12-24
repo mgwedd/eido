@@ -493,9 +493,11 @@ function ApprovalCard({
     setAction({
       status: "error",
       message:
-        result.error.code === "verification_failed"
-          ? "Signature refused. The gate logged this. Nothing was sent."
-          : result.error.message,
+        result.error.code !== "verification_failed"
+          ? result.error.message
+          : strength === "tap"
+            ? "The gate did not take this on a tap. Nothing was done."
+            : "Signature refused. The gate logged this. Nothing was sent.",
     })
   }
 

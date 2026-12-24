@@ -276,6 +276,73 @@ describe("AdminProvider signed", () => {
   })
 })
 
+describe("AdminProvider, taking something away", () => {
+  const ok = { kind: "ok", status: 200, value: "gone" } as const
+
+  it("runs at once without a passkey, though the session is not stepped up", async () => {
+    stubGate(null)
+    const get = stubPasskey(async () => new FakeCredential())
+    await mount()
+    let result: AdminResult<string> | undefined
+    await act(async () => {
+      result = await admin().closing("Stop core and llama", async () => ok)
+    })
+    expect(result).toEqual(ok)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it("asks only when the gate still wants a step-up", async () => {
+    stubGate(null)
+    stubPasskey(async () => new FakeCredential())
+    await mount()
+    const run = vi
+      .fn<() => Promise<GateOutcome<string>>>()
+      .mockResolvedValueOnce({ kind: "step-up" })
+      .mockResolvedValueOnce(ok)
+    let pending: Promise<AdminResult<string>> | undefined
+    await act(async () => {
+      pending = admin().closing("Stop core and llama", run)
+    })
+    await settle()
+    expect(promptText()).toContain("Confirm it's you")
+    await click("Confirm with passkey")
+    expect(await pending).toEqual(ok)
+  })
+
+  it("says what goes before the tap, and asks for no passkey", async () => {
+    stubGate(null)
+    const get = stubPasskey(async () => new FakeCredential())
+    await mount()
+    const send = vi.fn(async (): Promise<GateOutcome<string>> => ok)
+    let pending: Promise<AdminResult<string>> | undefined
+    await act(async () => {
+      pending = admin().tapped(
+        { action: "Remove this key", fields: [["Vendor", "example"]] },
+        send
+      )
+    })
+    expect(promptText()).toContain("Remove this key?")
+    expect(promptText()).toContain("Vendorexample")
+    expect(send).not.toHaveBeenCalled()
+    await click("Remove this key")
+    expect(await pending).toEqual(ok)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it("keeps it when the owner closes the prompt", async () => {
+    stubGate(null)
+    await mount()
+    const send = vi.fn()
+    let pending: Promise<AdminResult<never>> | undefined
+    await act(async () => {
+      pending = admin().tapped({ action: "Remove this key", fields: [] }, send)
+    })
+    await click("Cancel")
+    expect(await pending).toEqual({ kind: "cancelled" })
+    expect(send).not.toHaveBeenCalled()
+  })
+})
+
 describe("useAdmin", () => {
   it("needs a provider", () => {
     function Bare() {

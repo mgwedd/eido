@@ -6,6 +6,7 @@ import Link from "next/link"
 import type { PasswordNotice, PasswordNoticeAnswer } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
+import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { answerPasswordNotice, loadPasswordNotice } from "@/lib/access/api"
 import { buildViewerUrl } from "@/lib/viewer-url"
 
@@ -92,13 +93,15 @@ function usePasswordNotice() {
   const [notice, setNotice] = React.useState<PasswordNotice | null>(null)
   const [failed, setFailed] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
+  const [attempt, setAttempt] = React.useState(0)
   React.useEffect(() => {
     const controller = new AbortController()
     void loadPasswordNotice(controller.signal).then((next) => {
       if (!controller.signal.aborted && next !== undefined) setNotice(next)
     })
     return () => controller.abort()
-  }, [])
+  }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1), { paused: busy })
   const onAnswer = (answer: Answer) => {
     setBusy(true)
     void answerPasswordNotice(answer).then((next) => {
