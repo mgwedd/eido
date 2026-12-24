@@ -67,7 +67,15 @@ const audit = (
 
 async function shares(store: CleanStore): Promise<Reply> {
   const body: GateCleanShares = {
-    shares: (await store.saved()).map(({ items: _, ...share }) => share),
+    shares: (await store.saved()).map(
+      ({ letters, savedAt, expiresAt, count, preview }) => ({
+        letters,
+        savedAt,
+        expiresAt,
+        count,
+        preview,
+      })
+    ),
   }
   return { status: 200, body }
 }

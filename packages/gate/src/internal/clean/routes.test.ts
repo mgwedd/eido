@@ -296,8 +296,7 @@ describe("when it can't", () => {
   it("answers 503 without a vault, or while it is locked", async () => {
     vault.get = () => Promise.reject(new KeychainLockedError())
     expect((await call("/clean/saved")).status).toBe(503)
-    const { clean: _, ...without } = state
-    state = without
+    state = { db: s.db, policy: s.policy, webAuthn: WEBAUTHN }
     expect((await call("/clean/saved")).status).toBe(503)
   })
 })

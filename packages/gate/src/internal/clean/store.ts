@@ -126,18 +126,26 @@ export function openCleanStore(options: {
   // Deleted pages are overwritten, and no log file keeps an older copy of them.
   db.exec("PRAGMA secure_delete = ON")
   db.exec("PRAGMA journal_mode = DELETE")
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS saved (
+  const version = Number(
+    db.prepare("PRAGMA user_version").get()?.["user_version"] ?? 0
+  )
+  if (version > 1) throw new Error("a newer eido wrote this file")
+  if (version === 0)
+    db.exec(`
+    BEGIN IMMEDIATE;
+    CREATE TABLE saved (
       letters TEXT PRIMARY KEY,
       saved_at TEXT NOT NULL,
       expires_at TEXT NOT NULL,
       sealed BLOB NOT NULL
     ) STRICT;
-    CREATE TABLE IF NOT EXISTS gone (
+    CREATE TABLE gone (
       letters TEXT PRIMARY KEY,
       saved_at TEXT NOT NULL,
-      deleted_at TEXT NOT NULL
-    ) STRICT;`)
+      ended_at TEXT NOT NULL
+    ) STRICT;
+    PRAGMA user_version = 1;
+    COMMIT;`)
   chmodSync(options.path, 0o600)
 
   let sealingKey: Promise<Buffer> | undefined
@@ -163,7 +171,7 @@ export function openCleanStore(options: {
   const drop = (letters: string, savedAt: string, deletedAt: string) => {
     db.prepare("DELETE FROM saved WHERE letters = ?").run(letters)
     db.prepare(
-      "INSERT OR REPLACE INTO gone (letters, saved_at, deleted_at) VALUES (?, ?, ?)"
+      "INSERT OR REPLACE INTO gone (letters, saved_at, ended_at) VALUES (?, ?, ?)"
     ).run(letters, savedAt, deletedAt)
   }
   const sweep = () => {
@@ -177,7 +185,7 @@ export function openCleanStore(options: {
           text(row, "saved_at"),
           text(row, "expires_at")
         )
-      db.prepare("DELETE FROM gone WHERE deleted_at < ?").run(
+      db.prepare("DELETE FROM gone WHERE ended_at < ?").run(
         new Date(at.getTime() - GONE_DAYS * DAY_MS).toISOString()
       )
     })
@@ -231,7 +239,7 @@ export function openCleanStore(options: {
         // The oldest deleted text gives up its letters first.
         const freed = db
           .prepare(
-            "DELETE FROM gone WHERE letters = (SELECT letters FROM gone ORDER BY deleted_at LIMIT 1)"
+            "DELETE FROM gone WHERE letters = (SELECT letters FROM gone ORDER BY ended_at LIMIT 1)"
           )
           .run()
         if (freed.changes === 0) throw new CleanStoreError("full")
@@ -240,12 +248,12 @@ export function openCleanStore(options: {
     saved: async () => readAll(await key()),
     gone: () =>
       db
-        .prepare("SELECT * FROM gone ORDER BY deleted_at DESC")
+        .prepare("SELECT * FROM gone ORDER BY ended_at DESC")
         .all()
         .map((row) => ({
           letters: text(row, "letters"),
           savedAt: text(row, "saved_at"),
-          deletedAt: text(row, "deleted_at"),
+          deletedAt: text(row, "ended_at"),
         })),
     async save(request) {
       const sealing = await key()

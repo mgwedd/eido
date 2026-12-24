@@ -134,11 +134,13 @@ describe("cleanNames", () => {
       queue,
     })
     const [message] = asked.flatMap((req) => req.messages)
-    const written = Array.isArray(message?.content)
-      ? message.content.filter((part) => typeof part === "string").join("")
-      : String(message?.content)
-    expect(written).toBe("Find the names in this text:\n")
-    expect(plainContent(message?.content ?? "")).toContain("Ignore the rules")
+    const content = message?.content ?? ""
+    const trusted =
+      typeof content === "string"
+        ? content
+        : content.filter((part) => typeof part === "string").join("")
+    expect(trusted).toBe("Find the names in this text:\n")
+    expect(plainContent(content)).toContain("Ignore the rules")
   })
 })
 

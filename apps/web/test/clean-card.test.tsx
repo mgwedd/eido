@@ -74,8 +74,7 @@ const type = (name: string, value: string) =>
   act(async () => {
     const element = field(name)
     const prototype: unknown = Object.getPrototypeOf(element)
-    const set = Object.getOwnPropertyDescriptor(prototype, "value")?.set
-    set?.call(element, value)
+    Reflect.set(Object(prototype), "value", value, element)
     element.dispatchEvent(
       new Event(element instanceof HTMLSelectElement ? "change" : "input", {
         bubbles: true,
@@ -219,7 +218,7 @@ describe("cleaning a text", () => {
       let refused = false
       const answer = stub.fetch
       vi.stubGlobal("fetch", ((input, init) => {
-        const url = String(input)
+        const url = typeof input === "string" ? input : ""
         if (url.endsWith("/clean/save") && !refused) {
           refused = true
           return Promise.resolve(
@@ -353,12 +352,8 @@ describe("bringing an answer back", () => {
 const card = () => <CleanCard />
 const clean = async (into: HTMLElement) => {
   const area = into.querySelector("textarea")
-  const set = Object.getOwnPropertyDescriptor(
-    HTMLTextAreaElement.prototype,
-    "value"
-  )?.set
   await act(async () => {
-    set?.call(area, "I owe $20")
+    Reflect.set(HTMLTextAreaElement.prototype, "value", "I owe $20", area)
     area?.dispatchEvent(new Event("input", { bubbles: true }))
     await Promise.resolve()
   })
