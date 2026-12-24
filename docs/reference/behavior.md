@@ -51,13 +51,20 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 | Job                                | Interval   |
 | ---------------------------------- | ---------- |
 | Gmail, Proton Mail, Apple Calendar | 5 minutes  |
-| Things, Messages                   | 60 seconds |
+| Things                             | 10 minutes |
+| Messages                           | 60 seconds |
+| Local files                        | 30 minutes |
 | Drive                              | 24 hours   |
 | Conversation digest sweep          | 60 seconds |
 | Triage tick                        | 15 minutes |
 | Extraction backfill tick           | 5 minutes  |
 
+- Things is read every 10 minutes (`EIDO_THINGS_SYNC_MINUTES`), and sooner when it matters: before the morning brief, before a question to Ask, a voice turn or the request box is answered when the last read is over 2 minutes old (it waits up to 3 seconds), and when the Mac wakes. A change Eido made in Things itself reaches Core on the next of these reads.
+- Local files, when you turn them on (`EIDO_FILES_SYNC`), are read every 30 minutes, and a newly approved folder within a minute. A folder that could not be read is tried again after a minute, then after five. An unchanged file is not sent to the model again.
+- An Apple Calendar run that finds nothing new starts no other work. Replies and due dates are still looked at every 15 minutes, on the triage tick.
 - Drive is asked what changed once a day (`EIDO_DRIVE_CHECK_HOURS`), and when you put a question to Ask and the last check is over 15 minutes old. Files whose content changed are then downloaded, newest first, at most 20 a minute and never with the last fifth of the daily request budget, so a first read of a large Drive takes days. A file waiting its turn is not in the index yet (ADR 0014 Google).
+- A to-do finished in Things is finished in Eido. A change is told from the to-do itself, not only from its modification date, which Things gives without a time. An open to-do that is in none of the five lists any more is asked for by its id, at most 10 a run: a completed one is marked done, a cancelled or deleted one is dismissed and leaves search (one that Things does not find at all, only after a second look an hour later), and one still open (in a Someday project, for example) is left alone and asked for again a day later. When a list cannot be read, nothing is closed.
+- A due date Eido finds in your mail or files raises an "add to calendar" card. A dated Things to-do does not: it already has its date in Things, and it shows in the brief.
 - SimpleFIN syncs on the same 5-minute timer, or once a day at `EIDO_SIMPLEFIN_SYNC_TIME` when that is set, within SimpleFIN's 24 requests a day.
 - Reply drafts and proposals are each limited to 30 per hour, and at most 5 proposal intents are kept per request.
 - A failed read backs off; the gate opens the connector after repeated failures and closes it again by itself (`connector_open`).

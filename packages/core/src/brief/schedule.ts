@@ -19,6 +19,8 @@ export type BriefSchedulerDeps = {
    * without it a brief is made as soon as it is due.
    */
   inputsReady?: (since: Date) => Promise<boolean>
+  /** Runs right before a brief is made, to read what is quick to read again. */
+  beforeBrief?: () => Promise<void>
   onError?: (error: unknown) => void
 }
 
@@ -74,6 +76,7 @@ export function scheduleBrief(
       if (local.minutes < parseTime(cfg.time)) return
       if (getBrief(db, local.date) !== undefined) return
       if (!(await caughtUp(at))) return
+      await deps.beforeBrief?.()
       await generateBrief(db, at, cfg)
     } catch (error) {
       deps.onError?.(error)

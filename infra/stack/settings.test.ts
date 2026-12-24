@@ -425,6 +425,7 @@ describe("core settings (#935)", () => {
     ["EIDO_CONVERSATION_DIGEST_IDLE_TTL_MINUTES", "90"],
     ["EIDO_DIGEST_SECTION_TOKENS", "400"],
     ["EIDO_DRIVE_CHECK_HOURS", "6"],
+    ["EIDO_THINGS_SYNC_MINUTES", "30"],
   ])("accepts %s=%s", (key, value) => {
     expect(settingProblem(key, value)).toBeUndefined()
   })
@@ -495,6 +496,11 @@ describe("core settings (#935)", () => {
       "EIDO_DRIVE_CHECK_HOURS",
       "0",
       "EIDO_DRIVE_CHECK_HOURS must be a positive integer",
+    ],
+    [
+      "EIDO_THINGS_SYNC_MINUTES",
+      "0.5",
+      "EIDO_THINGS_SYNC_MINUTES must be a positive integer",
     ],
     [
       "EIDO_DIGEST_SECTION_TOKENS",

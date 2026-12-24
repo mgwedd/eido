@@ -645,6 +645,24 @@ describe("scheduleBrief", () => {
     expect(getLatestBrief(db)?.forDate).toBe("2026-11-02")
   })
 
+  test("reads what is quick to read again right before a brief is made, and not otherwise", async () => {
+    let tick: () => void = () => undefined
+    const briefs: (string | undefined)[] = []
+    const s = scheduleBrief(db, () => CONFIG, {
+      now: () => NOW,
+      setTicker: (fn) => ((tick = fn), () => undefined),
+      beforeBrief: () => {
+        briefs.push(getLatestBrief(db)?.forDate)
+        return Promise.resolve()
+      },
+    })
+    await s.whenIdle()
+    tick()
+    await s.whenIdle()
+    expect(briefs).toEqual([undefined])
+    expect(getLatestBrief(db)?.forDate).toBe("2026-11-02")
+  })
+
   test("uses the real clock and timer by default", async () => {
     const s = scheduleBrief(db, () => ({ ...CONFIG, time: "23:59" }))
     await s.whenIdle()
