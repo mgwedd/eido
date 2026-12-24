@@ -491,7 +491,7 @@ describe("a device key signs a control change under the checkpoint", () => {
     return undefined
   }
 
-  it("pins with a device signature, records the key's kind, and detects a kind flipped in the database", () => {
+  it("pins with a device signature made to approve, records the key's kind, and detects a kind flipped in the database", () => {
     const dir = mkdtempSync(join(tmpdir(), "eido-device-key-"))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
     const store = new MemoryControlStore()
@@ -499,17 +499,18 @@ describe("a device key signs a control change under the checkpoint", () => {
     const { key } = enrolDevice(first.control)
     const mail = manifest("mail", MAIL_OPS)
     const prepared = prepareManifestPin(first.control, mail)
-    const typedAsPasskey = assertion(key, controlChallenge(prepared))
-    expect(() =>
-      pinManifest(first.control, mail, "owner", {
-        config: WEBAUTHN,
-        request: {
-          id: prepared.id,
-          nonce: prepared.nonce,
-          assertion: typedAsPasskey,
-        },
-      })
-    ).toThrow("control approval refused")
+    for (const typed of [assertion, deviceLogin]) {
+      expect(() =>
+        pinManifest(first.control, mail, "owner", {
+          config: WEBAUTHN,
+          request: {
+            id: prepared.id,
+            nonce: prepared.nonce,
+            assertion: typed(key, controlChallenge(prepared)),
+          },
+        })
+      ).toThrow("control approval refused")
+    }
     pinManifest(first.control, mail, "owner", {
       config: WEBAUTHN,
       request: {

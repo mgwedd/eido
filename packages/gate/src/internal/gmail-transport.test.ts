@@ -959,6 +959,36 @@ describe("Gmail draft and send through fake Gmail", () => {
     expect(parsed.headers.get("references")).toBeUndefined()
   })
 
+  it("replies to a sender with an international domain, approved in its xn-- form", async () => {
+    const setUp = pinnedGmail(true)
+    const original = Buffer.from(
+      "From: info@xn--mller-kva.example\r\nTo: signed-sender@example.invalid\r\n\r\nOriginal body.\r\n"
+    )
+    const gmail = fakeGmailApi(
+      {},
+      {
+        "original-249": {
+          threadId: "thread-249",
+          raw: original.toString("base64url"),
+        },
+      }
+    )
+    const executor = await gmailExecutor(setUp, gmail)
+    const { intentId } = proposeIntent(setUp, {
+      kind: "email.reply",
+      connector: "gmail",
+      args: {
+        messageId: "original-249",
+        messageSha256: sha256(original),
+        replyAll: false,
+        to: ["info@xn--mller-kva.example"],
+        body: "Approved reply body.",
+      },
+    })
+    approve(setUp, intentId)
+    expect((await executor.execute(intentId)).ok).toBe(true)
+  })
+
   it("refuses to send a reply that cannot be placed in a Gmail thread", async () => {
     const setUp = pinnedGmail(true)
     const original = Buffer.from(
