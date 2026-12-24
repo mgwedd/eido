@@ -305,11 +305,10 @@ describe("migrations", () => {
     db.close()
   })
 
-  test("a turn stored before the route column loads after the upgrade, with no route", () => {
-    const path = tempPath()
+  /** A database whose ledger has every migration but the last. */
+  function databaseBeforeLastMigration(path: string): DatabaseSync {
     const old = openIndex(path)
-    const last = LEDGER_MIGRATIONS.length - 1
-    for (const [i, sql] of LEDGER_MIGRATIONS.slice(0, last).entries()) {
+    for (const [i, sql] of LEDGER_MIGRATIONS.slice(0, -1).entries()) {
       old.exec(sql)
       old
         .prepare(
@@ -318,6 +317,31 @@ describe("migrations", () => {
         )
         .run(i + 1)
     }
+    return old
+  }
+
+  test("an answer that cites a text removed before the upgrade goes with the upgrade", () => {
+    const path = tempPath()
+    const old = databaseBeforeLastMigration(path)
+    old.exec(
+      `INSERT INTO document_heads VALUES ('messages', 'gone', NULL, ''), ('drive', 'file', NULL, '');
+       INSERT INTO conversations (id, created_at, last_activity_at) VALUES ('c1', '', '');
+       INSERT INTO conversation_source_tags VALUES ('c1', 'M1', 'gone'), ('c1', 'M2', 'file');
+       INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json) VALUES
+         ('t1', 'c1', 0, 'assistant', 'What it said.', '', '["M1","M2"]'),
+         ('t2', 'c1', 1, 'assistant', 'In the file.', '', '["M2"]')`
+    )
+    old.close()
+    const db = openDataDb(path)
+    expect(db.prepare("SELECT id FROM conversation_turns").all()).toEqual([
+      { id: "t2" },
+    ])
+    db.close()
+  })
+
+  test("a turn stored before the route column loads after the upgrade, with no route", () => {
+    const path = tempPath()
+    const old = databaseBeforeLastMigration(path)
     old
       .prepare(
         "INSERT INTO conversations (id, created_at, last_activity_at) VALUES ('c1', '2030-01-01T00:00:00Z', '2030-01-01T00:00:00Z')"

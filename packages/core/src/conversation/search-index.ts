@@ -19,6 +19,8 @@ const SOUNDEX_MIN_LENGTH = 3
 /** Open (or create) the search index file. It holds nothing that is not rebuilt from the raw tables. */
 export function openConversationIndex(path: string): DatabaseSync {
   const index = new DatabaseSync(path)
+  // As in `openIndex`: what a rebuild drops cannot be read from the file.
+  index.exec("PRAGMA secure_delete = ON")
   index.exec(
     "CREATE TABLE IF NOT EXISTS index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
   )

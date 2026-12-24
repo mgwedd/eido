@@ -70,6 +70,33 @@ export const CONVERSATION_TURN_ROUTE_SQL = `
 ALTER TABLE conversation_turns ADD COLUMN route TEXT CHECK (route IS NULL OR route IN ('search', 'read', 'propose', 'chat'));
 `
 
+// An answer that cites a text goes when that text is removed, for it may quote it, a one-time code
+// included. The digest of its conversation goes too and is written again. No other turn can be
+// deleted. The update at the end does this for the texts that were removed earlier.
+export const CONVERSATION_REMOVED_TEXTS_SQL = `
+DROP TRIGGER conversation_turns_no_delete;
+CREATE TRIGGER conversation_turns_no_delete BEFORE DELETE ON conversation_turns
+WHEN NOT EXISTS (
+  SELECT 1 FROM json_each(OLD.sources_json) s
+  JOIN conversation_source_tags t ON t.conversation_id = OLD.conversation_id AND t.tag = s.value
+  JOIN document_heads h ON h.source = 'messages' AND h.source_ref = t.source_ref
+  WHERE h.sha256 IS NULL
+)
+BEGIN SELECT RAISE(ABORT, 'conversation turns are immutable'); END;
+CREATE TRIGGER document_heads_removed_text AFTER UPDATE OF sha256 ON document_heads
+WHEN NEW.source = 'messages' AND NEW.sha256 IS NULL
+BEGIN
+  DELETE FROM conversation_digests WHERE conversation_id IN (
+    SELECT conversation_id FROM conversation_source_tags WHERE source_ref = NEW.source_ref);
+  DELETE FROM conversation_turns WHERE id IN (
+    SELECT c.id FROM conversation_source_tags t
+    JOIN conversation_turns c ON c.conversation_id = t.conversation_id
+    JOIN json_each(c.sources_json) s ON s.value = t.tag
+    WHERE t.source_ref = NEW.source_ref);
+END;
+UPDATE document_heads SET sha256 = NULL WHERE source = 'messages' AND sha256 IS NULL;
+`
+
 // When the owner last reset Ask's leanings (#1298): one row, rewritten on each reset. Turns are
 // never deleted; counting starts again after this moment.
 export const ASK_LEANINGS_RESET_SQL = `

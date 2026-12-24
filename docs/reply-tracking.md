@@ -30,12 +30,13 @@ Not known: a photo or voice message someone sent, for core keeps only texts; tap
 
 ## Conversations that open and close
 
-A conversation is kept only while the signed choice opens it. Its texts, the names of its people, its briefs and drafts, and its cleared mark are removed when it closes.
+A conversation is kept only while the signed choice opens it. Its texts, the names of its people, its briefs and drafts, the Ask answers that cite one of its texts, and its cleared mark are removed when it closes. What is removed is overwritten in the database file.
 
 - Core reads new messages with one cursor. A conversation that opens later is read from its start with a cursor of its own, at most 10 pages of 500 messages a run, after the new messages. A restart goes on where it was. Conversations indexed before this was kept are read from their start once; what is stored already keeps its id.
 - A conversation that opens again gets its texts back. A message the owner deleted or unsent stays away, also when it is served again.
 - Who is in a conversation, with their names in the owner's contacts, is read when a new conversation shows up and at most every 15 minutes otherwise. While the contacts cannot be read, the names stay as they were. A name is a label shown beside the number or address. No recipient, thread or permission is decided by it, and one that reads as an address or a phone number is not shown.
 - A one-time code or a sign-in link is not stored, also when the reader on the Mac is an older one. Codes that were stored before are removed once, when core starts.
+- An Ask answer that cites a text goes when that text is removed, for whatever reason. The question stays. A later answer that repeats it without citing it is not found.
 
 ## Texts that wait
 
