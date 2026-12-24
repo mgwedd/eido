@@ -294,7 +294,7 @@ export function realMac(options: MacOptions): Mac {
     dir: string,
     { command: name, args }: { command: string; args: string[] },
     timeoutMs: number,
-    commandEnv = buildEnv(env)
+    commandEnv: Record<string, string>
   ): Promise<void> => {
     const run = await command(name, args, {
       cwd: dir,
@@ -418,13 +418,25 @@ export function realMac(options: MacOptions): Mac {
     build: async (commit) => {
       const dir = versionDir(layout, commit)
       const pnpm = (...args: string[]) => pnpmCommand(stack, args)
+      // Its own cache: nothing another version built ends up in this one.
+      const own = {
+        ...buildEnv(env),
+        TURBO_CACHE_DIR: join(dir, ".turbo", "cache"),
+      }
       await must(
         "download_failed",
         dir,
         pnpm("install", "--frozen-lockfile"),
-        INSTALL_MS
+        INSTALL_MS,
+        own
       )
-      await must("build_failed", dir, pnpm("turbo", "run", "build"), BUILD_MS)
+      await must(
+        "build_failed",
+        dir,
+        pnpm("turbo", "run", "build"),
+        BUILD_MS,
+        own
+      )
       const web = webBuild(join(dir, "apps", "web"))
       web.stage()
       web.swap()

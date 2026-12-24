@@ -1256,7 +1256,7 @@ async function heal(deps: Deps): Promise<number> {
     return 0
   await deps.clock.sleep(HEAL_CONFIRM_MS)
   const found = await lookForCrash(deps, config)
-  if (!found.due) return 0
+  if (!found.due || deps.updating()) return 0
   const attempts = (found.state?.attempts ?? 0) + 1
   const record = (pending: boolean) =>
     writeHeal(deps, config, { attempts, at: deps.clock.now(), pending })

@@ -780,3 +780,29 @@ describe("source", () => {
     }
   })
 })
+
+describe("the update card's routes", () => {
+  it("are answered by the update's own part, and nothing beside them", async () => {
+    const { supervisor } = setup()
+    expect(await supervisor.handle("GET", "/update", "")).toEqual({
+      status: 200,
+      body: "the update view",
+    })
+    for (const path of ["/update/install", "/update/start/", "/trial"])
+      expect((await supervisor.handle("POST", path, "{}")).status).toBe(404)
+  })
+
+  it("start, stop and restart are busy while an update runs", async () => {
+    const { supervisor, w } = setup({ stack: { updateTurn: "go" } })
+    for (const kind of ["start", "stop", "restart"]) {
+      const reply = await supervisor.handle(
+        "POST",
+        `/jobs/${kind}`,
+        JSON.stringify({ names: ["core"] })
+      )
+      expect(reply.status).toBe(409)
+      expect(errorOf(reply).error).toBe("busy")
+    }
+    expect(w.procs).toEqual([])
+  })
+})

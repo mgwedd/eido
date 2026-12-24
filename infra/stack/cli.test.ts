@@ -1418,3 +1418,141 @@ describe("bootstrap (#648)", () => {
     })
   })
 })
+
+describe("an installed version (ADR 0024)", () => {
+  const COMMIT = "c".repeat(40)
+  const ROOT = `/s/app/versions/${COMMIT}`
+  /** The same Mac with the code in a version's own directory. */
+  function installed(options: Parameters<typeof world>[0] = {}) {
+    const w = world({ prebuilt: true, ...options })
+    for (const [path, text] of [...w.files])
+      if (path.startsWith("/repo/"))
+        w.files.set(path.replace("/repo", ROOT), text)
+    w.deps.repoRoot = ROOT
+    return w
+  }
+
+  it("starts on the build it has and is named by its directory, without git", async () => {
+    const w = installed()
+    expect(await main(["prod", "--background"], w.deps)).toBe(0)
+    expect(w.builds()).toBe(0)
+    expect(w.webBuild).toEqual([])
+    expect(w.files.get(`${RUN}/running-commit`)).toBe(`${COMMIT}\n`)
+    expect(
+      w.procs.find(({ spec }) => spec.name === "web")?.spec.env
+    ).toMatchObject({ EIDO_RUNNING_COMMIT: COMMIT })
+  })
+
+  it("restarts the same version without building", async () => {
+    const w = installed()
+    await main(["prod", "--background"], w.deps)
+    expect(await main(["restart"], w.deps)).toBe(0)
+    expect(w.builds()).toBe(0)
+    expect(w.procs.filter(({ alive }) => alive)).toHaveLength(3)
+  })
+
+  it("builds again when the web settings its build was made with changed", async () => {
+    const w = installed({ prebuilt: false })
+    expect(await main(["prod", "--background"], w.deps)).toBe(0)
+    expect(w.builds()).toBe(1)
+    expect(w.webBuild).toEqual(["stage", "swap"])
+  })
+
+  it("puts `current` in the login agent, never the directory an update removes", async () => {
+    const w = installed()
+    expect(await main(["install"], w.deps)).toBe(0)
+    const plist = w.files.get(
+      "/home/u/Library/LaunchAgents/com.eido.stack.plist"
+    )
+    expect(plist).toContain("/s/app/current/infra/stack/supervisor-main.ts")
+    expect(plist).not.toContain("/versions/")
+  })
+})
+
+describe("while an update is on its way (ADR 0024)", () => {
+  const STARTS = [
+    ["prod", "--background"],
+    ["dev"],
+    ["boot"],
+    ["restart"],
+    ["install"],
+    ["bootstrap"],
+  ]
+
+  it.each(STARTS)("%s starts nothing", async (...argv) => {
+    for (const [updateTurn, words] of [
+      ["wait", "is being updated"],
+      ["recover", "pnpm stack:update"],
+    ] as const) {
+      const w = world({ updateTurn, settings: { text: "" } })
+      expect(await main(argv, w.deps)).toBe(1)
+      expect(w.err.join("\n")).toContain(words)
+      expect(w.procs).toEqual([])
+      expect(w.launchctlCalls).toEqual([])
+      expect(w.interactive).toEqual([])
+    }
+  })
+
+  it("the login agent's boot starts what the update says may start", async () => {
+    const w = world({ updateTurn: "go" })
+    expect(await main(["boot"], w.deps)).toBe(0)
+    expect(w.procs).toHaveLength(3)
+  })
+
+  it("heal starts nothing at any point of it", async () => {
+    for (const updateTurn of ["go", "wait", "recover"] as const) {
+      const w = world({ updateTurn })
+      w.files.set(
+        `${RUN}/gate.pid`,
+        JSON.stringify({
+          name: "gate",
+          pid: 999,
+          marker: "src/main.ts",
+          mode: "prod",
+        })
+      )
+      expect(await main(["heal"], w.deps)).toBe(0)
+      expect(w.procs).toEqual([])
+      expect(w.files.has(`${RUN}/gate.pid`)).toBe(true)
+    }
+  })
+
+  it("heal does not go on when an update begins while it looks again", async () => {
+    const w = world()
+    w.files.set(
+      `${RUN}/gate.pid`,
+      JSON.stringify({
+        name: "gate",
+        pid: 999,
+        marker: "src/main.ts",
+        mode: "prod",
+      })
+    )
+    let begun = false
+    w.deps.updating = () => begun
+    const sleep = w.deps.clock.sleep
+    w.deps.clock.sleep = (ms) => {
+      begun = true
+      return sleep(ms)
+    }
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(w.procs).toEqual([])
+  })
+
+  it("stop does not take away what the update is trying, but works again after a cut", async () => {
+    const waiting = world({ updateTurn: "wait" })
+    expect(await main(["stop"], waiting.deps)).toBe(1)
+    const cut = world({ updateTurn: "recover" })
+    expect(await main(["stop"], cut.deps)).toBe(0)
+  })
+
+  it("a journal nobody can read stops a start with the reason", async () => {
+    const w = world()
+    w.deps.updateTurn = () => {
+      throw new Error("app/update.json cannot be read")
+    }
+    expect(await main(["boot"], w.deps)).toBe(1)
+    expect(w.err).toEqual(["FAIL: app/update.json cannot be read"])
+    expect(w.procs).toEqual([])
+  })
+})
