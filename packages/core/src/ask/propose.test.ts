@@ -126,6 +126,25 @@ describe("proposeTurn", () => {
       droppedTags: [],
       possiblyTruncated: false,
       route: "propose",
+      proposalResult: {
+        status: "proposed",
+        intents: [stored("i1", "things.cancel_todo")],
+      },
+    })
+  })
+
+  test("a choice core needs comes with its options", async () => {
+    const connectors = [
+      { connector: "gmail", label: "casey@example.invalid" },
+      { connector: "proton-mail", label: "casey@proton.example.invalid" },
+    ]
+    const result = await proposeTurn("Email Sam", () =>
+      Promise.resolve(body("needs_connector", { connectors }))
+    )
+    expect(result.proposalResult).toEqual({
+      status: "needs_connector",
+      intents: [],
+      connectors,
     })
   })
 
@@ -135,5 +154,6 @@ describe("proposeTurn", () => {
     )
     expect(result.status).toBe("refused")
     expect(result.reason).toBe("the hourly proposal limit is reached")
+    expect(result).not.toHaveProperty("proposalResult")
   })
 })

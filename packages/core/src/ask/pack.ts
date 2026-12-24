@@ -45,7 +45,7 @@ interface FocusDoc {
   attachment: boolean
 }
 
-function focusDoc(db: DatabaseSync, sha256: string): FocusDoc {
+export function focusDoc(db: DatabaseSync, sha256: string): FocusDoc {
   const row = db
     .prepare(
       `SELECT d.source, t.title, t.body, t.occurred_at, t.attachment_of,

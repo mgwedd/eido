@@ -194,9 +194,32 @@ describe("voiceTurnRoute", () => {
       },
       { transcript: "hi" },
       "assistant",
-      () => undefined
+      () => undefined,
+      new AbortController().signal
     )
     expect(result).toEqual({ ok: true, body: ANSWER })
     expect(calls).toEqual([{ role: "assistant", readOnly: false }])
+  })
+
+  test("a caller that goes away stops the turn, which is not logged as a failure", async () => {
+    const gone = new AbortController()
+    const lines: unknown[] = []
+    const result = voiceTurnRoute(
+      (_t, _caller, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => {
+            reject(new Error("stopped"))
+          })
+        }),
+      { transcript: "hi" },
+      "owner",
+      (...line) => lines.push(line),
+      gone.signal
+    )
+    gone.abort()
+    expect(await result).toEqual({ ok: false, code: "stopped" })
+    expect(lines).toEqual([
+      ["voice.turn", { route: "/voice/turn", outcome: "stopped" }],
+    ])
   })
 })

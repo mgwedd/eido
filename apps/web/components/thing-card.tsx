@@ -1,0 +1,225 @@
+"use client"
+
+import * as React from "react"
+import { createPortal } from "react-dom"
+import { ChevronRight, Maximize2, X } from "lucide-react"
+
+import { Alert, AlertDescription } from "@eido/ui/components/alert"
+import { Button } from "@eido/ui/components/button"
+import { Skeleton } from "@eido/ui/components/skeleton"
+import { cn } from "@eido/ui/lib/utils"
+import { THING_COMPONENTS } from "@/components/things"
+import {
+  ThingActiveProvider,
+  ThingTitleProvider,
+} from "@/components/things/context"
+import type { CardEntry } from "@/lib/chat-log"
+import { FULL_SIZE_ATTRIBUTE } from "@/lib/shortcuts"
+import { thingOf } from "@/lib/things"
+
+/** While the thing's own code is on its way; the thing shows its own loading after that. */
+function CardSkeleton() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-3 py-1">
+      <Skeleton className="h-4 w-3/5 motion-reduce:animate-none" />
+      <Skeleton className="h-4 w-4/5 motion-reduce:animate-none" />
+      <Skeleton className="h-4 w-2/5 motion-reduce:animate-none" />
+    </div>
+  )
+}
+
+type BoundaryProps = { children: React.ReactNode }
+
+/** Keeps one broken card from taking the chat down with it. */
+class CardBoundary extends React.Component<
+  BoundaryProps,
+  { error: Error | null }
+> {
+  override state: { error: Error | null } = { error: null }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+
+  override render() {
+    const { error } = this.state
+    if (error === null) return this.props.children
+    return (
+      <Alert role="none" variant="destructive">
+        <AlertDescription role="alert">
+          This card stopped working.
+        </AlertDescription>
+        <Button
+          variant="outline"
+          className="mt-2 min-h-11 justify-self-start"
+          onClick={() => {
+            // Code that never arrived is not asked for again without a reload, which brings the
+            // open cards back.
+            if (error.name === "ChunkLoadError") window.location.reload()
+            else this.setState({ error: null })
+          }}
+        >
+          Try again
+        </Button>
+      </Alert>
+    )
+  }
+}
+
+/** An earlier card of a thing that is open further down: one line that opens it again. */
+export function FoldedCard({
+  card,
+  onOpen,
+}: {
+  card: CardEntry
+  onOpen: () => void
+}) {
+  return (
+    <Button
+      variant="ghost"
+      className="min-h-11 px-2 font-normal text-muted-foreground"
+      onClick={onOpen}
+    >
+      <ChevronRight aria-hidden />
+      {thingOf(card.kind).title}, earlier
+    </Button>
+  )
+}
+
+function useCardNode(): HTMLDivElement {
+  const [node] = React.useState(() => {
+    const created = document.createElement("div")
+    created.className = "min-w-0"
+    return created
+  })
+  return node
+}
+
+/**
+ * One thing in the conversation, or over it at full size. Both are the same component in the same
+ * DOM node, moved between the two places, so what was typed or picked in the card is still there.
+ */
+export function ThingCard({
+  card,
+  full,
+  active,
+  autoFocus,
+  onFull,
+  onClose,
+  onTouch,
+}: {
+  card: CardEntry
+  full: boolean
+  active: boolean
+  /** Takes the keyboard once it is there; off while the owner is typing. */
+  autoFocus: () => boolean
+  onFull: () => void
+  onClose: () => void
+  /** The owner clicked or focused something in it. */
+  onTouch: () => void
+}) {
+  const thing = thingOf(card.kind)
+  const Thing = THING_COMPONENTS[card.kind]
+  const titleId = React.useId()
+  const [title, setTitle] = React.useState<string | null>(null)
+  const node = useCardNode()
+  const inline = React.useRef<HTMLDivElement>(null)
+  const layer = React.useRef<HTMLDivElement>(null)
+  const section = React.useRef<HTMLElement>(null)
+  const sizeButton = React.useRef<HTMLButtonElement>(null)
+  const wasFull = React.useRef<boolean>(undefined)
+
+  const placed = React.useEffectEvent(() => {
+    if (full) layer.current?.focus()
+    else if (wasFull.current === true) sizeButton.current?.focus()
+    else if (wasFull.current === undefined && autoFocus())
+      section.current?.focus({ preventScroll: true })
+    wasFull.current = full
+  })
+  React.useLayoutEffect(() => {
+    const place = inline.current
+    if (place === null) return
+    // The space the card leaves while it is full size, so the conversation behind does not jump.
+    place.style.minHeight = full ? `${String(node.offsetHeight)}px` : ""
+    ;(full ? layer.current : place)?.append(node)
+    placed()
+  }, [full, node])
+
+  return (
+    <>
+      <div ref={inline} />
+      {full &&
+        createPortal(
+          <div
+            ref={layer}
+            {...{ [FULL_SIZE_ATTRIBUTE]: "" }}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            tabIndex={-1}
+            className="fixed inset-0 z-40 overflow-y-auto overscroll-contain bg-background outline-none"
+          />,
+          document.body
+        )}
+      {createPortal(
+        <section
+          ref={section}
+          aria-labelledby={titleId}
+          // What a card loads or counts down is its own to announce, not the conversation's.
+          aria-live="off"
+          tabIndex={-1}
+          data-thing={card.kind}
+          className={cn(
+            "@container flex min-w-0 flex-col gap-3 outline-none",
+            full
+              ? "mx-auto w-full max-w-[1040px] px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]"
+              : "rounded-2xl border bg-card p-4 text-card-foreground focus-visible:border-ring motion-safe:animate-in motion-safe:duration-150 motion-safe:fade-in-0"
+          )}
+          onFocusCapture={onTouch}
+          onPointerDownCapture={onTouch}
+        >
+          <header
+            className={cn(
+              "flex min-h-8 items-center justify-between gap-3",
+              full && "sticky top-0 z-10 bg-background py-2"
+            )}
+          >
+            <h2
+              id={titleId}
+              className={cn(
+                "min-w-0 font-heading font-semibold tracking-tight break-words",
+                full ? "text-xl" : "text-lg"
+              )}
+            >
+              {title ?? thing.title}
+            </h2>
+            {(full || thing.full === true) && (
+              <Button
+                ref={sizeButton}
+                variant="ghost"
+                size="icon"
+                className="-my-1.5 -mr-2 size-11 text-muted-foreground"
+                aria-label={full ? "Close full size" : "Open full size"}
+                onClick={full ? onClose : onFull}
+              >
+                {full ? <X aria-hidden /> : <Maximize2 aria-hidden />}
+              </Button>
+            )}
+          </header>
+          <div className="flex min-w-0 flex-col gap-4">
+            <ThingTitleProvider value={setTitle}>
+              <ThingActiveProvider value={active}>
+                <CardBoundary>
+                  <React.Suspense fallback={<CardSkeleton />}>
+                    <Thing params={card.params} size={full ? "full" : "card"} />
+                  </React.Suspense>
+                </CardBoundary>
+              </ThingActiveProvider>
+            </ThingTitleProvider>
+          </div>
+        </section>,
+        node
+      )}
+    </>
+  )
+}

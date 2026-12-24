@@ -1,9 +1,9 @@
-import { NAV_ITEMS, type NavItem } from "@/lib/nav"
+import { THINGS, type Thing, type ThingKind } from "@/lib/things"
 
 /** Milliseconds the "g" prefix waits for its second key. */
 export const GO_TIMEOUT_MS = 1500
 
-/** The input id of the Ask question field. */
+/** The input id of the question box. */
 export const ASK_INPUT_ID = "ask-question"
 
 type LegendGroup = {
@@ -11,73 +11,61 @@ type LegendGroup = {
   items: readonly { keys: readonly string[]; label: string }[]
 }
 
-/** The keys of one shortcut as written in the design: "g t" is two keys. */
-export function keysOf(shortcut: string): string[] {
-  return shortcut.split(" ")
-}
+/** The keys that open a thing after "g", from its own row, so a thing and its key are defined once. */
+export const GO_KEYS: readonly {
+  key: string
+  kind: ThingKind
+  label: string
+}[] = THINGS.flatMap(({ kind, title, key }: Thing) =>
+  key === undefined ? [] : [{ key, kind, label: title }]
+)
 
-/** Global go-to shortcuts, taken from the nav so a page and its key are defined once. */
-export function goShortcuts(
-  items: readonly NavItem[] = NAV_ITEMS
-): { key: string; href: string; label: string }[] {
-  return items.flatMap((item) => {
-    const [prefix, key] = keysOf(item.shortcut ?? "")
-    return prefix === "g" && key
-      ? [{ key, href: item.href, label: item.label }]
-      : []
-  })
-}
+const LEGEND: readonly LegendGroup[] = [
+  {
+    title: "Open",
+    items: [
+      { keys: ["⌘", "K"], label: "Everything" },
+      ...GO_KEYS.map(({ key, label }) => ({ keys: ["g", key], label })),
+    ],
+  },
+  {
+    title: "Anywhere",
+    items: [
+      { keys: ["/"], label: "Type a message" },
+      { keys: ["↵"], label: "Send" },
+      { keys: ["⇧", "↵"], label: "New line" },
+      { keys: ["Esc"], label: "Leave the box, or full size" },
+      { keys: ["?"], label: "Show shortcuts" },
+      { keys: ["d"], label: "Toggle theme" },
+    ],
+  },
+  {
+    title: "Waiting for you",
+    items: [
+      { keys: ["j"], label: "Next" },
+      { keys: ["k"], label: "Previous" },
+      { keys: ["Enter"], label: "Open" },
+      { keys: ["a"], label: "Approve" },
+      { keys: ["e"], label: "Edit and approve" },
+      { keys: ["r"], label: "Turn down" },
+      { keys: ["s"], label: "Skip to the next one" },
+      { keys: ["Esc"], label: "Back to the list" },
+    ],
+  },
+  {
+    title: "Replies you owe",
+    items: [
+      { keys: ["j"], label: "Next" },
+      { keys: ["k"], label: "Previous" },
+      { keys: ["Enter"], label: "Open the thread" },
+      { keys: ["d"], label: "Draft reply" },
+    ],
+  },
+]
 
-/** The legend shown by `?`: only shortcuts that work. */
-export function legendGroups(
-  items: readonly NavItem[] = NAV_ITEMS
-): LegendGroup[] {
-  return [
-    {
-      title: "Go to",
-      items: goShortcuts(items).map(({ key, label }) => ({
-        keys: ["g", key],
-        label,
-      })),
-    },
-    {
-      title: "Anywhere",
-      items: [
-        { keys: ["/"], label: "Focus Ask" },
-        { keys: ["?"], label: "Show shortcuts" },
-        { keys: ["d"], label: "Toggle theme" },
-      ],
-    },
-    {
-      title: "Queue",
-      items: [
-        { keys: ["j"], label: "Next intent" },
-        { keys: ["k"], label: "Previous intent" },
-        { keys: ["Enter"], label: "Open the card" },
-        { keys: ["a"], label: "Approve with passkey" },
-        { keys: ["e"], label: "Edit and approve" },
-        { keys: ["r"], label: "Reject" },
-        { keys: ["s"], label: "Skip to the next one" },
-        { keys: ["Esc"], label: "Back to the list" },
-      ],
-    },
-    {
-      title: "Replies owed",
-      items: [
-        { keys: ["j"], label: "Next reply" },
-        { keys: ["k"], label: "Previous reply" },
-        { keys: ["Enter"], label: "Open the thread" },
-        { keys: ["d"], label: "Draft reply" },
-      ],
-    },
-    {
-      title: "Ask",
-      items: [
-        { keys: ["⌘", "↵"], label: "Send question" },
-        { keys: ["⌘", "K"], label: "Search conversations" },
-      ],
-    },
-  ]
+/** The legend that `?` and the settings card show: only shortcuts that work. */
+export function legendGroups(): readonly LegendGroup[] {
+  return LEGEND
 }
 
 /** A field the user types into: a key there is text, never a shortcut. */
@@ -96,24 +84,21 @@ export function isInteractiveTarget(target: EventTarget | null): boolean {
   )
 }
 
+/** On the layer a full-size card fills: shortcuts still act on the card in it. */
+export const FULL_SIZE_ATTRIBUTE = "data-full-size"
+
+/** Whether something on top of the chat and its full-size card, such as a prompt, takes the keys. */
+export function isDialogOpen(): boolean {
+  return (
+    document.querySelector(`[role="dialog"]:not([${FULL_SIZE_ATTRIBUTE}])`) !==
+    null
+  )
+}
+
 /** True when a bare key press may act as a shortcut. */
 export function isShortcutEvent(event: KeyboardEvent): boolean {
   if (event.defaultPrevented) return false
   if (event.metaKey || event.ctrlKey || event.altKey) return false
   if (isTypingTarget(event.target)) return false
-  return document.querySelector('[role="dialog"]') === null
-}
-
-let askFocusRequested = false
-
-/** Called before navigating to Ask so the page focuses its field once it mounts. */
-export function requestAskFocus(): void {
-  askFocusRequested = true
-}
-
-/** Returns true once for each request made by `requestAskFocus`. */
-export function consumeAskFocus(): boolean {
-  const requested = askFocusRequested
-  askFocusRequested = false
-  return requested
+  return !isDialogOpen()
 }

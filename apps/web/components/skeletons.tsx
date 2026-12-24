@@ -1,15 +1,11 @@
-import type { ReactNode } from "react"
-
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
 
 /*
- * The loading shapes of the shell pages. A view shows one of these while its own read is in
- * flight, and the route's `loading.tsx` (see `route-loading.tsx`) shows the same one while the
- * route itself loads, so the two look identical and the layout does not jump between them.
- * A shape is markup only: the view keeps its own `role="status"` line, and nothing here
- * announces anything.
+ * The loading shapes of the cards. A view shows one of these while its own read is in flight. A
+ * shape is markup only: the view keeps its own `role="status"` line, and nothing here announces
+ * anything.
  */
 
 /** `count` full-width blocks of one height. */
@@ -26,60 +22,6 @@ function SkeletonRows({
         <Skeleton key={index} className={cn("w-full", className)} />
       ))}
     </>
-  )
-}
-
-/** The page's own frame while its route loads: busy, with nothing to announce. */
-export function RouteSkeleton({
-  className,
-  children,
-}: {
-  className?: string
-  children: ReactNode
-}) {
-  return (
-    <div aria-busy="true" className={cn("flex flex-col gap-5", className)}>
-      {children}
-    </div>
-  )
-}
-
-/** A page title (`xl` or `2xl`), with a line under it when the page has one. */
-export function PageHeaderSkeleton({
-  size = "xl",
-  subtitle = false,
-}: {
-  size?: "xl" | "2xl"
-  subtitle?: boolean
-}) {
-  return (
-    <div className="flex flex-col gap-1">
-      <Skeleton className={cn("w-32", size === "xl" ? "h-7" : "h-8 w-44")} />
-      {subtitle ? <Skeleton className="h-5 w-64 max-w-full" /> : null}
-    </div>
-  )
-}
-
-/** A card with a small heading bar, for the cards a page lays out before their data is in. */
-export function SkeletonCard({ children }: { children: ReactNode }) {
-  return (
-    <Card>
-      <CardHeader>
-        <Skeleton className="h-4 w-28" />
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">{children}</CardContent>
-    </Card>
-  )
-}
-
-/** A row of pill-shaped controls: filters, view switches. */
-export function ToolbarSkeleton({ count = 2 }: { count?: number }) {
-  return (
-    <div className="flex flex-wrap items-center gap-3">
-      {Array.from({ length: count }, (_, index) => (
-        <Skeleton key={index} className="h-9 w-36" />
-      ))}
-    </div>
   )
 }
 
@@ -155,28 +97,9 @@ export function HistoryRowsSkeleton() {
   return <SkeletonRows count={2} className="h-12" />
 }
 
-/** The chain check line above the audit rows. */
-export function ChainBannerSkeleton() {
-  return (
-    <div className="flex min-h-11 items-center">
-      <Skeleton className="h-5 w-48" />
-    </div>
-  )
-}
-
 /** Queue: the card for the selected intent. */
 export function QueueCardSkeleton() {
   return <Skeleton className="h-64 w-full" />
-}
-
-/** The request box above the queue: its label, then the prompt input. */
-export function RequestBoxSkeleton() {
-  return (
-    <div className="flex flex-col gap-3">
-      <Skeleton className="h-4 w-48" />
-      <Skeleton className="h-28 w-full rounded-2xl" />
-    </div>
-  )
 }
 
 /** Connectors: one card per connector. */
@@ -294,20 +217,4 @@ export function AdminRoutingSkeleton() {
 /** Admin Dev: the diagnostics block under the panel's toolbar. */
 export function AdminDevSkeleton() {
   return <Skeleton className="h-40 w-full" />
-}
-
-/** Admin Devices has no read to wait on; this is the "Add a device" card the page opens with. */
-export function AdminDevicesSkeleton() {
-  return (
-    <div className="flex max-w-xl flex-col gap-4">
-      <Card>
-        <CardHeader>
-          <Skeleton className="h-5 w-32" />
-        </CardHeader>
-        <CardContent>
-          <Skeleton className="h-12 w-52" />
-        </CardContent>
-      </Card>
-    </div>
-  )
 }

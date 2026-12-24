@@ -4862,11 +4862,11 @@ describe("phoneHandler: Google sign-in (#662)", () => {
     expect([target.status, code(target)]).toEqual([400, "invalid_request"])
   })
 
-  it("sends the browser back to the Admin page from the public callback", async () => {
+  it("sends the browser back to the connections from the public callback", async () => {
     const reply = await call("GET", "/connect/google/callback?state=unknown")
     expect([reply.status, reply.headers?.["location"]]).toEqual([
       303,
-      `${ORIGIN}/admin/connectors?error=expired`,
+      `${ORIGIN}/?open=connections&error=expired`,
     ])
   })
 

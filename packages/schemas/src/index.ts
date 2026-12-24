@@ -203,6 +203,7 @@ export {
   validateProfileUpdate,
   validateCoreApiAskRequest,
   validateCoreApiAskResponse,
+  validateCoreApiAskStopRequest,
   validateCoreApiVoiceTurnRequest,
   validateCoreApiVoiceTurnResponse,
   validateCoreApiDocumentList,
@@ -265,6 +266,7 @@ export {
   validateCoreApiProposalResponse,
   validateAskCoverage,
   validateAskCitation,
+  validateAskFound,
   validateStackDoctorReport,
   validateStackError,
   validateStackJobRequest,
@@ -322,6 +324,7 @@ export {
 } from "./extraction/parse"
 export type { ParsedMoney, ParsedDate } from "./extraction/parse"
 export { validateExtractedFields } from "./extraction/validate"
+export { isDateTime } from "./validate"
 export type { JsonSchema, ValidationResult } from "./validate"
 export {
   DENIED_FIELDS,

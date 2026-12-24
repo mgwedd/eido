@@ -2,7 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { AskScreen } from "../components/ask-view"
+import { AskScreenAt } from "./ask-screen"
 import { DocumentViewer } from "../components/document-viewer"
 import { InjectionFlag } from "../components/injection-flag"
 import { QueueView } from "../components/queue-view"
@@ -289,24 +289,14 @@ describe("Ask citation injection flag", () => {
 
     act(() => {
       root.render(
-        <AskScreen
-          state={{
-            status: "ready",
-            question: "Check invoice",
-            result: askResult,
-          }}
-          input=""
-          proposals={{}}
-          busy={false}
-          onInput={() => {}}
-          onSubmit={() => {}}
-          onRetry={() => {}}
-          onCheck={() => {}}
-          onCancel={() => {}}
-          onPropose={() => {}}
-          onSign={() => {}}
-          onOpenSearch={() => {}}
-          onOpenLeanings={() => {}}
+        <AskScreenAt
+          turns={[
+            {
+              status: "ready",
+              question: "Check invoice",
+              result: askResult,
+            },
+          ]}
         />
       )
     })
@@ -338,24 +328,14 @@ describe("Ask citation injection flag", () => {
 
     act(() => {
       root.render(
-        <AskScreen
-          state={{
-            status: "ready",
-            question: "Check email",
-            result: askResult,
-          }}
-          input=""
-          proposals={{}}
-          busy={false}
-          onInput={() => {}}
-          onSubmit={() => {}}
-          onRetry={() => {}}
-          onCheck={() => {}}
-          onCancel={() => {}}
-          onPropose={() => {}}
-          onSign={() => {}}
-          onOpenSearch={() => {}}
-          onOpenLeanings={() => {}}
+        <AskScreenAt
+          turns={[
+            {
+              status: "ready",
+              question: "Check email",
+              result: askResult,
+            },
+          ]}
         />
       )
     })

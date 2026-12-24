@@ -28,7 +28,6 @@ import {
 } from "@/components/done-automatically-card"
 import { DueSoonCard } from "@/components/due-soon-card"
 import { MorningBriefCard } from "@/components/morning-brief-card"
-import { PhoneMoreLinks } from "@/components/phone-more-links"
 import { TodayEventsCard, useTodayEvents } from "@/components/today-events-card"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
@@ -564,7 +563,6 @@ function TodayView() {
           <h1 className="text-xl font-semibold tracking-tight">Today</h1>
           <p className="min-h-5 text-sm text-muted-foreground">{subtitle}</p>
         </div>
-        <PhoneMoreLinks />
       </header>
 
       {/* Responsive layout:

@@ -6,7 +6,6 @@ import type {
   GateConnectorHealth,
   Logger,
 } from "@eido/schemas"
-import type { AskResult } from "../ask/types"
 import type { ObligationStateStore } from "../ledger/obligation-state"
 import type { ProfileStore } from "../profile/store"
 import type { DocumentsDeps } from "./documents-route"
@@ -17,7 +16,7 @@ import type { WebSessionKey } from "./caller-role"
 import type { AppleTargetsDeps } from "./apple-targets-route"
 import type { FileFoldersDeps } from "./file-folders-route"
 import { createApiHandler, MAX_BODY_BYTES, routePath } from "./handler"
-import type { ApiHandler } from "./handler"
+import type { ApiDeps, ApiHandler } from "./handler"
 import { UPLOADS_PATH } from "./upload-route"
 import type { UploadsDeps } from "./upload-route"
 import type { CollectionDeps } from "../collections/collections"
@@ -98,14 +97,7 @@ export type CoreApiOptions = {
   connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
   /** The Proton account behind `/connectors/send-from`. */
   sendFrom?: string
-  ask?: (
-    question: string,
-    caller: {
-      role: "owner" | "assistant"
-      onText?: (delta: string) => void
-      conversationId: string
-    }
-  ) => Promise<AskResult>
+  ask?: ApiDeps["ask"]
   /** The voice turn behind `POST /voice/turn`; unset without a local model. */
   voiceTurn?: VoiceTurner
   /** The drafter behind `POST /replies/draft`; unset without a local model. */

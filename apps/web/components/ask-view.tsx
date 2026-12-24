@@ -1,37 +1,18 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
-import {
-  ArrowUp,
-  CircleAlert,
-  CircleCheck,
-  Search,
-  Settings2,
-  SlidersHorizontal,
-  WifiOff,
-} from "lucide-react"
-import type { AskSettingsProposal, GateFileRootsRequest } from "@eido/schemas"
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Badge } from "@eido/ui/components/badge"
+import { flushSync } from "react-dom"
+import { useSearchParams } from "next/navigation"
+import { ArrowUp, Folder, LayoutGrid, MessageSquare } from "lucide-react"
 import { Button } from "@eido/ui/components/button"
-import { Field, FieldGroup, FieldLabel } from "@eido/ui/components/field"
+import { Field, FieldLabel } from "@eido/ui/components/field"
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupTextarea,
 } from "@eido/ui/components/input-group"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemFooter,
-  ItemMedia,
-  ItemTitle,
-} from "@eido/ui/components/item"
 import { Kbd } from "@eido/ui/components/kbd"
-import { Message, MessageContent } from "@eido/ui/components/message"
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -39,61 +20,49 @@ import {
   MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
+  useMessageScroller,
 } from "@eido/ui/components/message-scroller"
+import { ChatProvider, type Chat } from "@/components/ask-chat"
+import { EverythingDialog } from "@/components/ask-everything"
 import {
-  Trace,
-  TraceDescription,
-  TraceIcon,
-  TraceLine,
-  TraceTitle,
-} from "@eido/ui/components/trace"
-import { LeaningsView } from "@/components/ask-leanings"
-import { AskSearchView } from "@/components/ask-search"
-import { AskReply, QuestionBubble } from "@/components/ask-turn"
+  TurnReply,
+  type ProposalState,
+  type TurnActions,
+} from "@/components/ask-reply"
 import {
   ArchivedNotice,
   StoredTranscript,
-  ThreadBar,
-  ThreadRail,
-  ThreadScope,
   TranscriptError,
   TranscriptLoading,
-  type ThreadsProps,
   type TranscriptState,
 } from "@/components/ask-threads"
+import { QuestionBubble } from "@/components/ask-turn"
+import { ConnectionBanner } from "@/components/connection-banner"
 import { useMailSignalCounts } from "@/components/mail-signals"
-import { RunningLine } from "@/components/trace-lines"
+import { useQueueCount, useRefreshQueueCount } from "@/components/queue-count"
 import { useReachability } from "@/components/reachability"
-import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
-import {
-  ASK_ROUTE,
-  isSearchRoute,
-  parseRoute,
-  routeUrl,
-  type AskRoute,
-} from "@/lib/ask-search"
+import { RecoveryBanner } from "@/components/recovery-banner"
+import type { OnProposed } from "@/components/request-box"
 import { RetryRequest } from "@/components/retry-request"
 import {
-  checkDropped,
-  DROPPED_CHECK_MS,
-  type DroppedCheck,
-} from "@/lib/ask-dropped"
-import { takeAskSeed } from "@/lib/ask-seed"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
-import { ASK_INPUT_ID, consumeAskFocus } from "@/lib/shortcuts"
+  ShortcutsProvider,
+  useOpenLegend,
+} from "@/components/shortcuts-provider"
+import { FoldedCard, ThingCard } from "@/components/thing-card"
+import { OpenThingProvider } from "@/components/things/context"
+import { Dot } from "@/components/things/marks"
+import { useServerFacts } from "@/components/things/server-facts"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   actionableFollowUps,
   loadAnswer,
-  screenState,
+  stopAnswer,
   submitFollowUp,
-  MODEL_DOWN_TEXT,
   type AskState,
-  type AskTurn,
-  type PendingAsk,
-  type ProposalLoad,
 } from "@/lib/ask"
+import { checkDropped, DROPPED_CHECK_MS } from "@/lib/ask-dropped"
+import { rejectionSeed } from "@/lib/ask-seed"
 import {
-  outcomeMessage,
   signedOnCard,
   signProposal,
   type SettingsProposalState,
@@ -105,538 +74,350 @@ import {
   MAIN_THREAD,
   MAIN_THREAD_ID,
   noMatchLabel,
+  scopeLine,
   type Thread,
   type TranscriptLoad,
 } from "@/lib/ask-threads"
-import { REVIEW_EDITED_URL, saveDraft } from "@/lib/file-roots-draft"
+import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import {
+  activeCard,
+  chatLog,
+  emptyLog,
+  keptCards,
+  latestTurn,
+  newId,
+  shownEntries,
+  type ChatEntry,
+  type ChatLog,
+  type TurnState,
+} from "@/lib/chat-log"
+import { chatAddress, hashTarget } from "@/lib/old-addresses"
+import { readOpenCards, saveOpenCards } from "@/lib/open-cards"
+import { REQUEST_MAX_LENGTH } from "@/lib/proposals"
+import { badgeText, type QueueCount } from "@/lib/queue/badge"
+import { ASK_INPUT_ID, isDialogOpen } from "@/lib/shortcuts"
 import { saveTextDraft, useTextDraft } from "@/lib/text-draft"
+import {
+  canOpen,
+  isThingKind,
+  openedThing,
+  thingAskedFor,
+  thingOf,
+  type OpenThing,
+  type ThingKind,
+  type ThingParams,
+} from "@/lib/things"
 
-export type { AskState }
-export type ProposalState = ProposalLoad | { status: "proposing" }
+/** The shortcuts above the question box, in order. */
+const CHIPS = [
+  "day",
+  "waiting",
+  "bills",
+  "access",
+  "documents",
+  "done",
+] as const satisfies readonly ThingKind[]
 
-/** Hands the proposed folder list to the review page, which shows what the Mac finds before signing. */
-function ReviewFoldersLink({ request }: { request: GateFileRootsRequest }) {
-  return (
-    <Link
-      href={REVIEW_EDITED_URL}
-      onClick={() => {
-        saveDraft(request)
-      }}
-      className="inline-flex min-h-11 items-center underline underline-offset-4"
-    >
-      Review and sign
-    </Link>
-  )
+function waitingCount(queue: QueueCount): string | null {
+  return queue.status === "ready" ? badgeText(queue.count) : null
 }
 
-const LINK = "inline-flex min-h-11 items-center underline underline-offset-4"
-
-/** A settings change waiting for the owner: a confirmation until it is signed, then a line that says so. */
-function SettingsConfirmation({
-  proposal,
-  state,
-  busy,
-  onSign,
+function ChatHeader({
+  queue,
+  onOpen,
+  onEverything,
 }: {
-  proposal: AskSettingsProposal
-  state: SettingsProposalState | undefined
-  busy: boolean
-  onSign: () => void
+  queue: QueueCount
+  onOpen: (kind: ThingKind) => void
+  onEverything: () => void
 }) {
-  const ended =
-    state === undefined || state.status === "signing"
-      ? undefined
-      : outcomeMessage(state)
-  if (state?.status === "saved" && ended)
-    return (
-      <Trace>
-        <TraceLine className="items-start">
-          <TraceIcon className="mt-0.5">
-            <CircleCheck />
-          </TraceIcon>
-          <span className="flex min-w-0 flex-wrap gap-x-2">
-            <TraceTitle role={ended.role} className="text-foreground">
-              {ended.text}
-            </TraceTitle>
-            <TraceDescription className="min-w-0 shrink text-muted-foreground">
-              {proposal.what}: {proposal.to}
-            </TraceDescription>
-          </span>
-        </TraceLine>
-      </Trace>
-    )
-  const { ceremony } = proposal
+  const waiting = waitingCount(queue)
   return (
-    <Item variant="outline" className="items-start">
-      <ItemMedia variant="icon">
-        <Settings2 aria-hidden />
-      </ItemMedia>
-      <ItemContent className="min-w-0 basis-48 gap-2">
-        <ItemTitle className="line-clamp-none flex-wrap">
-          <h3 className="min-w-0 break-words">{proposal.what}</h3>
-          <Badge variant="secondary">Proposed</Badge>
-        </ItemTitle>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
-          <dt className="text-muted-foreground">From</dt>
-          <dd className="break-words">{proposal.from}</dd>
-          <dt className="text-muted-foreground">To</dt>
-          <dd className="break-words">{proposal.to}</dd>
-          <dt className="text-muted-foreground">Ceremony</dt>
-          <dd className="font-mono">{ceremony.purpose}</dd>
-        </dl>
-      </ItemContent>
-      <ItemActions>
-        {ceremony.purpose === "manifest.pin" ? (
-          <Link href="/connectors" className={LINK}>
-            Re-pin on Connectors
-          </Link>
-        ) : ceremony.target === "file-roots" ? (
-          <ReviewFoldersLink request={ceremony.payload} />
-        ) : (
-          <Button className="min-h-11" disabled={busy} onClick={onSign}>
-            Sign with passkey
-          </Button>
-        )}
-      </ItemActions>
-      {(state?.status === "signing" || ended) && (
-        <ItemFooter>
-          {ended ? (
-            <TraceLine
-              role={ended.role}
-              status={ended.role === "alert" ? "error" : undefined}
-              className="items-start"
-            >
-              <TraceIcon className="mt-0.5">
-                <CircleAlert />
-              </TraceIcon>
-              <TraceTitle className="whitespace-normal">
-                {ended.text}
-              </TraceTitle>
-            </TraceLine>
-          ) : (
-            <RunningLine label="Signing…" />
-          )}
-        </ItemFooter>
+    <header className="flex shrink-0 items-center gap-2 px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:px-5">
+      <h1 className="mr-auto flex items-center gap-2 text-lg font-semibold tracking-tight">
+        <span
+          aria-hidden
+          className="size-3 rounded-full border-[3px] border-foreground"
+        />
+        eido
+      </h1>
+      {waiting !== null && (
+        <Button
+          variant="ghost"
+          className="min-h-11 tabular-nums"
+          aria-label={`${waiting} waiting for you`}
+          onClick={() => onOpen("waiting")}
+        >
+          <Dot mark="waits" />
+          {waiting}
+        </Button>
       )}
-    </Item>
-  )
-}
-
-/** One suggested next step: a press proposes it, and the button gives way to where it went. */
-function FollowUp({
-  label,
-  proposal,
-  busy,
-  onPropose,
-}: {
-  label: string
-  proposal: ProposalState | undefined
-  busy: boolean
-  onPropose: () => void
-}) {
-  if (proposal?.status === "proposed")
-    return (
-      <Trace>
-        <TraceLine className="items-start">
-          <TraceIcon className="mt-0.5">
-            <CircleCheck />
-          </TraceIcon>
-          <span className="flex min-w-0 flex-wrap gap-x-2">
-            <TraceTitle className="whitespace-normal">{label}</TraceTitle>
-            <span role="status" className="text-foreground">
-              Proposed{" "}
-              <Link href={proposal.href} className={`${LINK} -my-3`}>
-                {proposal.href === "/queue" ? "Open Queue" : "Open Activity"}
-              </Link>
-            </span>
-          </span>
-        </TraceLine>
-      </Trace>
-    )
-  return (
-    <div className="flex max-w-full flex-col items-start gap-2">
-      <Button
-        variant="outline"
-        className="h-auto min-h-11 max-w-full text-left whitespace-normal"
-        disabled={busy || proposal?.status === "error"}
-        onClick={onPropose}
-      >
-        {label}
+      <Button variant="outline" className="min-h-11" onClick={onEverything}>
+        <LayoutGrid aria-hidden />
+        Everything
+        <Kbd aria-hidden className="hidden pointer-fine:inline-flex">
+          ⌘K
+        </Kbd>
       </Button>
-      {proposal?.status === "proposing" && <RunningLine label="Proposing…" />}
-      {proposal?.status === "error" && (
-        <>
-          <TraceLine role="alert" status="error" className="items-start">
-            <TraceIcon className="mt-0.5">
-              <CircleAlert />
-            </TraceIcon>
-            <TraceTitle className="whitespace-normal">
-              Could not confirm the proposal. Check Activity before trying
-              again.
-            </TraceTitle>
-          </TraceLine>
-          <Link href="/activity" className={LINK}>
-            Open Activity
-          </Link>
-        </>
-      )}
+    </header>
+  )
+}
+
+function Chips({
+  queue,
+  onOpen,
+}: {
+  queue: QueueCount
+  onOpen: (kind: ThingKind) => void
+}) {
+  const waiting = waitingCount(queue)
+  return (
+    <div
+      role="group"
+      aria-label="Shortcuts"
+      className="-mx-4 flex gap-1.5 overflow-x-auto px-4 py-2 [scrollbar-width:none] md:-mx-5 md:px-5"
+    >
+      {CHIPS.map((kind) => {
+        const { title, icon: Icon } = thingOf(kind)
+        return (
+          <Button
+            key={kind}
+            variant="outline"
+            className="min-h-11 shrink-0 rounded-full md:min-h-10"
+            onClick={() => onOpen(kind)}
+          >
+            <Icon aria-hidden className="text-muted-foreground" />
+            {title}
+            {kind === "waiting" && waiting !== null && (
+              <span className="font-semibold text-wait tabular-nums">
+                {waiting}
+              </span>
+            )}
+          </Button>
+        )
+      })}
     </div>
   )
 }
 
-const DROPPED_MESSAGE: Record<Exclude<DroppedCheck, "checking">, string> = {
-  unreachable:
-    "Connection dropped. Can't reach the Mac to look for the answer.",
-  working: "Connection dropped. Eido is still working on this.",
-  missing: "Connection dropped. Eido didn't get this question.",
-  unanswered: "Connection dropped, and Eido hasn't answered this.",
-}
-
-/** A question whose connection dropped: what core has of it, and a way to ask again only when wanted. */
-function Dropped({
-  check,
-  offline,
-  onCheck,
-  onAskAgain,
+/** Which conversation the box writes to when it is not the main one, and the way back. */
+function ScopeLine({
+  thread,
+  onLeave,
 }: {
-  check: DroppedCheck
-  offline: boolean
-  onCheck: () => void
-  onAskAgain: () => void
+  thread: Thread
+  onLeave: () => void
 }) {
-  const shown = offline ? "unreachable" : check
-  if (shown === "checking")
-    return <RunningLine label="Connection dropped. Looking for the answer…" />
+  const Icon = thread.scope === null ? MessageSquare : Folder
   return (
-    <Alert role={shown === "working" ? "status" : "alert"}>
-      <AlertDescription>
-        <p>{DROPPED_MESSAGE[shown]}</p>
-        <div className="flex flex-wrap gap-2">
-          {shown !== "missing" && (
-            <Button
-              variant="outline"
-              className="min-h-11"
-              disabled={offline}
-              onClick={onCheck}
-            >
-              Check again
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            className="min-h-11"
-            disabled={offline}
-            onClick={onAskAgain}
-          >
-            Ask again
-          </Button>
-        </div>
-      </AlertDescription>
-    </Alert>
+    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+      <Icon aria-hidden className="size-4 shrink-0" />
+      <span className="min-w-0 break-words">
+        {scopeLine(thread) ?? thread.name}
+      </span>
+      <Button
+        variant="ghost"
+        className="ml-auto min-h-11 shrink-0"
+        onClick={onLeave}
+      >
+        Back to the main chat
+      </Button>
+    </div>
   )
 }
 
-const answerId = (index: number) => `answer-${String(index)}`
-
-/** The owner's turn, and the point a new question scrolls to. */
-function QuestionRow({ index, question }: { index: number; question: string }) {
-  return (
-    <MessageScrollerItem messageId={`question-${String(index)}`} scrollAnchor>
-      <QuestionBubble question={question} />
-    </MessageScrollerItem>
-  )
+/** Brings what just opened to the top of the conversation. */
+function ScrollToShown({ show }: { show: ChatLog["show"] }) {
+  const { scrollToMessage } = useMessageScroller()
+  React.useEffect(() => {
+    if (show !== null) scrollToMessage(show.id, { align: "start" })
+  }, [show, scrollToMessage])
+  return null
 }
 
+type AskScreenProps = {
+  log: ChatLog
+  thread: Thread
+  transcript: TranscriptState
+  input: string
+  /** The newest answer's follow-ups and settings cards. */
+  actions: TurnActions
+  /** Eido cannot be reached: the question box is off. */
+  offline?: boolean
+  keyboardInset?: number
+  inputRef?: React.RefObject<HTMLTextAreaElement | null>
+  onInput: (text: string) => void
+  onSubmit: () => void
+  /** Asks a failed or dropped question again. */
+  onRetry: () => void
+  /** Looks again for the answer to a question whose connection dropped. */
+  onCheck: () => void
+  onCancel: () => void
+  onProposed: OnProposed
+  onRetryTranscript: () => void
+  onOpen: (kind: ThingKind, params?: ThingParams) => void
+  onFull: (id: string) => void
+  onCloseFull: () => void
+  onTouch: (id: string) => void
+  onLeaveThread: () => void
+}
+
+/** The conversation with its cards, and the box under it. */
 export function AskScreen({
-  state,
-  history = [],
+  log,
+  thread,
+  transcript,
   input,
-  proposals,
-  settings = {},
-  busy,
+  actions,
   offline = false,
+  keyboardInset = 0,
   inputRef,
   onInput,
   onSubmit,
   onRetry,
   onCheck,
   onCancel,
-  onPropose,
-  onSign,
-  onOpenSearch,
-  onOpenLeanings,
-  threads,
-  keyboardInset = 0,
-  retry,
-}: {
-  /** The latest turn: idle, in flight, failed, dropped, or answered. */
-  state: AskState
-  /** The turns before the latest one, oldest first. They are read only. */
-  history?: readonly AskTurn[]
-  input: string
-  proposals: Readonly<Record<number, ProposalState>>
-  /** The settings proposal cards' ceremonies, by index in `result.proposals`. */
-  settings?: Readonly<Record<number, SettingsProposalState>>
-  busy: boolean
-  /** Eido cannot be reached: the question box and Ask are off. */
-  offline?: boolean
-  keyboardInset?: number
-  inputRef?: React.Ref<HTMLTextAreaElement>
-  onInput: (text: string) => void
-  onSubmit: () => void
-  /** Asks the failed or dropped question again. */
-  onRetry: () => void
-  /** Looks again for the answer to a question whose connection dropped. */
-  onCheck: () => void
-  onCancel: () => void
-  onPropose: (index: number) => void
-  onSign: (index: number) => void
-  onOpenSearch: () => void
-  onOpenLeanings: () => void
-  /** The threads, the open one and its stored conversation. Without it the screen has no thread controls. */
-  threads?: ThreadsProps
-  /** The refused request this conversation is about, with its retry. */
-  retry?: React.ReactNode
-}) {
-  const result = state.status === "ready" ? state.result : undefined
+  onProposed,
+  onRetryTranscript,
+  onOpen,
+  onFull,
+  onCloseFull,
+  onTouch,
+  onLeaveThread,
+}: AskScreenProps) {
+  const queue = useQueueCount()
+  const entries = shownEntries(log)
+  const latest = latestTurn(log)?.id
+  const active = activeCard(log)?.id
   const signalCounts = useMailSignalCounts(
-    [
-      ...history.map((turn) => turn.result),
-      ...(result ? [result] : []),
-    ].flatMap((turned) =>
-      turned.citations.map((citation) => citation.documentId)
+    entries.flatMap((entry) =>
+      entry.type === "turn" && entry.turn.status === "ready"
+        ? entry.turn.result.citations.map(({ documentId }) => documentId)
+        : []
     )
   )
-  const stored =
-    threads?.transcript.status === "ready" ? threads.transcript.turns : []
-  const inTranscript = state.status !== "idle" || stored.length > 0
-  const archived = threads?.open.archived === true
-  const noMatchFor = (turn: AskTurn["result"], question: string) =>
-    threads === undefined
-      ? undefined
-      : noMatchLabel(turn, question, threads.open)
-  const followUps = result ? actionableFollowUps(result) : []
-  // The latest turn keeps its place, and so its row, when the next question makes it history.
-  const latest = history.length
-  return (
-    <div className="relative min-h-96 flex-1">
-      {/* Out of the flow, so the conversation scrolls inside the page and the header and the question box stay put. */}
-      <div
-        className={`absolute inset-0 mx-auto flex gap-6 ${threads ? "max-w-5xl" : "max-w-3xl"}`}
-      >
-        {threads && (
-          <ThreadRail
-            list={threads.list}
-            open={threads.open}
-            now={threads.now}
-            onSelect={threads.onSelect}
-          />
-        )}
-        <div className="flex max-w-3xl min-w-0 flex-1 flex-col gap-4">
-          <header className="flex items-center justify-between gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">Ask Eido</h1>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                className="min-h-11 min-w-11"
-                aria-label="Leanings"
-                onClick={onOpenLeanings}
-              >
-                <SlidersHorizontal aria-hidden />
-                <span aria-hidden className="hidden md:inline">
-                  Leanings
-                </span>
-              </Button>
-              <Button
-                variant="outline"
-                className="min-h-11 min-w-11"
-                aria-label="Search conversations"
-                onClick={onOpenSearch}
-              >
-                <Search aria-hidden />
-                <span aria-hidden className="hidden md:inline">
-                  Search conversations
-                </span>
-                <Kbd aria-hidden className="hidden md:inline-flex">
-                  ⌘K
-                </Kbd>
-              </Button>
-            </div>
-          </header>
-          {threads && (
-            <>
-              <ThreadBar
-                list={threads.list}
-                open={threads.open}
-                now={threads.now}
-                onSelect={threads.onSelect}
+  const stored = transcript.status === "ready" ? transcript.turns : []
+  const empty = stored.length === 0 && entries.length === 0
+  const off = actions.busy || offline || thread.archived
+  const typing = () => document.activeElement?.id === ASK_INPUT_ID
+
+  const entryRow = (entry: ChatEntry, index: number) => {
+    switch (entry.type) {
+      case "said":
+        return (
+          <MessageScrollerItem key={entry.id} messageId={entry.id} scrollAnchor>
+            <QuestionBubble question={entry.text} />
+          </MessageScrollerItem>
+        )
+      case "card":
+        return (
+          <MessageScrollerItem
+            key={entry.id}
+            messageId={entry.id}
+            // Its own words above it are what the conversation scrolls to.
+            scrollAnchor={!entry.folded && entries[index - 1]?.type !== "said"}
+          >
+            {entry.folded && log.full !== entry.id ? (
+              <FoldedCard
+                card={entry}
+                onOpen={() => onOpen(entry.kind, entry.params)}
               />
-              {archived && <ArchivedNotice />}
-            </>
-          )}
-          {offline && (
-            <Alert>
-              <WifiOff aria-hidden />
-              <AlertDescription>
-                Ask needs a connection to the Mac.
-              </AlertDescription>
-            </Alert>
-          )}
-          {threads?.transcript.status === "loading" && <TranscriptLoading />}
-          {threads?.transcript.status === "error" && (
-            <TranscriptError onRetry={threads.onRetryTranscript} />
-          )}
-          {!inTranscript &&
-            (threads === undefined ||
-              threads.transcript.status === "ready") && (
+            ) : (
+              <ThingCard
+                card={entry}
+                full={log.full === entry.id}
+                active={active === entry.id}
+                autoFocus={() => !typing() && log.show?.focus === entry.id}
+                onFull={() => onFull(entry.id)}
+                onClose={onCloseFull}
+                onTouch={() => onTouch(entry.id)}
+              />
+            )}
+          </MessageScrollerItem>
+        )
+      case "retry":
+        return (
+          <MessageScrollerItem key={entry.id} messageId={entry.id}>
+            <RetryRequest request={entry.request} onProposed={onProposed} />
+          </MessageScrollerItem>
+        )
+      case "turn": {
+        const { turn } = entry
+        return (
+          <React.Fragment key={entry.id}>
+            <MessageScrollerItem messageId={entry.id} scrollAnchor>
+              <QuestionBubble question={turn.question} />
+            </MessageScrollerItem>
+            <MessageScrollerItem messageId={`${entry.id}-reply`}>
+              <TurnReply
+                turn={turn}
+                offline={offline}
+                signalCounts={signalCounts}
+                noMatch={
+                  turn.status === "ready"
+                    ? noMatchLabel(turn.result, turn.question, thread)
+                    : undefined
+                }
+                actions={entry.id === latest ? actions : undefined}
+                onCancel={onCancel}
+                onRetry={onRetry}
+                onCheck={onCheck}
+                onProposed={onProposed}
+              />
+            </MessageScrollerItem>
+          </React.Fragment>
+        )
+      }
+    }
+  }
+
+  return (
+    <>
+      <main className="flex min-h-0 flex-1 flex-col">
+        {(thread.archived || transcript.status !== "ready" || empty) && (
+          <div className="mx-auto flex w-full max-w-[720px] flex-col gap-3 px-4 pt-2 md:px-5">
+            {thread.archived && <ArchivedNotice />}
+            {transcript.status === "error" && (
+              <TranscriptError onRetry={onRetryTranscript} />
+            )}
+            {transcript.status === "loading" && entries.length === 0 && (
+              <TranscriptLoading />
+            )}
+            {transcript.status === "ready" && empty && (
               <p role="status" className="text-muted-foreground">
                 Ask about your mail, calendar and files.
               </p>
             )}
-          {inTranscript ? (
-            <MessageScrollerProvider key={threads?.open.id} autoScroll>
-              <MessageScroller className="h-auto flex-1">
-                <MessageScrollerViewport>
-                  <MessageScrollerContent
-                    aria-label="Conversation"
-                    aria-busy={state.status === "running"}
-                    className="pb-4"
-                  >
-                    <StoredTranscript turns={stored} />
-                    {history.map((turn, index) => (
-                      <React.Fragment key={index}>
-                        <QuestionRow index={index} question={turn.question} />
-                        <MessageScrollerItem messageId={answerId(index)}>
-                          <AskReply
-                            result={turn.result}
-                            signalCounts={signalCounts}
-                            noMatch={noMatchFor(turn.result, turn.question)}
-                          />
-                        </MessageScrollerItem>
-                      </React.Fragment>
-                    ))}
-                    {state.status !== "idle" && (
-                      <React.Fragment key={latest}>
-                        <QuestionRow index={latest} question={state.question} />
-                        <MessageScrollerItem messageId={answerId(latest)}>
-                          {state.status === "running" && (
-                            <Message>
-                              <MessageContent aria-busy="true">
-                                <div className="flex items-center justify-between gap-3">
-                                  <RunningLine label="Thinking…" />
-                                  <Button
-                                    variant="ghost"
-                                    className="min-h-11"
-                                    onClick={onCancel}
-                                  >
-                                    Cancel
-                                  </Button>
-                                </div>
-                                {state.text && (
-                                  // The text is provisional and is replaced by the checked answer, so it is not announced as it grows.
-                                  <p
-                                    className="text-base leading-relaxed whitespace-pre-wrap text-muted-foreground"
-                                    aria-label="Eido's answer so far"
-                                    aria-live="off"
-                                  >
-                                    {state.text}
-                                  </p>
-                                )}
-                              </MessageContent>
-                            </Message>
-                          )}
-                          {state.status === "error" && (
-                            <Message>
-                              <MessageContent>
-                                <Alert variant="destructive">
-                                  <AlertDescription>
-                                    <p>
-                                      {state.reason === "busy"
-                                        ? MODEL_DOWN_TEXT
-                                        : "Eido couldn't answer this. Try again."}
-                                    </p>
-                                    <Button
-                                      variant="outline"
-                                      className="min-h-11 self-start"
-                                      onClick={onRetry}
-                                    >
-                                      Retry
-                                    </Button>
-                                  </AlertDescription>
-                                </Alert>
-                              </MessageContent>
-                            </Message>
-                          )}
-                          {state.status === "dropped" && (
-                            <Message>
-                              <MessageContent>
-                                <Dropped
-                                  check={state.check}
-                                  offline={offline}
-                                  onCheck={onCheck}
-                                  onAskAgain={onRetry}
-                                />
-                              </MessageContent>
-                            </Message>
-                          )}
-                          {state.status === "ready" && (
-                            <AskReply
-                              result={state.result}
-                              signalCounts={signalCounts}
-                              noMatch={noMatchFor(state.result, state.question)}
-                            >
-                              {state.result.proposals &&
-                                state.result.proposals.length > 0 && (
-                                  <section
-                                    aria-label="Settings proposals"
-                                    className="flex flex-col gap-3"
-                                  >
-                                    {state.result.proposals.map(
-                                      (proposal, index) => (
-                                        <SettingsConfirmation
-                                          key={index}
-                                          proposal={proposal}
-                                          state={settings[index]}
-                                          busy={busy}
-                                          onSign={() => onSign(index)}
-                                        />
-                                      )
-                                    )}
-                                  </section>
-                                )}
-                              {followUps.length > 0 && (
-                                <section
-                                  aria-label="Follow-up proposals"
-                                  className="flex flex-wrap items-start gap-2"
-                                >
-                                  {followUps.map((followUp, index) => (
-                                    <FollowUp
-                                      key={index}
-                                      label={followUp.label}
-                                      proposal={proposals[index]}
-                                      busy={busy}
-                                      onPropose={() => onPropose(index)}
-                                    />
-                                  ))}
-                                </section>
-                              )}
-                            </AskReply>
-                          )}
-                        </MessageScrollerItem>
-                      </React.Fragment>
-                    )}
-                    {retry && (
-                      <MessageScrollerItem messageId="retry">
-                        {retry}
-                      </MessageScrollerItem>
-                    )}
-                  </MessageScrollerContent>
-                </MessageScrollerViewport>
-                <MessageScrollerButton className="size-11 md:size-8" />
-              </MessageScroller>
-            </MessageScrollerProvider>
-          ) : (
-            <div className="flex-1">{retry}</div>
+          </div>
+        )}
+        <MessageScrollerProvider
+          key={thread.id}
+          autoScroll
+          defaultScrollPosition="last-anchor"
+        >
+          <ScrollToShown show={log.show} />
+          <MessageScroller className="h-auto flex-1">
+            <MessageScrollerViewport className="px-4 md:px-5">
+              <MessageScrollerContent
+                aria-label="Conversation"
+                aria-busy={
+                  latestTurn(log)?.turn.status === "running" ? true : undefined
+                }
+                className="mx-auto w-full max-w-[720px] gap-4 pt-1 pb-4"
+              >
+                <StoredTranscript turns={stored} />
+                {entries.map(entryRow)}
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton className="size-11 md:size-8" />
+          </MessageScroller>
+        </MessageScrollerProvider>
+      </main>
+      <footer className="shrink-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-5">
+        <div className="mx-auto max-w-[720px]">
+          <Chips queue={queue} onOpen={onOpen} />
+          {thread.id !== MAIN_THREAD_ID && (
+            <ScopeLine thread={thread} onLeave={onLeaveThread} />
           )}
           <form
             className="mb-(--ask-keyboard-inset)"
@@ -650,138 +431,155 @@ export function AskScreen({
               onSubmit()
             }}
           >
-            <FieldGroup>
-              <Field data-disabled={busy || offline || archived}>
-                <FieldLabel className="sr-only" htmlFor={ASK_INPUT_ID}>
-                  Ask Eido
-                </FieldLabel>
-                <InputGroup>
-                  <InputGroupTextarea
-                    id={ASK_INPUT_ID}
-                    ref={inputRef}
-                    rows={1}
-                    value={input}
-                    maxLength={2000}
-                    disabled={busy || offline || archived}
-                    placeholder="Ask about mail, calendar, files…"
-                    enterKeyHint="send"
-                    className="max-h-40 min-h-12 p-3 text-base md:text-base"
-                    onChange={(event) => onInput(event.target.value)}
-                    onKeyDown={(event) => {
-                      // Shift+Enter starts a new line, and Enter while an input method composes only picks a word.
-                      if (
-                        event.key === "Enter" &&
-                        !event.shiftKey &&
-                        !event.nativeEvent.isComposing
-                      ) {
-                        event.preventDefault()
-                        event.currentTarget.form?.requestSubmit()
-                      }
-                    }}
-                    onFocus={(event) =>
-                      event.currentTarget.scrollIntoView({ block: "nearest" })
-                    }
-                  />
-                  <InputGroupAddon align="block-end">
-                    {threads && <ThreadScope thread={threads.open} />}
-                    <InputGroupButton
-                      type="submit"
-                      variant="default"
-                      size="icon-sm"
-                      className="ml-auto size-11 rounded-full md:size-8"
-                      aria-label="Send question"
-                      disabled={
-                        busy || offline || archived || input.trim() === ""
-                      }
-                    >
-                      <ArrowUp aria-hidden />
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                </InputGroup>
-              </Field>
-            </FieldGroup>
+            <Field data-disabled={off}>
+              <FieldLabel className="sr-only" htmlFor={ASK_INPUT_ID}>
+                Message eido
+              </FieldLabel>
+              <InputGroup className="items-end rounded-3xl">
+                <InputGroupTextarea
+                  id={ASK_INPUT_ID}
+                  ref={inputRef}
+                  rows={1}
+                  value={input}
+                  maxLength={REQUEST_MAX_LENGTH}
+                  disabled={off}
+                  placeholder="Ask, or say what to do"
+                  enterKeyHint="send"
+                  autoComplete="off"
+                  className="max-h-40 min-h-13 px-4 py-3.5 text-base md:text-base"
+                  onChange={(event) => onInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    // An input method uses Enter and Esc to pick a word.
+                    if (event.nativeEvent.isComposing) return
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault()
+                      event.currentTarget.form?.requestSubmit()
+                    } else if (event.key === "Escape")
+                      event.currentTarget.blur()
+                  }}
+                  onFocus={(event) =>
+                    event.currentTarget.scrollIntoView({ block: "nearest" })
+                  }
+                />
+                <InputGroupAddon align="inline-end" className="py-1">
+                  <InputGroupButton
+                    type="submit"
+                    variant="default"
+                    size="icon-sm"
+                    className="size-11 rounded-full"
+                    aria-label="Send"
+                    disabled={off || input.trim() === ""}
+                  >
+                    <ArrowUp aria-hidden />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+            </Field>
           </form>
         </div>
-      </div>
-    </div>
+      </footer>
+    </>
   )
 }
 
-const locationListeners = new Set<() => void>()
-function subscribeToLocation(listener: () => void): () => void {
-  locationListeners.add(listener)
-  window.addEventListener("popstate", listener)
-  return () => {
-    locationListeners.delete(listener)
-    window.removeEventListener("popstate", listener)
+/** The mark of a full-size card on its entry in the browser's history, so Back closes it. */
+function fullSizeIn(state: unknown): string | null {
+  return typeof state === "object" &&
+    state !== null &&
+    "eidoFull" in state &&
+    typeof state.eidoFull === "string"
+    ? state.eidoFull
+    : null
+}
+
+/** Takes the query and the hash off the address. */
+function cleanAddress() {
+  window.history.replaceState(
+    window.history.state,
+    "",
+    window.location.pathname
+  )
+  // The router hears of an address only once it is mounted, and only from a state that is not its
+  // own. Without this it would take the same address asked for again as no change.
+  queueMicrotask(() => {
+    const full = fullSizeIn(window.history.state)
+    window.history.replaceState(
+      full === null ? null : { eidoFull: full },
+      "",
+      window.location.pathname
+    )
+  })
+}
+
+/** What the service worker posts when a tapped alert finds the chat already open (public/sw.js). */
+function alertKind(data: unknown): ThingKind | null {
+  return typeof data === "object" &&
+    data !== null &&
+    "type" in data &&
+    data.type === "eido:open" &&
+    "kind" in data &&
+    typeof data.kind === "string" &&
+    isThingKind(data.kind)
+    ? data.kind
+    : null
+}
+
+/** What the page's address asks for: a thing, with the part of it a hash names, or a conversation. */
+function readAddress(): { thing: OpenThing | null; thread: string | null } {
+  const { search, hash } = window.location
+  const opened = openedThing(search)
+  const part = opened && hashTarget(opened.kind, hash)
+  return {
+    thing:
+      opened && part
+        ? {
+            ...opened,
+            kind: part.kind,
+            params: { ...opened.params, ...part.params },
+          }
+        : opened,
+    thread: new URLSearchParams(search).get("thread"),
   }
 }
-function notifyLocation(): void {
-  for (const listener of locationListeners) listener()
-}
-function currentSearch(): string {
-  return window.location.search
-}
-function serverSearch(): string {
-  return ""
-}
 
-/** True when the open conversation was pushed from the results, so Back returns to them. */
-function openedFromResults(): boolean {
-  const state: unknown = window.history.state
-  return (
-    typeof state === "object" &&
-    state !== null &&
-    "eidoAskOpened" in state &&
-    state.eidoAskOpened === true
-  )
+/** The bar and the dialog the header button opens, which needs the legend's opener around it. */
+function Everything(
+  props: Omit<React.ComponentProps<typeof EverythingDialog>, "onLegend">
+) {
+  return <EverythingDialog {...props} onLegend={useOpenLegend()} />
 }
 
 export function AskView() {
+  const { devPanel } = useServerFacts()
+  const queue = useQueueCount()
+  const recount = useRefreshQueueCount()
   const { text: input, setText: setInput } = useTextDraft("ask")
   const [keyboardInset, setKeyboardInset] = React.useState(0)
-  const [turns, setTurns] = React.useState<readonly AskTurn[]>([])
-  const [pending, setPending] = React.useState<PendingAsk>()
-  const { history, state } = screenState(turns, pending)
+  const [log, dispatch] = React.useReducer(chatLog, MAIN_THREAD_ID, emptyLog)
+  const [everything, setEverything] = React.useState(false)
+  const latest = latestTurn(log)
+  const pending: TurnState | undefined = latest?.turn
+  const status: AskState["status"] = pending?.status ?? "idle"
   const offline = useReachability() === "unreachable"
-  const running = React.useRef<AbortController>(undefined)
+  /** The question in flight, and the name core stops it by. */
+  const running = React.useRef<{ controller: AbortController; askId: string }>(
+    undefined
+  )
   const [proposals, setProposals] = React.useState<
     Record<number, ProposalState>
   >({})
   const [settings, setSettings] = React.useState<
     Record<number, SettingsProposalState>
   >({})
-  const [refused, setRefused] = React.useState<string>()
   const lock = React.useRef(false)
   const controllers = React.useRef(new Set<AbortController>())
-  // The seed a rejected proposal left: taken once on mount and kept until it is sent, so the
-  // second mount of React Strict Mode finds it again instead of an empty hand-off.
-  const seed = React.useRef<ReturnType<typeof takeAskSeed>>(undefined)
   const inputRef = React.useRef<HTMLTextAreaElement>(null)
-  const searchInputRef = React.useRef<HTMLInputElement>(null)
-  const locationSearch = React.useSyncExternalStore(
-    subscribeToLocation,
-    currentSearch,
-    serverSearch
-  )
-  const route = React.useMemo(
-    () => parseRoute(locationSearch),
-    [locationSearch]
-  )
-  const searching = isSearchRoute(route)
-  const [leanings, setLeanings] = React.useState(false)
-  // The thread list: undefined until core answers. A failed list leaves the Main thread alone.
+  const threadId = log.thread
+  // The thread list: undefined until core answers. A failed list leaves the main chat alone.
   const [threadList, setThreadList] = React.useState<readonly Thread[]>()
-  const [threadId, setThreadId] = React.useState(MAIN_THREAD_ID)
-  const boundThreadNames = React.useMemo(
-    () =>
-      new Map(
-        (threadList ?? [])
-          .filter((thread) => thread.scope !== null)
-          .map((thread) => [thread.id, thread.name])
-      ),
-    [threadList]
-  )
+  const [listAttempt, setListAttempt] = React.useState(0)
+  // A conversation asked for by address, opened once the list has it.
+  const wantedThread = React.useRef<string>(undefined)
   // What core stored for the open thread, with the thread and attempt it answers. Any other
   // attempt reads as loading, so a switch or a retry shows the skeleton without a state reset.
   const [stored, setStored] = React.useState<{
@@ -794,45 +592,151 @@ export function AskView() {
     threadList === undefined || stored?.key !== transcriptKey
       ? { status: "loading" }
       : stored.value
-  const wasSearching = React.useRef(false)
-  const go = React.useCallback(
-    (next: AskRoute, how: "push" | "replace", opened = false) => {
-      if (how === "push")
-        window.history.pushState(
-          opened ? { eidoAskOpened: true } : null,
-          "",
-          routeUrl(next)
-        )
-      else window.history.replaceState(window.history.state, "", routeUrl(next))
-      notifyLocation()
-    },
-    []
-  )
-  const handleRoute = React.useCallback(
-    (next: AskRoute, how: "push" | "replace") => go(next, how, how === "push"),
-    [go]
-  )
-  const openSearch = React.useCallback(() => {
-    setLeanings(false)
-    if (isSearchRoute(parseRoute(window.location.search)))
-      searchInputRef.current?.focus()
-    else go({ search: "", conversation: null, turn: null }, "push")
-  }, [go])
+  const threads = threadList ?? [MAIN_THREAD]
+  const thread = threads.find(({ id }) => id === threadId) ?? MAIN_THREAD
+  const busy =
+    status === "running" ||
+    Object.values(proposals).some((p) => p.status === "proposing") ||
+    Object.values(settings).some((s) => s.status === "signing")
+
+  /** Puts a card at the end of the conversation, or over it at full size. */
+  function open(
+    kind: ThingKind,
+    params: ThingParams = {},
+    options: { full?: boolean; said?: string; unasked?: boolean } = {}
+  ) {
+    if (!canOpen(kind, devPanel)) return
+    dispatch({
+      type: "open",
+      id: newId(),
+      kind,
+      params,
+      full: options.full === true,
+      said: options.said,
+      unasked: options.unasked,
+    })
+    recount()
+  }
+
+  // The browser's history follows the full-size card: a new entry when one opens, so Back closes it.
+  const full = log.full
   React.useEffect(() => {
+    if (full !== null && fullSizeIn(window.history.state) !== full)
+      window.history.pushState({ eidoFull: full }, "", window.location.pathname)
+  }, [full])
+  React.useEffect(() => {
+    const onPop = (event: PopStateEvent) =>
+      dispatch({ type: "full", id: fullSizeIn(event.state) })
+    window.addEventListener("popstate", onPop)
+    return () => window.removeEventListener("popstate", onPop)
+  }, [])
+  function closeFull() {
+    if (fullSizeIn(window.history.state) !== null) window.history.back()
+    else dispatch({ type: "full", id: null })
+  }
+  /** Leaves full size for the conversation itself, however many cards deep. */
+  function leaveFull() {
+    if (log.full === null) return
+    window.history.replaceState(null, "", window.location.pathname)
+    dispatch({ type: "full", id: null })
+  }
+  React.useEffect(() => {
+    if (full === null) return
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault()
-        openSearch()
-      }
+      if (event.key === "Escape" && !event.defaultPrevented && !isDialogOpen())
+        closeFull()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [openSearch])
+  }, [full])
+
+  // What the address asks for is opened once, then the address is cleaned: a reload brings the
+  // cards back from this tab instead of opening the same one again.
+  const search = useSearchParams()?.toString()
+  const started = React.useRef(false)
+  const readChatAddress = React.useEffectEvent(() => {
+    const first = !started.current
+    started.current = true
+    const { thing, thread: wanted } = readAddress()
+    if (first) {
+      const cards = readOpenCards().filter(({ kind }) =>
+        canOpen(kind, devPanel)
+      )
+      dispatch({
+        type: "restore",
+        cards,
+        full: fullSizeIn(window.history.state),
+      })
+      if (thing === null && wanted === null && cards.length === 0)
+        open("day", {}, { unasked: true })
+    }
+    if (window.location.search !== "" || window.location.hash !== "")
+      cleanAddress()
+    if (wanted !== null) openThread(wanted)
+    if (thing !== null) open(thing.kind, thing.params, { full: thing.full })
+  })
   React.useEffect(() => {
-    if (searching && !wasSearching.current) searchInputRef.current?.focus()
-    if (!searching && wasSearching.current) inputRef.current?.focus()
-    wasSearching.current = searching
-  }, [searching])
+    readChatAddress()
+  }, [search])
+  React.useEffect(() => {
+    if (started.current) saveOpenCards(keptCards(log, MAIN_THREAD_ID))
+  }, [log])
+
+  const openAlert = React.useEffectEvent((kind: ThingKind) => {
+    leaveFull()
+    open(kind)
+  })
+  React.useEffect(() => {
+    if (!("serviceWorker" in navigator)) return
+    const worker = navigator.serviceWorker
+    const onMessage = (event: MessageEvent<unknown>) => {
+      const kind = alertKind(event.data)
+      if (kind !== null) openAlert(kind)
+    }
+    worker.addEventListener("message", onMessage)
+    return () => worker.removeEventListener("message", onMessage)
+  }, [])
+
+  /** A link to a thing opens its card here instead of loading the page again. */
+  function onLinkClick(event: React.MouseEvent) {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      !(event.target instanceof Element)
+    )
+      return
+    const link = event.target.closest("a")
+    if (link === null || link.target === "_blank" || link.download !== "")
+      return
+    const url = new URL(link.href, window.location.href)
+    if (url.origin !== window.location.origin) return
+    const address =
+      url.pathname === "/" ? `/${url.search}${url.hash}` : chatAddress(url)
+    if (address === null) return
+    const { search: query, hash } = new URL(address, url.origin)
+    const linked = openedThing(query)
+    const wanted = new URLSearchParams(query).get("thread")
+    if (linked === null && wanted === null) return
+    event.preventDefault()
+    if (wanted !== null) return openThread(wanted)
+    if (linked === null) return
+    const part = hashTarget(linked.kind, hash)
+    open(
+      part?.kind ?? linked.kind,
+      { ...linked.params, ...part?.params },
+      { full: linked.full }
+    )
+  }
+
+  function focusBox() {
+    // The layer goes first: nothing behind it can take the keyboard before that.
+    flushSync(leaveFull)
+    inputRef.current?.focus()
+  }
+
   React.useEffect(() => {
     const viewport = window.visualViewport
     if (!viewport) return
@@ -848,48 +752,52 @@ export function AskView() {
       viewport.removeEventListener("scroll", update)
     }
   }, [])
-  const busy =
-    state.status === "running" ||
-    Object.values(proposals).some((p) => p.status === "proposing") ||
-    Object.values(settings).some((s) => s.status === "signing")
   React.useEffect(() => {
-    const pending = controllers.current
+    const inFlight = controllers.current
     return () => {
-      for (const controller of pending) controller.abort()
+      for (const controller of inFlight) controller.abort()
     }
   }, [])
+
+  const openWanted = React.useEffectEvent((list: readonly Thread[]) => {
+    const wanted = wantedThread.current
+    wantedThread.current = undefined
+    if (wanted !== undefined && list.some(({ id }) => id === wanted))
+      selectThread(wanted)
+  })
   React.useEffect(() => {
-    if (consumeAskFocus()) inputRef.current?.focus()
-  }, [])
-  // A list that could not be read is asked for again with the conversation.
-  const listRead = React.useRef(false)
-  React.useEffect(() => {
-    if (listRead.current) return
     const controller = new AbortController()
     void loadThreads(controller.signal).then((loaded) => {
       if (controller.signal.aborted) return
-      listRead.current = loaded.status === "ready"
       const list = loaded.status === "ready" ? loaded.threads : buildThreads([])
-      setThreadList(list)
-      // Documents hands over `?thread=<id>`: open it when it exists, else stay on the Main thread.
-      const requested = new URLSearchParams(window.location.search).get(
-        "thread"
+      // A list that could not be read again keeps the one that is known.
+      setThreadList((known) =>
+        loaded.status === "ready" ? list : (known ?? list)
       )
-      if (requested !== null && list.some((thread) => thread.id === requested))
-        setThreadId(requested)
+      openWanted(list)
     })
     return () => controller.abort()
-  }, [transcriptAttempt])
-  const retryTranscript = () => setTranscriptAttempt((n) => n + 1)
+  }, [listAttempt])
+  const reloadThreads = React.useCallback(
+    () => setListAttempt((n) => n + 1),
+    []
+  )
+  const retryTranscript = () => {
+    // A list that could not be read is asked for again with the conversation.
+    reloadThreads()
+    setTranscriptAttempt((n) => n + 1)
+  }
   useRetryOnReturn(transcript.status === "error", retryTranscript)
+  const listKnown = threadList !== undefined
   React.useEffect(() => {
-    if (threadList === undefined) return
+    if (!listKnown) return
     const controller = new AbortController()
     void loadTranscript(threadId, controller.signal).then((value) => {
       if (!controller.signal.aborted) setStored({ key: transcriptKey, value })
     })
     return () => controller.abort()
-  }, [threadList, threadId, transcriptKey])
+  }, [listKnown, threadId, transcriptKey])
+
   // The connection of the latest question dropped and core may still answer it: look for the
   // answer now, again when the Mac is reachable, and while the page is open.
   const droppedAt = pending?.status === "dropped" ? pending.askedAt : undefined
@@ -897,13 +805,14 @@ export function AskView() {
     pending?.status === "dropped" && pending.check === "unanswered"
   const [checks, setChecks] = React.useState(0)
   const lookForAnswer = React.useEffectEvent(async (signal: AbortSignal) => {
-    if (pending?.status !== "dropped") return
-    const found = await checkDropped(pending, threadId, signal)
+    if (latest?.turn.status !== "dropped") return
+    const { id, turn } = latest
+    const found = await checkDropped(turn, threadId, signal)
     if (signal.aborted) return
     if (found.status !== "missing" && found.status !== "unreachable")
       saveTextDraft("ask", input)
     if (found.status !== "answered") {
-      setPending({ ...pending, check: found.status })
+      dispatch({ type: "turn", id, turn: { ...turn, check: found.status } })
       return
     }
     // Core's copy of the thread holds this session's turns too.
@@ -911,8 +820,7 @@ export function AskView() {
       key: transcriptKey,
       value: { status: "ready", turns: found.turns },
     })
-    setTurns([])
-    setPending(undefined)
+    dispatch({ type: "turns-stored" })
   })
   React.useEffect(() => {
     if (droppedAt === undefined || offline) return
@@ -925,60 +833,62 @@ export function AskView() {
       clearInterval(timer)
     }
   }, [droppedAt, offline, givenUp, checks])
-  const submitSeed = React.useEffectEvent((question: string) => {
-    void submit(question)
-  })
   React.useEffect(() => {
-    seed.current ??= takeAskSeed()
-    if (seed.current === undefined) return
-    const timer = setTimeout(() => {
-      const sent = seed.current
-      seed.current = undefined
-      if (sent === undefined) return
-      setRefused(sent.request)
-      submitSeed(sent.question)
-    }, 0)
-    return () => clearTimeout(timer)
-  }, [])
-  React.useEffect(() => {
-    if (state.status === "ready" || state.status === "error")
+    // The box was off while the question ran; a card the owner went to keeps the keyboard.
+    if (
+      (status === "ready" || status === "error") &&
+      (document.activeElement === null ||
+        document.activeElement === document.body)
+    )
       inputRef.current?.focus()
-  }, [state.status])
+  }, [status])
 
-  async function submit(question: string) {
-    if (lock.current || offline || question.trim() === "") return
+  /** Sends words as they are to core. Asking an earlier question again takes its place away. */
+  async function submit(question: string, replaces?: string) {
+    if (lock.current || offline || thread.archived || question.trim() === "")
+      return
     lock.current = true
+    const id = newId()
     const asked = question.trim()
     const askedAt = Date.now()
     const controller = new AbortController()
     controllers.current.add(controller)
-    running.current = controller
+    const askId = crypto.randomUUID()
+    running.current = { controller, askId }
     setProposals({})
     setSettings({})
     // Asking an earlier question again leaves what is being typed.
     setInput(question === input ? "" : input)
-    setPending({ status: "running", question: asked })
-    let streamed = ""
+    if (replaces !== undefined) dispatch({ type: "drop-turn", id: replaces })
+    const show = (turn: TurnState) => dispatch({ type: "turn", id, turn })
+    let turn: Extract<TurnState, { status: "running" }> = {
+      status: "running",
+      question: asked,
+    }
+    const hear = (heard: Partial<typeof turn>) => {
+      if (controller.signal.aborted) return
+      turn = { ...turn, ...heard }
+      show(turn)
+    }
+    show(turn)
     const loaded = await loadAnswer(
       question,
       controller.signal,
-      (delta) => {
-        if (controller.signal.aborted) return
-        streamed += delta
-        setPending({ status: "running", question: asked, text: streamed })
+      {
+        onFound: (found) => hear({ found }),
+        onText: (delta) => hear({ text: (turn.text ?? "") + delta }),
       },
-      threadId
+      threadId,
+      askId
     )
     controllers.current.delete(controller)
     running.current = undefined
     lock.current = false
     if (controller.signal.aborted) return
     if (loaded.status === "ready") {
-      setTurns((previous) => [
-        ...previous,
-        { question: asked, result: loaded.value },
-      ])
-      setPending(undefined)
+      show({ status: "ready", question: asked, result: loaded.value })
+      const { proposalResult } = loaded.value
+      if (proposalResult !== undefined) settle.current(asked, proposalResult)
     } else if (loaded.reason === "unauthenticated") {
       window.location.replace(
         expiredUnlockUrl(window.location.pathname + window.location.search)
@@ -986,49 +896,85 @@ export function AskView() {
     } else if (loaded.reason === "network") {
       // Kept for a reload until core is known to have it; the box itself stays empty.
       saveTextDraft("ask", asked)
-      setPending({
-        status: "dropped",
-        question: asked,
-        askedAt,
-        check: "checking",
-      })
-    } else
-      setPending({ status: "error", question: asked, reason: loaded.reason })
+      show({ status: "dropped", question: asked, askedAt, check: "checking" })
+    } else show({ status: "error", question: asked, reason: loaded.reason })
   }
+
+  /**
+   * After a request reached the gate: what waits opens under the answer, and a request the gate
+   * refused whole is followed by the question why, with a way to propose it again.
+   */
+  const onProposed: OnProposed = (request, response) => {
+    recount()
+    const waiting = response.intents.find(({ state }) => state === "pending")
+    if (waiting !== undefined) open("waiting", { intent: waiting.intentId })
+    const seed = rejectionSeed(request, response)
+    if (
+      seed === undefined ||
+      log.entries.some(
+        (entry) => entry.type === "retry" && entry.request === seed.request
+      )
+    )
+      return
+    void submit(seed.question)
+    dispatch({ type: "retry", id: newId(), request: seed.request })
+  }
+  // An answer arrives long after the render that asked for it: it is settled by the newest one.
+  const settle = React.useRef(onProposed)
+  React.useEffect(() => {
+    settle.current = onProposed
+  })
+
+  /** What was typed and sent: words that name a thing open it, everything else goes to core. */
+  function send() {
+    const kind = thingAskedFor(input)
+    if (kind === null || !canOpen(kind, devPanel)) return void submit(input)
+    setInput("")
+    open(kind, {}, { said: input.trim() })
+  }
+
   /** Stops the turn in flight and puts its question back in the box, so nothing typed is lost. */
   function cancel() {
-    if (pending?.status !== "running") return
-    running.current?.abort()
-    if (running.current !== undefined)
-      controllers.current.delete(running.current)
+    if (latest?.turn.status !== "running") return
+    if (running.current !== undefined) {
+      const { controller, askId } = running.current
+      controller.abort()
+      controllers.current.delete(controller)
+      void stopAnswer(askId)
+    }
     running.current = undefined
     lock.current = false
-    setInput(pending.question)
-    setPending(undefined)
+    setInput(latest.turn.question)
+    dispatch({ type: "drop-turn", id: latest.id })
   }
   /** Opens another thread: the turn in flight stops, and the session starts over on that thread. */
   function selectThread(id: string) {
+    leaveFull()
     if (id === threadId) return
     for (const controller of controllers.current) controller.abort()
     controllers.current.clear()
     running.current = undefined
     lock.current = false
-    setTurns([])
-    setPending(undefined)
     setProposals({})
     setSettings({})
     setInput("")
-    setRefused(undefined)
-    setThreadId(id)
+    dispatch({ type: "thread", id })
+  }
+  /** Opens a thread by id, asking core for the list again when it is not known yet. */
+  function openThread(id: string) {
+    if (threadList?.some((known) => known.id === id) === true)
+      return selectThread(id)
+    wantedThread.current = id
+    if (threadList !== undefined) reloadThreads()
   }
   async function propose(index: number) {
     if (
       lock.current ||
-      state.status !== "ready" ||
+      latest?.turn.status !== "ready" ||
       proposals[index] !== undefined
     )
       return
-    const followUp = actionableFollowUps(state.result)[index]
+    const followUp = actionableFollowUps(latest.turn.result)[index]
     if (followUp === undefined) return
     lock.current = true
     const controller = new AbortController()
@@ -1039,13 +985,14 @@ export function AskView() {
     }))
     const loaded = await submitFollowUp(followUp.intent, controller.signal)
     controllers.current.delete(controller)
-    lock.current = false
     if (controller.signal.aborted) return
+    lock.current = false
     setProposals((previous) => ({ ...previous, [index]: loaded }))
+    recount()
   }
   async function sign(index: number) {
-    if (lock.current || state.status !== "ready") return
-    const ceremony = state.result.proposals?.[index]?.ceremony
+    if (lock.current || latest?.turn.status !== "ready") return
+    const ceremony = latest.turn.result.proposals?.[index]?.ceremony
     if (
       ceremony === undefined ||
       !signedOnCard(ceremony) ||
@@ -1058,70 +1005,92 @@ export function AskView() {
     lock.current = false
     setSettings((previous) => ({ ...previous, [index]: outcome }))
   }
-  if (searching)
-    return (
-      <AskSearchView
-        route={route}
-        threadNames={boundThreadNames}
-        inputRef={searchInputRef}
-        onRoute={handleRoute}
-        onClose={() => go(ASK_ROUTE, "push")}
-        onBackToResults={() => {
-          if (openedFromResults()) window.history.back()
-          else go({ ...route, conversation: null, turn: null }, "replace")
-        }}
-        onNewQuestion={() => {
-          setInput("")
-          go(ASK_ROUTE, "push")
-        }}
-      />
-    )
-  const shownThreads = threadList ?? [MAIN_THREAD]
-  const openThreads: ThreadsProps = {
-    list: shownThreads,
-    open: shownThreads.find((thread) => thread.id === threadId) ?? MAIN_THREAD,
-    transcript,
-    onSelect: selectThread,
-    onRetryTranscript: retryTranscript,
+
+  const chat: Chat = {
+    threads,
+    threadId,
+    selectThread,
+    reloadThreads,
+    focusBox,
   }
-  if (leanings) return <LeaningsView onBack={() => setLeanings(false)} />
   return (
-    <AskScreen
-      state={state}
-      history={history}
-      offline={offline}
-      input={input}
-      proposals={proposals}
-      settings={settings}
-      busy={busy}
-      inputRef={inputRef}
-      keyboardInset={keyboardInset}
-      onInput={setInput}
-      onSubmit={() => {
-        void submit(input)
+    <ShortcutsProvider
+      onOpen={open}
+      onEverything={() => {
+        if (everything) setEverything(false)
+        else if (!isDialogOpen()) setEverything(true)
       }}
-      onRetry={() => {
-        if (state.status === "error" || state.status === "dropped")
-          void submit(state.question)
-      }}
-      onCheck={() => {
-        if (pending?.status !== "dropped") return
-        setPending({ ...pending, check: "checking" })
-        setChecks((n) => n + 1)
-      }}
-      onCancel={cancel}
-      onPropose={(index) => {
-        void propose(index)
-      }}
-      onSign={(index) => {
-        void sign(index)
-      }}
-      onOpenSearch={openSearch}
-      onOpenLeanings={() => setLeanings(true)}
-      threads={openThreads}
-      retry={
-        refused === undefined ? undefined : <RetryRequest request={refused} />
-      }
-    />
+      onFocusBox={focusBox}
+    >
+      <OpenThingProvider value={open}>
+        <ChatProvider value={chat}>
+          <div className="contents" onClickCapture={onLinkClick}>
+            <div
+              inert={full !== null}
+              className="flex h-dvh flex-col overflow-hidden"
+            >
+              <ChatHeader
+                queue={queue}
+                onOpen={open}
+                onEverything={() => setEverything(true)}
+              />
+              <ConnectionBanner />
+              <RecoveryBanner open={activeCard(log)?.kind === "recovery"} />
+              <AskScreen
+                log={log}
+                thread={thread}
+                transcript={transcript}
+                input={input}
+                actions={{
+                  proposals,
+                  settings,
+                  busy,
+                  onPropose: (index) => void propose(index),
+                  onSign: (index) => void sign(index),
+                }}
+                offline={offline}
+                inputRef={inputRef}
+                keyboardInset={keyboardInset}
+                onInput={setInput}
+                onSubmit={send}
+                onRetry={() => {
+                  if (latest !== undefined)
+                    void submit(latest.turn.question, latest.id)
+                }}
+                onCheck={() => {
+                  if (latest?.turn.status !== "dropped") return
+                  dispatch({
+                    type: "turn",
+                    id: latest.id,
+                    turn: { ...latest.turn, check: "checking" },
+                  })
+                  setChecks((n) => n + 1)
+                }}
+                onCancel={cancel}
+                onProposed={onProposed}
+                onRetryTranscript={retryTranscript}
+                onOpen={open}
+                onFull={(id) => dispatch({ type: "full", id })}
+                onCloseFull={closeFull}
+                onTouch={(id) => dispatch({ type: "touch", id })}
+                onLeaveThread={() => selectThread(MAIN_THREAD_ID)}
+              />
+            </div>
+          </div>
+          <Everything
+            queue={queue}
+            open={everything}
+            onOpenChange={setEverything}
+            onOpen={open}
+            onAsk={(question) => {
+              leaveFull()
+              // A question already in flight keeps its turn: the words wait in the box.
+              if (busy || offline || thread.archived) setInput(question)
+              else void submit(question)
+            }}
+          />
+        </ChatProvider>
+      </OpenThingProvider>
+    </ShortcutsProvider>
   )
 }
