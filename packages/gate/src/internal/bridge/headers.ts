@@ -6,7 +6,11 @@ const MAX_INTERNAL_ID_LENGTH = 256
 /** An address longer than this is no sender (the schema's cap). */
 const MAX_ADDRESS_LENGTH = 320
 
-/** The value of the first line of this name in a header block, unfolded. */
+/**
+ * The value of the first line of this name in a header block, unfolded. `line` starts at
+ * `(?:^|\r?\n)`, never with `m`: that also takes what follows a lone CR or a U+2028 in someone's
+ * value for a new line.
+ */
 function firstHeader(
   headers: Buffer | undefined,
   line: RegExp
@@ -20,7 +24,10 @@ function firstHeader(
 
 /** The value of the first Message-ID line in a header block, unfolded. */
 export const messageIdOf = (headers: Buffer | undefined) =>
-  firstHeader(headers, /^message-id[ \t]*:([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/im)
+  firstHeader(
+    headers,
+    /(?:^|\r?\n)message-id[ \t]*:([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/i
+  )
 
 /**
  * The id Proton gives a message, from the header Bridge adds. Bridge takes a header of this name
@@ -30,7 +37,7 @@ export const messageIdOf = (headers: Buffer | undefined) =>
 export function internalIdOf(headers: Buffer | undefined): string | undefined {
   const value = firstHeader(
     headers,
-    /^x-pm-internal-id:([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/im
+    /(?:^|\r?\n)x-pm-internal-id:([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/i
   )
   return value !== undefined &&
     value.length <= MAX_INTERNAL_ID_LENGTH &&

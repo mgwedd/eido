@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { internalIdOf, senderOf } from "./headers"
+import { internalIdOf, messageIdOf, senderOf } from "./headers"
 
 const block = (...lines: string[]) =>
   Buffer.from(`${lines.join("\r\n")}\r\n\r\n`)
@@ -24,6 +24,33 @@ describe("internalIdOf", () => {
     ["an empty one", ["X-Pm-Internal-Id: "], undefined],
   ])("reads %s", (_, lines, expected) => {
     expect(internalIdOf(block(...lines))).toBe(expected)
+  })
+})
+
+describe("a line that only looks like the start of one", () => {
+  it.each(["\r", "\u2028", "\u2029"])(
+    "does not begin a header after %j",
+    (end) => {
+      expect(
+        internalIdOf(
+          block(`Message-ID: <a>${end}X-Pm-Internal-Id: forged`, "Subject: b")
+        )
+      ).toBeUndefined()
+      expect(messageIdOf(block(`Subject: a${end}Message-ID: <b>`))).toBe(
+        undefined
+      )
+    }
+  )
+
+  it("does not hide the header below it", () => {
+    const headers = block(
+      "Subject: a\u2028X-Pm-Internal-Id: forged",
+      "X-Pm-Internal-Id: a==",
+      "Message-ID:",
+      " <b>"
+    )
+    expect(internalIdOf(headers)).toBe("a==")
+    expect(messageIdOf(headers)).toBe("<b>")
   })
 })
 
