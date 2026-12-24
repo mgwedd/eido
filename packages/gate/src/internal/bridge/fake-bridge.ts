@@ -20,7 +20,7 @@ export type FakeMessage = {
   uid: number
   raw: Buffer
   flags: string[]
-  /** The day it was received, for SEARCH SINCE; without it the message is always recent. */
+  /** When it was received, for SEARCH SINCE and INTERNALDATE; without it the message is always recent. */
   received?: string
   /** Override RFC822.SIZE to emulate a Bridge that underreports the actual bytes. */
   reportedSize?: number
@@ -95,6 +95,7 @@ export function rawMessage(fields: {
   subject: string
   body: string
   references?: string
+  inReplyTo?: string
   from?: string
   to?: string
   cc?: string
@@ -117,6 +118,9 @@ export function rawMessage(fields: {
     ...(fields.references === undefined
       ? []
       : [`References: ${fields.references}`]),
+    ...(fields.inReplyTo === undefined
+      ? []
+      : [`In-Reply-To: ${fields.inReplyTo}`]),
     "Date: Mon, 19 Oct 2026 09:00:00 +0000",
     "",
     fields.body,
@@ -191,7 +195,10 @@ function decodeMailboxPath(path: string): string {
 
 function header(raw: Buffer, name: string): string | undefined {
   const end = raw.indexOf(`${CRLF}${CRLF}`)
-  const head = raw.subarray(0, end === -1 ? raw.length : end).toString("utf8")
+  const head = raw
+    .subarray(0, end === -1 ? raw.length : end)
+    .toString("utf8")
+    .replace(/\r\n(?=[ \t])/g, "")
   for (const line of head.split(CRLF)) {
     const colon = line.indexOf(":")
     if (line.slice(0, colon).toLowerCase() === name.toLowerCase()) {
@@ -230,6 +237,13 @@ function addresses(value: string | undefined): string {
     return `(${name === undefined || name === "" ? "NIL" : quote(name)} NIL ${quote(mailbox)} ${quote(host)})`
   })
   return `(${list.join("")})`
+}
+
+/** An IMAP date-time, always in UTC. */
+function internalDate(message: FakeMessage): string {
+  const at = new Date(message.received ?? Date.now()).toUTCString()
+  const [, day = "", month = "", year = "", time = ""] = at.split(" ")
+  return quote(`${day}-${month}-${year} ${time} +0000`)
 }
 
 function envelope(raw: Buffer): string {
@@ -309,12 +323,18 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
         parts.push(`RFC822.SIZE ${message.reportedSize ?? message.raw.length}`)
       if (items.includes("ENVELOPE"))
         parts.push(`ENVELOPE ${envelope(message.raw)}`)
-      if (items.includes("BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]")) {
-        const id = header(message.raw, "message-id")
-        const block = `${id === undefined ? "" : `Message-ID: ${id}${CRLF}`}${CRLF}`
+      if (items.includes("INTERNALDATE"))
+        parts.push(`INTERNALDATE ${internalDate(message)}`)
+      const fields = /BODY\.PEEK\[HEADER\.FIELDS \(([^)]*)\)\]/.exec(items)?.[1]
+      if (fields !== undefined) {
+        const lines = fields.split(" ").flatMap((name) => {
+          const value = header(message.raw, name)
+          return value === undefined ? [] : [`${name}: ${value}${CRLF}`]
+        })
+        const block = `${lines.join("")}${CRLF}`
         write(
           session,
-          `* ${seq} FETCH (${parts.join(" ")} BODY[HEADER.FIELDS (MESSAGE-ID)] {${Buffer.byteLength(block)}}${CRLF}${block})`
+          `* ${seq} FETCH (${parts.join(" ")} BODY[HEADER.FIELDS (${fields})] {${Buffer.byteLength(block)}}${CRLF}${block})`
         )
       } else if (items.includes("BODY.PEEK[]")) {
         session.socket.write(
@@ -331,24 +351,21 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
 
   function search(session: Session, tag: string, args: string[]) {
     const box = fake.mailboxes.get(session.selected?.path ?? "")
-    if (box !== undefined && args[0]?.toUpperCase() === "SINCE") {
-      const since = Date.parse(`${args[1] ?? ""} UTC`)
-      const recent = box.messages.filter(
-        (message) =>
-          message.received === undefined ||
-          Date.parse(message.received) >= since
-      )
-      write(session, `* SEARCH${recent.map(({ uid }) => ` ${uid}`).join("")}`)
-      return write(session, `${tag} OK UID SEARCH completed`)
-    }
     const at = args.findIndex((arg) => arg.toUpperCase() === "HEADER")
-    if (box === undefined || at === -1)
+    const from = args.findIndex((arg) => arg.toUpperCase() === "SINCE")
+    if (box === undefined || (at === -1 && from === -1))
       return write(session, `${tag} BAD unsupported search`)
     const name = args[at + 1] ?? ""
     const needle = (args[at + 2] ?? "").toLowerCase()
+    const since = Date.parse(`${args[from + 1] ?? ""} UTC`)
     const uids = box.messages
-      .filter((message) =>
-        (header(message.raw, name) ?? "").toLowerCase().includes(needle)
+      .filter(
+        (message) =>
+          (at === -1 ||
+            (header(message.raw, name) ?? "").toLowerCase().includes(needle)) &&
+          (from === -1 ||
+            message.received === undefined ||
+            Date.parse(message.received) >= since)
       )
       .map((message) => message.uid)
     write(session, `* SEARCH${uids.map((uid) => ` ${uid}`).join("")}`)

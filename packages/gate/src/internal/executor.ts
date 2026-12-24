@@ -28,6 +28,8 @@ import {
 } from "./connectors"
 import { UNDOABLE_KINDS } from "./decisions/places"
 import { ownerApproved, runProblem } from "./decisions/run"
+import { answersConversation } from "./conversation"
+import type { ConversationCheck } from "./conversation"
 import { AGAIN_REASON, CLOSED_REASON } from "./intents"
 import { atomically } from "./transaction"
 import {
@@ -154,6 +156,7 @@ type Stored = {
   tier: string
   state: string
   injectionJson: string | null
+  createdAt: number
 }
 type Ready = {
   connector: string
@@ -186,6 +189,7 @@ function readIntent(db: DatabaseSync, id: string): Stored | undefined {
       row["injection_reasons_json"] === null
         ? null
         : String(row["injection_reasons_json"]),
+    createdAt: Date.parse(String(row["created_at"])),
   }
 }
 
@@ -552,7 +556,9 @@ export function createExecutor(
   db: DatabaseSync,
   writers: readonly UpstreamWriter[],
   transport: WriteTransport,
-  files?: FileHelper
+  files?: FileHelper,
+  /** Whether the conversation a reply answers moved on since it was proposed; absent, none is asked. */
+  moved?: ConversationCheck
 ): {
   execute(id: string): Promise<ExecutionResult>
   undo(id: string): Promise<ExecutionResult>
@@ -1327,6 +1333,32 @@ export function createExecutor(
     })
   }
 
+  /**
+   * The answer for an approved reply whose conversation moved on since it was proposed, which ends
+   * there, or cannot be read, which keeps its approval. Nothing has been claimed or sent by this run.
+   */
+  async function movedOn(
+    id: string,
+    { intent, stored }: Ready,
+    check: ConversationCheck
+  ): Promise<ExecutionResult | undefined> {
+    let on: boolean | undefined
+    try {
+      on = await check(intent, stored.createdAt)
+    } catch {
+      on = undefined
+    }
+    if (on === false) return undefined
+    return atomically(db, () => {
+      // Another run may have sent this same reply meanwhile, and that is what the check then saw.
+      const current = prepare(id, "execute")
+      if ("ok" in current) return current
+      return on === undefined
+        ? refuse(id, "execute", "connector_unavailable")
+        : fail(id, "execute", "lapsed_moved_on")
+    })
+  }
+
   async function run(
     id: string,
     direction: Direction
@@ -1348,6 +1380,14 @@ export function createExecutor(
       return prepare(id, direction)
     })
     if ("ok" in ready) return ready
+    if (
+      direction === "execute" &&
+      moved !== undefined &&
+      answersConversation(ready.intent.kind)
+    ) {
+      const stopped = await movedOn(id, ready, moved)
+      if (stopped !== undefined) return stopped
+    }
     const prepared = await build(id, direction, ready)
     if ("ok" in prepared) return prepared
     let response: UpstreamResult

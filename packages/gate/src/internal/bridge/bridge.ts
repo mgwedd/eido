@@ -14,11 +14,11 @@ import { BridgeError, imapError, smtpError, smtpRefused } from "./errors"
 
 // The gate's Proton Bridge adapter (#195): IMAP through imapflow, SMTP through nodemailer, both
 // to the configured loopback host and ports only. It exposes exactly the operations below:
-// folder list, folder status, raw fetch, find (read-only search), append and move. Nothing
-// here can delete mail permanently: the lint rule in eslint.config.js bans the imapflow calls
-// that can (messageDelete, expunge, mailboxDelete, and the CLOSE behind mailboxClose and
-// mailboxRename), and move refuses a server without MOVE, where imapflow would fall back to
-// flagging and expunging. Message bodies are never parsed: reads return raw bytes.
+// folder list, folder status, raw fetch, find and threadMoved (read-only searches), append and
+// move. Nothing here can delete mail permanently: the lint rule in eslint.config.js bans the
+// imapflow calls that can (messageDelete, expunge, mailboxDelete, and the CLOSE behind
+// mailboxClose and mailboxRename), and move refuses a server without MOVE, where imapflow would
+// fall back to flagging and expunging. Message bodies are never parsed: reads return raw bytes.
 
 /** The vault entry holding the Bridge password. Read only when a connection opens. */
 export const BRIDGE_PASSWORD_KEY: VaultKey = {
@@ -47,6 +47,7 @@ const MAX_MESSAGE_ID_LENGTH = 2000
 export const DEFAULT_MAX_CONCURRENT_READS = 1
 
 const TIMEOUT_MS = 10_000
+const DAY_MS = 86_400_000
 
 export type FolderState = { uidValidity: string; uidNext: number }
 export type RawPage = {
@@ -120,6 +121,13 @@ export interface ProtonBridge {
    * taken for the approved one.
    */
   find(messageId: string, sha256?: string): Promise<FoundMessage | undefined>
+  /**
+   * Whether anyone wrote in the thread of this message after `since`: a message in the searched
+   * folders or in Sent whose References or In-Reply-To names the thread's root, the message this
+   * one answers, or this one. Drafts, Trash and Spam do not count. The message is found by its id
+   * and bytes, as `find` does; `not_found` when it is gone.
+   */
+  threadMoved(messageId: string, sha256: string, since: Date): Promise<boolean>
   /** Appends a raw message to the Drafts folder with the \Draft flag. */
   appendDraft(raw: Buffer): Promise<{ folder: string; uid: number | null }>
   /** Finds one draft by Message-ID or core fallback id, confined to the Drafts folder. */
@@ -245,6 +253,23 @@ function references(raw: Buffer): string | undefined {
   const match = /^references:([^\r\n]*(?:\r\n[ \t][^\r\n]*)*)/im.exec(head)
   const value = match?.[1]?.replace(/\r\n[ \t]+/g, " ").trim()
   return value === undefined || value === "" ? undefined : value
+}
+
+type IdHeader = "message-id" | "references" | "in-reply-to"
+
+/** The message ids a header of a raw message, or of a block of its headers, names, in order. */
+function idsNamed(raw: Buffer, name: IdHeader): string[] {
+  const end = raw.indexOf("\r\n\r\n")
+  const head = raw.subarray(0, end === -1 ? raw.length : end).toString("latin1")
+  const line = new RegExp(
+    `^${name}[ \\t]*:([^\\r\\n]*(?:\\r?\\n[ \\t][^\\r\\n]*)*)`,
+    "gim"
+  )
+  return [...head.matchAll(line)].flatMap(([, value = ""]) =>
+    [...value.matchAll(/<([\x21-\x3b\x3d\x3f-\x7e]+)>/g)].flatMap(
+      ([, id]) => id ?? []
+    )
+  )
 }
 
 /** The value of the first Message-ID line in a header block, unfolded. */
@@ -451,6 +476,98 @@ export function createProtonBridge({
     )
   }
 
+  async function findIn(
+    client: ImapFlow,
+    messageId: string,
+    sha256?: string
+  ): Promise<FoundMessage | undefined> {
+    for (const ref of await candidates(client, messageId)) {
+      const lock = await client.getMailboxLock(ref.folder, { readOnly: true })
+      try {
+        const [message] = await sources(client, ref.folder, [ref.uid])
+        if (message?.source === undefined || message.uid !== ref.uid) continue
+        if (sha256 !== undefined && rawSha256(message.source) !== sha256)
+          continue
+        const envelope = message.envelope
+        return {
+          ...ref,
+          raw: message.source,
+          messageId: envelope?.messageId,
+          references: references(message.source),
+          subject: envelope?.subject,
+          from: envelope?.from ?? [],
+          replyTo: envelope?.replyTo ?? [],
+          to: envelope?.to ?? [],
+          cc: envelope?.cc ?? [],
+        }
+      } finally {
+        lock.release()
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * The Message-IDs of the messages in a folder received after `since` that name one of `ids` in
+   * References or In-Reply-To; undefined for one that has no Message-ID.
+   */
+  async function naming(
+    client: ImapFlow,
+    folder: string,
+    ids: readonly string[],
+    since: Date
+  ): Promise<(string | undefined)[]> {
+    const lock = await client.getMailboxLock(folder, { readOnly: true })
+    try {
+      const uids = new Set<number>()
+      for (const id of new Set(ids))
+        for (const header of ["references", "in-reply-to"]) {
+          const found = await client.search(
+            // IMAP compares days, in a time zone of the server's choosing, so one day more.
+            {
+              since: new Date(since.getTime() - DAY_MS),
+              header: { [header]: id },
+            },
+            { uid: true }
+          )
+          if (!Array.isArray(found))
+            throw new BridgeError(
+              "bridge_error",
+              "Bridge did not answer the search"
+            )
+          for (const uid of found) uids.add(uid)
+        }
+      if (uids.size === 0) return []
+      const fetched = await client.fetchAll(
+        [...uids].join(","),
+        {
+          uid: true,
+          internalDate: true,
+          headers: ["message-id", "references", "in-reply-to"],
+        },
+        { uid: true }
+      )
+      return fetched.flatMap(({ headers, internalDate }) => {
+        const received = new Date(internalDate ?? NaN).getTime()
+        if (headers === undefined || Number.isNaN(received))
+          throw new BridgeError(
+            "bridge_error",
+            "Bridge sent no headers or date"
+          )
+        // HEADER search is a substring match: confirm the exact id.
+        const named = [
+          ...idsNamed(headers, "references"),
+          ...idsNamed(headers, "in-reply-to"),
+        ].some((id) => ids.includes(id))
+        return named && received > since.getTime()
+          ? [idsNamed(headers, "message-id")[0]]
+          : []
+      })
+    } finally {
+      lock.release()
+    }
+  }
+
   return {
     identity: config.username,
 
@@ -598,34 +715,37 @@ export function createProtonBridge({
       withImap(async (client) => (await candidates(client, messageId))[0]),
 
     find: (messageId, sha256) =>
+      withImap((client) => findIn(client, messageId, sha256)),
+
+    // Not a `reading` read: it holds one message, as `find` does, and never a page. Refused as
+    // `busy` while core syncs, it would stop a reply the owner has just approved.
+    threadMoved: (messageId, sha256, since) =>
       withImap(async (client) => {
-        for (const ref of await candidates(client, messageId)) {
-          const lock = await client.getMailboxLock(ref.folder, {
-            readOnly: true,
-          })
-          try {
-            const [message] = await sources(client, ref.folder, [ref.uid])
-            if (message?.source === undefined || message.uid !== ref.uid)
-              continue
-            if (sha256 !== undefined && rawSha256(message.source) !== sha256)
-              continue
-            const envelope = message.envelope
-            return {
-              ...ref,
-              raw: message.source,
-              messageId: envelope?.messageId,
-              references: references(message.source),
-              subject: envelope?.subject,
-              from: envelope?.from ?? [],
-              replyTo: envelope?.replyTo ?? [],
-              to: envelope?.to ?? [],
-              cc: envelope?.cc ?? [],
-            }
-          } finally {
-            lock.release()
-          }
+        const target = await findIn(client, messageId, sha256)
+        if (target === undefined)
+          throw new BridgeError("not_found", "no such message in Bridge")
+        const headers = ["references", "in-reply-to", "message-id"] as const
+        const ids = headers.flatMap((name) =>
+          idsNamed(target.raw, name).slice(0, 1)
+        )
+        const listed = await folders(client)
+        const used = (...uses: string[]) =>
+          listed
+            .filter((entry) => uses.includes(entry.specialUse ?? ""))
+            .map((entry) => entry.path)
+        const left = used("\\Drafts", "\\Trash", "\\Junk")
+        const searched = new Set([...config.searchFolders, ...used("\\Sent")])
+        for (const { path } of listed) {
+          if (!searched.has(path) || left.includes(path)) continue
+          for (const id of await naming(client, path, ids, since))
+            // Proton's All Mail also lists what is in Drafts, Trash and Spam.
+            if (
+              id === undefined ||
+              (await candidates(client, id, left)).length === 0
+            )
+              return true
         }
-        return undefined
+        return false
       }),
 
     appendDraft: (raw) =>
