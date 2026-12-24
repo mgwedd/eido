@@ -2115,7 +2115,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             tryAccess(
               request,
               await accessModel(),
-              ahead.terms(),
+              ahead.sensitiveWords(),
               accessItems.senders,
               signal
             ),

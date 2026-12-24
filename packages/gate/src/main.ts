@@ -1259,7 +1259,8 @@ export async function runGate(
           return workAccess(
             accessState(current).layers,
             policy.sensitivity.terms,
-            mails === undefined ? undefined : { asOf, mails }
+            mails === undefined ? undefined : { asOf, mails },
+            policy.sensitivity.patterns
           )
         },
       })

@@ -21,6 +21,8 @@ import { HIDDEN, MAX_TEXT, withoutSecrets } from "./text"
 
 /** The most people one item may have: what the gate's answer can name (the schema's `maxItems`). */
 const MAX_PEOPLE = 60
+/** The most words their names may hold together: hiding names reads the whole text for each. */
+const MAX_NAME_WORDS = 400
 const MAX_ADDRESS = 254
 const MAX_NAME = 200
 const MAX_WHO = 300
@@ -48,8 +50,16 @@ export interface AccessUnit {
   ref: UnitRef
   /** The documents it is made of. */
   sources: readonly string[]
-  /** Everyone else on it, as mail addresses and phone numbers. */
+  /**
+   * Who it is from, or for mail the owner sent, who it is to; for a text, who it is with. Only whom
+   * eido is sure of, since these may open it.
+   */
   addresses: readonly string[]
+  /**
+   * Everyone else on it but the owner: copied in, named to answer to, in the same group chat, or a
+   * sender nobody can vouch for. Anyone can put them there, so they only close.
+   */
+  others: readonly string[]
   /**
    * The kinds of sender whoever sent it is, by id. Empty for what has no sender, such as a file or
    * a payment; undefined when the index cannot tell.
@@ -62,8 +72,17 @@ export interface AccessUnit {
   about?: string
   /** Its text, with passwords and sign-in codes already hidden. */
   text: string
-  /** How long the whole text is. `text` is only the start of a very long one. */
+  /** How long the whole text is. */
   length: number
+  /** `text` is only the start of a very long one. */
+  cut: boolean
+  /**
+   * An event as its tool gives it, without its notes: its place, or nothing when that is not known.
+   * Set for every event and for nothing else.
+   */
+  place?: string
+  /** The mail an attachment came with. Nobody gets more of the attachment than of the mail. */
+  within?: AccessUnit
   material: MaterialSource
 }
 
@@ -82,7 +101,15 @@ export interface UnitQuery {
   skip?: number
 }
 
+/** An item by where it is stored, without its text. */
+export type StoredUnit = Pick<
+  AccessUnit,
+  "area" | "id" | "version" | "ref" | "sources"
+>
+
 export interface UnitReader {
+  /** The mails of the thread a mail is in, itself among them, newest first. */
+  threadOf: (sha256: string) => StoredUnit[]
   /** The item a document is, or is part of. Undefined when it is gone or nobody can be given it. */
   ofDocument: (sha256: string) => AccessUnit | undefined
   read: (ref: UnitRef) => AccessUnit | undefined
@@ -97,7 +124,18 @@ export interface UnitReader {
   senders: SenderReader
 }
 
-type People = Pick<AccessUnit, "addresses" | "senderKinds" | "names" | "who">
+type People = Pick<
+  AccessUnit,
+  "addresses" | "others" | "senderKinds" | "names" | "who"
+>
+
+/** Nobody sent it: a file, a payment, or what the owner made themselves. */
+const NOBODY: People = {
+  addresses: [],
+  others: [],
+  senderKinds: [],
+  names: [],
+}
 
 type Row = Record<string, unknown>
 
@@ -110,10 +148,27 @@ const SELECT_DOCUMENT = `SELECT d.sha256, d.source, d.source_ref, d.ingested_at,
 
 const DATE = "COALESCE(t.occurred_at, d.ingested_at)"
 
-function safeText(raw: string): Pick<AccessUnit, "text" | "length"> {
+function safeText(raw: string): Pick<AccessUnit, "text" | "length" | "cut"> {
   const text = withoutSecrets(raw)
-  return { text, length: raw.length > MAX_TEXT ? raw.length : text.length }
+  const cut = raw.length > MAX_TEXT
+  return { text, length: cut ? raw.length : text.length, cut }
 }
+
+const tooManyWords = (names: Iterable<string>): boolean =>
+  [...names].join(" ").split(/[^\p{L}\p{N}]+/u).length > MAX_NAME_WORDS
+
+/**
+ * An account's name with its digits said to be the end of a number ("Checking ending 4471"), as the
+ * finder of private numbers knows it. A bank writes them bare, in a row, or after stars or dots.
+ */
+export const accountName = (name: string): string =>
+  name
+    .slice(0, MAX_NAME)
+    .replace(
+      /[\s([{*#.\u2022\u2026-]{0,20}(?:(?<!\p{L})x{1,20}[\s*.-]{0,4}){0,4}(\d{4,})[)\]}]?/giu,
+      " ending $1"
+    )
+    .trim()
 
 /** A name an address may give away ("dana.whitlock@…"), so hiding names hides it too. */
 function addressNames(address: string): string[] {
@@ -177,7 +232,7 @@ export function createUnitReader(
     )
     for (const address of addresses)
       for (const name of addressNames(address)) names.add(name)
-    if (names.size > MAX_PEOPLE) return undefined
+    if (names.size > MAX_PEOPLE || tooManyWords(names)) return undefined
     // Who it is from, or for mail the owner sent, who it is to.
     const from = rows.find(({ role }) => role === "from")
     const sent = from !== undefined && mine.has(from.address)
@@ -189,19 +244,26 @@ export function createUnitReader(
         ? undefined
         : (nameOf(sha256, party.raw, sent ? "waiting" : "owed") ??
           party.address)
+    const author = senders.authorOf(sha256)
+    const opening = new Set(
+      author === undefined
+        ? []
+        : author.own
+          ? others.filter(({ role }) => role === "to").map((one) => one.address)
+          : [author.address]
+    )
     return {
-      addresses,
+      addresses: addresses.filter((address) => opening.has(address)),
+      others: addresses.filter((address) => !opening.has(address)),
       senderKinds: senders.ofMail(sha256),
       names: [...names],
       ...(who === undefined ? {} : { who: who.slice(0, MAX_WHO) }),
     }
   }
 
-  const guests = db.prepare(
-    "SELECT has_attendees FROM calendar_event_facts WHERE sha256 = ?"
+  const eventFacts = db.prepare(
+    "SELECT has_attendees, location FROM calendar_event_facts WHERE sha256 = ?"
   )
-  const mayHaveGuests = (sha256: string): boolean =>
-    guests.get(sha256)?.["has_attendees"] !== 0
 
   function ownId(area: AccessArea, row: Row): string {
     const sha256 = String(row["sha256"])
@@ -231,28 +293,24 @@ export function createUnitReader(
     if (area === undefined) return undefined
     const sha256 = String(row["sha256"])
     const parent = string(row["attachment_of"])
-    let people: People | undefined = {
-      addresses: [],
-      senderKinds: [],
-      names: [],
-    }
-    if (area === "email") {
-      const mail =
-        parent === undefined
-          ? sha256
-          : string(
-              db
-                .prepare(
-                  "SELECT sha256 FROM documents WHERE source_ref = ? AND source = ?"
-                )
-                .get(parent, source)?.["sha256"]
-            )
-      people = mail === undefined ? undefined : mailPeople(mail)
+    let within: AccessUnit | undefined
+    let people: People | undefined = NOBODY
+    if (area === "email" && parent === undefined) people = mailPeople(sha256)
+    else if (area === "email") {
+      const mail = string(
+        db
+          .prepare(
+            "SELECT sha256 FROM documents WHERE source_ref = ? AND source = ?"
+          )
+          .get(parent ?? "", source)?.["sha256"]
+      )
+      within =
+        mail === undefined || mail === sha256 ? undefined : ofDocument(mail)
+      people = within
     }
     if (people === undefined) return undefined
-    // Nobody is named on an event, but one with guests may be anyone's, as in the gate.
-    if (area === "calendar" && mayHaveGuests(sha256))
-      people = { ...people, senderKinds: undefined }
+    const { addresses, others, names, who } = people
+    const event = area === "calendar" ? eventFacts.get(sha256) : undefined
     const about = withoutSecrets(string(row["title"]) ?? "").trim()
     return {
       area,
@@ -260,7 +318,19 @@ export function createUnitReader(
       version: sha256,
       ref: { kind: "document", sha256 },
       sources: [sha256],
-      ...people,
+      addresses,
+      others,
+      // Nobody is named on an event, but one with guests may be anyone's, as in the gate.
+      senderKinds:
+        area === "calendar" && event?.["has_attendees"] !== 0
+          ? undefined
+          : people.senderKinds,
+      names,
+      ...(who === undefined ? {} : { who }),
+      ...(within === undefined ? {} : { within }),
+      ...(area === "calendar"
+        ? { place: withoutSecrets(string(event?.["location"]) ?? "") }
+        : {}),
       when: String(row["occurred_at"] ?? row["ingested_at"]),
       ...(about === "" ? {} : { about: about.slice(0, MAX_ABOUT) }),
       ...safeText(String(row["body"])),
@@ -297,10 +367,10 @@ export function createUnitReader(
         .map((row) => String(row["sender"]))
     )
     if (direct !== undefined) people.add(direct)
-    const addresses = [...people]
+    const everyone = [...people]
     if (
-      addresses.length > MAX_PEOPLE ||
-      addresses.some((address) => address.length > MAX_NAME)
+      everyone.length > MAX_PEOPLE ||
+      everyone.some((address) => address.length > MAX_NAME)
     )
       return undefined
     const sources = rows.map((row) => String(row["sha256"]))
@@ -317,13 +387,15 @@ export function createUnitReader(
       version: sha256Hex(JSON.stringify(sources)),
       ref: { kind: "texts", chat, day },
       sources,
-      addresses,
-      senderKinds: senders.ofChat(chat, addresses),
-      ...(addresses.length === 0
+      // Anyone can start a group with someone the owner opened in it.
+      addresses: direct === undefined ? [] : [direct],
+      others: everyone.filter((address) => address !== direct),
+      senderKinds: senders.ofChat(chat, everyone),
+      ...(everyone.length === 0
         ? {}
-        : { who: addresses.join(", ").slice(0, MAX_WHO) }),
+        : { who: everyone.join(", ").slice(0, MAX_WHO) }),
       names: [
-        ...new Set([...addresses, ...addresses.flatMap(addressNames)]),
+        ...new Set([...everyone, ...everyone.flatMap(addressNames)]),
       ].slice(0, MAX_PEOPLE),
       when: String(last["occurred_at"]),
       ...safeText(text),
@@ -341,7 +413,7 @@ export function createUnitReader(
       string(row["category"]) ?? (cents < 0 ? "Payment" : "Money in")
     const amount = `${(Math.abs(cents) / 100).toFixed(2)} ${String(row["currency"])}`
     const text = withoutSecrets(
-      `${about}: ${amount} ${cents < 0 ? "to" : "from"} ${party}. Account: ${String(row["account"])}.`
+      `${about}: ${amount} ${cents < 0 ? "to" : "from"} ${party}. Account: ${accountName(String(row["account"]))}.`
     )
     return {
       area: "money",
@@ -349,14 +421,13 @@ export function createUnitReader(
       version: sha256Hex(JSON.stringify([text, row["posted_at"]])),
       ref: { kind: "transaction", transaction: String(row["id"]) },
       sources: [],
-      addresses: [],
-      senderKinds: [],
+      ...NOBODY,
       ...(party === "" ? {} : { who: party }),
-      names: [],
       when: String(row["posted_at"]),
       about: about.slice(0, MAX_ABOUT),
       text,
       length: text.length,
+      cut: false,
       material: "document",
     }
   }
@@ -465,7 +536,24 @@ export function createUnitReader(
       .map((row) => ({ kind: "document", sha256: String(row["sha256"]) }))
   }
 
+  const thread = db.prepare(
+    `SELECT d.sha256, d.source, d.source_ref FROM documents d
+     JOIN document_text t ON t.sha256 = d.sha256
+     WHERE d.sha256 = ?1 OR (t.attachment_of IS NULL AND (d.source, t.thread_id) = (
+       SELECT o.source, m.thread_id FROM documents o
+       JOIN document_text m ON m.sha256 = o.sha256 WHERE o.sha256 = ?1))
+     ORDER BY t.occurred_at DESC, d.sha256`
+  )
+
   return {
+    threadOf: (sha256) =>
+      thread.all(sha256).map((row) => ({
+        area: "email",
+        id: firstVersion(String(row["source"]), String(row["source_ref"])),
+        version: String(row["sha256"]),
+        ref: { kind: "document", sha256: String(row["sha256"]) },
+        sources: [String(row["sha256"])],
+      })),
     senders,
     ofDocument,
     read,

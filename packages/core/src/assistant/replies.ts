@@ -36,13 +36,13 @@ function subjectOf(title: string | null): string | null {
 }
 
 /**
- * The open replies owed and waited on, read from core's obligation index. `sensitive` says what the
- * model on the Mac judged of the mail each thread's reply is about, for the gate to go by.
+ * The open replies owed and waited on, read from core's obligation index. `sensitive` says whether
+ * the thread a mail is in is about a sensitive subject (`access/look.ts`).
  */
 export function replyTracking(
   db: DatabaseSync,
   now: Date,
-  sensitive: (sha256: string) => boolean
+  sensitive: (mail: string) => boolean
 ): GateAssistantReplyTracking {
   const rows = db
     .prepare(

@@ -97,11 +97,12 @@ function sourcesProblem(
   let cap: number | undefined
   const now = access().layers
   for (const source of used) {
-    const { area, id, addresses, matches, sensitive, senderKinds } = source
+    const { area, id, partOf, matches, sensitive } = source
     const level = decideItem(now, party, {
       area,
       id,
-      facts: factsOf(addresses, senderKinds),
+      ...(partOf === undefined ? {} : { partOf }),
+      facts: factsOf(source),
       matches,
     })
     const zone = seeZone(level.see)

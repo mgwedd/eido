@@ -417,6 +417,7 @@ export {
   accessRulesProblem,
   areaThing,
   decide,
+  groupAreas,
   groupThing,
   itemThing,
   joinReading,
@@ -428,15 +429,20 @@ export {
 export type {
   AccessChange,
   AccessDecision,
-  AccessMatch,
   AccessPlace,
   AccessThing,
 } from "./access/decide"
 export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
-export { TOPIC_UNJUDGED, groupsOf, matchEntry } from "./access/groups"
-export type { AccessFacts } from "./access/groups"
+export {
+  TOPIC_UNJUDGED,
+  groupsOf,
+  lacksCountryCode,
+  matchEntry,
+} from "./access/groups"
+export type { AccessFacts, AccessMatch } from "./access/groups"
 export {
   findPrivate,
+  flaggedText,
   foldText,
   holdsPassword,
   maskText,

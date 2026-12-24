@@ -25,3 +25,10 @@ export function cutToWords(text: string, cap: number): string {
   if (space <= 0) return whole.slice(0, cap).replace(/[\uD800-\uDBFF]$/u, "")
   return head.slice(0, space).trimEnd()
 }
+
+/**
+ * Lets whatever else waits run first. Reading and hiding an item are synchronous, and anyone can
+ * send one that takes long, so this stands before each item and each step of one.
+ */
+export const breathe = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve))

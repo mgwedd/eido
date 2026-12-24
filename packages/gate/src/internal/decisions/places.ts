@@ -3,7 +3,6 @@ import {
   confirmFor,
   decide,
   groupsOf,
-  joinReading,
   KIND_ACCESS,
 } from "@eido/schemas"
 import type {
@@ -44,9 +43,6 @@ export type StepRules = {
 
 const lower = (a: AccessAct, b: AccessAct): AccessAct => (a < b ? a : b)
 
-/** `name+tag@` reaches the same mailbox as `name@`. */
-const withoutTag = (address: string): string => address.replace(/\+[^@]*@/, "@")
-
 /** Nobody sent it: it is the owner's own, so no rule about a sender speaks of it. */
 export const NOBODY: AccessFacts = { senderKinds: [] }
 
@@ -57,35 +53,24 @@ export function decideItem(
   item: {
     area: AccessArea
     id?: string
+    /** The item it is a part of, as an attachment is of its mail. */
+    partOf?: string
     facts?: AccessFacts
     matches?: AccessTopicMatches
   }
 ): AccessDecision {
-  const { area, id } = item
+  const { area, id, partOf } = item
   const facts = item.facts ?? (area === "todos" ? NOBODY : {})
-  const at = (place: AccessFacts) =>
-    decide(
-      layers,
-      {
-        area,
-        groups: groupsOf(layers, place, item.matches),
-        ...(id === undefined ? {} : { item: id }),
-      },
-      party
-    )
-  const exact = at(facts)
-  const addresses = facts.addresses ?? []
-  const untagged = addresses.map(withoutTag)
-  if (untagged.every((address, index) => address === addresses[index]))
-    return exact
-  // A line for the plain address holds for the tagged one, but only to take access away.
-  const plain = at({ ...facts, addresses: [...addresses, ...untagged] })
-  return {
-    ...joinReading(exact, plain),
-    act: lower(exact.act, plain.act),
-    readFrom: plain.see < exact.see ? plain.readFrom : exact.readFrom,
-    actFrom: plain.act < exact.act ? plain.actFrom : exact.actFrom,
-  }
+  return decide(
+    layers,
+    {
+      area,
+      groups: groupsOf(layers, facts, item.matches),
+      ...(id === undefined ? {} : { item: id }),
+      ...(partOf === undefined ? {} : { partOf }),
+    },
+    party
+  )
 }
 
 /** Every topic judged as not matching: what the rules say with the topics left out. */

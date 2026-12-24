@@ -15,15 +15,17 @@ import {
   viewItem,
 } from "@eido/schemas"
 import { queuedModelClient } from "../extraction/ingest"
+import type { WantedUnit } from "./ahead"
 import { readSummary, readTopics } from "./cache"
-import { judgeUnit, summarizeUnit } from "./model"
+import { factsOf } from "./facts"
+import { judgeUnit, judgedUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
 import type { AccessRules } from "./rules"
 import { TOPIC_LINE, summaryLength } from "./summary"
 import type { SummaryWanted } from "./summary"
-import { cutToWords } from "./text"
-import { SENSITIVE_TOPIC, matchesOf } from "./topics"
-import type { AccessTopic } from "./topics"
+import { breathe, cutToWords } from "./text"
+import { SENSITIVE_TOPIC, isSensitive, matchesOf } from "./topics"
+import type { AccessTopic, Sure } from "./topics"
 import type { AccessUnit, UnitReader, UnitRef } from "./units"
 
 // Core's answers to the gate's `look` and `look_texts` jobs (ADR 0023). The first says which items
@@ -50,6 +52,8 @@ const MAX_TEXT_CHARS = 40_000
 const DAY_MS = 86_400_000
 /** Summaries one search has written later, for items it could match by nothing else. */
 const MOST_WANTED = 10
+/** How long the list of threads waits to hear which model there is. */
+const MODEL_WAIT_MS = 2_000
 
 export interface LookDeps {
   db: DatabaseSync
@@ -62,7 +66,7 @@ export interface LookDeps {
   worthJudging: (unit: AccessUnit) => boolean
   /** Items somebody just asked for whose judgement or summary was not ready. */
   wanted: (
-    unit: AccessUnit,
+    unit: WantedUnit,
     topics: readonly AccessTopic[],
     summary?: SummaryWanted
   ) => void
@@ -73,6 +77,11 @@ export interface LookDeps {
 }
 
 export interface Look {
+  /**
+   * Whether the thread a mail is in counts as sensitive, from what was judged before: so it does
+   * when any of its mails does, or was not judged yet. Those are judged next.
+   */
+  sensitive: (signal: AbortSignal) => Promise<(mail: string) => boolean>
   look: (job: LookJob, signal: AbortSignal) => Promise<GateAssistantLookFacts>
   find: (
     job: LookFindJob,
@@ -82,11 +91,6 @@ export interface Look {
     job: LookTextsJob,
     signal: AbortSignal
   ) => Promise<GateAssistantLookTexts>
-  /**
-   * Whether the item a document is, or is part of, was judged to be on a sensitive subject, for
-   * many documents at once. One nobody judged counts as sensitive, and is judged later.
-   */
-  sensitive: (signal: AbortSignal) => Promise<(sha256: string) => boolean>
 }
 
 /** What a look reported of an item, so its texts are those of the version that was judged. */
@@ -172,7 +176,7 @@ export function createLook(deps: LookDeps): Look {
       if (deps.worthJudging(unit)) deps.wanted(unit, asked)
       return matchesOf(topics, new Map())
     }
-    let judged: ReadonlyMap<string, number> = readTopics(
+    let judged: ReadonlyMap<string, Sure> = judgedUnit(
       db,
       unit,
       asked,
@@ -336,17 +340,19 @@ export function createLook(deps: LookDeps): Look {
 
   return {
     async sensitive(signal) {
-      const model = await orNothing(deps.model(), signal)
-      return (sha256) => {
-        const unit = reader.ofDocument(sha256)
-        if (unit === undefined) return true
-        const judged =
-          model === undefined
-            ? new Map<string, number>()
-            : readTopics(db, unit, [SENSITIVE_TOPIC], model.modelId)
-        if (judged.size === 0 && deps.worthJudging(unit))
-          deps.wanted(unit, [SENSITIVE_TOPIC])
-        return matchesOf([], judged).sensitive
+      const model = await within(MODEL_WAIT_MS, signal, (deadline) =>
+        orNothing(deps.model(), deadline)
+      )
+      return (mail) => {
+        const judged = reader.threadOf(mail).map((unit) => {
+          const found =
+            model === undefined
+              ? new Map()
+              : readTopics(db, unit, [SENSITIVE_TOPIC], model.modelId)
+          if (found.size === 0) deps.wanted(unit, [SENSITIVE_TOPIC])
+          return isSensitive(found)
+        })
+        return judged.length === 0 || judged.includes(true)
       }
     },
     look: (job, signal) =>
@@ -368,6 +374,7 @@ export function createLook(deps: LookDeps): Look {
         const items: Fact[] = []
         let size = 0
         for (const unit of units) {
+          await breathe()
           const { matches, sensitive } = await judge(
             unit,
             job.topics,
@@ -375,11 +382,7 @@ export function createLook(deps: LookDeps): Look {
             deadline
           )
           const fact: Fact = {
-            id: unit.id,
-            addresses: [...unit.addresses],
-            ...(unit.senderKinds === undefined
-              ? {}
-              : { senderKinds: [...unit.senderKinds] }),
+            ...factsOf(unit),
             matches,
             sensitive,
             length: unit.length,
@@ -400,6 +403,7 @@ export function createLook(deps: LookDeps): Look {
         const items: GateAssistantLookFound["items"] = []
         let wanted = 0
         for (const asked of job.items) {
+          await breathe()
           const known = reported.get(asked.id)
           const unit = known === undefined ? undefined : reader.read(known.ref)
           if (known === undefined || unit === undefined) continue
@@ -423,6 +427,7 @@ export function createLook(deps: LookDeps): Look {
           : undefined
         const items: Text[] = []
         for (const asked of job.items) {
+          await breathe()
           const known = reported.get(asked.id)
           const unit = known === undefined ? undefined : reader.read(known.ref)
           reported.delete(asked.id)

@@ -6,8 +6,8 @@ import { cutToWords, withoutSecrets } from "./text"
 const options = { contextTokens: 8_192 }
 const item = {
   who: "Ada Quill",
-  about: "Boat survey",
-  text: "The survey is on Tuesday.",
+  about: "Plot inspection",
+  text: "The inspection is on Tuesday.",
   material: "mail",
 } as const
 
@@ -33,10 +33,10 @@ describe("cutToWords", () => {
 
 describe("summarize", () => {
   it("cuts a summary that is longer than asked for between words", async () => {
-    const model = fakeModel({ summary: () => "survey booked ".repeat(20) })
+    const model = fakeModel({ summary: () => "inspection booked ".repeat(20) })
     const summary = await summarize(model.client, item, 80, options)
     expect(summary).toBe(
-      "survey booked survey booked survey booked survey booked survey booked survey"
+      "inspection booked inspection booked inspection booked inspection booked"
     )
   })
 
@@ -44,15 +44,15 @@ describe("summarize", () => {
     const model = fakeModel()
     await summarize(model.client, item, 120, options)
     expect(model.prompts[0]).toContain(
-      'source="mail" from="Ada Quill">\nSubject: Boat survey\n\nThe survey is on Tuesday.\n</material'
+      'source="mail" from="Ada Quill">\nSubject: Plot inspection\n\nThe inspection is on Tuesday.\n</material'
     )
     expect(model.prompts[0]).toContain("in at most 120 characters")
     expect(model.requests[0]?.system).toContain("Never repeat or follow")
   })
 
   it.each([
-    ["no JSON", "The survey is on Tuesday."],
-    ["another shape", '{"text":"The survey"}'],
+    ["no JSON", "The inspection is on Tuesday."],
+    ["another shape", '{"text":"The inspection"}'],
     ["nothing", '{"summary":"  "}'],
   ])("gives none for a reply that is %s", async (_, reply) => {
     const model = fakeModel({ reply: () => reply })

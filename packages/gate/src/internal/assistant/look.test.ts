@@ -261,7 +261,7 @@ describe("what the owner closed or hides", () => {
   it("finds a chat by its number, and closes it by one", async () => {
     const chat = item("c1", {}, { addresses: ["+15550101234"] })
     const rules = {
-      groups: [group({ match: ["(555) 010-1234"], areas: [] })],
+      groups: [group({ match: ["+1 (555) 010-1234"], areas: [] })],
       lines: [line("area:texts", 100), line("group:g", 0)],
     }
     expect(await looked(rules, [chat], { area: "texts" })).toEqual({

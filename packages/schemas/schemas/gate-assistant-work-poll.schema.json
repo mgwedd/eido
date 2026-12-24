@@ -262,6 +262,16 @@
             "additionalProperties": false
           }
         },
+        "patterns": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "description": "The owner's patterns for sensitive text, beside their words, so the test bench can check a to-do or an event as the tools do."
+        },
         "unasked": {
           "title": "GateAssistantUnaskedMail",
           "description": "The mails eido sent without the owner's passkey, so core never takes one of them in the sent folder as proof that the owner wrote to someone. Without this, or for a mail that core stored after `asOf`, core cannot tell and counts nobody as written to.",
