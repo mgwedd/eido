@@ -305,6 +305,21 @@ export function parseTodoRow(raw: string): GateThingsTodoItem {
   }
 }
 
+/** The cells of a to-do's row, in the order the scripts write them. */
+const TODO_CELLS = 11
+
+/**
+ * Whether the answer about one to-do is one whole row. The scripts pass a title or notes on as they
+ * are, so text that holds a separator makes more cells or more rows, and then no cell can be trusted
+ * to be the one it stands for.
+ */
+export function isWholeTodoRow(raw: string): boolean {
+  return (
+    !raw.includes(RECORD_SEPARATOR) &&
+    raw.split(FIELD_SEPARATOR).length === TODO_CELLS
+  )
+}
+
 export function parseTodoList(raw: string): GateThingsTodoList {
   const trimmed = raw.trim()
   if (!trimmed) return { items: [] }

@@ -104,6 +104,18 @@ describe("describeTransition", () => {
       "Stopped, because it no longer matched what was shown",
     ],
     [
+      "rejected",
+      "system",
+      "todo_completed",
+      "Already done in Things, so eido let it go",
+    ],
+    [
+      "rejected",
+      "system",
+      "reminder_completed",
+      "Already done in Apple Reminders, so eido let it go",
+    ],
+    [
       "executed",
       "approver",
       "owner_resolved_happened",

@@ -24,16 +24,18 @@ import { createAppleRunner } from "./internal/apple/runner"
 import type { AppleHelperConfig } from "./internal/apple/runner"
 import { eventKitAgentConfig } from "./internal/apple/helper-agent-config"
 import type { EventKitAgentConfig } from "./internal/apple/helper-agent-config"
-import { appleProbe, createAppleReads } from "./internal/apple/apple-adapter"
+import {
+  appleProbe,
+  createAppleReads,
+  watchReminders,
+} from "./internal/apple/apple-adapter"
 import {
   APPLE_WRITERS,
   createAppleTransport,
 } from "./internal/apple/apple-writers"
-import {
-  createThingsReads,
-  thingsProbe,
-} from "./internal/things/things-adapter"
+import { thingsProbe } from "./internal/things/things-adapter"
 import { thingsRunner } from "./internal/things/runner"
+import { watchThings } from "./internal/things/things-settled"
 import { createSessionBridge } from "./internal/session-bridge/client"
 import { sessionBridgeConfig } from "./internal/session-bridge/config"
 import { messagesReaderConfig } from "./internal/messages/config"
@@ -1036,8 +1038,14 @@ export async function runGate(
       config.appleHelper,
       appleBridge === undefined ? {} : { bridge: appleBridge }
     )
-    const apple = createAppleReads(appleRunner)
-    const things = createThingsReads(thingsRunner(sessionBridge))
+    const apple = watchReminders(createAppleReads(appleRunner), {
+      db,
+      now: () => now().getTime(),
+    })
+    const things = watchThings(thingsRunner(sessionBridge), {
+      db,
+      now: () => now().getTime(),
+    })
     const messages =
       config.messagesReader === undefined
         ? undefined
