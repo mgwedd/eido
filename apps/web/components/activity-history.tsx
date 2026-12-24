@@ -1,70 +1,72 @@
 "use client"
 
-import { ArrowLeft, History, WifiOff } from "lucide-react"
 import * as React from "react"
 import Link from "next/link"
 
-import { Button } from "@eido/ui/components/button"
-import { TraceIcon, TraceLine } from "@eido/ui/components/trace"
-import { HistoryRowsSkeleton } from "@/components/skeletons"
-import { OutcomeLine } from "@/components/trace-lines"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { ReadProblem } from "@/components/day-section"
+import { DeedRow } from "@/components/deed-row"
 import {
+  ExecOutcomeSection,
+  useNotRun,
+} from "@/components/exec-outcome-section"
+import { HistoryRowsSkeleton } from "@/components/skeletons"
+import { useThingTitle } from "@/components/things/context"
+import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import { useRead } from "@/hooks/use-read"
+import { useThingsTodos } from "@/hooks/use-things-todos"
+import {
+  entryName,
+  entryTitle,
   formatTimestamp,
+  intentIdOf,
+  latestDeeds,
+  loadAudit,
   loadHistory,
+  type AuditEntry,
   type HistoryEntry,
   type HistoryLoad,
 } from "@/lib/activity"
+import { thingHref } from "@/lib/things"
 
 type HistoryState =
   { status: "loading" } | Exclude<HistoryLoad, { status: "unauthenticated" }>
 
-function useHistory(intentId: string) {
-  const [state, setState] = React.useState<HistoryState>({ status: "loading" })
-  const [attempt, setAttempt] = React.useState(0)
-  React.useEffect(() => {
-    const controller = new AbortController()
-    void loadHistory(intentId, controller.signal).then((next) => {
-      if (controller.signal.aborted) return
-      if (next.status === "unauthenticated") {
-        window.location.replace(
-          expiredUnlockUrl(window.location.pathname + window.location.search)
-        )
-        return
-      }
-      setState(next)
-    })
-    return () => controller.abort()
-  }, [intentId, attempt])
-  const retry = React.useCallback(() => {
-    setState({ status: "loading" })
-    setAttempt((n) => n + 1)
-  }, [])
-  return { state, retry }
+const STEP: Readonly<Record<HistoryEntry["to"], { text: string; mark: Mark }>> =
+  {
+    proposed: { text: "Asked for", mark: "so" },
+    pending: { text: "Waited for you", mark: "so" },
+    approved: { text: "Approved", mark: "so" },
+    rejected: { text: "Turned down", mark: "past" },
+    executed: { text: "Done", mark: "so" },
+    failed: { text: "Did not go through", mark: "stopped" },
+  }
+
+/** Who took a step, in words; the gate's own name for them stays in the record. */
+const BY: Readonly<Record<HistoryEntry["actor"], string>> = {
+  "data-plane": "eido",
+  policy: "your rules",
+  approver: "you",
+  owner: "you",
+  executor: "eido's gate",
+  system: "eido's gate",
+  gate: "eido's gate",
 }
 
-function HistoryRow({ entry }: { entry: HistoryEntry }) {
+function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {
+  const { text, mark } = STEP[entry.to]
   return (
-    <li className="flex min-h-11 border-b py-2">
-      <TraceLine className="items-start">
-        <TraceIcon className="mt-0.5">
-          <History />
-        </TraceIcon>
-        <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-foreground">
-            <span className="font-mono">{entry.from ?? "start"}</span>
-            <span aria-label=" to "> → </span>
-            <span className="font-mono">{entry.to}</span>
-            <span className="text-muted-foreground"> · {entry.actor}</span>
-          </span>
-          <time dateTime={entry.at} className="font-mono text-xs tabular-nums">
-            {formatTimestamp(entry.at)}
-          </time>
-          {entry.reason ? (
-            <span className="text-xs break-words">Reason: {entry.reason}</span>
-          ) : null}
-        </span>
-      </TraceLine>
+    <li>
+      <ThingRow
+        mark={<Dot mark={last && entry.to === "pending" ? "waits" : mark} />}
+        title={last && entry.to === "pending" ? "Waits for you" : text}
+        detail={
+          <>
+            {`By ${BY[entry.actor]}, `}
+            <time dateTime={entry.at}>{formatTimestamp(entry.at)}</time>
+            {entry.reason ? `. Reason: ${entry.reason}` : ""}
+          </>
+        }
+      />
     </li>
   )
 }
@@ -80,73 +82,112 @@ function HistoryBody({
     return (
       <>
         <p role="status" className="sr-only">
-          Loading history…
+          Loading every step…
         </p>
         <HistoryRowsSkeleton />
       </>
     )
   if (state.status === "error" || state.status === "offline")
     return (
-      <>
-        {state.status === "offline" ? (
-          <OutcomeLine role="status" icon={<WifiOff />}>
-            Offline. History is not stored on this device.
-          </OutcomeLine>
-        ) : (
-          <OutcomeLine role="alert">
-            Could not read this intent&apos;s history.
-          </OutcomeLine>
-        )}
-        <Button
-          variant="outline"
-          onClick={onRetry}
-          className="min-h-11 self-start"
-        >
-          Retry
-        </Button>
-      </>
+      <ReadProblem
+        text={
+          state.status === "offline"
+            ? "Offline. The steps are not kept on this device."
+            : "Couldn't load the steps."
+        }
+        onRetry={onRetry}
+      />
     )
   if (state.entries.length === 0)
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        No history recorded
+        No steps recorded.
       </p>
     )
   return (
     <>
       <p role="status" className="sr-only">
         {state.entries.length === 1
-          ? "1 history entry"
-          : `${state.entries.length} history entries`}
+          ? "1 step"
+          : `${String(state.entries.length)} steps`}
       </p>
-      <ol aria-label="Intent history, oldest first" className="flex flex-col">
+      <ol
+        aria-label="Every step, oldest first"
+        className="flex flex-col divide-y"
+      >
         {state.entries.map((entry, index) => (
-          <HistoryRow key={`${entry.at}-${index}`} entry={entry} />
+          <StepRow
+            key={`${entry.at}-${String(index)}`}
+            entry={entry}
+            last={index === state.entries.length - 1}
+          />
         ))}
       </ol>
     </>
   )
 }
 
+const loadRecent = (signal: AbortSignal) =>
+  loadAudit(signal, { view: "actions" })
+const NONE: AuditEntry[] = []
+
+/** One change: what it was, what can still be done about it, and every step it took. */
 function ActivityHistory({ intentId }: { intentId: string }) {
-  const { state, retry } = useHistory(intentId)
+  const load = React.useCallback(
+    (signal: AbortSignal) => loadHistory(intentId, signal),
+    [intentId]
+  )
+  const history = useRead(load)
+  // The record names the change and says whether it can be undone; its steps do not.
+  const recent = useRead(loadRecent)
+  const own =
+    recent.state.status === "ready"
+      ? recent.state.entries.filter((entry) => intentIdOf(entry) === intentId)
+      : NONE
+  const { refresh: readSteps } = history
+  const { refresh: readRecord } = recent
+  const settled = React.useCallback(() => {
+    readSteps()
+    readRecord()
+  }, [readSteps, readRecord])
+  const notRun = useNotRun(settled)
+  const deed = (["you", "auto", "gate"] as const).flatMap((actor) =>
+    latestDeeds(
+      own,
+      actor,
+      notRun.rows.map(({ id }) => id)
+    )
+  )[0]
+  const todos = useThingsTodos(own)
+  const named = own.find((entry) => entryName(entry, todos) !== undefined)
+  useThingTitle(
+    (named === undefined ? undefined : entryName(named, todos)) ??
+      (deed === undefined ? null : entryTitle(deed))
+  )
   return (
-    <>
-      <header className="flex flex-col gap-1">
-        <Link
-          href="/activity"
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft aria-hidden className="size-4" />
-          Back to Activity
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">Intent history</h1>
-        <p className="font-mono text-xs break-all text-muted-foreground">
-          {intentId}
-        </p>
-      </header>
-      <HistoryBody state={state} onRetry={retry} />
-    </>
+    <div className="flex flex-col gap-4">
+      <ExecOutcomeSection
+        state={notRun}
+        intentId={intentId}
+        startOpen
+        quiet={notRun.lookup === "checking"}
+      />
+      {deed === undefined ? null : (
+        <ThingRows>
+          <DeedRow entry={deed} todos={todos} onUndoSettled={settled} />
+        </ThingRows>
+      )}
+      <HistoryBody state={history.state} onRetry={history.retry} />
+      <p className="font-mono text-xs break-all text-muted-foreground">
+        {intentId}
+      </p>
+      <Link
+        href={thingHref("done")}
+        className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-4"
+      >
+        What eido did
+      </Link>
+    </div>
   )
 }
 

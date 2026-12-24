@@ -84,21 +84,16 @@ export function notRunSummary(items: readonly NotRunItem[]): {
   }
 }
 
-/** The "Did not run" section of Activity. */
-export const NOT_RUN_ANCHOR = "did-not-run"
+/** The gate stopped it because its content was no longer what the owner approved. */
+export const isAltered = (item: { code?: string }): boolean =>
+  item.code === "hash_mismatch"
 
-/** One line per outcome where the reply gives no reason; the Activity list says more (`not-run-copy.ts`). */
+/** One line per outcome where the reply gives no reason; the list of what did not run says more (`not-run-copy.ts`). */
 export const OUTCOME_TEXT: Readonly<Record<NotRun, string>> = {
   refused: "The gate refused it. Nothing was sent.",
   failed: "It did not go through. Activity says why and what to do.",
   unknown:
     "Eido can't tell whether this went through. Check the service it was sent to. Eido won't send it again.",
-}
-
-export const OUTCOME_LABEL: Readonly<Record<NotRun, string>> = {
-  refused: "Refused",
-  failed: "Failed",
-  unknown: "Unknown",
 }
 
 /** The Queue banner after approving, by what the decision reply said happened. */
@@ -139,7 +134,7 @@ export const RETRY_FAILURE_TEXT: Readonly<Record<RetryFailure, string>> = {
   error: "The gate could not run the retry. Reload to see where it stands.",
 }
 
-export const SENT_TEXT = "Sent. Moved to Done."
+export const SENT_TEXT = "It went through."
 
 export type RetryOutcome =
   | { status: "answered"; execution: ExecutionOutcome }

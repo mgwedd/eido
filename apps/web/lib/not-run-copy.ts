@@ -1,14 +1,16 @@
 import { displayName } from "@/lib/connectors"
 import {
-  OUTCOME_LABEL,
   canSettle,
+  isAltered,
   sendsEmail,
   type NotRun,
   type NotRunItem,
 } from "@/lib/exec-outcome"
+import { thingHref } from "@/lib/things"
 
 /** What the "Did not run" list says about one write: what happened and the next step. */
 export type NotRunCopy = {
+  /** How it ended, in a few words. */
   label: string
   text: string
   /** Where the step is done, when the web app has the page for it. */
@@ -17,10 +19,10 @@ export type NotRunCopy = {
   canSettle: boolean
 }
 
-const CONNECTORS = { href: "/connectors", label: "Open connectors" }
-const FOLDERS = { href: "/settings/folders/edit", label: "Allowed folders" }
+const CONNECTORS = { href: thingHref("connections"), label: "Connections" }
+const FOLDERS = { href: thingHref("folders"), label: "Allowed folders" }
 const CONVERSATIONS = {
-  href: "/admin/connectors/messages",
+  href: thingHref("messages"),
   label: "Allowed conversations",
 }
 
@@ -40,19 +42,19 @@ const REASONS: Readonly<Record<string, (place: string) => Reason>> = {
     text: "Your Mac was signed out, so nothing was sent. Sign in, then retry.",
   }),
   connector_unavailable: (place) => ({
-    text: `${place} was off or paused, so nothing was sent. Check it under Connectors, then retry.`,
+    text: `${place} was off or paused, so nothing was sent. Check it under Connections, then retry.`,
     link: CONNECTORS,
   }),
   connector_misconfigured: (place) => ({
-    text: `${place} is not fully set up on your Mac, so nothing was sent. Check it under Connectors, then retry.`,
+    text: `${place} is not fully set up on your Mac, so nothing was sent. Check it under Connections, then retry.`,
     link: CONNECTORS,
   }),
   unknown_writer: (place) => ({
-    text: `Eido is not set up to do this with ${place}. Nothing was sent. Check it under Connectors, then retry.`,
+    text: `Eido is not set up to do this with ${place}. Nothing was sent. Check it under Connections, then retry.`,
     link: CONNECTORS,
   }),
   file_helper_unavailable: () => ({
-    text: "Changing files is not set up on your Mac. Nothing changed. Check Local folders under Connectors, then retry.",
+    text: "Changing files is not set up on your Mac. Nothing changed. Check Local folders under Connections, then retry.",
     link: CONNECTORS,
   }),
   root_not_allowed: () => ({
@@ -155,7 +157,7 @@ export function notRunCopy(
     const closed = !canSettle(item)
     const email = sendsEmail(item.kind)
     return {
-      label: OUTCOME_LABEL.unknown,
+      label: "May not have gone through",
       text: closed
         ? `This may have gone through, but Eido could not record it. Check ${email ? `Sent in ${place}` : place}. Eido won't send it again.`
         : email
@@ -169,8 +171,13 @@ export function notRunCopy(
       ? REASONS[item.code]?.(place)
       : undefined
   return {
-    label:
-      item.code === "not_started" ? "Not run" : OUTCOME_LABEL[item.outcome],
+    label: isAltered(item)
+      ? "Blocked, it had been altered"
+      : item.code === "not_started"
+        ? "Approved, but it never ran"
+        : item.outcome === "refused"
+          ? "Not allowed to run"
+          : "Did not go through",
     ...(reason ?? { text: OTHERWISE[item.outcome](place) }),
     canSettle: false,
   }
