@@ -4,7 +4,7 @@ import Foundation
 /// memory, inside the app. It opens no connection, and leaving the demo drops it.
 ///
 /// It exists so that someone without a Mac, an App Store reviewer included, can try every screen.
-/// It is reached only from "Try the demo" on the setup screen and says so on every screen.
+/// It is reached only from "Try the demo" on the first screen and says so on every screen.
 final class DemoServer: HTTPTransport, @unchecked Sendable {
     /// `.invalid` never resolves, so even a request that escaped the demo could reach nothing.
     static let origin = ServerOrigin(host: "demo.eido.invalid")

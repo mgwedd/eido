@@ -5,7 +5,7 @@ A native SwiftUI app (iOS 18 and later, no third-party dependencies). It holds a
 What is in this version:
 
 - Enrolment with the one-time code from the Mac, and the recovery key screen for the gate's first device.
-- Recovery with the recovery key, from the enrolment screen, when no enrolled device can make a code (see Recovery).
+- Recovery with the recovery key, from the first screen, when no enrolled device can make a code (see Recovery).
 - Unlock with Face ID. Every signature asks for a fresh Face ID match. "Lock eido" holds: only Face ID opens the app again (see Session).
 - Typed Ask: send a question, watch the answer being written (`Accept: text/event-stream` on `POST /api/core/ask`), read the checked answer with its citations, search coverage and counts, and search past conversations. What a search found shows before the first word. Stop ends the question on the Mac too (`POST /api/core/ask/stop`, by the `askId` it was sent with) and leaves it in the chat, since a change it asked for may have been made by then. When no clear answer comes back, the app says that it may have gone through and opens What eido did. "Try again" is offered only when nothing can have changed, and sends the same `askId`. Where eido names one of its own cards in an answer, the name opens that card; nothing else in an answer is a link.
 - A chat reply (`route: "chat"` on the answer, for a greeting, thanks or a general question) shows only its text: core searched nothing, so there are no sources, counts or coverage line, and none is read out. An answer with any other route, no route, or a route this app does not know shows them as before.
@@ -14,7 +14,7 @@ What is in this version:
 - Approvals: a proposal is shown in full, as the message, event or change it is, and is approved with Face ID, turned down, or edited. Up to ten of your own plans can be approved together, with one Face ID or, where a tap is enough for each, with one tap (see Approving).
 - Your day, bills and dates, replies you owe, documents, transactions, past chats, what eido did (with undo, try again and settle), the text cleaner, connections, profile, devices, alerts and recovery are cards too.
 - Setup, updates and health: the guided setup, installing a new version of eido on the Mac with Face ID, and what is wrong with its one next step, all in the Mac's own words (see Setup, updates and health).
-- The demo: "Try the demo" on the setup screen opens the whole app on made-up data, answered inside the app by `Demo/DemoServer.swift`. It connects to nothing, says it is a demo on the chat, and drops its data when you leave.
+- The demo: "Try the demo" on the first screen opens the whole app on made-up data, answered inside the app by `Demo/DemoServer.swift`. It connects to nothing, says it is a demo on the chat, and drops its data when you leave.
 - Push notifications: the app registers with APNs, tells the gate its token, and opens the matching card when you tap a notification.
 - Follow-up proposals: an answer that carries follow-ups lists each with its label. "Propose this change" sends the intent to core (`POST /api/core/intents`), which decides whether it needs approval; the app then shows where it went and opens it: the approval, or the entry in What eido did. Proposing never approves.
 - Requests: a question that asks for a change comes back with what was proposed, or with the one thing core has to know first, such as which list. The pick goes with your words to `POST /api/core/proposals`, with `spoken: true` when you said them. A request that came to nothing can be kept as a to-do in your own words.
@@ -49,7 +49,7 @@ DEVELOPMENT_TEAM = ABCDE12345
 ## First run
 
 1. On the Mac, make a one-time code in the web app.
-2. Open Eido on the iPhone, enter the server address (the https address on your tailnet, port included, for example `https://eido.example.ts.net:8443`) and the code, and tap Enrol with Face ID.
+2. Open Eido on the iPhone, tap Set up with your Mac, enter the server address (the https address on your tailnet, port included, for example `https://eido.example.ts.net:8443`) and the code, and tap Set up with Face ID.
 3. The first device of a gate shows the recovery key once. Store it, then continue.
 
 The server address must be exactly the origin the web app is served from. The gate compares it, port included, in every signed message.
@@ -58,10 +58,10 @@ The server address must be exactly the origin the web app is served from. The ga
 
 For a lost or replaced iPhone when no other device is enrolled. Voice and a passphrase never unlock anything; recovery only enrols a new Secure Enclave key.
 
-1. On the enrolment screen tap Recover with your recovery key, enter the server address and the recovery key, and tap Start recovery (`POST /api/gate/passkey/recover/start`). The gate starts a 24-hour delay and pushes a `recovery_started` alert to the enrolled devices.
+1. On the first screen tap Lost your devices? Recover, enter the server address and the recovery key, and tap Start recovery (`POST /api/gate/passkey/recover/start`). The gate starts a 24-hour delay and pushes a `recovery_started` alert to the enrolled devices.
 2. The screen shows when the recovery started, when it is ready and when it ends (`GET /api/gate/passkey/status`). If the app is closed, enter the same address and key again: a recovery already pending is picked up, not restarted.
 3. To cancel, use another enrolled device or the web Admin page. This screen cannot cancel; when it next checks the status (Check status, or on returning to the app) it says the recovery is no longer pending.
-4. After the delay and before the window ends, tap Complete recovery with Face ID. The app makes a new Secure Enclave key, signs an `eido.device.create` envelope over the challenge from `POST /api/gate/passkey/recover/options`, and posts it with the key to `POST /api/gate/passkey/recover/complete` as `deviceRegistration`. The gate consumes the recovery key, stores the device key, starts the session and returns a new recovery key in one transaction. The new key is shown once, as at first enrolment.
+4. After the delay and before the window ends, tap Finish recovery with Face ID. The app makes a new Secure Enclave key, signs an `eido.device.create` envelope over the challenge from `POST /api/gate/passkey/recover/options`, and posts it with the key to `POST /api/gate/passkey/recover/complete` as `deviceRegistration`. The gate consumes the recovery key, stores the device key, starts the session and returns a new recovery key in one transaction. The new key is shown once, as at first enrolment.
 
 The gate answers every refusal (wrong, used or replaced key, too early, too late, cancelled) with the same 403, and the app says so in one message. A Face ID cancel or a refusal deletes the key the app just made.
 
