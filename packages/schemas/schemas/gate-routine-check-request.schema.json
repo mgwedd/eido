@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutineCheckRequest",
+  "description": "Body of POST /routines/check on the gate's data-plane listener: what would become of one step if it ran now. Nothing is stored and nothing runs.",
+  "type": "object",
+  "properties": {
+    "routine": {
+      "$ref": "gate-routine.schema.json"
+    },
+    "slot": {
+      "$ref": "gate-routine-slot.schema.json"
+    },
+    "step": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4,
+      "description": "The step's place in the routine, from 0."
+    },
+    "intent": {
+      "type": "object"
+    }
+  },
+  "required": ["routine", "slot", "step"],
+  "additionalProperties": false
+}

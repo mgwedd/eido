@@ -1,4 +1,4 @@
-import { addDays, localParts } from "../brief/local-time"
+import { addDays, localParts } from "@eido/schemas"
 
 const MINUTE_MS = 60_000
 

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutineCheck",
+  "description": "What would become of a step: it would run, wait for the owner, or not run, and the change as it would be.",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "type": "string",
+      "enum": ["runs", "waits", "not_run"]
+    },
+    "confirm": {
+      "type": "string",
+      "enum": ["tap", "passkey"]
+    },
+    "why": {
+      "$ref": "routine-why.schema.json"
+    },
+    "intent": {
+      "type": "object"
+    }
+  },
+  "required": ["outcome"],
+  "additionalProperties": false
+}

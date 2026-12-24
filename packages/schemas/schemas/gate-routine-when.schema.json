@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutineWhen",
+  "description": "What starts a routine: a time that repeats, mail that arrives, or a bill that comes due. Times are the owner's local time, in the time zone of their profile. A time routine runs at most once on one local date.",
+  "oneOf": [
+    {
+      "title": "GateRoutineTime",
+      "type": "object",
+      "properties": {
+        "type": { "const": "time" },
+        "time": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "repeat": {
+          "oneOf": [
+            {
+              "title": "GateRoutineWeekly",
+              "description": "On these days of the week, 1 is Monday; all seven is every day. `step` 2 is every other week, counted from the week of `from`.",
+              "type": "object",
+              "properties": {
+                "every": { "const": "week" },
+                "days": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 7,
+                  "items": { "type": "integer", "minimum": 1, "maximum": 7 }
+                },
+                "step": { "type": "integer", "minimum": 1, "maximum": 12 }
+              },
+              "required": ["every", "days", "step"],
+              "additionalProperties": false
+            },
+            {
+              "title": "GateRoutineMonthly",
+              "description": "On this day of the month, or the last day of a month that is shorter. `step` 3 is every third month, counted from the month of `from`.",
+              "type": "object",
+              "properties": {
+                "every": { "const": "month" },
+                "day": { "type": "integer", "minimum": 1, "maximum": 31 },
+                "step": { "type": "integer", "minimum": 1, "maximum": 12 }
+              },
+              "required": ["every", "day", "step"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "from": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "The first date it may run on, and what a step above 1 counts from."
+        },
+        "missed": {
+          "type": "string",
+          "enum": ["once", "skip"],
+          "description": "What becomes of runs whose time passed while the Mac was asleep or off: one run when it wakes, or none."
+        }
+      },
+      "required": ["type", "time", "repeat", "missed"],
+      "additionalProperties": false
+    },
+    {
+      "title": "GateRoutineMail",
+      "description": "Each mail that arrives from these people, or that answers something the owner sent, or both.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "mail" },
+        "people": { "$ref": "gate-routine-people.schema.json" },
+        "answers": {
+          "type": "boolean",
+          "description": "Only a mail that answers one the owner sent."
+        }
+      },
+      "required": ["type", "answers"],
+      "additionalProperties": false
+    },
+    {
+      "title": "GateRoutineBill",
+      "description": "Each open bill, this many days before it is due.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "bill" },
+        "daysBefore": { "type": "integer", "minimum": 0, "maximum": 60 },
+        "time": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        }
+      },
+      "required": ["type", "daysBefore", "time"],
+      "additionalProperties": false
+    }
+  ]
+}

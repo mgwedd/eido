@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutineProposal",
+  "description": "What became of one change a routine proposed. No payload.",
+  "type": "object",
+  "properties": {
+    "routineId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "slot": {
+      "$ref": "gate-routine-slot.schema.json"
+    },
+    "step": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4,
+      "description": "The step's place in the routine, from 0."
+    },
+    "intentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "state": {
+      "$ref": "gate-intent-state.schema.json"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40
+    }
+  },
+  "required": ["routineId", "slot", "step", "intentId", "kind", "state", "at"],
+  "additionalProperties": false
+}

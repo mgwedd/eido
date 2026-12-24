@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { generateBrief } from "./generate"
-import { localParts, parseTime } from "./local-time"
+import { localParts, parseTime } from "@eido/schemas"
 import { getBrief } from "./store"
 import type { BriefConfig } from "./types"
 

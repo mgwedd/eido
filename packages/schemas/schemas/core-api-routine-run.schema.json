@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiRoutineRun",
+  "description": "One run of a routine. `skipped`: its time passed while the Mac was asleep or off, and the routine says to leave those out.",
+  "type": "object",
+  "properties": {
+    "slot": {
+      "$ref": "gate-routine-slot.schema.json"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40
+    },
+    "state": {
+      "type": "string",
+      "enum": ["running", "done", "skipped"]
+    },
+    "late": {
+      "type": "boolean",
+      "description": "It ran after its time, because the Mac was asleep or off."
+    },
+    "steps": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "title": "CoreApiRoutineRunStep",
+        "type": "object",
+        "properties": {
+          "do": {
+            "type": "string",
+            "enum": ["brief", "ask", "write", "email", "todo"]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["done", "proposed", "nothing", "not_run"],
+            "description": "`nothing`: it ran and found or wrote nothing."
+          },
+          "why": {
+            "$ref": "routine-why.schema.json"
+          },
+          "answer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "documentIds": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        },
+        "required": ["do", "outcome"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["slot", "at", "state", "steps"],
+  "additionalProperties": false
+}

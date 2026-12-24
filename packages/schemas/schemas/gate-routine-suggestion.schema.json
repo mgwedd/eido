@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutineSuggestion",
+  "description": "A routine a remote assistant proposed. It does nothing until the owner turns it on.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40
+    },
+    "routine": {
+      "$ref": "gate-routine.schema.json"
+    }
+  },
+  "required": ["id", "at", "routine"],
+  "additionalProperties": false
+}

@@ -294,6 +294,32 @@ export {
   validateStackModelRequest,
   validateStackSettings,
   validateStackSettingsWrite,
+  validateCoreApiRoutineDraft,
+  validateCoreApiRoutineDraftRequest,
+  validateCoreApiRoutineRun,
+  validateCoreApiRoutineTry,
+  validateCoreApiRoutineTryRequest,
+  validateCoreApiRoutines,
+  validateGateIntentRoutine,
+  validateGateRoutine,
+  validateGateRoutineAlertRequest,
+  validateGateRoutineCheck,
+  validateGateRoutineCheckRequest,
+  validateGateRoutineInForce,
+  validateGateRoutineList,
+  validateGateRoutinePeople,
+  validateGateRoutineProposal,
+  validateGateRoutineProposeRequest,
+  validateGateRoutineSlot,
+  validateGateRoutineStep,
+  validateGateRoutineSuggestion,
+  validateGateRoutineSuggestionAnswer,
+  validateGateRoutineWhen,
+  validateGateRoutinesCompletion,
+  validateGateRoutinesPrepared,
+  validateGateRoutinesValue,
+  validateGateRoutinesView,
+  validateRoutineWhy,
 } from "./generated/validators"
 export { validateConnectorManifest } from "./manifest"
 export { manifestFacts } from "./manifest-facts"
@@ -479,3 +505,41 @@ export {
 export type { RuleBlank, RulePart } from "./access/words"
 export { accessOffers, takeOffers } from "./access/review"
 export type { AccessOffer } from "./access/review"
+export {
+  addDays,
+  daysBetween,
+  isCalendarDate,
+  localInstant,
+  localParts,
+  parseTime,
+} from "./local-time"
+export type { LocalParts } from "./local-time"
+export {
+  BRIEF_ROUTINE,
+  FIRST_ROUTINES,
+  fromPeople,
+  onlyStops,
+  routineProblem,
+  routinesProblem,
+} from "./routines/model"
+export { blanksProblem, dateInWords, fillBlanks } from "./routines/blanks"
+export type { BlankFacts } from "./routines/blanks"
+export {
+  endedBy,
+  lastRun,
+  nextRun,
+  parseSlot,
+  routineSlot,
+  runsOn,
+} from "./routines/schedule"
+export type { RoutineRun } from "./routines/schedule"
+export {
+  ROUTINE_WHY_WORDS,
+  endsInWords,
+  ordinal,
+  routineSentence,
+  stepInWords,
+  timeInWords,
+  whenInWords,
+} from "./routines/words"
+export type { RoutineBlank, RoutinePart } from "./routines/words"

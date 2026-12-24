@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutineList",
+  "description": "Response of GET /routines on the gate's data-plane listener: the routines in force. The built-in morning brief alone when the owner has signed none, and also while the stored ones cannot be verified.",
+  "type": "object",
+  "properties": {
+    "routines": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "$ref": "gate-routine-in-force.schema.json"
+      }
+    }
+  },
+  "required": ["routines"],
+  "additionalProperties": false
+}

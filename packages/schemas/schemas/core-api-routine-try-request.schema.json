@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiRoutineTryRequest",
+  "description": "Body of POST /routines/try: does the reading of a routine once and says what each change would be. Nothing is proposed, sent or kept.",
+  "type": "object",
+  "properties": {
+    "routine": {
+      "$ref": "gate-routine.schema.json"
+    }
+  },
+  "required": ["routine"],
+  "additionalProperties": false
+}

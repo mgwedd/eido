@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RoutineWhy",
+  "description": "Why a step of a routine did not run: the access rules, a connection that is off, no account to send from, no model, a routine that was changed or stopped meanwhile, too many runs in a day, or something that went wrong.",
+  "type": "string",
+  "enum": [
+    "rules",
+    "connection",
+    "account",
+    "model",
+    "stopped",
+    "limit",
+    "failed"
+  ]
+}

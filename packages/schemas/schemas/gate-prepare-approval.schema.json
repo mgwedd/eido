@@ -76,6 +76,9 @@
     },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
+    },
+    "routine": {
+      "$ref": "gate-intent-routine.schema.json"
     }
   },
   "required": [

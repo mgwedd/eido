@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutinesView",
+  "description": "Response of GET /routines on the phone listener. `verified` is false when the stored routines failed verification; then only the built-in brief runs.",
+  "type": "object",
+  "properties": {
+    "verified": {
+      "type": "boolean"
+    },
+    "hash": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The hash of the routines in force. A change names it, and is refused when it is no longer current."
+    },
+    "routines": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "$ref": "gate-routine-in-force.schema.json"
+      }
+    },
+    "suggested": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "$ref": "gate-routine-suggestion.schema.json"
+      }
+    },
+    "proposals": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "$ref": "gate-routine-proposal.schema.json"
+      }
+    }
+  },
+  "required": ["verified", "hash", "routines", "suggested", "proposals"],
+  "additionalProperties": false
+}

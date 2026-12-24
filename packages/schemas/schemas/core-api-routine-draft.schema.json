@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiRoutineDraft",
+  "description": "The routine a sentence comes to, for the owner to check, change and turn on. Without `routine` the sentence does not say one.",
+  "type": "object",
+  "properties": {
+    "routine": {
+      "$ref": "gate-routine.schema.json"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}
