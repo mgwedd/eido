@@ -267,7 +267,6 @@ export {
   validateCoreApiSimpleFinAccountList,
   validateCoreApiSimpleFinAssignmentRequest,
   validateCoreApiConfirmExtractionRequest,
-  validateCoreApiConfirmExtractionResponse,
   validateCoreApiConfirmCardRequest,
   validateCoreApiConfirmCardResponse,
   validateCoreApiObligationList,
