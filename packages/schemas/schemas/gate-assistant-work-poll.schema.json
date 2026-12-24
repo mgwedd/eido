@@ -89,27 +89,12 @@
                     "type": "array",
                     "maxItems": 300,
                     "items": {
-                      "title": "AccessTopic",
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 40
-                        },
-                        "name": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 80
-                        },
-                        "about": {
-                          "type": "string",
-                          "maxLength": 300
-                        }
-                      },
-                      "required": ["id", "name", "about"],
-                      "additionalProperties": false
+                      "$ref": "access-topic.schema.json"
                     }
+                  },
+                  "owed": {
+                    "type": "boolean",
+                    "description": "Only conversations somebody waits for the owner's reply in. For email and texts."
                   }
                 },
                 "required": ["kind", "area", "days", "limit", "topics"],
@@ -160,6 +145,77 @@
                   }
                 },
                 "required": ["kind", "items"],
+                "additionalProperties": false
+              },
+              {
+                "title": "GateAssistantChangesJob",
+                "description": "Which items changed since a place in core's own list of changes, as facts only (#1477). `feed` names that list: when it is another one, core starts afresh, as it does for an area with no `after`.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "changes"
+                  },
+                  "feed": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  },
+                  "areas": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "items": {
+                      "title": "GateAssistantChangesFrom",
+                      "type": "object",
+                      "properties": {
+                        "area": {
+                          "type": "string",
+                          "enum": ["email", "texts", "money", "docs", "todos"]
+                        },
+                        "after": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "window": {
+                          "$ref": "gate-assistant-changes-window.schema.json"
+                        }
+                      },
+                      "required": ["area"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 150,
+                    "description": "The most items for each area."
+                  },
+                  "topics": {
+                    "type": "array",
+                    "maxItems": 300,
+                    "items": {
+                      "$ref": "access-topic.schema.json"
+                    }
+                  }
+                },
+                "required": ["kind", "areas", "days", "limit", "topics"],
+                "additionalProperties": false
+              },
+              {
+                "title": "GateAssistantSourcesJob",
+                "description": "How far core has read each source (#1477). No content.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "sources"
+                  }
+                },
+                "required": ["kind"],
                 "additionalProperties": false
               }
             ]

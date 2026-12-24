@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A subject the owner named in their access rules, as core judges items by it.",
+  "title": "AccessTopic",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "about": {
+      "type": "string",
+      "maxLength": 300
+    }
+  },
+  "required": ["id", "name", "about"],
+  "additionalProperties": false
+}
