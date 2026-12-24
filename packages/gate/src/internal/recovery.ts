@@ -421,27 +421,29 @@ export function cancelRecovery(
   now: Clock
 ): string {
   const at = now()
-  return atomically(db, () => {
-    const pending = pendingRecovery(db, at)
-    if (pending === undefined) throw new Error("no recovery is pending")
-    return withControlApproval(
-      db,
-      "policy.set",
-      RECOVERY_KEY_TARGET,
-      payloadHash(cancelPayload(pending.id)),
-      authorization,
-      () => {
-        db.prepare("UPDATE recoveries SET cancelled_at = ? WHERE id = ?").run(
-          at.toISOString(),
-          pending.id
-        )
-        const seq = audit(db, "approver", "recovery.cancelled", {
-          outcome: "cancelled",
-          key_id: pending.keyId,
-          recovery_id: pending.id,
-        })
-        return { result: issueRecoveryKey(db, now), auditSeq: seq }
-      }
-    )
-  })
+  const pending = pendingRecovery(db, at)
+  if (pending === undefined) throw new Error("no recovery is pending")
+  // The signed change opens its own transaction: the control checkpoint refuses to start inside
+  // another one. The pending recovery is checked again there, before anything is written.
+  return withControlApproval(
+    db,
+    "policy.set",
+    RECOVERY_KEY_TARGET,
+    payloadHash(cancelPayload(pending.id)),
+    authorization,
+    () => {
+      if (pendingRecovery(db, at)?.id !== pending.id)
+        throw new Error("no recovery is pending")
+      db.prepare("UPDATE recoveries SET cancelled_at = ? WHERE id = ?").run(
+        at.toISOString(),
+        pending.id
+      )
+      const seq = audit(db, "approver", "recovery.cancelled", {
+        outcome: "cancelled",
+        key_id: pending.keyId,
+        recovery_id: pending.id,
+      })
+      return { result: issueRecoveryKey(db, now), auditSeq: seq }
+    }
+  )
 }
