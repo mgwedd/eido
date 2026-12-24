@@ -1,51 +1,63 @@
 import SwiftUI
 
+/// What the search in past chats found.
 struct SearchView: View {
-    @State var search: SearchModel
-    let core: CoreClient
-    @Environment(\.dismiss) private var dismiss
+    let search: SearchModel
+    /// The names of the chats that are known, by id.
+    let titles: [String: String]
+    let open: (String) -> Void
 
     var body: some View {
-        NavigationStack {
-            content
-                .navigationTitle("Search conversations")
-                .navigationBarTitleDisplayMode(.inline)
-                .searchable(text: $search.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search past answers")
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
-                }
-        }
-    }
-
-    @ViewBuilder
-    private var content: some View {
         switch search.state {
         case .idle:
-            ContentUnavailableView("Search past conversations", systemImage: "magnifyingglass")
+            EmptyView()
         case .loading:
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            WaitNote()
         case .empty:
-            ContentUnavailableView.search(text: search.query)
+            EmptyNote(text: "No past chat matches.")
         case .failed(let offline):
-            VStack(spacing: 12) {
-                Text(offline ? "Search needs a connection to the Mac." : "Search failed. Try again.")
-                    .foregroundStyle(Palette.stopped)
-                Button("Retry", action: search.retry)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProblemNote(
+                text: offline ? LoadProblem.offline.message : "The search did not work.",
+                action: ("Try again", { search.retry() }))
         case .results(let hits):
-            List(hits, id: \.snippet) { hit in
-                NavigationLink {
-                    ConversationView(conversationId: hit.conversationId, core: core)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(AskPresentation.highlighted(snippet: hit.snippet))
-                        Text(hit.kind == .digest ? "Summary" : "Message")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+            ThingRows {
+                ForEach(hits.indices, id: \.self) { index in
+                    HitRow(hit: hits[index], title: titles[hits[index].conversationId], open: open)
                 }
             }
         }
+    }
+}
+
+private struct HitRow: View {
+    let hit: ConversationSearchResponse.Hit
+    let title: String?
+    let open: (String) -> Void
+
+    private var caption: String {
+        [title, hit.kind == .digest ? "Summary" : nil].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        Button { open(hit.conversationId) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(AskPresentation.highlighted(snippet: hit.snippet)).foregroundStyle(Palette.ink)
+                    if !caption.isEmpty {
+                        Text(verbatim: caption).font(.subheadline).foregroundStyle(Palette.muted)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 8)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
