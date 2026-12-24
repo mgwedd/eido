@@ -318,7 +318,7 @@ function GooglePanel({
       {full && readClient?.clientIdConfigured === true ? (
         <>
           <ThingRow
-            title="Read-only client"
+            title="Read-only sign-in"
             detail={
               (readClient.credentialStored ?? setUp)
                 ? "Signed in"
@@ -422,10 +422,7 @@ function ProtonPanel(props: PanelProps) {
         </CredentialField>
       ) : null}
       {connection.connectors.some(invitationsWait) ? (
-        <p className="text-sm">
-          Invitations wait while Bridge is paused. They are sent when it
-          recovers.
-        </p>
+        <p className="text-sm">Invitations are sent once Bridge recovers.</p>
       ) : null}
       <Review {...props} />
       <Question {...props} />

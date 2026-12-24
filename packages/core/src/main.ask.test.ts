@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CoreApi } from "./api/index"
 import { ingestBatch } from "./index/ingest"
 import { startStubModelServer } from "./inference/stub-server"
+import { fakeGate } from "./propose/propose.test-support"
 import type { StubModelServer, StubReply } from "./inference/stub-server"
 import { dataPlaneConfig, runDataPlane, serveDataPlane } from "./main"
 import type { DataPlane } from "./main"
@@ -24,9 +25,13 @@ let dir: string
 let model: StubModelServer
 let plane: DataPlane
 let api: CoreApi
+/** What the plane's gate is asked to store, and what happens as it is asked. */
+let proposals: ReturnType<typeof fakeGate>["proposals"]
+let onProposal: () => Promise<void>
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "eido-core-ask-"))
+  onProposal = () => Promise.resolve()
 })
 
 afterEach(async () => {
@@ -52,7 +57,20 @@ async function serve(
     EIDO_LLAMA_PORT: new URL(model.url).port,
   }
   const config = dataPlaneConfig(env)
-  plane = { ...runDataPlane(config, env), freshen }
+  const running = runDataPlane(config, env)
+  const gate = fakeGate()
+  proposals = gate.proposals
+  plane = {
+    ...running,
+    freshen,
+    gate: {
+      ...running.gate,
+      propose: async (proposal) => {
+        await onProposal()
+        return gate.propose(proposal)
+      },
+    },
+  }
   plane.db
     .prepare(
       "INSERT INTO entities (id, kind, name, tag, created_at) VALUES (?, 'personal', ?, 'ME', ?)"
@@ -155,6 +173,50 @@ describe("a question over the data plane", () => {
     const events = log.mock.calls.map(([event]) => event)
     expect(events).not.toContain("inference.fallback_local")
     expect(events).not.toContain("request.failed")
+  }, 30_000)
+
+  it("stopped once a change reached the gate, stores the answer that says so and sends it", async () => {
+    const todo = (title: string) => ({
+      kind: "things.add_todo",
+      args: { title },
+    })
+    await serve([
+      JSON.stringify({ route: "propose" }),
+      JSON.stringify({
+        result: "intents",
+        intents: [todo("Buy milk"), todo("Buy bread")],
+      }),
+    ])
+    onProposal = async () => {
+      expect((await post("/ask/stop", { askId: ID })).status).toBe(204)
+    }
+    const question = "Add a to-do to buy milk and one to buy bread"
+    const response = await post("/ask", { question, askId: ID }, STREAM)
+    const text = await response.text()
+    const answer = "Proposed 1 change for your approval: things.add_todo."
+    expect(text).toContain("event: final")
+    expect(text).toContain(answer)
+    expect(proposals).toHaveLength(1)
+    expect(turns()).toEqual([
+      ["user", question],
+      ["assistant", answer],
+    ])
+  }, 30_000)
+
+  it("stopped before a change reaches the gate, proposes and stores nothing", async () => {
+    let writing: () => void = () => undefined
+    const started = new Promise<void>((resolve) => (writing = resolve))
+    await serve([
+      JSON.stringify({ route: "propose" }),
+      { deltas: ['{"result"'], hang: true, onFirstChunk: () => writing() },
+    ])
+    const question = "Add a to-do to buy milk"
+    const response = await post("/ask", { question, askId: ID }, STREAM)
+    await started
+    await post("/ask/stop", { askId: ID })
+    expect(await response.text()).not.toContain("event: final")
+    expect(proposals).toEqual([])
+    expect(turns()).toEqual([["user", question]])
   }, 30_000)
 
   it("answers small talk and chat while Things is still being read", async () => {

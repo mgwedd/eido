@@ -198,10 +198,8 @@ function PendingBanner({
   return (
     <Alert role="status">
       <Info aria-hidden />
-      <AlertTitle>A change is waiting for {yourLabel(label)}</AlertTitle>
-      <AlertDescription>
-        {text}. Nothing changes until you sign.
-      </AlertDescription>
+      <AlertTitle>Waiting for {yourLabel(label)}</AlertTitle>
+      <AlertDescription>{text}</AlertDescription>
       <AlertAction>
         <Button className="min-h-11" onClick={onReview}>
           Review change
@@ -369,8 +367,8 @@ function MessagesPickerBody({
           actionLabel="Check again"
           onAction={onRetry}
         >
-          The Messages reader cannot open the Messages database. Grant it on the
-          Mac in System Settings › Privacy &amp; Security.
+          Grant it to the Messages reader on the Mac, in System Settings ›
+          Privacy &amp; Security.
         </ReaderAlert>
       )
     case "unreachable":

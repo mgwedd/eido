@@ -32,9 +32,11 @@ beforeEach(() => {
     withAskThreads((input, init) =>
       input === "/api/gate/approvals"
         ? Promise.resolve(Response.json({ intents: queued }))
-        : typeof input === "string" && input.startsWith("/api/core/mail/")
-          ? Promise.resolve(Response.json({ signals: [] }))
-          : asks(input, init)
+        : input === "/api/gate/access"
+          ? Promise.resolve(new Response(null, { status: 503 }))
+          : typeof input === "string" && input.startsWith("/api/core/mail/")
+            ? Promise.resolve(Response.json({ signals: [] }))
+            : asks(input, init)
     )
   )
   container = document.createElement("div")
@@ -269,13 +271,61 @@ describe("a request that core needs a choice for", () => {
       "Which calendar should this event go on?"
     )
     expect(container.textContent).not.toContain("Nothing was proposed")
+    act(() => box().focus())
     await press("Work")
+    // It opened by itself, so what is typed next still goes to the box.
+    expect(document.activeElement).toBe(box())
     expect(asks.mock.calls[1]?.[1]?.body).toBe(
       '{"text":"Lunch with Cleo on Friday","picks":{"appleCalendar":"cal-work"}}'
     )
     expect(card("waiting").textContent).toContain(
       'waiting {"intent":"intent-approval-1"}'
     )
+  })
+
+  test("what opens with an answer leaves the keyboard alone, and it goes back to the box", async () => {
+    asks.mockResolvedValueOnce(
+      Response.json({
+        ...answered,
+        route: "propose",
+        followUps: [],
+        citations: [],
+        proposalResult: proposedOne,
+      })
+    )
+    await mount()
+    await send("Remind me to buy paper")
+    expect(cards()).toEqual(["day", "waiting"])
+    expect(card("waiting").contains(document.activeElement)).toBe(false)
+    expect(document.activeElement).toBe(box())
+  })
+
+  test("a change that reached the gate before Cancel is shown, and its words leave the box", async () => {
+    let answer: (response: Response) => void = () => undefined
+    asks.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        answer = resolve
+      })
+    )
+    await mount()
+    await send("Remind me to buy paper")
+    await press("Cancel")
+    expect(box().value).toBe("Remind me to buy paper")
+    expect(cards()).toEqual(["day"])
+    await act(async () => {
+      answer(
+        Response.json({
+          ...answered,
+          route: "propose",
+          followUps: [],
+          citations: [],
+          proposalResult: proposedOne,
+        })
+      )
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(cards()).toEqual(["day", "waiting"])
+    expect(box().value).toBe("")
   })
 
   test.each([
@@ -624,14 +674,15 @@ describe("a tapped alert with the chat open", () => {
   test("opens its card", async () => {
     const post = worker()
     await mount()
-    await post({ type: "eido:open", kind: "done" })
+    await post({ type: "eido:open", search: "?open=done&run=run-1&x=1" })
     expect(cards()).toEqual(["day", "done"])
+    expect(card("done").textContent).toContain('done {"run":"run-1"}')
   })
 
   test.each([
-    { type: "eido:open", kind: "nonsense" },
+    { type: "eido:open", search: "?open=nonsense" },
     { type: "eido:open" },
-    { type: "other", kind: "done" },
+    { type: "other", search: "?open=done" },
     "eido:refresh",
     null,
   ])("%j opens nothing", async (data) => {

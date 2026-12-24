@@ -1,4 +1,4 @@
-import { CORE_ROLE_REFRESH_PATH } from "@/lib/auth/core-role"
+import { CORE_ROLE_REFRESH_PATH } from "@/lib/auth/core-role-path"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   newTraceId,

@@ -126,9 +126,15 @@ async function render(edit: Edit) {
   await settle()
 }
 
-async function press(key: string, target: HTMLElement = document.body) {
+/** On the card, where a click on it leaves the focus, unless a field is named. */
+async function press(key: string, target?: HTMLElement) {
+  if (
+    target === undefined &&
+    document.querySelector('[role="dialog"]') === null
+  )
+    act(() => document.querySelector<HTMLElement>("article")?.focus())
   act(() => {
-    target.dispatchEvent(
+    ;(target ?? document.activeElement ?? document.body).dispatchEvent(
       new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
     )
   })
@@ -194,6 +200,9 @@ const fieldValue = (label: string) => {
   )?.value
 }
 
+const RENAME = { newName: "lease.pdf", path: "scan.pdf", root: "Papers" }
+const DRAFT = { body: "Text", subject: "Hi", to: ["a@example.invalid"] }
+
 describe("Edit before approving", () => {
   test("Edit opens the editor with the card's values", async () => {
     await render(OK)
@@ -253,6 +262,55 @@ describe("Edit before approving", () => {
     expect(dialog()).toBeNull()
   })
 
+  test.each([
+    // An edited file name takes the passkey, and a draft in the owner's own mail does not.
+    ["file.rename", RENAME, true, "passkey"],
+    ["file.rename", RENAME, false, null],
+    ["email.draft", DRAFT, false, "tap"],
+  ] as const)(
+    "%s %j, edited with a passkey here (%s), is approved by %s",
+    async (kind, args, enrolled, strength) => {
+      const payload = JSON.stringify({ args, kind })
+      const answers: Record<string, unknown> = {
+        approvals: { intents: [{ ...intent, kind }] },
+        status: { enrolled, revoked: false, sessionExpiresAt: null },
+        nonce: {
+          ...editedPrepared,
+          intentId: "intent-a",
+          kind,
+          payload,
+          payloadHash: createHash("sha256").update(payload).digest("hex"),
+        },
+      }
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((url: string) => {
+          const answer = answers[url.split("/").at(-1) ?? ""]
+          return Promise.resolve(
+            answer === undefined
+              ? new Response(null, { status: 500 })
+              : Response.json(answer)
+          )
+        })
+      )
+      const root = createRoot(
+        document.body.appendChild(document.createElement("div"))
+      )
+      roots.push(root)
+      act(() => root.render(<QueueView />))
+      await settle()
+      // The change as it is takes a tap, so it can be approved either way.
+      expect(
+        document
+          .querySelector("article [data-strength]")
+          ?.getAttribute("data-strength")
+      ).toBe("tap")
+      await press("e")
+      expect(editButton()?.disabled).toBe(strength === null)
+      expect(submitButton()?.dataset["strength"] ?? null).toBe(strength)
+    }
+  )
+
   test("a changed field is marked and Cancel discards the change", async () => {
     await render(OK)
     await press("e")
@@ -294,7 +352,7 @@ describe("Edit before approving", () => {
     await press("e")
     await press("r")
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
-    expect(dialog()?.textContent).not.toContain("Why? You can skip this.")
+    expect(dialog()?.textContent).not.toContain("Why?")
   })
 
   test("Approve stays off until a value changes", async () => {
@@ -347,7 +405,7 @@ describe("Edit before approving", () => {
     await submit()
     expect(signApproval).not.toHaveBeenCalled()
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
-      "This change moves the request to a different approval tier, so it was not saved. Turn it down and ask again instead."
+      "This edit needs another kind of approval, so it was not saved. Turn it down and ask again."
     )
     expect(fieldValue("To")).toBe("someone@other.invalid")
     expect(submitButton()?.hasAttribute("disabled")).toBe(false)
@@ -363,7 +421,7 @@ describe("Edit before approving", () => {
     await submit()
     expect(signApproval).not.toHaveBeenCalled()
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
-      "You cannot edit this request."
+      "You can’t edit this one."
     )
     expect(submitButton()?.hasAttribute("disabled")).toBe(true)
     expect(
@@ -387,7 +445,7 @@ describe("Edit before approving", () => {
     expect(signApproval).not.toHaveBeenCalled()
     const alert = dialog()?.querySelector('[role="alert"]')
     expect(alert?.querySelector('[data-slot="alert-title"]')?.textContent).toBe(
-      "The gate could not accept these changes."
+      "Eido could not accept this edit."
     )
     expect(
       alert?.querySelector('[data-slot="alert-description"]')?.textContent
@@ -401,7 +459,7 @@ describe("Edit before approving", () => {
     await submit()
     expect(signApproval).not.toHaveBeenCalled()
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
-      "The gate is not reachable. Your changes are kept."
+      "No connection to your Mac. Your edit is kept."
     )
     expect(fieldValue("Subject")).toBe("Quote 2")
     act(() => {
@@ -453,14 +511,14 @@ describe("Edit before approving", () => {
   test("a passkey failure that is not a cancel shows the gate's reason on the saved edit", async () => {
     signApproval.mockResolvedValue({
       ok: false,
-      error: { code: "network", message: "The gate could not be reached." },
+      error: { code: "network", message: "No connection to your Mac." },
     })
     await render(OK)
     await press("e")
     await type("Subject", "Quote 2")
     await submit()
     expect(document.querySelector('[role="status"]')?.textContent).toBe(
-      "The gate could not be reached."
+      "No connection to your Mac."
     )
     expect(document.activeElement?.id).toBe("card-intent-b")
   })

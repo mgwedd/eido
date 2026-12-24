@@ -114,6 +114,9 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     expect(nothingDecided(path, "9:c:d")).toBe(true)
     log(10, "mail.read.state.changed")
     expect(nothingDecided(path, "9:c:d")).toBe(false)
+    // An alert eido sent by itself follows changes that were made.
+    log(11, "changes.many")
+    expect(nothingDecided(path, "10:c:d")).toBe(false)
   })
 
   it("comes back as it was, whatever the new version did and left behind", () => {

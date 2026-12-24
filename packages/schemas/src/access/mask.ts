@@ -75,22 +75,66 @@ export function sensitiveText(
   )
 }
 
+/**
+ * Whether a short text, such as the title of an event or a to-do, counts as sensitive by the
+ * owner's own words and patterns, which need no model. The tools that list those go by this alone.
+ */
+export function flaggedText(
+  text: string,
+  by: { patterns: readonly string[]; terms: MaskOptions["terms"] }
+): boolean {
+  if (text === "") return false
+  const forms = [text, foldText(text)]
+  return (
+    by.patterns.some((source) => {
+      try {
+        const pattern = new RegExp(source, "i")
+        return forms.some((form) => pattern.test(form))
+      } catch {
+        // A malformed pattern of the owner's finds nothing.
+        return false
+      }
+    }) || sensitiveText(text, by.terms)
+  )
+}
+
 const NUMBERS: readonly RegExp[] = [
   /\b(?:account|acct|card|policy|case|booking|order|invoice|reference|ref|confirmation|member|membership|routing|iban|passport|licen[cs]e|vin|tracking|ending(?: in)?)\b(?:\s+(?:number|no\.?|id|code|ending(?: in)?|#))?\s*(?:[:#]\s*)?[A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}(?:[ ][A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}){0,8}/giu,
   /\b[A-Z]{2}\d{2}[ ]?(?:[A-Z0-9]{4}[ ]?){2,7}[A-Z0-9]{0,4}\b/g,
   /(?<![\d$\u20AC\u00A3\u00A5.,])\d(?:[ .-]?\d){7,}(?![\d,])/g,
   /(?<![\d$\u20AC\u00A3\u00A5.,])\d{5,}(?![\d,])/g,
   /\b(?=[A-Z0-9-]{0,40}\d)(?=[A-Z0-9-]{0,40}[A-Z])[A-Z0-9][A-Z0-9-]{4,40}\b/g,
+  // The end of a card or account number, as a bank shows it: VISA *4471, ...4471, xx-4471.
+  /(?:[*\u2022\u00B7]{1,20}|(?<!\.)\.{2,20}|(?<![\p{L}\p{N}])x{1,20})[ -]?\d{4,6}(?![\d*])/giu,
+  /\b(?:visa|mastercard|amex|maestro)\s{1,3}\d{4}\b/giu,
 ]
+
+/** A name someone goes by online. Not a place or a time after an "at" sign: "@home". */
+const HANDLE =
+  /(?<![\p{L}\p{N}.@/])@(?!(?:home|work|school|noon|midnight|the|my|our|your)\b)\p{L}[\p{L}\p{N}_.-]{0,39}[\p{L}\p{N}_]/giu
 
 const CONTACT: readonly RegExp[] = [
   /\b[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9-]{1,62}){0,3}\.(?:com|org|net|io|co|us|uk|gov|edu|info|biz|app|dev|me|ai|invalid|example)\b(?:\/[^\s<>"']*)?/giu,
   /(?<![\d$\u20AC\u00A3\u00A5.,])(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]\d{3,4}[ .-]?\d{3,4}(?!\d)/g,
   /(?<!\d)\d{3}[ .-]\d{4}(?!\d)/g,
+  HANDLE,
 ]
 
-const CURRENCY =
-  "usd|eur|gbp|cad|aud|nzd|chf|jpy|dollars?|euros?|pounds?|bucks|cents"
+const CODES =
+  "usd|eur|gbp|cad|aud|nzd|chf|jpy|sek|nok|dkk|pln|czk|huf|inr|cny|hkd|sgd|zar|mxn|brl|kr"
+const CURRENCY = `${CODES}|dollars?|euros?|pounds?|bucks|cents`
+/** What a sum of money is said to be, for a figure that stands beside it with no sign. */
+const SUM =
+  "(?:counter-?)?offer(?:s|ed|ing)?|bids?|pric(?:e[ds]?|ing)|asking|rents?|rental|salary|wages?|budget|deposit|fees?|costs?|costing|paid|pays?|paying|quot(?:e[ds]?|ing)|invoiced?|worth|valued|sold|loan|mortgage|down ?payment|refund(?:ed)?|owe[sd]?|bonus"
+/** What a figure counts or measures when it is no sum: a 10k run, a 4k screen, 3m of rope. */
+const NOT_A_SUM =
+  "(?! (?:runs?|races?|steps|tvs?|screens?|monitors?|videos?|cameras?|people|guests|seats|tickets|times|miles|km|wide|tall|long|high|deep|fence|hose|rope|of)\\b)"
+/** A figure that reads as a sum: 450k, 1.2m, 450,000. Not a 401k. */
+const FIGURE = `(?!401 ?k)(?:\\d{1,3}(?:[.,]\\d{3}){1,3}|\\d{1,4}(?:[.,]\\d{1,2})?(?: ?k|m| ?(?:mil|million|thousand)))(?![\\p{L}\\p{N}])${NOT_A_SUM}`
+/** A plain figure, but not a year. */
+const PLAIN = `(?!(?:19|20)\\d{2}(?!\\d))\\d{3,7}(?:[.,]\\d{2})?(?![\\d%:])${NOT_A_SUM}`
+const EACH =
+  "(?: ?/ ?| (?:a|an|per|each|every) )(?:month|mo|year|yr|week|wk|night|hour|hr)\\b"
 const AMOUNTS: readonly RegExp[] = [
   MONEY,
   new RegExp(
@@ -98,6 +142,23 @@ const AMOUNTS: readonly RegExp[] = [
     "giu"
   ),
   /\b\d{1,3}(?:\.\d{1,3})?\s?(?:%|percent\b)/giu,
+  new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${CODES}|rs)\\.?\\s?-?\\d[\\d.,]{0,20}(?:\\s?(?:k|m|million|thousand)\\b)?`,
+    "giu"
+  ),
+  // Beside a word for a sum, on either side of it, or so much a month.
+  new RegExp(
+    `(?<![\\p{L}\\p{N}.,])(?=\\d)(?:(?<=\\b(?:${SUM})\\b[^\\n.!?]{1,30})${FIGURE}|${FIGURE}(?=[^\\n.!?\\d]{1,20}\\b(?:${SUM})\\b))`,
+    "giu"
+  ),
+  new RegExp(
+    `(?<![\\p{L}\\p{N}.,])(?=\\d)(?<=\\b(?:${SUM})(?: ?[:=]| (?:is|was|are|of|about|around|only|now|still)){0,4} ?)${PLAIN}`,
+    "giu"
+  ),
+  new RegExp(
+    `(?<![\\p{L}\\p{N}.,])(?=\\d)(?:${FIGURE}|${PLAIN})(?=${EACH})`,
+    "giu"
+  ),
 ]
 
 const DAY =
@@ -120,6 +181,20 @@ const NOT_NAMES =
   "Mon|Monday|Tue|Tues|Tuesday|Wed|Wednesday|Thu|Thurs|Thursday|Fri|Friday|Sat|Saturday|Sun|Sunday|January|February|March|July|September|October|November|December"
 // Bounded, since a run of capitals and hyphens can start a word at each of them.
 const WORD = `(?!(?:${NOT_NAMES})s?\\b)\\p{Lu}[\\p{L}\\p{M}'\\u2019-]{1,60}`
+/** One word of a name in the name of a file. */
+const PART = `(?!(?:${NOT_NAMES})s?(?!\\p{L}))\\p{Lu}\\p{Ll}[\\p{L}\\p{M}]{0,60}`
+/** Words that stand where a letter is signed, and are no name. */
+const NO_SIGNATURE =
+  "a|again|all|also|and|anyway|appreciate|as|awesome|both|bring|but|bye|call|can|cool|could|done|everybody|everyone|folks|for|friends?|from|good|got|great|guys|here|hope|i|if|in|is|it|just|later|let|lots?|loads|looking|maybe|much|no|noted|now|of|ok|okay|on|perfect|please|really|regards|see|send|sir|so|soon|sounds|sure|talk|team|that|the|then|there|this|to|today|tomorrow|tonight|too|until|very|we|will|wishes|would|yes|you"
+const SIGNER = `(?!(?:${NO_SIGNATURE})(?!\\p{L}))\\p{L}[\\p{L}\\p{M}'\\u2019-]{1,30}`
+const LINE_ENDS = "(?=[ \\t]{0,3}(?:\\n|$))"
+const SAME_LINE = "[ \\t]{0,3}[,.!\\u2013\\u2014-]{0,3}[ \\t]{1,3}"
+const NEXT_LINE =
+  "[ \\t]{0,3}[,.!\\u2013\\u2014-]{0,3}[ \\t]{0,3}(?:\\n[ \\t]{0,3}){1,2}"
+const THANKS = "\\b(?:thanks|thank you|thx|regards|cheers|sincerely)"
+/** These are ordinary words as well, so only where they start a line or a sentence. */
+const WARMLY =
+  "(?:^|\\n|[.!?] )[ \\t]{0,3}(?:all the |all my |much |with |warm )?(?:best|love|yours|warmly|take care)"
 const PEOPLE: readonly RegExp[] = [
   new RegExp(
     `\\b(?:Dr|Mr|Mrs|Ms|Mx|Prof|Rev|Judge|Officer|Aunt|Uncle)\\.?\\s+${WORD}(?:\\s+${WORD}){0,2}`,
@@ -131,6 +206,22 @@ const PEOPLE: readonly RegExp[] = [
   new RegExp(`(?<=[\\p{Ll}\\d,;:&]\\s)${WORD}`, "gu"),
   // A name alone on a line, as a greeting or a signature.
   new RegExp(`(?<=^|\\n)\\s{0,8}${WORD}\\s*(?:,\\s*)?(?=\\n|$)`, "gu"),
+  // Two or three in the name of a file: Dana_Whitlock, and Dana-Whitlock before its extension.
+  new RegExp(`(?<!\\p{L})${PART}(?:_${PART}){1,2}(?!\\p{L})`, "gu"),
+  new RegExp(
+    `(?<!\\p{L})${PART}(?:-${PART}){1,2}(?=[\\p{L}\\p{N}_-]{0,60}\\.[a-z][a-z0-9]{1,3}\\b)`,
+    "gu"
+  ),
+  // Where a letter is signed, in any case: "thanks, dana", or on the line after "best".
+  new RegExp(
+    `(?<=${THANKS}${SAME_LINE}|${WARMLY}[ \\t]{0,3}[,!\\u2013\\u2014-]{1,3}[ \\t]{1,3})${SIGNER}${LINE_ENDS}`,
+    "giu"
+  ),
+  new RegExp(
+    `(?<=(?:${THANKS}|${WARMLY})${NEXT_LINE})${SIGNER}(?: ${SIGNER})?${LINE_ENDS}`,
+    "giu"
+  ),
+  HANDLE,
 ]
 
 /** Only for words the text holds: an item may name hundreds of people. */
@@ -138,14 +229,15 @@ function nameParts(names: readonly string[], text: string): RegExp[] {
   const folded = foldCase(text)
   const forms = names.flatMap((name) => {
     const words = nameWords(name)
-    return [words.join(" "), ...words]
+    // Run together as well, as in the name of a file or an account.
+    return [words.join(" "), words.join(""), ...words]
   })
   return [...new Set(forms)]
     .filter((part) => part !== "" && mayHold(folded, part.split(" ")))
     .map(
       (part) =>
         new RegExp(
-          `(?<![\\p{L}\\p{N}])${escape(part).replaceAll(" ", "[\\s,.]+")}(?:['\\u2019]s)?(?![\\p{L}\\p{N}])`,
+          `(?<![\\p{L}\\p{N}])${escape(part).replaceAll(" ", "[\\s,._-]+")}(?:['\\u2019]s)?(?![\\p{L}\\p{N}])`,
           "giu"
         )
     )

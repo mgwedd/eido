@@ -34,7 +34,7 @@ import {
   type AuthenticatorLabel,
 } from "@/lib/authenticator"
 import { connectionsChanged } from "@/lib/connections"
-import { challengeCode } from "@/lib/file-roots"
+import { challengeCode, onlyThese } from "@/lib/file-roots"
 import {
   allowlistFrom,
   browserMessagesDevice,
@@ -69,9 +69,6 @@ const toUnlock = () =>
   window.location.replace(
     expiredUnlockUrl(window.location.pathname + window.location.search)
   )
-
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`
 
 /** Reads the conversations, prepares the edited list for signing, then signs on request. */
 function useMessagesReview(device?: MessagesDevice) {
@@ -273,7 +270,7 @@ function MessagesReviewBody({
   onDone,
 }: {
   state: MessagesReviewState
-  /** Phone layout: cards, and no "What you sign" card. */
+  /** Phone layout: cards in place of the table. */
   compact: boolean
   label: AuthenticatorLabel
   reachable: boolean
@@ -323,20 +320,17 @@ function MessagesReviewBody({
   const waiting = state.status === "waiting"
   const signed = state.status === "signed"
   const tap = state.strength === "tap"
-  const allowed = plural(allowedCount(rows), "conversation", "conversations")
-  const subtitle = signed
-    ? tap
-      ? "Allowed conversations updated."
-      : "Signed. Allowed conversations updated."
-    : tap
-      ? `${allowed} will stay allowed. Nothing is added, so no passkey is needed.`
-      : waiting
-        ? `Waiting for ${authenticatorCopy(label).waitingFor}…`
-        : `${allowed} will be allowed · check the list, then sign.`
   return (
     <>
-      <p role="status" className="text-sm text-muted-foreground">
-        {subtitle}
+      <p role="status" className="text-sm">
+        {signed
+          ? "Allowed conversations updated."
+          : onlyThese(allowedCount(rows), "conversation")}
+        {waiting && !tap ? (
+          <span className="sr-only">
+            {` Waiting for ${authenticatorCopy(label).waitingFor}…`}
+          </span>
+        ) : null}
       </p>
       {state.status === "review" && state.refused ? (
         <Alert role="none" variant="destructive">
@@ -347,17 +341,6 @@ function MessagesReviewBody({
         </Alert>
       ) : null}
       <ReviewRows rows={rows} compact={compact} />
-      {compact ? null : (
-        <div className="flex flex-col gap-1">
-          <h3 className="text-sm font-semibold">
-            {tap ? "What changes" : "What you sign"}
-          </h3>
-          <p className="text-sm text-muted-foreground">
-            The gate replaces the whole list. Conversations not listed here stop
-            being readable.
-          </p>
-        </div>
-      )}
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         {tap ? (
           <span />

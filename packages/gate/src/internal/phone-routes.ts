@@ -1,5 +1,6 @@
 import {
   closeAccessRoute,
+  closeDropsRoute,
   completeAccessRoute,
   declineSuggestionRoute,
   getAccess,
@@ -41,7 +42,10 @@ import {
   getMessagesConversations,
   prepareMessagesConversationsRoute,
 } from "./messages/routes"
-import { pushSubscriptions, removePushSubscription } from "./push-subscriptions"
+import {
+  listPushSubscriptions,
+  removePushSubscription,
+} from "./push-subscriptions"
 import {
   completeSettingsToolsRoute,
   getSettingsTools,
@@ -99,6 +103,7 @@ import {
   passkeyList,
 } from "./phone/pages"
 import { namedPendingIntents } from "./phone/pending"
+import { pendingCount } from "./intents"
 import {
   repinPrepare,
   repinDecision,
@@ -276,6 +281,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/access/prepare", tier: "session" },
   { method: "POST", path: "/access/complete", tier: "signed" },
   { method: "POST", path: "/access/close", tier: "session" },
+  { method: "POST", path: "/access/close/drops", tier: "session" },
   { method: "POST", path: "/access/suggestions/decline", tier: "session" },
   { method: "POST", path: "/control/narrow", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
@@ -422,6 +428,7 @@ function route(
     case "/approvals": {
       const list: GatePendingIntentList = {
         intents: namedPendingIntents(state.db),
+        total: pendingCount(state.db),
       }
       return { status: 200, body: list }
     }
@@ -489,11 +496,7 @@ function route(
       return request.method === "GET"
         ? {
             status: 200,
-            body: {
-              subscriptions: pushSubscriptions(state.db).map(({ id }) => ({
-                id,
-              })),
-            },
+            body: { subscriptions: listPushSubscriptions(state.db) },
           }
         : registerPush(state, request)
     case "/push/prepare":
@@ -580,6 +583,8 @@ function route(
       return completeAccessRoute(request, state, now)
     case "/access/close":
       return closeAccessRoute(request, state, now)
+    case "/access/close/drops":
+      return closeDropsRoute(request, state)
     case "/access/suggestions/decline":
       return declineSuggestionRoute(request, state, now)
     case "/control/narrow":

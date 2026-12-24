@@ -40,7 +40,6 @@ export function AlertsStoppedLine({ device }: { device?: PushDevice }) {
       <ThingRow
         mark={<Dot mark="stopped" />}
         title={<p role="status">Alerts stopped on this device</p>}
-        detail="Nothing here tells you when something waits for you."
       />
       <div className="flex flex-wrap items-center gap-2">
         <Link

@@ -617,10 +617,10 @@ describe("what every other hiding finds too", () => {
 
   it("takes an address however it is written, and gives it back as it was", () => {
     for (const address of [
-      "dana [at] yard [dot] example",
-      "dana at yard dot com",
-      "dana\uff20yard.example",
-      "dana\u200b@yard.example",
+      "dana [at] greenhouse [dot] example",
+      "dana at greenhouse dot com",
+      "dana\uff20greenhouse.example",
+      "dana\u200b@greenhouse.example",
     ]) {
       const { texts, restore } = mask(`Write to ${address} soon`)
       expect(texts[0]).toMatch(/^Write to EMAIL_[A-Z]{6} soon$/)

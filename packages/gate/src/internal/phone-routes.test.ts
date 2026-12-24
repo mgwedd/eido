@@ -67,7 +67,8 @@ import {
 } from "./control-checkpoint"
 import { GoogleFlows } from "./google-connect"
 import { InMemoryVault } from "./vault/vault"
-import { pendingIntents, propose } from "./intents"
+import { ownerApproved } from "./decisions/run"
+import { pendingIntents, propose, transition } from "./intents"
 import type { ProposeInput } from "./intents"
 import { recordProbe } from "./push-reliability"
 import { revokeCredential } from "./credentials"
@@ -427,6 +428,9 @@ describe("phoneHandler: push subscriptions", () => {
     }
     const kept = await subscribe("https://web.push.apple.com/kept")
     await subscribe("https://web.push.apple.com/stale")
+    s.db
+      .prepare("UPDATE push_subscriptions SET created_at = ? WHERE id = ?")
+      .run("2026-10-02T09:00:00.000Z", kept)
     // The stand-in for a row stored before the host check: same signed row, other host.
     s.db
       .prepare("UPDATE push_subscriptions SET endpoint = ? WHERE endpoint = ?")
@@ -435,7 +439,7 @@ describe("phoneHandler: push subscriptions", () => {
         "https://web.push.apple.com/stale"
       )
     expect((await call("GET", "/push/subscriptions", { cookie })).body).toEqual(
-      { subscriptions: [{ id: kept }] }
+      { subscriptions: [{ id: kept, addedAt: "2026-10-02T09:00:00.000Z" }] }
     )
   })
 
@@ -504,8 +508,11 @@ describe("phoneHandler: push subscriptions", () => {
     )
       throw new Error("registration did not return an id")
     const id = registered.body.id
+    s.db
+      .prepare("UPDATE push_subscriptions SET created_at = ? WHERE id = ?")
+      .run("2026-10-02T09:00:00.000Z", id)
     expect((await call("GET", "/push/subscriptions", { cookie })).body).toEqual(
-      { subscriptions: [{ id }] }
+      { subscriptions: [{ id, addedAt: "2026-10-02T09:00:00.000Z" }] }
     )
     expect((await call("POST", `/push/${id}/remove`, { cookie })).status).toBe(
       200
@@ -1961,11 +1968,112 @@ describe("phoneHandler: approvals", () => {
       [rename]: { title: "Buy blue paint", thingsTodoId: "todo-8" },
       [capture]: { title: "Order seeds", thingsTodoId: undefined },
       [reminder]: { title: "Return the ladder", thingsTodoId: undefined },
-      [mail]: { title: undefined, thingsTodoId: undefined },
+      [mail]: {
+        title: "Email to someone@example.com",
+        thingsTodoId: undefined,
+      },
     })
+    expect(JSON.stringify(reply.body)).not.toContain("Not in the list")
     // Core's list, over the data socket, carries none of it.
     expect(JSON.stringify(pendingIntents(s.db))).not.toMatch(
-      /todo-7|blue paint|Order seeds|ladder/
+      /todo-7|blue paint|Order seeds|ladder|someone@example/
+    )
+  })
+
+  it("says who a waiting email goes to and which file it is, and only on the phone's list", async () => {
+    const DANA = "Dana Whitlock <dana@example.invalid>"
+    const others = ["b@example.invalid", "c@example.invalid"]
+    const words = { subject: "Secret plan", body: "Whisper this" }
+    const long = `${"n".repeat(280)}@example.invalid`
+    const cases: [Intent, string | undefined][] = [
+      [
+        { kind: "email.send", args: { to: [DANA, ...others], ...words } },
+        `Email to ${DANA} and 2 more`,
+      ],
+      [
+        // Who only gets a copy counts too, seen by the others or not.
+        {
+          kind: "email.send",
+          args: {
+            to: [DANA],
+            cc: others,
+            bcc: ["d@example.invalid"],
+            ...words,
+          },
+        },
+        `Email to ${DANA} and 3 more`,
+      ],
+      [
+        { kind: "email.draft", args: { to: [DANA], ...words } },
+        `Draft to ${DANA}`,
+      ],
+      [{ kind: "email.draft", args: { to: [], ...words } }, undefined],
+      [
+        sample("email.reply", { to: ["b\u202e@example.invalid"] }),
+        "Reply to b\ufffd@example.invalid",
+      ],
+      [
+        sample("email.forward", { to: [long] }),
+        `Forward to ${"n".repeat(200)}\u2026`,
+      ],
+      [
+        sample("file.create", {
+          path: "notes/plan.md",
+          content: "Hush",
+        }),
+        "Create plan.md",
+      ],
+      [
+        sample("file.rename", {
+          path: "in/scan\u200b.pdf",
+          newName: "Tax letter.pdf",
+        }),
+        "Rename scan\ufffd.pdf",
+      ],
+      [
+        sample("file.move", {
+          path: "in/bill.pdf",
+          toPath: "2026/bill.pdf",
+        }),
+        "Move bill.pdf",
+      ],
+      [sample("file.delete", { path: "in/old.pdf" }), "Move old.pdf to trash"],
+    ]
+    await signedFileRoots(s.db, {
+      roots: [
+        {
+          id: "notes",
+          root: { path: "/synthetic", dev: "1", ino: "2", trashDir: ".trash" },
+        },
+      ],
+    })
+    const ids = cases.map(([intent]) => {
+      const result = propose(s.db, s.policy, {
+        intent,
+        origin: "reactive",
+        // Everything waits with one of these, a draft too.
+        injection: { reasons: ["fence-tag"] },
+      })
+      if (!result.ok || result.state !== "pending")
+        throw new Error("not pending")
+      return result.intentId
+    })
+    const reply = await call("GET", "/approvals", { cookie })
+    const parsed = validateGatePendingIntentList(reply.body)
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+    const titles = new Map(
+      parsed.value.intents.map(({ id, title }) => [id, title])
+    )
+    expect(ids.map((id) => titles.get(id))).toEqual(
+      cases.map(([, title]) => title)
+    )
+    // What it says and what a file becomes are read in the approval.
+    expect(JSON.stringify(reply.body)).not.toMatch(
+      /Secret plan|Whisper|Hush|Tax letter|2026\/bill/
+    )
+    // Core's list names only a file to be trashed, as it did before.
+    expect(JSON.stringify(pendingIntents(s.db))).not.toMatch(
+      /example\.invalid|scan|bill\.pdf|plan\.md/
     )
   })
 
@@ -2519,15 +2627,101 @@ describe("phoneHandler: approvals", () => {
       return checked.value
     }
 
+    /** What the owner's list says of one step. */
+    const listedOne = async (id: string) => {
+      const listed = validateGatePendingIntentList(
+        (await call("GET", "/approvals", { cookie })).body
+      )
+      if (!listed.ok) throw new Error(listed.errors.join("; "))
+      return listed.value.intents.find((intent) => intent.id === id)
+    }
+
+    describe("once the owner's session has edited it", () => {
+      beforeEach(() => {
+        // Every step of eido's own waits, as it does for an owner who wants to be asked.
+        signedAccess(s.db, {
+          lines: ACCESS_AREAS.map((area) => ({
+            party: "eido",
+            thing: `area:${area}`,
+            act: 1,
+          })),
+        })
+      })
+
+      /** Edits a waiting step the way the app does, and gives the id of the new one. */
+      const edited = async (
+        id: string,
+        kind: Intent["kind"],
+        args: Readonly<Record<string, unknown>>
+      ) => {
+        const reply = await call("POST", `/approvals/${id}/edit`, {
+          cookie,
+          body: { intent: sample(kind, args) },
+        })
+        const checked = validateGatePrepareApproval(reply.body)
+        if (!checked.ok) throw new Error(checked.errors.join("; "))
+        return checked.value
+      }
+
+      it.each([
+        ["email.archive", { messageIds: ["other"] }],
+        ["email.label", { messageIds: ["other"] }],
+        ["email.markRead", { messageIds: ["other"] }],
+        ["confirm.field", { field: "amount" }],
+      ] as const)(
+        "invariant: %s takes the passkey, whichever way a tap comes and at the moment it runs",
+        async (kind, args) => {
+          const first = waiting(kind)
+          expect(await listedOne(first)).toMatchObject({ confirm: "tap" })
+          const { intentId, confirm } = await edited(first, kind, args)
+          expect(confirm).toBe("passkey")
+          expect(await listedOne(intentId)).toMatchObject({
+            confirm: "passkey",
+            editedFrom: first,
+          })
+          expect((await tap(intentId)).status).toBe(403)
+          expect(refusedFor(await tapAll([intentId]))).toMatchObject({
+            reason: "ineligible",
+          })
+          expect(intentState(intentId)).toBe("pending")
+          // Even with a tap on record, the executor does not take it for the owner's yes.
+          s.db
+            .prepare(
+              "INSERT INTO tap_approvals (intent_id, payload_hash, decided_at) SELECT id, payload_hash, 'now' FROM intents WHERE id = ?"
+            )
+            .run(intentId)
+          const stored = s.db
+            .prepare("SELECT payload_hash FROM intents WHERE id = ?")
+            .get(intentId)
+          const step = {
+            id: intentId,
+            hash: String(stored?.["payload_hash"]),
+            tier: "approval",
+            injectionJson: null,
+          }
+          for (const own of [kind, "file.create", "file.move"] as const)
+            expect(ownerApproved(s.db, step, own), own).toBe(false)
+        }
+      )
+
+      it("a to-do and a draft still take a tap: only the owner sees them", async () => {
+        for (const [kind, args] of [
+          ["things.add_todo", { title: "Another" }],
+          ["email.draft", { subject: "Another" }],
+        ] as const) {
+          const { intentId, confirm } = await edited(waiting(kind), kind, args)
+          expect(confirm).toBe("tap")
+          expect((await tap(intentId)).status).toBe(200)
+        }
+      })
+    })
+
     describe("on several at once (POST /intents/tap)", () => {
       it("approves them all and runs them one after another, in the order sent", async () => {
         const first = waiting("things.add_todo")
-        const answer = waiting("confirm.field")
-        const last = waiting("things.cancel_todo", {
-          injection: { reasons: ["fence-tag"] },
-        })
+        const last = waiting("things.cancel_todo")
         const ran: string[] = []
-        const reply = await tapAll([last, answer, first], {
+        const reply = await tapAll([last, first], {
           execute: (id) => {
             ran.push(id)
             return Promise.resolve(
@@ -2544,8 +2738,6 @@ describe("phoneHandler: approvals", () => {
             nudge: false,
             items: [
               { intentId: last, execution: "refused" },
-              // The owner's answer itself: there is nothing to run.
-              { intentId: answer },
               { intentId: first, execution: "executed" },
             ],
           },
@@ -2553,10 +2745,42 @@ describe("phoneHandler: approvals", () => {
         expect(ran).toEqual([last, first])
         expect(
           s.db.prepare("SELECT COUNT(*) AS n FROM tap_approvals").get()
-        ).toEqual({ n: 3 })
+        ).toEqual({ n: 2 })
         expect(
           auditRows(s.db).filter((row) => row.action === "approval.batch")
-        ).toMatchObject([{ actor: "approver", target: "tap:3" }])
+        ).toMatchObject([{ actor: "approver", target: "tap:2" }])
+      })
+
+      it.each<[string, () => string]>([
+        [
+          "one whose material tried to give eido orders",
+          () =>
+            waiting("things.cancel_todo", {
+              injection: { reasons: ["fence-tag"] },
+            }),
+        ],
+        [
+          "the owner's own answer about a field",
+          () => waiting("confirm.field"),
+        ],
+      ])("invariant: takes %s only by itself", async (_, make) => {
+        const plain = waiting("things.add_todo")
+        const alone = make()
+        expect(await listedOne(alone)).toMatchObject({
+          confirm: "tap",
+          alone: true,
+        })
+        expect(await listedOne(plain)).not.toHaveProperty("alone")
+        expect(refusedFor(await tapAll([plain, alone]))).toMatchObject({
+          reason: "ineligible",
+          intentId: alone,
+        })
+        expect([intentState(plain), intentState(alone)]).toEqual([
+          "pending",
+          "pending",
+        ])
+        expect((await tapAll([alone])).status).toBe(200)
+        expect(intentState(alone)).toBe("approved")
       })
 
       it("takes its hashes from the list the owner was shown", async () => {
@@ -2891,9 +3115,15 @@ describe("phoneHandler: approvals", () => {
   describe("GET /executions/not-run (#989)", () => {
     const HASH = "0".repeat(64)
 
+    /** What the owner's approval leaves in the log, which a row is named by. */
+    const approve = (id: string) => {
+      if (intentState(id) === "pending")
+        transition(s.db, id, "approved", "approver")
+    }
+
     function approvedIntent(): string {
       const id = pendingSend()
-      s.db.prepare("UPDATE intents SET state = 'approved' WHERE id = ?").run(id)
+      approve(id)
       return id
     }
 
@@ -2949,6 +3179,7 @@ describe("phoneHandler: approvals", () => {
       const failed = (intent: Intent) => {
         const result = propose(s.db, s.policy, { intent, origin: "proactive" })
         if (!result.ok) throw new Error("not proposed")
+        approve(result.intentId)
         attempt(result.intentId, "execute.failed.upstream_error")
         setState(result.intentId, "failed")
         return result.intentId
@@ -3267,10 +3498,17 @@ describe("phoneHandler: approvals", () => {
             if (next === undefined) throw new Error("no answer left")
             return next()
           },
-          notify
+          notify,
+          (id) => {
+            made.push(id)
+            throw new Error("the alert could not be made")
+          }
         )
-        expect(await run(unaskedIntent())).toMatchObject({ ok: true })
+        const made: string[] = []
+        const first = unaskedIntent()
+        expect(await run(first)).toMatchObject({ ok: true })
         expect(notify).not.toHaveBeenCalled()
+        expect(made).toEqual([first])
         const second = await run(unaskedIntent())
         expect(second).toEqual({ ok: false, code: "session_unavailable" })
         await run(unaskedIntent())
@@ -3281,6 +3519,7 @@ describe("phoneHandler: approvals", () => {
           ["unknown"],
         ])
         expect(listed[0]).toEqual([])
+        expect(made).toEqual([first])
       })
     })
 
@@ -3310,7 +3549,7 @@ describe("phoneHandler: approvals", () => {
         origin: "reactive",
       })
       if (!things.ok) throw new Error("not proposed")
-      setState(things.intentId, "approved")
+      approve(things.intentId)
       attempt(things.intentId, "execute.refused.connector_unavailable")
       signedPin(s.db, manifest("gmail", MAIL_OPS))
       const pinned = propose(s.db, s.policy, {
@@ -3318,7 +3557,7 @@ describe("phoneHandler: approvals", () => {
         origin: "reactive",
       })
       if (!pinned.ok) throw new Error("not proposed")
-      setState(pinned.intentId, "approved")
+      approve(pinned.intentId)
       attempt(pinned.intentId, "execute.refused.connector_unavailable")
       const reply = await call("GET", "/executions/not-run", { cookie })
       const parsed = validateGateNotRunList(reply.body)
@@ -3346,7 +3585,7 @@ describe("phoneHandler: approvals", () => {
         origin: "reactive",
       })
       if (!things.ok) throw new Error("not proposed")
-      setState(things.intentId, "approved")
+      approve(things.intentId)
       attempt(things.intentId, "execute.refused.connector_unavailable")
       signedPin(s.db, manifest("things-two", THINGS_OPS))
       const reply = await call("GET", "/executions/not-run", { cookie })

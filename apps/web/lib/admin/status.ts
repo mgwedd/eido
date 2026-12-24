@@ -12,6 +12,7 @@ import type {
 import { callGate } from "@/lib/admin/gate"
 import type { GateOutcome } from "@/lib/admin/gate"
 import type { BackupStatus, ChainStatus } from "@/lib/settings"
+import { count } from "@/lib/setup/words"
 
 // The parts of eido that run on the Mac, by what they do for the person. Only the two the
 // supervisor controls can be turned on and off: stopping the gate or the web server would take
@@ -165,21 +166,33 @@ export function jobRefusal(
   return `Could not ${verb} ${partList(names)}.`
 }
 
-/** The card's title: everything runs and checks out, a part is off, or something needs a look. */
+/**
+ * The card's title: the worst of what its rows show. Null, the usual title, while everything read
+ * so far is well but the parts, the backup or the record are not read yet or could not be.
+ */
 export function healthTitle(
   setup: GateSetup,
-  processes: readonly StackProcess[],
+  processes: readonly StackProcess[] | undefined,
   record: { backup?: BackupStatus; chain?: ChainStatus }
-): string {
+): string | null {
   if (
     setup.mac === "not-answering" ||
-    processes.some((part) => part.state !== "running")
+    processes?.some((part) => part.state !== "running")
   )
     return "Part of eido is off"
   // The doctor knows whether a backup is asked for at all, so only a stale one counts here.
-  const wrong =
-    setup.problems.some(({ level }) => level !== "note") ||
+  if (
+    setup.problems.some(({ level }) => level === "stop") ||
     record.backup?.status === "stale" ||
     record.chain?.ok === false
-  return wrong ? "eido needs a look" : "eido is healthy"
+  )
+    return "eido needs a look"
+  const waiting = setup.problems.filter(({ level }) => level === "warn").length
+  if (waiting > 0)
+    return `eido works, with ${count(waiting, "thing").toLowerCase()} to look at`
+  return processes === undefined ||
+    record.backup === undefined ||
+    record.chain === undefined
+    ? null
+    : "eido is healthy"
 }

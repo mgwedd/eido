@@ -1,17 +1,17 @@
 import type { ReactNode } from "react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { cn } from "@eido/ui/lib/utils"
 
-/** The frame the error pages share: the Eido name over one card, like the 403 page. */
+/** The frame the error pages share: the Eido name over one card, whose title says what is wrong. */
 function Frame({
-  code,
+  role,
   title,
   children,
 }: {
-  code: string
+  /** How the title is announced. */
+  role: "alert" | "status"
   title: string
   children: ReactNode
 }) {
@@ -20,12 +20,9 @@ function Frame({
       <p className="text-sm font-semibold tracking-wide">Eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
-          <header className="flex flex-col gap-1.5">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              {code}
-            </p>
+          <div role={role}>
             <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-          </header>
+          </div>
           {children}
         </CardContent>
       </Card>
@@ -45,7 +42,7 @@ function HomeLink() {
         "h-12 rounded-xl"
       )}
     >
-      Go to Today
+      Go to the chat
     </a>
   )
 }
@@ -62,10 +59,7 @@ function ErrorView({
   onRetry: () => void
 }) {
   return (
-    <Frame code="Error" title="Something went wrong">
-      <Alert variant="destructive">
-        <AlertDescription>This page failed to load.</AlertDescription>
-      </Alert>
+    <Frame role="alert" title="This page failed to load">
       {digest ? (
         <p className="text-xs text-muted-foreground">
           Reference <code className="font-mono">{digest}</code>
@@ -89,10 +83,7 @@ function ErrorView({
 /** No page at this address. */
 function NotFoundView() {
   return (
-    <Frame code="404" title="Page not found">
-      <Alert role="status">
-        <AlertDescription>There is no page at this address.</AlertDescription>
-      </Alert>
+    <Frame role="status" title="There is no page at this address">
       <HomeLink />
     </Frame>
   )

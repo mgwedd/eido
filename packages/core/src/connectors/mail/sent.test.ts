@@ -219,7 +219,7 @@ describe("the mail read from a sent folder", () => {
       `From: ${from}`,
       `To: ${to}`,
       ...(extra === "" ? [] : [extra]),
-      "Subject: Boat",
+      "Subject: Plot",
       `Message-ID: <${id}@example.invalid>`,
       "Date: Mon, 05 Oct 2026 10:00:00 +0000",
       "Content-Type: text/plain; charset=utf-8",

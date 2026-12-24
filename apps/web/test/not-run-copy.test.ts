@@ -116,11 +116,50 @@ describe("notRunCopy", () => {
   })
 })
 
+describe("a change the owner's own rule stopped", () => {
+  const closed = (kind: string, code = "closed", party?: string) =>
+    notRunCopy({
+      kind,
+      connector: "gmail",
+      outcome: "failed",
+      code,
+      ...(party === undefined ? {} : { party }),
+    })
+
+  test("says who stopped it and links to that rule", () => {
+    expect(closed("things.update_todo")).toMatchObject({
+      text: "Not done. You closed this while it waited.",
+      link: {
+        href: "/?open=access&thing=area%3Atodos&party=claude",
+        label: "See the rule",
+      },
+    })
+    expect(closed("email.send", "asks_now").link?.href).toBe(
+      "/?open=access&thing=area%3Aemail&party=claude"
+    )
+  })
+
+  test("the rule is eido's own where only eido could have asked, or the gate says so", () => {
+    expect(closed("email.archive").link?.href).toContain("party=eido")
+    expect(closed("email.send", "closed", "eido").link?.href).toContain(
+      "party=eido"
+    )
+  })
+
+  test("a kind this version does not know leads to all the rules", () => {
+    expect(closed("lights.dim").link).toEqual({
+      href: "/?open=access",
+      label: "Who gets what",
+    })
+  })
+})
+
 describe("the gate's codes", () => {
   // What `executor.ts`, its writers and `messages/refusal.ts` leave on an approved write.
   test.each([
     "closed",
     "asks_now",
+    "already_again",
     "session_unavailable",
     "connector_unavailable",
     "connector_misconfigured",

@@ -2,6 +2,7 @@ import { expect, test } from "vitest"
 import { notices } from "@/lib/setup/notices"
 import {
   changed,
+  feature,
   fresh,
   last,
   offer,
@@ -9,6 +10,7 @@ import {
   run,
   settled,
   setup,
+  step,
   update,
 } from "./fixtures/setup"
 
@@ -86,4 +88,18 @@ test("then what is broken, a newer version, and what is left to set up", () => {
     thing: "setup",
     mark: "waits",
   })
+})
+
+test("new defaults for who gets what are the day's to tell, unless more is left", () => {
+  const defaults = feature("access", "off", [step("defaults")])
+  const alone = setup({ features: [defaults], forYou: ["access/defaults"] })
+  expect(notices(alone, undefined)).toBeNull()
+  expect(notices(alone, update({ last: last() }))?.text).toBe(
+    "eido is updated. See what's new"
+  )
+  const two = setup({
+    features: [defaults, feature("mail", "part", [step("connect")])],
+    forYou: ["access/defaults", "mail/connect"],
+  })
+  expect(notices(two, undefined)?.text).toBe("Two steps left to set up")
 })

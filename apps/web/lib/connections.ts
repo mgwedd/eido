@@ -292,6 +292,20 @@ export function firstChosen(
   )?.id
 }
 
+/** How many connections work, wait and have stopped, for whoever cannot see the lines. */
+export function countLine(connections: readonly Connection[]): string {
+  const of = (mark: ConnectionMark) =>
+    connections.filter((connection) => connection.mark === mark).length
+  const waiting = of("waits")
+  return [
+    `${String(of("so"))} of ${String(connections.length)} connected`,
+    ...(waiting === 0
+      ? []
+      : [`${String(waiting)} ${waiting === 1 ? "waits" : "wait"} for you`]),
+    ...(of("stopped") === 0 ? [] : [`${String(of("stopped"))} stopped`]),
+  ].join(", ")
+}
+
 /**
  * The connections a short card shows, in their usual order: the chosen one, what needs the owner,
  * then the connected ones, then the rest, up to `limit`.

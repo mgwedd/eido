@@ -310,6 +310,34 @@ describe("APNs fan-out of the push events", () => {
     }
   })
 
+  it("sends many changes as their own category, with the id of the run and no more", async () => {
+    const s = setup()
+    registerApnsToken(s.db, device(s.db, "dev-a"), newToken())
+    const apns = scripted(() => answered(200))
+    const notifier = notifierFor(s, apns.sender, { time: 5_000 })
+    try {
+      await notifier.notifyManyChanges({
+        party: "claude",
+        area: "todos",
+        run: "run-1",
+      })
+      expect(parsed(apns.calls[0]?.payload ?? "")).toEqual({
+        aps: {
+          alert: { "loc-key": "many_changes" },
+          category: "many_changes",
+          "mutable-content": 1,
+        },
+        v: 1,
+        category: "many_changes",
+        id: "run-1",
+      })
+      expect(auditRows(s.db).at(-1)?.action).toBe("push.apns_changes_sent.200")
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
   it.each([
     [410, undefined, "push.apns_recovery_gone.410"],
     [400, "BadDeviceToken", "push.apns_recovery_gone.400"],

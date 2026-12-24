@@ -191,11 +191,7 @@ afterEach(() => {
 describe("RecoveryKeyCard", () => {
   const onContinue = vi.fn()
   const card = () => (
-    <RecoveryKeyCard
-      recoveryKey={KEY}
-      overline="Set up this device"
-      onContinue={onContinue}
-    />
+    <RecoveryKeyCard recoveryKey={KEY} onContinue={onContinue} />
   )
 
   beforeEach(() => onContinue.mockClear())
@@ -219,7 +215,7 @@ describe("RecoveryKeyCard", () => {
   it("recommends a password manager, and names none", async () => {
     await render(card())
     expect(container.querySelector('[role="note"]')?.textContent).toBe(
-      "Shown once. Eido keeps no copy it can show again. A password manager is the best place for it, and for all your passwords. If your passkey is in the same one, keep a printed copy too: losing the manager would lose both."
+      "You see this key once. If your passkey is in the same password manager, keep a printed copy too."
     )
   })
 
@@ -397,9 +393,7 @@ describe("RecoverView", () => {
         }),
     })
     await render(<RecoverView />)
-    expect(status()).toBe(
-      "The wait is over. Create a new passkey on this phone."
-    )
+    expect(status()).toBe("The wait is over.")
     // The key is not kept across a reload, so it is asked for again.
     expect(button("Create new passkey")?.disabled).toBe(true)
     await type(KEY)
@@ -425,7 +419,7 @@ describe("RecoverView", () => {
         json(200, { ...SIGNED_OUT, recovery: recoveryFixtures.expired }),
     })
     await render(<RecoverView />)
-    expect(status()).toBe("This recovery ran out. Start again with your key.")
+    expect(status()).toBe("Start again with your key.")
     expect(button("Create new passkey")).toBeUndefined()
     await click("Start again")
     expect(container.querySelector("input")).not.toBeNull()
@@ -489,7 +483,7 @@ describe("RecoveryCancelView", () => {
         .find((label) => label.textContent.includes("I saved this key"))
         ?.click()
     )
-    await click("Continue")
+    await click("Done")
     expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
     act(() => root.unmount())
     root = createRoot(container)

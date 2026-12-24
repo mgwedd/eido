@@ -25,6 +25,7 @@ import {
   RoomProvider,
 } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { Exact, UnseenNote } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import {
@@ -40,7 +41,12 @@ import { FlowLine } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
-import { prepareApproval, strengthOf, TAP_EFFECT } from "@/lib/approval/sign"
+import {
+  prepareApproval,
+  strengthOf,
+  strengthOnceEdited,
+  TAP_EFFECT,
+} from "@/lib/approval/sign"
 import { confirmStep } from "@/lib/approval/confirm"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { enrolUrl } from "@/lib/enrol"
@@ -94,6 +100,8 @@ type Action =
   | { status: "signing" }
   | { status: "cancelled" }
   | { status: "error"; message: string }
+  /** The gate no longer takes what is on screen, so it has to be read again before another try. */
+  | { status: "refused"; message: string }
 
 type RejectCode = (typeof REJECT_REASONS)[number]["code"]
 
@@ -113,7 +121,7 @@ function TurnDownSheet({
       <SheetContent side="bottom">
         <SheetHeader>
           <SheetTitle>Turn down</SheetTitle>
-          <SheetDescription>Why? You can skip this.</SheetDescription>
+          <SheetDescription>Why?</SheetDescription>
         </SheetHeader>
         <div className="flex flex-wrap gap-2 px-4">
           {REJECT_REASONS.map((reason) => (
@@ -147,37 +155,43 @@ const ACTION = "min-h-11 px-3.5 text-base @md:px-4 @md:text-sm"
 
 /** Which way a touch drags the card. A mouse selects the text instead. */
 function useSwipe({
+  off,
   onRight,
   onLeft,
 }: {
+  /** The owner is signing, editing or choosing a reason: a swipe decides nothing now. */
+  off: boolean
   onRight: () => void
   onLeft: () => void
 }) {
   const [dx, setDx] = React.useState(0)
   const [dragging, setDragging] = React.useState(false)
-  const start = React.useRef<number | null>(null)
+  const start = React.useRef<{ x: number; pointer: number } | null>(null)
   const reducedMotion = useReducedMotion()
   const stop = () => {
     start.current = null
     setDragging(false)
     setDx(0)
   }
+  /** React also hands over what happens in a sheet opened from the card, which stands outside it. */
+  const isMine = ({ target, currentTarget }: React.PointerEvent) =>
+    !off && target instanceof Node && currentTarget.contains(target)
   return {
-    dx,
+    dx: off ? 0 : dx,
     props: {
-      style: swipeStyle(dx, dragging, reducedMotion),
+      style: swipeStyle(off ? 0 : dx, dragging, reducedMotion),
       onPointerDown: (event: React.PointerEvent) => {
-        if (event.pointerType === "mouse") return
-        start.current = event.clientX
+        // A second finger is a pinch or a slip, never a decision.
+        if (start.current !== null) return stop()
+        if (event.pointerType === "mouse" || !event.isPrimary || !isMine(event))
+          return
+        start.current = { x: event.clientX, pointer: event.pointerId }
       },
       onPointerMove: (event: React.PointerEvent) => {
-        if (start.current === null) return
+        if (start.current?.pointer !== event.pointerId) return
         // Released outside the card before it became a swipe, so no pointerup arrived here.
-        if (event.buttons === 0) {
-          start.current = null
-          return
-        }
-        const moved = event.clientX - start.current
+        if (event.buttons === 0 || !isMine(event)) return stop()
+        const moved = event.clientX - start.current.x
         if (!dragging) {
           if (Math.abs(moved) < SWIPE_START_PX) return
           // Only a swipe takes the pointer: a captured press never clicks the button under it.
@@ -186,8 +200,9 @@ function useSwipe({
         }
         setDx(moved)
       },
-      onPointerUp: () => {
-        const outcome = swipeOutcome(dx)
+      onPointerUp: (event: React.PointerEvent) => {
+        if (start.current?.pointer !== event.pointerId) return
+        const outcome = isMine(event) ? swipeOutcome(dx) : "none"
         stop()
         if (outcome === "approve") onRight()
         if (outcome === "reject") onLeft()
@@ -332,6 +347,7 @@ export function ApprovalCard({
     readable &&
     !busy &&
     !offline &&
+    action.status !== "refused" &&
     (strength === "tap" || passkeyEnrolled)
   const canTurnDown = !isConfirm && !busy && !offline
   const canConfirm = isConfirm && readable && !busy && !offline
@@ -341,6 +357,8 @@ export function ApprovalCard({
     readable &&
     !busy &&
     !offline &&
+    // Without a passkey, an edit that needs one would leave a change nobody here can approve.
+    (passkeyEnrolled || strengthOnceEdited(prepared) === "tap") &&
     editableFields(prepared.payload).length > 0
 
   const approve = async () => {
@@ -367,15 +385,23 @@ export function ApprovalCard({
     }
     if (result.error.code === "cancelled")
       return setAction({ status: "cancelled" })
+    if (result.error.code !== "verification_failed")
+      return setAction({ status: "error", message: result.error.message })
+    // Often the same proposal was opened somewhere else since, which ends what was read here.
     setAction({
-      status: "error",
+      status: "refused",
       message:
-        result.error.code !== "verification_failed"
-          ? result.error.message
-          : strength === "tap"
-            ? "This one takes your passkey. Nothing was done. Reload to sign it."
-            : "Signature refused. The gate logged this. Nothing was sent.",
+        strength === "tap"
+          ? "This one needs your passkey. Nothing was done yet."
+          : "Your passkey wasn’t accepted. Nothing was done.",
     })
+  }
+
+  /** Shows what the gate holds now. Approving it is another press. */
+  const readAgain = () => {
+    setAction({ status: "idle" })
+    reload()
+    article.current?.focus()
   }
 
   const submitEdit = async (values: Record<string, string>) => {
@@ -495,6 +521,7 @@ export function ApprovalCard({
   })
 
   const swipe = useSwipe({
+    off: held,
     onRight: () => {
       if (canApprove) void approve()
       if (canConfirm) void confirm()
@@ -539,7 +566,7 @@ export function ApprovalCard({
         id={`title-${intent.id}`}
         className="sr-only text-lg font-semibold break-words @3xl:not-sr-only"
       >
-        {title}
+        <Exact>{title}</Exact>
       </h3>
       {swipeLabel ? (
         <p aria-hidden className="text-sm font-semibold">
@@ -576,7 +603,7 @@ export function ApprovalCard({
       {card.status === "mismatch" ? (
         <div className="flex flex-col items-start gap-2">
           <OutcomeLine role="alert">
-            This is not what the gate stored. Nothing was signed or sent.
+            This does not match what Eido stored. Nothing was done.
           </OutcomeLine>
           <Button variant="outline" className="min-h-11" onClick={reload}>
             Read it again
@@ -601,7 +628,7 @@ export function ApprovalCard({
             />
             <QueueFactsProvider value={facts}>
               <RoomProvider value={room}>
-                <ApprovalBody intent={prepared} />
+                <ApprovalBody intent={prepared} said={act.to} />
               </RoomProvider>
             </QueueFactsProvider>
           </>
@@ -619,6 +646,7 @@ export function ApprovalCard({
               onChange={(event) => setCorrection(event.target.value)}
               disabled={busy}
             />
+            <UnseenNote text={correction} />
           </Field>
         ) : null}
         {busy ? (
@@ -634,11 +662,19 @@ export function ApprovalCard({
         ) : null}
         {action.status === "cancelled" ? (
           <OutcomeLine role="status" icon={<CircleSlash />}>
-            Cancelled. Nothing was sent.
+            Cancelled. Nothing was done.
           </OutcomeLine>
         ) : null}
         {action.status === "error" ? (
           <OutcomeLine role="alert">{action.message}</OutcomeLine>
+        ) : null}
+        {action.status === "refused" ? (
+          <div className="flex flex-col items-start gap-2">
+            <OutcomeLine role="alert">{action.message}</OutcomeLine>
+            <Button variant="outline" className="min-h-11" onClick={readAgain}>
+              Read it again
+            </Button>
+          </div>
         ) : null}
         <NotShown />
         {canApprove && strength === "tap" ? (
@@ -726,7 +762,7 @@ export function ApprovalCard({
           intentId={intent.id}
           kind={intent.kind}
           payload={prepared.payload}
-          strength={strength}
+          strength={strengthOnceEdited(prepared)}
           busy={busy}
           refusal={editError}
           onSubmit={(values) => void submitEdit(values)}

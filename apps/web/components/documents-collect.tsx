@@ -55,12 +55,10 @@ export interface DocumentsCollectProps {
 function Option({
   icon,
   title,
-  detail,
   onClick,
 }: {
   icon: React.ReactNode
   title: string
-  detail: string
   onClick: () => void
 }) {
   return (
@@ -75,10 +73,7 @@ function Option({
       >
         {icon}
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <b className="font-medium text-foreground">{title}</b>
-        <span className="text-xs text-muted-foreground">{detail}</span>
-      </span>
+      <b className="min-w-0 flex-1 font-medium text-foreground">{title}</b>
       <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
     </button>
   )
@@ -281,19 +276,16 @@ export function DocumentsCollect({
             <Option
               icon={<FileText className="size-4" />}
               title="Store for later"
-              detail="Keep them in Documents."
               onClick={() => setStep({ kind: "stored" })}
             />
             <Option
               icon={<Search className="size-4" />}
               title="Ask about them"
-              detail="A chat about only these documents."
               onClick={() => setStep({ kind: "start", taken: false })}
             />
             <Option
               icon={<FolderPlus className="size-4" />}
               title="Add to a collection"
-              detail="Put them with documents you already grouped."
               onClick={openPicker}
             />
           </>

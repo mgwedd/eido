@@ -182,7 +182,7 @@ test(
     await loaded("212 questions")
     await click("Reset leanings")
     await click("Reset leanings")
-    await loaded("Leanings reset. Counting from now.")
+    await loaded("Leanings reset.")
     expect(text()).toContain("No questions counted yet")
     expect(text()).not.toContain("212 questions")
     expect(text()).not.toContain("Reset leanings?")

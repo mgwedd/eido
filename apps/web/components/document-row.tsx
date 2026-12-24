@@ -51,10 +51,7 @@ export function DocumentRow({
   const date = formatDocumentDate(doc.occurredAt ?? doc.ingestedAt)
   const about = [date, formatDocumentType(doc)]
   if (full)
-    about.push(
-      formatDocumentSource(doc.source, undefined, doc.mime),
-      doc.entity.name
-    )
+    about.push(formatDocumentSource(doc.source, doc.mime), doc.entity.name)
   return (
     <LinkRow>
       <ThingRow

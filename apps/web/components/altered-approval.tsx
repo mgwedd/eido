@@ -4,7 +4,7 @@ import * as React from "react"
 
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
-import { PayloadFields } from "@/components/approval-parts"
+import { Folds, NotShown, PayloadFields } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
@@ -26,6 +26,7 @@ import {
 } from "@/lib/altered-approval"
 import { signApproval, type ApprovalFailure } from "@/lib/approval/sign"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { exact } from "@/lib/replies/plain"
 import { cn } from "@eido/ui/lib/utils"
 
 type Load = AlteredLoad | { status: "loading" }
@@ -94,7 +95,7 @@ function Version({
           <div key={`${field.label}-${String(index)}`}>
             {fields.length > 1 && field.label !== "" ? (
               <span className="block text-xs text-muted-foreground">
-                {field.label}
+                {exact(field.label)}
               </span>
             ) : null}
             {/* Isolated, so a direction mark in the text cannot reorder what is around it. */}
@@ -110,10 +111,10 @@ function Version({
                         : "bg-border text-foreground"
                     )}
                   >
-                    {piece.text}
+                    {exact(piece.text)}
                   </mark>
                 ) : (
-                  <React.Fragment key={at}>{piece.text}</React.Fragment>
+                  <React.Fragment key={at}>{exact(piece.text)}</React.Fragment>
                 )
               )}
             </bdi>
@@ -251,55 +252,58 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
           stopped
         />
       )}
-      {view.spoken !== "" && <p className="sr-only">{view.spoken}</p>}
-      {view.same.length > 0 && <PayloadFields fields={view.same} />}
-      <p className="text-sm text-muted-foreground">
-        {[
-          `Stopped ${formatDayTime(altered.stoppedAt)}.`,
-          altered.resend === "may_have_run" ? undefined : view.nothing,
-          view.hidden
-            ? "What changed is a detail that is not shown here."
-            : undefined,
-          view.note,
-        ]
-          .filter((part) => part !== undefined)
-          .join(" ")}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {view.again === undefined ? null : altered.approved?.cut ? (
-          // Too long to show whole here: it is read and signed among what waits.
+      {view.spoken !== "" && <p className="sr-only">{exact(view.spoken)}</p>}
+      <Folds>
+        {view.same.length > 0 && <PayloadFields fields={view.same} />}
+        <p className="text-sm text-muted-foreground">
+          {[
+            `Stopped ${formatDayTime(altered.stoppedAt)}.`,
+            altered.resend === "may_have_run" ? undefined : view.nothing,
+            view.hidden
+              ? "What changed is a detail that is not shown here."
+              : undefined,
+            view.note,
+          ]
+            .filter((part) => part !== undefined)
+            .join(" ")}
+        </p>
+        <NotShown />
+        <div className="flex flex-wrap gap-2">
+          {view.again === undefined ? null : altered.approved?.cut ? (
+            // Too long to show whole here: it is read and signed among what waits.
+            <Button
+              type="button"
+              className="min-h-11 flex-1 @md:flex-none"
+              disabled={busy || offline}
+              aria-busy={doing === "send"}
+              onClick={() => void send()}
+            >
+              {view.again}
+            </Button>
+          ) : (
+            // Always signed, whatever the kind: the gate takes no tap for it (ADR 0024).
+            <ConfirmButton
+              type="button"
+              strength="passkey"
+              action={view.again}
+              className="min-h-11 flex-1 @md:flex-none"
+              disabled={busy || offline}
+              busy={doing === "send"}
+              onConfirm={send}
+            />
+          )}
           <Button
             type="button"
-            className="min-h-11 flex-1 @md:flex-none"
+            variant="outline"
+            className="min-h-11"
             disabled={busy || offline}
-            aria-busy={doing === "send"}
-            onClick={() => void send()}
+            aria-busy={doing === "discard"}
+            onClick={() => void discard()}
           >
-            {view.again}
+            Discard
           </Button>
-        ) : (
-          // Always signed, whatever the kind: the gate takes no tap for it (ADR 0024).
-          <ConfirmButton
-            type="button"
-            strength="passkey"
-            action={view.again}
-            className="min-h-11 flex-1 @md:flex-none"
-            disabled={busy || offline}
-            busy={doing === "send"}
-            onConfirm={send}
-          />
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11"
-          disabled={busy || offline}
-          aria-busy={doing === "discard"}
-          onClick={() => void discard()}
-        >
-          Discard
-        </Button>
-      </div>
+        </div>
+      </Folds>
       {action.status === "failed" && (
         <p role="alert" className="text-sm text-destructive">
           {action.message}

@@ -66,7 +66,7 @@ describeStates("Messages review", [
       strength: "passkey",
     }),
     role: "status",
-    message: "3 conversations will be allowed · check the list, then sign.",
+    message: "3 conversations will be allowed, and no others.",
   },
   {
     state: "review on a phone",
@@ -80,7 +80,7 @@ describeStates("Messages review", [
       true
     ),
     role: "status",
-    message: "3 conversations will be allowed · check the list, then sign.",
+    message: "3 conversations will be allowed, and no others.",
   },
   {
     state: "review of a list that only got shorter",
@@ -91,8 +91,7 @@ describeStates("Messages review", [
       strength: "tap",
     }),
     role: "status",
-    message:
-      "3 conversations will stay allowed. Nothing is added, so no passkey is needed.",
+    message: "3 conversations will be allowed, and no others.",
   },
   {
     state: "saved on a tap",
@@ -104,7 +103,8 @@ describeStates("Messages review", [
     state: "waiting",
     render: body({ status: "waiting", ...reviewList(), strength: "passkey" }),
     role: "status",
-    message: "Waiting for your passkey…",
+    message:
+      "3 conversations will be allowed, and no others. Waiting for your passkey…",
   },
   {
     state: "refused",
@@ -122,7 +122,7 @@ describeStates("Messages review", [
     state: "signed",
     render: body({ status: "signed", ...reviewList(), strength: "passkey" }),
     role: "status",
-    message: "Signed. Allowed conversations updated.",
+    message: "Allowed conversations updated.",
   },
   {
     state: "nothing to review",

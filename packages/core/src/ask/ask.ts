@@ -631,7 +631,7 @@ async function run(
  * anything; an owner's propose route only queues intents for the owner's approval through
  * `routing.propose`. The whole ask is one foreground job: background work waits behind it, and a
  * background job already running is stopped if the ask has waited the queue's grace period for it.
- * `deps.signal` stops it at any point.
+ * `deps.signal` stops it at any point, until the gate has accepted a proposal of it.
  */
 export async function ask(question: string, deps: AskDeps): Promise<AskResult> {
   const { signal } = deps
@@ -640,8 +640,10 @@ export async function ask(question: string, deps: AskDeps): Promise<AskResult> {
     ...deps,
     queue: abortable(deps.queue, signal),
   })
-  // Stopped in the last moment, or in a step that settles for less when its model call fails.
-  signal.throwIfAborted()
+  // Stopped in the last moment, or in a step that settles for less when its model call fails. A
+  // change that reached the gate may have run: dropping the turn would invite the owner to ask twice.
+  if ((result.proposalResult?.intents.length ?? 0) === 0)
+    signal.throwIfAborted()
   return result
 }
 

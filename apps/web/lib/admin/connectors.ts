@@ -29,20 +29,38 @@ export type GoogleTarget = "gmail" | "gmail-read" | "drive"
 
 /** The client each Google target signs in with, as the gate derives the payload from it. */
 const GOOGLE_TARGETS: Readonly<
-  Record<GoogleTarget, { connector: string; client: string }>
+  Record<
+    GoogleTarget,
+    {
+      connector: string
+      client: string
+      /** What the sign-in lets eido do, in the owner's words. */
+      lets: string
+    }
+  >
 > = {
-  gmail: { connector: "gmail", client: "write" },
-  "gmail-read": { connector: "gmail", client: "read" },
-  drive: { connector: "drive", client: "read" },
+  gmail: {
+    connector: "gmail",
+    client: "write",
+    lets: "Read, sort and send your mail",
+  },
+  "gmail-read": { connector: "gmail", client: "read", lets: "Read your mail" },
+  drive: { connector: "drive", client: "read", lets: "Read your files" },
+}
+
+/** One change as the prompt shows it before the passkey. */
+export type SignedChange = {
+  action: string
+  /** What it does, in the owner's words. Everything the owner has to weigh is here. */
+  fields: readonly (readonly [string, string])[]
+  /** The exact values behind it, one press away beside the fingerprint of what is signed. */
+  details?: readonly (readonly [string, string])[]
+  payloadHash: string
 }
 
 /** What `useAdmin().signed` is; passed in so this module holds no React. */
 export type Signer = <T>(
-  change: {
-    action: string
-    fields: readonly (readonly [string, string])[]
-    payloadHash: string
-  },
+  change: SignedChange,
   send: () => Promise<SubmitOutcome<T>>
 ) => Promise<SubmitOutcome<T>>
 
@@ -93,7 +111,7 @@ function failure(
     case "expired":
       return { kind: "failed", reason: "the sign-in ended" }
     case "step-up":
-      return { kind: "failed", reason: "the gate asked for a fresh step-up" }
+      return { kind: "failed", reason: "the gate asked for your passkey again" }
     case "invalid":
       return { kind: "failed", reason: "the gate's answer was not understood" }
     case "mismatch":
@@ -173,8 +191,8 @@ export async function sealBridgePassword(
     {
       action: "Seal the Bridge password",
       fields: [
-        ["Connector", displayName(PROTON)],
-        ["Pin sha256", shortHash(pin)],
+        ["Connection", displayName(PROTON)],
+        ["Certificate pin", shortHash(pin)],
       ],
       payloadHash: prepared.value.payloadHash,
     },
@@ -211,8 +229,8 @@ export async function changeBridgePin(
     {
       action: "Change the Bridge certificate pin",
       fields: [
-        ["Connector", displayName(PROTON)],
-        ["Pin sha256", shortHash(pin)],
+        ["Connection", displayName(PROTON)],
+        ["Certificate pin", shortHash(pin)],
         ["Effect", "Deletes the stored Bridge password"],
       ],
       payloadHash: prepared.value.payloadHash,
@@ -250,7 +268,7 @@ export async function sealSimpleFin(
   const sent = await signed(
     {
       action: "Seal the SimpleFIN setup token",
-      fields: [["Connector", "SimpleFIN"]],
+      fields: [["Connection", "SimpleFIN"]],
       payloadHash: prepared.value.payloadHash,
     },
     () =>
@@ -294,7 +312,7 @@ export async function connectNoCredential(
   const sent = await signed(
     {
       action: `Connect ${displayName(id)}`,
-      fields: [["Connector", displayName(id)]],
+      fields: [["Connection", displayName(id)]],
       payloadHash: prepared.value.payloadHash,
     },
     () => submitControl(prepared.value, path, validateGateConnectorHealth)
@@ -427,8 +445,11 @@ export async function startGoogle(
     {
       action: `Sign in to ${googleName(target)} with Google`,
       fields: [
-        ["Connector", googleName(target)],
-        ["Client", payload.client],
+        ["Connection", googleName(target)],
+        ["Lets eido", GOOGLE_TARGETS[target].lets],
+      ],
+      details: [
+        ["Google client", payload.client],
         ["Google client ID", payload.clientId],
       ],
       payloadHash: prepared.payloadHash,

@@ -1,7 +1,9 @@
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
+  validateGateApiError,
   validateGateUndoResult,
   validateGateUndoRunResult,
+  type GateNotPutBack,
   type GateUndoRunRequest,
   type GateUndoRunResult,
 } from "@eido/schemas"
@@ -29,7 +31,11 @@ export function nextUndoState(state: UndoState, event: UndoEvent): UndoState {
   }
 }
 
-export type UndoOutcome = "confirmed" | "unconfirmed" | "unauthenticated"
+export type UndoOutcome = {
+  status: "confirmed" | "unconfirmed" | "unauthenticated"
+  /** What the undo left as it is: some of the item, or, unconfirmed, all of it. */
+  notPutBack?: readonly GateNotPutBack[]
+}
 
 /**
  * POSTs the empty undo request. Only a 200 whose body is a GateUndoResult for this id
@@ -43,22 +49,55 @@ export async function requestUndo(executionId: string): Promise<UndoOutcome> {
       headers: { "content-type": "application/json" },
       body: "{}",
     })
-    if (response.status === 401) return "unauthenticated"
-    if (!response.ok) return "unconfirmed"
+    if (response.status === 401) return { status: "unauthenticated" }
+    if (!response.ok) {
+      const refusal = validateGateApiError(await response.json())
+      return refusal.ok && refusal.value.code === "changed_since"
+        ? { status: "unconfirmed", notPutBack: refusal.value.notPutBack }
+        : { status: "unconfirmed" }
+    }
     const parsed = validateGateUndoResult(await response.json())
-    return parsed.ok && parsed.value.id === executionId
-      ? "confirmed"
-      : "unconfirmed"
+    if (!parsed.ok || parsed.value.id !== executionId)
+      return { status: "unconfirmed" }
+    const { notPutBack } = parsed.value
+    return {
+      status: "confirmed",
+      ...(notPutBack === undefined ? {} : { notPutBack }),
+    }
   } catch {
-    return "unconfirmed"
+    return { status: "unconfirmed" }
   }
 }
 
+const PART: Readonly<Record<GateNotPutBack["field"], string>> = {
+  title: "title",
+  notes: "notes",
+  tags: "tags",
+  deadline: "deadline",
+  place: "list or day",
+  time: "time",
+  project: "project",
+  status: "status",
+}
+
+/** "Not put back: notes, time." */
+export const notPutBackText = (parts: readonly GateNotPutBack[]): string =>
+  `Not put back: ${parts.map(({ field }) => PART[field]).join(", ")}.`
+
+/** What stood in each part before, where there was something to lose. */
+export const stoodBefore = (
+  parts: readonly GateNotPutBack[]
+): { part: string; before: string }[] =>
+  parts.flatMap(({ field, before }) =>
+    before ? [{ part: PART[field], before }] : []
+  )
+
 const UNDO_RUN_URL = "/api/gate/executions/undo"
 
-export type ChangeUndo = GateUndoRunResult["items"][number]["outcome"]
+type UndoneItem = GateUndoRunResult["items"][number]
+export type ChangeUndo = UndoneItem["outcome"]
 export type RunUndoOutcome =
-  | { status: "answered"; items: GateUndoRunResult["items"] }
+  | { status: "answered"; items: UndoneItem[] }
   | { status: "unconfirmed" }
   | { status: "unauthenticated" }
 

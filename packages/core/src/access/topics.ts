@@ -31,8 +31,14 @@ export const SENSITIVE_TOPIC: AccessTopic = {
     "somebody's health or medical care, a legal dispute or crime, debt or money trouble, or an intimate or family trouble",
 }
 
+/**
+ * How sure the model is that a text is about a topic, 0 to 100, or null when the topic is not in the
+ * parts of a very long text that were read: the rest could still be about it.
+ */
+export type Sure = number | null
+
 /** Bumped when the prompt or how a reply is read changes, so older judgements are not used. */
-const JUDGE_VERSION = "topics-v1"
+const JUDGE_VERSION = "topics-v2"
 /** Topics in one call. */
 const PER_CALL = 8
 /** The parts of a long text that are read. */
@@ -66,6 +72,8 @@ export interface JudgedText {
   who?: string | undefined
   about?: string | undefined
   text: string
+  /** `text` is only the start of the whole one. */
+  cut?: boolean
   material: MaterialSource
 }
 
@@ -234,18 +242,36 @@ export function readJudgement(
 }
 
 /**
- * One number for a text read in parts. A topic in any part is enough to close the whole, but only
- * a topic every part is about may open it. A part that was not judged leaves the whole unjudged.
+ * One judgement for a text read in parts, or for an attachment and its mail. A topic in any part is
+ * enough to close the whole, but only a topic every part is about may open it, and so nothing opens
+ * when some of the text was not read (`whole`). Not finding a topic there says nothing either. A
+ * part that was not judged leaves the whole unjudged.
  */
 export function joinParts(
-  parts: readonly (number | undefined)[]
-): number | undefined {
+  parts: readonly (Sure | undefined)[],
+  whole = true
+): Sure | undefined {
   const known = parts.filter((sure) => sure !== undefined)
   if (known.length === 0 || known.length < parts.length) return undefined
-  const least = Math.min(...known)
-  return least >= TOPIC_OPENS
-    ? least
-    : Math.min(Math.max(...known), TOPIC_OPENS - 1)
+  const read = known.filter((sure) => sure !== null)
+  const most = Math.max(-1, ...read)
+  if (!whole || read.length < known.length)
+    return most >= TOPIC_CLOSES ? Math.min(most, TOPIC_OPENS - 1) : null
+  const least = Math.min(...read)
+  return least >= TOPIC_OPENS ? least : Math.min(most, TOPIC_OPENS - 1)
+}
+
+/** The more private of what an attachment and its mail were judged to be about, by topic. */
+export function joinJudged(
+  own: ReadonlyMap<string, Sure>,
+  mail: ReadonlyMap<string, Sure>
+): Map<string, Sure> {
+  const joined = new Map<string, Sure>()
+  for (const [id, sure] of own) {
+    const both = joinParts([sure, mail.get(id)])
+    if (both !== undefined) joined.set(id, both)
+  }
+  return joined
 }
 
 /** Flags that mean the text tries to pass for eido's own words. Stripped characters are harmless. */
@@ -261,14 +287,14 @@ export async function judgeTopics(
   item: JudgedText,
   topics: readonly AccessTopic[],
   options: { contextTokens: number; signal?: AbortSignal }
-): Promise<Map<string, number>> {
-  const judged = new Map<string, number>()
-  const parts = sampled(
-    partsOf(
-      item.text === "" ? (item.about ?? item.who ?? "") : item.text,
-      partTokens(options.contextTokens)
-    )
+): Promise<Map<string, Sure>> {
+  const judged = new Map<string, Sure>()
+  const all = partsOf(
+    item.text === "" ? (item.about ?? item.who ?? "") : item.text,
+    partTokens(options.contextTokens)
   )
+  const parts = sampled(all)
+  const whole = parts.length === all.length && item.cut !== true
   const blocks = parts.map((part, i) =>
     fence(
       toMaterial(
@@ -310,7 +336,10 @@ export async function judgeTopics(
       }
     }
     batch.forEach((topic, i) => {
-      const sure = joinParts(replies.map((reply) => reply[i]))
+      const sure = joinParts(
+        replies.map((reply) => reply[i]),
+        whole
+      )
       if (sure !== undefined) judged.set(topic.id, sure)
     })
   }
@@ -320,17 +349,17 @@ export async function judgeTopics(
 /** The judgements as the gate reads them. Not knowing whether a text is sensitive means it is. */
 export function matchesOf(
   topics: readonly Pick<AccessTopic, "id">[],
-  judged: ReadonlyMap<string, number>
+  judged: ReadonlyMap<string, Sure>
 ): { matches: AccessTopicMatches; sensitive: boolean } {
   const matches: AccessTopicMatches = { topics: [], unjudged: [] }
   for (const { id } of topics) {
-    const sure = judged.get(id)
+    const sure = judged.get(id) ?? undefined
     if (sure === undefined) matches.unjudged.push(id)
     else matches.topics.push({ group: id, sure })
   }
-  const sensitive = judged.get(SENSITIVE_TOPIC.id)
-  return {
-    matches,
-    sensitive: sensitive === undefined || sensitive >= TOPIC_CLOSES,
-  }
+  return { matches, sensitive: isSensitive(judged) }
 }
+
+/** Whether a text counts as sensitive by these judgements. */
+export const isSensitive = (judged: ReadonlyMap<string, Sure>): boolean =>
+  (judged.get(SENSITIVE_TOPIC.id) ?? TOPIC_CLOSES) >= TOPIC_CLOSES

@@ -58,7 +58,7 @@ describeStates("Bank accounts", [
     state: "no entities",
     render: section(json(accountList(businessCard)), json({ entities: [] })),
     role: "status",
-    message: "Add a business first, then choose what each account counts as.",
+    message: "Add a business first.",
   },
   {
     state: "read failed",

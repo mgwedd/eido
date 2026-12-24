@@ -127,15 +127,12 @@ export function UpdateReview({
   onRepinned: () => void
 }) {
   const { added, removed } = connector.update
-  const name = displayName(connector.name)
   return (
     <section
-      aria-label={`New setup, ${name}`}
-      className="flex flex-col gap-2 text-sm"
+      aria-label={`New setup, ${displayName(connector.name)}`}
+      className="flex flex-col gap-1"
     >
-      <p>
-        {name} keeps working as it is. These changes start once you approve.
-      </p>
+      <span className="text-xs text-muted-foreground">What would change</span>
       <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
         {added.map((tool) => (
           <li key={`added-${tool}`}>

@@ -179,6 +179,14 @@ const rowsOf = (label: string) =>
     (row) => row.textContent
   )
 
+test("after the folders are signed the connection says so", async () => {
+  serve([connector("files")])
+  await render({ connector: "files", saved: "folders" }, "full")
+  expect(
+    [...document.querySelectorAll("[role=status]")].map((el) => el.textContent)
+  ).toContain("Allowed folders updated.")
+})
+
 describe("the graph", () => {
   test("names every connection with its state in words, and draws a line only for a connected one", async () => {
     serve([
@@ -202,6 +210,10 @@ describe("the graph", () => {
       "Password manager Not connected",
       "Proton Drive Not connected",
     ])
+    // One that has stopped is not counted as connected.
+    expect(document.querySelector("[data-slot=count]")?.textContent).toBe(
+      "1 of 10 connected, 1 waits for you, 2 stopped"
+    )
     // Each connection is drawn twice, for a narrow and a wide card; a stopped one in two pieces.
     expect(wires("gmail")).toHaveLength(4)
     expect(wires("gmail").every((c) => c.includes("destructive"))).toBe(true)
@@ -346,7 +358,7 @@ describe("one connection", () => {
     // The command that brings it back is right there.
     expect(panel().textContent).toContain("Restart Bridge")
     expect(panel().textContent).toContain(
-      "Invitations wait while Bridge is paused."
+      "Invitations are sent once Bridge recovers."
     )
   })
 
@@ -617,9 +629,7 @@ describe("re-pin", () => {
     repin.mockResolvedValueOnce({ ok: true })
     await render()
     const section = panel().querySelector('section[aria-label^="New setup"]')
-    expect(section?.textContent).toContain(
-      "Gmail keeps working as it is. These changes start once you approve."
-    )
+    expect(section?.textContent).toContain("What would change")
     expect(
       [...(section?.querySelectorAll("li") ?? [])].map((li) => li.textContent)
     ).toEqual(["+ send: POST mail.example.invalid/send", "- label"])

@@ -1,3 +1,4 @@
+import { serviceWorkers } from "@/lib/service-worker"
 import { getEnrolledPasskey } from "@/lib/auth/passkey"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
@@ -10,6 +11,7 @@ import {
   type GatePushPrepared,
   type GatePushRegistration,
   type GatePushSubscription,
+  type GatePushSubscriptionRef,
 } from "@eido/schemas"
 import { fromBase64url, toBase64url } from "@/lib/approval/challenge"
 import {
@@ -54,7 +56,7 @@ export type PushDevice = {
 export function browserPushDevice(): PushDevice {
   const supported =
     typeof window !== "undefined" &&
-    "serviceWorker" in navigator &&
+    serviceWorkers() !== null &&
     "PushManager" in window &&
     "Notification" in window
   const standalone: unknown =
@@ -66,7 +68,11 @@ export function browserPushDevice(): PushDevice {
     standalone: typeof standalone === "boolean" ? standalone : undefined,
     permission: () => Notification.permission,
     requestPermission: () => Notification.requestPermission(),
-    pushManager: async () => (await navigator.serviceWorker.ready).pushManager,
+    pushManager: async () => {
+      const registration = await serviceWorkers()?.ready
+      if (registration === undefined) throw new Error("no service worker")
+      return registration.pushManager
+    },
     getCredential: getEnrolledPasskey,
     rpId: typeof window === "undefined" ? "" : window.location.hostname,
   }
@@ -269,21 +275,21 @@ export async function loadPushStatus(device: PushDevice): Promise<PushStatus> {
   }
   return subscription !== null &&
     stored !== null &&
-    listed.ids.includes(stored.id) &&
+    listed.subscriptions.some(({ id }) => id === stored.id) &&
     subscription.toJSON().endpoint === stored.endpoint
     ? { status: "subscribed", id: stored.id }
     : { status: "unsubscribed" }
 }
 
-/** One browser the gate sends alerts to. The gate gives its id only. */
-export type PushTarget = { id: string; here: boolean }
+/** One browser the gate sends alerts to, and when it was added if the gate says so. */
+export type PushTarget = GatePushSubscriptionRef & { here: boolean }
 
 export type PushTargets =
   | { status: "ready"; targets: PushTarget[] }
   | { status: "offline" | "error" | "unauthenticated" }
 
 async function readSubscriptions(): Promise<
-  | { status: "ready"; ids: string[] }
+  | { status: "ready"; subscriptions: GatePushSubscriptionRef[] }
   | { status: "offline" | "error" | "unauthenticated" }
 > {
   try {
@@ -294,7 +300,7 @@ async function readSubscriptions(): Promise<
     if (!response.ok) return { status: "error" }
     const parsed = validateGatePushSubscriptionList(await response.json())
     return parsed.ok
-      ? { status: "ready", ids: parsed.value.subscriptions.map(({ id }) => id) }
+      ? { status: "ready", subscriptions: parsed.value.subscriptions }
       : { status: "error" }
   } catch (error) {
     return { status: error instanceof TypeError ? "offline" : "error" }
@@ -308,8 +314,8 @@ export async function loadPushTargets(): Promise<PushTargets> {
   const here = storedPushRegistration()?.id
   return {
     status: "ready",
-    targets: read.ids
-      .map((id) => ({ id, here: id === here }))
+    targets: read.subscriptions
+      .map((target) => ({ ...target, here: target.id === here }))
       .sort((a, b) => Number(b.here) - Number(a.here)),
   }
 }

@@ -2,20 +2,11 @@ import { InfoTip } from "@/components/info-tip"
 
 const PROMISES = [
   {
-    promise: "Passwords and codes stay on your Mac.",
-    tip: "About passwords and codes",
-    note: "Whatever the rules say. Finding them in text isn’t perfect, so keep your passwords in a password manager.",
+    promise: "Eido always hides the passwords and codes it finds.",
+    note: "Finding them in text isn’t perfect, so keep your passwords in a password manager.",
   },
-  {
-    promise: "Opening takes your passkey.",
-    tip: "About opening access",
-    note: "Closing access never does.",
-  },
-  {
-    promise: "An agent can’t loosen its own rules.",
-    tip: "About agents and rules",
-    note: "And a guess about a topic never lets one skip asking you.",
-  },
+  { promise: "Opening takes your passkey." },
+  { promise: "An agent can’t loosen its own rules." },
 ] as const
 
 /** What holds whatever the rules say. */
@@ -29,13 +20,15 @@ export function AccessPromises() {
         Always, whatever you set
       </h2>
       <ol className="grid gap-x-8 gap-y-1 @2xl/access:grid-cols-3">
-        {PROMISES.map(({ promise, tip, note }) => (
+        {PROMISES.map((one) => (
           <li
-            key={promise}
-            className="flex min-h-9 items-center justify-between gap-1 text-sm font-medium"
+            key={one.promise}
+            className="flex min-h-11 items-center gap-1 text-sm font-medium"
           >
-            {promise}
-            <InfoTip label={tip}>{note}</InfoTip>
+            {one.promise}
+            {"note" in one ? (
+              <InfoTip label="About passwords and codes">{one.note}</InfoTip>
+            ) : null}
           </li>
         ))}
       </ol>

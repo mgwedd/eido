@@ -78,7 +78,7 @@ describeStates("Messages conversation picker", [
     settle: loaded,
     role: "alert",
     message:
-      "Full Disk Access is missing The Messages reader cannot open the Messages database. Grant it on the Mac in System Settings › Privacy & Security.",
+      "Full Disk Access is missing Grant it to the Messages reader on the Mac, in System Settings › Privacy & Security.",
   },
   {
     state: "reader unreachable",
@@ -120,7 +120,7 @@ describeStates("Messages conversation picker", [
     ),
     role: "status",
     selector: '[data-slot="alert-title"]',
-    message: "A change is waiting for your passkey",
+    message: "Waiting for your passkey",
   },
   {
     state: "pending change summary",
@@ -129,7 +129,7 @@ describeStates("Messages conversation picker", [
     ),
     role: "status",
     selector: '[data-slot="alert-description"]',
-    message: "2 to add · 1 to remove. Nothing changes until you sign.",
+    message: "2 to add · 1 to remove",
   },
   {
     state: "pending from the kept draft",
@@ -143,7 +143,7 @@ describeStates("Messages conversation picker", [
     },
     role: "status",
     selector: '[data-slot="alert-description"]',
-    message: "2 to add · 1 to remove. Nothing changes until you sign.",
+    message: "2 to add · 1 to remove",
   },
   {
     state: "saved",

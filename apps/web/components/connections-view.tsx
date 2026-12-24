@@ -5,7 +5,7 @@ import * as React from "react"
 
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
-import { ElevatedChip, useAdmin } from "@/components/admin-step-up"
+import { useAdmin } from "@/components/admin-step-up"
 import { ConnectionGraph } from "@/components/connection-graph"
 import { ConnectionPanel } from "@/components/connection-panel"
 import {
@@ -13,6 +13,7 @@ import {
   type ConnectorActions,
   type Notice,
 } from "@/components/connector-sign-in"
+import { UnlockedFor } from "@/components/settings-parts"
 import { useOpenThing, type ThingSize } from "@/components/things/context"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
@@ -35,6 +36,7 @@ import {
   connectionsFrom,
   firstChosen,
   onConnectionsChanged,
+  countLine,
   shortList,
   type ConnectionsData,
 } from "@/lib/connections"
@@ -188,6 +190,11 @@ function askedFor(params: ThingParams): string | undefined {
   return params["google"] === "gmail-read" ? "gmail" : params["google"]
 }
 
+const FOLDERS_SAVED: Notice = {
+  role: "status",
+  text: "Allowed folders updated.",
+}
+
 /** What the connections look like in a state; no fetching here. */
 export function ConnectionsBody({
   state,
@@ -268,7 +275,7 @@ export function ConnectionsBody({
         {only === undefined ? (
           <div className="flex flex-col gap-2">
             <p role="status" className="sr-only" data-slot="count">
-              {`${all.filter(({ mark }) => mark !== "none").length} of ${all.length} connected`}
+              {countLine(all)}
             </p>
             <ConnectionGraph
               connections={shown}
@@ -335,10 +342,14 @@ export function ConnectionsView({
   const [today] = React.useState(() => new Date())
   return (
     <>
-      {size === "full" ? <ElevatedChip /> : null}
+      {size === "full" ? <UnlockedFor /> : null}
       <ConnectionsBody
         state={state}
-        notice={notice ?? landing}
+        notice={
+          notice ??
+          landing ??
+          (params["saved"] === "folders" ? FOLDERS_SAVED : null)
+        }
         actions={actions}
         size={size}
         asked={askedFor(params)}
