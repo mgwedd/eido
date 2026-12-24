@@ -1,5 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
-import { validateGateAssistantAccessCompletion } from "@eido/schemas"
+import {
+  DEFAULT_ASSISTANT_SURFACES,
+  validateGateAssistantAccessCompletion,
+} from "@eido/schemas"
 import type {
   AssistantSurface,
   GateAssistantAccessPrepared,
@@ -23,7 +26,10 @@ import {
 
 type AccessState = {
   db: DatabaseSync
-  /** The Mac-local ceiling (EIDO_ASSISTANT_SURFACES); the most the table can turn on. */
+  /**
+   * The Mac-local ceiling (EIDO_ASSISTANT_SURFACES); the most the table can turn on. Absent before a
+   * relay is set: the list then shows what will hold once it is, since the owner chooses first.
+   */
   assistantSurfaces?: readonly AssistantSurface[]
 }
 
@@ -32,7 +38,7 @@ export function getAssistantAccess(state: AccessState): Reply {
   try {
     const body: GateAssistantAccessView = assistantAccessView(
       state.db,
-      state.assistantSurfaces ?? []
+      state.assistantSurfaces ?? DEFAULT_ASSISTANT_SURFACES
     )
     return { status: 200, body }
   } catch {

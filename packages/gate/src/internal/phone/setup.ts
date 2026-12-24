@@ -1,6 +1,7 @@
 import {
   composeSetup,
   FEATURES,
+  newlyProved,
   validateSetupRecordRequest,
   validateSetupRepairRequest,
   validateSetupSettingsRequest,
@@ -25,7 +26,8 @@ import type { PhoneState } from "./types"
 // The guided setup and the doctor on the phone listener (ADR 0024). The page is composed here from
 // what the stack supervisor knows of the Mac, what the gate knows and what core told the gate. The
 // three changes are relayed to the supervisor, which checks them again: a ticked step, a setting
-// that one of eido's own declarations names, and a repair that is safe to run twice.
+// that one of eido's own declarations names, and a repair that is safe to run twice. A repair starts
+// parts of eido, as the Admin page's start does, so it takes a fresh passkey as that does.
 
 export type SetupPath =
   "/setup" | "/setup/records" | "/setup/settings" | "/setup/repairs"
@@ -54,10 +56,42 @@ async function composed(
   return { status, body: composeSetup(FEATURES, mac, facts) }
 }
 
+/**
+ * Has the Mac write down the steps that the gate and core prove, which the supervisor cannot see. So
+ * a step comes back when an update raises it, and one done once is not asked again when its check
+ * says no later. Best effort: what was not written is written the next time.
+ */
+async function remember(
+  supervisor: SupervisorClient,
+  mac: StackSetup,
+  facts: readonly Fact[]
+): Promise<StackSetup> {
+  let latest = mac
+  try {
+    for (const { step, version, state } of newlyProved(
+      FEATURES,
+      [...mac.facts, ...facts],
+      mac.records,
+      mac.install,
+      new Date().toISOString()
+    ))
+      latest = await supervisor.recordSetup({ step, version, state })
+  } catch (error) {
+    // Anything but the supervisor's own failure is a bug and is thrown again.
+    supervisorFailure(error)
+  }
+  return latest
+}
+
 async function page(state: PhoneState): Promise<Reply> {
-  const mac = await macSetup(state.supervisor)
+  const { supervisor } = state
+  const mac = await macSetup(supervisor)
   const facts = await (state.facts ?? NO_FACTS)()
-  return { status: 200, body: composeSetup(FEATURES, mac, facts) }
+  const known =
+    supervisor === undefined || mac === undefined
+      ? mac
+      : await remember(supervisor, mac, facts)
+  return { status: 200, body: composeSetup(FEATURES, known, facts) }
 }
 
 /**

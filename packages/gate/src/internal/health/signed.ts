@@ -291,13 +291,24 @@ const LINKS: Readonly<
   relay_unreachable: "not-answering",
 }
 
-/** `surfaces` is what the Mac's own setting allows; undefined while Claude is not set up. */
+/**
+ * `surfaces` is what the Mac's own setting allows; undefined while no relay is set. The owner is asked
+ * to choose before the two are linked, so a list they signed counts then too.
+ */
 export function claudeFacts(
   db: DatabaseSync,
   seen: Pick<Seen, "assistant">,
   surfaces: readonly AssistantSurface[] | undefined
 ): Fact[] {
-  if (surfaces === undefined) return [fact("claude.link", "off")]
+  if (surfaces === undefined) {
+    const { verified, table } = assistantAccessView(db, [])
+    return [
+      fact("claude.link", "off"),
+      ...(verified && table.tools.length > 0
+        ? [fact("claude.tools", "chosen")]
+        : []),
+    ]
+  }
   const status = seen.assistant?.()
   const link = status === undefined ? undefined : LINKS[status.state]
   const { verified, table, tools } = assistantAccessView(db, surfaces)

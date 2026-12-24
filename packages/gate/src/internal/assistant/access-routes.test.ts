@@ -1,4 +1,5 @@
 import {
+  DEFAULT_ASSISTANT_SURFACES,
   validateGateAssistantAccessPrepared,
   validateGateAssistantAccessView,
 } from "@eido/schemas"
@@ -60,13 +61,6 @@ describe("GET /assistant/access", () => {
       view.value.tools.find((t) => t.name === "things_list")
     ).toMatchObject({ enabled: false, defaultEnabled: false })
   })
-
-  it("offers nothing when the link is not set up", () => {
-    const reply = getAssistantAccess({ db: env.db })
-    const view = validateGateAssistantAccessView(reply.body)
-    if (!view.ok) throw new Error(view.errors.join("; "))
-    expect(view.value.tools.every((t) => !t.enabled)).toBe(true)
-  })
 })
 
 describe("the access ceremony", () => {
@@ -118,6 +112,23 @@ describe("the access ceremony", () => {
     expect(
       view.value.tools.find((t) => t.name === "calendar_events")?.enabled
     ).toBe(false)
+  })
+
+  it("shows before a relay is set what will hold once it is", async () => {
+    // Asked first in the setup: a list that reads all off would be signed all off.
+    const enabled = (body: unknown) => {
+      const view = validateGateAssistantAccessView(body)
+      if (!view.ok) throw new Error(view.errors.join("; "))
+      return view.value.tools.flatMap((t) => (t.enabled ? [t.name] : []))
+    }
+    const linked = enabled(
+      getAssistantAccess({
+        db: env.db,
+        assistantSurfaces: DEFAULT_ASSISTANT_SURFACES,
+      }).body
+    )
+    expect(linked).toContain("calendar_events")
+    expect(enabled(getAssistantAccess({ db: env.db }).body)).toEqual(linked)
   })
 
   it("refuses to prepare a tool the gate does not offer", async () => {

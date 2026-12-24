@@ -474,6 +474,14 @@ describe("claudeFacts", () => {
     })
   })
 
+  it("knows the list the owner signed before a relay is set", () => {
+    const before = () => codes(claudeFacts(s.db, seen, undefined))
+    allow(true)
+    expect(before()).toEqual({ "claude.link": "off", "claude.tools": "chosen" })
+    tamper("approved_assistant_access")
+    expect(before()).toEqual({ "claude.link": "off" })
+  })
+
   it.each([
     ["starting", undefined],
     ["connected", "connected"],

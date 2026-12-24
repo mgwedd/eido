@@ -76,7 +76,8 @@ function supervisor(fails?: Error): SupervisorClient {
 function send(
   path: SetupPath,
   body?: unknown,
-  using: SupervisorClient | undefined = supervisor()
+  using: SupervisorClient | undefined = supervisor(),
+  facts: readonly Fact[] = GATE
 ): Promise<Reply> {
   const request: GateRequest = {
     method: path === "/setup" ? "GET" : "POST",
@@ -94,7 +95,7 @@ function send(
       db: s.db,
       policy: s.policy,
       webAuthn: WEBAUTHN,
-      facts: () => Promise.resolve(GATE),
+      facts: () => Promise.resolve(facts),
       ...(using === undefined ? {} : { supervisor: using }),
     },
     path,
@@ -128,6 +129,67 @@ describe("GET /setup", () => {
     expect(
       auditRows(s.db).filter(({ action }) => /setup/.test(action))
     ).toEqual([])
+  })
+
+  describe("steps that the gate and core prove", () => {
+    /** A supervisor that keeps what it is told, as the Mac's file does. */
+    function keeping(records: StackSetup["records"] = []) {
+      let mac: StackSetup = { ...MAC, facts: [], records }
+      const told: string[] = []
+      const client: SupervisorClient = {
+        ...supervisor(),
+        setup: () => Promise.resolve(mac),
+        recordSetup: ({ step, version, state }) => {
+          told.push(step)
+          const at = "2027-03-02T12:00:00.000Z"
+          mac = {
+            ...mac,
+            records: [...mac.records, { step, version, state, at }],
+          }
+          return Promise.resolve(mac)
+        },
+      }
+      return { client, told }
+    }
+    const HEALTHY: Fact[] = [{ check: "things.connection", code: "healthy" }]
+    const OFF: Fact[] = [{ check: "things.connection", code: "off" }]
+    const things = (reply: Reply) => ({
+      state: page(reply).features.find(({ id }) => id === "things")?.steps[0]
+        ?.state,
+      asks: page(reply).forYou.includes("things/connect"),
+    })
+
+    it("are written down on the Mac, once", async () => {
+      const mac = keeping()
+      expect(
+        things(await send("/setup", undefined, mac.client, HEALTHY)).state
+      ).toBe("done")
+      await send("/setup", undefined, mac.client, HEALTHY)
+      expect(mac.told).toEqual(["things/connect"])
+    })
+
+    it("are not left to set up again when the check says no later", async () => {
+      const mac = keeping()
+      await send("/setup", undefined, mac.client, HEALTHY)
+      expect(things(await send("/setup", undefined, mac.client, OFF))).toEqual({
+        state: "todo",
+        asks: false,
+      })
+      expect(mac.told).toEqual(["things/connect"])
+    })
+
+    it("are shown all the same when the Mac does not write them down", async () => {
+      const mac = keeping()
+      const client: SupervisorClient = {
+        ...mac.client,
+        recordSetup: () =>
+          Promise.reject(new SupervisorUnavailableError("down")),
+      }
+      expect(things(await send("/setup", undefined, client, HEALTHY))).toEqual({
+        state: "done",
+        asks: false,
+      })
+    })
   })
 
   it.each([
