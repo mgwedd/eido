@@ -17,6 +17,7 @@ import {
   withLabel,
   withPlace,
 } from "@/lib/inbox/change"
+import { quoted } from "@/lib/inbox/words"
 
 export const SELECT =
   "min-w-0 max-w-full [&_select]:h-11 [&_select]:text-base md:[&_select]:text-sm"
@@ -128,7 +129,7 @@ export function ChangeSentence({
     <div ref={blank} className="flex flex-wrap items-center gap-2">
       <NativeSelect
         className={SELECT}
-        aria-label={`Where ${name} goes`}
+        aria-label={`Where ${quoted(name)} goes`}
         data-blank="folder"
         disabled={disabled}
         value={
@@ -148,14 +149,14 @@ export function ChangeSentence({
         <NativeSelectOption value="stay">Keep in inbox</NativeSelectOption>
         {names(labels, change.folder).map((label) => (
           <NativeSelectOption key={label} value={`folder:${label}`}>
-            Move to {label}
+            Move to {quoted(label)}
           </NativeSelectOption>
         ))}
         <NativeSelectOption value="new">New folder…</NativeSelectOption>
       </NativeSelect>
       <NativeSelect
         className={SELECT}
-        aria-label={`Label for ${name}`}
+        aria-label={`Label for ${quoted(name)}`}
         data-blank="label"
         disabled={disabled}
         value={change.label === undefined ? "none" : `label:${change.label}`}
@@ -173,7 +174,7 @@ export function ChangeSentence({
         <NativeSelectOption value="none">No label</NativeSelectOption>
         {names(labels, change.label).map((label) => (
           <NativeSelectOption key={label} value={`label:${label}`}>
-            Label {label}
+            Label {quoted(label)}
           </NativeSelectOption>
         ))}
         <NativeSelectOption value="new">New label…</NativeSelectOption>

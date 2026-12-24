@@ -146,15 +146,15 @@ test("differences names what changed in what Clear covers, and nothing else", ()
     ],
   })
   expect(differences(sortedInbox, now)).toEqual([
-    "Newsletters: 2,931, was 2,900",
-    "Receipts: now Archive, mark read",
+    "“Newsletters”: 2,931, was 2,900",
+    "“Receipts”: now Archive, mark read",
   ])
   expect(
     differences(
       sortedInbox,
       inbox({ groups: [newsletters, { ...people, on: true }] })
     )
-  ).toEqual(["Receipts: no longer included", "People: 402, new"])
+  ).toEqual(["“Receipts”: no longer included", "“People”: 402, new"])
   expect(differences(sortedInbox, sortedInbox)).toEqual([])
 })
 
