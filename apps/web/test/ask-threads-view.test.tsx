@@ -499,3 +499,46 @@ test(
   },
   WAITING_TEST_TIMEOUT_MS
 )
+
+test(
+  "the card lists five, and the rest at full size",
+  async () => {
+    const many = Array.from({ length: 6 }, (_, index) => ({
+      ...rentalListed,
+      id: `conv-${String(index)}`,
+    }))
+    stubAsk(answered, listOf(mainListed, ...many))
+    await mount()
+    await waitUntil(
+      () => rail().querySelectorAll("li").length === 5,
+      "the threads never came"
+    )
+    act(() => button("2 more").click())
+    const layer = document.querySelector("[data-full-size]")
+    expect(layer?.querySelectorAll("li")).toHaveLength(7)
+    expect(layer?.textContent).not.toContain("more")
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "Leanings opens in the card, and Back returns to the conversations",
+  async () => {
+    stubAsk()
+    await mount()
+    act(() => button("Leanings").click())
+    await waitUntil(
+      () => container.querySelector("h3")?.textContent === "Leanings",
+      "leanings never opened"
+    )
+    expect(container.querySelector('ul[aria-label="Conversations"]')).toBeNull()
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Back"]')
+        ?.click()
+    )
+    await settle()
+    expect(rail().textContent).toContain("Rental taxes")
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
