@@ -10,6 +10,7 @@ import {
   TOBIN_CHAT,
   chatWith,
   nameMira,
+  namePeople,
   own,
   syncTexts,
   text,
@@ -85,8 +86,8 @@ describe("the people of a conversation", () => {
       ),
       chatWith(TOBIN_CHAT, { [TOBIN]: "Never open" }),
     ]
-    expect(storePeople(db, entries)).toBe(2)
-    expect(storePeople(db, entries)).toBe(0)
+    expect(namePeople(db, entries)).toBe(2)
+    expect(namePeople(db, entries)).toBe(0)
     expect(unnamedChats(db)).toEqual([])
     expect(peopleReader(db)(GROUP_CHAT)).toEqual({
       group: true,
@@ -112,6 +113,22 @@ describe("the people of a conversation", () => {
     nameMira(db, null)
     expect(peopleReader(db)(MIRA_CHAT)?.people).toEqual([
       { handle: MIRA, name: null },
+    ])
+  })
+
+  test("a name is kept while the contacts cannot be read, and only beside its own handle", async () => {
+    await syncTexts(db, entityId, [text("m", AT, "Ladder")])
+    nameMira(db)
+    const unread = (people: Record<string, null>) =>
+      storePeople(db, {
+        names: "unknown",
+        people: [chatWith(MIRA_CHAT, people)],
+      })
+    expect(unread({ [MIRA]: null })).toBe(0)
+    expect(unread({ [TOBIN]: null, [MIRA]: null })).toBe(1)
+    expect(peopleReader(db)(MIRA_CHAT)?.people).toEqual([
+      { handle: TOBIN, name: null },
+      { handle: MIRA, name: "Mira Holt" },
     ])
   })
 })

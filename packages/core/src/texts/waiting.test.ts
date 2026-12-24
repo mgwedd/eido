@@ -8,6 +8,7 @@ import {
   TOBIN,
   chatWith,
   nameMira,
+  namePeople,
   own,
   syncTexts,
   text,
@@ -15,7 +16,6 @@ import {
 import { ledgerFixture } from "../ledger/ledger.test-support"
 import { setSenderMark } from "../mail/marks"
 import { syncTextObligations } from "../obligations/texts"
-import { storePeople } from "./people"
 import { isClosingRemark, waitingConversations } from "./waiting"
 import type { WaitingConversation } from "./waiting"
 
@@ -217,7 +217,7 @@ describe("a group", () => {
       text("c", at(3), "Bram knows the way", group),
       text("d", at(4), "See you all there", group),
     ])
-    storePeople(db, [
+    namePeople(db, [
       chatWith(
         GROUP_CHAT,
         { "+15555550177": "Ines Roth", [MIRA]: "Mira Holt", [TOBIN]: null },

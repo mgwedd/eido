@@ -9,13 +9,13 @@ import {
   TOBIN_CHAT,
   chatWith,
   nameMira,
+  namePeople,
   own,
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
 import { DEFAULT_BRIEF_CONFIG, generateBrief } from "../brief/index"
 import { ledgerFixture } from "../ledger/ledger.test-support"
-import { storePeople } from "../texts/people"
 import { DEFAULT_TRIAGE_CONFIG } from "../triage/config"
 import { scanLedgerEvents } from "../triage/scan"
 import {
@@ -388,7 +388,7 @@ describe("the action line", () => {
 
   test("the party stays the handle, also when the contact is named like someone else's number", async () => {
     await store([question()])
-    storePeople(db, [chatWith(MIRA_CHAT, { [MIRA]: "+1 (555) 555-0199" })])
+    namePeople(db, [chatWith(MIRA_CHAT, { [MIRA]: "+1 (555) 555-0199" })])
     await run()
     expect(db.prepare("SELECT party, action FROM obligations").get()).toEqual({
       party: MIRA,

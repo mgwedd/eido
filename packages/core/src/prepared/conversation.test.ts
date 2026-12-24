@@ -9,6 +9,7 @@ import {
   TOBIN_CHAT,
   chatWith,
   nameMira,
+  namePeople,
   own,
   syncTexts,
   text,
@@ -17,7 +18,6 @@ import { sweepDeletedMessages } from "../connectors/messages/sync"
 import { mail, sha } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { syncTextObligations } from "../obligations/texts"
-import { storePeople } from "../texts/people"
 import { CONVERSATION_WINDOW } from "./conversation"
 import { prepareReplies } from "./prepare"
 import type { PrepareDeps } from "./prepare"
@@ -198,7 +198,7 @@ describe("preparing a conversation", () => {
 
   test("what the gate says about the people decides whether it is a group", async () => {
     await store([question()])
-    storePeople(db, [
+    namePeople(db, [
       chatWith(MIRA_CHAT, { [MIRA]: "Mira Holt", [TOBIN]: null }),
     ])
     const { prompts } = await prepare()
@@ -315,7 +315,7 @@ describe("related items", () => {
       ],
       [MIRA_CHAT, chat]
     )
-    storePeople(db, [chatWith(chat, { [other]: "Ines Roth" })])
+    namePeople(db, [chatWith(chat, { [other]: "Ines Roth" })])
     const { prompts } = await prepare()
     expect(row().stored?.preparation.related).toMatchObject([
       { title: `Ines Roth (${other})` },

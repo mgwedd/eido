@@ -78,11 +78,12 @@ export const unnamedChats = (db: DatabaseSync): string[] =>
 
 /**
  * Stores who is in the open conversations and returns how many changed. One the list leaves out
- * keeps what it had, and one that is not open is not stored.
+ * keeps what it had, and one that is not open is not stored. While the gate cannot read the
+ * contacts, a person keeps the name they had.
  */
 export function storePeople(
   db: DatabaseSync,
-  entries: GateMessagesPeople["people"]
+  { names, people: entries }: GateMessagesPeople
 ): number {
   const known = peopleReader(db)
   const update = db.prepare(
@@ -96,17 +97,21 @@ export function storePeople(
   db.exec("BEGIN")
   try {
     for (const entry of entries) {
+      const before = known(entry.conversation)
       const next: ChatPeople = {
         group: entry.group,
         title: cleanName(entry.title),
         service: entry.service,
         people: entry.participants.map(({ handle, name }) => ({
           handle,
-          name: cleanName(name),
+          name:
+            names === "known"
+              ? cleanName(name)
+              : (before?.people.find((person) => person.handle === handle)
+                  ?.name ?? null),
         })),
       }
-      if (JSON.stringify(known(entry.conversation)) === JSON.stringify(next))
-        continue
+      if (JSON.stringify(before) === JSON.stringify(next)) continue
       const { changes } = update.run(
         next.group ? 1 : 0,
         next.title,

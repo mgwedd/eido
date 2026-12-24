@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { GateConnectorHealth, GateMessagesSyncPage } from "@eido/schemas"
+import type {
+  GateConnectorHealth,
+  GateMessagesPeople,
+  GateMessagesSyncPage,
+} from "@eido/schemas"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { openIndex } from "../../index/schema"
 import { peopleReader } from "../../texts/people"
@@ -37,7 +41,8 @@ const healthy = {
     ]),
 }
 
-const nobody: MessagesClient["people"] = () => Promise.resolve({ people: [] })
+const nobody: MessagesClient["people"] = () =>
+  Promise.resolve({ names: "known", people: [] })
 
 let db: DatabaseSync
 beforeEach(() => {
@@ -166,7 +171,9 @@ describe("createMessagesSyncRuntime", () => {
     let release: (() => void) | undefined
     const client: MessagesClient = {
       people: nobody,
-      sync: async () => {
+      sync: async ({ limit }) => {
+        // The sweep only looks at what is open.
+        if (limit === 1) return page("g-1", "Slow")
         syncs++
         if (syncs === 1)
           await new Promise<void>((resolve) => {
@@ -189,7 +196,8 @@ describe("createMessagesSyncRuntime", () => {
 
   describe("names", () => {
     const ROBIN = "robin@example.invalid"
-    const named = (name: string) => ({
+    const named = (name: string): GateMessagesPeople => ({
+      names: "known",
       people: [chatWith(CHAT, { [ROBIN]: name })],
     })
     const nameNow = (): string | null | undefined =>
