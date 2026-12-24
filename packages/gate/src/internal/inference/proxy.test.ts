@@ -91,6 +91,8 @@ type Rig = {
   vault: InMemoryVault
   sent: Sent[]
   logged: string[]
+  /** What the doctor was told of each vendor's answer. */
+  answers: [string, string][]
   call: (body: unknown) => Promise<Reply>
 }
 
@@ -118,6 +120,7 @@ function rig(options: RigOptions = {}): Rig {
   const vault = new InMemoryVault()
   const sent: Sent[] = []
   const logged: string[] = []
+  const answers: [string, string][] = []
   const fetchVendor = vi.fn<typeof fetch>((input, init) => {
     const url =
       typeof input === "string"
@@ -151,12 +154,13 @@ function rig(options: RigOptions = {}): Rig {
     log: (event, fields, level) =>
       logged.push(JSON.stringify([event, fields, level])),
     fetch: fetchVendor,
+    onVendor: (vendor, answer) => answers.push([vendor, answer]),
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.timeoutMs === undefined
       ? {}
       : { timeoutMs: options.timeoutMs }),
   })
-  return { db, vault, sent, logged, call: (body) => call(body) }
+  return { db, vault, sent, logged, answers, call: (body) => call(body) }
 }
 
 async function withKey(rigged: Rig, vendor: VendorName): Promise<Rig> {
@@ -775,6 +779,37 @@ describe("a vendor that fails", () => {
       input_tokens: null,
       vendor: "anthropic",
     })
+  })
+
+  it.each([
+    [401, "", "key_refused"],
+    [403, "", "key_refused"],
+    [400, '{"error":{"status":"API_KEY_INVALID"}}', "key_refused"],
+    [402, "", "no_credit"],
+    [429, '{"error":{"code":"insufficient_quota"}}', "no_credit"],
+    [400, "Your credit balance is too low to use the API.", "no_credit"],
+    [429, "slow down", "failed"],
+    [400, "bad request", "failed"],
+    [503, "", "failed"],
+  ])(
+    "tells what only the owner can put right: %i %s",
+    async (status, text, answer) => {
+      const rigged = await withKey(
+        rig({ vendorReply: () => new Response(text, { status }) }),
+        "anthropic"
+      )
+      await rigged.call(REQUEST)
+      expect(rigged.answers).toEqual([["anthropic", answer]])
+    }
+  )
+
+  it("says that the vendor answered, and nothing of a call it never got", async () => {
+    const rigged = rig()
+    await rigged.call(REQUEST)
+    expect(rigged.answers).toEqual([])
+    await withKey(rigged, "anthropic")
+    await rigged.call(REQUEST)
+    expect(rigged.answers).toEqual([["anthropic", "ok"]])
   })
 
   it("answers 504 timeout when the vendor does not answer in time, and audits it", async () => {

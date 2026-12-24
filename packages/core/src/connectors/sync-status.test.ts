@@ -73,4 +73,60 @@ describe("createSyncStatusBoard", () => {
     ])
     expect(validateCoreApiConnectorSyncStatus({ connectors }).ok).toBe(true)
   })
+
+  test("follows each sync core has started, and no other", () => {
+    let at = 1_000
+    const board = createSyncStatusBoard(() => new Date(at))
+    board.started("drive", 900_000)
+    board.recorder.synced("someone-else")
+    expect(board.records()).toEqual([
+      {
+        name: "drive",
+        everyMs: 900_000,
+        failures: 0,
+        synced: false,
+        idle: false,
+        since: 1_000,
+      },
+    ])
+    at = 2_000
+    board.recorder.failed("drive", new Error("x"))
+    board.recorder.failed("drive", new EntityRequiredError("drive"))
+    expect(board.records()).toEqual([
+      expect.objectContaining({
+        failures: 2,
+        reason: "entity_required",
+        since: 1_000,
+      }),
+    ])
+    board.recorder.idle("drive")
+    expect(board.records()[0]).toMatchObject({ failures: 2, idle: true })
+    at = 3_000
+    board.recorder.synced("drive")
+    expect(board.records()).toEqual([
+      {
+        name: "drive",
+        everyMs: 900_000,
+        failures: 0,
+        synced: true,
+        idle: false,
+        since: 3_000,
+      },
+    ])
+  })
+
+  test("says the index refuses writes after three in a row, whichever sync it was", () => {
+    const board = createSyncStatusBoard()
+    const full = Object.assign(new Error("database or disk is full"), {
+      code: "ERR_SQLITE_ERROR",
+    })
+    board.recorder.failed("gmail", full)
+    board.recorder.failed("drive", full)
+    board.recorder.failed("drive", new Error("no answer"))
+    expect(board.indexFailing()).toBe(false)
+    board.recorder.failed("things", full)
+    expect(board.indexFailing()).toBe(true)
+    board.recorder.synced("things")
+    expect(board.indexFailing()).toBe(false)
+  })
 })

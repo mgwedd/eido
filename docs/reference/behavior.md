@@ -79,7 +79,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 | Extraction backfill tick           | 5 minutes  |
 
 - Things is read every 10 minutes (`EIDO_THINGS_SYNC_MINUTES`), and sooner when it matters: before the morning brief, before a question to Ask, a voice turn or the request box is answered when the last read is over 2 minutes old (it waits up to 3 seconds), and when the Mac wakes. A change Eido made in Things itself reaches Core on the next of these reads. After a read that failed slowly, Things is left alone for five times as long as that read took (at most until the next one is due), so a Things that is busy is not asked again every minute.
-- The gate reads one Things list at a time and gives each up to 45 seconds. When Things does not answer in time, is not open, or macOS does not let Eido use it, Connectors says which, and Claude is told the same by `connector_health` (`timeout`, `app_not_open`, `access_refused`).
+- The gate reads one Things list at a time and gives each up to 45 seconds. When Things does not answer in time, is not open, or macOS does not let Eido use it, Connectors says which, and Claude is told the same by `connector_health`, in the words the app uses.
 - Local files, when you turn them on (`EIDO_FILES_SYNC`), are read every 30 minutes, and a newly approved folder within a minute. A folder that could not be read is tried again after a minute, then after five. An unchanged file is not sent to the model again.
 - An Apple Calendar run that finds nothing new starts no other work. Replies and due dates are still looked at every 15 minutes, on the triage tick.
 - Drive is asked what changed once a day (`EIDO_DRIVE_CHECK_HOURS`), and when you put a question to Ask and the last check is over 15 minutes old. Files whose content changed are then downloaded, newest first, at most 20 a minute and never with the last fifth of the daily request budget, so a first read of a large Drive takes days. A file waiting its turn is not in the index yet (ADR 0014 Google).
@@ -129,6 +129,25 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - A voice turn executes no write. A settings change you ask for comes back as a proposal, for the passkey or Face ID step like any other card.
 - The role comes from the role assertion, as for Ask (ADR 0010): with a role key set, a turn with no valid assertion is refused, and an assistant turn gets the read tools and no proposal. `readOnly: true` does the same for the owner. The Siri shortcut on the iPhone always sends it.
 - Core logs one `voice.turn` record per turn with the route and outcome (`answered`, `no_match`, `refused`, `invalid` or `failed`) under the request id. The transcript, the answer and any error text are never logged or audited.
+
+## Setup and the doctor
+
+- One list of declarations (`packages/schemas/src/setup/`, ADR 0024) says what each feature needs, how eido can tell that a step is done, and what is wrong and how to fix it. The Setup and Health pages, `pnpm stack:doctor`, `stack:gate connect` and Claude's `connector_health` all take their words from it.
+- Three parts of eido answer its checks: the stack supervisor (the Mac, its programs and the network), the gate (sign-ins, signatures, keys, alerts) and Core (whether what was read went in). The answers are fixed codes with at most a count, a day or a company's name, never an address, a subject, a file or a folder.
+- Looking changes nothing and asks no outside service. The gate says how its last call to each one went, so after a restart it says nothing about a service until the first call.
+- One failed read is not reported. Three in a row are, and so is a sync that has not finished for more than twice its usual pace and an hour while the Mac was awake. When one cause explains several problems, only the cause is shown.
+- Core sends its answers when they change and every 5 minutes. After 15 minutes without news the gate drops them and says that Core has gone quiet. The gate takes only Core's own checks from Core, and uses them for nothing but showing them.
+
+| Route                  | Where               | Needs                                                                                                                 |
+| ---------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `GET /setup`           | Phone listener      | Session. It also answers while the supervisor is down, with what the gate and Core know.                              |
+| `POST /setup/records`  | Phone listener      | Session. Marks a step done or left for later.                                                                         |
+| `POST /setup/repairs`  | Phone listener      | Session. Runs one of a fixed list of repairs that are safe to run twice.                                              |
+| `POST /setup/settings` | Phone listener      | A passkey step-up. Only a setting that a declared step or fix names, checked by the gate and again by the supervisor. |
+| `GET /health/facts`    | Gate control socket | The gate's user on the Mac. For the doctor in Terminal; it also answers while signed control state is denied.         |
+| `POST /health/facts`   | Data-plane socket   | Core.                                                                                                                 |
+
+- Neither Core nor Claude can reach the setup routes. Activity says which setting was changed and which repair was run, never the value.
 
 ## Settings toolkit
 
