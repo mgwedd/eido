@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
+import { foldText, sensitiveText } from "@eido/schemas"
 import type { GateAuditActor } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
@@ -48,10 +49,6 @@ function isStringArray(value: unknown): value is string[] {
     Array.isArray(value) &&
     value.every((item) => typeof item === "string" && item.trim() !== "")
   )
-}
-
-function escapeRegex(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
 export function parseSensitivityConfig(
@@ -238,22 +235,16 @@ export function isDeterministicSensitive(
   config: SensitivityConfig
 ): boolean {
   if (!text) return false
+  const folded = foldText(text)
   for (const pattern of Object.values(config.patterns)) {
     try {
       const regex = new RegExp(pattern, "i")
-      if (regex.test(text)) return true
+      if (regex.test(text) || regex.test(folded)) return true
     } catch {
       // Ignored malformed pattern
     }
   }
-  for (const list of Object.values(config.terms)) {
-    for (const term of list) {
-      if (!term.trim()) continue
-      const regex = new RegExp(`\\b${escapeRegex(term.trim())}\\b`, "i")
-      if (regex.test(text)) return true
-    }
-  }
-  return false
+  return sensitiveText(text, config.terms)
 }
 
 export function approvedSensitivityOverlay(
