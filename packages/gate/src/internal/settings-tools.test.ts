@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest"
 import { verifyChain } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import { openControlDb } from "./control-db"
-import { preparePolicyChange, setPolicyOverrides } from "./policy"
 import {
   SETTINGS_TOOLS_TARGET,
   SettingsToolsInvalid,
@@ -14,7 +13,12 @@ import {
   prepareSettingsTools,
   setSettingsTools,
 } from "./settings-tools"
-import { auditRows, controlAuthorization } from "./test-fixtures"
+import {
+  auditRows,
+  controlAuthorization,
+  preparePolicyChange,
+  setPolicyOverrides,
+} from "./test-fixtures"
 
 const FIRST: GateSettingsTools = {
   tools: [

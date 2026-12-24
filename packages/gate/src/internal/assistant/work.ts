@@ -53,6 +53,8 @@ export const MAX_PENDING_ASKS = 2
 export const MAX_PER_POLL = 4
 /** Core's answer body is aggregates and short subjects; anything larger is refused unread. */
 export const MAX_ANSWER_BYTES = 64 * 1024
+/** The answer that holds the text of up to 20 items, which only the gate reads. */
+export const MAX_TEXTS_BYTES = 1024 * 1024
 
 const NO_JOBS: Reply = { status: 200, body: { jobs: [] } }
 
@@ -148,7 +150,9 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     const entry = pending.get(id)
     if (entry === undefined || entry.handedTo === null) return NOT_FOUND
     const body = await request.body()
-    if (!body.ok || Buffer.byteLength(body.text) > MAX_ANSWER_BYTES)
+    const most =
+      entry.job.kind === "look_texts" ? MAX_TEXTS_BYTES : MAX_ANSWER_BYTES
+    if (!body.ok || Buffer.byteLength(body.text) > most)
       return apiError(413, "invalid_request", "answer too large")
     let parsed: unknown
     try {

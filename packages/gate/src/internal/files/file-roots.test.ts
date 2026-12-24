@@ -4,13 +4,7 @@ import { describe, expect, it } from "vitest"
 import { verifyChain } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
 import { openControlDb } from "../control-db"
-import { preparePolicyChange } from "../policy"
-import {
-  auditRows,
-  controlAuthorization,
-  identifyingHelper,
-  signedFileRoots,
-} from "../test-fixtures"
+import { auditRows, controlAuthorization, identifyingHelper, signedFileRoots, preparePolicyChange } from "../test-fixtures"
 import {
   approvedFileRoot,
   checkedFileRoots,

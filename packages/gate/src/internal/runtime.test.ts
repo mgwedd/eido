@@ -10,14 +10,8 @@ import {
   attachControlCheckpoint,
 } from "./control-checkpoint"
 import type { ControlCheckpoint, RetrySchedule } from "./control-checkpoint"
+import { SENSITIVITY_DEFAULT_PATH, intentTier, kindTier } from "./policy"
 import {
-  SHIPPED_DEFAULT_PATH,
-  intentTier,
-  kindTier,
-  preparePolicyChange,
-} from "./policy"
-import {
-  applyPolicyOverrides,
   policyPending,
   reloadPolicy,
   resumeGate,
@@ -25,7 +19,7 @@ import {
   startGate,
   stopGate,
 } from "./runtime"
-import { WEBAUTHN, controlAuthorization, setup } from "./test-fixtures"
+import { WEBAUTHN, setup, signedAccess } from "./test-fixtures"
 import type { Setup } from "./test-fixtures"
 
 let current: Setup | undefined
@@ -84,20 +78,11 @@ describe("the running gate", () => {
     )
   })
 
-  it("applies a signed override and keeps it when a later proposal is rejected", () => {
+  it("applies signed access rules at once, with no reload", () => {
     const s = started()
-    const override = { version: 1, tiers: { "email.archive": "approval" } }
-    s.writeOverlay(override)
-    const prepared = preparePolicyChange(s.db, override)
-    const authorization = controlAuthorization(s.db, prepared)
-    expect(
-      applyPolicyOverrides(override, "owner", authorization.request)
-    ).toEqual([])
-    expect(kindTier(s.db, runningGate().policy, "email.archive")).toEqual({
-      tier: "approval",
+    signedAccess(s.db, {
+      lines: [{ party: "eido", thing: "area:email", act: 1 }],
     })
-    s.writeOverlay({ version: 1, tiers: { "email.archive": "forbidden" } })
-    expect(reloadPolicy()).toHaveLength(1)
     expect(kindTier(s.db, runningGate().policy, "email.archive")).toEqual({
       tier: "approval",
     })
@@ -318,9 +303,9 @@ describe("a gate started with the control checkpoint locked (#870)", () => {
       return () => undefined
     }
     checkpoint = attachControlCheckpoint(s.db, { store, schedule })
-    const shippedPath = join(s.dataDir, "permissions.default.json")
-    copyFileSync(SHIPPED_DEFAULT_PATH, shippedPath)
-    const options = { ...s.options, shippedPath }
+    const sensitivityShippedPath = join(s.dataDir, "sensitivity.default.json")
+    copyFileSync(SENSITIVITY_DEFAULT_PATH, sensitivityShippedPath)
+    const options = { ...s.options, sensitivityShippedPath }
     return { s, options, retries }
   }
 
@@ -358,11 +343,11 @@ describe("a gate started with the control checkpoint locked (#870)", () => {
     startGate(s.db, options, WEBAUTHN)
     store.locked = false
     retries[0]?.()
-    writeFileSync(options.shippedPath, "{")
+    writeFileSync(options.sensitivityShippedPath, "{")
     expect(() => resumeGate()).toThrow(SyntaxError)
     expect(policyPending()).toBe(true)
     expect(() => runningGate().policy).toThrow(SyntaxError)
-    copyFileSync(SHIPPED_DEFAULT_PATH, options.shippedPath)
+    copyFileSync(SENSITIVITY_DEFAULT_PATH, options.sensitivityShippedPath)
     expect(resumeGate()).toEqual([])
     expect(policyPending()).toBe(false)
   })

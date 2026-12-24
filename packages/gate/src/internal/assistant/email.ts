@@ -15,8 +15,8 @@ import { plainAddress, recipientDomains } from "./email-rules"
 import type { AssistantContext, ToolResult } from "./types"
 
 // `propose_email` (ADR 0019, decision 9): a new plain-text email from one of the owner's own
-// accounts. The owner reads all of it in eido and signs that one email, unless their signed email
-// rules let it go. Replies in a thread and attachments are not offered.
+// accounts. The owner reads all of it in eido and signs that one email, unless their access rules
+// and the email checks let it go (email-rules.ts). Replies in a thread and attachments are not offered.
 
 export const EMAIL_PER_HOUR = 10
 export const MAX_RECIPIENTS = 20
@@ -172,7 +172,7 @@ function neverStarted(db: DatabaseSync, id: string): boolean {
   )
 }
 
-/** Stores one email for the owner to approve, or sends it when their signed rules let it go. */
+/** Stores one email for the owner to approve, or sends it when their rules let it go. */
 export async function proposeEmail(
   rawArgs: Args,
   context: AssistantContext,
@@ -211,6 +211,7 @@ export async function proposeEmail(
   const twin = recentRemoteTwin(
     context.db,
     intent,
+    context.party,
     new Date(context.now() - DAY_MS).toISOString()
   )
   if (twin !== undefined)
@@ -223,23 +224,13 @@ export async function proposeEmail(
         next: `This same email was already sent or is on its way, so nothing new was made. ${NEVER_AGAIN}`,
       },
     }
-  // Without the executor nothing could be sent, so nothing is let go.
-  // The grant is read again here, with no wait before the email is stored, so turning the tool off
-  // or changing a rule holds for a call that had already begun.
-  const grant = context.grantNow?.()
-  if (grant === undefined)
-    return { outcome: "refused", message: "the owner turned this tool off" }
-  const rules =
-    grant.approval === "rules" && context.execute !== undefined
-      ? grant.emailRules
-      : undefined
+  // `propose` reads the owner's rules as it stores the email, so closing a line holds for a call
+  // that had already begun. Without the executor nothing could be sent, so nothing is let go.
   const result = propose(context.db, context.policy, {
     intent,
     origin: "reactive",
-    remote: true,
-    ...(rules === undefined
-      ? { remoteApproval: "each" as const }
-      : { remoteApproval: "rules" as const, emailRules: rules }),
+    party: context.party,
+    ...(context.execute === undefined ? { waits: true as const } : {}),
     rationale: tool.rationale,
   })
   if (!result.ok)

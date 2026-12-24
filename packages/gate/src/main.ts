@@ -100,8 +100,10 @@ import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
 import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
-import { grantedTools } from "./internal/assistant/access"
+import { accessLayers } from "./internal/access/layers"
 import { createAssistantServer } from "./internal/assistant/mcp"
+import { offeredTools } from "./internal/assistant/tools"
+import { REMOTE_ASSISTANT } from "./internal/decisions/places"
 import { createAssistantWork } from "./internal/assistant/work"
 import type { AssistantWork } from "./internal/assistant/work"
 import type { Clock } from "./internal/sessions"
@@ -1303,16 +1305,21 @@ export async function runGate(
     // The checkpoint may have verified while the gate was still starting.
     if (checkpoint?.denied() === undefined) onVerified()
     // The remote assistant link (#1186): outbound to the relay's loopback agent port only. Its
-    // reads run through the data-plane routes in process. Which tools it offers, and whether a
-    // proposal may keep its own tier, follow the owner-signed access table (ADR 0019), read live.
+    // reads run through the data-plane routes in process. The connection is one party, and what it
+    // is offered, gets and may do follows the owner's access rules (ADR 0023), read live.
     if (config.assistant !== undefined && secretVault !== undefined) {
       const vault = secretVault
       const ceiling = config.assistant.surfaces
+      const access = {
+        party: REMOTE_ASSISTANT,
+        layers: () => accessLayers(state().db),
+      }
       const server = createAssistantServer({
-        grants: () => grantedTools(state().db, ceiling),
+        offers: () => offeredTools(state().db, ceiling, access),
         context: () => {
           const current = state()
           return {
+            ...access,
             db: current.db,
             policy: current.policy,
             dataPlane: dataPlaneRoutes,

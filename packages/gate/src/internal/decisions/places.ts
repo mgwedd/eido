@@ -1,9 +1,4 @@
-import {
-  confirmFor,
-  decide,
-  joinReading,
-  KIND_ACCESS,
-} from "@eido/schemas"
+import { confirmFor, decide, joinReading, KIND_ACCESS } from "@eido/schemas"
 import type {
   AccessAct,
   AccessArea,

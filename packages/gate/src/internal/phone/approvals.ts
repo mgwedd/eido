@@ -12,12 +12,7 @@ import type {
   GateRetryResult,
   GateUndoResult,
 } from "@eido/schemas"
-import {
-  issueNonce,
-  reject,
-  tapApproval,
-  verifyApproval,
-} from "../approvals"
+import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
 import type { PreparedApproval, TapResult } from "../approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"

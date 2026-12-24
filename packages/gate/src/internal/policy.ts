@@ -252,8 +252,7 @@ function lookupOperation(
 }
 
 type KindGuard =
-  | { ok: true; reversible: boolean }
-  | { ok: false; reason: ForbiddenReason }
+  { ok: true; reversible: boolean } | { ok: false; reason: ForbiddenReason }
 
 /** What the connectors allow of a kind, whatever the owner's rules say. */
 function kindGuard(
@@ -281,7 +280,8 @@ function kindGuard(
   }
   const { operation } = lookup
   // A manifest forbidden is final.
-  if (operation.defaultTier === "forbidden") return refused("manifest_forbidden")
+  if (operation.defaultTier === "forbidden")
+    return refused("manifest_forbidden")
   if (policy.hasWriter?.(kind, lookup.connector) === false)
     return refused("no_writer")
   return { ok: true, reversible: operation.reversibility === "reversible" }

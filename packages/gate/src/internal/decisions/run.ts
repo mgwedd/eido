@@ -64,7 +64,7 @@ export function runProblem(
   | "invalid_state"
   | "missing_approval"
   | "asks_now"
-  | "unverified"
+  | "connector_unavailable"
   | typeof CLOSED_REASON
   | undefined {
   const party = partyOf(db, step.id)
@@ -82,7 +82,8 @@ export function runProblem(
   try {
     act = decideStep(accessLayers(db), party, intent).act
   } catch (error) {
-    if (error instanceof ControlStateError) return "unverified"
+    // The signed tables cannot be read while the Keychain is locked, and nothing runs until they can.
+    if (error instanceof ControlStateError) return "connector_unavailable"
     throw error
   }
   if (act === 0) return CLOSED_REASON
