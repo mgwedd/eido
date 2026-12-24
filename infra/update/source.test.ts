@@ -18,7 +18,7 @@ import { createCommand } from "./command.ts"
 import { realSource } from "./effects.ts"
 import { makeApp } from "./files.ts"
 import { appLayout, versionDir, type AppLayout } from "./layout.ts"
-import { createSource, EIDO_REMOTE, gitCommand, type Run } from "./source.ts"
+import { createSource, PROJECT_REMOTE, gitCommand, type Run } from "./source.ts"
 
 let dir: string
 let origin: string
@@ -84,7 +84,7 @@ describe("how git is run", () => {
       "https://github.com/mgwedd/eido.git",
       "+refs/heads/main:refs/eido/main",
     ])
-    expect(EIDO_REMOTE.protocol).toBe("https")
+    expect(PROJECT_REMOTE.protocol).toBe("https")
     expect(fetched?.env).toEqual({
       PATH: "/bin",
       HOME: layout.app,

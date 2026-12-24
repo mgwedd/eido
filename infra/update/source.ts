@@ -25,7 +25,7 @@ export type Run = (
 ) => Promise<RunResult>
 
 /** Not a setting: whoever could change it would choose the code eido runs. */
-export const EIDO_REMOTE = {
+export const PROJECT_REMOTE = {
   url: "https://github.com/mgwedd/eido.git",
   protocol: "https",
 } as const
@@ -95,7 +95,7 @@ export function gitCommand(
 
 export function createSource(deps: SourceDeps) {
   const { layout } = deps
-  const remote = deps.remote ?? EIDO_REMOTE
+  const remote = deps.remote ?? PROJECT_REMOTE
 
   const git = async (
     args: readonly string[],
