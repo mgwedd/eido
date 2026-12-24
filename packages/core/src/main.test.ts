@@ -3747,6 +3747,8 @@ describe("runDataPlane Things sync", () => {
 
   it("stores the gate's to-dos when the plane starts, then every ten minutes and before a question", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })
+    // Before the brief is due at 07:00: it reads Things too.
+    vi.setSystemTime(new Date("2026-12-24T03:00:00Z"))
     const state = { todos: [thingsTodo("t-1")], health: ALL_PINNED as Health[] }
     await withGate(state, async (env, requests) => {
       const inboxReads = () =>
