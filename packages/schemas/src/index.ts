@@ -437,12 +437,14 @@ export {
   findPrivate,
   flaggedText,
   foldText,
+  askedFor,
   holdsPassword,
   maskText,
   maskedText,
+  secretsOf,
   sensitiveText,
 } from "./access/mask"
-export type { AccessSegment, MaskOptions } from "./access/mask"
+export type { AccessSegment, MaskOptions, MaskedItem } from "./access/mask"
 export { readsAsAddress } from "./access/exact"
 export type { PrivateLabel } from "./access/exact"
 export {

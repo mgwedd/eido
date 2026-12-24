@@ -1,5 +1,6 @@
 import {
   ACCESS_HIDES,
+  askedFor,
   maskedText,
   maskText,
   seeZone,
@@ -180,7 +181,12 @@ export async function askLocal(
   const { cap, ...hidden } = sources
   const answer = cutToWords(
     maskedText(
-      maskText(parsed.value.answer, { ...hidden, terms: sensitivity.terms })
+      maskText(parsed.value.answer, {
+        ...hidden,
+        terms: sensitivity.terms,
+        // "What is the wifi password?" over a bare word says that the word is one.
+        under: askedFor(question),
+      })
     ),
     cap
   )

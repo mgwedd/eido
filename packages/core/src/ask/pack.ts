@@ -70,12 +70,13 @@ function focusDoc(
     view?.people === false
       ? ""
       : text(row["sender"]) || text(row["message_sender"])
-  const shown = view?.text ?? ((value: string): string => value)
+  const item = { title: text(row["title"]), text: String(row["body"]) }
+  const shown = view?.item(item) ?? item
   return {
     sha256,
     label: String(row["source"]),
-    title: shown(text(row["title"])),
-    body: view?.body ?? shown(String(row["body"])),
+    title: shown.title,
+    body: shown.text,
     occurredAt: view?.when === false ? "" : text(row["occurred_at"]),
     from: sender === "" ? undefined : sender,
     attachment: text(row["attachment_of"]) !== "",

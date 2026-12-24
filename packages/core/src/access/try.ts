@@ -19,7 +19,7 @@ import type { AccessModel } from "./model"
 import { accessTo, topicsIn } from "./rules"
 import type { SensitiveWords } from "./rules"
 import { TOPIC_LINE, summarize, summaryLength, withoutHidden } from "./summary"
-import { cutToWords, withoutSecrets } from "./text"
+import { cutToWords, itemWithoutSecrets, withoutSecrets } from "./text"
 import { SENSITIVE_TOPIC, isSensitive, judgeTopics, matchesOf } from "./topics"
 import type { SenderReader } from "./senders"
 import type { AccessUnit } from "./units"
@@ -102,10 +102,11 @@ export async function tryAccess(
   const options = { contextTokens: model.contextTokens, signal }
   const topics = topicsIn(layers, area)
   // What the model reads never holds a password, here as for a real item.
+  const safe = itemWithoutSecrets({ title: about, text })
   const item = {
     ...(who === "" ? {} : { who: withoutSecrets(who) }),
-    ...(about === "" ? {} : { about: withoutSecrets(about) }),
-    text: withoutSecrets(text),
+    ...(about === "" ? {} : { about: safe.title }),
+    text: safe.text,
     material:
       area === "texts" ? "message" : area === "email" ? "mail" : "document",
   } as const

@@ -834,6 +834,39 @@ describe("calendar_events", () => {
     expect(JSON.stringify(result)).not.toContain("agenda notes")
   })
 
+  it("invariant: gives no part of an event a password that its notes give away", async () => {
+    const { context: ctx } = context({
+      "/apple/calendars": () => ({
+        status: 200,
+        body: {
+          calendars: [
+            { id: "c1", title: "Cabin velvetharbor", writable: true },
+          ],
+        },
+      }),
+      "/apple/events": () => ({
+        status: 200,
+        body: {
+          events: [
+            event(NOW + HOUR, "Tell Ada velvetharbor", {
+              location: "Room velvetharbor",
+              notes: "The wifi password is velvetharbor for the cabin.",
+            }),
+          ],
+        },
+      }),
+    })
+    expect(
+      value(await run("calendar_events", {}, ctx))["events"]
+    ).toMatchObject([
+      {
+        title: "Tell Ada [hidden]",
+        place: "Room [hidden]",
+        calendar: "Cabin [hidden]",
+      },
+    ])
+  })
+
   const withRules = (
     lines: { thing: string; see: number; hide: AccessHide[] }[],
     ...events: ReturnType<typeof event>[]
@@ -2030,6 +2063,46 @@ describe("the Things update, cancel and project proposals", () => {
       payload(ctx, await run("propose_things_cancel", { id: "t1" }, ctx))
     ).toMatchObject({ kind: "things.cancel_todo", args: { id: "t1" } })
   })
+
+  it("leaves what a to-do about passwords is filed under", async () => {
+    const { context: ctx } = context({
+      ...THINGS_ROUTES,
+      "/things/items/t1": () => ({
+        status: 200,
+        body: todo("t1", "Clean up at home", {
+          project: "Change passwords",
+          area: "Home",
+          notes: "Start with the bank, then the rest.",
+        }),
+      }),
+    })
+    expect(value(await run("things_todo", { id: "t1" }, ctx))).toMatchObject({
+      title: "Clean up at home",
+      project: "Change passwords",
+      area: "Home",
+    })
+  })
+
+  it.each([{ title: "Lock the cabin" }, { tags: ["home"] }])(
+    "invariant: refuses to replace %j over a password that only the notes give away",
+    async (changes) => {
+      const item = todo("t1", "Tell Ada velvetharbor", {
+        tags: ["velvetharbor"],
+        notes: "The wifi password is velvetharbor for the cabin.",
+      })
+      const { context: ctx } = context({
+        ...THINGS_ROUTES,
+        "/things/items/t1": () => ({ status: 200, body: item }),
+      })
+      expect(
+        await run("propose_things_update", { id: "t1", ...changes }, ctx)
+      ).toMatchObject({
+        outcome: "refused",
+        message: expect.stringContaining("hidden from you") as string,
+      })
+      expect(queued(ctx)).toBe(0)
+    }
+  )
 
   it.each([
     ["no change", { id: "t1" }, /at least one change/],

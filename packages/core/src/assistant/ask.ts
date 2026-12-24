@@ -1,4 +1,5 @@
 import { ASK_TIMEOUT_MS } from "@eido/gate"
+import { askedFor } from "@eido/schemas"
 import type { GateAssistantAskAnswer } from "@eido/schemas"
 import { createAskSources } from "../access/sources"
 import type { AccessModel } from "../access/model"
@@ -115,7 +116,9 @@ export async function assistantAsk(
     if (repeatsMaterial(result.answer, material)) return nothing("withheld")
     return {
       status: "answered",
-      answer: withoutSecrets(result.answer).slice(0, ANSWER_MAX),
+      answer: withoutSecrets(result.answer, {
+        under: askedFor(question),
+      }).slice(0, ANSWER_MAX),
       used: sources.used(documents),
     }
   } finally {
