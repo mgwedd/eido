@@ -205,6 +205,13 @@ describe("cleanDetails", () => {
       expect(find(text).at(-1)?.value).toBe("Dana")
   })
 
+  it("takes the Mac's word for what a name is over a guess from the word before it", () => {
+    const names = [{ type: "Company" as const, value: "Harbor Marina" }]
+    expect(list("The slip at Harbor Marina is dry", { names })).toEqual([
+      "Company: Harbor Marina",
+    ])
+  })
+
   it("hides the same words at once, whatever they were found as", () => {
     const found = find("Account 555-0142 is mine. Call 555-0142.")
     expect(new Set(found.map((one) => one.at)).size).toBe(1)

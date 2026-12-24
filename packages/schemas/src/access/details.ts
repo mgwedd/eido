@@ -170,7 +170,7 @@ function typed(
             from: start,
             to: end,
             rank: PLACE_BEFORE.test(raw.slice(Math.max(0, start - 12), start))
-              ? 8
+              ? 8.5
               : 10,
             loose: true as const,
           }))

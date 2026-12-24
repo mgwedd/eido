@@ -34,6 +34,26 @@ const WHY = {
   other: "This names another text you saved.",
 } as const satisfies Record<NonNullable<GateCleanPiece["why"]>, string>
 
+/** A stand-in that stayed, with the reason in a tooltip. A tap opens it too, for touch screens. */
+function LeftPiece({ piece }: { piece: GateCleanPiece }) {
+  const [open, setOpen] = React.useState(false)
+  return (
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <TooltipTrigger
+        onClick={() => {
+          setOpen((value) => !value)
+        }}
+        className="rounded-md text-left underline decoration-destructive decoration-wavy underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        {piece.raw}
+      </TooltipTrigger>
+      <TooltipContent>
+        {piece.why === undefined ? piece.raw : WHY[piece.why]}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
 function Piece({
   piece,
   onYes,
@@ -63,23 +83,7 @@ function Piece({
         </button>
       )
     case "left":
-      return (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                className="rounded-md text-left underline decoration-destructive decoration-wavy underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-              />
-            }
-          >
-            {piece.raw}
-          </TooltipTrigger>
-          <TooltipContent>
-            {piece.why === undefined ? piece.raw : WHY[piece.why]}
-          </TooltipContent>
-        </Tooltip>
-      )
+      return <LeftPiece piece={piece} />
   }
 }
 
