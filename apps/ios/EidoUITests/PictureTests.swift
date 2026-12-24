@@ -58,12 +58,7 @@ final class PictureTests: XCTestCase {
         keep("everything")
         demo.close()
 
-        let message = demo.app.textFields["Message eido"].exists
-            ? demo.app.textFields["Message eido"] : demo.app.textViews["Message eido"]
-        message.tap()
-        message.typeText("When is the workshop?")
-        demo.app.buttons["Send"].firstMatch.tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        demo.ask("When is the workshop?")
         keep("answer")
     }
 

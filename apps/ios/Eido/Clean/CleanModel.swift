@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import ObjectiveC
 
 /// "Clean a text": hides private details before the owner shares a text with an outside AI, and
 /// puts them back into its answer.

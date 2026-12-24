@@ -65,6 +65,17 @@ struct DemoApp {
         settle()
     }
 
+    /// Asks a question and waits for the answer to be written out.
+    func ask(_ question: String) {
+        // A text field that grows is a text view to the system.
+        let field = app.textFields["Message eido"].exists ? app.textFields["Message eido"] : app.textViews["Message eido"]
+        field.tap()
+        field.typeText(question)
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Send"].waitForExistence(timeout: 15), "The answer did not end")
+        settle()
+    }
+
     /// Lets the demo's answers arrive and the motion end.
     func settle() { RunLoop.current.run(until: Date().addingTimeInterval(1.2)) }
 }
