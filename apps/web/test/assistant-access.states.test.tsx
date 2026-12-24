@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { AssistantAccessScreen } from "../components/assistant-access-view"
-import { draftFromView } from "@/lib/assistant-access"
+import { EMPTY_DRAFT, draftFromView } from "@/lib/assistant-access"
 import type { SettingsProposalState } from "@/lib/ask-settings"
 import { accessView } from "./fixtures/assistant-access"
 import { describeStates } from "./render-states"
@@ -14,10 +14,11 @@ function screen(
   return (
     <AssistantAccessScreen
       load={load}
-      draft={load.status === "ready" ? draftFromView(load.view) : {}}
+      draft={load.status === "ready" ? draftFromView(load.view) : EMPTY_DRAFT}
       {...(signing === undefined ? {} : { signing })}
       onToggle={noop}
       onApproval={noop}
+      onEmailRules={noop}
       onSave={noop}
       onRetry={noop}
     />

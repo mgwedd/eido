@@ -48,6 +48,12 @@ const LABELS = {
   "intent.proposed": "Suggested a change",
   "intent.remote_proposed": "Claude suggested a change",
   "intent.remote_auto": "A change from Claude ran without asking, as you set",
+  "intent.email_rule.listed":
+    "An email from Claude was let go without asking: you listed who it goes to",
+  "intent.email_rule.known_address":
+    "An email from Claude was let go without asking: you have approved email to this address before",
+  "intent.email_rule.business":
+    "An email from Claude was let go without asking: it goes to a business address",
   "intent.remote_policy_tier":
     "A change from Claude followed your permission settings",
   "intent.duplicate_proposal": "Suggested again, already waiting for you",

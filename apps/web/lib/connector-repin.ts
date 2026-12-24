@@ -1,6 +1,8 @@
 import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
+  manifestFacts,
+  validateConnectorManifest,
   validateGateApiError,
   validateGateRepinPrepared,
   validateGateRepinResult,
@@ -35,7 +37,7 @@ const encoder = new TextEncoder()
 const fail = (message: string): RepinOutcome => ({ ok: false, message })
 
 const cancelledMessage = () =>
-  `${authenticatorCopy(currentAuthenticatorLabel()).subject} did not complete. The connector stays disabled.`
+  `${authenticatorCopy(currentAuthenticatorLabel()).subject} did not complete. Nothing was changed.`
 
 const repinUrl = (connector: string) =>
   `/api/gate/connector-settings/${encodeURIComponent(connector)}/repin`
@@ -85,6 +87,18 @@ async function post(
   }
 }
 
+/** Everything a manifest payload allows, a line each, or undefined if it is not this connector's. */
+function payloadFacts(payload: string, connector: string) {
+  try {
+    const checked = validateConnectorManifest(JSON.parse(payload))
+    return checked.ok && checked.value.name === connector
+      ? new Set(manifestFacts(checked.value))
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Lowercase tool names of the operations in a manifest payload, or undefined if it is not one. */
 function operationNames(payload: string, connector: string) {
   try {
@@ -111,19 +125,26 @@ function operationNames(payload: string, connector: string) {
 /**
  * Recomputes on this device what the gate should have prepared for this drifted connector and
  * returns the challenge to sign, or undefined when the card binds anything else: the payload
- * must hash to `payloadHash`, be this connector's manifest with every added tool and none of
- * the removed ones, and the challenge must be the control-ceremony hash over those values.
+ * must hash to `payloadHash`, be this connector's manifest with every added tool and none of the
+ * removed ones, and the challenge must be the control-ceremony hash over those values. For a newer
+ * manifest, `shown` is the hash of the one the page listed line by line: it must be that one, and
+ * the lines must be true of it.
  */
 async function checkedRepinChallenge(
   connector: string,
   drift: { added: readonly string[]; removed: readonly string[] },
-  prepared: GateRepinPrepared
+  prepared: GateRepinPrepared,
+  shown: string | undefined
 ): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const hash = await hashPayloadText(prepared.payload)
-  const names = operationNames(prepared.payload, connector)
+  const names = (shown === undefined ? operationNames : payloadFacts)(
+    prepared.payload,
+    connector
+  )
   if (
     hash === undefined ||
     hash !== prepared.payloadHash ||
+    (shown !== undefined && hash !== shown) ||
     prepared.target !== connector ||
     names === undefined ||
     !drift.added.every((tool) => names.has(tool)) ||
@@ -153,14 +174,15 @@ async function checkedRepinChallenge(
 }
 
 /**
- * Starts a `manifest.pin` control approval for a drift-disabled connector and signs it with the
- * device passkey. The gate changes the pin only when it verifies that signature; any refusal,
- * cancelled prompt or mismatch leaves the old pin and the connector disabled.
+ * Starts a `manifest.pin` control approval for a connector that drifted, or that has a newer
+ * reviewed manifest, and signs it with the device passkey. The gate changes the pin only when it
+ * verifies that signature; any refusal, cancelled prompt or mismatch leaves the old pin and the
+ * connector as they were.
  */
 export async function repinConnector(
   connector: string,
   drift: { added: readonly string[]; removed: readonly string[] },
-  signal?: AbortSignal
+  { shown, signal }: { shown?: string; signal?: AbortSignal } = {}
 ): Promise<RepinOutcome> {
   const prepare = await post(repinUrl(connector), {}, signal)
   if (!prepare.ok) return prepare.outcome
@@ -169,7 +191,8 @@ export async function repinConnector(
   const challenge = await checkedRepinChallenge(
     connector,
     drift,
-    prepared.value
+    prepared.value,
+    shown
   )
   if (challenge === undefined) return fail(MESSAGES.mismatch)
 

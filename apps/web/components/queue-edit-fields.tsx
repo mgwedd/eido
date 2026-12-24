@@ -20,7 +20,11 @@ import { Switch } from "@eido/ui/components/switch"
 import { Textarea } from "@eido/ui/components/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { ALL_DAY_KEY, type EditField, isChanged } from "@/lib/queue/edit"
-import { type ChoiceLoad, shownOptions } from "@/lib/queue/edit-choices"
+import {
+  type ChoiceLoad,
+  choiceNoun,
+  shownOptions,
+} from "@/lib/queue/edit-choices"
 
 /** A changed field gets the confirm colour's border, the design's blue outline. */
 const CHANGED = "data-[changed=true]:border-confirm-foreground"
@@ -48,7 +52,7 @@ type ControlProps = {
 }
 
 /**
- * A calendar, reminder list or folder, picked from what core lists. The current value stays
+ * A calendar, reminder list, folder or sending account, picked from what is listed. The current value stays
  * selectable whatever the listing holds; while the options load or when they cannot be read the
  * picker is locked on it, and the other fields stay editable.
  */
@@ -81,13 +85,13 @@ function ChoiceControl({
       </NativeSelect>
       {load.status === "loading" ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Loading {field.label.toLowerCase()} options
+          Loading {choiceNoun(field)} options
         </p>
       ) : null}
       {load.status === "error" ? (
         <p role="alert" className="text-sm text-destructive">
-          Could not load the {field.label.toLowerCase()} options. The current
-          value is kept.
+          Could not load the {choiceNoun(field)} options. The current value is
+          kept.
         </p>
       ) : null}
       {load.status === "ready" && load.truncated ? (

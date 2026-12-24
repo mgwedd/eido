@@ -10,6 +10,7 @@ import {
 } from "./internal/bridge/config"
 import type { BridgeConfig } from "./internal/bridge/config"
 import { bridgeTransport, bridgeWriters } from "./internal/bridge/writers"
+import { mailSenders } from "./internal/mail-senders"
 import { gmailProbe, gmailWriteTransport } from "./internal/gmail-transport"
 import { bridgeProbe } from "./internal/connector-connect"
 import type {
@@ -1086,6 +1087,7 @@ export async function runGate(
         : {
             certificateSha256: bridgePin.certificateSha256,
             certificatePath: bridgePin.certificatePath,
+            address: bridgePin.username,
           }
     // A stored Bridge password belongs to the pin it was sealed under (#661).
     if (bridge !== undefined && secretVault !== undefined)
@@ -1315,6 +1317,21 @@ export async function runGate(
               ? {}
               : { notifyPending: current.notifyPending }),
             execute: executeAlone,
+            mailSenders: () =>
+              mailSenders({
+                db: current.db,
+                ...(gmailOptions === undefined
+                  ? {}
+                  : { gmail: gmailOptions.vault }),
+                ...(config.bridge === undefined
+                  ? {}
+                  : {
+                      proton: {
+                        address: config.bridge.config.username,
+                        vault: openVault(config.bridge.vault),
+                      },
+                    }),
+              }),
             ...(assistantWork === undefined ? {} : { work: assistantWork }),
             now: () => now().getTime(),
           }

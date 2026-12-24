@@ -8,7 +8,11 @@ import { Button } from "@eido/ui/components/button"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { repinConnector } from "@/lib/connector-repin"
-import { displayName, type DriftedConnector } from "@/lib/connectors"
+import {
+  displayName,
+  type DriftedConnector,
+  type UpdatableConnector,
+} from "@/lib/connectors"
 
 type RepinState =
   | { status: "idle" }
@@ -18,9 +22,14 @@ type RepinState =
 function RepinAction({
   connector,
   drift,
+  label = "Review and re-pin",
+  shown,
   onRepinned,
 }: {
   connector: string
+  label?: string
+  /** The hash of the manifest that `drift` lists line by line (manifestFacts); only it is signed. */
+  shown?: string
   drift: { added: readonly string[]; removed: readonly string[] }
   onRepinned: () => void
 }) {
@@ -30,7 +39,9 @@ function RepinAction({
 
   async function start() {
     setState({ status: "signing" })
-    const outcome = await repinConnector(connector, drift)
+    const outcome = await (shown === undefined
+      ? repinConnector(connector, drift)
+      : repinConnector(connector, drift, { shown }))
     if (outcome.ok) {
       onRepinned()
       return
@@ -52,7 +63,7 @@ function RepinAction({
         onClick={() => void start()}
         className="min-h-11 self-start"
       >
-        Review and re-pin
+        {label}
       </Button>
       {signing ? (
         <p role="status" className="text-sm text-muted-foreground">
@@ -98,6 +109,51 @@ export function DriftReview({
       <RepinAction
         connector={connector.name}
         drift={connector.drift}
+        onRepinned={onRepinned}
+      />
+    </section>
+  )
+}
+
+/**
+ * A newer setup for a connector that still works on its old one: what would change, and the signed
+ * re-pin. Nothing about the connector changes until then.
+ */
+export function UpdateReview({
+  connector,
+  onRepinned,
+}: {
+  connector: UpdatableConnector
+  onRepinned: () => void
+}) {
+  const { added, removed } = connector.update
+  const name = displayName(connector.name)
+  return (
+    <section
+      aria-label={`New setup, ${name}`}
+      className="flex flex-col gap-2 text-sm"
+    >
+      <p>
+        Eido has a new setup for {name}. Everything keeps working as it is, and
+        these changes start once you approve them.
+      </p>
+      <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
+        {added.map((tool) => (
+          <li key={`added-${tool}`}>
+            <span aria-label="Added">+</span> {tool}
+          </li>
+        ))}
+        {removed.map((tool) => (
+          <li key={`removed-${tool}`}>
+            <span aria-label="Removed">-</span> {tool}
+          </li>
+        ))}
+      </ul>
+      <RepinAction
+        connector={connector.name}
+        drift={connector.update}
+        label="Review and approve"
+        shown={connector.update.manifestHash}
         onRepinned={onRepinned}
       />
     </section>

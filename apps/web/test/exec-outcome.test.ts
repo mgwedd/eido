@@ -62,20 +62,29 @@ describe("loadNotRun", () => {
 
 describe("queueBanner", () => {
   test("says what happened for each outcome that did not complete", () => {
-    expect(queueBanner("refused")?.text).toBe(
+    expect(queueBanner("refused", "things.add_todo")?.text).toBe(
       "Approved, but the gate refused it. Nothing was sent."
     )
-    expect(queueBanner("failed")?.text).toBe(
+    expect(queueBanner("failed", "things.add_todo")?.text).toBe(
       "Approved, but it did not go through."
     )
-    expect(queueBanner("unknown")?.text).toBe(
+    expect(queueBanner("unknown", "things.add_todo")?.text).toBe(
       "Approved, but Eido can't tell whether it went through."
     )
   })
 
+  test("an email that may have gone sends the owner to Sent", () => {
+    expect(queueBanner("unknown", "email.send")?.text).toBe(
+      "Approved, but Eido can't tell whether the email was sent. Look in Sent before you try again."
+    )
+    expect(queueBanner("failed", "email.send")?.text).toBe(
+      "Approved, but it did not go through."
+    )
+  })
+
   test("is silent when the write ran or the reply carries no execution", () => {
-    expect(queueBanner("executed")).toBeNull()
-    expect(queueBanner(undefined)).toBeNull()
+    expect(queueBanner("executed", "email.send")).toBeNull()
+    expect(queueBanner(undefined, "email.send")).toBeNull()
   })
 })
 

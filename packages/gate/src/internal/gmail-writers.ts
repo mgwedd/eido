@@ -436,6 +436,7 @@ function mailIntent(
         ? undefined
         : Array.from(parsedText).slice(0, length).join("")
     const to = addresses(mail.to)
+    const [from] = addresses(mail.from)
     if (subject === undefined || body === undefined || to.length === 0)
       throw new Error("Gmail raw message lacks required headers or text body")
     const common = {
@@ -451,6 +452,7 @@ function mailIntent(
         : {
             kind,
             ...on(connector),
+            ...(from === undefined ? {} : { from }),
             args: {
               ...common,
               ...(typeof id === "string" ? { draftId: id } : {}),
@@ -462,14 +464,18 @@ function mailIntent(
   })
 }
 
-async function rawMessage(args: {
-  to: string[]
-  cc?: string[]
-  bcc?: string[]
-  subject: string
-  body: string
-}): Promise<string> {
+async function rawMessage(
+  args: {
+    to: string[]
+    cc?: string[]
+    bcc?: string[]
+    subject: string
+    body: string
+  },
+  from?: string
+): Promise<string> {
   const composer = new MailComposer({
+    ...(from === undefined ? {} : { from }),
     to: args.to,
     ...(args.cc === undefined ? {} : { cc: args.cc }),
     ...(args.bcc === undefined ? {} : { bcc: args.bcc }),
@@ -510,7 +516,7 @@ export const gmailSendWriter = {
   kind: "email.send",
   async buildRequest(intent) {
     if (intent.kind !== "email.send") throw new Error("wrong intent kind")
-    const raw = await rawMessage(intent.args)
+    const raw = await rawMessage(intent.args, intent.from)
     return {
       method: "POST",
       url: `https://${GMAIL_HOST}${intent.args.draftId === undefined ? GMAIL_SEND_PATH : GMAIL_DRAFT_SEND_PATH}`,

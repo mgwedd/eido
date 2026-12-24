@@ -270,6 +270,7 @@ export {
   validateStackSettingsWrite,
 } from "./generated/validators"
 export { validateConnectorManifest } from "./manifest"
+export { manifestFacts } from "./manifest-facts"
 export { REVIEWED_MANIFESTS } from "./reviewed-manifests"
 export { WEB_PUSH_HOSTS } from "./web-push"
 export { APNS_HOSTS } from "./apns"

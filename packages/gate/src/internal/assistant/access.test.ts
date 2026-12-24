@@ -97,7 +97,8 @@ describe("defaults", () => {
     expect(approvedAssistantAccess(db)).toEqual({ tools: [] })
     expect(names(db)).toEqual(
       ASSISTANT_TOOLS.filter(
-        (tool) => !["reply_tracking", "ask_local"].includes(tool.name)
+        (tool) =>
+          !["reply_tracking", "ask_local", "propose_email"].includes(tool.name)
       ).map((tool) => tool.name)
     )
     for (const grant of grantedTools(db, ALL))

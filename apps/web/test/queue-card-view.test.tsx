@@ -44,11 +44,12 @@ const NONCE = "n".repeat(43)
 function prepared(
   hash: string,
   payload = PAYLOAD,
-  rationale = "The thread waited three days."
+  rationale = "The thread waited three days.",
+  kind = "email.reply"
 ) {
   return {
     intentId: "intent-a",
-    kind: "email.reply",
+    kind,
     origin: "reactive",
     state: "pending",
     payload,
@@ -63,6 +64,8 @@ type Routes = {
   hash?: string
   payload?: string
   rationale?: string
+  kind?: string
+  rationaleFrom?: "gate"
   history?: "ok" | "fail" | "empty" | "edited"
   /** The id the pending intent was edited from. */
   editedFrom?: string
@@ -97,9 +100,17 @@ function routed(routes: Routes = {}) {
       )
     if (url.endsWith("/nonce"))
       return Promise.resolve(
-        Response.json(
-          prepared(routes.hash ?? HASH, routes.payload, routes.rationale)
-        )
+        Response.json({
+          ...prepared(
+            routes.hash ?? HASH,
+            routes.payload,
+            routes.rationale,
+            routes.kind
+          ),
+          ...(routes.rationaleFrom
+            ? { rationaleFrom: routes.rationaleFrom }
+            : {}),
+        })
       )
     if (url.endsWith("/history"))
       return Promise.resolve(
@@ -211,6 +222,46 @@ describe("Queue card", () => {
     )
   })
 
+  test("an email names its account and every recipient, with the whole text", async () => {
+    const many = Array.from(
+      { length: 20 },
+      (_, n) => `person-${String(n)}@example.invalid`
+    )
+    const body = `First line\n${"word ".repeat(3000)}\nLast line`
+    const payload = JSON.stringify({
+      args: {
+        bcc: many.slice(15),
+        body,
+        cc: many.slice(5, 15),
+        subject: "Hi",
+        to: many.slice(0, 5),
+      },
+      connector: "gmail",
+      from: "owner@example.invalid",
+      kind: "email.send",
+    })
+    routed({
+      payload,
+      hash: createHash("sha256").update(payload).digest("hex"),
+      kind: "email.send",
+    })
+    const view = await render()
+    const shown = Object.fromEntries(
+      [...view.querySelectorAll("dt")].map((term) => [
+        term.textContent,
+        term.nextElementSibling,
+      ])
+    )
+    expect(Object.keys(shown)[0]).toBe("From")
+    expect(shown["From"]?.textContent).toBe("owner@example.invalid (Gmail)")
+    const lists = ["To", "Cc", "Bcc"].map((label) => shown[label])
+    expect(lists.map((cell) => cell?.textContent).join(", ")).toBe(
+      many.join(", ")
+    )
+    for (const cell of lists) expect(cell?.className).toBe("break-words")
+    expect(shown["Message"]?.textContent).toBe(body)
+  })
+
   test("the footer hash is computed from the payload bytes and changes with them", async () => {
     const changed = PAYLOAD.replace("Hello there", "Hello there!")
     const changedHash = createHash("sha256").update(changed).digest("hex")
@@ -307,6 +358,14 @@ describe("Queue card", () => {
     )
   })
 
+  test("a note the gate wrote says it is from Eido, not from a model", async () => {
+    routed({ rationaleFrom: "gate" })
+    const view = await render()
+    const heading = view.querySelector("#note-intent-a")?.textContent
+    expect(heading).toContain("Note from Eido · not part of the action")
+    expect(heading).not.toContain("Model")
+  })
+
   test("the note and the history each close, and the payload and the actions stay", async () => {
     routed()
     const view = await render()
@@ -347,7 +406,10 @@ describe("Queue card", () => {
   test.each([
     ["refused", "Approved, but the gate refused it. Nothing was sent."],
     ["failed", "Approved, but it did not go through."],
-    ["unknown", "Approved, but Eido can't tell whether it went through."],
+    [
+      "unknown",
+      "Approved, but Eido can't tell whether the email was sent. Look in Sent before you try again.",
+    ],
   ] as const)(
     "approving an intent whose write is %s says so in an alert, not Approved, and links to Activity",
     async (execution, message) => {

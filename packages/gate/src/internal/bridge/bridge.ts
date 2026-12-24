@@ -1,4 +1,5 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto"
+import { Transform } from "node:stream"
 import type { PeerCertificate } from "node:tls"
 import { ImapFlow } from "imapflow"
 import type { FetchMessageObject, ImapFlowOptions } from "imapflow"
@@ -8,7 +9,8 @@ import type { SMTPTransportOptions } from "nodemailer/lib/smtp-transport"
 import type { Vault, VaultKey } from "../vault/vault"
 import { PROTON_CONNECTOR } from "./config"
 import type { BridgeConfig } from "./config"
-import { BridgeError, imapError, smtpError } from "./errors"
+import { sendOutcomeUnknown } from "../mail-send"
+import { BridgeError, imapError, smtpError, smtpRefused } from "./errors"
 
 // The gate's Proton Bridge adapter (#195): IMAP through imapflow, SMTP through nodemailer, both
 // to the configured loopback host and ports only. It exposes exactly the operations below:
@@ -690,6 +692,20 @@ export function createProtonBridge({
     send: async (mail) => {
       const secret = await password()
       const transport = createTransport(smtpOptions(config, secret))
+      // The message is read only after Bridge took the login, so before that nothing was sent.
+      let started = false
+      transport.use("stream", (message, done) => {
+        message.message.transform(
+          () =>
+            new Transform({
+              transform(chunk, _encoding, next) {
+                started = true
+                next(null, chunk)
+              },
+            })
+        )
+        done()
+      })
       try {
         const info = await transport.sendMail({
           ...mail,
@@ -697,8 +713,15 @@ export function createProtonBridge({
           disableFileAccess: true,
           disableUrlAccess: true,
         })
+        // Bridge sends to the recipients it took, so one it refused leaves the send half done.
+        if (info.rejected.length > 0)
+          throw sendOutcomeUnknown("Bridge refused some of the recipients")
         return { messageId: info.messageId }
       } catch (error) {
+        // An SMTP reply code is Bridge's own refusal. A connection that broke once the message was
+        // on its way proves neither outcome.
+        if (started && !smtpRefused(error))
+          throw sendOutcomeUnknown("Bridge broke off during a send")
         throw await remember(smtpError(error), secret)
       } finally {
         transport.close()

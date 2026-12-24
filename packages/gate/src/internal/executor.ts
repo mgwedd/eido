@@ -26,6 +26,7 @@ import {
   intentBindings,
   pinnedOperation,
 } from "./connectors"
+import { letGoByEmailRule } from "./email-rule-mark"
 import { atomically } from "./transaction"
 import {
   clearConnectorSessionUnavailable,
@@ -715,7 +716,12 @@ export function createExecutor(
       direction === "execute" &&
       (intent.kind === "email.untrash" ||
         intent.kind.startsWith("apple.") ||
-        intent.kind === "messages.send") &&
+        intent.kind === "messages.send" ||
+        intent.kind === "email.reply" ||
+        intent.kind === "email.forward" ||
+        // An email with no approval goes only under one of the owner's signed rules.
+        (intent.kind === "email.send" &&
+          !letGoByEmailRule(db, id, stored.hash))) &&
       stored.tier !== "approval"
     )
       return refuse(id, direction, "invalid_state")

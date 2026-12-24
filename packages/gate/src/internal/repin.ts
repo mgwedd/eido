@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
+import {
+  manifestFacts,
+  REVIEWED_MANIFESTS,
+  validateConnectorManifest,
+} from "@eido/schemas"
 import type { ConnectorManifest } from "@eido/schemas"
 import {
   controlApprovalChallenge,
@@ -14,9 +18,10 @@ import {
   prepareManifestPin,
 } from "./connectors"
 
-// Re-pinning a drift-disabled connector (#97). It is a signed `manifest.pin` control change,
-// not an executor intent: the owner reviews the new manifest, and only a passkey assertion
-// over its hash changes the pin. The reviewed manifest is a file the owner places on the Mac
+// Re-pinning a drift-disabled connector (#97), or one that is on and whose reviewed manifest has a
+// newer version: it keeps running on its pin until the owner signs. It is a signed `manifest.pin`
+// control change, not an executor intent: the owner reviews the new manifest, and only a passkey
+// assertion over its hash changes the pin. The reviewed manifest is a file the owner places on the Mac
 // (`reviewed-manifests/<connector>.json` in the gate's data dir); the phone never supplies it.
 
 export type RepinPrepared = {
@@ -36,11 +41,46 @@ export type RepinRefusal =
   | "invalid_manifest"
   | "mismatch"
 
+/** What a newer reviewed manifest would add to and take from what the pin allows, a line each. */
+export type PinUpdate = {
+  manifestHash: string
+  added: string[]
+  removed: string[]
+}
+
+/**
+ * What the reviewed manifest would change on a connector that is on, or undefined when it has none
+ * with a higher version. Nothing changes until the owner signs the re-pin.
+ */
+export function pinUpdate(
+  db: DatabaseSync,
+  name: string,
+  reviewed: unknown
+): PinUpdate | undefined {
+  const current = getConnectorState(db, name)
+  if (current?.enabled !== true) return undefined
+  const checked = validateConnectorManifest(reviewed)
+  if (
+    !checked.ok ||
+    checked.value.name !== name ||
+    checked.value.version <= current.manifest.version
+  )
+    return undefined
+  const pinned = manifestFacts(current.manifest)
+  const proposed = manifestFacts(checked.value)
+  return {
+    manifestHash: manifestHash(checked.value),
+    added: proposed.filter((fact) => !pinned.includes(fact)),
+    removed: pinned.filter((fact) => !proposed.includes(fact)),
+  }
+}
+
 type Checked =
   { ok: true; manifest: ConnectorManifest } | { ok: false; code: RepinRefusal }
 
 /**
- * The reviewed manifest, when it can replace the pin of this drifted connector: same name, a
+ * The reviewed manifest, when it can replace the pin of this connector. For one that is on, a newer
+ * version is enough (`pinUpdate` shows the owner what differs). For a drifted one: same name, a
  * higher version, and exactly the tool names the server reported (the pinned names, less the
  * removed, plus the added). The names tie what is signed to the drift the owner was shown.
  */
@@ -51,8 +91,13 @@ function checkReviewed(
 ): Checked {
   const current = getConnectorState(db, name)
   if (current === undefined) return { ok: false, code: "not_found" }
-  if (current.enabled || current.drift === null)
-    return { ok: false, code: "not_drifted" }
+  if (current.enabled) {
+    const newer = validateConnectorManifest(reviewed)
+    return newer.ok && pinUpdate(db, name, reviewed) !== undefined
+      ? { ok: true, manifest: newer.value }
+      : { ok: false, code: "not_drifted" }
+  }
+  if (current.drift === null) return { ok: false, code: "not_drifted" }
   if (reviewed === undefined) return { ok: false, code: "no_reviewed_manifest" }
   const checked = validateConnectorManifest(reviewed)
   if (!checked.ok) return { ok: false, code: "invalid_manifest" }

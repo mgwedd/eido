@@ -1,4 +1,5 @@
 import type { GateEditRequest } from "@eido/schemas"
+import { mailAccountValue, parseMailAccount } from "@/lib/queue/mail-account"
 
 export type EditField = {
   key: string
@@ -24,9 +25,10 @@ export type EditField = {
     | "filename"
     | "choice"
   /**
-   * What a "choice" lists: the writable Apple calendars, the Apple reminder lists, or the folders
-   * of the approved file root named by `root`. A calendar or list's value is its id; a folder's
-   * value is its path relative to the root, empty for the root itself.
+   * What a "choice" lists: the writable Apple calendars, the Apple reminder lists, the folders of
+   * the approved file root named by `root`, or the accounts eido can send mail from. A calendar or
+   * list's value is its id; a folder's value is its path relative to the root, empty for the root
+   * itself; an account's value holds both its connector and its address (`mail-account.ts`).
    */
   source?: ChoiceSource
   /** The approved file root a "folders" choice lists, from the payload's `root`. */
@@ -42,7 +44,8 @@ export type EditField = {
   initial: string
 }
 
-export type ChoiceSource = "calendars" | "reminderLists" | "folders"
+export type ChoiceSource =
+  "calendars" | "reminderLists" | "folders" | "mailAccounts"
 
 type FieldSpec = Omit<EditField, "initial" | "root">
 
@@ -50,6 +53,21 @@ type FieldSpec = Omit<EditField, "initial" | "root">
 export const ALL_DAY_KEY = "allDay"
 
 const TO: FieldSpec = { key: "to", label: "To", type: "list" }
+const CC: FieldSpec = { key: "cc", label: "Cc", type: "list", optional: true }
+const BCC: FieldSpec = {
+  key: "bcc",
+  label: "Bcc",
+  type: "list",
+  optional: true,
+}
+const SUBJECT: FieldSpec = { key: "subject", label: "Subject", type: "text" }
+/** Offered only when the payload names the address it is sent from. */
+const FROM: FieldSpec = {
+  key: "from",
+  label: "From",
+  type: "choice",
+  source: "mailAccounts",
+}
 const MESSAGE: FieldSpec = { key: "body", label: "Message", type: "block" }
 const TITLE: FieldSpec = { key: "title", label: "Title", type: "text" }
 const NOTES: FieldSpec = {
@@ -120,26 +138,17 @@ const AREA: FieldSpec = {
 
 /**
  * The designed edit forms. Every kind that is not here has no form, so its card has no Edit.
- * The Calendar, List and Folder pickers read their options from core (see edit-choices.ts); a
+ * The Calendar, List and Folder pickers read their options from core and From from the gate (see
+ * edit-choices.ts); a
  * file.move edit changes only the folder and keeps the file name. Things: This evening is add-only by
  * design (the gate holds no Things auth token, and the schemas reject it on
  * things.update_todo and things.schedule_todo), so only a to-do or project being added offers it, and
  * Checklist only on add_todo, as designed.
  */
 const FORMS: Readonly<Record<string, readonly FieldSpec[]>> = {
-  "email.send": [
-    TO,
-    { key: "subject", label: "Subject", type: "text" },
-    MESSAGE,
-  ],
+  "email.send": [FROM, TO, CC, BCC, SUBJECT, MESSAGE],
   "email.reply": [TO, MESSAGE],
-  "email.draft": [
-    TO,
-    { key: "cc", label: "Cc", type: "list", optional: true },
-    { key: "bcc", label: "Bcc", type: "list", optional: true },
-    { key: "subject", label: "Subject", type: "text" },
-    MESSAGE,
-  ],
+  "email.draft": [TO, CC, BCC, SUBJECT, MESSAGE],
   "email.forward": [
     TO,
     { key: "note", label: "Note", type: "block", optional: true },
@@ -187,7 +196,12 @@ const FORMS: Readonly<Record<string, readonly FieldSpec[]>> = {
 /** True when the kind has a designed edit form, so its card offers Edit. */
 export const hasEditForm = (kind: string): boolean => Object.hasOwn(FORMS, kind)
 
-type Parsed = { kind: string; args: Record<string, unknown> }
+/** `whole` is the payload as signed: `connector`, `from` and `sensitivity` stand beside `args`. */
+type Parsed = {
+  kind: string
+  args: Record<string, unknown>
+  whole: Record<string, unknown>
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -204,7 +218,9 @@ function parse(payload: string): Parsed | undefined {
   }
   if (!isRecord(parsed) || typeof parsed["kind"] !== "string") return undefined
   const args = parsed["args"]
-  return isRecord(args) ? { kind: parsed["kind"], args } : undefined
+  return isRecord(args)
+    ? { kind: parsed["kind"], args, whole: parsed }
+    : undefined
 }
 
 const pad = (value: number) => String(value).padStart(2, "0")
@@ -295,7 +311,10 @@ export function editableFields(payload: string): EditField[] {
   const parsed = parse(payload)
   if (parsed === undefined) return []
   return (FORMS[parsed.kind] ?? []).flatMap((spec) => {
-    const initial = initialValue(spec, parsed.args[spec.key], parsed.args)
+    const initial =
+      spec.source === "mailAccounts"
+        ? mailAccountValue(parsed.whole["connector"], parsed.whole["from"])
+        : initialValue(spec, parsed.args[spec.key], parsed.args)
     if (initial === undefined) return []
     if (spec.source !== "folders") return [{ ...spec, initial }]
     // The folders listed are those of the file's own approved root; without it there is none to list.
@@ -375,9 +394,10 @@ const removedWhenEmpty = (field: EditField) =>
   field.type !== "toggle"
 
 /**
- * The whole edited intent: the original kind and arguments with the changed values in place.
- * A field left as it was keeps its original value exactly, and arguments the form does not show
- * (ids, hashes, flags) are kept as they were. Switching All day rewrites Starts and Ends too, so
+ * The whole edited intent: the original payload with the changed values in place. A field left as
+ * it was keeps its original value exactly, and what the form does not show (the connector, the
+ * sensitivity mark, ids, hashes, flags) is kept as it was. Another From account sets the connector
+ * and the address together. Switching All day rewrites Starts and Ends too, so
  * the pair stays a valid all-day or timed event. Emptying an optional field removes it.
  */
 export function buildEditedIntent(
@@ -395,15 +415,20 @@ export function buildEditedIntent(
   const allDayChanged =
     allDayField !== undefined && isChanged(allDayField, values)
   const args: Record<string, unknown> = { ...parsed.args }
+  let account: { connector: string; from: string } | undefined
   for (const field of fields) {
     const text = values[field.key] ?? field.initial
     const rewrite =
       text !== field.initial || (field.followsAllDay === true && allDayChanged)
     if (!rewrite) continue
+    if (field.source === "mailAccounts") {
+      account = parseMailAccount(text)
+      continue
+    }
     if (text === "" && removedWhenEmpty(field)) delete args[field.key]
     else args[field.key] = convert(field, text, { args: parsed.args, allDay })
   }
-  return { kind: parsed.kind, args }
+  return { ...parsed.whole, ...account, args }
 }
 
 /** True when the field's value differs from what the card shows. */

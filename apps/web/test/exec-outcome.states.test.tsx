@@ -95,7 +95,7 @@ describeStates("Did not run section", [
     role: "status",
     selector: '[data-outcome="unknown"] [data-outcome-text]',
     message:
-      "Eido can't tell whether this went through. Check the app it was for, then say which. Eido won't send it again.",
+      "Eido can't tell whether this email was sent. Look in Sent in the app it was for before you try again, then say which. Eido won't send it again.",
   },
   {
     state: "retrying",
@@ -119,7 +119,7 @@ describeStates("Did not run section", [
     role: "status",
     selector: '[data-outcome="unknown"] [data-outcome-text]',
     message:
-      "Eido can't tell whether this went through. Check Gmail, then say which. Eido won't send it again.",
+      "Eido can't tell whether this email was sent. Look in Sent in Gmail before you try again, then say which. Eido won't send it again.",
   },
   {
     state: "gate unreachable on retry",

@@ -685,7 +685,7 @@ The relay's agent port, which the gate long-polls for tool calls. Unset means th
 The most the connector may offer, as a comma-separated list of surfaces. Which tools are on within it is the owner-signed access table (Settings, Claude access; ADR 0019).
 
 - Default: unset, which allows every surface; the signed table then decides, and with no table every low-sensitivity tool is on and every proposal waits for your passkey.
-- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
+- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
 - Change: `stack.env` (restart).
 - Risk: medium to high. It caps what a signed table can turn on; set it to keep a surface off even for someone holding your phone session.
 
@@ -1137,7 +1137,7 @@ A read-only list of enrolled passkeys, shown by short fingerprint. Passkeys are 
 
 ### Assistant behaviour
 
-What Eido may do by itself. First the way to Claude access, where you choose what Claude can see and suggest and which of its changes run without asking. Then a read-only list of every kind of action: runs without asking, needs approval, or not allowed, with the reason. Only the Mac changes tiers, through a signed control change (`docs/gate-signed-control-changes.md`).
+What Eido may do by itself. First the way to Claude access, where you choose what Claude can see and suggest and which of its changes run without asking. There "Propose an email" is off until you turn it on; once on, you choose whether every email Claude writes waits for your passkey or your email rules decide (what goes to businesses, whether money, contracts and links wait, a daily limit, and who is always sent to or always asked about; ADR 0019, decision 9). Then a read-only list of every kind of action: runs without asking, needs approval, or not allowed, with the reason. Only the Mac changes tiers, through a signed control change (`docs/gate-signed-control-changes.md`).
 
 ### Data
 

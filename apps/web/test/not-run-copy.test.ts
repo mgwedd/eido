@@ -55,7 +55,7 @@ describe("notRunCopy", () => {
 
   test("an unknown outcome asks the owner, except where the gate takes no answer", () => {
     const unknown = (code: string) =>
-      notRunCopy({ kind: "email.send", outcome: "unknown", code })
+      notRunCopy({ kind: "calendar.create", outcome: "unknown", code })
     for (const code of ["outcome_unknown", "outcome_unresolved"])
       expect(unknown(code)).toEqual({
         label: "Unknown",
@@ -63,6 +63,43 @@ describe("notRunCopy", () => {
         canSettle: true,
       })
     expect(unknown("changed_during_execution").canSettle).toBe(false)
+  })
+
+  test.each(["email.send", "email.reply", "email.forward"])(
+    "%s with an unknown outcome sends the owner to Sent before they try again",
+    (kind) => {
+      expect(
+        notRunCopy({
+          kind,
+          connector: "gmail",
+          outcome: "unknown",
+          code: "outcome_unknown",
+        })
+      ).toEqual({
+        label: "Unknown",
+        text: "Eido can't tell whether this email was sent. Look in Sent in Gmail before you try again, then say which. Eido won't send it again.",
+        canSettle: true,
+      })
+    }
+  )
+
+  test("an email the gate could not record points at Sent too", () => {
+    expect(
+      notRunCopy({
+        kind: "email.send",
+        connector: "gmail",
+        outcome: "unknown",
+        code: "changed_during_execution",
+      }).text
+    ).toBe(
+      "This may have gone through, but Eido could not record it. Check Sent in Gmail. Eido won't send it again."
+    )
+  })
+
+  test("a sending account that changed says nothing was sent", () => {
+    expect(failed("sender_changed").text).toBe(
+      "The account it sends from changed since you approved it, so nothing was sent. Ask for it again."
+    )
   })
 })
 

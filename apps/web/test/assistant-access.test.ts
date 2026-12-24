@@ -8,12 +8,18 @@ import {
   loadAssistantAccess,
   signAssistantAccess,
   tableFromDraft,
+  withApproval,
+  withToggle,
 } from "@/lib/assistant-access"
 import { FAKE_ASSERTION, FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
   accessPrepared,
   accessTable,
   accessView,
+  emailView,
+  signedEmailRules,
+  signedEmailView,
+  suggestedEmailRules,
 } from "./fixtures/assistant-access"
 
 function json(status: number, body: unknown): Response {
@@ -41,18 +47,20 @@ afterEach(() => {
 
 describe("the table to sign", () => {
   it("lists every tool, with an approval mode only on the proposal tool", () => {
-    expect(tableFromDraft(accessView.tools, draftFromView(accessView))).toEqual(
+    expect(tableFromDraft(accessView, draftFromView(accessView))).toEqual(
       accessTable
     )
   })
 
   it("carries the owner's switches and approval choice", () => {
     const draft = {
-      ...draftFromView(accessView),
-      calendar_events: { enabled: true, approval: "each" as const },
-      propose_things_todo: { enabled: true, approval: "policy" as const },
+      tools: {
+        ...draftFromView(accessView).tools,
+        calendar_events: { enabled: true, approval: "each" as const },
+        propose_things_todo: { enabled: true, approval: "policy" as const },
+      },
     }
-    const table = tableFromDraft(accessView.tools, draft)
+    const table = tableFromDraft(accessView, draft)
     expect(table.tools[2]).toEqual({ name: "calendar_events", enabled: true })
     expect(table.tools[4]).toEqual({
       name: "propose_things_todo",
@@ -83,11 +91,12 @@ describe("the run without asking mode", () => {
   it("signs the choice", async () => {
     stubPasskey(async () => new FakeCredential())
     const calls = stubGate(json(200, autoPrepared), json(200, { saved: true }))
-    const draft = {
-      ...draftFromView(accessView),
-      propose_things_todo: { enabled: true, approval: "auto" as const },
-    }
-    const table = tableFromDraft(accessView.tools, draft)
+    const draft = withApproval(
+      draftFromView(accessView),
+      "propose_things_todo",
+      "auto"
+    )
+    const table = tableFromDraft(accessView, draft)
     expect(await signAssistantAccess(table)).toEqual({ status: "saved" })
     expect(calls.map((call) => call.body)).toMatchObject([
       autoTable,
@@ -105,9 +114,108 @@ describe("the run without asking mode", () => {
       ),
     }
     const draft = draftFromView(view)
-    expect(draft["propose_things_todo"]?.approval).toBe("auto")
+    expect(draft.tools["propose_things_todo"]?.approval).toBe("auto")
     expect(draftChanged(view, draft)).toBe(false)
-    expect(tableFromDraft(view.tools, draft)).toEqual(autoTable)
+    expect(tableFromDraft(view, draft)).toEqual(autoTable)
+  })
+})
+
+describe("the email rules", () => {
+  const emailEntry = (table: ReturnType<typeof tableFromDraft>) =>
+    table.tools.find((entry) => entry.name === "propose_email")
+
+  it("are signed with the tool when it is turned on for the first time", () => {
+    const draft = withToggle(
+      emailView,
+      draftFromView(emailView),
+      "propose_email",
+      true
+    )
+    const table = tableFromDraft(emailView, draft)
+    expect(emailEntry(table)).toEqual({
+      name: "propose_email",
+      enabled: true,
+      approval: "rules",
+    })
+    expect(table.email).toEqual(suggestedEmailRules)
+    expect(draftChanged(emailView, draft)).toBe(true)
+  })
+
+  it("leave nothing to sign when the tool is turned on and off again", () => {
+    const on = withToggle(
+      emailView,
+      draftFromView(emailView),
+      "propose_email",
+      true
+    )
+    const off = withToggle(emailView, on, "propose_email", false)
+    expect(draftChanged(emailView, off)).toBe(false)
+    expect(tableFromDraft(emailView, off)).not.toHaveProperty("email")
+  })
+
+  it("are left out while each email asks and none were signed", () => {
+    const draft = withApproval(
+      draftFromView(emailView),
+      "propose_email",
+      "each"
+    )
+    expect(tableFromDraft(emailView, draft)).not.toHaveProperty("email")
+  })
+
+  it("leave another tool's approval mode alone", () => {
+    const draft = withToggle(
+      emailView,
+      draftFromView(emailView),
+      "propose_things_todo",
+      false
+    )
+    expect(draft.tools["propose_things_todo"]).toEqual({
+      enabled: false,
+      approval: "each",
+    })
+  })
+
+  it("stay as signed when the tool is turned off, and keep its mode", () => {
+    const signed = draftFromView(signedEmailView)
+    expect(draftChanged(signedEmailView, signed)).toBe(false)
+    const table = tableFromDraft(
+      signedEmailView,
+      withToggle(signedEmailView, signed, "propose_email", false)
+    )
+    expect(table.email).toEqual(signedEmailRules)
+    expect(emailEntry(table)).toEqual({
+      name: "propose_email",
+      enabled: false,
+      approval: "rules",
+    })
+  })
+
+  it("stay as signed when edits to them are no longer on screen", () => {
+    const signed = draftFromView(signedEmailView)
+    const edited = {
+      ...signed,
+      emailRules: { ...signed.emailRules!, business: "any" as const },
+    }
+    expect(tableFromDraft(signedEmailView, edited).email?.business).toBe("any")
+    const asking = withApproval(edited, "propose_email", "each")
+    expect(tableFromDraft(signedEmailView, asking).email).toEqual(
+      signedEmailRules
+    )
+  })
+
+  it.each([
+    ["the daily number", { perDay: "6" }],
+    ["the business rule", { business: "known_address" as const }],
+    ["the switch", { holdSensitive: true }],
+    ["a list", { ask: "" }],
+  ])("count %s as a change to sign", (_name, edit) => {
+    const signed = draftFromView(signedEmailView)
+    expect(
+      draftChanged(signedEmailView, {
+        ...signed,
+        emailRules: { ...signed.emailRules!, ...edit },
+      })
+    ).toBe(true)
   })
 })
 
@@ -191,7 +299,45 @@ describe("signAssistantAccess", () => {
     stubGate(json(400, { code: "invalid_request", message: "no such tool" }))
     expect(await signAssistantAccess(accessTable)).toEqual({
       status: "refused",
-      message: "no such tool",
+      message: "No such tool.",
+    })
+  })
+})
+
+describe("signing email rules", () => {
+  const table = { tools: [], email: suggestedEmailRules }
+
+  it("sends nothing to the gate while an entry is no address or domain", async () => {
+    const calls = stubGate(json(200, {}))
+    expect(
+      await signAssistantAccess({
+        ...table,
+        email: { ...suggestedEmailRules, ask: ["jane doe"] },
+      })
+    ).toEqual({
+      status: "refused",
+      message: 'Always ask: "jane doe" is not an email address or a domain.',
+    })
+    expect(calls).toEqual([])
+  })
+
+  it("shows the gate's reason for refusing a personal domain", async () => {
+    stubGate(
+      json(400, {
+        code: "invalid_request",
+        message:
+          "invalid assistant access: allow cannot hold gmail.com: anyone can have an address there, so list the address",
+      })
+    )
+    expect(
+      await signAssistantAccess({
+        ...table,
+        email: { ...suggestedEmailRules, allow: ["gmail.com"] },
+      })
+    ).toEqual({
+      status: "refused",
+      message:
+        "Always OK cannot hold gmail.com: anyone can have an address there, so list the address.",
     })
   })
 })

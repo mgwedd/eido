@@ -20,6 +20,14 @@ const SEND = JSON.stringify({
   },
 })
 
+const SEND_FROM = JSON.stringify({
+  kind: "email.send",
+  connector: "gmail",
+  from: "owner@Example.invalid",
+  sensitivity: "sensitive",
+  args: { to: ["a@example.invalid"], subject: "Quote", body: "Hello" },
+})
+
 const REPLY = JSON.stringify({
   kind: "email.reply",
   args: {
@@ -55,7 +63,7 @@ afterEach(() => {
 })
 
 describe("editableFields", () => {
-  test("an email send offers To, Subject and Message, and not cc or the draft", () => {
+  test("an email send offers To, Cc, Bcc, Subject and Message, and not the draft", () => {
     expect(editableFields(SEND)).toEqual([
       {
         key: "to",
@@ -63,8 +71,38 @@ describe("editableFields", () => {
         type: "list",
         initial: "a@example.invalid, b@example.invalid",
       },
+      {
+        key: "cc",
+        label: "Cc",
+        type: "list",
+        optional: true,
+        initial: "c@example.invalid",
+      },
+      { key: "bcc", label: "Bcc", type: "list", optional: true, initial: "" },
       { key: "subject", label: "Subject", type: "text", initial: "Quote" },
       { key: "body", label: "Message", type: "block", initial: "Hello" },
+    ])
+  })
+
+  test("an email send that names its address offers From; one that does not has no From", () => {
+    const [from] = editableFields(SEND_FROM)
+    expect(from).toEqual({
+      key: "from",
+      label: "From",
+      type: "choice",
+      source: "mailAccounts",
+      initial: "gmail:owner@example.invalid",
+    })
+    const unnamed = JSON.stringify({
+      ...(JSON.parse(SEND_FROM) as object),
+      from: undefined,
+    })
+    expect(editableFields(unnamed).map((field) => field.key)).toEqual([
+      "to",
+      "cc",
+      "bcc",
+      "subject",
+      "body",
     ])
   })
 
@@ -222,6 +260,48 @@ describe("buildEditedIntent", () => {
         body: "Hi",
         draftId: "draft-1",
       },
+    })
+  })
+
+  test("keeps the connector, the address and the sensitivity mark beside the arguments", () => {
+    expect(buildEditedIntent(SEND_FROM, { subject: "New quote" })).toEqual({
+      kind: "email.send",
+      connector: "gmail",
+      from: "owner@Example.invalid",
+      sensitivity: "sensitive",
+      args: { to: ["a@example.invalid"], subject: "New quote", body: "Hello" },
+    })
+  })
+
+  test("another From account changes the connector and the address together", () => {
+    expect(
+      buildEditedIntent(SEND_FROM, {
+        from: "proton-mail:owner@proton.example.invalid",
+      })
+    ).toEqual({
+      kind: "email.send",
+      connector: "proton-mail",
+      from: "owner@proton.example.invalid",
+      sensitivity: "sensitive",
+      args: { to: ["a@example.invalid"], subject: "Quote", body: "Hello" },
+    })
+  })
+
+  test("an emptied Bcc is sent as an empty list", () => {
+    const send = JSON.stringify({
+      kind: "email.send",
+      args: {
+        to: ["a@example.invalid"],
+        bcc: ["b@example.invalid"],
+        subject: "Quote",
+        body: "Hello",
+      },
+    })
+    expect(buildEditedIntent(send, { bcc: "" })?.["args"]).toEqual({
+      to: ["a@example.invalid"],
+      bcc: [],
+      subject: "Quote",
+      body: "Hello",
     })
   })
 

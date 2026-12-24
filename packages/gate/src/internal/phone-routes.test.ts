@@ -58,7 +58,7 @@ import {
   recordConnectorReadFailure,
   recordConnectorReadSuccess,
 } from "./connector-health"
-import { checkDrift, manifestHash } from "./connectors"
+import { checkDrift, getConnectorState, manifestHash } from "./connectors"
 import { payloadHash } from "./canonical"
 import { prepareControlApproval } from "./control-approvals"
 import {
@@ -3926,6 +3926,132 @@ describe("phoneHandler: connector re-pin (#97)", () => {
       body: { manifest: reviewed() },
     })
     expect(reply.status).toBe(400)
+  })
+})
+
+describe("phoneHandler: a newer reviewed manifest for a connector that is on", () => {
+  const newer = (version = 2) => ({
+    ...manifest(
+      "files",
+      FILE_OPS.filter((o) => o.name !== "trash_file"),
+      version
+    ),
+    egress: {
+      hosts: [
+        {
+          host: "files.example.invalid",
+          methods: ["POST" as const],
+          pathPrefixes: ["/v1"],
+        },
+      ],
+    },
+  })
+  const REPIN = "/connector-settings/files/repin"
+
+  async function files(cookie: string) {
+    const settings = await call("GET", "/connector-settings", { cookie })
+    const checked = validateGateConnectorSettings(settings.body)
+    if (!checked.ok) throw new Error("connector settings are invalid")
+    return checked.value.connectors.find((c) => c.name === "files")
+  }
+
+  async function prepare(cookie: string) {
+    const reply = await call("POST", REPIN, { cookie, body: {} })
+    const checked = validateGateRepinPrepared(reply.body)
+    if (!checked.ok) throw new Error(`re-pin not prepared: ${reply.status}`)
+    return checked.value
+  }
+
+  const pinnedHash = () => {
+    const pinned = getConnectorState(s.db, "files")
+    if (pinned === undefined) throw new Error("no files connector")
+    return manifestHash(pinned.manifest)
+  }
+
+  beforeEach(() => {
+    state.reviewedManifest = (name) => (name === "files" ? newer() : undefined)
+  })
+
+  it("lists what it would add and remove, and keeps the connector on its pin", async () => {
+    enrol(auth)
+    const row = await files(await signIn())
+    expect(row).toMatchObject({
+      enabled: true,
+      manifestHash: manifestHash(manifest("files", FILE_OPS)),
+    })
+    expect(row).not.toHaveProperty("drift")
+    expect(row?.update?.added).toContain(
+      "network: POST files.example.invalid/v1 and below"
+    )
+    expect(row?.update?.removed).toContain("trash_file")
+    expect(row?.update?.manifestHash).toBe(manifestHash(newer()))
+  })
+
+  it.each([
+    ["the same version", () => newer(1)],
+    ["another connector's manifest", () => ({ ...newer(), name: "mail" })],
+    ["one that is not valid", () => ({ name: "files", version: 9 })],
+    ["none", () => undefined],
+  ])("offers nothing for %s, and refuses to prepare it", async (_n, read) => {
+    enrol(auth)
+    state.reviewedManifest = read
+    const cookie = await signIn()
+    expect(await files(cookie)).not.toHaveProperty("update")
+    const reply = await call("POST", REPIN, { cookie, body: {} })
+    expect([reply.status, code(reply)]).toEqual([409, "unavailable"])
+  })
+
+  it("replaces the pin only on a signature over that manifest, once", async () => {
+    enrol(auth)
+    const before = pinnedHash()
+    const cookie = await signIn()
+    const first = await prepare(cookie)
+    expect(first.payloadHash).toBe(manifestHash(newer()))
+    const refused = await call("POST", `${REPIN}/decision`, {
+      cookie,
+      body: {
+        id: first.id,
+        nonce: first.nonce,
+        assertion: assertion(auth, "A".repeat(43)),
+      },
+    })
+    expect(refused.status).toBe(403)
+    expect(pinnedHash()).toBe(before)
+
+    const second = await prepare(cookie)
+    const body = {
+      id: second.id,
+      nonce: second.nonce,
+      assertion: assertion(auth, second.challenge),
+    }
+    const done = await call("POST", `${REPIN}/decision`, { cookie, body })
+    expect(done.status).toBe(200)
+    const row = await files(cookie)
+    expect(row).toMatchObject({
+      enabled: true,
+      manifestHash: manifestHash(newer()),
+    })
+    expect(row).not.toHaveProperty("update")
+    const replay = await call("POST", `${REPIN}/decision`, { cookie, body })
+    expect(replay.status).toBe(409)
+  })
+
+  it("refuses a manifest that changed after the owner prepared it", async () => {
+    enrol(auth)
+    const before = pinnedHash()
+    const cookie = await signIn()
+    const prepared = await prepare(cookie)
+    state.reviewedManifest = () => ({ ...newer(), description: "swapped" })
+    const reply = await call("POST", `${REPIN}/decision`, {
+      cookie,
+      body: {
+        id: prepared.id,
+        nonce: prepared.nonce,
+        assertion: assertion(auth, prepared.challenge),
+      },
+    })
+    expect(reply.status).toBe(403)
+    expect(pinnedHash()).toBe(before)
   })
 })
 

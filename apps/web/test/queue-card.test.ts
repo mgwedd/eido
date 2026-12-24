@@ -33,6 +33,46 @@ describe("buildCard", () => {
     ])
   })
 
+  const account = (kind: string, top: Record<string, unknown>) =>
+    buildCard(
+      kind,
+      JSON.stringify({ kind, args: { to: ["a@example.invalid"] }, ...top })
+    )?.fields[0]
+
+  test.each(["email.send", "email.draft", "email.reply", "email.forward"])(
+    "%s says first which account it is from",
+    (kind) => {
+      expect(
+        account(kind, { connector: "gmail", from: "owner@example.invalid" })
+      ).toEqual({ label: "From", value: "owner@example.invalid (Gmail)" })
+      expect(
+        account(kind, {
+          connector: "proton-mail",
+          from: "owner@proton.example.invalid",
+        })
+      ).toEqual({
+        label: "From",
+        value: "owner@proton.example.invalid (Proton Mail)",
+      })
+      expect(account(kind, { connector: "proton-mail" })).toEqual({
+        label: "From",
+        value: "Proton Mail",
+      })
+      expect(account(kind, {})?.label).toBe("To")
+    }
+  )
+
+  test("an address or connector the app does not know is still shown", () => {
+    expect(
+      account("email.send", { connector: "other-mail", from: "x" })?.value
+    ).toBe("x (other-mail)")
+    expect(account("messages.send", { from: "+15550100" })).toEqual({
+      label: "From",
+      value: "+15550100",
+    })
+    expect(account("email.archive", { connector: "gmail" })?.label).toBe("To")
+  })
+
   test("a message send shows the recipient first and the full text as a block", () => {
     const text = "Running ten minutes late.\nStart without me."
     const card = buildCard(

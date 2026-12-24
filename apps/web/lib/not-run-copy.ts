@@ -2,6 +2,7 @@ import { displayName } from "@/lib/connectors"
 import {
   OUTCOME_LABEL,
   canSettle,
+  sendsEmail,
   type NotRun,
   type NotRunItem,
 } from "@/lib/exec-outcome"
@@ -92,6 +93,9 @@ const REASONS: Readonly<Record<string, (place: string) => Reason>> = {
   service_changed: () => ({
     text: "The conversation switched between iMessage and SMS after you approved this, so nothing was sent. Ask for it again.",
   }),
+  sender_changed: () => ({
+    text: "The account it sends from changed since you approved it, so nothing was sent. Ask for it again.",
+  }),
   undelivered: () => ({
     text: "Messages tried to send it and could not deliver it. Try again in Messages.",
   }),
@@ -149,11 +153,14 @@ export function notRunCopy(
   if (item.outcome === "unknown") {
     // The gate marked this one failed before it could learn more, so it takes no answer.
     const closed = !canSettle(item)
+    const email = sendsEmail(item.kind)
     return {
       label: OUTCOME_LABEL.unknown,
       text: closed
-        ? `This may have gone through, but Eido could not record it. Check ${place}. Eido won't send it again.`
-        : OTHERWISE.unknown(place),
+        ? `This may have gone through, but Eido could not record it. Check ${email ? `Sent in ${place}` : place}. Eido won't send it again.`
+        : email
+          ? `Eido can't tell whether this email was sent. Look in Sent in ${place} before you try again, then say which. Eido won't send it again.`
+          : OTHERWISE.unknown(place),
       canSettle: !closed,
     }
   }

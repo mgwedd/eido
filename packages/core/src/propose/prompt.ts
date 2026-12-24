@@ -121,6 +121,17 @@ export interface PromptInput {
   appleTargets?: readonly PromptPart[]
 }
 
+/** An intent's schema without `from`: the gate sets the sending address, never the model. */
+function withoutSender(branch: JsonSchema): JsonSchema {
+  if (branch.properties?.["from"] === undefined) return branch
+  return {
+    ...branch,
+    properties: Object.fromEntries(
+      Object.entries(branch.properties).filter(([name]) => name !== "from")
+    ),
+  }
+}
+
 /**
  * The reply grammar for one request: `INTENT_RESULT_JSON_SCHEMA` with the intent kinds cut down to
  * the offered ones, so the model cannot name a kind it was not offered (#759). With no kind offered
@@ -141,9 +152,11 @@ export function replySchemaFor(kinds: readonly string[]): JsonSchema {
         ...intentsBranch.properties?.["intents"],
         items: {
           ...intentSchema,
-          oneOf: (intentSchema.oneOf ?? []).filter((branch) =>
-            offered.has(String(branch.properties?.["kind"]?.const))
-          ),
+          oneOf: (intentSchema.oneOf ?? [])
+            .filter((branch) =>
+              offered.has(String(branch.properties?.["kind"]?.const))
+            )
+            .map(withoutSender),
         },
       },
     },
