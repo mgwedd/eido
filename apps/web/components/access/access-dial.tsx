@@ -2,17 +2,12 @@
 
 import * as React from "react"
 
-import { ACCESS_DIAL, dialName, type GateAccessRules } from "@eido/schemas"
+import type { GateAccessRules } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Slider } from "@eido/ui/components/slider"
 import { cn } from "@eido/ui/lib/utils"
 import type { EditRules } from "@/components/access/access-controls"
-import {
-  beyondDial,
-  DIAL_MOST,
-  nameOf,
-  type AccessPair,
-} from "@/lib/access/draft"
+import { beyondDial, dialOf, nameOf, type AccessPair } from "@/lib/access/draft"
 
 const NAMED = 3
 
@@ -31,9 +26,12 @@ export function AccessDial({
   onSelect: (pair: AccessPair) => void
 }) {
   const id = React.useId()
-  const tick = ACCESS_DIAL[draft.dial]
-  const turn = (dial: number, hold?: string) => onEdit({ ...draft, dial }, hold)
-  const beyond = beyondDial(draft)
+  const dial = dialOf(draft)
+  const tick = dial[draft.dial]
+  const name = tick?.name ?? ""
+  const turn = (to: number, hold?: string) =>
+    onEdit({ ...draft, dial: to }, hold)
+  const beyond = React.useMemo(() => beyondDial(draft), [draft])
   return (
     <section
       aria-labelledby={id}
@@ -49,31 +47,31 @@ export function AccessDial({
             draft.dial !== saved.dial && "text-confirm-foreground"
           )}
         >
-          {dialName(draft.dial)}
+          {name}
         </p>
         <p className="text-sm text-muted-foreground">{tick?.says}</p>
       </div>
       <div>
         <Slider
           aria-labelledby={id}
-          valueText={`${dialName(draft.dial)}. ${tick?.says ?? ""}`}
+          valueText={`${name}. ${tick?.says ?? ""}`}
           min={0}
-          max={DIAL_MOST}
+          max={dial.length - 1}
           value={draft.dial}
-          onValueChange={(dial) => turn(dial, "dial")}
+          onValueChange={(to) => turn(to, "dial")}
           onValueCommitted={onRelease}
         />
         {/* The slider says all of this to a screen reader and is worked by the arrow keys. */}
         <div aria-hidden className="hidden justify-between @2xl/access:flex">
-          {ACCESS_DIAL.map((stop, dial) => (
+          {dial.map((stop, at) => (
             <button
               key={stop.name}
               type="button"
               tabIndex={-1}
-              onClick={() => turn(dial)}
+              onClick={() => turn(at)}
               className={cn(
                 "min-h-8 text-xs text-muted-foreground",
-                dial === draft.dial && "font-semibold text-foreground"
+                at === draft.dial && "font-semibold text-foreground"
               )}
             >
               {stop.name}

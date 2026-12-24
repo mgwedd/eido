@@ -14,6 +14,8 @@ import {
 } from "@eido/schemas"
 
 export type AuditEntry = GateAuditPage["entries"][number]
+/** What one party changed one after another, as the gate counts it from the log. */
+export type AuditRun = NonNullable<GateAuditPage["runs"]>[number]
 export type HistoryEntry = GateIntentHistory["entries"][number]
 
 const PAGE_SIZE = 50
@@ -98,6 +100,13 @@ export function formatTimestamp(iso: string): string {
     dateStyle: "medium",
     timeStyle: "medium",
   }).format(new Date(iso))
+}
+
+/** "9:04 AM to 9:12 AM", or one time when both fall in the same minute. */
+export function formatSpan(from: string, to: string): string {
+  const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" })
+  const [start, end] = [from, to].map((iso) => time.format(new Date(iso)))
+  return start === end ? `${start}` : `${start} to ${end}`
 }
 
 export function formatTime(iso: string): string {
@@ -245,7 +254,12 @@ export type Failure =
 export type ChainLoad =
   { status: "ready"; chain: GateAuditChainStatus } | Failure
 export type AuditLoad =
-  | { status: "ready"; entries: AuditEntry[]; nextBefore: number | undefined }
+  | {
+      status: "ready"
+      entries: AuditEntry[]
+      runs: AuditRun[]
+      nextBefore: number | undefined
+    }
   | Failure
 export type HistoryLoad = { status: "ready"; entries: HistoryEntry[] } | Failure
 
@@ -320,6 +334,7 @@ export async function loadAudit(
     ? {
         status: "ready",
         entries: result.value.entries,
+        runs: result.value.runs ?? [],
         nextBefore: result.value.nextBefore,
       }
     : result

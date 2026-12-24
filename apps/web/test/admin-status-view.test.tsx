@@ -31,7 +31,7 @@ import {
 
 const admin = vi.hoisted(() => ({
   elevated: vi.fn(),
-  closing: vi.fn(),
+  tapped: vi.fn(),
   sessionEnded: vi.fn(),
 }))
 vi.mock("../components/admin-step-up", async (original) => ({
@@ -47,8 +47,9 @@ let container: HTMLElement
 let root: Root
 
 beforeEach(() => {
-  for (const confirm of [admin.elevated, admin.closing])
-    confirm.mockImplementation((_action: string, run: () => unknown) => run())
+  // Every prompt is confirmed at once.
+  for (const confirm of [admin.elevated, admin.tapped])
+    confirm.mockImplementation((_what: unknown, run: () => unknown) => run())
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -60,7 +61,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
   admin.elevated.mockReset()
-  admin.closing.mockReset()
+  admin.tapped.mockReset()
   admin.sessionEnded.mockReset()
 })
 
@@ -146,8 +147,16 @@ test("one part is turned off by itself", async () => {
   table["/admin/stack/stop"] = () => Response.json(job(running))
   await render()
   await click(button("Turn off AI model"))
-  expect(admin.closing).toHaveBeenCalledWith(
-    "Turn off AI model",
+  expect(admin.tapped).toHaveBeenCalledWith(
+    {
+      action: "Turn off AI model",
+      fields: [
+        [
+          "Effect",
+          "No answers from the model on your Mac until you turn it on",
+        ],
+      ],
+    },
     expect.any(Function)
   )
   expect(callsTo(fetchMock, "/admin/stack/stop")[0]?.[1]?.body).toBe(
@@ -199,9 +208,9 @@ test("the controls are disabled and the live region says what is happening while
   expect(button("Turn both off")?.disabled).toBe(false)
 })
 
-test("a cancelled step-up changes nothing and says nothing", async () => {
+test("closing the prompt changes nothing and says nothing", async () => {
   gate(healthy())
-  admin.closing.mockResolvedValue({ kind: "cancelled" })
+  admin.tapped.mockResolvedValue({ kind: "cancelled" })
   await render()
   await click(button("Turn both off"))
   expect(alert()).toBeUndefined()
@@ -250,9 +259,29 @@ test("a job answer that does not match the schema is reported, not shown as succ
   expect(alert()).toBe("Could not stop Core and AI model.")
 })
 
+test("turning both off says what stops before the tap, and asks for no passkey", async () => {
+  gate(healthy())
+  admin.tapped.mockResolvedValue({ kind: "cancelled" })
+  await render()
+  await click(button("Turn both off"))
+  expect(admin.tapped).toHaveBeenCalledWith(
+    {
+      action: "Turn off Core and AI model",
+      fields: [
+        [
+          "Effect",
+          "No answers, no sync and nothing new for you until you turn it on",
+        ],
+      ],
+    },
+    expect.any(Function)
+  )
+  expect(admin.elevated).not.toHaveBeenCalled()
+})
+
 test("losing the gate during a job shows the unreachable state", async () => {
   gate(healthy())
-  admin.closing.mockResolvedValue({ kind: "unreachable" })
+  admin.tapped.mockResolvedValue({ kind: "unreachable" })
   await render()
   await click(button("Turn both off"))
   expect(alert()).toContain("Can't reach the gate on the host.")
@@ -311,7 +340,7 @@ test("an ended session sends the owner to sign in and shows no content", async (
   )
 })
 
-test("Start at login shows its state and turning it off asks for nothing first", async () => {
+test("Start at login shows its state and turning it off is a tap", async () => {
   const table = healthy(running, true)
   const fetchMock = gate(table)
   table["/admin/login-item"] = () => Response.json({ enabled: true })
@@ -320,10 +349,14 @@ test("Start at login shows its state and turning it off asks for nothing first",
   expect(toggle?.getAttribute("aria-checked")).toBe("true")
   table["/admin/login-item"] = () => Response.json({ enabled: false })
   await click(toggle)
-  expect(admin.closing).toHaveBeenCalledWith(
-    "Stop starting eido at login",
+  expect(admin.tapped).toHaveBeenCalledWith(
+    {
+      action: "Stop starting eido at login",
+      fields: [["Effect", "After a restart you start eido yourself"]],
+    },
     expect.any(Function)
   )
+  expect(admin.elevated).not.toHaveBeenCalled()
   const post = callsTo(fetchMock, "/admin/login-item").find(
     ([, init]) => init?.method === "POST"
   )
@@ -359,7 +392,7 @@ test("a refused login item change keeps the switch and says so", async () => {
 
 test("losing the gate while changing the login item shows the unreachable state", async () => {
   gate(healthy())
-  admin.closing.mockResolvedValue({ kind: "unreachable" })
+  admin.tapped.mockResolvedValue({ kind: "unreachable" })
   await render()
   await click(container.querySelector('[role="switch"]'))
   expect(alert()).toContain("Can't reach the gate on the host.")

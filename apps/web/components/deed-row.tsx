@@ -2,6 +2,7 @@
 
 import * as React from "react"
 
+import { ActivityRun } from "@/components/activity-run"
 import { Dot, ThingRow } from "@/components/things/marks"
 import { UndoControl } from "@/components/undo-control"
 import { signedOut } from "@/hooks/use-read"
@@ -11,6 +12,7 @@ import {
   formatDayTime,
   type AuditEntry,
 } from "@/lib/activity"
+import type { ActivityLine } from "@/lib/activity-runs"
 import type { ThingsTodos } from "@/lib/queue/todos"
 
 /** One thing that was done: what it was about, when, and its Undo in place. */
@@ -46,5 +48,29 @@ export function DeedRow({
         />
       </ThingRow>
     </li>
+  )
+}
+
+/** Lines of what was done: one thing each, or a run of changes with one Undo for all of it. */
+export function DeedLines({
+  lines,
+  todos,
+  onUndoSettled,
+}: {
+  lines: readonly ActivityLine[]
+  todos: ThingsTodos
+  onUndoSettled: () => void
+}) {
+  return lines.map(({ entry, run }) =>
+    run === undefined ? (
+      <DeedRow
+        key={entry.seq}
+        entry={entry}
+        todos={todos}
+        onUndoSettled={onUndoSettled}
+      />
+    ) : (
+      <ActivityRun key={run.of.id} run={run.of} onSettled={onUndoSettled} />
+    )
   )
 }

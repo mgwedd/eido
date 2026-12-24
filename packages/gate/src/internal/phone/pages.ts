@@ -20,6 +20,8 @@ import { UNDOABLE_KINDS } from "../decisions/places"
 import { isUnsafeInverse } from "../executor"
 import { sessionCredential, sessionToken } from "../sessions"
 import type { Clock } from "../sessions"
+import { runFinder } from "./activity-runs"
+import type { ChangeQuery } from "./activity-runs"
 import { displayOf } from "./pending"
 import type { PhoneState } from "./types"
 
@@ -84,17 +86,19 @@ const COLUMNS = `a.seq, a.ts, a.actor, a.action, a.target, a.detail_hash,
        ELSE 'none' END AS undo,
   e.inverse_op AS inverse_op, i.payload_json AS payload_json,
   v.to_state AS to_state, v.reason AS reason,
-  n.kind AS named_kind, n.payload_json AS named_payload`
+  n.kind AS named_kind, n.payload_json AS named_payload, c.audit_seq AS change_seq`
 
 /**
  * The records of an execution (`e`) and of an intent's state change that a row (`a`) belongs to, and
- * the intent the row is about (`n`), whatever the row says happened to it.
+ * the intent the row is about (`n`), with where it was carried out (`c`), whatever the row says
+ * happened to it.
  */
 const RECORDS = `LEFT JOIN execution_undos u ON u.intent_id = e.intent_id
   LEFT JOIN execution_attempts t ON t.intent_id = e.intent_id AND t.direction = 'undo'
   LEFT JOIN intents i ON i.id = e.intent_id
   LEFT JOIN intent_events v ON v.audit_seq = a.seq
-  LEFT JOIN intents n ON n.id = a.target`
+  LEFT JOIN intents n ON n.id = a.target
+  LEFT JOIN executions c ON c.intent_id = a.target`
 
 const LOG = `audit_log a LEFT JOIN executions e ON e.audit_seq = a.seq ${RECORDS}`
 
@@ -126,15 +130,30 @@ export function auditPageSql(view: keyof typeof VIEWS, paged: boolean): string {
     WHERE ${where}${paged ? ` AND ${seq} < ?` : ""} ORDER BY ${seq} DESC`
 }
 
+const CHANGES = `SELECT ${COLUMNS} FROM executions e CROSS JOIN audit_log a ON a.seq = e.audit_seq ${RECORDS}`
+/** The changes that were made, each by its own row, around one place in the log. */
+const CHANGE_QUERY: ChangeQuery = {
+  before: `${CHANGES} WHERE e.audit_seq < ? ORDER BY e.audit_seq DESC`,
+  after: `${CHANGES} WHERE e.audit_seq > ? ORDER BY e.audit_seq`,
+  undoOf: undoState,
+}
+
+/** Whether the change a row is about can be undone now. */
+function undoState(
+  row: Record<string, unknown>
+): GateAuditPage["entries"][number]["undo"] {
+  const state = row["undo"]
+  if (state !== "available" && state !== "done" && state !== "none") {
+    throw new Error("stored undo state is not recognized")
+  }
+  return state === "available" && undoAlwaysRefused(row) ? "none" : state
+}
+
 function auditEntry(
   row: Record<string, unknown>
 ): GateAuditPage["entries"][number] {
   const actor = auditActor(String(row["actor"]))
   const action = String(row["action"])
-  const state = row["undo"]
-  if (state !== "available" && state !== "done" && state !== "none") {
-    throw new Error("stored undo state is not recognized")
-  }
   const payload = row["payload_json"]
   const namedKind = row["named_kind"]
   const namedPayload = row["named_payload"]
@@ -153,7 +172,7 @@ function auditEntry(
     action,
     target: String(row["target"]),
     detailHash: String(row["detail_hash"]),
-    undo: state === "available" && undoAlwaysRefused(row) ? "none" : state,
+    undo: undoState(row),
     ...(description === undefined ? {} : { description }),
     ...(typeof namedKind === "string" && typeof namedPayload === "string"
       ? displayOf(namedKind, namedPayload)
@@ -179,6 +198,7 @@ export function auditPage(state: PhoneState, request: GateRequest): Reply {
   const { before, limit = 50, view = "all" } = checked.value
   const statement = state.db.prepare(auditPageSql(view, before !== undefined))
   const entries: GateAuditPage["entries"] = []
+  const finder = runFinder(state.db, CHANGE_QUERY)
   let hasMore = false
   // One row past the page says whether there is another page. Rows are read one at a time because
   // an undo the executor always refuses is only found here, and `automatic` leaves it out.
@@ -191,11 +211,15 @@ export function auditPage(state: PhoneState, request: GateRequest): Reply {
       hasMore = true
       break
     }
-    entries.push(entry)
+    const change = row["change_seq"]
+    const run = change === null ? undefined : finder.runOf(Number(change))
+    entries.push(run === undefined ? entry : { ...entry, run: run.id })
   }
   const lastEntry = entries.at(-1)
+  const runs = finder.runs()
   const body: GateAuditPage = {
     entries,
+    ...(runs.length === 0 ? {} : { runs }),
     ...(hasMore && lastEntry !== undefined
       ? { nextBefore: lastEntry.seq }
       : {}),

@@ -52,6 +52,13 @@ const BY: Readonly<Record<HistoryEntry["actor"], string>> = {
   gate: "eido's gate",
 }
 
+/** What a code in a change's history means; any other reason is already words. */
+const REASONS: Readonly<Record<string, string>> = {
+  closed: "Your access rules no longer let this be done",
+  asks_now: "Your access rules now ask you first",
+  needs_passkey: "It takes your passkey",
+}
+
 function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {
   const { text, mark } = STEP[entry.to]
   return (
@@ -63,7 +70,9 @@ function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {
           <>
             {`By ${BY[entry.actor]}, `}
             <time dateTime={entry.at}>{formatTimestamp(entry.at)}</time>
-            {entry.reason ? `. Reason: ${entry.reason}` : ""}
+            {entry.reason
+              ? `. ${REASONS[entry.reason] ?? `Reason: ${entry.reason}`}`
+              : ""}
           </>
         }
       />

@@ -16,7 +16,7 @@ One token set lives in `src/styles/globals.css`. `:root` is light, `.dark` is da
 | Surface  | `background`, `foreground`, `card`, `popover` (each with `-foreground`), `border`, `input`, `ring`                                             |
 | Action   | `primary`, `secondary`, `accent`, `muted`, `destructive` (each with `-foreground` except `destructive`, `muted-foreground` for secondary text) |
 | Chart    | `chart-1` to `chart-5`                                                                                                                         |
-| Approval | `approval`, `approval-foreground`, `approval-border`: an action waiting for the owner's signed approval                                        |
+| Approval | `approval`, `approval-foreground`, `approval-border`: an action waiting for the owner's approval                                               |
 | Confirm  | `confirm`, `confirm-foreground`, `confirm-border`: the confirm card                                                                            |
 | Status   | `status-ok`, `status-warn`, `status-error`                                                                                                     |
 | Shape    | `radius` and the derived `radius-sm` to `radius-4xl`, `radius-card`                                                                            |

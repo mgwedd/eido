@@ -10,6 +10,7 @@ import {
   passkeyApprover,
   sample,
   setup,
+  signedAccess,
   THINGS_OPS,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
@@ -28,6 +29,7 @@ beforeEach(() => {
     manifest("things", THINGS_OPS),
   ])
   approve = passkeyApprover(s.db)
+  signedAccess(s.db, rules())
 })
 afterEach(() => {
   s.cleanup()
@@ -42,8 +44,9 @@ const line = (
 const rules = (
   lines: GateAccessLine[] = [line("area:todos", 1), line("area:email", 1)],
   rest: Partial<GateAccessRules> = {}
-): GateAccessRules => ({ dial: 0, groups: [], lines, ...rest })
-const offered = (one = rules()) => accessSuggestions(s.db, [one], Date.now())
+): GateAccessRules => ({ edition: 1, dial: 0, groups: [], lines, ...rest })
+const offered = (one = rules()) =>
+  accessSuggestions(s.db, { layers: [one] }, Date.now())
 
 type How = "read" | "reflex" | "unopened" | "rejected" | "changed"
 let made = 0
@@ -245,16 +248,18 @@ describe("turning a suggestion down", () => {
   it("ends it for good", () => {
     times(8, () => answer("read"))
     const id = offered()[0]?.id ?? ""
-    expect(declineSuggestion(s.db, [rules()], id, Date.now())).toBe(true)
+    expect(declineSuggestion(s.db, { layers: [rules()] }, id, Date.now())).toBe(
+      true
+    )
     expect(offered()).toEqual([])
     times(8, () => answer("read"))
     expect(offered()).toEqual([])
   })
 
   it("stores nothing for one eido does not offer", () => {
-    expect(declineSuggestion(s.db, [rules()], "a".repeat(64), Date.now())).toBe(
-      false
-    )
+    expect(
+      declineSuggestion(s.db, { layers: [rules()] }, "a".repeat(64), Date.now())
+    ).toBe(false)
     expect(
       s.db
         .prepare("SELECT COUNT(*) AS n FROM access_suggestions_declined")

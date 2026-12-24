@@ -67,7 +67,7 @@ describe("showItem", () => {
       { party: "claude", thing: "area:todos", see: 100, hide: [] },
       { party: "claude", thing: "item:todos:t1", see: 0, hide: [] },
     ]
-    const context = access(0, [], { dial: 0, groups: [], lines })
+    const context = access(0, [], { edition: 1, dial: 0, groups: [], lines })
     const at = (id: string) =>
       showItem(context, "todos", { id, values: ["Buy stamps"] })
     expect(at("t1")).toBe("nothing")

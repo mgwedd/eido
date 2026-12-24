@@ -3,11 +3,12 @@
 import Link from "next/link"
 
 import { DaySection, DaySkeleton, ReadProblem } from "@/components/day-section"
-import { DeedRow } from "@/components/deed-row"
+import { DeedLines } from "@/components/deed-row"
 import { ThingRows } from "@/components/things/marks"
 import { useRead } from "@/hooks/use-read"
 import { useThingsTodos } from "@/hooks/use-things-todos"
-import type { AuditEntry } from "@/lib/activity"
+import type { AuditEntry, AuditRun } from "@/lib/activity"
+import type { ActivityLine } from "@/lib/activity-runs"
 import { thingHref } from "@/lib/things"
 import {
   loadDoneAutomatically,
@@ -18,9 +19,9 @@ export type DoneAutomaticallyState =
   | { status: "loading" }
   | { status: "error" }
   | { status: "offline" }
-  | { status: "ready"; entries: AuditEntry[] }
+  | { status: "ready"; entries: AuditEntry[]; runs: AuditRun[] }
 
-const NONE: AuditEntry[] = []
+const NONE: ActivityLine[] = []
 
 /** The latest changes eido made on its own, each named by what it was about, with its Undo. */
 export function DoneAutomaticallySection({
@@ -34,8 +35,10 @@ export function DoneAutomaticallySection({
   onUndoSettled: () => void
 }) {
   const rows =
-    state.status === "ready" ? selectDoneAutomatically(state.entries) : NONE
-  const todos = useThingsTodos(rows)
+    state.status === "ready"
+      ? selectDoneAutomatically(state.entries, state.runs)
+      : NONE
+  const todos = useThingsTodos(rows.map(({ entry }) => entry))
   return (
     <DaySection
       title="Done on its own"
@@ -69,14 +72,7 @@ export function DoneAutomaticallySection({
       ) : null}
       {rows.length > 0 ? (
         <ThingRows>
-          {rows.map((entry) => (
-            <DeedRow
-              key={entry.seq}
-              entry={entry}
-              todos={todos}
-              onUndoSettled={onUndoSettled}
-            />
-          ))}
+          <DeedLines lines={rows} todos={todos} onUndoSettled={onUndoSettled} />
         </ThingRows>
       ) : null}
     </DaySection>

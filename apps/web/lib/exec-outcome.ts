@@ -130,7 +130,7 @@ export const RETRY_FAILURE_TEXT: Readonly<Record<RetryFailure, string>> = {
   unreachable: "Can't reach the gate. Nothing was retried.",
   not_retryable: "Not retried. It is no longer waiting to run.",
   asks_now:
-    "Not retried. Your permissions no longer let this run without asking. Ask for it again, then approve it.",
+    "Not retried. Your access rules now ask you first. Ask for it again, then approve it.",
   error: "The gate could not run the retry. Reload to see where it stands.",
 }
 
@@ -144,7 +144,7 @@ export type RetryOutcome =
 /**
  * POSTs the empty retry request for one intent. Only a 200 whose body is a GateRetryResult for
  * this id is an answer; a 409 means the intent is not an approved write waiting to run (or it is
- * running now), or with `tier_changed` that the owner's permissions now ask first; a TypeError is
+ * running now), or with `tier_changed` that the owner's rules now ask first; a TypeError is
  * fetch's network failure.
  */
 export async function requestRetry(intentId: string): Promise<RetryOutcome> {

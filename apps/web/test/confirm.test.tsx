@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { ConfirmButton } from "../components/confirm/confirm-button"
 import { QueueView } from "../components/queue-view"
-import { hashOf, press, ready } from "./batch-gate-stub"
+import { hashOf, press, ready, tick } from "./batch-gate-stub"
 import { entry } from "./fixtures/activity"
 import { batchPrepared, batchQueue } from "./fixtures/queue-batch"
 import { IPHONE_UA } from "./platform"
@@ -153,6 +153,92 @@ describe("a waiting step that eido can undo", () => {
       ])
       expect(get).not.toHaveBeenCalled()
       expect(container.textContent).toMatch(/Added, \d/)
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+})
+
+test(
+  "a tap the gate will not take says that it needs the passkey",
+  async () => {
+    const [todo] = batchQueue
+    if (todo === undefined) throw new Error("no to-do")
+    stubOwnerGate({
+      "/passkey/status": json(200, { enrolled: true, sessionExpiresAt: null }),
+      "/approvals": json(200, { intents: [todo] }),
+      "/approvals/todo-1/nonce": json(
+        200,
+        batchPrepared("todo-1", hashOf("todo-1"))
+      ),
+      "/intents/todo-1/tap": json(403, {
+        code: "verification_failed",
+        message: "this one is approved with your passkey",
+      }),
+    })
+    act(() => root.render(<QueueView />))
+    await waitUntil(() => ready(container, "Add to-do"), "never ready")
+    act(() => press(container, "Add to-do"))
+    await waitUntil(
+      () =>
+        container.textContent?.includes(
+          "This one takes your passkey. Nothing was done."
+        ) === true,
+      "never said why"
+    )
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+describe("several waiting steps that eido can undo", () => {
+  const IDS = ["todo-1", "todo-2"]
+  test(
+    "are approved together by one tap, each with the hash that was on screen",
+    async () => {
+      const [todo] = batchQueue
+      if (todo === undefined) throw new Error("no to-do")
+      const prepared = (intentId: string) =>
+        json(200, { ...batchPrepared("todo-1", hashOf("todo-1")), intentId })
+      const calls = stubOwnerGate({
+        "/passkey/status": json(200, {
+          enrolled: true,
+          sessionExpiresAt: null,
+        }),
+        "/approvals": json(200, {
+          intents: IDS.map((id) => ({ ...todo, id })),
+        }),
+        "/approvals/todo-1/nonce": prepared("todo-1"),
+        "/approvals/todo-2/nonce": prepared("todo-2"),
+        "/intents/tap": json(200, {
+          state: "approved",
+          nudge: false,
+          items: IDS.map((intentId) => ({ intentId, execution: "executed" })),
+        }),
+      })
+      act(() => root.render(<QueueView />))
+      await waitUntil(
+        () => ready(container, "Approve several"),
+        "never offered several"
+      )
+      act(() => press(container, "Approve several"))
+      act(() => tick(container, "todo-1"))
+      act(() => tick(container, "todo-2"))
+      act(() => press(container, "Review 2"))
+      await waitUntil(() => ready(container, "Approve 2"), "never reviewed")
+      act(() => press(container, "Approve 2"))
+      await waitUntil(
+        () => container.querySelectorAll("[data-execution]").length === 2,
+        "no results"
+      )
+      expect(calls.filter((call) => call.method === "POST").at(-1)).toEqual({
+        method: "POST",
+        path: "/intents/tap",
+        body: {
+          items: IDS.map((intentId) => ({
+            intentId,
+            payloadHash: hashOf("todo-1"),
+          })),
+        },
+      })
     },
     WAITING_TEST_TIMEOUT_MS
   )

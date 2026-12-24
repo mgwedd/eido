@@ -6,6 +6,7 @@ import {
   viewItem,
 } from "@eido/schemas"
 import type {
+  AccessArea,
   AccessItemView,
   AccessTryAnswer,
   AccessTryRequest,
@@ -17,6 +18,7 @@ import type { AccessRules } from "./rules"
 import { TOPIC_LINE, summarize, summaryLength } from "./summary"
 import { cutToWords, withoutSecrets } from "./text"
 import { SENSITIVE_TOPIC, judgeTopics, matchesOf } from "./topics"
+import type { SenderReader } from "./senders"
 
 // The owner's test bench (ADR 0023): what a party would get of a text under the rules being
 // edited. It runs the same judging, summing up, deciding and hiding as a real item, and keeps
@@ -34,16 +36,17 @@ export class AccessTryInvalid extends Error {
 const ADDRESS = /[^\s<>()[\]"',;:]+@[^\s<>()[\]"',;:]+/gu
 const PHONE = /\+?\d[\d\s().-]{6,20}\d/gu
 
-/** The addresses and phone numbers written in the bench's "who" field. */
-const addressesIn = (who: string): string[] => [
+/** The addresses written in the bench's "who" field, and for a text the phone numbers. */
+const addressesIn = (who: string, area: AccessArea): string[] => [
   ...(who.match(ADDRESS) ?? []),
-  ...(who.replace(ADDRESS, " ").match(PHONE) ?? []),
+  ...(area === "texts" ? (who.replace(ADDRESS, " ").match(PHONE) ?? []) : []),
 ]
 
 export async function tryAccess(
   request: AccessTryRequest,
   model: AccessModel,
   terms: AccessRules["terms"],
+  senders: Pick<SenderReader, "ofTyped">,
   signal: AbortSignal
 ): Promise<AccessTryAnswer> {
   const problem = accessRulesProblem(request.rules)
@@ -68,9 +71,10 @@ export async function tryAccess(
     topics,
     await judgeTopics(client, item, [SENSITIVE_TOPIC, ...topics], options)
   )
+  const addresses = addressesIn(who, area)
   const { see, hide, act, readFrom, actFrom } = accessTo(
     layers,
-    { area, id: "", addresses: addressesIn(who) },
+    { area, id: "", addresses, senderKinds: senders.ofTyped(area, addresses) },
     matches,
     party
   )

@@ -337,7 +337,7 @@ Messages has no credential: the gate reads it through the Messages reader on the
 
 1. Run `pnpm install:messages-reader`. It builds the reader, installs it at `<stack dir>/messages-reader/eido-messages-reader`, loads its LaunchAgent (`com.eido.messages.reader`), restarts the stack and opens the Full Disk Access pane.
 2. Turn on `eido-messages-reader` there. The command waits up to five minutes, then runs `connect messages` itself.
-3. In the app, choose the conversations Eido may read and confirm with your passkey. Until then nothing is read.
+3. In the app, choose the conversations Eido may read and confirm with your passkey. Until then nothing is read. Taking one off later takes a tap.
 4. At the first approved send, macOS asks whether `node` may control Messages. Allow it (ADR 0017, "Amendment: the login stack").
 
 There is nothing to type into `stack.env`. Running the command again is safe: an unchanged build keeps the installed binary and its grant. A changed build replaces it, and Full Disk Access must be granted again. On the plane split the reader comes from the plane plan (`infra/plane-split.md`, `--messages-reader`) instead.

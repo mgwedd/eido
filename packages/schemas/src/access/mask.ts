@@ -1,4 +1,13 @@
 import type { AccessHide } from "../generated/types"
+import {
+  escapeRegex as escape,
+  exactFinder,
+  foldCase,
+  joined,
+  LABEL_KIND,
+  PLAIN,
+} from "./exact"
+import type { Found, PrivateLabel } from "./exact"
 
 // Takes the hidden kinds out of a text before a reader outside the Mac gets it (ADR 0023). The
 // gate runs it on what leaves, and the owner's test bench runs the same function, so what they
@@ -20,14 +29,70 @@ export type MaskOptions = {
    * that the number is one.
    */
   under?: string
+  /** The owner's own patterns, by name. */
+  patterns?: Readonly<Record<string, string>>
 }
 
 const INVISIBLE = /[\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u2064\uFEFF]/gu
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 /** Folds look-alike characters and drops invisible ones, so neither hides a match. */
 export function foldText(text: string): string {
   return text.normalize("NFKC").replace(INVISIBLE, "")
+}
+
+// Characters that can melt into the one before them when a text is folded: marks, the vowels and
+// final consonants of Hangul, and the halfwidth forms of both and of the voiced marks.
+const JOINS = "\\p{M}\\u1160-\\u11FF\\u3131-\\u318E\\uFF9E-\\uFFDC"
+const PIECE = new RegExp(`[^${JOINS}]?[${JOINS}]*`, "gu")
+
+/** A folded text, with the way from it to the text as given and back. */
+type Folded = {
+  text: string
+  /** The folded stretch that holds this stretch of the given text. */
+  fold: (start: number, end: number) => { start: number; end: number }
+  /** The stretch of the given text that became this stretch of the folded one. */
+  unfold: (start: number, end: number) => { start: number; end: number }
+}
+
+function foldKeepingPlace(raw: string): Folded {
+  const whole = foldText(raw)
+  if (whole === raw) {
+    const same = (start: number, end: number) => ({ start, end })
+    return { text: raw, fold: same, unfold: same }
+  }
+  let text = ""
+  // Where the piece each character belongs to starts and ends in the other text.
+  const rawStart: number[] = []
+  const rawEnd: number[] = []
+  const textStart: number[] = []
+  const textEnd: number[] = []
+  let read = 0
+  for (const { 0: piece } of raw.matchAll(PIECE)) {
+    const folded = foldText(piece)
+    for (let i = 0; i < folded.length; i++) {
+      rawStart.push(read)
+      rawEnd.push(read + piece.length)
+    }
+    for (let i = 0; i < piece.length; i++) {
+      textStart.push(text.length)
+      textEnd.push(text.length + folded.length)
+    }
+    text += folded
+    read += piece.length
+    // What is dropped goes with the character before it.
+    if (folded === "" && rawEnd.length > 0) rawEnd[rawEnd.length - 1] = read
+  }
+  return {
+    text,
+    fold: (start, end) => ({
+      start: textStart[start] ?? text.length,
+      end: textEnd[end - 1] ?? text.length,
+    }),
+    unfold: (start, end) => ({
+      start: rawStart[start] ?? raw.length,
+      end: rawEnd[end - 1] ?? raw.length,
+    }),
+  }
 }
 
 /** Sentences, each with the space after it. A title such as "Dr." does not end one. */
@@ -56,16 +121,18 @@ export function sensitiveText(
   text: string,
   terms: MaskOptions["terms"]
 ): boolean {
-  const folded = foldText(text)
+  // Dropping an invisible character can join a word to the next one, so both are read.
+  const forms = new Set([text, foldText(text)])
   return Object.values(terms).some((list) =>
-    list.some(
-      (term) =>
-        term.trim() !== "" &&
-        new RegExp(
-          `(?<![\\p{L}\\p{N}])${escape(term.trim())}(?![\\p{L}\\p{N}])`,
-          "iu"
-        ).test(folded)
-    )
+    list.some((term) => {
+      if (term.trim() === "") return false
+      // Beside a letter of another script a word still stands alone, so \b counts too.
+      const word = new RegExp(
+        `(?:(?<![\\p{L}\\p{N}])|\\b)${escape(term.trim())}(?:(?![\\p{L}\\p{N}])|\\b)`,
+        "iu"
+      )
+      return [...forms].some((form) => word.test(form))
+    })
   )
 }
 
@@ -105,16 +172,10 @@ const NUMBERS: readonly RegExp[] = [
 ]
 
 const CONTACT: readonly RegExp[] = [
-  /[^\s<>()[\]"',;:&]{1,64}@[^\s<>()[\]"',;:&]{1,253}/gu,
-  /[\p{L}\p{N}._%+-]{1,64}\s*[[({]\s*at\s*[\])}]\s*[\p{L}\p{N}.-]{1,100}(?:\s*[[({]\s*dot\s*[\])}]\s*[\p{L}\p{N}-]{1,60}){0,4}/giu,
-  /[\p{L}\p{N}._%+-]{1,64}\s+at\s+[\p{L}\p{N}-]{1,60}(?:\s+dot\s+[\p{L}\p{N}-]{1,60}){1,4}/giu,
-  /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu,
   /\b[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9-]{1,62}){0,3}\.(?:com|org|net|io|co|us|uk|gov|edu|info|biz|app|dev|me|ai|invalid|example)\b(?:\/[^\s<>"']*)?/giu,
   /(?<![\d$\u20AC\u00A3\u00A5.,])(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]\d{3,4}[ .-]?\d{3,4}(?!\d)/g,
   /(?<!\d)\d{3}[ .-]\d{4}(?!\d)/g,
   /\+\d[\d ().-]{6,20}\d/g,
-  /\b\d{1,6}[A-Za-z]?\s+(?:[\p{Lu}\d][\p{L}\d.'\u2019-]*\s+){1,4}(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle|square|sq)\b\.?(?:,?\s+(?:apt|apartment|unit|suite|ste|#)\.?\s*[\p{L}\d-]{1,8})?/giu,
-  /\bP\.? ?O\.? Box \d{1,8}\b/giu,
 ]
 
 const CURRENCY =
@@ -148,7 +209,8 @@ const WHEN: readonly RegExp[] = [
 // Day and month names are not people, apart from the few that also are (April, May, June, August).
 const NOT_NAMES =
   "Mon|Monday|Tue|Tues|Tuesday|Wed|Wednesday|Thu|Thurs|Thursday|Fri|Friday|Sat|Saturday|Sun|Sunday|January|February|March|July|September|October|November|December"
-const WORD = `(?!(?:${NOT_NAMES})s?\\b)\\p{Lu}[\\p{L}\\p{M}'\\u2019-]+`
+// Bounded, since a run of capitals and hyphens can start a word at each of them.
+const WORD = `(?!(?:${NOT_NAMES})s?\\b)\\p{Lu}[\\p{L}\\p{M}'\\u2019-]{1,60}`
 const PEOPLE: readonly RegExp[] = [
   new RegExp(
     `\\b(?:Dr|Mr|Mrs|Ms|Mx|Prof|Rev|Judge|Officer|Aunt|Uncle)\\.?\\s+${WORD}(?:\\s+${WORD}){0,2}`,
@@ -162,21 +224,29 @@ const PEOPLE: readonly RegExp[] = [
   new RegExp(`(?<=^|\\n)\\s{0,8}${WORD}\\s*,?\\s*(?=\\n|$)`, "gu"),
 ]
 
-function nameParts(names: readonly string[]): RegExp[] {
-  return names.flatMap((name) => {
+/** Only for words the text holds: an item may name hundreds of people. */
+function nameParts(names: readonly string[], text: string): RegExp[] {
+  const folded = foldCase(text)
+  const forms = names.flatMap((name) => {
     const parts = foldText(name)
       .split(/[^\p{L}\p{M}\p{N}'\u2019-]+/u)
       .filter((part) => [...part].length >= 2)
-    return [...new Set([parts.join(" "), ...parts])]
-      .filter((part) => part !== "")
-      .map(
-        (part) =>
-          new RegExp(
-            `(?<![\\p{L}\\p{N}])${escape(part).replaceAll(" ", "[\\s,.]+")}(?:['\\u2019]s)?(?![\\p{L}\\p{N}])`,
-            "giu"
-          )
-      )
+    return [parts.join(" "), ...parts]
   })
+  const held = (part: string): boolean =>
+    part !== "" &&
+    part
+      .split(" ")
+      .every((word) => !PLAIN.test(word) || folded.includes(foldCase(word)))
+  return [...new Set(forms)]
+    .filter(held)
+    .map(
+      (part) =>
+        new RegExp(
+          `(?<![\\p{L}\\p{N}])${escape(part).replaceAll(" ", "[\\s,.]+")}(?:['\\u2019]s)?(?![\\p{L}\\p{N}])`,
+          "giu"
+        )
+    )
 }
 
 /** What mail about a password says of it ("your password was changed") without giving one. */
@@ -207,9 +277,31 @@ const FIRST: readonly HiddenKind[] = [
   "when",
 ]
 
-/** Splits a text into what a reader gets and what is hidden from it. */
-export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
-  const text = foldText(raw)
+/** A stretch of a text that a reader does not get. `value` stays on the Mac. */
+export type PrivateStretch = {
+  at: number
+  kind: HiddenKind
+  value: string
+  /**
+   * What it is, where the finder can tell and has the whole of it, so a stand-in can take its place.
+   * Left out of a broader guess, such as a capitalised word that may be a name.
+   */
+  label?: PrivateLabel
+  /** Where it stands in the text as given, when folding changed that text. */
+  given?: { at: number; value: string }
+}
+
+/**
+ * Finds what is hidden in a text: the one finder in eido (ADR 0023). Whether a stretch is dropped,
+ * or swapped for a stand-in that can be turned back, is up to who asked. `text` is what the
+ * stretches are counted in: the text with look-alike and invisible characters folded.
+ */
+export function findPrivate(
+  raw: string,
+  options: MaskOptions
+): { text: string; stretches: PrivateStretch[] } {
+  const folded = foldKeepingPlace(raw)
+  const { text } = folded
   const cover = new Array<HiddenKind | undefined>(text.length)
   const mark = (kind: HiddenKind, from: number, to: number) => {
     for (let i = from; i < to; i++) {
@@ -224,12 +316,20 @@ export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
         mark(kind, match.index, match.index + match[0].length)
   }
 
-  markAll("secret", SECRETS)
+  // Secrets are labelled only where nothing else in them has a finer label: their length is 0.
+  const secrets: Found[] = []
+  const secret = (start: number, end: number) => {
+    mark("secret", start, end)
+    if (end > start) secrets.push({ start, end, label: "code", longest: 0 })
+  }
+  for (const pattern of SECRETS)
+    for (const { 0: match, index } of text.matchAll(pattern))
+      secret(index, index + match.length)
   for (const pattern of [SECRET_SAID, ...SECRET_REST])
     for (const match of text.matchAll(pattern)) {
       const value = match[1] ?? ""
       const from = match.index + match[0].lastIndexOf(value)
-      mark("secret", from, from + value.length)
+      secret(from, from + value.length)
     }
   const under = foldText(options.under ?? "")
   const titled = SECRET_WORD.test(under)
@@ -243,7 +343,7 @@ export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
           part.text.trim()
         )
       )
-        mark("secret", part.at, part.at + part.text.trimEnd().length)
+        secret(part.at, part.at + part.text.trimEnd().length)
   parts.forEach((part, index) => {
     // The value often stands on the next line.
     const near =
@@ -252,13 +352,12 @@ export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
         (one) => one !== undefined && SECRET_WORD.test(one.text)
       )
     if (!near) return
-    for (const match of part.text.matchAll(SECRET_VALUE))
-      if (!/^[$\u20AC\u00A3]/.test(match[0]))
-        mark(
-          "secret",
-          part.at + match.index,
-          part.at + match.index + match[0].length
-        )
+    for (const { 0: match, index: at } of part.text.matchAll(SECRET_VALUE)) {
+      if (/^[$\u20AC\u00A3]/.test(match)) continue
+      // The dot after a code of digits ends the sentence.
+      const length = match.length - (/^\d+\.$/.test(match) ? 1 : 0)
+      secret(part.at + at, part.at + at + length)
+    }
   })
 
   const hidden = new Set<AccessHide>(options.hide)
@@ -271,17 +370,100 @@ export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
   if (hidden.has("amounts")) markAll("amounts", AMOUNTS)
   if (hidden.has("when")) markAll("when", WHEN)
   if (hidden.has("people"))
-    markAll("people", [...nameParts(options.names ?? []), ...PEOPLE])
+    markAll("people", [...nameParts(options.names ?? [], text), ...PEOPLE])
 
-  const out: AccessSegment[] = []
+  const find = exactFinder({
+    hide: hidden,
+    names: options.names ?? [],
+    patterns: options.patterns ?? {},
+  })
+  // An amount is a kind of its own: with amounts shown, the digits of one are not a number.
+  const amounts = hidden.has("amounts")
+    ? []
+    : AMOUNTS.flatMap((pattern) =>
+        [...text.matchAll(pattern)].map(({ 0: match, index }) => ({
+          start: index,
+          end: index + match.length,
+        }))
+      )
+  const exact = joined([
+    ...find(text),
+    // Folding can join two things that stood apart, so the text as given is read too.
+    ...(text === raw
+      ? []
+      : find(raw).map((each) => ({
+          ...each,
+          ...folded.fold(each.start, each.end),
+        }))),
+    ...secrets,
+  ]).filter(
+    ({ start, end, label }) =>
+      end > start &&
+      !(
+        LABEL_KIND[label] === "numbers" &&
+        amounts.some((amount) => amount.start <= start && end <= amount.end)
+      )
+  )
+  // One of these is one stretch, of the first of the kinds that cover any of it.
+  const labels = new Array<number>(text.length).fill(0)
+  exact.forEach(({ start, end, label }, index) => {
+    mark(LABEL_KIND[label], start, end)
+    const kinds = new Set(cover.slice(start, end))
+    const first = FIRST.find((kind) => kinds.has(kind))
+    if (first !== undefined) mark(first, start, end)
+    labels.fill(index + 1, start, end)
+  })
+
+  const stretches: PrivateStretch[] = []
   for (let i = 0; i < text.length;) {
     const kind = cover[i]
     let end = i + 1
-    while (end < text.length && cover[end] === kind) end++
-    if (kind === undefined) out.push({ text: text.slice(i, end) })
-    else out.push({ hidden: kind })
+    while (
+      end < text.length &&
+      cover[end] === kind &&
+      labels[end] === labels[i]
+    )
+      end++
+    if (kind !== undefined) {
+      const label = exact[(labels[i] ?? 0) - 1]?.label
+      const given = folded.unfold(i, end)
+      stretches.push({
+        at: i,
+        kind,
+        value: text.slice(i, end),
+        ...(label === undefined ? {} : { label }),
+        ...(text === raw
+          ? {}
+          : {
+              given: {
+                at: given.start,
+                value: raw.slice(given.start, given.end),
+              },
+            }),
+      })
+    }
     i = end
   }
+  return { text, stretches }
+}
+
+/** Splits a text into what a reader gets and what is hidden from it. */
+export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
+  const { text, stretches } = findPrivate(raw, options)
+  const out: AccessSegment[] = []
+  let at = 0
+  for (const stretch of stretches) {
+    if (stretch.at > at) out.push({ text: text.slice(at, stretch.at) })
+    const last = out.at(-1)
+    if (
+      last === undefined ||
+      !("hidden" in last) ||
+      last.hidden !== stretch.kind
+    )
+      out.push({ hidden: stretch.kind })
+    at = stretch.at + stretch.value.length
+  }
+  if (at < text.length) out.push({ text: text.slice(at) })
   return out
 }
 

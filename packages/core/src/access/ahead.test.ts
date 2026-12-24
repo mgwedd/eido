@@ -1,10 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   MIRA,
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
+import { markSentComplete, recordSentMail } from "../connectors/mail/sent"
 import { mail, sha } from "../context/context.test-support"
 import type { MailSpec } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
@@ -14,6 +15,7 @@ import {
   layer,
   line,
   personGroup,
+  senderGroup,
   topicGroup,
 } from "./access.test-support"
 import type { FakeModel } from "./access.test-support"
@@ -51,16 +53,25 @@ const letters = (...specs: (Partial<MailSpec> & { id: string })[]): string[] =>
 
 function setUp(model: FakeModel | undefined, clock = { now: NOW }) {
   const logged: [string, Record<string, string>][] = []
+  /** Each run asks once which model there is. */
+  const runs = { started: 0 }
   const reader = createUnitReader(db, () => new Set())
   const ahead = createAhead({
     db,
     reader,
-    ...(model === undefined ? {} : { model: () => Promise.resolve(model) }),
+    ...(model === undefined
+      ? {}
+      : {
+          model: () => {
+            runs.started += 1
+            return Promise.resolve(model)
+          },
+        }),
     log: (event, fields) => logged.push([event, fields]),
     now: () => clock.now,
   })
   open.push(ahead)
-  return { ahead, reader, logged, clock }
+  return { ahead, reader, logged, clock, runs }
 }
 
 /** Until the run that is going on has nothing left to ask. */
@@ -78,7 +89,7 @@ describe("createAhead", () => {
   it("judges and sums up what the rules open, in the background lane", async () => {
     letters({ id: "a" })
     const model = fakeModel()
-    const { ahead, logged } = setUp(model)
+    const { ahead, logged, runs } = setUp(model)
     const lanes: string[] = []
     const inner = model.queue
     model.queue = {
@@ -102,6 +113,32 @@ describe("createAhead", () => {
     ahead.schedule()
     await settled(model)
     expect(model.requests).toHaveLength(2)
+    expect(logged).toHaveLength(1)
+    // Every poll carries the rules, and only other ones start a run.
+    expect(runs.started).toBe(2)
+    ahead.learn({ layers: [open45] })
+    await settled(model)
+    expect(runs.started).toBe(2)
+  })
+
+  it("holds everything closed, and does nothing, before any rules came", async () => {
+    const [id = ""] = letters({ id: "a" })
+    const { ahead, reader, runs } = setUp(fakeModel())
+    const unit = reader.ofDocument(id)
+    if (unit === undefined) throw new Error("expected the mail")
+    ahead.schedule()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(runs.started).toBe(0)
+    expect([ahead.opensArea("email"), ahead.worthJudging(unit)]).toEqual([
+      false,
+      false,
+    ])
+    ahead.learn({ layers: [open45] })
+    expect([ahead.opensArea("email"), ahead.worthJudging(unit)]).toEqual([
+      true,
+      true,
+    ])
+    expect(ahead.opensArea("texts")).toBe(false)
   })
 
   it("asks the model nothing about items the rules open to nobody", async () => {
@@ -125,6 +162,61 @@ describe("createAhead", () => {
     expect(model.prompts.every((prompt) => prompt.includes("boat b"))).toBe(
       true
     )
+  })
+
+  it("prepares a mail once the owner has written to its sender", async () => {
+    const [first = ""] = letters({ id: "a" })
+    db.prepare(
+      "INSERT INTO mail_message_facts (sha256, list_unsubscribe) VALUES (?, 0)"
+    ).run(first)
+    const model = fakeModel()
+    const { ahead } = setUp(model)
+    const rules = layer(
+      [line("group:written", 45, ["sensitive"])],
+      [senderGroup("written", ["written"])]
+    )
+    ahead.learn({ layers: [rules] })
+    await settled(model)
+    expect(model.requests).toEqual([])
+    const [answer = ""] = letters({
+      id: "s",
+      from: "Bram Oster",
+      to: ["Ada Quill"],
+      body: "Yes, please.",
+    })
+    db.prepare(
+      "INSERT INTO mail_message_facts (sha256, list_unsubscribe) VALUES (?, 0)"
+    ).run(answer)
+    recordSentMail(db, [answer])
+    ahead.schedule()
+    await settled(model)
+    expect([model.judged(), model.summarized()]).toEqual([1, 1])
+    expect(model.prompts.every((prompt) => prompt.includes("boat a"))).toBe(
+      true
+    )
+  })
+
+  it("prepares what was held back until sent mail was read through", async () => {
+    const [id = ""] = letters({ id: "a" })
+    db.prepare(
+      "INSERT INTO mail_message_facts (sha256, list_unsubscribe) VALUES (?, 0)"
+    ).run(id)
+    const model = fakeModel()
+    const { ahead } = setUp(model)
+    ahead.learn({
+      layers: [
+        layer(
+          [line("area:email", 45, ["sensitive"]), line("group:bulk", 0)],
+          [senderGroup("bulk", ["bulk"])]
+        ),
+      ],
+    })
+    await settled(model)
+    expect(model.requests).toEqual([])
+    markSentComplete(db, "gmail")
+    ahead.schedule()
+    await settled(model)
+    expect(model.summarized()).toBe(1)
   })
 
   it("does not sum up what the rules give word for word, or only count", async () => {
@@ -190,17 +282,133 @@ describe("createAhead", () => {
       { id: "old", date: "2029-06-01T08:00:00.000Z" }
     )
     const model = fakeModel()
-    const { ahead, reader } = setUp(model)
+    const { ahead, reader, logged } = setUp(model)
     const unit = reader.ofDocument(old)
     if (unit === undefined) throw new Error("expected the old mail")
     ahead.want(unit, [SENSITIVE_TOPIC])
     ahead.want(unit, [], 80)
+    ahead.want(unit, [], 120)
     await settled(model)
-    expect(model.prompts).toHaveLength(2)
+    expect(model.prompts).toHaveLength(3)
     expect(model.prompts.every((prompt) => prompt.includes("boat old"))).toBe(
       true
     )
-    expect(cachedText(db)).toContain('"cap":80')
+    expect(cachedText(db)).toMatch(/"cap":80[^]*"cap":120/)
+    expect(logged).toEqual([["access_prepared", { items: "1" }]])
+  })
+
+  it("goes back to an item that was ready when somebody asks for more of it", async () => {
+    const [id = ""] = letters({ id: "a" })
+    const model = fakeModel()
+    const { ahead, reader } = setUp(model)
+    ahead.learn({ layers: [open45] })
+    await settled(model)
+    const unit = reader.ofDocument(id)
+    if (unit === undefined) throw new Error("expected the mail")
+    ahead.want(unit, [], 270)
+    await settled(model)
+    expect(cachedText(db)).toContain('"cap":270')
+  })
+
+  it("keeps to its share of the model while people wait for many items", async () => {
+    const wait = (count: number) => {
+      const ids = letters(
+        ...Array.from({ length: count }, (_, i) => ({ id: `w${String(i)}` }))
+      )
+      const { ahead, reader, logged } = setUp(fakeModel())
+      for (const id of ids) {
+        const unit = reader.ofDocument(id)
+        if (unit !== undefined) ahead.want(unit, [SENSITIVE_TOPIC])
+      }
+      return { ahead, logged }
+    }
+    const { ahead, logged } = wait(205)
+    await vi.waitFor(() => expect(logged).toHaveLength(10))
+    // 20 at a time, and no more than 200 are kept waiting.
+    expect(new Set(logged.map(([, { items }]) => items))).toEqual(
+      new Set([String(ITEMS_PER_RUN)])
+    )
+    await ahead.stop()
+    expect(
+      db.prepare("SELECT count(*) AS n FROM access_items").get()?.["n"]
+    ).toBe(200)
+  })
+
+  it("does no item of its own once those people wait for took the whole run", async () => {
+    const ids = letters(
+      ...Array.from({ length: ITEMS_PER_RUN + 1 }, (_, i) => ({
+        id: `m${String(i)}`,
+      }))
+    )
+    const model = fakeModel()
+    const { ahead, reader, logged } = setUp(model)
+    ahead.learn({ layers: [open45] })
+    for (const id of ids.slice(1)) {
+      const unit = reader.ofDocument(id)
+      if (unit !== undefined) ahead.want(unit, [SENSITIVE_TOPIC])
+    }
+    // The run the rules started takes what is wanted, and the last item waits for the next one.
+    await settled(model)
+    expect(logged.map(([, { items }]) => items)).toEqual([
+      String(ITEMS_PER_RUN),
+      "1",
+    ])
+  })
+
+  it("has nothing to sum up in an empty mail", async () => {
+    letters({ id: "a", body: "" })
+    const model = fakeModel()
+    const { ahead, logged, clock } = setUp(model)
+    ahead.learn({ layers: [open45] })
+    await settled(model)
+    clock.now += 31 * 60_000
+    ahead.schedule()
+    await settled(model)
+    expect([model.judged(), model.summarized()]).toEqual([1, 0])
+    expect(logged).toHaveLength(1)
+  })
+
+  it("comes back for the one summary of two that the model did not give", async () => {
+    letters({ id: "a", body: "The survey is booked. ".repeat(40) })
+    let silent = true
+    const model = fakeModel({
+      reply: (_, prompt) =>
+        silent && prompt.includes("at most 270 characters") ? "no" : undefined,
+    })
+    const { ahead, clock } = setUp(model)
+    ahead.learn({
+      layers: [
+        layer([line("area:email", 45), line("area:email", 80, [], "other")]),
+      ],
+    })
+    await settled(model)
+    expect(cachedText(db)).not.toContain('"cap":270')
+    expect(cachedText(db)).toContain('"cap":600')
+    silent = false
+    clock.now += 31 * 60_000
+    ahead.schedule()
+    await settled(model)
+    expect(cachedText(db)).toContain('"cap":270')
+  })
+
+  it("ends quietly when core stops, and starts nothing after that", async () => {
+    letters({ id: "a" }, { id: "b" })
+    const model = fakeModel({
+      before: (_, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () =>
+            reject(new Error("given up"))
+          )
+        }),
+    })
+    const { ahead, logged, runs } = setUp(model)
+    ahead.learn({ layers: [open45] })
+    await settled(model)
+    await ahead.stop()
+    ahead.schedule()
+    await settled(model)
+    expect([runs.started, model.requests.length]).toEqual([1, 1])
+    expect(logged).toEqual([])
   })
 
   it("leaves an item alone for a while after the model gave nothing to use", async () => {
@@ -216,7 +424,17 @@ describe("createAhead", () => {
     clock.now += 31 * 60_000
     ahead.schedule()
     await settled(model)
-    expect(model.requests.length).toBeGreaterThan(first)
+    const second = model.requests.length
+    expect(second).toBeGreaterThan(first)
+    // Twice as long after the second time.
+    clock.now += 31 * 60_000
+    ahead.schedule()
+    await settled(model)
+    expect(model.requests).toHaveLength(second)
+    clock.now += 31 * 60_000
+    ahead.schedule()
+    await settled(model)
+    expect(model.requests.length).toBeGreaterThan(second)
   })
 
   it("logs that the model is away in fixed words, and tries again", async () => {

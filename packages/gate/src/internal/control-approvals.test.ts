@@ -1,6 +1,7 @@
+import type { DatabaseSync } from "node:sqlite"
 import type { GateAccessValue } from "@eido/schemas"
 import { describe, expect, it } from "vitest"
-import { accessTable } from "./access/layers"
+import { accessHash, accessLayers, accessTable } from "./access/layers"
 import { verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
 import {
@@ -21,9 +22,14 @@ import {
 } from "./test-fixtures"
 
 /** Rules under which eido asks before it does anything with one thing. */
-const asks = (thing: string): GateAccessValue => ({
-  rules: { dial: 0, groups: [], lines: [{ party: "eido", thing, act: 1 }] },
-  replaces: "0".repeat(64),
+const asks = (db: DatabaseSync, thing: string): GateAccessValue => ({
+  rules: {
+    edition: 1,
+    dial: 0,
+    groups: [],
+    lines: [{ party: "eido", thing, act: 1 }],
+  },
+  replaces: accessHash(accessLayers(db)),
 })
 
 describe("signed control changes", () => {
@@ -84,7 +90,7 @@ describe("signed control changes", () => {
 
   it("changes nothing for access rules nobody signed", () => {
     const s = setup()
-    expect(() => accessTable.set(s.db, asks("area:email"))).toThrow(
+    expect(() => accessTable.set(s.db, asks(s.db, "area:email"))).toThrow(
       "control approval refused"
     )
     expect(s.db.prepare("SELECT * FROM approved_access_rules").all()).toEqual(
@@ -96,7 +102,7 @@ describe("signed control changes", () => {
 
   it("applies only the signed access rules and refuses replay or changed content", () => {
     const s = setup()
-    const rules = asks("area:email")
+    const rules = asks(s.db, "area:email")
     const authorization = controlAuthorization(s.db, {
       ...accessTable.prepare(s.db, rules),
       purpose: "policy.set",
@@ -104,7 +110,7 @@ describe("signed control changes", () => {
       payload: JSON.stringify(rules),
     })
     expect(() =>
-      accessTable.set(s.db, asks("area:docs"), authorization)
+      accessTable.set(s.db, asks(s.db, "area:docs"), authorization)
     ).toThrow("control approval refused")
     expect(s.db.prepare("SELECT * FROM approved_access_rules").all()).toEqual(
       []

@@ -40,11 +40,11 @@ import {
   EIDO,
   unaskedKind,
 } from "./decisions/places"
+import { stepRules } from "./decisions/step-rules"
 import {
   SENSITIVITY_DEFAULT_PATH,
   SENSITIVITY_OVERLAY_FILE,
   approvedSensitivityOverlay,
-  isIntentSensitive,
   mergeSensitivity,
   readSensitivityOverlayFile,
   readShippedSensitivity,
@@ -385,12 +385,12 @@ export function intentTier(
     "connector" in intent ? intent.connector : undefined
   )
   if (!guard.ok) return forbidden(guard.reason)
-  const layers = accessLayers(db)
-  const { act } = decideStep(layers, party, intent)
+  const rules = stepRules(db)
+  const { act } = decideStep(rules, party, intent)
   const decision = tierFor(guard, intent.kind, party, act)
   if (decision.tier === "forbidden") return decision
   const allowed = (attendee: string) =>
-    decideRecipient(layers, party, "calendar", attendee).act > 0
+    decideRecipient(rules, party, "calendar", attendee).act > 0
   let guarded: TierDecision = decision
   switch (intent.kind) {
     case "file.create":
@@ -435,11 +435,13 @@ export function intentTier(
     default:
       break
   }
-  // Sensitivity guard: a to-do whose text the owner's rules flag is theirs to read first. It can
-  // only raise auto to approval, never lower a tier.
-  if (guarded.tier === "auto" && isIntentSensitive(intent, policy.sensitivity))
-    return { tier: "approval" }
-  return guarded
+  // What core marked as private is the owner's to read first, other than in their own to-dos, which
+  // nobody else sees and which can be undone. It only raises auto to approval, never lowers a tier.
+  return guarded.tier === "auto" &&
+    intent.sensitivity === "sensitive" &&
+    KIND_ACCESS[intent.kind].area !== "todos"
+    ? { tier: "approval" }
+    : guarded
 }
 
 /**

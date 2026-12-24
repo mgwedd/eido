@@ -249,14 +249,9 @@ type AdminContextValue = {
     run: () => Promise<GateOutcome<T>>
   ) => Promise<AdminResult<T>>
   /**
-   * Runs an action that only takes something away (stop, remove): no passkey first. The gate has
-   * the last word, so a route that still wants a step-up gets one.
+   * For what only takes something away (stop, remove): says what goes and does it on a tap, with
+   * no passkey (ADR 0023). Resolves `cancelled` when closed.
    */
-  closing: <T>(
-    action: string,
-    run: () => Promise<GateOutcome<T>>
-  ) => Promise<AdminResult<T>>
-  /** Says what will be taken away and does it on a tap. Resolves `cancelled` when closed. */
   tapped: <T>(
     change: {
       action: string
@@ -382,25 +377,6 @@ function StepUpScope({
     [close, onElevated, sessionEnded]
   )
 
-  /** Runs it, and once more after a step-up when the gate answers that it needs one. */
-  const attempt = React.useCallback(
-    async <T,>(
-      action: string,
-      run: () => Promise<GateOutcome<T>>,
-      phase: "idle" | "expired"
-    ): Promise<AdminResult<T>> => {
-      let outcome = await run()
-      if (outcome.kind === "step-up") {
-        setUntil(null)
-        if (!(await askStepUp(action, phase))) return { kind: "cancelled" }
-        outcome = await run()
-      }
-      if (outcome.kind === "expired") sessionEnded()
-      return outcome
-    },
-    [askStepUp, sessionEnded]
-  )
-
   const elevated = React.useCallback(
     async <T,>(
       action: string,
@@ -409,15 +385,16 @@ function StepUpScope({
       const live = until !== null && Date.parse(until) > Date.now()
       if (!live && !(await askStepUp(action, "idle")))
         return { kind: "cancelled" }
-      return attempt(action, run, "expired")
+      let outcome = await run()
+      if (outcome.kind === "step-up") {
+        setUntil(null)
+        if (!(await askStepUp(action, "expired"))) return { kind: "cancelled" }
+        outcome = await run()
+      }
+      if (outcome.kind === "expired") sessionEnded()
+      return outcome
     },
-    [askStepUp, attempt, until]
-  )
-
-  const closing = React.useCallback(
-    <T,>(action: string, run: () => Promise<GateOutcome<T>>) =>
-      attempt(action, run, "idle"),
-    [attempt]
+    [askStepUp, sessionEnded, until]
   )
 
   /** Shows one change and, once confirmed, sends it. */
@@ -455,12 +432,11 @@ function StepUpScope({
     () => ({
       elevatedUntil: until,
       elevated,
-      closing,
       signed,
       tapped,
       sessionEnded,
     }),
-    [until, elevated, closing, signed, tapped, sessionEnded]
+    [until, elevated, signed, tapped, sessionEnded]
   )
 
   return (

@@ -24,6 +24,9 @@ afterEach(() => {
   current = undefined
 })
 
+/** What stands in for rules that cannot be read: nothing is open to anyone. */
+const OUT_OF_REACH = { verified: false, chosen: false, layers: [CLOSED_RULES] }
+
 /** Rules that let the connector do `act` in every area, with these lines on top. */
 const every = (
   act: 0 | 1 | 2,
@@ -94,7 +97,7 @@ describe("a step nobody was asked about", () => {
     const { s, add, problem } = made(1)
     const id = add()
     // Nothing is open to anyone in the rules that stand in for ones out of reach.
-    vi.spyOn(layersModule, "accessLayers").mockReturnValue([CLOSED_RULES])
+    vi.spyOn(layersModule, "accessState").mockReturnValue(OUT_OF_REACH)
     vi.spyOn(checkpoint, "requireControlState").mockImplementation(() => {
       throw new checkpoint.ControlStateError("keychain_locked")
     })
@@ -103,7 +106,7 @@ describe("a step nobody was asked about", () => {
     expect(intentStatus(s.db, id)?.state).toBe("pending")
     vi.restoreAllMocks()
     expect(tapApproval(s.db, id)).toMatchObject({ ok: true })
-    vi.spyOn(layersModule, "accessLayers").mockReturnValue([CLOSED_RULES])
+    vi.spyOn(layersModule, "accessState").mockReturnValue(OUT_OF_REACH)
     vi.spyOn(checkpoint, "requireControlState").mockImplementation(() => {
       throw new checkpoint.ControlStateError("keychain_locked")
     })
@@ -126,9 +129,10 @@ describe("a step the owner said yes to", () => {
     expect(problem(id)).toBe("missing_approval")
   })
 
-  it("invariant: a tap on record never lets a flagged step run, or one of a kind that takes the passkey", () => {
+  it("invariant: a tap on record never lets a step run that takes the passkey, by its kind or by where it came from", () => {
     const { s, add, problem } = made(1)
     const flagged = add({ injection: { reasons: ["fence-tag"] } })
+    const letter = sample("email.draft")
     const tap = (id: string) =>
       s.db
         .prepare(
@@ -136,7 +140,9 @@ describe("a step the owner said yes to", () => {
         )
         .run(id)
     tap(flagged)
-    expect(problem(flagged)).toBe("missing_approval")
+    // A flagged to-do takes no more than a tap. The same flag on a draft does.
+    expect(problem(flagged)).toBeUndefined()
+    expect(problem(flagged, letter)).toBe("missing_approval")
     const plain = add({ intent: sample("things.add_todo", { title: "Other" }) })
     tap(plain)
     for (const [kind, access] of Object.entries(KIND_ACCESS))

@@ -38,9 +38,15 @@ export const signedPermissions = (
   table: OldPermissions
 ): void => sign(db, OLD_PERMISSIONS, table)
 
-/** The owner approved an email to each address with their passkey, and it was sent. */
+/**
+ * The owner approved an email to each address with their passkey, and it was sent. Leaves the
+ * assistant's table as one that says nothing, so sign that after.
+ */
 export function wroteTo(s: Setup, addresses: readonly string[]): void {
   const approve = passkeyApprover(s.db)
+  signedAssistantAccess(s.db, {
+    tools: [{ name: "propose_email", enabled: true, approval: "each" }],
+  })
   for (const address of addresses) {
     const email = sample("email.send", { to: [address], subject: address })
     if (email.kind !== "email.send") throw new Error("not an email")
@@ -56,4 +62,5 @@ export function wroteTo(s: Setup, addresses: readonly string[]): void {
     approve(result.intentId)
     transition(s.db, result.intentId, "executed", "executor")
   }
+  signedAssistantAccess(s.db, { tools: [] })
 }

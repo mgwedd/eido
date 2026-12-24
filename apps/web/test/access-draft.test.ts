@@ -32,8 +32,10 @@ import {
   accessRules,
   accessView,
   BOATS,
+  NEW,
   ROWAN,
   suggestion,
+  WRITTEN,
   YARD,
 } from "./fixtures/access"
 
@@ -45,7 +47,8 @@ describe("lines", () => {
   test("a reading keeps the line's own act, and lists what is hidden in one order", () => {
     const acts = accessRules({ lines: [{ ...EMAIL, act: 0 }] })
     expect(
-      setReading(acts, EMAIL, { see: 60, hide: ["people", "numbers"] }).lines
+      setReading(acts, EMAIL, { see: 60, hide: ["people", "numbers"] }, "email")
+        .lines
     ).toEqual([{ ...EMAIL, see: 60, hide: ["numbers", "people"], act: 0 }])
   })
 
@@ -158,8 +161,12 @@ describe("groups", () => {
     expect(toggleArea(only, one, "email")).toBe(only)
   })
 
-  test("removing a group takes its lines with it", () => {
-    const left = removeGroup(accessRules(), "boats")
+  test("removing a group takes its lines with it, also those it shares", () => {
+    const lines = [
+      ...accessRules().lines,
+      { ...EMAIL, thing: "group:email/boats+rowan-hale", act: 0 as const },
+    ]
+    const left = removeGroup(accessRules({ lines }), "boats")
     expect(left.groups).toEqual([ROWAN, YARD])
     expect(left.lines).toEqual([])
   })
@@ -295,36 +302,39 @@ describe("what a change comes to", () => {
 })
 
 describe("advice", () => {
-  const [eido, claude] = partiesOf(bare())
-  if (eido === undefined || claude === undefined) throw new Error("no parties")
   test.each([
-    ["nothing gets through", "area:email", claude, 0, undefined],
-    ["only who and when", "area:email", claude, 15, undefined],
-    ["eido itself", "area:texts", eido, 100, undefined],
+    ["nothing gets through", "area:email", "claude", 0, undefined],
+    ["only who and when", "area:email", "claude", 15, undefined],
+    ["eido itself", "area:texts", "eido", 100, undefined],
     [
       "other people's words",
       "area:texts",
-      claude,
+      "claude",
       45,
       "These are other people’s words too. It’s your choice.",
     ],
     [
       "text that cannot be taken back",
       "area:email",
-      claude,
+      "claude",
       45,
       "Hiding works well, not perfectly. What it has read can’t be taken back.",
     ],
+    ["a sender that only takes away", "group:new", "claude", 45, undefined],
   ])("%s", (_, thing, party, see, text) => {
-    expect(adviceFor({ thing }, party, { see })).toBe(text)
+    const rules = saveGroup(bare(), NEW)
+    expect(adviceFor(rules, { thing, party }, { see })).toBe(text)
   })
 
-  test("a guess that opens Money is not recommended, at any depth", () => {
-    const line = {
-      thing: "group:boats",
-      group: { ...BOATS, areas: ["money" as const] },
-    }
-    expect(adviceFor(line, claude, { see: 15 })).toMatch(/^Not recommended/)
+  test("a guess that opens Money is not recommended, at any depth or from anyone", () => {
+    const rules = saveGroup(saveGroup(bare(), WRITTEN), {
+      ...BOATS,
+      areas: ["money"],
+    })
+    for (const thing of ["group:boats", "group:money/boats+written"])
+      expect(adviceFor(rules, { thing, party: "claude" }, { see: 15 })).toMatch(
+        /^Not recommended/
+      )
   })
 })
 

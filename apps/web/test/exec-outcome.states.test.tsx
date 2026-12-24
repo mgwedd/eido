@@ -172,7 +172,7 @@ describeStates("What did not run", [
     }),
     role: "alert",
     message:
-      "Not retried. Your permissions no longer let this run without asking. Ask for it again, then approve it.",
+      "Not retried. Your access rules now ask you first. Ask for it again, then approve it.",
   },
   {
     state: "retry error",

@@ -199,7 +199,7 @@ describe("startAssistantWork", () => {
         kind: "ask",
         question: "Was the invoice paid?",
         party: "claude",
-        layers: [{ dial: 0, groups: [], lines: [] }],
+        layers: [{ edition: 1, dial: 0, groups: [], lines: [] }],
       },
     }
     const gate = fakeGate([[ask], [job("quick")]])

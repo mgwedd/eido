@@ -1,10 +1,16 @@
-import { validateGateBatchDecisionRequest } from "@eido/schemas"
+import {
+  validateGateBatchDecisionRequest,
+  validateGateTapDecisionRequest,
+} from "@eido/schemas"
 import type { GateApiError, GateBatchDecisionResult } from "@eido/schemas"
+import { tapApprovals } from "../approvals"
+import type { TapsResult } from "../approvals"
 import { verifyBatchApproval } from "../batch-approval"
 import type { BatchRefusal } from "../batch-approval"
 import type { ExecutionResult } from "../executor"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
+import { intentSummary } from "../intents"
 import type { Clock } from "../sessions"
 import { runInOrder } from "./approvals"
 import { invalid, jsonBody } from "./shared"
@@ -43,40 +49,94 @@ export async function batchDecision(
     threshold: state.nudge?.threshold,
     windowMs: state.nudge?.windowMs,
   })
-  if (!result.ok) {
-    if (result.reason === "not_found") {
-      return apiError(404, "not_found", REFUSAL_TEXT.not_found)
-    }
-    const refusal: GateApiError = {
-      code: "batch_refused",
-      reason: result.reason,
-      ...(result.intentId === undefined ? {} : { intentId: result.intentId }),
-      message: REFUSAL_TEXT[result.reason],
-    }
-    return { status: result.reason === "signature" ? 403 : 409, body: refusal }
+  if (!result.ok) return refused(result.reason, result.intentId)
+  return approvedAll(state, result.intentIds, result.nudge, replyMs, execute)
+}
+
+const TAP_REASONS = {
+  duplicate: "duplicate",
+  not_found: "not_found",
+  not_pending: "not_pending",
+  closed: "not_pending",
+  needs_passkey: "ineligible",
+  mismatch: "changed",
+  changed: "changed",
+} as const satisfies Record<
+  Extract<TapsResult, { ok: false }>["code"],
+  BatchRefusal
+>
+
+/** POST /intents/tap: approves every item with one tap, or none, then runs them in order. */
+export async function tapMany(
+  state: PhoneState,
+  request: GateRequest,
+  now: Clock,
+  execute?: (id: string) => Promise<ExecutionResult>,
+  replyMs: number = BATCH_REPLY_MS
+): Promise<Reply> {
+  const body = await jsonBody(request)
+  if (!body.ok) return body.reply
+  const checked = validateGateTapDecisionRequest(body.value)
+  if (!checked.ok) return invalid("several taps", checked.errors)
+  const result = tapApprovals(state.db, checked.value.items, now())
+  if (!result.ok) return refused(TAP_REASONS[result.code], result.intentId)
+  return approvedAll(state, result.intentIds, false, replyMs, execute)
+}
+
+function refused(reason: BatchRefusal, intentId?: string): Reply {
+  if (reason === "not_found")
+    return apiError(404, "not_found", REFUSAL_TEXT.not_found)
+  const refusal: GateApiError = {
+    code: "batch_refused",
+    reason,
+    ...(intentId === undefined ? {} : { intentId }),
+    message: REFUSAL_TEXT[reason],
   }
-  const run =
+  return { status: reason === "signature" ? 403 : 409, body: refusal }
+}
+
+/** Waits for `work`, but no longer than `ms`: what it does goes on after that. */
+export async function forAWhile(
+  work: Promise<void>,
+  ms: number
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined
+  await Promise.race([
+    work,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms)
+    }),
+  ])
+  clearTimeout(timer)
+}
+
+/** Runs what was approved, but for an answer about a field, where there is nothing to run. */
+async function approvedAll(
+  state: PhoneState,
+  intentIds: readonly string[],
+  nudge: boolean,
+  replyMs: number,
+  execute?: (id: string) => Promise<ExecutionResult>
+): Promise<Reply> {
+  const runs =
     execute === undefined
+      ? []
+      : intentIds.filter(
+          (id) => intentSummary(state.db, id)?.kind !== "confirm.field"
+        )
+  const run =
+    execute === undefined || runs.length === 0
       ? undefined
-      : runInOrder(state, result.intentIds, execute)
-  if (run !== undefined) {
-    let timer: NodeJS.Timeout | undefined
-    await Promise.race([
-      run.done,
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, replyMs)
-      }),
-    ])
-    clearTimeout(timer)
-  }
+      : runInOrder(state, runs, execute)
+  if (run !== undefined) await forAWhile(run.done, replyMs)
   const approved: GateBatchDecisionResult = {
     state: "approved",
-    nudge: result.nudge,
-    items: result.intentIds.map((intentId) => ({
+    nudge,
+    items: intentIds.map((intentId) => ({
       intentId,
-      ...(run === undefined
-        ? {}
-        : { execution: run.outcomes.get(intentId) ?? "running" }),
+      ...(runs.includes(intentId)
+        ? { execution: run?.outcomes.get(intentId) ?? "running" }
+        : {}),
     })),
   }
   return { status: 200, body: approved }

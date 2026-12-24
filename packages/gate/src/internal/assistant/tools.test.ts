@@ -28,7 +28,7 @@ import {
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { createExecutor } from "../executor"
-import { accessLayers } from "../access/layers"
+import { accessState } from "../access/layers"
 import { createThingsTransport, THINGS_WRITERS } from "../things/things-writers"
 import { ArgumentError } from "./args"
 import { openRules } from "./rules.test-support"
@@ -99,7 +99,7 @@ function context(
       db: s.db,
       policy: s.policy,
       party: "claude",
-      layers: () => accessLayers(s.db),
+      access: () => accessState(s.db),
       now: () => NOW,
       notifyPending: () => {
         notified += 1
@@ -152,11 +152,13 @@ describe("offeredTools", () => {
     current = s
     return offeredTools(s.db, surfaces, {
       party,
-      layers: () => accessLayers(s.db),
+      access: () => accessState(s.db),
     }).map((offer) => offer.tool.name)
   }
 
   it("offers only the content-free status tools while every line is closed", () => {
+    current = setup(withApple())
+    signedAccess(current.db, {})
     expect(names(every)).toEqual([
       "approvals_waiting",
       "proposal_status",
@@ -1717,7 +1719,7 @@ describe("the Things update, cancel and project proposals", () => {
     const offered = () =>
       offeredTools(s.db, ["proposals"], {
         party: "claude",
-        layers: () => accessLayers(s.db),
+        access: () => accessState(s.db),
       })
         .map((offer) => offer.tool.name)
         .filter((name) => NEW_KINDS.some(([tool]) => tool === name))
@@ -1906,7 +1908,7 @@ describe("what a proposal tool says about approval", () => {
     return new Map(
       offeredTools(s.db, ["proposals"], {
         party: "claude",
-        layers: () => accessLayers(s.db),
+        access: () => accessState(s.db),
       }).map(({ tool, unasked }) => [
         tool.name,
         advertisedDescription(tool, unasked),

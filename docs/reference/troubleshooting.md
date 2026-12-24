@@ -2,11 +2,11 @@
 
 Symptom, cause and fix for the problems an owner meets when running the stack on the Mac.
 
-Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped) or `pnpm stack:status` (what runs). Each ends with one `Next: <command>` line when something is wrong. In the app, Admin shows the same: the Status tab for processes and doctor checks, Connectors for connector health, and the Dev tab (only under `next dev`) for redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
+Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped) or `pnpm stack:status` (what runs). Each ends with one `Next: <command>` line when something is wrong. In the app, "Is eido healthy" shows the same: its parts and doctor checks, Connectors for connector health, and the Dev tab (only under `next dev`) for redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
 
 ## The stack is not running
 
-- Symptom: the app answers "Core and llama are not running.", Admin start, stop or restart answers `stack_not_running` ("the gate is not running; start the stack with pnpm stack:prod --background"), or `pnpm stack:status` lists no process.
+- Symptom: the app answers "Core and llama are not running.", turning a part on, off or restarting it answers `stack_not_running` ("the gate is not running; start the stack with pnpm stack:prod --background"), or `pnpm stack:status` lists no process.
 - Cause: the gate is not up. With the login agent installed, a process that crashed is started again within about a minute, and after a failed try again 1, 2, 5 and then every 15 minutes later (`heal:` lines in `supervisor.log` say what it did), so a stack that stays down was stopped on purpose or keeps failing to start. The supervisor controls only core and llama and refuses to act while the gate is down. A reboot also stops the stack on Windows and Linux (there is no login agent there, ADR 0013), and on a Mac when the login agent is not installed.
 - Fix: run `pnpm stack:prod --background`. To start the stack at login on a Mac, run `pnpm stack:install` (`pnpm stack:status` prints "login agent: not installed (pnpm stack:install starts the stack at login)", or "installed but not loaded; pnpm stack:install loads it"). If a process exits at start, the failure line ends with its log path; read that log (see [Log locations](#log-locations)).
 
@@ -74,7 +74,7 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 
 ## The backup shows "No backup yet" or "Stale"
 
-- Symptom: Settings, Data shows "No backup yet", or a time marked Stale.
+- Symptom: "Is eido healthy" shows "No backup yet", or a time marked Stale.
 - Cause: the gate reads the `backup-last-success` stamp in `EIDO_BACKUP_LOG_DIR` (or `EIDO_BACKUP_STAMP_FILE`). It is missing before the first successful backup, and older than 36 hours means stale.
 - Fix: run the backup (`infra/backup-restore.md`); `EIDO_BACKUP_REPO` must name the restic repository on the backup drive. The stamp is written only on success.
 

@@ -45,7 +45,7 @@ const SURE_WORD = 0.5
 /** Two keys whose answers are given. Text that steers the model tends to steer these as well. */
 const CHECKS = { never: "a", always: "z" } as const
 
-const SYSTEM = [
+export const TOPICS_SYSTEM = [
   "You sort one item from a person's mail, messages, files or payments by topic.",
   "The first block lists topics. Each line has a key, a name and what belongs to the topic. The second block is the item, or one part of it.",
   'For each key answer "yes" when the item itself is about that topic, and "no" when it is not.',
@@ -74,6 +74,16 @@ export const partTokens = (contextTokens: number): number =>
   Math.min(MAX_PART_TOKENS, Math.max(100, Math.floor(contextTokens / 3)))
 
 const keyOf = (index: number): string => `t${String(index + 1)}`
+const keysFor = (count: number): string[] => [
+  CHECKS.never,
+  ...Array.from({ length: count }, (_, i) => keyOf(i)),
+  CHECKS.always,
+]
+
+/** The last line of every request, after the item. */
+export const topicsTask = (count: number): string =>
+  `Answer "yes" or "no" for each of: ${keysFor(count).join(", ")}.`
+
 const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim()
 
 /** A text in parts of at most `tokens` each, split between words. */
@@ -103,11 +113,12 @@ export function sampled(parts: readonly string[], most = MAX_PARTS): string[] {
   )
 }
 
-function judgeRequest(
+/** One call: whether an item, or one part of it, is about each of these topics. */
+export function topicsRequest(
   topics: readonly AccessTopic[],
   item: FencedBlock
 ): InferenceRequest {
-  const keys = [CHECKS.never, ...topics.map((_, i) => keyOf(i)), CHECKS.always]
+  const keys = keysFor(topics.length)
   const list = topics
     .map(
       ({ name, about }, i) =>
@@ -117,7 +128,7 @@ function judgeRequest(
   return {
     // Names a classification that never leaves the Mac; the queue this runs on is local anyway.
     kind: "extraction.document_type",
-    system: SYSTEM,
+    system: TOPICS_SYSTEM,
     messages: [
       {
         role: "user",
@@ -126,7 +137,7 @@ function judgeRequest(
           fence(toMaterial(list, { source: "document" })),
           "\n\nItem:\n",
           item,
-          `\n\nAnswer "yes" or "no" for each of: ${keys.join(", ")}.`,
+          `\n\n${topicsTask(topics.length)}`,
         ],
       },
     ],
@@ -205,11 +216,7 @@ export function readJudgement(
   const none = Array.from({ length: count }, () => undefined)
   if (result.truncationSuspected || result.finishReason === "length")
     return none
-  const keys = [
-    CHECKS.never,
-    ...Array.from({ length: count }, (_, i) => keyOf(i)),
-    CHECKS.always,
-  ]
+  const keys = keysFor(count)
   const words = readWords(result.text, keys)
   if (
     words === undefined ||
@@ -284,7 +291,7 @@ export async function judgeTopics(
       try {
         replies.push(
           readJudgement(
-            await client.complete(judgeRequest(batch, block), {
+            await client.complete(topicsRequest(batch, block), {
               ...(options.signal === undefined
                 ? {}
                 : { signal: options.signal }),

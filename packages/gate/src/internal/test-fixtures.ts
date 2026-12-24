@@ -15,7 +15,7 @@ import type {
   Intent,
   GateAuditActor,
 } from "@eido/schemas"
-import { accessHash, accessState, accessTable } from "./access/layers"
+import { accessHash, accessLayers, accessTable } from "./access/layers"
 import { issueNonce, verifyApproval } from "./approvals"
 import type { ApprovalAssertion } from "./approvals"
 import { append } from "./audit"
@@ -611,8 +611,8 @@ export function signedAccess(
   rules: Partial<GateAccessRules>
 ): void {
   const value = {
-    rules: { dial: 0, groups: [], lines: [], ...rules },
-    replaces: accessHash(accessState(db).layers),
+    rules: { edition: 1, dial: 0, groups: [], lines: [], ...rules },
+    replaces: accessHash(accessLayers(db)),
   }
   const prepared = accessTable.prepare(db, value)
   const authorization = controlAuthorization(db, {

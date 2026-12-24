@@ -39,6 +39,7 @@ import {
   setLoginItem,
   splitChecks,
   STATE_LABEL,
+  stopEffect,
   transitMessage,
   type ChecksState,
   type ControlledPart,
@@ -101,7 +102,7 @@ function ActButton({
       onClick={() => onAct(verb, names)}
       className="min-h-11"
     >
-      <Lock aria-hidden />
+      {verb === "stop" ? null : <Lock aria-hidden />}
       {label ?? VERBS[verb]}
     </Button>
   )
@@ -736,10 +737,12 @@ function AdminStatusView({ size = "full" }: { size?: ThingSize }) {
   async function act(verb: StackVerb, names: readonly ControlledPart[]) {
     setActing({ verb, names })
     setNotice(null)
-    const confirm = verb === "stop" ? admin.closing : admin.elevated
-    const result = await confirm(`${VERBS[verb]} ${partList(names)}`, () =>
-      requestJob(verb, names)
-    )
+    const action = `${VERBS[verb]} ${partList(names)}`
+    const result = await (verb === "stop"
+      ? admin.tapped({ action, fields: [["Effect", stopEffect(names)]] }, () =>
+          requestJob(verb, names)
+        )
+      : admin.elevated(action, () => requestJob(verb, names)))
     setActing(null)
     if (result.kind === "ok") {
       const { processes } = result.value
@@ -757,11 +760,15 @@ function AdminStatusView({ size = "full" }: { size?: ThingSize }) {
   async function toggleLogin(enabled: boolean) {
     setLoginPending(true)
     setNotice(null)
-    const confirm = enabled ? admin.elevated : admin.closing
-    const result = await confirm(
-      enabled ? "Start eido at login" : "Stop starting eido at login",
-      () => setLoginItem(enabled)
-    )
+    const result = await (enabled
+      ? admin.elevated("Start eido at login", () => setLoginItem(true))
+      : admin.tapped(
+          {
+            action: "Stop starting eido at login",
+            fields: [["Effect", "After a restart you start eido yourself"]],
+          },
+          () => setLoginItem(false)
+        ))
     setLoginPending(false)
     if (result.kind === "ok") {
       const loginItem: LoginItemState = {

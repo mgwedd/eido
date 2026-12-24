@@ -1,11 +1,14 @@
 import {
   ACCESS_AREAS,
+  SENDER_KINDS,
   type AccessArea,
   type GateAccessGroup,
   type GateAccessRules,
+  type SenderKind,
 } from "@eido/schemas"
 
-// A person, company or topic as the owner types it in, turned into the group the rules hold.
+// A kind of sender, topic, person or company as the owner picks or types it, turned into the group
+// the rules hold.
 
 export type GroupDraft = {
   kind: GateAccessGroup["kind"]
@@ -14,10 +17,13 @@ export type GroupDraft = {
   match: string
   about: string
   areas: readonly AccessArea[]
+  /** The kind of sender picked, by its id. */
+  sender?: string
 }
 
+/** A general rule goes further than one for a name, so a kind of sender comes first. */
 export const EMPTY_GROUP: GroupDraft = {
-  kind: "person",
+  kind: "sender",
   name: "",
   match: "",
   about: "",
@@ -53,7 +59,7 @@ export function matchEntry(typed: string): string | undefined {
 }
 
 /** "Rowan Hale" becomes "rowan-hale", with a number when that is taken. */
-function idFor(name: string, rules: GateAccessRules): string {
+export function freeId(name: string, rules: GateAccessRules): string {
   const base =
     name
       .normalize("NFKD")
@@ -68,8 +74,24 @@ function idFor(name: string, rules: GateAccessRules): string {
   return id
 }
 
+/** The group a kind of sender gets in the rules: the one it has, or a new one. */
+export const senderGroup = (
+  kind: SenderKind,
+  rules: GateAccessRules
+): GateAccessGroup =>
+  rules.groups.find(
+    (group) => group.kind === "sender" && group.match.includes(kind.id)
+  ) ?? {
+    id: freeId(kind.id, rules),
+    kind: "sender",
+    name: kind.name,
+    match: [kind.id],
+    about: "",
+    areas: [],
+  }
+
 export type GroupProblem = {
-  field: "name" | "match" | "areas"
+  field: "name" | "match" | "areas" | "sender"
   message: string
 }
 
@@ -82,6 +104,17 @@ export function groupFrom(
   const problem = (field: GroupProblem["field"], message: string) => ({
     problem: { field, message },
   })
+  if (editing === undefined && rules.groups.length >= MAX_GROUPS)
+    return problem(
+      draft.kind === "sender" ? "sender" : "name",
+      `At most ${String(MAX_GROUPS)}. Remove one first.`
+    )
+  if (draft.kind === "sender") {
+    const kind = SENDER_KINDS.find((one) => one.id === draft.sender)
+    return kind === undefined
+      ? problem("sender", "Pick one.")
+      : { group: senderGroup(kind, rules) }
+  }
   const name = draft.name.trim()
   if (name === "") return problem("name", "Give it a name.")
   const topic = draft.kind === "topic"
@@ -104,11 +137,9 @@ export function groupFrom(
     return problem("match", `At most ${String(MAX_MATCHES)}.`)
   if (topic && draft.areas.length === 0)
     return problem("areas", "Pick at least one area.")
-  if (editing === undefined && rules.groups.length >= MAX_GROUPS)
-    return problem("name", `At most ${String(MAX_GROUPS)}. Remove one first.`)
   return {
     group: {
-      id: editing?.id ?? idFor(name, rules),
+      id: editing?.id ?? freeId(name, rules),
       kind: draft.kind,
       name,
       match,

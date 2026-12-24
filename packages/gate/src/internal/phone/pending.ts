@@ -65,16 +65,25 @@ function eventOf(payloadJson: string): Pick<Summary, "event"> {
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
- * what waits, when a new event would be, and for any kind that a remote assistant proposed it. Only
- * the phone listener adds them: its session can already read each full payload.
+ * what waits, when a new event would be, and the hash of each payload, which a tap on several names;
+ * and, for any kind, that a remote assistant proposed it. Only the phone listener adds them: its
+ * session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {
   const payloads = new Map(
     db
-      .prepare("SELECT id, payload_json FROM intents WHERE state = 'pending'")
+      .prepare(
+        "SELECT id, payload_json, payload_hash FROM intents WHERE state = 'pending'"
+      )
       .all()
-      .map((row) => [String(row["id"]), String(row["payload_json"])])
+      .map((row) => [
+        String(row["id"]),
+        {
+          json: String(row["payload_json"]),
+          hash: String(row["payload_hash"]),
+        },
+      ])
   )
   return pendingIntents(db).map((summary) => {
     const payload = payloads.get(summary.id)
@@ -86,7 +95,11 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
       ...(putUpAgain(db, summary.id) ? { confirm: "passkey" as const } : {}),
       ...(payload === undefined
         ? {}
-        : { ...displayOf(summary.kind, payload), ...eventOf(payload) }),
+        : {
+            ...displayOf(summary.kind, payload.json),
+            ...eventOf(payload.json),
+            payloadHash: payload.hash,
+          }),
     }
   })
 }

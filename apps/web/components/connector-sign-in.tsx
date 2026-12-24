@@ -4,29 +4,10 @@ import * as React from "react"
 import { Copy, ExternalLink } from "lucide-react"
 
 import { Button } from "@eido/ui/components/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@eido/ui/components/dialog"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@eido/ui/components/sheet"
-import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import { AdminSecretField } from "@/components/admin-secret-field"
-import { TierChip } from "@/components/admin-step-up"
 import {
   googleName,
   resultReason,
-  removeCopy,
   type ConnectResult,
   type GooglePrepare,
   type GoogleTarget,
@@ -372,67 +353,4 @@ export function useConnect(
   }
 
   return { busy, notice, connect: () => void connect() }
-}
-
-/** The remove confirmation: a Dialog on desktop, a bottom Sheet on phones. Escape cancels. */
-export function RemoveConfirm({
-  id,
-  onConfirm,
-  onCancel,
-}: {
-  id: string | null
-  onConfirm: (id: string) => void
-  onCancel: () => void
-}) {
-  const mobile = useIsMobile()
-  const copy = removeCopy(id ?? "")
-  const onOpenChange = (open: boolean) => {
-    if (!open) onCancel()
-  }
-  const body = (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <span className="font-heading text-base font-medium">{copy.title}</span>
-        <TierChip tier="elevated" />
-      </div>
-      <p className="text-sm text-muted-foreground">{copy.text}</p>
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          onClick={() => id !== null && onConfirm(id)}
-        >
-          {copy.button}
-        </Button>
-      </div>
-    </div>
-  )
-  if (mobile)
-    return (
-      <Sheet open={id !== null} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" showCloseButton={false} className="p-4">
-          <SheetHeader className="sr-only">
-            <SheetTitle>{copy.title}</SheetTitle>
-            <SheetDescription>{copy.text}</SheetDescription>
-          </SheetHeader>
-          {body}
-          <SheetFooter className="hidden" />
-        </SheetContent>
-      </Sheet>
-    )
-  return (
-    <Dialog open={id !== null} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false}>
-        <DialogHeader className="sr-only">
-          <DialogTitle>{copy.title}</DialogTitle>
-          <DialogDescription>{copy.text}</DialogDescription>
-        </DialogHeader>
-        {body}
-        <DialogFooter className="hidden" />
-      </DialogContent>
-    </Dialog>
-  )
 }

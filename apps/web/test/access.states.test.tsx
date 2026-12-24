@@ -4,7 +4,7 @@ import { vi } from "vitest"
 import type { AccessTryAnswer } from "@eido/schemas"
 import { AccessBar } from "../components/access/access-bar"
 import { AccessBench, TRY_AFTER_MS } from "../components/access/access-bench"
-import { AccessView } from "../components/access/access-view"
+import AccessCard from "../components/access/access-card"
 import {
   PasswordNoticeSection,
   PasswordRemindersOff,
@@ -37,22 +37,27 @@ const regionSays = (selector: string, start: string) => (view: HTMLElement) =>
   )
 
 /** Answers from the gate and core, stubbed once the row's own stub is in place. */
-const answering = (answers: Parameters<typeof stubOwnerGate>[0]) => () => {
-  stubOwnerGate(answers)
-  return <AccessView />
-}
+const answering =
+  (
+    answers: Parameters<typeof stubOwnerGate>[0],
+    params: Record<string, string> = {}
+  ) =>
+  () => {
+    stubOwnerGate(answers)
+    return <AccessCard params={params} size="full" />
+  }
 
 const ACCESS_ALERT = "[role=alert]"
 describeStates("Who gets what", [
   {
     state: "loading",
-    render: () => <AccessView />,
+    render: () => <AccessCard params={{}} size="full" />,
     role: "status",
     message: "Loading who gets what…",
   },
   {
     state: "gate unreachable",
-    render: () => <AccessView />,
+    render: () => <AccessCard params={{}} size="full" />,
     fetch: { kind: "network-failure" },
     settle: regionSays(ACCESS_ALERT, "Eido"),
     role: "alert",
@@ -61,27 +66,44 @@ describeStates("Who gets what", [
   },
   {
     state: "error",
-    render: () => <AccessView />,
+    render: () => <AccessCard params={{}} size="full" />,
     fetch: { kind: "response", status: 500 },
     settle: regionSays(ACCESS_ALERT, "The"),
     role: "alert",
     message: "The access rules could not be read.",
   },
   {
+    state: "signed out",
+    render: () => <AccessCard params={{}} size="full" />,
+    fetch: { kind: "response", status: 401 },
+    settle: regionSays(ACCESS_ALERT, "Your"),
+    role: "alert",
+    message: "Your session ended.",
+  },
+  {
+    state: "nothing new to open",
+    render: answering({ "/access": json(200, accessView()) }, { review: "1" }),
+    settle: regionSays("[role=status]", "Nothing"),
+    role: "status",
+    message: "Nothing new to open.",
+  },
+  {
     state: "populated",
     render: answering({ "/access": json(200, accessView()) }),
-    settle: regionSays("h2.text-lg", "Email"),
+    settle: regionSays("[data-sentence]", "Claude"),
     role: "status",
-    selector: "h2.text-lg",
-    message: "Email → Claude",
+    selector: "[data-sentence]",
+    message:
+      "Claude gets a short summary of email about any topic from anyone, with account and other numbers, sensitive subjects, contact details and amounts hidden, and asks before every change.",
   },
   {
     state: "nothing chosen yet",
     render: answering({ "/access": json(200, accessView({ chosen: false })) }),
-    settle: regionSays("p.border-b", "These"),
+    settle: regionSays("div.border-b > p", "Your"),
     role: "status",
-    selector: "p.border-b",
-    message: "These match your earlier settings and open nothing new.",
+    selector: "div.border-b > p",
+    message:
+      "Your earlier settingsThese rules match what you had set before, and open nothing new.",
   },
   {
     state: "rules that could not be checked",
@@ -146,6 +168,11 @@ describeStates("The test bench", [
     { status: "error" },
     { role: "alert", message: "The test did not run." }
   ),
+  bench(
+    "signed out",
+    { status: "expired" },
+    { role: "alert", message: "Your session ended." }
+  ),
   answered("tested", {}, { message: "Tested." }),
   answered(
     "a view with a gap where something is hidden",
@@ -161,8 +188,7 @@ describeStates("The test bench", [
     { summarized: false, text: [{ hidden: "secret" }] },
     {
       selector: RESULT,
-      message:
-        "Rowan HaleSurvey on Tuesdayhidden: Password or code, alwaysTested.",
+      message: "Rowan HaleSurvey on Tuesdayhidden: Password or codeTested.",
     }
   ),
   answered(

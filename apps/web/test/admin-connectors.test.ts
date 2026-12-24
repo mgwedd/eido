@@ -655,19 +655,24 @@ describe("removeConnector and removeCopy", () => {
     })
   })
 
-  it("words the confirm per connector", () => {
+  it("says what goes and what stays, per connector", () => {
     expect(removeCopy("gmail")).toEqual({
-      title: "Remove Gmail?",
-      text: "Eido deletes Gmail's tokens from the vault. Mail already indexed stays.",
       button: "Remove Gmail",
+      fields: [
+        ["Deleted", "Gmail's tokens in the vault"],
+        ["Kept", "Mail already indexed"],
+      ],
     })
-    expect(removeCopy("drive").text).toBe(
-      "Eido deletes Drive's tokens from the vault. Files already indexed stay."
-    )
+    expect(removeCopy("drive").fields[1]).toEqual([
+      "Kept",
+      "Files already indexed",
+    ])
     expect(removeCopy("proton-mail")).toEqual({
-      title: "Remove Proton Mail (Bridge)?",
-      text: "Eido deletes the Bridge password from the vault. Mail already indexed stays.",
       button: "Remove Proton Mail (Bridge)",
+      fields: [
+        ["Deleted", "The Bridge password in the vault"],
+        ["Kept", "Mail already indexed"],
+      ],
     })
   })
 })

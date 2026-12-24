@@ -218,8 +218,9 @@ describe("remove", () => {
     await click(panel(), "Remove")
     expect(document.body.textContent).toContain("Remove Gmail?")
     expect(document.body.textContent).toContain(
-      "Eido deletes Gmail's tokens from the vault. Mail already indexed stays."
+      "DeletedGmail's tokens in the vault"
     )
+    expect(document.body.textContent).toContain("KeptMail already indexed")
     await click(document.body, "Cancel")
     expect(gate.calls.some((c) => c.path.endsWith("/remove"))).toBe(false)
     expect(document.body.textContent).not.toContain("Remove Gmail?")
@@ -248,20 +249,18 @@ describe("remove", () => {
     expect(() => button(panel(), "Remove")).toThrow()
   })
 
-  it("needs no passkey first, and asks for one when the gate still wants it", async () => {
+  it("needs no passkey, though none was given yet", async () => {
     const gate = stubGate([gmail], {
       "GET /auth/step-up": () => json(200, { expiresAt: null }),
       "POST /admin/connectors/gmail/remove": () =>
-        json(403, { code: "step_up_required", message: "step up" }),
+        json(200, { connector: "gmail" }),
     })
     await render("gmail")
     await click(panel(), "Remove")
+    expect(document.body.textContent).not.toContain("passkey")
     await click(document.body, "Remove Gmail")
     expect(countOf(gate, "/admin/connectors/gmail/remove")).toBe(1)
-    expect(document.body.textContent).toContain("Confirm it's you")
-    await click(document.body, "Cancel")
-    expect(countOf(gate, "/admin/connectors/gmail/remove")).toBe(1)
-    expect(container.textContent).not.toContain("removed.")
+    expect(document.body.textContent).not.toContain("Confirm it's you")
   })
 
   it("shows how long the step-up lasts", async () => {
@@ -803,7 +802,7 @@ describe("Proton Bridge", () => {
     await render("proton-mail")
     await click(panel(), "Remove")
     expect(document.body.textContent).toContain(
-      "Eido deletes the Bridge password from the vault."
+      "DeletedThe Bridge password in the vault"
     )
     await click(document.body, "Remove Proton Mail (Bridge)")
     await settle()

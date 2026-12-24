@@ -29,6 +29,7 @@ describe("parseInjectionCliOptions", () => {
       "digest",
       "extraction",
       "access-summary",
+      "access-topics",
     ])
     expect(opts.noServer).toBe(false)
     expect(opts.help).toBe(false)

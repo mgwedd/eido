@@ -126,6 +126,38 @@ describe("schema", () => {
     migrated.close()
   })
 
+  test("migration reads sent mail through again, and nothing else", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "sent.db")
+    const before = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 27)) before.exec(migration)
+    before.exec("PRAGMA user_version = 27")
+    const put = before.prepare(
+      "INSERT INTO cursors (connector, stream, cursor, updated_at) VALUES (?, ?, '9', 'now')"
+    )
+    const kept = [
+      ["gmail", "INBOX"],
+      ["gmail", "sent-complete"],
+      ["proton", "INBOX"],
+      ["proton", "sent-from:owner@example.net"],
+    ]
+    for (const [connector = "", stream = ""] of [
+      ...kept,
+      ["gmail", "SENT"],
+      ["proton", "Sent"],
+    ])
+      put.run(connector, stream)
+    before.close()
+
+    const after = openIndex(path)
+    expect(
+      after
+        .prepare("SELECT connector, stream FROM cursors ORDER BY 1, 2")
+        .all()
+        .map((row) => [row["connector"], row["stream"]])
+    ).toEqual(kept)
+    after.close()
+  })
+
   test("current Drive heads and tombstones survive restart", () => {
     const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "heads.db")
     const first = openIndex(path)
@@ -970,6 +1002,24 @@ describe("sound-alike names", () => {
     ).toEqual([sha("brown"), sha("smith")].sort())
     expect(search(db, { text: "Smyth lunch", source: "gmail" })).toHaveLength(1)
     expect(search(db, { text: "Smyth", after: "2030-01-01" })).toHaveLength(0)
+  })
+
+  test("a word used only in another source does not change what these match", () => {
+    ingest([
+      doc("text", { source: "files", body: "smithe says hi" }),
+      doc("mail", {
+        body: "The regatta starts at nine.",
+        names: [{ role: "from", name: "Avery Smyth" }],
+      }),
+    ])
+    const found = (sources?: string[]) =>
+      search(db, {
+        text: "smithe",
+        ...(sources === undefined ? {} : { sources }),
+      }).map((hit) => hit.sourceRef)
+    expect(found()).toEqual(["ref-text"])
+    expect(found(["gmail"])).toContain("ref-mail")
+    expect(found([])).toEqual([])
   })
 
   test("accented names are keyed", () => {

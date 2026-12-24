@@ -35,6 +35,12 @@ const isControlled = (name: StackProcess["name"]): name is ControlledPart =>
 export const partList = (names: readonly StackProcess["name"][]): string =>
   names.map((name) => PART_NAMES[name]).join(" and ")
 
+/** What the owner is without while these parts are off. */
+export const stopEffect = (names: readonly ControlledPart[]): string =>
+  names.includes("core")
+    ? "No answers, no sync and nothing new for you until you turn it on"
+    : "No answers from the model on your Mac until you turn it on"
+
 export type ChecksState =
   { kind: "ready"; checks: readonly StackCheck[] } | { kind: "failed" }
 

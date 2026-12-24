@@ -10,7 +10,7 @@ export type BatchGate = {
   intents?: readonly PendingIntent[]
   /** Payload texts by intent, instead of the fixtures' own. */
   payloads?: Readonly<Record<string, string>>
-  /** The proposal the gate does not take on a tap. */
+  /** The proposal the gate takes no tap for, and so none for those with it. */
   refusesTap?: string
 }
 
@@ -49,14 +49,19 @@ export function stubBatchGate({
         })
       )
     }
-    const tapped = /\/intents\/([^/]+)\/tap$/.exec(url)?.[1]
-    if (tapped !== undefined && tapped === refusesTap)
+    if (url.endsWith("/intents/tap"))
       return Promise.resolve(
         Response.json(
-          { code: "forbidden", message: "Its rules changed." },
-          { status: 403 }
+          {
+            code: "batch_refused",
+            message: "refused",
+            reason: "ineligible",
+            intentId: refusesTap,
+          },
+          { status: 409 }
         )
       )
+    const tapped = /\/intents\/([^/]+)\/tap$/.exec(url)?.[1]
     if (tapped !== undefined)
       return Promise.resolve(
         Response.json({

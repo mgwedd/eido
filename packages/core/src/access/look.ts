@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type {
+  AccessArea,
   AccessTopicMatches,
   GateAssistantLookFacts,
   GateAssistantLookTexts,
@@ -41,6 +42,8 @@ export interface LookDeps {
   reader: UnitReader
   /** The model on the Mac; rejects when there is none or it is away. */
   model: () => Promise<AccessModel>
+  /** Whether the owner's rules, as last heard, give anyone anything in an area. */
+  opensArea: (area: AccessArea) => boolean
   /** Whether the owner's rules could give anyone something of this item. */
   worthJudging: (unit: AccessUnit) => boolean
   /** Items somebody just asked for whose judgement or summary was not ready. */
@@ -247,6 +250,8 @@ export function createLook(deps: LookDeps): Look {
     look: (job, signal) =>
       within(deadlineMs, signal, async (deadline) => {
         forget()
+        // The gate asks only about what is open. A mistake there must not get the owner's texts.
+        if (!deps.opensArea(job.area)) return { items: [], more: false }
         const { units, more } = reader.list({
           area: job.area,
           since: new Date(now() - job.days * DAY_MS),
@@ -269,6 +274,9 @@ export function createLook(deps: LookDeps): Look {
           const fact: Fact = {
             id: unit.id,
             addresses: [...unit.addresses],
+            ...(unit.senderKinds === undefined
+              ? {}
+              : { senderKinds: [...unit.senderKinds] }),
             matches,
             sensitive,
             length: unit.length,
@@ -296,6 +304,8 @@ export function createLook(deps: LookDeps): Look {
           reported.delete(asked.id)
           // Not reported, or gone since: there is nothing to say about it.
           if (known === undefined || unit === undefined) continue
+          // Closed since it was reported.
+          if (!deps.opensArea(unit.area)) continue
           // Something else than what the gate decided on. The next look judges it as it is now.
           if (known.changed || unit.version !== known.version) {
             items.push({ id: asked.id, later: true })

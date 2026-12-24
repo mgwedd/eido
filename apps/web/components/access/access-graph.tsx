@@ -12,9 +12,11 @@ import {
   Hash,
   Laptop,
   List,
+  ListFilter,
   Mail,
   MessageSquare,
   User,
+  Users,
   type LucideIcon,
 } from "lucide-react"
 
@@ -28,10 +30,10 @@ import {
 } from "@eido/schemas"
 import { cn } from "@eido/ui/lib/utils"
 import {
-  groupOf,
   levelAt,
   levelText,
   nameOf,
+  partsOf,
   placeOf,
   sameLevel,
   shownExtras,
@@ -56,13 +58,19 @@ const AREA_ICONS: Readonly<Record<AccessArea, LucideIcon>> = {
   todos: CircleCheck,
 }
 
-const GROUP_ICONS = { person: User, company: Building2, topic: Hash } as const
+const GROUP_ICONS = {
+  person: User,
+  company: Building2,
+  sender: Users,
+  topic: Hash,
+} as const
 
 function iconOf(rules: GateAccessRules, thing: string): LucideIcon {
-  const group = groupOf(rules, thing)
+  const { area, item, topic, who } = partsOf(rules, thing) ?? {}
+  if (topic !== undefined && who !== undefined) return ListFilter
+  const group = topic ?? who
   if (group !== undefined) return GROUP_ICONS[group.kind]
-  const place = placeOf(rules, thing, "email")
-  return place.item === undefined ? AREA_ICONS[place.area] : Asterisk
+  return item === undefined && area !== undefined ? AREA_ICONS[area] : Asterisk
 }
 
 /** What is selected: a pair, and which end of it asks the question the lines answer. */
@@ -73,7 +81,6 @@ export type AccessSelection = AccessPair & {
 
 /** The width drawn before the first measure, and where nothing can be measured. */
 const START_WIDTH = 760
-const ROOM = 5
 const DRAG_FROM_PX = 8
 
 function useWidth(ref: React.RefObject<HTMLElement | null>): number {
@@ -221,6 +228,7 @@ export function AccessGraph({
   draft,
   parties,
   selection,
+  room,
   onSelect,
   onConnect,
   onClosePair,
@@ -230,6 +238,8 @@ export function AccessGraph({
   draft: GateAccessRules
   parties: readonly AccessParty[]
   selection: AccessSelection
+  /** How many groups and combinations it draws. */
+  room: number
   onSelect: (pick: Pick<AccessSelection, "thing" | "party" | "by">) => void
   /** Draws a line between the two, or opens the one that is there. */
   onConnect: (pair: AccessPair) => void
@@ -242,29 +252,44 @@ export function AccessGraph({
   const [drag, setDrag] = React.useState<Drag | null>(null)
   const { by, thing, party, area } = selection
 
-  const { shown, rest } = shownExtras(saved, draft, thing, ROOM)
-  const areas = ACCESS_AREAS.map(areaThing)
-  const things = [...areas, ...shown]
-  const layout = graphLayout({
-    width,
-    areas,
-    groups: rest > 0 ? [...shown, "more"] : shown,
-    parties,
-  })
-  const isParty = (node: string) => parties.some((one) => one.id === node)
-
-  const result = (pair: AccessPair): Line => {
-    const place = placeOf(draft, pair.thing, area)
-    return {
-      pair,
-      level: levelAt(draft, place, pair.party),
-      was: levelAt(saved, place, pair.party),
+  // Worked out once for each change of the rules or the selection, not while a line is dragged.
+  const { shown, rest } = React.useMemo(
+    () => shownExtras(saved, draft, thing, room),
+    [saved, draft, thing, room]
+  )
+  const things = React.useMemo(
+    () =>
+      [...ACCESS_AREAS.map(areaThing), ...shown].map((id) => ({
+        id,
+        name: nameOf(draft, id),
+        Icon: iconOf(draft, id),
+      })),
+    [draft, shown]
+  )
+  const lines = React.useMemo(() => {
+    const result = (pair: AccessPair): Line => {
+      const place = placeOf(draft, pair.thing, area)
+      return {
+        pair,
+        level: levelAt(draft, place, pair.party),
+        was: levelAt(saved, place, pair.party),
+      }
     }
-  }
-  const lines =
-    by === "thing"
+    return by === "thing"
       ? parties.map((one) => result({ thing, party: one.id }))
-      : things.map((one) => result({ thing: one, party }))
+      : things.map((one) => result({ thing: one.id, party }))
+  }, [saved, draft, parties, things, by, thing, party, area])
+  const layout = React.useMemo(
+    () =>
+      graphLayout({
+        width,
+        areas: ACCESS_AREAS.map(areaThing),
+        groups: rest > 0 ? [...shown, "more"] : shown,
+        parties,
+      }),
+    [width, shown, rest, parties]
+  )
+  const isParty = (node: string) => parties.some((one) => one.id === node)
   const lineAt = (node: string) =>
     lines.find((line) =>
       by === "thing" ? line.pair.party === node : line.pair.thing === node
@@ -496,12 +521,8 @@ export function AccessGraph({
           {heading.text}
         </span>
       ))}
-      {things.map((id) =>
-        node(id, boxOf(id), {
-          name: nameOf(draft, id),
-          Icon: iconOf(draft, id),
-          column: "thing",
-        })
+      {things.map(({ id, name, Icon }) =>
+        node(id, boxOf(id), { name, Icon, column: "thing" })
       )}
       {more === undefined ? null : (
         <button
@@ -521,7 +542,7 @@ export function AccessGraph({
           column: "party",
         })
       )}
-      {[...things, ...parties.map((one) => one.id)].map((id) => {
+      {[...things, ...parties].map(({ id }) => {
         const box = boxOf(id)
         const at = [
           isParty(id) ? box.x : box.x + box.w,

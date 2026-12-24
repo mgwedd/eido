@@ -41,6 +41,7 @@ const rules = (
   ...lines: Omit<GateAccessLine, "party">[]
 ): GateAccessRules[] => [
   {
+    edition: 1,
     dial: 0,
     groups: GROUPS,
     lines: lines.map((line) => ({ party: REMOTE_ASSISTANT, ...line })),
@@ -48,7 +49,7 @@ const rules = (
 ]
 const mail = (...addresses: string[]) => ({ addresses, handles: [] })
 const step = (layers: GateAccessRules[], intent: Intent) =>
-  decideStep(layers, REMOTE_ASSISTANT, intent)
+  decideStep({ layers }, REMOTE_ASSISTANT, intent)
 
 describe("decideItem", () => {
   it("finds the person on it by address", () => {
@@ -167,6 +168,7 @@ describe("decideStep", () => {
           for (const act of [0, 1, 2] as const) {
             const lines = (topic: boolean): GateAccessRules[] => [
               {
+                edition: 1,
                 dial,
                 groups: GROUPS,
                 lines: [
@@ -200,10 +202,13 @@ describe("decideStep", () => {
     for (const kind of KINDS) {
       for (let dial = 0; dial < ACCESS_DIAL.length; dial++)
         expect(
-          decideStep([{ dial, groups: [], lines: [] }], "someone", sample(kind))
-            .act
+          decideStep(
+            { layers: [{ edition: 1, dial, groups: [], lines: [] }] },
+            "someone",
+            sample(kind)
+          ).act
         ).toBe(0)
-      expect(decideStep([], EIDO, sample(kind)).act).toBe(0)
+      expect(decideStep({ layers: [] }, EIDO, sample(kind)).act).toBe(0)
     }
   })
 
@@ -213,7 +218,7 @@ describe("decideStep", () => {
       { thing: "group:ada", act: 1 }
     )
     expect(
-      decideRecipient(layers, REMOTE_ASSISTANT, "email", "ada@example.com")
+      decideRecipient({ layers }, REMOTE_ASSISTANT, "email", "ada@example.com")
     ).toMatchObject({ act: 1, actFrom: "group:ada" })
   })
 })
@@ -248,9 +253,15 @@ describe("how a kind is confirmed and whether it can run unasked", () => {
         "file.delete",
       ])
     )
+    // Flagged material is signed, but for the owner's own to-dos, which nobody else sees and which
+    // can be undone. There it takes what the kind takes.
     for (const kind of KINDS)
       for (const flag of ["{}", '{"reasons":["fence-tag"]}', ""])
-        expect(confirmStored(kind, flag), kind).toBe("passkey")
+        expect(confirmStored(kind, flag), kind).toBe(
+          KIND_ACCESS[kind].area === "todos"
+            ? KIND_ACCESS[kind].confirm
+            : "passkey"
+        )
     expect(confirmStored("money.send", null)).toBe("passkey")
     expect(confirmStored(undefined, null)).toBe("passkey")
     expect(confirmFor("constructor", false)).toBe("passkey")

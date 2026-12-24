@@ -20,7 +20,6 @@ import {
   GoogleChecklist,
   GoogleSteps,
   NoticeLine,
-  RemoveConfirm,
   scopeName,
   useConnect,
   useGoogleSignIn,
@@ -231,26 +230,15 @@ function RemoveButton({
   id: string
   onRemove: (id: string) => void
 }) {
-  const [asking, setAsking] = React.useState(false)
   return (
-    <>
-      <Button
-        type="button"
-        variant="outline"
-        className="min-h-11"
-        onClick={() => setAsking(true)}
-      >
-        Remove
-      </Button>
-      <RemoveConfirm
-        id={asking ? id : null}
-        onConfirm={(confirmed) => {
-          setAsking(false)
-          onRemove(confirmed)
-        }}
-        onCancel={() => setAsking(false)}
-      />
-    </>
+    <Button
+      type="button"
+      variant="outline"
+      className="min-h-11"
+      onClick={() => onRemove(id)}
+    >
+      Remove
+    </Button>
   )
 }
 

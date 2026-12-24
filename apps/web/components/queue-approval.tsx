@@ -80,6 +80,8 @@ export type Decision =
     }
   | { kind: "turned-down"; act: Act; title: string }
   | { kind: "already-decided"; title: string }
+  /** The owner's access rules changed since it was asked, and no longer let it be done. */
+  | { kind: "let-go"; title: string }
 
 type CardState =
   | { status: "loading" }
@@ -356,6 +358,9 @@ export function ApprovalCard({
     if (result.error.code === "unauthenticated") return goToUnlock()
     if (result.error.code === "already_decided")
       return onDecided({ kind: "already-decided", title })
+    // The gate's one meaning of this here.
+    if (result.error.code === "forbidden")
+      return onDecided({ kind: "let-go", title })
     if (result.error.code === "payload_changed") {
       setAction({ status: "idle" })
       return mismatch()
@@ -368,7 +373,7 @@ export function ApprovalCard({
         result.error.code !== "verification_failed"
           ? result.error.message
           : strength === "tap"
-            ? "The gate did not take this on a tap. Nothing was done."
+            ? "This one takes your passkey. Nothing was done. Reload to sign it."
             : "Signature refused. The gate logged this. Nothing was sent.",
     })
   }

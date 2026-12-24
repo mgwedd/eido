@@ -19,6 +19,7 @@ const html = (description?: string) =>
     <DoneAutomaticallySection
       state={{
         status: "ready",
+        runs: [],
         entries: [
           entry(5, {
             displayActor: "auto",
@@ -76,6 +77,7 @@ test("two of the same change are told apart by name, on the row and on its Undo"
       <DoneAutomaticallySection
         state={{
           status: "ready",
+          runs: [],
           entries: [
             entry(6, {
               ...auto,

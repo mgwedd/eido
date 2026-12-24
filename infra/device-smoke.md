@@ -107,8 +107,9 @@ asks something.
 10. **Draft:** open "Replies you owe", find the first thread and tap
     "Draft reply". Pass: the button shows "Drafting…" and then a "Draft saved"
     link to What eido did, and the draft appears in Waiting for you.
-11. **Approve:** open Waiting for you and tap "Approve" on that card, confirming with
-    Face ID. Pass: the card status says "Approved", What eido did lists
+11. **Approve:** open Waiting for you and tap "Approve" on that card. A draft tells
+    nobody and can be undone, so it takes a tap and no Face ID (ADR 0023).
+    Pass: the card status says "Approved", What eido did lists
     the approval and the execution with a hash, and a draft appears in the
     Drafts folder of the test mail account. An approved `email.draft` creates a
     draft; it does not send anything, so no reply reaches the other address.
@@ -147,9 +148,8 @@ asks something.
 
 ## Not in the app
 
-The app has no page for the first passkey or for revoking one. Both are Mac
-commands: the enrolment code (#78, `pnpm stack:gate enrol-code`) and the
-revoke (#419, `pnpm stack:gate passkeys revoke`). "Passkeys and
-devices" can issue an enrolment code for a
-further phone, but only with an existing passkey, so the first code comes from
+The app has no page for the first passkey or for revoking the last one. Both
+are Mac commands: the enrolment code (#78, `pnpm stack:gate enrol-code`) and
+the revoke (#419, `pnpm stack:gate passkeys revoke`). "Passkeys and
+devices" revokes any other, and can issue an enrolment code for a further phone, but only with an existing passkey, so the first code comes from
 bootstrap.

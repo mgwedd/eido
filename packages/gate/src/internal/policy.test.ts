@@ -513,23 +513,17 @@ describe("createStoredAttendeesReader", () => {
 })
 
 describe("the sensitivity guard", () => {
-  it("escalates an auto write with sensitivity: 'sensitive' to approval; without it gets policy tier", () => {
+  it("leaves a to-do core marked as private on the tier the rules give it", () => {
     const s = fresh()
-    const normalTodo = {
+    const todo = {
       kind: "things.add_todo" as const,
       args: { title: "buy printer paper" },
     }
-    const sensitiveTodo = {
-      ...normalTodo,
-      sensitivity: "sensitive" as const,
-    }
-    expect(intentTier(s.db, s.policy, normalTodo)).toEqual({ tier: "auto" })
-    expect(intentTier(s.db, s.policy, sensitiveTodo)).toEqual({
-      tier: "approval",
-    })
+    for (const intent of [todo, { ...todo, sensitivity: "sensitive" as const }])
+      expect(intentTier(s.db, s.policy, intent)).toEqual({ tier: "auto" })
   })
 
-  it("escalates another auto write with sensitivity: 'sensitive' to approval", async () => {
+  it("escalates a write core marked as private to approval, outside the owner's to-dos", async () => {
     const s = fresh()
     await signedFileRoots(s.db, {
       roots: [
@@ -555,97 +549,17 @@ describe("the sensitivity guard", () => {
     })
   })
 
-  describe("gate deterministic check on free text", () => {
-    it.each([
-      ["email address", "Email team at contact@example.com for update"],
-      ["phone number", "Call reception at 555-123-4567"],
-      ["phone number with parens", "Call (555) 234-5678 today"],
-      ["12-digit number", "Billing reference 123456789012"],
-      ["health term (doctor)", "Book doctor appointment"],
-      ["health term (medical)", "Review medical diagnosis"],
-      ["health term (prescription)", "Pick up prescription at pharmacy"],
-      ["legal term (lawyer)", "Consult lawyer regarding agreement"],
-      ["legal term (lawsuit)", "Prepare lawsuit documents"],
-      ["money term (salary)", "Discuss annual salary increase"],
-      ["money term (mortgage)", "Send mortgage payment"],
-    ])(
-      "escalates auto to-do containing %s to approval with no core flag",
-      (_label, title) => {
-        const s = fresh()
-        const intent = {
-          kind: "things.add_todo" as const,
-          args: { title },
-        }
-        expect(intentTier(s.db, s.policy, intent)).toEqual({ tier: "approval" })
-      }
-    )
-
-    it("checks free text across notes, text, and checklist items", () => {
-      const s = fresh()
-      const withNotes = {
-        kind: "things.add_todo" as const,
-        args: {
-          title: "Buy groceries",
-          notes: "Doctor said to avoid sugar",
-        },
-      }
-      const withChecklist = {
-        kind: "things.add_todo" as const,
-        args: {
-          title: "Errands",
-          checklist: ["Apples", "Call 555-987-6543"],
-        },
-      }
-      expect(intentTier(s.db, s.policy, withNotes)).toEqual({
-        tier: "approval",
-      })
-      expect(intentTier(s.db, s.policy, withChecklist)).toEqual({
-        tier: "approval",
-      })
-    })
-
-    it("leaves ordinary synthetic to-do text ('buy printer paper') as auto", () => {
-      const s = fresh()
-      const intent = {
-        kind: "things.add_todo" as const,
-        args: { title: "buy printer paper" },
-      }
-      expect(intentTier(s.db, s.policy, intent)).toEqual({ tier: "auto" })
-    })
-
-    it("keeps a to-do placed in a project or an area on its text's tier (#1269)", () => {
-      const s = fresh()
-      for (const placement of [
-        { project: "Pr0jectIdAbCdEfGhIjKlM" },
-        { area: "Ar3aIdAbCdEfGhIjKlMnOp" },
-      ]) {
-        expect(
-          intentTier(s.db, s.policy, {
-            kind: "things.add_todo" as const,
-            args: { title: "buy printer paper", ...placement },
-          })
-        ).toEqual({ tier: "auto" })
-        expect(
-          intentTier(s.db, s.policy, {
-            kind: "things.add_todo" as const,
-            args: { title: "Book doctor appointment", ...placement },
-          })
-        ).toEqual({ tier: "approval" })
-      }
-    })
-
-    it("leaves ordinary multi-field to-do text as auto", () => {
-      const s = fresh()
-      const intent = {
-        kind: "things.add_todo" as const,
-        args: {
-          title: "clean garage",
-          notes: "reorganize shelves and sweep floor",
-          checklist: ["boxes", "brooms", "tools"],
-        },
-      }
-      expect(intentTier(s.db, s.policy, intent)).toEqual({ tier: "auto" })
-    })
+  it("does not hold a to-do for what its text is about", () => {
+    const s = fresh()
+    for (const args of [
+      { title: "Email team at contact@example.com for update" },
+      { title: "Book doctor appointment", project: "Pr0jectIdAbCdEfGhIjKlM" },
+      { title: "Buy groceries", notes: "Doctor said to avoid sugar" },
+      { title: "Errands", checklist: ["Apples", "Call 555-987-6543"] },
+    ])
+      expect(
+        intentTier(s.db, s.policy, { kind: "things.add_todo", args })
+      ).toEqual({ tier: "auto" })
   })
 
   describe("tier invariants (cannot lower below policy table)", () => {
@@ -682,12 +596,6 @@ describe("the sensitivity guard", () => {
   describe("signed sensitivity overlay", () => {
     it("extends terms and patterns with a signed overlay", () => {
       const s = fresh()
-      const customTodo = {
-        kind: "things.add_todo" as const,
-        args: { title: "Work on Project Alpha" },
-      }
-      // Before overlay, Project Alpha is auto
-      expect(intentTier(s.db, s.policy, customTodo)).toEqual({ tier: "auto" })
 
       // Sign and apply overlay with custom term
       const overlay = {
@@ -700,7 +608,6 @@ describe("the sensitivity guard", () => {
       signedSensitivity(s.db, overlay)
       const { policy } = loadPolicy(s.db, s.options, s.policy)
       expect(policy.sensitivity.terms["internal"]).toEqual(["Project Alpha"])
-      expect(intentTier(s.db, policy, customTodo)).toEqual({ tier: "approval" })
     })
 
     it("rejects an invalid sensitivity overlay file and keeps prior config", () => {

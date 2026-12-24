@@ -1,18 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest"
-import type { AccessAct, GateAssistantEmailRules } from "@eido/schemas"
+import type { AccessAct } from "@eido/schemas"
 import { passkeyApprover, setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { propose } from "../intents"
 import { mailRules, openRules } from "./rules.test-support"
 import {
-  SUGGESTED_EMAIL_RULES,
-  checkedEmailRules,
   holdsSecret,
-  isPersonalDomain,
   judgeEmail,
   looksWeighty,
   plainAddress,
-  plainDomain,
   recipientDomains,
 } from "./email-rules"
 
@@ -52,35 +48,6 @@ describe("plainAddress", () => {
   ])("refuses %j", (text) => {
     expect(plainAddress(text)).toBeUndefined()
   })
-})
-
-describe("isPersonalDomain", () => {
-  it.each([
-    "gmail.com",
-    "googlemail.com",
-    "mail.gmail.com",
-    "yahoo.co.uk",
-    "hotmail.fr",
-    "outlook.com.br",
-    "proton.me",
-    "icloud.com",
-    "seznam.cz",
-    "wp.pl",
-    "consultant.com",
-    "privaterelay.appleid.com",
-    "evil.onmicrosoft.com",
-    "xn--gmal-loa.com",
-    "corp.xn--80ak6aa92e.com",
-  ])("counts %s as personal", (domain) => {
-    expect(isPersonalDomain(domain)).toBe(true)
-  })
-
-  it.each(["example.com", "gmail.example.com", "live.example.org", "acme.co"])(
-    "counts %s as business",
-    (domain) => {
-      expect(isPersonalDomain(domain)).toBe(false)
-    }
-  )
 })
 
 describe("what a text looks to be about", () => {
@@ -328,35 +295,5 @@ describe("judgeEmail", () => {
       rule: "listed",
     })
     expect(judge({ allow }, { draftId: "draft-1" }).go).toBe(false)
-  })
-})
-
-describe("checkedEmailRules", () => {
-  const check = (rules: Partial<GateAssistantEmailRules>) => () =>
-    checkedEmailRules({ ...SUGGESTED_EMAIL_RULES, ...rules })
-
-  it("takes addresses, business domains, and any domain that should ask", () => {
-    expect(
-      check({ allow: ["eve@gmail.com", "example.com"], ask: ["gmail.com"] })
-    ).not.toThrow()
-  })
-
-  it.each([
-    [{ allow: ["gmail.com"] }, "anyone can have an address there"],
-    [{ allow: ["com"] }, "no address or domain"],
-    [{ allow: ["*.example.com"] }, "no address or domain"],
-    [{ ask: ["Example.com"] }, "lower case"],
-    [{ allow: ["example.com", "example.com"] }, "twice"],
-  ] as const)("refuses %j", (rules, message) => {
-    expect(
-      check({
-        ...("allow" in rules ? { allow: [...rules.allow] } : {}),
-        ...("ask" in rules ? { ask: [...rules.ask] } : {}),
-      })
-    ).toThrow(message)
-  })
-
-  it("reads no bare top-level name as a domain", () => {
-    expect(plainDomain("com")).toBeUndefined()
   })
 })

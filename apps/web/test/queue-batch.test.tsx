@@ -225,7 +225,7 @@ describe("A batch that needs no passkey", () => {
     JSON.stringify({ args: { title }, kind: "things.add_todo" })
 
   test(
-    "is taken with one tap in queue order, and stops where the gate refuses",
+    "goes with one tap or not at all, and names the one the gate refuses",
     async () => {
       const [todo] = batchQueue
       if (todo === undefined) throw new Error("no to-do")
@@ -247,25 +247,17 @@ describe("A batch that needs no passkey", () => {
       expect(container.textContent).not.toContain("with passkey")
       await step(() => press(container, "Approve 3"))
       await waitUntil(
-        () => container.querySelector("[data-execution]") !== null,
-        "no result came"
+        () => container.querySelector('[role="alert"]') !== null,
+        "no answer came"
       )
       expect(
         fetchMock.mock.calls
           .map(([url]) => url)
           .filter((url) => url.endsWith("/tap"))
-      ).toEqual([
-        "/api/gate/intents/todo-1/tap",
-        "/api/gate/intents/todo-4/tap",
-      ])
+      ).toEqual(["/api/gate/intents/tap"])
       expect(signBatch).not.toHaveBeenCalled()
-      expect(
-        [...container.querySelectorAll("[data-execution]")].map(
-          (row) => row.textContent
-        )
-      ).toEqual(["Call the plumberDone."])
       expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-        "Stopped at Buy rope: Its rules changed. The rest still wait."
+        "A proposal takes your passkey. Approve it on its own. (Buy rope) Nothing was approved."
       )
     },
     WAITING_TEST_TIMEOUT_MS

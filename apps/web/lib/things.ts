@@ -200,7 +200,7 @@ export const THINGS = [
       "claude access",
     ],
     words: "access permissions rules claude privacy dial",
-    params: ["review"],
+    params: ["review", "thing", "party"],
     full: true,
   },
   {

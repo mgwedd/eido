@@ -1,5 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
-import { ACCESS_HIDES, KIND_ACCESS, areaThing, groupThing } from "@eido/schemas"
+import {
+  ACCESS_HIDES,
+  areaThing,
+  groupThing,
+  KIND_ACCESS,
+  LATEST_EDITION,
+} from "@eido/schemas"
 import type {
   AccessAct,
   AccessArea,
@@ -8,10 +14,12 @@ import type {
   GateAccessLine,
   GateAccessRules,
   GateAssistantAccess,
+  Intent,
 } from "@eido/schemas"
 import { approvedRecipients } from "../assistant/email-rules"
 import { payloadHash } from "../canonical"
 import { getPinnedManifest } from "../connectors"
+import type { CarriedActs } from "../decisions/places"
 import { oldAssistantAccess, oldPermissions } from "./old-settings"
 
 // The owner's first access rules (ADR 0023). Until they save rules of their own, the gate works
@@ -70,23 +78,21 @@ const enabled = (table: Table, name: string): boolean =>
 
 const untagged = (address: string) => address.replace(/\+[^@]*@/, "@")
 
-function todosAct(
+/**
+ * What each to-do change may do now, and the least of them, which is what one line for all to-dos
+ * can say.
+ */
+function todosActs(
   db: DatabaseSync,
   table: Table,
   held: ReadonlySet<string>
-): AccessAct {
-  const runs = Object.entries(RUNS)
-  if (
-    ![...runs.map(([name]) => name), ...ASKS.todos].every((name) =>
-      enabled(table, name)
-    )
-  )
-    return 0
+): { act: AccessAct; tools: Map<Intent["kind"], AccessAct> } {
   const things = getPinnedManifest(db, "things")
-  const ran = runs.every(
-    ([name, kind]) =>
-      // `policy` let one run only while its text read as harmless, which the new scale does not
-      // say, so it asks. So did a change that Things could not take back.
+  const tools = new Map<Intent["kind"], AccessAct>()
+  for (const [name, kind] of Object.entries(RUNS)) {
+    // `policy` let one run only while its text read as harmless, which the new scale does not say,
+    // so it asks. So did a change that Things could not take back.
+    const ran =
       table.find((tool) => tool.name === name)?.approval === "auto" &&
       !held.has(kind) &&
       (things?.operations ?? []).every(
@@ -95,8 +101,13 @@ function todosAct(
           (operation.reversibility === "reversible" &&
             operation.defaultTier !== "forbidden")
       )
-  )
-  return ran ? 2 : 1
+    tools.set(kind, enabled(table, name) ? (ran ? 2 : 1) : 0)
+  }
+  const least = [...tools.values()].reduce((a, b) => (a < b ? a : b), 2)
+  return {
+    act: ASKS.todos.every((name) => enabled(table, name)) ? least : 0,
+    tools,
+  }
 }
 
 type Email = {
@@ -163,8 +174,17 @@ function eidoLines(held: ReadonlySet<string>): GateAccessLine[] {
   }))
 }
 
-/** The rules the owner's earlier settings amount to. Throws when those do not verify. */
-export function firstRules(db: DatabaseSync): GateAccessRules {
+export type FirstRules = {
+  rules: GateAccessRules
+  /**
+   * The to-do changes that did more than their line can say, each with what it did. The owner set
+   * every tool apart, and none of that is lost before they sign rules (`decisions/places.ts`).
+   */
+  carried: CarriedActs
+}
+
+/** What the owner's earlier settings amount to. Throws when those do not verify. */
+export function firstRules(db: DatabaseSync): FirstRules {
   const access = oldAssistantAccess(db)
   const held = new Set(
     Object.entries(oldPermissions(db).tiers)
@@ -190,19 +210,25 @@ export function firstRules(db: DatabaseSync): GateAccessRules {
       ? { see: 10, hide: ACCESS_HIDES }
       : NOTHING
   const email = emailRules(db, access)
-  return {
+  const todos = todosActs(db, access.tools, held)
+  const rules: GateAccessRules = {
+    edition: LATEST_EDITION,
     dial: 0,
     groups: email.groups,
     lines: [
       line(
         "todos",
         on(READS.todos) ? { see: 100, hide: PRIVATE } : NOTHING,
-        todosAct(db, access.tools, held)
+        todos.act
       ),
       line("calendar", calendar, on(ASKS.calendar) ? 1 : 0),
       line("email", NOTHING, email.act),
       ...email.lines,
       ...eidoLines(held),
     ],
+  }
+  return {
+    rules,
+    carried: new Map([...todos.tools].filter(([, act]) => act > todos.act)),
   }
 }

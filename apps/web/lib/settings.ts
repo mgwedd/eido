@@ -1,4 +1,3 @@
-import { callGate, type GateOutcome } from "@/lib/admin/gate"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateAuditChainStatus,
@@ -87,14 +86,9 @@ export function revocable(
     : others.some((p) => p.kind !== "device")
 }
 
-/** Revokes a key. It only takes access away, so it needs the session and no passkey (ADR 0023). */
-export const revokePasskey = (
-  fingerprint: string
-): Promise<GateOutcome<GatePasskeyList>> =>
-  callGate("/passkeys/revoke", validateGatePasskeyList, {
-    method: "POST",
-    body: { fingerprint },
-  })
+/** The signed ceremony's payload for revoking this key, as the gate prepares it. */
+export const revokePayload = (fingerprint: string) =>
+  ({ action: "passkey.revoke", fingerprint }) as const
 
 export function chainSummary(status: ChainStatus): string {
   if (status.ok)

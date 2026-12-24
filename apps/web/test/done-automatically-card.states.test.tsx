@@ -30,7 +30,7 @@ describeStates("My day: done on its own", [
   },
   {
     state: "empty",
-    render: card({ status: "ready", entries: [] }),
+    render: card({ status: "ready", entries: [], runs: [] }),
     role: "status",
     message: "Nothing done on its own yet.",
   },
@@ -39,13 +39,14 @@ describeStates("My day: done on its own", [
     render: card({
       status: "ready",
       entries: [entry(3, { displayActor: "auto", undo: "none" })],
+      runs: [],
     }),
     role: "status",
     message: "Nothing done on its own yet.",
   },
   {
     state: "populated, undone",
-    render: card({ status: "ready", entries: [auto(2, "done")] }),
+    render: card({ status: "ready", entries: [auto(2, "done")], runs: [] }),
     role: "status",
     message: "Undone",
   },

@@ -12,13 +12,14 @@ import {
   TraceCollapsibleTrigger,
 } from "@eido/ui/components/trace"
 import { ActivityHistory } from "@/components/activity-history"
+import { ActivityRun } from "@/components/activity-run"
 import {
   DaySection,
   FoldButton,
   OpenRow,
   ReadProblem,
 } from "@/components/day-section"
-import { DeedRow } from "@/components/deed-row"
+import { DeedLines } from "@/components/deed-row"
 import {
   ExecOutcomeSection,
   useNotRun,
@@ -56,9 +57,15 @@ import {
   nextCursor,
   rowKind,
   type AuditEntry,
+  type AuditRun,
   type AuditView,
   type ChainLoad,
 } from "@/lib/activity"
+import {
+  activityLines,
+  mergeRuns,
+  type ActivityLine,
+} from "@/lib/activity-runs"
 import { loadConnectors } from "@/lib/connectors"
 import { thingHref } from "@/lib/things"
 import { stoppedConnections } from "@/lib/today-connectors"
@@ -75,6 +82,8 @@ type ListState =
   | {
       status: "ready"
       entries: AuditEntry[]
+      /** The runs those rows belong to, as last read. */
+      runs: AuditRun[]
       /** The lowest seq loaded when the gate has more; null on the last page. */
       cursor: number | null
       more: "idle" | "loading" | "error"
@@ -119,6 +128,7 @@ function useAuditList() {
       setState({
         status: "ready",
         entries: next.entries,
+        runs: next.runs,
         cursor: nextCursor(next.entries, next.nextBefore),
         more: "idle",
       })
@@ -157,6 +167,7 @@ function useAuditList() {
         setState({
           status: "ready",
           entries,
+          runs: mergeRuns(current.runs, next.runs),
           cursor: nextCursor(entries, next.nextBefore),
           more: "idle",
         })
@@ -174,6 +185,7 @@ function useAuditList() {
         current.status === "ready"
           ? {
               ...current,
+              runs: mergeRuns(current.runs, next.runs),
               ...mergeRefresh(
                 current.entries,
                 current.cursor,
@@ -320,26 +332,47 @@ function ActivityRow({
 
 function EntryGroups({
   entries,
+  runs,
   onUndoSettled,
 }: {
   entries: readonly AuditEntry[]
+  runs: readonly AuditRun[]
   onUndoSettled: () => void
 }) {
-  const groups = groupByDay(entries)
+  const lines = React.useMemo(
+    () => activityLines(entries, runs),
+    [entries, runs]
+  )
+  const runAt = new Map(lines.map(({ entry, run }) => [entry, run]))
+  const groups = groupByDay(lines.map(({ entry }) => entry))
   const todos = useThingsTodos(entries)
+  const row = (entry: AuditEntry) => (
+    <ActivityRow
+      key={entry.seq}
+      entry={entry}
+      todos={todos}
+      onUndoSettled={onUndoSettled}
+    />
+  )
   return (
     <div className="flex flex-col gap-6">
       {groups.map((group) => (
         <DaySection key={group.key} title={group.label}>
           <ul className="flex flex-col divide-y">
-            {group.entries.map((entry) => (
-              <ActivityRow
-                key={entry.seq}
-                entry={entry}
-                todos={todos}
-                onUndoSettled={onUndoSettled}
-              />
-            ))}
+            {group.entries.map((entry) => {
+              const run = runAt.get(entry)
+              return run === undefined ? (
+                row(entry)
+              ) : (
+                <ActivityRun
+                  key={run.of.id}
+                  run={run.of}
+                  onSettled={onUndoSettled}
+                >
+                  {run.entries.map(row)}
+                </ActivityRun>
+              )
+            })}
           </ul>
         </DaySection>
       ))}
@@ -405,7 +438,11 @@ function ActivityBody({
           ? "1 entry loaded"
           : `${state.entries.length} entries loaded`}
       </p>
-      <EntryGroups entries={state.entries} onUndoSettled={onUndoSettled} />
+      <EntryGroups
+        entries={state.entries}
+        runs={state.runs}
+        onUndoSettled={onUndoSettled}
+      />
       {state.more === "error" ? (
         <OutcomeLine role="alert">Could not load more entries.</OutcomeLine>
       ) : null}
@@ -524,11 +561,13 @@ function OpenEnds({
 /** The latest things the owner did, and what eido did on its own behind one line. */
 function LatestDeeds({
   entries,
+  runs,
   hasMore,
   notRun,
   onUndoSettled,
 }: {
   entries: readonly AuditEntry[]
+  runs: readonly AuditRun[]
   /** The record goes on beyond these entries. */
   hasMore: boolean
   /** The changes shown above as not run. */
@@ -537,27 +576,22 @@ function LatestDeeds({
 }) {
   const [open, setOpen] = React.useState(false)
   const yours = latestDeeds(entries, "you", notRun)
-  const own = latestDeeds(entries, "auto", notRun)
+  const own = activityLines(latestDeeds(entries, "auto", notRun), runs)
+  const count = own.reduce((sum, { run }) => sum + (run?.of.changes ?? 1), 0)
   const shown = [
     ...yours.slice(0, CARD_DEEDS),
-    ...(open ? own.slice(0, CARD_OWN) : []),
+    ...(open ? own.slice(0, CARD_OWN).map(({ entry }) => entry) : []),
   ]
   const todos = useThingsTodos(shown)
   const oldest = entries.at(-1)
-  const rows = (deeds: readonly AuditEntry[]) =>
-    deeds.map((entry) => (
-      <DeedRow
-        key={entry.seq}
-        entry={entry}
-        todos={todos}
-        onUndoSettled={onUndoSettled}
-      />
-    ))
+  const rows = (lines: readonly ActivityLine[]) => (
+    <DeedLines lines={lines} todos={todos} onUndoSettled={onUndoSettled} />
+  )
   return (
     <>
       {yours.length > 0 ? (
         <ThingRows aria-label="What you did">
-          {rows(yours.slice(0, CARD_DEEDS))}
+          {rows(yours.slice(0, CARD_DEEDS).map((entry) => ({ entry })))}
         </ThingRows>
       ) : null}
       {own.length > 0 ? (
@@ -565,8 +599,8 @@ function LatestDeeds({
           <FoldButton
             open={open}
             onToggle={() => setOpen(!open)}
-            mark={<Beads count={own.length} />}
-            title={`eido did ${String(own.length)} on its own`}
+            mark={<Beads count={count} />}
+            title={`eido did ${String(count)} on its own`}
             detail={
               hasMore && oldest !== undefined
                 ? `Since ${formatDayTime(oldest.ts)}`
@@ -621,6 +655,7 @@ function DoneSummary() {
       {state.status === "ready" ? (
         <LatestDeeds
           entries={state.entries}
+          runs={state.runs}
           hasMore={state.cursor !== null}
           notRun={ends.notRun.rows.map(({ id }) => id)}
           onUndoSettled={list.refresh}

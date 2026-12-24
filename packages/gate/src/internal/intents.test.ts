@@ -437,13 +437,11 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
   it("stores nothing while the rules let it only look, and nothing for a party eido does not know", () => {
     const s = fresh()
     const before = auditRows(s.db).length
-    for (const act of [undefined, 0] as const) {
-      if (act !== undefined) rules(s, act)
-      expect(fromClaude(s, sample("things.add_todo"))).toMatchObject({
-        ok: false,
-        code: "closed",
-      })
-    }
+    rules(s, 0)
+    expect(fromClaude(s, sample("things.add_todo"))).toMatchObject({
+      ok: false,
+      code: "closed",
+    })
     signedAccess(s.db, { dial: 5 })
     expect(
       propose(s.db, s.policy, {
@@ -493,7 +491,7 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
     ).toMatchObject({ ok: false, code: "forbidden" })
   })
 
-  it("holds one from flagged material, one on a private subject and one that nothing here can run", () => {
+  it("holds one from flagged material and one that nothing here can run, and lets private words go", () => {
     const s = fresh()
     rules(s, 2)
     expect(
@@ -506,7 +504,7 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
     expect(
       ok(fromClaude(s, sample("things.add_todo", { title: "Call the lawyer" })))
         .tier
-    ).toBe("approval")
+    ).toBe("auto")
     expect(
       ok(
         fromClaude(s, sample("things.add_todo", { title: "Buy rope" }), {

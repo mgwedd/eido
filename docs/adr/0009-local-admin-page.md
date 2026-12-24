@@ -1,7 +1,7 @@
 # 0009: Admin in the web app behind passkey step-up
 
 Status: accepted (owner, 2026-11-05). Decision issue #632; the build issues are listed at the end.
-Related: #626, #625, #627, #628, #629, #638, #455, #70, #497; ADR 0003, 0004, 0005
+Related: #626, #625, #627, #628, #629, #638, #455, #70, #497; ADR 0003, 0004, 0005. Amended by ADR 0023 (taking something away needs only the session; see the end)
 
 ## Context
 
@@ -136,3 +136,9 @@ Filed on acceptance, each linking this ADR and #626. The Later items above are n
 2. #644, `infra`: the supervisor (Decision 6), with its schemas in `@eido/schemas`. Builds on #638 and #628.
 3. #645, design: the Admin pages in the design artifact. These are Status, Connectors (add, reconnect, remove, secret entry), Model, Start/Stop, Add device, and the step-up prompt states.
 4. #646, `web` and `gate`: the admin page itself, with secret entry in the PWA, the Google web client and the `stack:setup` first code. Needs 1, 2 and 3.
+
+## Amendment: turning things off takes a tap (ADR 0023)
+
+This amends decisions 2 and 7. An action that only takes something away is `session`, not `elevated` or `signed`: stopping eido, turning off start at login, removing a connector, removing a model key, and a smaller value of a signed setting through `POST /control/narrow`. Starting, restarting, turning on, adding and switching models keep their tiers.
+
+What it costs: a stolen session can now stop eido and remove a connector or a key, where it needed a fresh passkey assertion before. It can do nothing that adds authority, and each of these is audited. Revoking a passkey stays `signed`, because a stolen session that could do that could lock the owner out.

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest"
 import { ACCESS_HIDES } from "./model"
-import { holdsPassword, maskText, maskedText, sentences } from "./mask"
+import {
+  findPrivate,
+  foldText,
+  holdsPassword,
+  maskText,
+  maskedText,
+  sensitiveText,
+  sentences,
+} from "./mask"
+import { readsAsAddress } from "./exact"
 import type { MaskOptions } from "./mask"
 
 const terms = { health: ["surgery", "prescription"], legal: ["lawsuit"] }
@@ -142,6 +151,122 @@ describe("maskText hides what the owner chose, and only that", () => {
     const started = performance.now()
     mask(text, ACCESS_HIDES)
     expect(performance.now() - started).toBeLessThan(3_000)
+  })
+})
+
+describe("findPrivate", () => {
+  it("gives each hidden stretch with its value, for a use that turns it back", () => {
+    const { text, stretches } = findPrivate("Pay $20 to Dana by Friday.", {
+      hide: ["amounts", "people"],
+      names: ["Dana"],
+      terms,
+    })
+    expect(stretches).toEqual([
+      { at: 4, kind: "amounts", value: "$20" },
+      { at: 11, kind: "people", value: "Dana", label: "name" },
+    ])
+    for (const { at, value } of stretches)
+      expect(text.slice(at, at + value.length)).toBe(value)
+  })
+})
+
+describe("a stretch with a label", () => {
+  const options = {
+    hide: ACCESS_HIDES,
+    names: ["Dana Reyes"],
+    terms: {},
+    patterns: { plate: "[a-z]{2}-\\d{3}", broken: "(" },
+  }
+  const labelled = (text: string, more: Partial<MaskOptions> = {}) =>
+    findPrivate(text, { ...options, ...more }).stretches.flatMap(
+      ({ label, value }) => (label === undefined ? [] : [[label, value]])
+    )
+
+  it.each([
+    ["link", "https://yard.example/p"],
+    ["email", "dana@yard.example"],
+    ["email", "dana [at] yard [dot] example"],
+    ["phone", "+44 20 7946 0958"],
+    ["address", "18 Pier Road, apt 4"],
+    ["address", "PO Box 12"],
+    ["number", "5555 5555 5555 4444"],
+    ["code", "QX7R2P9"],
+    ["name", "DANA REYES"],
+    ["other", "ab-123"],
+  ])("is one whole %s", (label, value) => {
+    expect(labelled(`See ${value} then`)).toEqual([[label, value]])
+  })
+
+  it("is found only among what is hidden", () => {
+    expect(labelled("Ring +44 20 7946 0958", { hide: ["people"] })).toEqual([])
+  })
+
+  it("leaves a guess without one", () => {
+    expect(labelled("Lunch with Avery Quinn on Tuesday")).toEqual([])
+  })
+
+  it("leaves the digits of an amount alone where amounts are shown", () => {
+    const text = "It costs $12500 as order 48213377"
+    expect(mask(text, ["numbers"])).toBe("It costs $12500 as [hidden]")
+    expect(mask(text, ["numbers", "amounts"])).toBe(
+      "It costs [hidden] as [hidden]"
+    )
+  })
+
+  it("is never cut where another kind covers a part of it", () => {
+    expect(
+      labelled("At 12 St. James Road", { terms: { faith: ["james"] } })
+    ).toEqual([["address", "12 St. James Road"]])
+  })
+
+  it("says where it stood when folding changed the text", () => {
+    const text = "\u1112\u1161 e\u0301 \uff14\uff18\uff12\u200b\uff11\uff13 x"
+    const [found] = findPrivate(text, options).stretches
+    expect(found?.value).toBe("48213")
+    expect(found?.given).toEqual({
+      at: text.indexOf("\uff14"),
+      value: "\uff14\uff18\uff12\u200b\uff11\uff13",
+    })
+    expect(
+      findPrivate("order 48213", options).stretches[0]?.given
+    ).toBeUndefined()
+  })
+
+  it("folds piece by piece to the same text as all at once", () => {
+    const marks =
+      "a e\u0301 \u1112 \u1161 \u11ab \uac00 \u314e \u314f \u3133 \uff76 \uff9e \uffa1 \uffc2 \u00bd \ufb01 \u200b \u00ad \u00a0 \u037a \u0345 \ud83d \ude00 \u06d5 \u0654".split(
+        " "
+      )
+    for (const a of marks)
+      for (const b of marks)
+        for (const c of marks) {
+          const text = a + b + c
+          expect(findPrivate(text, { hide: [], terms: {} }).text).toBe(
+            foldText(text)
+          )
+        }
+  })
+})
+
+describe("sensitiveText", () => {
+  it("reads a word beside another script or an invisible character", () => {
+    for (const text of ["\u624bsurgery", "surgery\u00adsoon", "s\u200burgery"])
+      expect(sensitiveText(text, terms)).toBe(true)
+    expect(sensitiveText("surgerys", terms)).toBe(false)
+  })
+})
+
+describe("readsAsAddress", () => {
+  it.each([
+    ["avery@localhost", true],
+    ["avery @ example . invalid", true],
+    ["a v e r y @ x", true],
+    ["avery <at> example", true],
+    ["avery at example.invalid", true],
+    ["Lunch at noon", false],
+    ["Meeting at 3.30pm", false],
+  ])("%s", (text, is) => {
+    expect(readsAsAddress(text)).toBe(is)
   })
 })
 

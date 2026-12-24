@@ -24,12 +24,11 @@ import { useCardKeys } from "@/hooks/use-card-keys"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { formatDayTime, loadAudit } from "@/lib/activity"
-import { BATCH_MIN } from "@/lib/approval/batch"
 import { loadCredentialStatus } from "@/lib/auth/unlock"
 import { queueBanner } from "@/lib/exec-outcome"
 import { whoAsked } from "@/lib/queue/acts"
 import { loadQueue } from "@/lib/queue/api"
-import { batchEligible } from "@/lib/queue/batch"
+import { canBatch as enoughToBatch } from "@/lib/queue/batch"
 import { isKeyForCard } from "@/lib/card-keys"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import {
@@ -121,6 +120,12 @@ function outcomeOf({ intent, decision, at }: Decided): {
 } {
   if (decision.kind === "already-decided")
     return { mark: "past", text: "Already decided", alert: false }
+  if (decision.kind === "let-go")
+    return {
+      mark: "stopped",
+      text: "Let go. Your access rules no longer let this be done.",
+      alert: false,
+    }
   if (decision.kind === "turned-down")
     return {
       mark: "stopped",
@@ -459,8 +464,7 @@ export function QueueView({
     setSelectedId(nextAfter(id))
   }
 
-  const canBatch =
-    passkeyEnrolled !== false && batchEligible(intents).length >= BATCH_MIN
+  const canBatch = passkeyEnrolled !== false && enoughToBatch(intents)
 
   const closeBatch = () => {
     setBatching(false)

@@ -21,7 +21,6 @@ import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import {
-  BATCH_MAX,
   BATCH_MIN,
   prepareBatch,
   signBatch,
@@ -34,12 +33,16 @@ import { whoAsked } from "@/lib/queue/acts"
 import {
   UNCONFIRMED_TEXT,
   aloneText,
-  batchEligible,
+  apartText,
+  batchable,
+  canJoin,
   itemName,
   itemText,
+  mostWith,
   refusalText,
   resultSummary,
   selectable,
+  togetherBy,
 } from "@/lib/queue/batch"
 import { buildCard, type CardView } from "@/lib/queue/card"
 import { NO_TODOS, settledNote, type ThingsTodos } from "@/lib/queue/todos"
@@ -60,7 +63,6 @@ type Phase =
       step: "done"
       items: Reviewed[]
       results: GateBatchDecisionResult["items"]
-      stopped?: { intentId: string; message: string }
     }
   | { step: "stopped"; message: string }
 
@@ -74,14 +76,15 @@ function Selection({
   intents: readonly PendingIntent[]
   now: Date
   todos: ThingsTodos
-  chosen: ReadonlySet<string>
+  chosen: readonly PendingIntent[]
   onToggle: (id: string, checked: boolean) => void
 }) {
   return (
     <ThingRows>
       {intents.map((intent) => {
-        const eligible = intent.batchEligible === true
-        const checked = chosen.has(intent.id)
+        const checked = chosen.includes(intent)
+        const joins = checked || canJoin(intent, chosen)
+        const alone = togetherBy(intent) === undefined
         const { title, detail } = pendingLabel(intent, now, todos)
         return (
           <li key={intent.id}>
@@ -91,9 +94,7 @@ function Selection({
                   <Checkbox
                     data-batch-item={intent.id}
                     checked={checked}
-                    disabled={
-                      !eligible || (!checked && chosen.size >= BATCH_MAX)
-                    }
+                    disabled={!joins}
                     onCheckedChange={(next) => onToggle(intent.id, next)}
                   />
                 }
@@ -101,9 +102,11 @@ function Selection({
                 detail={
                   <>
                     <span className="block">{detail}</span>
-                    {eligible ? null : (
-                      <span className="block">{aloneText(intent)}</span>
-                    )}
+                    {alone || (!joins && chosen.length < mostWith(chosen)) ? (
+                      <span className="block">
+                        {alone ? aloneText(intent) : apartText(intent)}
+                      </span>
+                    ) : null}
                   </>
                 }
               />
@@ -172,8 +175,9 @@ function ReviewedItem({
 }
 
 /**
- * Select, review, sign, results. The gate decides which proposals may be batched and checks each
- * one again when the signature arrives; either all are approved or none is.
+ * Select, review, approve, results. Steps that take a tap are approved with one tap, and others
+ * with one signature. The gate checks each again when the answer arrives; either all are approved
+ * or none is.
  */
 function QueueBatch({
   intents,
@@ -201,12 +205,11 @@ function QueueBatch({
   const facts = React.useMemo(() => ({ now, todos }), [now, todos])
   React.useEffect(() => () => controller.current?.abort(), [])
 
-  // Queue order, and only proposals that are still waiting and still eligible.
-  const chosenIds = intents
-    .filter((i) => i.batchEligible === true && selected.has(i.id))
-    .map((i) => i.id)
-  const chosen = new Set(chosenIds)
-  const eligibleCount = batchEligible(intents).length
+  // Queue order, and only proposals that are still waiting and may still go with others.
+  const chosen = batchable(intents).filter((intent) => selected.has(intent.id))
+  const chosenIds = chosen.map((intent) => intent.id)
+  const eligibleCount = batchable(intents).length
+  const most = mostWith(chosen)
 
   const toggle = (id: string, checked: boolean) => {
     setPhase({ step: "selecting" })
@@ -220,7 +223,7 @@ function QueueBatch({
 
   const selectAll = () => {
     setPhase({ step: "selecting" })
-    setSelected(new Set(selectable(intents, todos, BATCH_MAX)))
+    setSelected(new Set(selectable(intents, todos)))
   }
   const selectNone = () => {
     setPhase({ step: "selecting" })
@@ -265,7 +268,8 @@ function QueueBatch({
     setPhase({ step: "signing", items })
     // Not tied to the abort signal above: once sent, the reply is what says what happened.
     const prepared = items.map((item) => item.prepared)
-    const outcome = await (batchStrength(prepared) === "tap"
+    const strength = batchStrength(prepared)
+    const outcome = await (strength === "tap"
       ? tapBatch(prepared)
       : signBatch(prepared))
     switch (outcome.status) {
@@ -274,9 +278,6 @@ function QueueBatch({
           step: "done",
           items,
           results: outcome.result.items,
-          ...(outcome.stopped === undefined
-            ? {}
-            : { stopped: outcome.stopped }),
         })
       case "cancelled":
         return setPhase({ step: "reviewing", items, cancelled: true })
@@ -292,7 +293,8 @@ function QueueBatch({
           step: "stopped",
           message: refusalText(
             outcome.reason,
-            nameOf(items, todos, outcome.intentId)
+            nameOf(items, todos, outcome.intentId),
+            strength
           ),
         })
       case "unconfirmed":
@@ -323,11 +325,6 @@ function QueueBatch({
         >
           {summary.text}
         </OutcomeLine>
-        {phase.stopped === undefined ? null : (
-          <OutcomeLine role="alert">
-            {`Stopped at ${nameOf(phase.items, todos, phase.stopped.intentId) ?? "one"}: ${phase.stopped.message} The rest still wait.`}
-          </OutcomeLine>
-        )}
         <ThingRows>
           {phase.results.map(({ intentId, execution }) => (
             <li key={intentId} data-execution={execution ?? "approved"}>
@@ -436,10 +433,10 @@ function QueueBatch({
       <div className="flex flex-wrap items-center justify-between gap-x-3">
         <p role="status" className="text-sm text-muted-foreground">
           {chosenIds.length < BATCH_MIN
-            ? `Choose ${String(BATCH_MIN)} to ${String(BATCH_MAX)}`
+            ? `Choose ${String(BATCH_MIN)} or more`
             : `${String(chosenIds.length)} of ${String(eligibleCount)} selected`}
-          {eligibleCount > BATCH_MAX && chosenIds.length >= BATCH_MIN
-            ? ` · ${String(BATCH_MAX)} at a time`
+          {eligibleCount > most && chosenIds.length >= BATCH_MIN
+            ? ` · ${String(most)} at a time`
             : ""}
         </p>
         <div className="flex gap-1">

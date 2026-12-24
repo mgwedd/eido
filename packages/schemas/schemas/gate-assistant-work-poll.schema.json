@@ -126,7 +126,7 @@
                   "items": {
                     "type": "array",
                     "minItems": 1,
-                    "maxItems": 50,
+                    "maxItems": 20,
                     "items": {
                       "title": "GateAssistantLookTextsItem",
                       "type": "object",
@@ -163,7 +163,7 @@
     },
     "access": {
       "title": "GateAssistantWorkAccess",
-      "description": "The owner's access rules in force and their words for sensitive subjects (ADR 0023), sent with every answer so core can judge and summarise ahead of time only what some party could be given. Core keeps them in memory and decides nothing by them: each job and the gate carry the rules that count.",
+      "description": "The owner's access rules in force and their words for sensitive subjects (ADR 0023), sent with every answer so core can judge and summarise ahead of time only what some party could be given. Core keeps them in memory and opens nothing by them: each job and the gate carry the rules that count. An area they close it does not look in at all.",
       "type": "object",
       "properties": {
         "layers": {
