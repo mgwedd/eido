@@ -31,6 +31,7 @@ export default defineConfig({
         "audit-review/test-support.ts", // the fixture builder for the audit review tests
         "audit-review/bin.ts", // entry point: hands process.argv and the console to main()
         "stack/facts/test-support.ts", // the fake Mac for the doctor tests
+        "zsh.test-support.ts", // whether this machine runs the tests that need zsh
         "stack/test-support.ts", // the fake machine for the stack CLI and supervisor tests
         "llama/test-support.ts", // the fake machine for the llama CLI and supervisor tests
         "backup/bin.ts", // entry point: hands process.argv, the restic binary and the clock to main()
