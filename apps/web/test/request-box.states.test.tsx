@@ -58,20 +58,20 @@ describeStates("What a request came to, designed states", [
     render: () => render(done({ status: "model_down" })),
     role: "alert",
     message:
-      "The local model is not responding. Check the Mac. Nothing was proposed.",
+      "The AI model is not answering. Check the Mac. Nothing was proposed.",
   },
   {
     state: "this hour's requests are used up",
     render: () => render(done({ status: "limited" })),
     role: "alert",
     message:
-      "Eido has taken all the requests it can this hour. Nothing was proposed. Try again later.",
+      "Too many requests this hour. Nothing was proposed. Try again later.",
   },
   {
     state: "proposed one action",
     render: () => render(done({ status: "answered", response: proposedOne })),
     role: "status",
-    message: "1 sent for your approval",
+    message: "Email · SendSent for your approvalDetails",
   },
   {
     state: "proposed one action, its row",
@@ -85,28 +85,28 @@ describeStates("What a request came to, designed states", [
     render: () =>
       render(done({ status: "answered", response: needsConnectorReply })),
     role: "status",
-    message: "Which mail account should this email use?",
+    message: "Which mail account?",
   },
   {
     state: "needs an Apple calendar",
     render: () =>
       render(done({ status: "answered", response: needsCalendarReply })),
     role: "status",
-    message: "Which calendar should this event go on?",
+    message: "Which calendar?",
   },
   {
     state: "needs an Apple reminders list",
     render: () =>
       render(done({ status: "answered", response: needsReminderListReply })),
     role: "status",
-    message: "Which reminders list should this reminder go in?",
+    message: "Which reminders list?",
   },
   {
     state: "needs a Things list",
     render: () =>
       render(done({ status: "answered", response: needsThingsListReply })),
     role: "status",
-    message: "Which Things list should this to-do go in?",
+    message: "Which Things list?",
   },
   {
     state: "asked to choose with nothing to choose from",
@@ -124,26 +124,26 @@ describeStates("What a request came to, designed states", [
     role: "status",
     selector: "li",
     message:
-      "Email · SendEido couldn't tell which mail connector to use for this email.Details",
+      "Email · Sendeido couldn't tell which mail account to use.Details",
   },
   {
     state: "empty",
     render: () => render(done({ status: "answered", response: emptyReply })),
     role: "status",
-    message: "Nothing to do. Eido found no action in that request.",
+    message: "eido found nothing to do in that.",
   },
   {
     state: "rejected",
     render: () => render(done({ status: "answered", response: rejectedReply })),
     role: "alert",
-    message: "Eido couldn't turn that into an action. Try rewording it.",
+    message: "eido couldn't turn that into an action. Say it another way.",
   },
   {
     state: "refused",
     render: () => render(done({ status: "answered", response: refusedReply })),
     role: "alert",
     message:
-      "That request is too long for Eido to read. Shorten it and try again.",
+      "That request is too long to read. Shorten it.",
   },
   {
     state: "error",
@@ -155,6 +155,6 @@ describeStates("What a request came to, designed states", [
     state: "gate unreachable",
     render: () => render(done({ status: "unreachable" })),
     role: "alert",
-    message: "Can't reach Eido on the Mac. Nothing was proposed.",
+    message: "Can't reach eido on the Mac. Nothing was proposed.",
   },
 ])

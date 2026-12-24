@@ -31,7 +31,7 @@ const stored = [
 describeStates("Ask threads designed states", [
   {
     state: "loading the conversation",
-    selector: '[role="status"][aria-label="Loading conversation"]',
+    selector: '[role="status"][aria-label="Loading the chat"]',
     render: () => render(rental, { status: "loading" }),
     role: "status",
     message: null,
@@ -40,7 +40,7 @@ describeStates("Ask threads designed states", [
     state: "conversation failed to load",
     render: () => render(rental, { status: "error" }),
     role: "alert",
-    message: "Couldn't load this conversation. Try again.Retry",
+    message: "Couldn't load this chat.Retry",
   },
   {
     state: "main thread, nothing asked yet",
@@ -58,6 +58,6 @@ describeStates("Ask threads designed states", [
     state: "archived thread with history",
     render: () => render(archived, { status: "ready", turns: stored }),
     role: "status",
-    message: "This thread is archived and read-only.",
+    message: "Archived. You can read this chat, not add to it.",
   },
 ])

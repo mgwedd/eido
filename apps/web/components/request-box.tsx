@@ -95,8 +95,8 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
  */
 export function refusedMessage(reason: string | undefined): string {
   return reason === "prompt_too_large"
-    ? "That request is too long for Eido to read. Shorten it and try again."
-    : "Eido couldn't work on that request. Try again."
+    ? "That request is too long to read. Shorten it."
+    : "eido couldn't work on that. Try again."
 }
 
 type PickOption = { value: string; label: string }
@@ -138,23 +138,23 @@ function ChoiceSuggestions({
 const LIST_CHOICES = {
   apple_calendar: {
     name: "Choose an Apple calendar",
-    question: "Which calendar should this event go on?",
+    question: "Which calendar?",
     pick: (value: string): ProposalPicks => ({ appleCalendar: value }),
   },
   apple_reminder_list: {
     name: "Choose an Apple reminders list",
-    question: "Which reminders list should this reminder go in?",
+    question: "Which reminders list?",
     pick: (value: string): ProposalPicks => ({ appleReminderList: value }),
   },
   things_list: {
     name: "Choose a Things list",
-    question: "Which Things list should this to-do go in?",
+    question: "Which Things list?",
     pick: (value: string): ProposalPicks => ({ thingsList: value }),
   },
 } as const
 
 /**
- * Whether the request came to nothing though Eido can be reached: the model is down, gave no usable
+ * Whether the request came to nothing though eido can be reached: the model is down, gave no usable
  * reply or found nothing to do. The owner's words can still be kept as a to-do.
  */
 function canKeepAsTodo(outcome: RequestOutcome): boolean {
@@ -206,7 +206,7 @@ function OutcomeBody({
   if (outcome.status === "unreachable")
     return (
       <OutcomeLine role="alert" icon={<TriangleAlert />}>
-        Can&apos;t reach Eido on the Mac. Nothing was proposed.
+        Can&apos;t reach eido on the Mac. Nothing was proposed.
       </OutcomeLine>
     )
   if (outcome.status === "model_down")
@@ -218,8 +218,7 @@ function OutcomeBody({
   if (outcome.status === "limited")
     return (
       <OutcomeLine role="alert" icon={<TriangleAlert />}>
-        Eido has taken all the requests it can this hour. Nothing was proposed.
-        Try again later.
+        Too many requests this hour. Nothing was proposed. Try again later.
       </OutcomeLine>
     )
   if (outcome.status === "error")
@@ -233,27 +232,34 @@ function OutcomeBody({
     case "proposed":
       return (
         <section aria-label="Proposals">
-          <Trace>
-            <OutcomeLine role="status" icon={<CircleCheck />}>
-              <span className="text-foreground">
-                {proposedMessage(response.intents)}
-              </span>
-            </OutcomeLine>
-            <IntentList intents={response.intents} />
-          </Trace>
+          {/* One action says what became of it itself. */}
+          {response.intents.length === 1 ? (
+            <div role="status">
+              <IntentList intents={response.intents} />
+            </div>
+          ) : (
+            <Trace>
+              <OutcomeLine role="status" icon={<CircleCheck />}>
+                <span className="text-foreground">
+                  {proposedMessage(response.intents)}
+                </span>
+              </OutcomeLine>
+              <IntentList intents={response.intents} />
+            </Trace>
+          )}
         </section>
       )
     case "empty":
       return (
         <OutcomeLine role="status" icon={<Info />}>
-          Nothing to do. Eido found no action in that request.
+          eido found nothing to do in that.
         </OutcomeLine>
       )
     case "needs_connector":
       return (
         <ChoiceSuggestions
           name="Choose a mail connector"
-          question="Which mail account should this email use?"
+          question="Which mail account?"
           options={(response.connectors ?? []).map((choice) => ({
             value: choice.connector,
             label: choice.label,
@@ -281,7 +287,7 @@ function OutcomeBody({
     case "rejected":
       return (
         <OutcomeLine role="alert" icon={<TriangleAlert />}>
-          Eido couldn&apos;t turn that into an action. Try rewording it.
+          eido couldn&apos;t turn that into an action. Say it another way.
         </OutcomeLine>
       )
     case "refused":

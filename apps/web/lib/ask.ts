@@ -18,8 +18,7 @@ import { MAIN_THREAD_ID } from "@/lib/ask-threads"
 import { isInjectionSuspected } from "@/lib/injection"
 
 /** Why a question or a request got no answer when core said the model failed, and where to look. */
-export const MODEL_DOWN_TEXT =
-  "The local model is not responding. Check the Mac."
+export const MODEL_DOWN_TEXT = "The AI model is not answering. Check the Mac."
 
 /** A turn in flight, one that failed, or one whose connection dropped. */
 export type PendingAsk =
