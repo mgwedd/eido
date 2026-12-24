@@ -36,7 +36,10 @@ function MacSetting({ action }: { action: Of<"mac"> }) {
         <span className="text-xs text-muted-foreground">
           {["System Settings on the Mac", ...PANE[action.pane]].join(" › ")}
         </span>
-        <span className="text-sm break-words">{action.where}</span>
+        {/* Some panes are one switch, named like the pane itself. */}
+        {PANE[action.pane].at(-1) === action.where ? null : (
+          <span className="text-sm break-words">{action.where}</span>
+        )}
       </div>
     </div>
   )

@@ -89,6 +89,10 @@ test("Later is kept on the Mac and the next step comes; Back returns to it", asy
   expect(heading()).toEqual(["Do phone"])
   await card.press("Back")
   expect(heading()).toEqual(["Four steps left"])
+  // What eido does not need waits behind one press while something is left.
+  expect(card.button("Set up Example calendar, Off")).toBeUndefined()
+  await card.press("1 more you could use")
+  expect(card.button("Set up Example calendar, Off")).toBeDefined()
   await card.press("Continue")
   expect(heading()).toEqual(["Do phone"])
 })
@@ -334,15 +338,9 @@ test("when all is set the list offers what is part on or off, and folds what is 
   })
   expect(heading()).toEqual(["All set"])
   expect(
-    card
-      .all('[aria-label="Not on yet"] li button[aria-label]')
-      .map((b) => b.getAttribute("aria-label"))
-  ).toEqual([
-    "About Example mail",
-    "Continue Example mail, 1 of 2",
-    "About Example calendar",
-    "Turn on Example calendar, Off",
-  ])
+    card.all('[aria-label="Not done yet"] li').map((li) => li.textContent)
+  ).toEqual(["Example mailWhat mail is for.1 of 2"])
+  expect(card.button("Set up Example calendar, Off")).toBeDefined()
   expect(card.box().querySelector('[aria-label="On"]')).toBeNull()
   await card.press("1 on")
   expect(card.box().querySelector('[aria-label="On"]')?.textContent).toContain(
@@ -352,7 +350,7 @@ test("when all is set the list offers what is part on or off, and folds what is 
   expect(health?.textContent).toBe("One thing needs a look")
   expect(health?.getAttribute("href")).toBe("/?open=health")
 
-  await card.press("Continue Example mail, 1 of 2")
+  await card.press("Set up Example mail, 1 of 2")
   expect(heading()).toEqual(["Do connect"])
 })
 
@@ -413,4 +411,18 @@ test("when nothing answers it names the command, keeps asking, and opens when it
   table["/setup"] = json(fresh)
   await card.pass(4_000)
   expect(heading()).toEqual(["Do phone"])
+})
+
+test("a pane that is one switch is named once", async () => {
+  await open({
+    "/setup": json(
+      only({
+        kind: "mac",
+        label: "Open FileVault settings",
+        pane: "filevault",
+        where: "FileVault",
+      })
+    ),
+  })
+  expect(card.text().match(/FileVault/g)).toHaveLength(2)
 })

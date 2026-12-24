@@ -23,7 +23,7 @@ export const PART_NAME: Record<Part["name"], string> = {
   gate: "Approvals and sign-in",
   web: "This app",
   core: "Mail, calendar and files",
-  llama: "AI model",
+  llama: "AI on this Mac",
 }
 
 const ORDER = ["gate", "web", "core", "llama"] as const

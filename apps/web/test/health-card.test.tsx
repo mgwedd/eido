@@ -125,7 +125,7 @@ test("parts are named by what they do; only two can be stopped", async () => {
     "Approvals and sign-inRunning",
     "This appRunning",
     "Mail, calendar and filesRunningRestartStop",
-    "AI modelRunningRestartStop",
+    "AI on this MacRunningRestartStop",
   ])
 })
 
@@ -145,11 +145,11 @@ test("restart acts on that part alone and follows it until it runs", async () =>
   await card.press("Restart Mail, calendar and files")
   expect(gate.posted("/admin/stack/restart")).toEqual([{ names: ["core"] }])
   expect(card.text()).toContain("Mail, calendar and files is starting")
-  expect(card.button("Stop AI model")?.disabled).toBe(true)
+  expect(card.button("Stop AI on this Mac")?.disabled).toBe(true)
   table["/admin/stack"] = json(parts())
   await card.pass(2_000)
   expect(card.text()).toContain("All parts are running")
-  expect(card.button("Stop AI model")?.disabled).toBe(false)
+  expect(card.button("Stop AI on this Mac")?.disabled).toBe(false)
 })
 
 test("a stopped part opens the list, says why, and offers Start; a refusal is told", async () => {

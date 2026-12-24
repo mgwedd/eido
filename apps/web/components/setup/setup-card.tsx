@@ -203,7 +203,7 @@ function FeatureRow({
         <Button
           variant="ghost"
           onClick={() => onOpen(feature.id)}
-          aria-label={`${feature.state === "off" ? "Turn on" : "Continue"} ${feature.title}, ${state}`}
+          aria-label={`Set up ${feature.title}, ${state}`}
           className="-mr-2 h-11 px-2 font-normal text-muted-foreground tabular-nums"
         >
           {state}
@@ -250,11 +250,18 @@ function Overview({
 }) {
   const left = forPerson(setup).length
   const wrong = sortProblems(setup).wrong.length
-  const rest = [
-    ...setup.features.filter(({ state }) => state === "part"),
-    ...setup.features.filter(({ state }) => state === "off"),
-  ]
   const on = setup.features.filter(({ state }) => state === "on")
+  const begun = setup.features.filter(
+    ({ state, needed }) => state === "part" || (state === "off" && needed)
+  )
+  const could = setup.features.filter(
+    ({ state, needed }) => state === "off" && !needed
+  )
+  // What is left to do comes first; what could be turned on waits until it is done.
+  const folded = size === "card" && left > 0
+  const offer = (
+    <FeatureList features={could} label="Not in use" onOpen={onOpen} />
+  )
   const works = <FeatureList features={on} label="On" onOpen={onOpen} />
   return (
     <div className="flex flex-col gap-4">
@@ -280,13 +287,20 @@ function Overview({
           <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
         </Link>
       )}
-      {rest.length === 0 ? null : (
-        <FeatureList features={rest} label="Not on yet" onOpen={onOpen} />
+      {begun.length === 0 ? null : (
+        <FeatureList features={begun} label="Not done yet" onOpen={onOpen} />
       )}
-      {on.length === 0 ? null : size === "full" || rest.length === 0 ? (
-        works
+      {could.length === 0 ? null : folded ? (
+        <Fold title={`${String(could.length)} more you could use`}>
+          {offer}
+        </Fold>
       ) : (
+        offer
+      )}
+      {on.length === 0 ? null : size === "card" ? (
         <Fold title={`${String(on.length)} on`}>{works}</Fold>
+      ) : (
+        works
       )}
     </div>
   )
