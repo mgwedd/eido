@@ -15,6 +15,7 @@ import {
   ItemContent,
   ItemTitle,
 } from "@eido/ui/components/item"
+import { AlertsStoppedLine } from "@/components/alerts-stopped-line"
 import { NeedsYouSkeleton } from "@/components/skeletons"
 import {
   ConnectorNoticeLine,
@@ -609,6 +610,7 @@ function TodayView() {
               todos={todos}
             />
             <ConnectorNoticeLine state={connectorsState} now={loadedAt} />
+            <AlertsStoppedLine />
           </div>
           <div className="order-3">
             <ConnectorsCard
