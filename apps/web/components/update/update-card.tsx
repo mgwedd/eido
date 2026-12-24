@@ -3,9 +3,15 @@
 import { KeyRound } from "lucide-react"
 import * as React from "react"
 
-import type { StackUpdate } from "@eido/schemas"
+import {
+  blockedProblem,
+  lastUpdateProblem,
+  type GateSetup,
+  type StackUpdate,
+} from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { InfoTip } from "@/components/info-tip"
+import { ActionButton } from "@/components/setup/action-button"
 import {
   CardFailed,
   CardLoading,
@@ -13,7 +19,6 @@ import {
 } from "@/components/setup/card-state"
 import { Fold } from "@/components/setup/fold"
 import { Dot, Headline, StepLine, type Mark } from "@/components/setup/marks"
-import { TerminalCommand } from "@/components/setup/terminal-command"
 import { useLate } from "@/hooks/use-live"
 import { useUpdate } from "@/hooks/use-update"
 import { formatDateTime } from "@/lib/connectors"
@@ -23,15 +28,12 @@ import {
   approveUpdate,
   lookForUpdate,
   type ApproveOutcome,
-  type Blocked,
   type UpdateLast,
   type UpdateNews,
   type UpdateOffer,
 } from "@/lib/update/update"
 import { endingOf, LONG_AWAY_MS, type Watch } from "@/lib/update/watch"
 import {
-  BLOCKED,
-  endingWords,
   LOOK_PROBLEM,
   newsGroups,
   PHASE_WORDS,
@@ -40,6 +42,7 @@ import {
 } from "@/lib/update/words"
 
 type Size = ThingProps["size"]
+type Problem = GateSetup["problems"][number]
 
 function NewsList({ news, size }: { news: readonly UpdateNews[]; size: Size }) {
   return (
@@ -134,45 +137,61 @@ function Following({
   )
 }
 
-const ENDING_MARK: Record<UpdateLast["result"], Mark> = {
-  installed: "so",
-  went_back: "so",
-  nothing_changed: "so",
-  stuck: "stopped",
-}
+/** The next step of a problem, unless that step is to open the card the person is looking at. */
+const elsewhere = (fix: Problem["fix"]): Problem["fix"] =>
+  fix?.kind === "open" && fix.thing === "update" ? undefined : fix
 
-function Ending({ last, size }: { last: UpdateLast; size: Size }) {
-  const { says, why, next } = endingWords(last)
+function Ending({
+  last,
+  size,
+  onAsked,
+}: {
+  last: UpdateLast
+  size: Size
+  onAsked: () => void
+}) {
+  const problem = lastUpdateProblem(last)
+  const fix = elsewhere(problem?.fix)
   return (
     <div className="flex flex-col gap-3">
       <div role="status" className="flex flex-col gap-1">
-        <Headline mark={ENDING_MARK[last.result]}>{says}</Headline>
-        {why === undefined ? null : (
-          <p className="text-sm text-muted-foreground">{why}</p>
+        <Headline mark={last.result === "stuck" ? "stopped" : "so"}>
+          {problem?.says ?? "eido is updated"}
+        </Headline>
+        {problem?.means === undefined ? null : (
+          <p className="text-sm text-muted-foreground">{problem.means}</p>
         )}
       </div>
-      {next === undefined ? null : (
-        <TerminalCommand label={next} command="pnpm stack:doctor" />
+      {fix === undefined ? null : (
+        <ActionButton action={fix} onDone={onAsked} />
       )}
-      {last.result === "installed" ? (
-        <News news={last.news} size={size} />
-      ) : null}
+      <News news={last.news} size={size} />
     </div>
   )
 }
 
-function BlockedNote({ blocked }: { blocked: Blocked }) {
-  const { says, next, command } = BLOCKED[blocked]
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="flex items-baseline gap-2.5 text-sm">
-        <Dot mark="waits" />
-        {says}
-      </p>
-      {command === undefined ? (
-        <p className="text-sm">{next}</p>
-      ) : (
-        <TerminalCommand label={next} command={command} />
+/** Why eido cannot install by itself, and what to do about it. */
+function BlockedNote({
+  blocked,
+  onAsked,
+}: {
+  blocked: NonNullable<StackUpdate["blocked"]>
+  onAsked: () => void
+}) {
+  const problem = blockedProblem(blocked)
+  return problem === undefined ? null : (
+    <div data-region="blocked" className="flex flex-col gap-3 text-sm">
+      <div className="flex flex-col gap-1">
+        <p className="flex items-baseline gap-2.5">
+          <Dot mark="waits" />
+          {problem.says}
+        </p>
+        {problem.means === undefined ? null : (
+          <p className="pl-5 text-muted-foreground">{problem.means}</p>
+        )}
+      </div>
+      {problem.fix === undefined ? null : (
+        <ActionButton action={problem.fix} onDone={onAsked} />
       )}
     </div>
   )
@@ -316,7 +335,7 @@ function Standing({
   quiet: boolean
   onLook: () => Promise<string | null>
   onSigned: () => void
-  /** The offer on screen is not the Mac's any more. */
+  /** What is on screen may not be so any more: ask the Mac again. */
   onStale: () => void
 }) {
   const { offer, blocked } = update
@@ -378,14 +397,16 @@ function Standing({
       </div>
       {offer === undefined ? (
         <>
-          {blocked === undefined ? null : <BlockedNote blocked={blocked} />}
+          {blocked === undefined ? null : (
+            <BlockedNote blocked={blocked} onAsked={onStale} />
+          )}
           {lookButton(update.lookedAt === undefined && !quiet)}
         </>
       ) : (
         <Offer offer={offer} size={size}>
           {blocked !== undefined ? (
             <>
-              <BlockedNote blocked={blocked} />
+              <BlockedNote blocked={blocked} onAsked={onStale} />
               {lookButton(false)}
             </>
           ) : ranOut ? (
@@ -450,7 +471,9 @@ export default function UpdateCard({ size }: ThingProps) {
   const ending = endingOf(watch, update)
   return (
     <div className="@container flex flex-col gap-4">
-      {ending === undefined ? null : <Ending last={ending} size={size} />}
+      {ending === undefined ? null : (
+        <Ending last={ending} size={size} onAsked={refresh} />
+      )}
       {ending?.result === "stuck" ? null : (
         <div className={ending === undefined ? "" : "border-t pt-4"}>
           <Standing

@@ -45,16 +45,16 @@ export function takeAnswer(
   return { watch, reload: false }
 }
 
-/** How the last update ended, while that is worth showing. */
+/**
+ * How the last update ended, while that is worth showing: until this visit is over, and one that is
+ * stuck for as long as it is.
+ */
 export function endingOf(
   watch: Watch,
   update: StackUpdate
 ): UpdateLast | undefined {
   if (watch.kind === "ended") return watch.last
-  const { last } = update
-  return last?.result === "went_back" || last?.result === "stuck"
-    ? last
-    : undefined
+  return update.last?.result === "stuck" ? update.last : undefined
 }
 
 /** Reads soon after the last one at first, and at least every 10 s while eido is away. */

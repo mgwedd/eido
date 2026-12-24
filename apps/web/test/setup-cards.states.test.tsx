@@ -163,7 +163,7 @@ const blocked = (
     updating({ blocked: reason }),
     message,
     {
-      selector: "p:has(> [data-mark=waits])",
+      selector: "[data-region=blocked] p",
     }
   )
 const ended = (
@@ -178,9 +178,10 @@ const ended = (
     message
   )
 const WENT_BACK =
-  "The update did not work, so eido went back. Nothing was lost."
-const NOTHING = "The update stopped early. Nothing changed."
-const STUCK = "The update did not finish, and eido could not go back by itself."
+  "The last update did not work, so eido went back to the version before it.Nothing was lost."
+const NOTHING = "The last update stopped before it changed anything."
+const STUCK =
+  "The last update did not finish, and eido could not go back by itself.Your data is safe, and there is a copy from before the update."
 
 describeStates("UpdateCard", [
   {
@@ -240,22 +241,19 @@ describeStates("UpdateCard", [
   ),
   blocked(
     "split_plane",
-    "eido runs under its own user on this Mac, so it cannot replace itself."
+    "This Mac runs eido under accounts of its own, so updates go in through Terminal."
   ),
   blocked(
     "no_login_agent",
-    "eido does not start by itself on this Mac yet, so it could not come back after an update."
+    "eido can update itself once it starts when you log in."
   ),
-  blocked("no_running_version", "eido cannot tell which version it is."),
+  blocked("no_running_version", "eido does not know which version is running."),
+  blocked("newer_node_needed", "The next eido needs a newer Node on this Mac."),
+  blocked("disk_full", "There is too little room on the disk for an update."),
   blocked(
-    "newer_node_needed",
-    "The new version needs a newer Node.js than this Mac has."
+    "unsupported",
+    "On this kind of computer updates go in through Terminal."
   ),
-  blocked(
-    "disk_full",
-    "The Mac has less than 6 GB free, which an update needs."
-  ),
-  blocked("unsupported", "eido cannot update itself on this computer."),
   ...(
     [
       ["getting", "Getting the new version"],
@@ -274,39 +272,28 @@ describeStates("UpdateCard", [
       message
     )
   ),
-  ended("installed", undefined, "eido is updated."),
+  ended("installed", undefined, "eido is updated"),
   ended(
     "nothing_changed",
     "download_failed",
-    `${NOTHING}The new version could not be downloaded.`
+    `${NOTHING} It could not be downloaded.`
   ),
   ended(
     "nothing_changed",
     "build_failed",
-    `${NOTHING}The new version could not be built on this Mac.`
+    `${NOTHING} It could not be built on this Mac.`
   ),
-  ended("nothing_changed", "disk_full", `${NOTHING}The Mac ran out of space.`),
   ended(
     "went_back",
     "did_not_start",
-    `${WENT_BACK}The new version did not start.`
+    `${WENT_BACK} The new version did not start.`
   ),
-  ended(
-    "went_back",
-    "mac_restarted",
-    `${WENT_BACK}The Mac restarted or slept in the middle.`
-  ),
-  ended(
-    "went_back",
-    "did_not_answer",
-    `${WENT_BACK}The new version started but did not answer.`
-  ),
+  ended("went_back", undefined, `${WENT_BACK} eido does not know why.`),
   ended(
     "stuck",
-    "database_failed",
-    `${STUCK}The new version could not read your data.`
+    "did_not_answer",
+    `${STUCK} The new version started and did not answer.`
   ),
-  ended("stuck", "unknown", `${STUCK}The reason is not known.`),
   state("the gate is away", updateCard, { "/update": offline }, AWAY, alert),
   state(
     "the part that runs eido is away",

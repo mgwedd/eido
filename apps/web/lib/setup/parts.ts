@@ -2,8 +2,8 @@ import {
   validateGateAdminStack,
   validateStackJobStatus,
   type GateAdminStack,
+  type StackJobStatus,
 } from "@eido/schemas"
-import type { StackProcess, StackVerb } from "@/lib/admin/status"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 import { callElevated, type ElevatedResult } from "@/lib/owner-settings"
 
@@ -11,12 +11,15 @@ import { callElevated, type ElevatedResult } from "@/lib/owner-settings"
 // supervisor controls can be started and stopped: stopping the gate or the web server would take
 // away the page the button is on.
 
+export type Part = StackJobStatus["processes"][number]
+export type PartVerb = "start" | "stop" | "restart"
+
 export const loadParts = (
   signal: AbortSignal
 ): Promise<GateOutcome<GateAdminStack>> =>
   callGate("/admin/stack", validateGateAdminStack, { signal })
 
-export const PART_NAME: Record<StackProcess["name"], string> = {
+export const PART_NAME: Record<Part["name"], string> = {
   gate: "Approvals and sign-in",
   web: "This app",
   core: "Mail, calendar and files",
@@ -25,29 +28,29 @@ export const PART_NAME: Record<StackProcess["name"], string> = {
 
 const ORDER = ["gate", "web", "core", "llama"] as const
 
-export const inOrder = (processes: readonly StackProcess[]): StackProcess[] =>
+export const inOrder = (processes: readonly Part[]): Part[] =>
   ORDER.flatMap((name) => processes.filter((part) => part.name === name))
 
-export const moving = (part: StackProcess): boolean =>
+export const moving = (part: Part): boolean =>
   part.state === "starting" || part.state === "stopping"
 
 /** What can be asked of a part as it is now. */
-export function verbsFor(part: StackProcess): readonly StackVerb[] {
+export function verbsFor(part: Part): readonly PartVerb[] {
   if (!part.controllable) return []
   if (part.state === "running") return ["restart", "stop"]
   return part.state === "stopped" ? ["start"] : []
 }
 
 export const askPart = (
-  verb: StackVerb,
-  name: StackProcess["name"]
+  verb: PartVerb,
+  name: Part["name"]
 ): Promise<ElevatedResult<unknown>> =>
   callElevated(`/admin/stack/${verb}`, validateStackJobStatus, {
     names: [name],
   })
 
 /** "All parts run", or how many do not. */
-export function partsLine(processes: readonly StackProcess[]): string {
+export function partsLine(processes: readonly Part[]): string {
   const away = processes.filter(({ state }) => state !== "running")
   const [only] = away
   if (only === undefined) return "All parts are running"

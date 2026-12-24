@@ -10,7 +10,6 @@ export type UpdateOffer = NonNullable<StackUpdate["offer"]>
 export type UpdateRun = NonNullable<StackUpdate["run"]>
 export type UpdateLast = NonNullable<StackUpdate["last"]>
 export type UpdateNews = UpdateOffer["news"][number]
-export type Blocked = NonNullable<StackUpdate["blocked"]>
 
 export const loadUpdate = (
   signal: AbortSignal

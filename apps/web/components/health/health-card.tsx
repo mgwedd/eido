@@ -19,7 +19,6 @@ import {
 } from "@/components/setup/card-state"
 import { Dot, Headline, type Mark } from "@/components/setup/marks"
 import { gentle, useLive, type Live } from "@/hooks/use-live"
-import type { StackProcess, StackVerb } from "@/lib/admin/status"
 import { formatDateTime } from "@/lib/connectors"
 import {
   askPart,
@@ -29,6 +28,8 @@ import {
   PART_NAME,
   partsLine,
   verbsFor,
+  type Part,
+  type PartVerb,
 } from "@/lib/setup/parts"
 import { loadSetup, sortProblems, type SetupProblem } from "@/lib/setup/setup"
 import type { ThingProps } from "@/lib/setup/thing"
@@ -140,21 +141,21 @@ function Section({
   )
 }
 
-const PART_MARK: Record<StackProcess["state"], Mark> = {
+const PART_MARK: Record<Part["state"], Mark> = {
   running: "so",
   starting: "busy",
   stopping: "busy",
   stopped: "stopped",
   unavailable: "stopped",
 }
-const PART_STATE: Record<StackProcess["state"], string> = {
+const PART_STATE: Record<Part["state"], string> = {
   running: "Running",
   starting: "Starting…",
   stopping: "Stopping…",
   stopped: "Stopped",
   unavailable: "Not running",
 }
-const VERB: Record<StackVerb, string> = {
+const VERB: Record<PartVerb, string> = {
   start: "Start",
   stop: "Stop",
   restart: "Restart",
@@ -165,9 +166,9 @@ function PartRow({
   busy,
   onAsk,
 }: {
-  part: StackProcess
+  part: Part
   busy: boolean
-  onAsk: (verb: StackVerb, name: StackProcess["name"]) => void
+  onAsk: (verb: PartVerb, name: Part["name"]) => void
 }) {
   const verbs = verbsFor(part)
   return (
@@ -219,7 +220,7 @@ function Parts({
   const processes = inOrder(live.value.jobs.processes)
   if (processes.length === 0) return null
 
-  async function ask(verb: StackVerb, name: StackProcess["name"]) {
+  async function ask(verb: PartVerb, name: Part["name"]) {
     setBusy(true)
     setProblem(null)
     const outcome = await askPart(verb, name)

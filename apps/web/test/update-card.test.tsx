@@ -336,7 +336,7 @@ test("an update that went back is told on this page, and marked as seen once sho
   )
   await card.pass(2_000)
   expect(status()).toBe(
-    "The update did not work, so eido went back. Nothing was lost.The new version did not start."
+    "The last update did not work, so eido went back to the version before it.Nothing was lost. The new version did not start."
   )
   expect(replace).not.toHaveBeenCalled()
   expect(gate.posted("/update/seen")).toEqual([{}])
@@ -368,9 +368,44 @@ test("the new version says what is new, and stays on screen once it is seen", as
     return Response.json({})
   }
   const gate = await open(table)
-  expect(status()).toBe("eido is updated.")
+  expect(status()).toBe("eido is updated")
   expect(card.text()).toContain("Batches")
   await card.press("Look for updates")
   expect(gate.posted("/update/seen")).toEqual([{}])
-  expect(status()).toBe("eido is updated.")
+  expect(status()).toBe("eido is updated")
+})
+
+test("an update that is stuck keeps its card until it is not, with the one command", async () => {
+  await open({
+    "/update": json(
+      update({ last: last({ result: "stuck", why: "disk_full", seen: true }) })
+    ),
+  })
+  expect(status()).toContain("could not go back by itself")
+  expect(card.all("code").map((c) => c.textContent)).toEqual([
+    "pnpm stack:update",
+  ])
+  expect(card.all("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+    "Copy the command",
+  ])
+})
+
+test("an update that went back is not told again once it was seen", async () => {
+  const gate = await open({
+    "/update": json(
+      update({
+        last: last({ result: "went_back", why: "did_not_start", seen: true }),
+      })
+    ),
+  })
+  expect(status()).toBe("")
+  expect(gate.posted("/update/seen")).toEqual([])
+})
+
+test("when eido cannot install by itself, the offer shows what to do in place of the passkey", async () => {
+  await open({ "/update": json({ ...offered(), blocked: "disk_full" }) })
+  expect(card.text()).toContain("Batches")
+  expect(card.button("Install with passkey")).toBeUndefined()
+  expect(card.button("Remove old versions of eido")).toBeDefined()
+  expect(card.button("Look again")).toBeDefined()
 })
