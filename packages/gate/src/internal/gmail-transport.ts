@@ -11,7 +11,7 @@ import {
 } from "./gmail-writers"
 import type { ConnectorProbe } from "./connector-connect"
 import { recordConnectorAccountEmail } from "./connector-health"
-import { takeDailyRequest } from "./connector-quota"
+import { nextLocalMidnight, takeDailyRequest } from "./connector-quota"
 import { getPinnedManifest } from "./connectors"
 import {
   MAX_INLINE_WAIT_MS,
@@ -37,12 +37,12 @@ import type { Vault } from "./vault/vault"
 // archive) it reads each message's labels, which batchModify's empty answer cannot give (#223),
 // and reports them in the result so the writer can build the undo.
 
-/** Pinned shape of the one read this transport makes: users.messages.get, labels only. */
-const MESSAGE_PATH_PATTERN = "/gmail/v1/users/me/messages/{id}"
+/** Pinned shape of the read of one message: users.messages.get. */
+export const GMAIL_MESSAGE_PATH = "/gmail/v1/users/me/messages/{id}"
 const PROFILE_PATH_PATTERN = "/gmail/v1/users/me/profile"
 const UNREAD = "UNREAD"
 
-type Options = {
+export type GmailCallOptions = {
   db: DatabaseSync
   vault: Vault
   fetch?: typeof fetch
@@ -56,8 +56,72 @@ type Options = {
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms))
 
+type Options = GmailCallOptions
+
+/** A Gmail call that did not end well, with what the caller needs to tell a pause from a refusal. */
+export class GmailCallError extends Error {
+  override readonly name = "GmailCallError"
+  /** The HTTP status, or undefined when the connector's daily budget kept the call here. */
+  readonly status: number | undefined
+  /** Gmail or the budget asked for a pause. */
+  readonly rateLimited: boolean
+  /** How long that pause is, when known. */
+  readonly retryAfterMs: number | undefined
+  // Plain fields, not parameter properties: Node runs this file with type stripping only.
+  constructor(
+    message: string,
+    status: number | undefined,
+    pause?: { retryAfterMs: number | undefined }
+  ) {
+    super(message)
+    this.status = status
+    this.rateLimited = pause !== undefined
+    this.retryAfterMs = pause?.retryAfterMs
+  }
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** A Gmail route as the manifest pins it: on a read, or on the write that runs an intent kind. */
+export type GmailRoute = { pathPattern: string } & (
+  { method: "GET" } | { method: "POST"; intentKind: string }
+)
+
+/**
+ * The URL of a route the connector's pinned manifest declares, with `id` in its `{id}`. An unpinned
+ * or disabled connector has no route: undefined.
+ */
+export function pinnedGmailUrl(
+  db: DatabaseSync,
+  connector: string,
+  wanted: GmailRoute,
+  id = ""
+): string | undefined {
+  const manifest = getPinnedManifest(db, connector)
+  const pinned = (manifest?.operations ?? []).some(
+    (operation) =>
+      (wanted.method === "GET"
+        ? operation.effect === "read"
+        : operation.effect === "write" &&
+          operation.intentKind === wanted.intentKind) &&
+      (operation.routes ?? []).some(
+        (route) =>
+          route.host === GMAIL_HOST &&
+          route.method === wanted.method &&
+          route.pathPattern === wanted.pathPattern
+      )
+  )
+  const hostAllowed = (manifest?.egress.hosts ?? []).some(
+    (entry) =>
+      entry.host === GMAIL_HOST &&
+      entry.methods.some((method) => method === wanted.method) &&
+      entry.pathPrefixes.some((prefix) => wanted.pathPattern.startsWith(prefix))
+  )
+  return pinned && hostAllowed
+    ? `https://${GMAIL_HOST}${wanted.pathPattern.replace("{id}", encodeURIComponent(id))}`
+    : undefined
+}
 
 /**
  * The message read URL, built from a route the connector's pinned manifest declares on a read
@@ -69,55 +133,23 @@ function messageReadUrl(
   messageId: string,
   format: "minimal" | "raw" = "minimal"
 ): string {
-  const manifest = getPinnedManifest(db, connector)
-  const pinned = (manifest?.operations ?? []).some(
-    (operation) =>
-      operation.effect === "read" &&
-      (operation.routes ?? []).some(
-        (route) =>
-          route.host === GMAIL_HOST &&
-          route.method === "GET" &&
-          route.pathPattern === MESSAGE_PATH_PATTERN
-      )
+  const url = pinnedGmailUrl(
+    db,
+    connector,
+    { method: "GET", pathPattern: GMAIL_MESSAGE_PATH },
+    messageId
   )
-  const hostAllowed = (manifest?.egress.hosts ?? []).some(
-    (entry) =>
-      entry.host === GMAIL_HOST &&
-      entry.methods.some((method) => method === "GET") &&
-      entry.pathPrefixes.some((prefix) =>
-        MESSAGE_PATH_PATTERN.startsWith(prefix)
-      )
-  )
-  if (!pinned || !hostAllowed) throw new Error("unpinned message read route")
-  const path = MESSAGE_PATH_PATTERN.replace(
-    "{id}",
-    encodeURIComponent(messageId)
-  )
-  return `https://${GMAIL_HOST}${path}?format=${format}`
+  if (url === undefined) throw new Error("unpinned message read route")
+  return `${url}?format=${format}`
 }
 
 function profileReadUrl(db: DatabaseSync, connector: string): string {
-  const manifest = getPinnedManifest(db, connector)
-  const pinned = (manifest?.operations ?? []).some(
-    (operation) =>
-      operation.effect === "read" &&
-      (operation.routes ?? []).some(
-        (route) =>
-          route.host === GMAIL_HOST &&
-          route.method === "GET" &&
-          route.pathPattern === PROFILE_PATH_PATTERN
-      )
-  )
-  const hostAllowed = (manifest?.egress.hosts ?? []).some(
-    (entry) =>
-      entry.host === GMAIL_HOST &&
-      entry.methods.includes("GET") &&
-      entry.pathPrefixes.some((prefix) =>
-        PROFILE_PATH_PATTERN.startsWith(prefix)
-      )
-  )
-  if (!pinned || !hostAllowed) throw new Error("unpinned Gmail profile route")
-  return `https://${GMAIL_HOST}${PROFILE_PATH_PATTERN}`
+  const url = pinnedGmailUrl(db, connector, {
+    method: "GET",
+    pathPattern: PROFILE_PATH_PATTERN,
+  })
+  if (url === undefined) throw new Error("unpinned Gmail profile route")
+  return url
 }
 
 /**
@@ -129,8 +161,8 @@ function profileReadUrl(db: DatabaseSync, connector: string): string {
  * before it failed would go out twice. For the same reason a send (`sends`) that ends in a 5xx, or
  * whose connection broke once it was open, is an unknown outcome and not a failure.
  */
-async function call(
-  options: Options,
+export async function gmailCall(
+  options: GmailCallOptions,
   url: string,
   connector: string,
   init: { method: string; body?: string; sends?: boolean }
@@ -155,7 +187,11 @@ async function call(
         ),
       call: async (token) => {
         if (!takeDailyRequest(options.db, connector, now()))
-          throw new Error(`${connector} daily request budget spent`)
+          throw new GmailCallError(
+            `${connector} daily request budget spent`,
+            undefined,
+            { retryAfterMs: nextLocalMidnight(now()) - now() }
+          )
         const upstream = await send(url, {
           method: init.method,
           headers: {
@@ -179,10 +215,15 @@ async function call(
     if (response.ok) return response
     const body = response.status === 403 ? await response.text() : ""
     void response.body?.cancel().catch(() => undefined)
-    if (isRateLimited(response.status, body) && retry < MAX_WRITE_RETRIES) {
+    const limited = isRateLimited(response.status, body)
+    const retryAfterMs = parseRetryAfter(
+      response.headers.get("retry-after"),
+      now()
+    )
+    if (limited && retry < MAX_WRITE_RETRIES) {
       const wait = retryDelayMs(
         retry + 1,
-        parseRetryAfter(response.headers.get("retry-after"), now()),
+        retryAfterMs,
         options.random ?? Math.random
       )
       if (wait <= MAX_INLINE_WAIT_MS) {
@@ -194,7 +235,11 @@ async function call(
       throw sendOutcomeUnknown(
         `gmail send ended with ${String(response.status)}`
       )
-    throw new Error(`gmail ${init.method} failed with ${response.status}`)
+    throw new GmailCallError(
+      `gmail ${init.method} failed with ${response.status}`,
+      response.status,
+      limited ? { retryAfterMs } : undefined
+    )
   }
 }
 
@@ -206,7 +251,7 @@ async function labelsBefore(
 ): Promise<Record<string, string[]>> {
   const prior: Record<string, string[]> = {}
   for (const id of messageIds) {
-    const response = await call(
+    const response = await gmailCall(
       options,
       messageReadUrl(options.db, connector, id),
       connector,
@@ -314,7 +359,7 @@ async function sendMail(
     : draftId === undefined
       ? { raw }
       : { id: draftId, message: { raw } }
-  const response = await call(
+  const response = await gmailCall(
     options,
     `https://${GMAIL_HOST}${path}`,
     request.connector,
@@ -349,7 +394,7 @@ async function originalMessage(
   messageId: string,
   expectedSha256: string
 ): Promise<OriginalMessage> {
-  const response = await call(
+  const response = await gmailCall(
     options,
     messageReadUrl(options.db, connector, messageId, "raw"),
     connector,
@@ -377,7 +422,7 @@ async function authenticatedSender(
   options: Options,
   connector: string
 ): Promise<string> {
-  const response = await call(
+  const response = await gmailCall(
     options,
     profileReadUrl(options.db, connector),
     connector,
@@ -549,7 +594,7 @@ async function sendReplyOrForward(
     mime = await composer.build()
     body = { raw: Buffer.from(mime).toString("base64url") }
   }
-  const response = await call(
+  const response = await gmailCall(
     options,
     `https://${GMAIL_HOST}${GMAIL_SEND_PATH}`,
     request.connector,
@@ -591,7 +636,7 @@ export function gmailWriteTransport(options: Options): WriteTransport {
       return sendReplyOrForward(options, request)
     const ids = await requestedIds(request)
     const write = () =>
-      call(options, request.url, request.connector, {
+      gmailCall(options, request.url, request.connector, {
         method: request.method,
         body: request.body,
       })
@@ -623,7 +668,7 @@ export function gmailWriteTransport(options: Options): WriteTransport {
             throw new Error("invalid Gmail untrash request")
           const labels = entry["labels"]
           const wasTrashed = labels.includes("TRASH")
-          await call(options, request.url, request.connector, {
+          await gmailCall(options, request.url, request.connector, {
             method: "POST",
             body: JSON.stringify({
               ids: [entry["messageId"]],
