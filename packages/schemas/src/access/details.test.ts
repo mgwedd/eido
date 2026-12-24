@@ -43,6 +43,18 @@ describe("cleanDetails", () => {
     ])
   })
 
+  it("hides a name everywhere once it is found, also at the start of a sentence", () => {
+    const text =
+      "I met Dana Whitlock. Dana left. Did Whitlock call Dr. Ortiz? Dr. May"
+    const [dana, ortiz] = find(text)
+    expect(dana?.spans.map(({ from, to }) => text.slice(from, to))).toEqual([
+      "Dana Whitlock",
+      "Dana",
+      "Whitlock",
+    ])
+    expect(ortiz?.spans).toHaveLength(1)
+  })
+
   it("keeps a first name apart when two people have it", () => {
     expect(list("I met Dana Whitlock and Dana Reed. I like Dana.")).toEqual([
       "Person: Dana Whitlock",

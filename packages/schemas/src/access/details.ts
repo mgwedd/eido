@@ -55,6 +55,7 @@ const FIRM =
   /\b(?:inc|llc|ltd|gmbh|corp|co|company|group|bank|marina|clinic|hospital|university|college|studio|partners|services|insurance|agency|associates|club|store|shop|labs|supply|freight|yachts|restaurant|hotel|school)\.?$/iu
 const RELATIVE =
   /^(?:mom|mum|mother|dad|father|wife|husband|partner|sister|brother|son|daughter|girlfriend|boyfriend|grandma|grandpa)$/iu
+const TITLE = /^(?:dr|mr|mrs|ms|mx|prof|rev|judge|officer|aunt|uncle)$/iu
 const ACCOUNT_WORD =
   /^(?:account|acct|card|policy|routing|iban|member|membership)\b/iu
 const IBAN = /^[A-Z]{2}\d{2}[ ]?[A-Z0-9]{4}/u
@@ -275,6 +276,18 @@ export function cleanDetails(
         to,
         rank: 8,
       })
+  // A name found once is hidden everywhere, also where it starts a sentence.
+  const said = new Set(
+    pieces
+      .filter((piece) => piece.type === "Person")
+      .flatMap((piece) => raw.slice(piece.from, piece.to).split(/[\s.]+/u))
+      .filter((word) => /^\p{Lu}[\p{L}\p{M}'\u2019-]+$/u.test(word))
+      .filter((word) => !TITLE.test(word) && !NOT_PRIVATE.has(plainWord(word)))
+  )
+  for (const word of said)
+    for (const [from, to] of places(raw, word))
+      if (STARTS_CAPITAL.test(raw.slice(from, to)))
+        pieces.push({ kind: "people", type: "Person", from, to, rank: 11 })
   const settled = settle(raw, pieces)
   const secrets = settled.filter((piece) => piece.kind === "secret")
   const all = [...settled, ...sentencesOf(private_, settled)].sort(
