@@ -237,7 +237,9 @@ describe("signing", () => {
     })
     await vi.waitFor(async () => {
       await act(settle)
-      expect(alertText()).toBe("eido did not take the signature. Nothing changed.")
+      expect(alertText()).toBe(
+        "eido did not take the signature. Nothing changed."
+      )
     })
   })
 

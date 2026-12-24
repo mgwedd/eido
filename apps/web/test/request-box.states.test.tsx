@@ -123,8 +123,7 @@ describeStates("What a request came to, designed states", [
       render(done({ status: "answered", response: ambiguousReply })),
     role: "status",
     selector: "li",
-    message:
-      "Email · Sendeido couldn't tell which mail account to use.Details",
+    message: "Email · Sendeido couldn't tell which mail account to use.Details",
   },
   {
     state: "empty",
@@ -142,8 +141,7 @@ describeStates("What a request came to, designed states", [
     state: "refused",
     render: () => render(done({ status: "answered", response: refusedReply })),
     role: "alert",
-    message:
-      "That request is too long to read. Shorten it.",
+    message: "That request is too long to read. Shorten it.",
   },
   {
     state: "error",

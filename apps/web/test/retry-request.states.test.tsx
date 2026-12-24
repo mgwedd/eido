@@ -91,8 +91,7 @@ describeStates("Retry request designed states", [
       render(done({ status: "answered", response: ambiguousReply })),
     role: "status",
     selector: "li",
-    message:
-      "Email · Sendeido couldn't tell which mail account to use.Details",
+    message: "Email · Sendeido couldn't tell which mail account to use.Details",
   },
   {
     state: "rejected",
