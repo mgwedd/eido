@@ -329,20 +329,80 @@ describe("list", () => {
     ).toHaveLength(1)
   })
 
-  it("puts what holds every word before what holds some, and leaves out other areas", () => {
+  it("finds what holds any of the words, newest first whatever it holds, and leaves out other areas", () => {
     store(
-      letter("both", { title: "Survey", body: "The boat survey is booked." }),
-      letter("one", { title: "Hello", body: "The boat is blue." }),
+      letter("one", {
+        title: "Hello",
+        body: "The shed is blue.",
+        occurredAt: "2030-01-03T08:00:00.000Z",
+      }),
+      letter("both", {
+        title: "Roof",
+        body: "The shed roof is mended.",
+        occurredAt: "2030-01-02T08:00:00.000Z",
+      }),
       letter("none", { title: "Hello", body: "Dinner on Sunday." })
     )
-    storeFile("f1", "A boat survey report.")
+    storeFile("f1", "A shed roof report.")
     const { units } = reader.list({
       area: "email",
       since: SINCE,
       limit: 5,
-      about: "find my latest emails about the boat survey",
+      about: "find my latest emails about the shed roof",
     })
-    expect(units.map((unit) => unit.id)).toEqual([sha("both"), sha("one")])
+    expect(units.map((unit) => unit.id)).toEqual([sha("one"), sha("both")])
+  })
+
+  it("goes on where the page before it stopped", () => {
+    store(
+      ...["a", "b", "c", "d", "e"].map((id, i) =>
+        letter(id, {
+          body: `The shed, part ${id}.`,
+          occurredAt: `2030-01-0${String(9 - i)}T08:00:00.000Z`,
+        })
+      )
+    )
+    for (const about of [undefined, "shed"]) {
+      const page = (skip: number) => {
+        const { units, more } = reader.list({
+          area: "email",
+          since: SINCE,
+          limit: 2,
+          skip,
+          ...(about === undefined ? {} : { about }),
+        })
+        return { ids: units.map((unit) => unit.id), more }
+      }
+      expect(page(0)).toEqual({ ids: [sha("a"), sha("b")], more: true })
+      expect(page(2)).toEqual({ ids: [sha("c"), sha("d")], more: true })
+      expect(page(4)).toEqual({ ids: [sha("e")], more: false })
+    }
+  })
+
+  it("invariant: whether an item is found never depends on what another item holds", () => {
+    store(
+      letter("open", {
+        names: [{ role: "from", name: "Catherine Vale" }],
+        body: "The roof is done.",
+      })
+    )
+    const found = (about: string) =>
+      reader
+        .list({ area: "email", since: SINCE, limit: 5, about })
+        .units.map((unit) => unit.id)
+    const guesses = ["cathryn", "roofs", "vail", "dahlia"]
+    const before = guesses.map((about) => found(about).includes(sha("open")))
+    expect(before).toEqual([true, true, true, false])
+    // Another item now holds each of the words as the reader spells it.
+    store(
+      letter("closed", {
+        names: [{ role: "from", name: "Cathryn Vail" }],
+        body: "Dahlias, a dahlia and the roofs.",
+      })
+    )
+    expect(guesses.map((about) => found(about).includes(sha("open")))).toEqual(
+      before
+    )
   })
 
   it("treats a request of only filler words as no request", () => {

@@ -3,8 +3,16 @@ import type {
   AccessArea,
   AccessTopicMatches,
   GateAssistantLookFacts,
+  GateAssistantLookFound,
   GateAssistantLookTexts,
   GateAssistantWorkPoll,
+} from "@eido/schemas"
+import {
+  searchWords,
+  seeZone,
+  summaryCap,
+  viewHolds,
+  viewItem,
 } from "@eido/schemas"
 import { queuedModelClient } from "../extraction/ingest"
 import { readSummary, readTopics } from "./cache"
@@ -22,10 +30,12 @@ import type { AccessUnit, UnitReader, UnitRef } from "./units"
 // a remote agent's request matches, as facts and never content; the gate decides on each, and the
 // second gives it only the parts it let through. The gate's caller waits, so both answer within
 // their time whatever the model is doing: what was not judged is said to be unjudged, and a summary
-// that is not written yet is said to come later.
+// that is not written yet is said to come later. For a search, `look_find` says in between which of
+// the items the words are found in, going by what the reader is given of each and nothing else.
 
 type Job = GateAssistantWorkPoll["jobs"][number]["job"]
 type LookJob = Extract<Job, { kind: "look" }>
+type LookFindJob = Extract<Job, { kind: "look_find" }>
 type LookTextsJob = Extract<Job, { kind: "look_texts" }>
 type Fact = GateAssistantLookFacts["items"][number]
 type Text = GateAssistantLookTexts["items"][number]
@@ -38,6 +48,8 @@ const REPORTED_MS = 2 * 60_000
 export const MAX_ANSWER_BYTES = 60 * 1024
 const MAX_TEXT_CHARS = 40_000
 const DAY_MS = 86_400_000
+/** Summaries one search has written later, for items it could match by nothing else. */
+const MOST_WANTED = 10
 
 export interface LookDeps {
   db: DatabaseSync
@@ -62,10 +74,19 @@ export interface LookDeps {
 
 export interface Look {
   look: (job: LookJob, signal: AbortSignal) => Promise<GateAssistantLookFacts>
+  find: (
+    job: LookFindJob,
+    signal: AbortSignal
+  ) => Promise<GateAssistantLookFound>
   texts: (
     job: LookTextsJob,
     signal: AbortSignal
   ) => Promise<GateAssistantLookTexts>
+  /**
+   * Whether the item a document is, or is part of, was judged to be on a sensitive subject, for
+   * many documents at once. One nobody judged counts as sensitive, and is judged later.
+   */
+  sensitive: (signal: AbortSignal) => Promise<(sha256: string) => boolean>
 }
 
 /** What a look reported of an item, so its texts are those of the version that was judged. */
@@ -233,6 +254,62 @@ export function createLook(deps: LookDeps): Look {
       : { ...text, summary: made }
   }
 
+  /**
+   * How many of a search's words a reader finds in what they are given of an item. A summary counts
+   * only when it is written: writing one for every item a search might match would take minutes.
+   */
+  function wordsIn(
+    unit: AccessUnit,
+    { see, hide }: Pick<LookFindJob["items"][number], "see" | "hide">,
+    words: readonly string[],
+    model: AccessModel | undefined
+  ): { held: number; unwritten?: SummaryWanted } {
+    const terms = deps.terms()
+    const zone = seeZone(see)
+    const length =
+      zone === "summary"
+        ? summaryLength(summaryCap(see, unit.length))
+        : zone === "about" && unit.about === undefined
+          ? TOPIC_LINE
+          : 0
+    const written =
+      length === 0
+        ? undefined
+        : unit.area === "money"
+          ? cutToWords(unit.text, length)
+          : model === undefined
+            ? undefined
+            : readSummary(db, unit, length, { hide, terms }, model.modelId)
+                ?.text
+    const view = viewItem(
+      {
+        id: unit.id,
+        names: unit.names,
+        length: unit.length,
+        ...(unit.who === undefined ? {} : { who: unit.who }),
+        ...(unit.about !== undefined
+          ? { about: unit.about }
+          : zone === "about" && written !== undefined
+            ? { about: written }
+            : {}),
+        ...(zone === "every"
+          ? { text: cutToWords(unit.text, MAX_TEXT_CHARS) }
+          : {}),
+        ...(zone === "summary" && written !== undefined
+          ? { summary: written }
+          : {}),
+      },
+      { see, hide },
+      terms
+    )
+    return {
+      held: view === undefined || view === "count" ? 0 : viewHolds(view, words),
+      ...(length > 0 && written === undefined && unit.text !== ""
+        ? { unwritten: { length, hide } }
+        : {}),
+    }
+  }
+
   /** Cuts the longest texts until the whole answer is one the gate reads. */
   function fitted(items: Text[]): Text[] {
     let room =
@@ -258,6 +335,20 @@ export function createLook(deps: LookDeps): Look {
   }
 
   return {
+    async sensitive(signal) {
+      const model = await orNothing(deps.model(), signal)
+      return (sha256) => {
+        const unit = reader.ofDocument(sha256)
+        if (unit === undefined) return true
+        const judged =
+          model === undefined
+            ? new Map<string, number>()
+            : readTopics(db, unit, [SENSITIVE_TOPIC], model.modelId)
+        if (judged.size === 0 && deps.worthJudging(unit))
+          deps.wanted(unit, [SENSITIVE_TOPIC])
+        return matchesOf([], judged).sensitive
+      }
+    },
     look: (job, signal) =>
       within(deadlineMs, signal, async (deadline) => {
         forget()
@@ -267,6 +358,7 @@ export function createLook(deps: LookDeps): Look {
           area: job.area,
           since: new Date(now() - job.days * DAY_MS),
           limit: job.limit,
+          ...(job.skip === undefined ? {} : { skip: job.skip }),
           ...(job.about === undefined ? {} : { about: job.about }),
         })
         const model =
@@ -299,6 +391,27 @@ export function createLook(deps: LookDeps): Look {
         }
         signal.throwIfAborted()
         return { items, more }
+      }),
+    find: (job, signal) =>
+      within(deadlineMs, signal, async (deadline) => {
+        forget()
+        const words = searchWords(job.about)
+        const model = await orNothing(deps.model(), deadline)
+        const items: GateAssistantLookFound["items"] = []
+        let wanted = 0
+        for (const asked of job.items) {
+          const known = reported.get(asked.id)
+          const unit = known === undefined ? undefined : reader.read(known.ref)
+          if (known === undefined || unit === undefined) continue
+          if (!deps.opensArea(unit.area) || known.changed) continue
+          if (unit.version !== known.version) continue
+          const { held, unwritten } = wordsIn(unit, asked, words, model)
+          if (held > 0) items.push({ id: unit.id, words: held })
+          else if (unwritten !== undefined && wanted++ < MOST_WANTED)
+            deps.wanted(unit, [], unwritten)
+        }
+        signal.throwIfAborted()
+        return { items }
       }),
     texts: (job, signal) =>
       within(deadlineMs, signal, async (deadline) => {

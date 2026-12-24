@@ -1,18 +1,18 @@
 import type { DatabaseSync } from "node:sqlite"
+import { SPELLED_FROM, searchWords, soundex, wordsHeld } from "@eido/schemas"
 import type { AccessArea } from "@eido/schemas"
 import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
-import { matchWords, stopWords } from "../context/match-words"
 import { sha256Hex } from "../digest/fingerprint"
 import { counterpartyReader } from "../index/counterparty"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import { search } from "../index/search"
+import { expansions } from "../index/search"
 import type { MaterialSource } from "../inference/fence"
 import { looksLikeRoleSender } from "../obligations/senders"
 import { parseAddress } from "../propose/draft-recipients"
 import { areaOf, sourcesOf } from "./areas"
 import { createSenderReader, directHandle } from "./senders"
 import type { SenderKinds, SenderReader, UnaskedMail } from "./senders"
-import { MAX_TEXT, stillFound, withoutSecrets } from "./text"
+import { HIDDEN, MAX_TEXT, withoutSecrets } from "./text"
 
 // The items the owner's access rules are about (ADR 0023), read from the index: one mail, one
 // file, one transaction, or one day of a text conversation (a single text says too little to judge
@@ -26,12 +26,9 @@ const MAX_NAME = 200
 const MAX_WHO = 300
 const MAX_ABOUT = 500
 const MAX_ID = 200
-/** The words of a request that are looked up. */
-const MAX_WORDS = 8
 const DAY = 10
-const REQUEST_WORDS = stopWords(
-  "find show get look see tell give list about latest recent last new newest anything something email emails mail mails message messages text texts file files document documents transaction transactions"
-)
+/** The most places read for one list, however few of them hold an item. */
+const MOST_PLACES = 1_000
 
 /** Where a unit is stored, to read it again. */
 export type UnitRef =
@@ -81,13 +78,19 @@ export interface UnitQuery {
   limit: number
   /** What to look for: words from outside, only ever matched against the index. */
   about?: string
+  /** Items at the start to pass over, for the next page. */
+  skip?: number
 }
 
 export interface UnitReader {
   /** The item a document is, or is part of. Undefined when it is gone or nobody can be given it. */
   ofDocument: (sha256: string) => AccessUnit | undefined
   read: (ref: UnitRef) => AccessUnit | undefined
-  /** Where the best matches are, or without `about` the newest. A few more than `limit`. */
+  /**
+   * Where the newest items are, a few more than `limit`. With `about`, only those whose own words
+   * or names hold one of its words. That is said of each item by itself: what any other item holds
+   * must not change it, since a reader may not be given that one.
+   */
   refs: (query: UnitQuery) => UnitRef[]
   /** The items at those places, and whether there were more. */
   list: (query: UnitQuery) => { units: AccessUnit[]; more: boolean }
@@ -386,114 +389,81 @@ export function createUnitReader(
     return row === undefined ? undefined : transactionUnit(row)
   }
 
-  /** Documents of the area that hold every word first, then those that hold the most of them. */
-  function found(
-    sources: readonly string[],
-    since: string,
-    words: readonly string[],
-    limit: number
-  ): string[] {
-    const query = { after: since, sources, limit }
-    const ranked = search(db, { ...query, text: words.join(" ") }).map(
-      (hit) => hit.sha256
-    )
-    if (ranked.length >= limit || words.length < 2) return ranked
-    const seen = new Set(ranked)
-    const some = new Map<string, number>()
-    for (const word of words)
-      for (const { sha256 } of search(db, { ...query, text: word }))
-        if (!seen.has(sha256)) some.set(sha256, (some.get(sha256) ?? 0) + 1)
-    return [
-      ...ranked,
-      ...[...some].sort(([, a], [, b]) => b - a).map(([sha256]) => sha256),
+  /** The FTS query for any of these words, or one a letter off. Words are letters and digits only. */
+  const holdsAny = (words: readonly string[]): string =>
+    [
+      ...new Set(
+        words.flatMap((word) => [
+          word,
+          ...(word.length >= SPELLED_FROM ? expansions(db, word) : []),
+        ])
+      ),
     ]
-  }
+      .map((word) => `"${word}"`)
+      .join(" OR ")
 
-  function transactions(since: string, words: readonly string[]): string[] {
-    const rows = db
-      .prepare(
-        `${SELECT_TRANSACTION} WHERE t.posted_at >= ? ORDER BY t.posted_at DESC, t.id DESC`
-      )
-      .all(since)
-    if (words.length === 0) return rows.map((row) => String(row["id"]))
-    return rows
-      .map((row) => {
-        const held = matchWords(
-          [row["description"], row["category"], row["account"]]
-            .map((value) => string(value) ?? "")
-            .join(" "),
-          REQUEST_WORDS
-        )
-        return {
-          id: String(row["id"]),
-          hits: words.filter((word) => held.has(word)).length,
-        }
-      })
-      .filter(({ hits }) => hits > 0)
-      .sort((a, b) => b.hits - a.hits)
-      .map(({ id }) => id)
-  }
+  /** The documents that hold one of the words, or name someone who sounds like one. */
+  const HELD = `(SELECT t.sha256 FROM document_fts
+       JOIN document_text t ON t.rowid = document_fts.rowid WHERE document_fts MATCH ?
+     UNION SELECT sha256 FROM name_keys
+       WHERE phonetic_key IN (SELECT value FROM json_each(?)))`
+  const heldBy = (words: readonly string[]): string[] => [
+    holdsAny(words),
+    JSON.stringify(
+      words
+        .filter((word) => !/\d/u.test(word))
+        .flatMap((word) => soundex(word) ?? [])
+    ),
+  ]
 
-  function candidates(
-    area: AccessArea,
-    since: string,
-    words: readonly string[],
-    limit: number
-  ): UnitRef[] {
+  function refs({ area, since, limit, about }: UnitQuery): UnitRef[] {
+    const from = since.toISOString()
+    const words = searchWords(about)
+    const wanted = words.length === 0 ? [] : heldBy(words)
     if (area === "money")
-      return transactions(since, words).map((transaction) => ({
-        kind: "transaction",
-        transaction,
-      }))
-    const sources = sourcesOf(area)
-    if (words.length > 0) {
-      // Many texts of one day are one item, so more of them are looked at.
-      const hits = found(
-        sources,
-        since,
-        words,
-        limit * (area === "texts" ? 10 : 2)
-      )
-      return hits.map((sha256) => ({ kind: "document", sha256 }))
-    }
+      return db
+        .prepare(
+          `${SELECT_TRANSACTION} WHERE t.posted_at >= ? ORDER BY t.posted_at DESC, t.id DESC`
+        )
+        .all(from)
+        .filter(
+          (row) =>
+            words.length === 0 ||
+            wordsHeld(words, {
+              names: String(row["description"]),
+              text: `${string(row["category"]) ?? ""} ${String(row["account"])}`,
+            }) > 0
+        )
+        .map((row) => ({ kind: "transaction", transaction: String(row["id"]) }))
+    const held = wanted.length === 0 ? "" : `AND t.sha256 IN ${HELD}`
     if (area === "texts")
       return db
         .prepare(
           `SELECT f.chat, substr(t.occurred_at, 1, ${String(DAY)}) AS day
            FROM document_text t JOIN message_facts f ON f.sha256 = t.sha256
-           WHERE t.occurred_at >= ?
-           GROUP BY f.chat, day ORDER BY max(t.occurred_at) DESC, f.chat LIMIT ?`
+           WHERE t.occurred_at >= ? ${held}
+           GROUP BY f.chat, day
+           ORDER BY ${held === "" ? "max(t.occurred_at) DESC" : "day DESC"}, f.chat LIMIT ?`
         )
-        .all(since, limit * 2)
+        .all(from, ...wanted, limit * 2)
         .map((row) => ({
           kind: "texts",
           chat: String(row["chat"]),
           day: String(row["day"]),
         }))
+    const sources = sourcesOf(area)
+    const date = area === "email" ? "t.occurred_at" : DATE
     // The + keeps SQLite on the date index: a source holds nearly every document.
     return db
       .prepare(
         `SELECT d.sha256 FROM document_text t JOIN documents d ON d.sha256 = t.sha256
          WHERE +d.source IN (${placeholders(sources)}) AND ${LIVE_DOCUMENT_PREDICATE}
-           AND ${area === "email" ? "t.occurred_at >= ? AND t.attachment_of IS NULL" : `${DATE} >= ?`}
-         ORDER BY ${area === "email" ? "t.occurred_at" : DATE} DESC, t.sha256 LIMIT ?`
+           AND ${date} >= ? ${held === "" && area === "email" ? "AND t.attachment_of IS NULL" : held}
+         ORDER BY ${date} DESC, t.sha256 LIMIT ?`
       )
-      .all(...sources, since, limit * 2)
+      .all(...sources, from, ...wanted, limit * 2)
       .map((row) => ({ kind: "document", sha256: String(row["sha256"]) }))
   }
-
-  const wordsOf = ({ about }: UnitQuery): string[] =>
-    about === undefined
-      ? []
-      : [...matchWords(about, REQUEST_WORDS)].slice(0, MAX_WORDS)
-
-  const refs = (query: UnitQuery): UnitRef[] =>
-    candidates(
-      query.area,
-      query.since.toISOString(),
-      wordsOf(query),
-      query.limit
-    )
 
   return {
     senders,
@@ -501,26 +471,29 @@ export function createUnitReader(
     read,
     refs,
     list(query) {
+      const { skip = 0 } = query
+      const most = skip + query.limit
+      const words = searchWords(query.about)
       const units = new Map<string, AccessUnit>()
-      const words = wordsOf(query)
-      for (const ref of refs({ ...query, limit: query.limit + 1 })) {
+      for (const ref of refs({ ...query, limit: MOST_PLACES })) {
         const unit = read(ref)
         if (unit === undefined) continue
+        // The index holds the passwords and codes that `read` took out.
         if (
           words.length > 0 &&
-          !stillFound(
-            [unit.who, unit.about, ...unit.names, unit.text].join("\n"),
-            words
-          )
+          wordsHeld(words, {
+            names: [unit.who ?? "", ...unit.names].join("\n"),
+            text: `${unit.about ?? ""}\n${unit.text}`.replaceAll(HIDDEN, " "),
+          }) === 0
         )
           continue
         units.set(unit.id, unit)
-        if (units.size > query.limit) break
+        if (units.size > most) break
       }
       const all = [...units.values()]
       return {
-        units: all.slice(0, query.limit),
-        more: all.length > query.limit,
+        units: all.slice(skip, most),
+        more: all.length > most,
       }
     },
   }

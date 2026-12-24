@@ -96,6 +96,7 @@ export {
   validateGateAccessValue,
   validateGateAccessView,
   validateGateAssistantLookFacts,
+  validateGateAssistantLookFound,
   validateGateAssistantLookTexts,
   validatePasswordNotice,
   validatePasswordNoticeAnswer,
@@ -449,6 +450,17 @@ export type {
 } from "./access/mask"
 export { readsAsAddress } from "./access/exact"
 export type { PrivateLabel } from "./access/exact"
+export {
+  COMMON_STOP_WORDS,
+  normalize,
+  searchWords,
+  soundex,
+  SPELLED_FROM,
+  tokenize,
+  viewHolds,
+  withinOneEdit,
+  wordsHeld,
+} from "./access/find"
 export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
 export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
 export {

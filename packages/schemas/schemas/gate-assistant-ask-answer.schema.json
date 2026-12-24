@@ -61,6 +61,12 @@
               "maxLength": 200
             },
             "description": "Every name eido knows on it, so the gate can hide them in the answer. Never sent on."
+          },
+          "length": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000,
+            "description": "How long its whole text is. An answer is no longer than the shortest summary its reader may have of anything it drew on. Without it, that is the shortest there is."
           }
         },
         "required": ["area", "id", "addresses", "matches", "sensitive"],

@@ -1,10 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
   validateGateAssistantLookFacts,
+  validateGateAssistantLookFound,
   validateGateAssistantLookTexts,
 } from "@eido/schemas"
 import type { AccessHide } from "@eido/schemas"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   MIRA,
   syncTexts,
@@ -233,6 +234,124 @@ describe("look", () => {
       "ask.answer",
       "extraction.document_type",
     ])
+  })
+})
+
+describe("look_find", () => {
+  const found = async (
+    set: ReturnType<typeof setUp>,
+    about: string,
+    ...items: { id: string; see: number; hide?: AccessHide[] }[]
+  ) => {
+    const answer = await set.find(
+      {
+        kind: "look_find",
+        about,
+        items: items.map(({ hide = [], ...item }) => ({ ...item, hide })),
+      },
+      never
+    )
+    expect(validateGateAssistantLookFound(answer).ok).toBe(true)
+    return answer.items
+  }
+
+  it("says how many of the words are in what the reader is given of each item", async () => {
+    const [a = "", b = ""] = letters(
+      { id: "a", subject: "Roof", body: "The shed is dry." },
+      { id: "b", subject: "Shed roof", body: "Dinner." }
+    )
+    const set = setUp(fakeModel())
+    await set.look(ask(), never)
+    expect(
+      await found(set, "the shed roof", { id: a, see: 25 }, { id: b, see: 25 })
+    ).toEqual([
+      { id: a, words: 1 },
+      { id: b, words: 2 },
+    ])
+    expect(await found(set, "the shed roof", { id: a, see: 100 })).toEqual([
+      { id: a, words: 2 },
+    ])
+    // Only who it is with, so nothing of the subject.
+    expect(await found(set, "the shed roof", { id: b, see: 20 })).toEqual([])
+  })
+
+  it("invariant: a word that is hidden from the reader finds nothing", async () => {
+    const [id = ""] = letters({
+      id: "a",
+      from: "Ada Quill",
+      subject: "Shed",
+      body: "Call 555-0142, it costs $420.",
+    })
+    const set = setUp(fakeModel())
+    await set.look(ask(), never)
+    for (const [about, hide] of [
+      ["quill", "people"],
+      ["0142", "contact"],
+      ["420", "amounts"],
+    ] as const) {
+      expect(await found(set, about, { id, see: 100 })).toHaveLength(1)
+      expect(await found(set, about, { id, see: 100, hide: [hide] })).toEqual(
+        []
+      )
+    }
+  })
+
+  it("goes by a summary that is written, and has the others written for later", async () => {
+    const [id = ""] = letters({
+      id: "a",
+      subject: "Note",
+      body: `${"Filler words here. ".repeat(40)}The dahlia bed is dug.`,
+    })
+    const set = setUp(fakeModel({ summary: () => "The dahlia bed is dug." }))
+    await set.look(ask(), never)
+    expect(await found(set, "dahlia", { id, see: 70 })).toEqual([])
+    expect(set.wanted.map(({ unit }) => unit.id)).toEqual([id])
+    await set.texts(texts({ id, part: "summary", cap: 400 }), never)
+    await set.look(ask(), never)
+    expect(await found(set, "dahlia", { id, see: 70 })).toHaveLength(1)
+  })
+
+  it("answers nothing for an item no look reported, or that was closed since", async () => {
+    const [id = ""] = letters({ id: "a", subject: "Shed" })
+    const set = setUp(fakeModel())
+    expect(await found(set, "shed", { id, see: 100 })).toEqual([])
+    const closed = setUp(fakeModel(), {
+      opensArea: vi.fn().mockReturnValueOnce(true).mockReturnValue(false),
+    })
+    await closed.look(ask(), never)
+    expect(await found(closed, "shed", { id, see: 100 })).toEqual([])
+  })
+})
+
+describe("sensitive", () => {
+  it("says what the model judged, and counts what nobody judged as sensitive", async () => {
+    const [plain = "", surgery = "", unjudged = ""] = letters(
+      { id: "a", body: "The shed is dry." },
+      { id: "b", body: "My surgery went well." },
+      { id: "c", body: "Not looked at yet." }
+    )
+    const set = setUp(
+      fakeModel({ topic: (_, item) => (item.includes("surgery") ? 0.9 : 0.02) })
+    )
+    await set.look(ask({ limit: 2 }), never)
+    const sensitive = await set.sensitive(never)
+    expect([plain, surgery, unjudged, sha("gone")].map(sensitive)).toEqual([
+      false,
+      true,
+      true,
+      true,
+    ])
+    expect(set.wanted.map(({ unit }) => unit.id)).toEqual([unjudged])
+  })
+
+  it("counts all as sensitive while there is no model", async () => {
+    const [id = ""] = letters({ id: "a" })
+    const model = fakeModel()
+    await setUp(model).look(ask(), never)
+    const away = setUp(model, {
+      model: () => Promise.reject(new Error("away")),
+    })
+    expect((await away.sensitive(never))(id)).toBe(true)
   })
 })
 

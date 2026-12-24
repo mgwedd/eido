@@ -47,7 +47,8 @@ export const COLLECTION_MEMBER_CONDITION = `t.sha256 IN (
 
 const quote = (term: string): string => `"${term}"`
 
-function expansions(db: DatabaseSync, term: string): string[] {
+/** The other words of the index that are one letter off this one. */
+export function expansions(db: DatabaseSync, term: string): string[] {
   const rows = db
     .prepare(
       "SELECT term FROM document_vocab WHERE length(term) BETWEEN ? AND ?"

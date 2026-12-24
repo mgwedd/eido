@@ -101,6 +101,7 @@ describe("a remote question", () => {
         addresses: ["cleo.varn@example.invalid", "bram.oster@example.invalid"],
         matches: { topics: [], unjudged: [] },
         sensitive: true,
+        length: 21,
       },
     ])
   })

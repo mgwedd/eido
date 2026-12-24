@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { fakeModel } from "./access.test-support"
 import { TOPIC_LINE, summarize, summaryLength } from "./summary"
-import { cutToWords, stillFound, withoutSecrets } from "./text"
+import { cutToWords, withoutSecrets } from "./text"
 
 const options = { contextTokens: 8_192 }
 const item = {
@@ -98,17 +98,5 @@ describe("withoutSecrets", () => {
     expect(withoutSecrets("The password is Maple7Lantern. Bye.")).toBe(
       "The password is [hidden] Bye."
     )
-  })
-})
-
-describe("stillFound", () => {
-  it.each([
-    ["the word", "The boat is blue", ["boat"], true],
-    ["a word one letter off", "The boats are blue", ["boat"], true],
-    ["a name that sounds alike", "Mail from Catherine", ["katherine"], true],
-    ["nothing of it", "The boat is blue", ["train"], false],
-    ["a number close to another", "Room 12", ["11"], false],
-  ])("%s", (_, text, words, found) => {
-    expect(stillFound(text, words)).toBe(found)
   })
 })

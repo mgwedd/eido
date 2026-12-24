@@ -1,5 +1,12 @@
 import type { DatabaseSync } from "node:sqlite"
-import { ACCESS_AREAS, maskText, maskedText, widest } from "@eido/schemas"
+import {
+  ACCESS_AREAS,
+  maskText,
+  maskedText,
+  tokenize,
+  widest,
+  wordsHeld,
+} from "@eido/schemas"
 import type { GateAssistantAskAnswer } from "@eido/schemas"
 import type { AskAccess, SourceView } from "../ask/types"
 import type { ModelClient } from "../inference/types"
@@ -9,7 +16,7 @@ import { judgeUnit } from "./model"
 import type { AccessModel } from "./model"
 import { accessTo, judgementsFor, topicsIn } from "./rules"
 import type { AccessRules } from "./rules"
-import { stillFound } from "./text"
+import { HIDDEN } from "./text"
 import { matchesOf } from "./topics"
 import type { AccessTopic } from "./topics"
 import type { AccessUnit, UnitReader } from "./units"
@@ -117,6 +124,7 @@ export function createAskSources(deps: {
                 : { senderKinds: [...unit.senderKinds] }),
               matches: found.matches,
               sensitive: found.sensitive,
+              length: unit.length,
             })
           byItem.set(
             item,
@@ -144,14 +152,15 @@ export function createAskSources(deps: {
         const view = byItem.get(item)
         if (
           view === undefined ||
-          !stillFound(
-            [
-              // The search also finds a mail by who is on it.
-              ...(view.people ? [unit.who ?? "", ...unit.names] : []),
-              view.text(`${unit.about ?? ""}\n${unit.text}`),
-            ].join("\n"),
-            words
-          )
+          wordsHeld(words.flatMap(tokenize), {
+            // The search also finds a mail by who is on it.
+            names: view.people
+              ? [unit.who ?? "", ...unit.names].join("\n")
+              : "",
+            text: view
+              .text(`${unit.about ?? ""}\n${unit.text}`)
+              .replaceAll(HIDDEN, " "),
+          }) === 0
         )
           continue
         itemOf.set(sha256, item)

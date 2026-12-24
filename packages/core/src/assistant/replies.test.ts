@@ -76,7 +76,7 @@ describe("replyTracking", () => {
       { source: "messages", occurredAt: "2026-03-18T09:00:00Z" },
       "owed"
     )
-    expect(replyTracking(db, NOW)).toMatchObject({
+    expect(replyTracking(db, NOW, () => false)).toMatchObject({
       owed: { count: 0 },
       threads: [],
     })
@@ -119,7 +119,7 @@ describe("replyTracking", () => {
       undefined
     )
 
-    const tracking = replyTracking(db, NOW)
+    const tracking = replyTracking(db, NOW, () => false)
     expect(tracking).toEqual({
       owed: { count: 3, oldestDays: 5 },
       waiting: { count: 1, oldestDays: 9 },
@@ -129,19 +129,28 @@ describe("replyTracking", () => {
           counterparty: "Rowan Hale",
           subject: "Quarterly plan",
           days: 9,
+          sensitive: false,
         },
-        { direction: "owed", counterparty: null, subject: null, days: 5 },
+        {
+          direction: "owed",
+          counterparty: null,
+          subject: null,
+          days: 5,
+          sensitive: false,
+        },
         {
           direction: "owed",
           counterparty: "Avery Quinn",
           subject: "Venue options",
           days: 2,
+          sensitive: false,
         },
         {
           direction: "owed",
           counterparty: null,
           subject: "No date",
           days: null,
+          sensitive: false,
         },
       ],
     })
@@ -149,8 +158,25 @@ describe("replyTracking", () => {
     expect(JSON.stringify(tracking)).not.toContain("@")
   })
 
+  test("says of each thread whether its own mail was judged sensitive", async () => {
+    await obligation("a", mail("One", "2026-03-18T09:00:00Z"), "owed")
+    await obligation("b", mail("Two", "2026-03-19T09:00:00Z"), "owed")
+    const titleOf = (sha256: string) =>
+      db
+        .prepare("SELECT title FROM document_text WHERE sha256 = ?")
+        .get(sha256)?.["title"]
+    expect(
+      replyTracking(db, NOW, (sha256) => titleOf(sha256) === "Two").threads.map(
+        ({ subject, sensitive }) => [subject, sensitive]
+      )
+    ).toEqual([
+      ["One", false],
+      ["Two", true],
+    ])
+  })
+
   test("reports nothing open as zero counts and no ages", () => {
-    expect(replyTracking(db, NOW)).toEqual({
+    expect(replyTracking(db, NOW, () => false)).toEqual({
       owed: { count: 0, oldestDays: null },
       waiting: { count: 0, oldestDays: null },
       threads: [],
@@ -165,7 +191,7 @@ describe("replyTracking", () => {
       ]),
       "owed"
     )
-    const [thread] = replyTracking(db, NOW).threads
+    const [thread] = replyTracking(db, NOW, () => false).threads
     expect(thread?.subject).toBe("s".repeat(200))
     expect(thread?.counterparty).toBe("n".repeat(100))
   })
@@ -181,12 +207,13 @@ describe("replyTracking", () => {
       ]),
       "waiting"
     )
-    expect(replyTracking(db, NOW).threads).toEqual([
+    expect(replyTracking(db, NOW, () => false).threads).toEqual([
       {
         direction: "waiting",
         counterparty: "Morgan Lee",
         subject: "Seating plan",
         days: 3,
+        sensitive: false,
       },
     ])
   })
@@ -213,7 +240,9 @@ describe("replyTracking", () => {
       span: { start: 0, end: 4 },
       direction: "waiting",
     })
-    expect(replyTracking(db, NOW).threads[0]?.counterparty).toBeNull()
+    expect(
+      replyTracking(db, NOW, () => false).threads[0]?.counterparty
+    ).toBeNull()
   })
 
   test("drops a name or subject that holds an address in a disguised form", async () => {
@@ -228,8 +257,14 @@ describe("replyTracking", () => {
       ]),
       "owed"
     )
-    expect(replyTracking(db, NOW).threads).toEqual([
-      { direction: "owed", counterparty: null, subject: null, days: 1 },
+    expect(replyTracking(db, NOW, () => false).threads).toEqual([
+      {
+        direction: "owed",
+        counterparty: null,
+        subject: null,
+        days: 1,
+        sensitive: false,
+      },
     ])
   })
 
@@ -242,7 +277,11 @@ describe("replyTracking", () => {
         "owed"
       )
     }
-    const tracking = replyTracking(db, new Date("2026-03-31T00:00:00Z"))
+    const tracking = replyTracking(
+      db,
+      new Date("2026-03-31T00:00:00Z"),
+      () => false
+    )
     expect(tracking.owed).toEqual({ count: 26, oldestDays: 30 })
     expect(tracking.threads).toHaveLength(25)
     expect(tracking.threads.at(-1)?.subject).toBe("T24")

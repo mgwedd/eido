@@ -1,5 +1,4 @@
 import { maskText, maskedText } from "@eido/schemas"
-import { soundex, tokenize, withinOneEdit } from "../index/text"
 
 // How a text is made safe and short before anything outside this folder sees it.
 
@@ -25,24 +24,4 @@ export function cutToWords(text: string, cap: number): string {
   // One word longer than the cap has no better place to end, but never inside a character.
   if (space <= 0) return whole.slice(0, cap).replace(/[\uD800-\uDBFF]$/u, "")
   return head.slice(0, space).trimEnd()
-}
-
-/**
- * Whether what a reader may see of a text still holds one of the words it was found by, as the
- * search matches them. An item found only by a word that is hidden from the reader would confirm a
- * guess at it, so it is not reported at all.
- */
-export function stillFound(text: string, words: readonly string[]): boolean {
-  const wanted = words.flatMap(tokenize).map((word) => ({
-    word,
-    sound: /\d/u.test(word) ? null : soundex(word),
-  }))
-  return tokenize(text).some((token) =>
-    wanted.some(
-      ({ word, sound }) =>
-        token === word ||
-        (word.length >= 4 && withinOneEdit(word, token)) ||
-        (sound !== null && soundex(token) === sound)
-    )
-  )
 }

@@ -96,6 +96,10 @@
                 "type": "null"
               }
             ]
+          },
+          "sensitive": {
+            "type": "boolean",
+            "description": "Whether the model on the Mac judged the mail to be about a sensitive subject, or has not judged it. Absent counts as true. For the gate alone, never sent on."
           }
         },
         "required": ["direction", "counterparty", "subject", "days"],
