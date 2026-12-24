@@ -175,8 +175,10 @@ private struct CleanCopy: View {
     @Bindable var model: CleanModel
 
     private var isCopied: Bool {
-        if case .yes = model.copied { return true }
-        return false
+        switch model.copied {
+        case .yes, .plain: true
+        case .failed, nil: false
+        }
     }
 
     var body: some View {
@@ -198,6 +200,8 @@ private struct CleanCopy: View {
             switch model.copied {
             case .yes(let days):
                 Text(verbatim: Self.note(days)).font(.subheadline).foregroundStyle(Palette.muted)
+            case .plain:
+                Text("Nothing in this text needs a way back.").font(.subheadline).foregroundStyle(Palette.muted)
             case .failed(let reason):
                 ProblemNote(text: reason, action: ("Copy again", { Task { await model.copy() } }))
             case nil:

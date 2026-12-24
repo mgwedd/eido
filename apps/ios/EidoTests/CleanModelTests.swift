@@ -193,7 +193,15 @@ struct CleanModelTests {
         await model.copy()
         #expect(mac.bodies("/api/gate/clean/save").isEmpty)
         #expect(pasteboard.puts.count == 1)
-        #expect(model.copied == .yes(days: nil))
+        #expect(model.copied == (days == nil ? .yes(days: nil) : .plain))
+    }
+
+    @Test("nothing reaches the clipboard once the app is locked")
+    func closed() async throws {
+        let model = try await checked()
+        model.close()
+        await model.copy()
+        #expect(pasteboard.puts.isEmpty)
     }
 
     @Test("a way back that was saved is deleted before the text is copied without one, and the letters are new")

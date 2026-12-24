@@ -215,6 +215,18 @@ struct AskProposalTests {
         #expect(proposals.value == 1)
     }
 
+    @Test("a request that was proposed only in part says so")
+    func requestInPart() async throws {
+        let part = Self.proposed.replacingOccurrences(of: #""status":"proposed""#, with: #""status":"proposed","reason":"part_failed""#)
+        let (ask, _) = try await requested(part)
+        guard case .answered(let result)? = ask.entries.first?.request?.step else {
+            Issue.record("expected what was proposed")
+            return
+        }
+        #expect(ProposalWords.rest(result) == "The rest of your request was not proposed. Ask for it again.")
+        #expect(ProposalWords.nothing(result) == nil)
+    }
+
     @Test("each thing core asks first is sent back with everything picked so far")
     func requestQuestions() async throws {
         let (ask, transport) = try await requested(

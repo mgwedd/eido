@@ -31,6 +31,7 @@ struct UpdateCard: View {
         .task(id: Reading(revision: session.revision, round: model.round)) {
             await readAgain({ await model.read() }, wait: { model.wait(after: $0) })
         }
+        .onChange(of: model.loader.value?.offer, initial: true) { model.followOffer() }
         .thingTitle(model.title)
     }
 

@@ -16,7 +16,13 @@ final class Session {
     let waiting: WaitingList
     let chat: ChatModel
     /// The text being cleaned: the card in the chat and the same card at full size show one text.
-    @ObservationIgnored private(set) lazy var clean = makeClean()
+    var clean: CleanModel {
+        if let cleaning { return cleaning }
+        let made = makeClean()
+        cleaning = made
+        return made
+    }
+    @ObservationIgnored private var cleaning: CleanModel?
     /// The update that is being followed: it goes on while its card is closed.
     @ObservationIgnored private(set) lazy var update = makeUpdate()
     /// The demo on made-up data. Nothing in it reaches a Mac.
@@ -48,6 +54,12 @@ final class Session {
     }
 
     var approver: Approver { Approver(gate: gate, signer: signer) }
+
+    /// The session is over: what still runs lets go of what it holds and copies nothing.
+    func close() {
+        ask.drop()
+        cleaning?.close()
+    }
 
     private func makeClean() -> CleanModel {
         CleanModel(
