@@ -190,9 +190,7 @@ describe("reviewing", () => {
   test("a list that cannot be read says so", async () => {
     gate({ [LIST]: () => new Response("{}", { status: 500 }) })
     await render()
-    expect(alertText()).toBe(
-      "The allowed folders could not be read."
-    )
+    expect(alertText()).toBe("The allowed folders could not be read.")
   })
 
   test("an expired session sends the owner to unlock", async () => {

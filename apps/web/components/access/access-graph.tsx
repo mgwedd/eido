@@ -241,11 +241,7 @@ function StackedGraphLine({
   const changed = !sameLevel(level, was)
   const [x, y] = end.at
   const gaps =
-    level.see === 0
-      ? "1 5"
-      : changed
-        ? DRAFT_DASH
-        : lineGaps(level.hide.length)
+    level.see === 0 ? "1 5" : changed ? DRAFT_DASH : lineGaps(level.hide.length)
   return (
     <g
       data-line={pipe === undefined ? "closed" : "open"}
