@@ -7,6 +7,7 @@ import type {
 import { daysTo } from "@/lib/bill-line"
 import type { ObligationItem } from "@/lib/ledger"
 import { oneLine } from "@/lib/replies/plain"
+import type { WaitingText } from "@/lib/replies/texts"
 
 export type Channel = CoreApiMailRow["kind"]
 
@@ -42,6 +43,8 @@ export interface Waiter {
   copyOnly: "group" | "service" | null
   /** What the gate already holds for this conversation. */
   live: CoreApiMailLiveIntent | null
+  /** The conversation as `GET /texts/waiting` has it; null for mail, and where that has no word. */
+  text: WaitingText | null
 }
 
 export const partyName = ({
@@ -85,12 +88,15 @@ export function waiterOf(
     outOfDate: rest.outOfDate,
     copyOnly: rest.copyOnly,
     live: rest.live,
+    text: null,
   }
 }
 
 /** Whoever has waited longest first; a message without a date goes last. */
-export function longestFirst(waiters: readonly Waiter[]): Waiter[] {
-  const at = ({ since }: Waiter) => {
+export function longestFirst<T extends Pick<Waiter, "since">>(
+  waiters: readonly T[]
+): T[] {
+  const at = ({ since }: T) => {
     const time = since === null ? NaN : Date.parse(since)
     return Number.isNaN(time) ? Infinity : time
   }
@@ -100,11 +106,13 @@ export function longestFirst(waiters: readonly Waiter[]): Waiter[] {
   )
 }
 
-const personKey = ({ address, who }: Waiter) =>
+type Person = Pick<Waiter, "address" | "who">
+
+const personKey = ({ address, who }: Person) =>
   (address ?? who).trim().toLowerCase()
 
 /** The card's title: people, since one can wait in two conversations. */
-export function waitingTitle(waiting: readonly Waiter[]): string {
+export function waitingTitle(waiting: readonly Person[]): string {
   const people = new Set(waiting.map(personKey)).size
   if (people === 0) return "You owe no replies"
   return people === 1
