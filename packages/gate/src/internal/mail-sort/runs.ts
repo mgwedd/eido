@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite"
+import type { DatabaseSync, StatementSync } from "node:sqlite"
 import type { GateMailSortStatus } from "@eido/schemas"
 import { parse } from "../execution-record"
 import { dropLists } from "./lists"
@@ -165,6 +165,21 @@ export function itemRows(
   return rows
 }
 
+// Written once or twice for every message, so it is not compiled anew each time.
+const itemWrites = new WeakMap<DatabaseSync, StatementSync>()
+
+function itemWrite(db: DatabaseSync): StatementSync {
+  const known = itemWrites.get(db)
+  if (known !== undefined) return known
+  const statement = db.prepare(
+    `INSERT INTO mail_sort_items (intent_id, n, state, reason, before_json) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (intent_id, n) DO UPDATE SET state = excluded.state, reason = excluded.reason,
+       before_json = excluded.before_json`
+  )
+  itemWrites.set(db, statement)
+  return statement
+}
+
 export function writeItem(
   db: DatabaseSync,
   id: string,
@@ -173,11 +188,7 @@ export function writeItem(
   before?: SortBefore,
   reason?: SortSkip
 ): void {
-  db.prepare(
-    `INSERT INTO mail_sort_items (intent_id, n, state, reason, before_json) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT (intent_id, n) DO UPDATE SET state = excluded.state, reason = excluded.reason,
-       before_json = excluded.before_json`
-  ).run(
+  itemWrite(db).run(
     id,
     n,
     state,

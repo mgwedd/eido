@@ -125,6 +125,17 @@ export type SessionWatch = {
 
 const quiet = () => undefined
 
+/** A logger that hands on the error of each warning and drops the rest. */
+const warnings = (failed: (error: unknown) => void) => ({
+  // Without this imapflow writes out every command and answer, for nobody to read.
+  isLevelEnabled: (level: string) => level === "warn",
+  debug: quiet,
+  info: quiet,
+  warn: (entry: unknown) => failed(field(entry, "err")),
+  error: quiet,
+  fatal: quiet,
+})
+
 export type BridgeSessions = {
   /** The Bridge password, or `auth_failed` when there is none or Bridge refused this one before. */
   password: () => Promise<string>
@@ -182,16 +193,7 @@ export function createBridgeSessions({
       ...imapOptions(config, secret),
       ...(watch === undefined
         ? {}
-        : {
-            logger: {
-              debug: quiet,
-              info: quiet,
-              warn: (entry: unknown) =>
-                watch.failed(client, field(entry, "err")),
-              error: quiet,
-              fatal: quiet,
-            },
-          }),
+        : { logger: warnings((error) => watch.failed(client, error)) }),
     })
     // Without a listener a socket error event would crash the gate.
     client.on("error", () => undefined)
