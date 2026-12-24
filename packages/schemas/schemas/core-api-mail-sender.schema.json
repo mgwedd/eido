@@ -24,7 +24,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 320,
-      "description": "What PUT /mail/senders and POST /mail/archive take. For a text sender, the handle."
+      "description": "What PUT /mail/senders and POST /mail/archive take. For a text sender, the handle. The word unknown for mail that names no sender."
     },
     "own": {
       "type": "boolean",
@@ -33,7 +33,7 @@
     "messages": {
       "type": "integer",
       "minimum": 1,
-      "description": "How many listed messages came from this sender."
+      "description": "How many listed messages the sender's threads have, without the owner's own. A thread belongs to the sender of its newest listed message."
     },
     "unread": {
       "description": "How many of them are unread, or null when that is not known for all of them.",
