@@ -50,3 +50,13 @@ export type ToolResult =
   | { outcome: "refused" | "failed"; message: string }
   /** The remote client sees one fixed text; the reason goes only to the local audit. */
   | { outcome: "withheld"; reason: WithheldReason }
+
+/**
+ * The one answer for whatever eido will not do for a party, whether a rule, a connector or a limit
+ * of eido's stands in the way. A reason would say what the owner closed, and for whom.
+ */
+export const NOT_FOR_YOU: Extract<ToolResult, { message: string }> = {
+  outcome: "refused",
+  message:
+    "eido cannot do this for you. Do not try it another way: ask the owner.",
+}

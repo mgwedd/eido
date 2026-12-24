@@ -1,5 +1,4 @@
 import {
-  AREA_WORDS,
   maskText,
   plainView,
   seeZone,
@@ -22,6 +21,7 @@ import { decideItem } from "../decisions/places"
 import { onlyKeys, optionalInteger, oneOf, optionalText } from "./args"
 import type { Args } from "./args"
 import { factsOf, HIDDEN } from "./shown"
+import { NOT_FOR_YOU } from "./types"
 import type { AssistantContext, ToolResult } from "./types"
 import { WorkUnavailable } from "./work"
 import type { WorkJob } from "./work"
@@ -218,11 +218,7 @@ export async function look(
   const days = optionalInteger(args, "days", 1, 365) ?? DEFAULT_DAYS
   const limit = optionalInteger(args, "limit", 1, LOOK_MOST) ?? DEFAULT_LIMIT
   const { layers } = context.access()
-  if (widest(layers, area, context.party).see === 0)
-    return {
-      outcome: "refused",
-      message: `the owner's rules do not open this to you: ${AREA_WORDS[area]}`,
-    }
+  if (widest(layers, area, context.party).see === 0) return NOT_FOR_YOU
   const topics = new Map(
     layers
       .flatMap((layer) => layer.groups)

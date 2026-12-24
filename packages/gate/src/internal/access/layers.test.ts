@@ -127,7 +127,14 @@ describe("invariant: opening access takes the owner's passkey", () => {
       close(next)
     }).toThrow(OpensAccess)
     expect(accessLayers(gate.db)).toEqual([OPEN])
-    expect(auditRows(gate.db)).toHaveLength(before)
+    // The attempt is on record, once, and nothing else is.
+    expect(auditRows(gate.db).slice(before)).toMatchObject([
+      {
+        actor: "owner",
+        action: "access.open_refused",
+        target: "access-rules",
+      },
+    ])
   })
 
   it("lets a stored layer that opens more through nowhere, even one the gate wrote itself", () => {

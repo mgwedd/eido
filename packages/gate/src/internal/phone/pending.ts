@@ -52,28 +52,17 @@ export function displayOf(
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {
-  const payloads = new Map(
-    db
-      .prepare(
-        "SELECT id, payload_json, payload_hash FROM intents WHERE state = 'pending'"
-      )
-      .all()
-      .map((row) => [
-        String(row["id"]),
-        {
-          json: String(row["payload_json"]),
-          hash: String(row["payload_hash"]),
-        },
-      ])
+  const stored = db.prepare(
+    "SELECT payload_json, payload_hash FROM intents WHERE id = ?"
   )
   return pendingIntents(db).map((summary) => {
-    const payload = payloads.get(summary.id)
-    return payload === undefined
+    const row = stored.get(summary.id)
+    return row === undefined
       ? summary
       : {
           ...summary,
-          ...displayOf(summary.kind, payload.json),
-          payloadHash: payload.hash,
+          ...displayOf(summary.kind, String(row["payload_json"])),
+          payloadHash: String(row["payload_hash"]),
         }
   })
 }

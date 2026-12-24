@@ -38,11 +38,19 @@ function tapped(
   step: StoredStep,
   kind: Intent["kind"]
 ): boolean {
+  const row = db
+    .prepare(
+      `SELECT t.payload_hash, i.edited_from FROM tap_approvals t
+       JOIN intents i ON i.id = t.intent_id WHERE t.intent_id = ?`
+    )
+    .get(step.id)
   return (
-    confirmStored(kind, step.injectionJson) === "tap" &&
-    db
-      .prepare("SELECT payload_hash FROM tap_approvals WHERE intent_id = ?")
-      .get(step.id)?.["payload_hash"] === step.hash
+    row?.["payload_hash"] === step.hash &&
+    confirmStored({
+      kind,
+      injection_reasons_json: step.injectionJson,
+      edited_from: row["edited_from"],
+    }) === "tap"
   )
 }
 

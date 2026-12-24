@@ -30,6 +30,7 @@ import {
   OpensAccess,
   OwnerTableInvalid,
   ownerTable,
+  refusedOpening,
   OwnerTableUnverified,
 } from "../owner-table"
 import { decideItem, REMOTE_ASSISTANT, todosLine } from "../decisions/places"
@@ -254,18 +255,20 @@ export function closeAccess(db: DatabaseSync, value: unknown): void {
     current.carried === undefined
   )
     return
-  controlTransaction(db, "narrowing", () => {
-    const { layers, carried } = verifiedState(db)
-    if (parsed.value.replaces !== accessHash(layers)) throw new AccessStale()
-    const last = layers.at(-1)
-    // Any closing about to-dos ends what earlier settings let run there. So does sending the rules
-    // as they stand: a to-do line that allows nothing already has nothing left to turn down.
-    const ends =
-      carried !== undefined &&
-      (last === undefined || same(layers) || touchesTodos(last, sent))
-    const rules: GateAccessRules = ends ? { ...sent, linesOnly: true } : sent
-    if (opensAccess(layers, [rules], partiesIn([...layers, rules])))
-      throw new OpensAccess("access rules")
-    storeNarrowing(db, ACCESS_TARGET, rules)
+  refusedOpening(db, ACCESS_TARGET, () => {
+    controlTransaction(db, "narrowing", () => {
+      const { layers, carried } = verifiedState(db)
+      if (parsed.value.replaces !== accessHash(layers)) throw new AccessStale()
+      const last = layers.at(-1)
+      // Any closing about to-dos ends what earlier settings let run there. So does sending the rules
+      // as they stand: a to-do line that allows nothing already has nothing left to turn down.
+      const ends =
+        carried !== undefined &&
+        (last === undefined || same(layers) || touchesTodos(last, sent))
+      const rules: GateAccessRules = ends ? { ...sent, linesOnly: true } : sent
+      if (opensAccess(layers, [rules], partiesIn([...layers, rules])))
+        throw new OpensAccess("access rules")
+      storeNarrowing(db, ACCESS_TARGET, rules)
+    })
   })
 }

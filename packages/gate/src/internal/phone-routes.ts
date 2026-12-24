@@ -94,6 +94,7 @@ import {
   passkeyList,
 } from "./phone/pages"
 import { namedPendingIntents } from "./phone/pending"
+import { pendingCount } from "./intents"
 import {
   repinPrepare,
   repinDecision,
@@ -393,6 +394,7 @@ function route(
     case "/approvals": {
       const list: GatePendingIntentList = {
         intents: namedPendingIntents(state.db),
+        total: pendingCount(state.db),
       }
       return { status: 200, body: list }
     }

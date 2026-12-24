@@ -119,7 +119,7 @@ On an eido that was never set, the first rules equal the old defaults: once the 
 
 Closing without a signature is safe for three reasons:
 
-1. What was closed is kept **beside** the signed rules, never in their place. Both have to allow a thing. Even if the comparison were wrong, an unsigned layer could not let through more than what the owner signed.
+1. What was closed is kept **beside** the signed rules, never in their place. Both have to allow a thing. Even if the comparison were wrong, an unsigned layer could not let through more than what the owner signed. A refused attempt to open something without the passkey leaves one row in the log.
 2. The protected record covers it (ADR 0005, amendment). A closing that is missing, changed or tied to another signature does not verify, and then nothing leaves the Mac. Deleting the row does not reopen what it closed.
 3. Signing again deletes it, in the same transaction, so there is one place to look.
 
@@ -133,8 +133,9 @@ If the stored rules do not verify, nobody outside the Mac gets anything, and eid
 
 `KIND_ACCESS` lists every kind of change eido can make: its area, how strong a yes it needs, and which party may run it unasked at "asks when it matters". A new kind does not compile until it is listed.
 
-- **A tap** (a press inside the signed-in app) is enough where nobody else is told and eido keeps a working undo, or where nothing runs at all: the six changes to Things, an email draft, labels, archiving, marking read, creating, renaming or moving a file, and confirming a field eido read. Several of them can be approved with one tap (`POST /intents/tap`).
+- **A tap** (a press inside the signed-in app) is enough where nobody else is told and eido keeps a working undo, or where nothing runs at all: the six changes to Things, an email draft, labels, archiving, marking read, creating, renaming or moving a file, and confirming a field eido read. Several of them can be approved with one tap (`POST /intents/tap`), but not an answer about a field, and nothing whose material tried to give eido orders: each of those has to be read by itself.
 - **The passkey** is needed for everything others see or that cannot be taken back: sending, replying, forwarding, trashing mail, texts, every calendar event that waits, Apple reminders, deleting a file.
+- **A step that was edited** takes the passkey from then on, whatever its kind takes, since its words now come from the session and not from what was proposed. Otherwise a stolen session could turn any waiting step into one of its own and approve that. The owner's own to-dos and drafts in their own mail are left out: only they see those, and can undo them. A to-do that waits is still approved with a tap after an edit. The list and the answer to an edit both say which button applies (`confirm`), and the executor works it out again from the stored row.
 - **Material that tried to give eido orders** always waits, and needs the passkey, except for a to-do. A to-do waits with the warning, for a tap.
 
 A tap is stored in its own table (`tap_approvals`), never as a signed approval. The executor works out the strength again from the kind when it runs the change, so a tap on record cannot run a kind that needs the passkey. Undoing a step that took a tap takes a tap.
@@ -173,7 +174,7 @@ The first promise is that eido always looks for them and always hides what it fi
 
 - **Judging, summing up and answering.** Topics, sensitive subjects, summaries and answers are made by the model on the Mac, on a queue that has no way to a remote provider (ADR 0012). Text from outside is fenced, and the injection evaluation (`pnpm --filter @eido/core eval-injection`) tries to steer both the summary and the topic prompt, the second with a topic that no case is about. Its report is made on `main` only.
 - **The test bench.** `POST /access/try` runs the real judging, deciding and hiding on a text the owner types, under the rules they are editing. It stores and logs nothing.
-- **The rules, and the reasons.** Core gets the rules with each job, because it has to leave out early what they close. A party is not told what a rule says. An item closed to it is left out with no trace, a tool closed to it answers like a tool that does not exist, and an email that waits does not say why.
+- **The rules, and the reasons.** Core gets the rules with each job, because it has to leave out early what they close. A party is not told what a rule says. An item closed to it is left out with no trace, a tool closed to it answers like a tool that does not exist, an email that waits does not say why, and whatever is refused gets one and the same answer. A step that ended because the owner closed its line reads to the party as one they turned down; the owner reads the real reason.
 - **Content in logs.** The audit log says which area was looked at and how many items were given, with hashes, never content.
 
 ### 13. Suggestions

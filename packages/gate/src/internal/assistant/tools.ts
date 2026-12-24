@@ -34,7 +34,7 @@ import { decideItem, layersFor, NOBODY, unaskedKind } from "../decisions/places"
 import type { Reply } from "../http"
 import {
   intentStatus,
-  pendingIntents,
+  pendingByKind,
   propose,
   remoteIntentStatus,
 } from "../intents"
@@ -57,6 +57,7 @@ import { LOOK_AREAS, LOOK_INPUT_SCHEMA, LOOK_PER_HOUR, look } from "./look"
 import { REPLY_TRACKING_MAX_LIMIT, replyTracking } from "./replies"
 import { flagged, listed, showItem } from "./shown"
 import type { Shown } from "./shown"
+import { NOT_FOR_YOU } from "./types"
 import type { AccessNow, AssistantContext, ToolResult } from "./types"
 import { MAX_PENDING_ASKS } from "./work"
 
@@ -350,10 +351,7 @@ async function calendarBusy(
   const whole = showItem(context, "calendar", { facts: NOBODY, values: [] })
   // Leaving the times out would say the owner is free.
   if (typeof whole === "object" && whole.level.hide.includes("when"))
-    return {
-      outcome: "refused",
-      message: "the owner's rules hide when their events are",
-    }
+    return NOT_FOR_YOU
   const busy: Interval[] = []
   for (const calendar of list.value.calendars.slice(0, MAX_CALENDARS)) {
     const events = await read(context, "/apple/events", {
@@ -803,10 +801,12 @@ async function proposal(
     rationale: proposedBy(context.party),
   })
   if (!result.ok)
-    return {
-      outcome: "refused",
-      message: `eido refused this proposal: ${result.errors[0] ?? result.code}`,
-    }
+    return result.code === "invalid_payload"
+      ? {
+          outcome: "refused",
+          message: `eido refused this proposal: ${result.errors[0] ?? result.code}`,
+        }
+      : NOT_FOR_YOU
   if (result.duplicate === true)
     return {
       outcome: "ok",
@@ -1134,18 +1134,17 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     run: (args, context) => {
       onlyKeys(args, [])
       const open = openAreas(context.access(), context.party)
-      const pending = pendingIntents(context.db).filter((intent) =>
-        open.includes(areaOfKind(intent.kind))
+      const pending = pendingByKind(context.db).filter(({ kind }) =>
+        open.includes(areaOfKind(kind))
       )
-      const byKind: Record<string, number> = {}
-      for (const intent of pending)
-        byKind[intent.kind] = (byKind[intent.kind] ?? 0) + 1
       return Promise.resolve({
         outcome: "ok",
         value: {
-          waiting: pending.length,
-          byKind,
-          oldestAt: pending[0]?.createdAt ?? null,
+          waiting: pending.reduce((all, { count }) => all + count, 0),
+          byKind: Object.fromEntries(
+            pending.map(({ kind, count }) => [kind, count])
+          ),
+          oldestAt: pending.map(({ oldestAt }) => oldestAt).sort()[0] ?? null,
         },
       })
     },

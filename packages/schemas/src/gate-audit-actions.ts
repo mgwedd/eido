@@ -112,6 +112,7 @@ const LABELS = {
   "drive.folders.changed": "You changed the Proton Drive folders",
   "access.rules.changed": "You changed who gets what",
   "access.narrowed": "You took some access away",
+  "access.open_refused": "Refused to open access without your passkey",
   "pass.settings.changed": "You changed the Proton Pass settings",
   "messages.conversations.changed": "You changed the conversations eido reads",
   "inference.routes.changed": "You changed which AI models are used",

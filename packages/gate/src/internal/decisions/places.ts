@@ -235,13 +235,43 @@ export function unaskedKind(
   return Object.hasOwn(unasked, party) ? unasked[party] : undefined
 }
 
-/** How a waiting step is confirmed, from its stored row. */
-export function confirmStored(
-  kind: unknown,
-  injectionJson: unknown
-): AccessConfirm {
-  return confirmFor(String(kind), injectionJson !== null)
+/** A stored step, as its row in `intents` says it, for how strong a yes it needs. */
+export type StoredConfirm = {
+  kind: unknown
+  injection_reasons_json: unknown
+  edited_from: unknown
 }
+
+/** Those columns of a row read from `intents`. */
+export const confirmRow = (row: Record<string, unknown>): StoredConfirm => ({
+  kind: row["kind"],
+  injection_reasons_json: row["injection_reasons_json"],
+  edited_from: row["edited_from"],
+})
+
+/**
+ * Whether a tap is still enough for a step whose words came from the owner's session and not from
+ * what was proposed. Only for what nobody but the owner sees and eido can undo: their own to-dos,
+ * and a draft in their own mail. Otherwise a stolen session could turn any waiting step into one of
+ * its own and approve that.
+ */
+const tapsWhenEdited = (kind: string): boolean =>
+  kind.startsWith("things.") || kind === "email.draft"
+
+/** How a waiting step is confirmed, from its stored row. */
+export function confirmStored(row: StoredConfirm): AccessConfirm {
+  const kind = String(row.kind)
+  return row.edited_from !== null && !tapsWhenEdited(kind)
+    ? "passkey"
+    : confirmFor(kind, row.injection_reasons_json !== null)
+}
+
+/**
+ * Whether a tap approves this step only by itself: the owner has to have read this very one, since
+ * its material tried to give eido orders or their answer is taken as a fact.
+ */
+export const tappedAlone = (row: StoredConfirm): boolean =>
+  row.injection_reasons_json !== null || row.kind === "confirm.field"
 
 /** The kinds the owner can undo with a tap: those confirmed with one, and a file's trash. */
 export const UNDOABLE_KINDS: readonly string[] = [
