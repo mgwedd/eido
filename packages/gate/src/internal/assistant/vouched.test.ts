@@ -61,7 +61,15 @@ function gate(drawn: Partial<GateAccessRules>, over: Partial<Fact>) {
       return Promise.resolve({
         items: [{ id: fact.id, about: "Plot", text: "Every word of it" }],
       })
-    const { length: _, ...source } = fact
+    const { id, addresses, matches, sensitive, others, partOf } = fact
+    const source = {
+      id,
+      addresses,
+      matches,
+      sensitive,
+      ...(others === undefined ? {} : { others }),
+      ...(partOf === undefined ? {} : { partOf }),
+    }
     return Promise.resolve({
       status: "answered",
       answer: "It is booked.",

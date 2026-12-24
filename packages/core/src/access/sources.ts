@@ -139,6 +139,7 @@ export function createAskSources(deps: {
               ...factsOf(unit),
               matches: found.matches,
               sensitive: found.sensitive,
+              ...(unit.names.length === 0 ? {} : { names: [...unit.names] }),
             })
           byItem.set(item, open ? viewOf(unit, level) : undefined)
         }

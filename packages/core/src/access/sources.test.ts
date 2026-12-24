@@ -100,6 +100,8 @@ describe("a remote question", () => {
         id: sha("a"),
         addresses: ["cleo.varn@example.invalid"],
         others: ["bram.oster@example.invalid"],
+        // The gate hides these in the answer, whatever the model made of the text.
+        names: ["cleo", "varn", "bram", "oster"],
         matches: { topics: [], unjudged: [] },
         sensitive: true,
       },
