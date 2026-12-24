@@ -45,6 +45,7 @@ const MONTH_NAMES = [
 /**
  * Calculates due date display text in long (desktop) and short (phone) forms.
  * - Overdue shows "N days overdue" in red (short: "N d overdue").
+ * - Due today or tomorrow shows "Today" or "Tomorrow" in both forms.
  * - Due within 30 days shows "Mon D · in N days" (short: "Mon D").
  * - Otherwise date alone ("Mon D"), with the year only when not the current year.
  */
@@ -81,6 +82,9 @@ export function formatDueText(
     }
   }
 
+  if (diffDays <= 1)
+    return { text: diffDays === 0 ? "Today" : "Tomorrow", isOverdue: false }
+
   if (diffDays <= 30) {
     if (form === "short") {
       return {
@@ -88,9 +92,8 @@ export function formatDueText(
         isOverdue: false,
       }
     }
-    const daysLabel = diffDays === 1 ? "day" : "days"
     return {
-      text: `${monDYear} · in ${diffDays} ${daysLabel}`,
+      text: `${monDYear} · in ${diffDays} days`,
       isOverdue: false,
     }
   }
