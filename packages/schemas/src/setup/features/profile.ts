@@ -27,6 +27,12 @@ export const profile = defineFeature({
       id: "profile.person",
       codes: {
         set: { level: "ok", says: "eido knows who it works for." },
+        unnamed: {
+          level: "note",
+          says: "eido does not know your name yet.",
+          means: "It drafts replies for you without knowing who they are from.",
+          fix: aboutYou,
+        },
         missing: {
           level: "warn",
           says: "eido does not know who it works for yet.",

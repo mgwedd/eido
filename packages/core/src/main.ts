@@ -1997,6 +1997,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         waitingFiles: () => (drive === undefined ? 0 : waitingFiles(db)),
         model: model.health,
         defaultEntity: () => profile.getDefaultEntityId(),
+        ownerName: async () => (await profile.getProfile())?.displayName ?? "",
         reads: {
           calendars: config.appleCalendars !== undefined,
           folders: config.filesSync === true,

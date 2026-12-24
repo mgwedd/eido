@@ -92,6 +92,7 @@ describe("createCoreHealth", () => {
       waitingFiles: () => 0,
       model: () => undefined,
       defaultEntity: () => Promise.resolve("entity-1"),
+      ownerName: () => Promise.resolve("Sam Example"),
       reads: { calendars: false, folders: false },
       pickedFolders: () => Promise.resolve(0),
       connections: () => Promise.resolve([]),
@@ -233,6 +234,9 @@ describe("createCoreHealth", () => {
       "search.index": "behind (12)",
       "model.use": "failing",
     })
+    expect(
+      await health({ ownerName: () => Promise.resolve("") })()
+    ).toMatchObject({ "profile.person": "unnamed" })
     expect(
       await health({ waitingFiles: () => 12, indexFailing: () => true })()
     ).toMatchObject({ "search.index": "failing" })

@@ -87,6 +87,8 @@ export type CoreHealthInput = {
   /** Whether the local model can be used; undefined before anything asked for it. */
   model: () => CheckCode<"model.use"> | undefined
   defaultEntity: () => Promise<string | null>
+  /** The name on the owner's profile; eido makes the first entity by itself, so that says nothing. */
+  ownerName: () => Promise<string>
   /** The settings that make core read calendars and folders. */
   reads: { calendars: boolean; folders: boolean }
   pickedFolders: () => Promise<number>
@@ -159,7 +161,11 @@ export function createCoreHealth(
       ...(await readingFacts()),
       fact(
         "profile.person",
-        (await input.defaultEntity()) === null ? "missing" : "set"
+        (await input.defaultEntity()) === null
+          ? "missing"
+          : (await input.ownerName()).trim() === ""
+            ? "unnamed"
+            : "set"
       ),
       input.indexFailing()
         ? fact("search.index", "failing")
