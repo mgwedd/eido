@@ -52,6 +52,7 @@ import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { QueueCardSkeleton } from "@/components/skeletons"
 import { ExecOutcomeBanner } from "@/components/exec-outcome-banner"
 import { QueueBatch } from "@/components/queue-batch"
+import { useRefreshQueueCount } from "@/components/queue-count"
 import { QueueContextUsed } from "@/components/queue-context-used"
 import { QueueEditSheet } from "@/components/queue-edit-sheet"
 import { InjectionFlag } from "@/components/injection-flag"
@@ -1068,6 +1069,7 @@ const NONE: readonly PendingIntent[] = []
 
 function QueueView({ initialId }: { initialId?: string }) {
   const { state, reload, remove } = useQueue()
+  const refreshCount = useRefreshQueueCount()
   const passkeyEnrolled = usePasskeyEnrolled()
   const offline = useReachability() === "unreachable"
   const [selectedId, setSelectedId] = React.useState(initialId)
@@ -1152,6 +1154,7 @@ function QueueView({ initialId }: { initialId?: string }) {
     setNotRun(banner)
     setMessage(banner ? null : { text, settled: true })
     remove(id)
+    refreshCount()
     setSelectedId(nextAfter(id))
   }
 
@@ -1172,6 +1175,7 @@ function QueueView({ initialId }: { initialId?: string }) {
     setNotRun(null)
     setMessage(null)
     reload()
+    refreshCount()
   }
 
   const skip = (id: string) => {

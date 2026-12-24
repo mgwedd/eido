@@ -37,6 +37,7 @@ import { AdminProvider } from "@/components/admin-step-up"
 import { InfoTip } from "@/components/info-tip"
 import { PasskeyManager } from "@/components/passkey-manager"
 import { expiredUnlockUrl, loadCredentialStatus } from "@/lib/auth/unlock"
+import { failureWhy } from "@/lib/connector-problem"
 import { formatDateTime } from "@/lib/connectors"
 import { formatMaturesIn, recoveryPhase } from "@/lib/recovery"
 import {
@@ -808,7 +809,9 @@ function SimpleFinSyncRow({ onSynced }: { onSynced?: () => void }) {
           <AlertDescription>
             {SYNC_FAILED_MESSAGE}
             {lastError === undefined ? null : (
-              <span className="block text-xs">{lastError}</span>
+              <span className="block text-xs">
+                {failureWhy("simplefin", lastError)}
+              </span>
             )}
           </AlertDescription>
         </Alert>
@@ -1108,7 +1111,12 @@ function SettingsBody({
   )
 }
 
-function SettingsView() {
+function SettingsView({
+  runningCommit,
+}: {
+  /** The commit the stack started this app from; unset outside the stack. */
+  runningCommit?: string
+}) {
   const { state, retry } = useSettings()
   return (
     <AdminProvider>
@@ -1117,7 +1125,11 @@ function SettingsView() {
           <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
         </header>
         <div className="flex max-w-2xl flex-col gap-4">
-          <SettingsBody state={state} onRetry={retry} />
+          <SettingsBody
+            state={state}
+            onRetry={retry}
+            about={aboutInfo(undefined, runningCommit)}
+          />
         </div>
       </TooltipProvider>
     </AdminProvider>

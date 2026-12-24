@@ -17,6 +17,7 @@ import {
 } from "@eido/ui/components/item"
 import { NeedsYouSkeleton } from "@/components/skeletons"
 import {
+  ConnectorNoticeLine,
   ConnectorsCard,
   type ConnectorsCardState,
 } from "@/components/connectors-card"
@@ -458,8 +459,8 @@ function TodayView() {
       </header>
 
       {/* Responsive layout:
-          Desktop: 2 columns with wide column (Today's events + Morning brief + Due soon) and narrow column (Needs you).
-          Phone: single column ordered Needs you -> Today's events -> Morning brief -> Due soon. */}
+          Desktop: 2 columns with wide column (Today's events + Morning brief + Due soon) and narrow column (Needs you + Connectors).
+          Phone: single column ordered Needs you -> a connector that needs you -> Today's events -> Morning brief -> Due soon -> Done automatically -> Connectors. */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <div className="order-2 flex flex-col gap-6 lg:order-1 lg:col-span-2">
           <TodayEventsCard
@@ -488,18 +489,24 @@ function TodayView() {
             onSignedOut={signedOut}
           />
         </div>
-        <div className="order-1 flex flex-col gap-6 lg:order-2 lg:col-span-1">
-          <NeedsYouCard
-            state={needsState}
-            now={loadedAt}
-            onRetry={retryNeeds}
-            todos={todos}
-          />
-          <ConnectorsCard
-            state={connectorsState}
-            now={loadedAt}
-            onRetry={retryConnectors}
-          />
+        {/* On phones the column dissolves: what needs you leads, the connector list ends the page. */}
+        <div className="contents lg:order-2 lg:col-span-1 lg:flex lg:flex-col lg:gap-6">
+          <div className="order-1 flex flex-col gap-6">
+            <NeedsYouCard
+              state={needsState}
+              now={loadedAt}
+              onRetry={retryNeeds}
+              todos={todos}
+            />
+            <ConnectorNoticeLine state={connectorsState} now={loadedAt} />
+          </div>
+          <div className="order-3">
+            <ConnectorsCard
+              state={connectorsState}
+              now={loadedAt}
+              onRetry={retryConnectors}
+            />
+          </div>
         </div>
       </div>
     </>

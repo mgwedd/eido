@@ -134,7 +134,12 @@ describe("createApnsSender", () => {
     const { pem, publicKey } = p256()
     const fake = await serve(() => ({ status: 200 }))
     const sender = senderFor(fake, pem, { now: () => 1_700_000_000_000 })
-    const sent = await sender.send(TOKEN, PAYLOAD, 1_700_000_060)
+    const sent = await sender.send(
+      TOKEN,
+      PAYLOAD,
+      1_700_000_060,
+      "approval_waiting"
+    )
     expect(sent).toEqual({ kind: "answered", response: { status: 200 } })
     const [seen] = fake.requests
     if (seen === undefined) throw new Error("nothing arrived")
@@ -144,6 +149,7 @@ describe("createApnsSender", () => {
     expect(header(seen, "apns-push-type")).toBe("alert")
     expect(header(seen, "apns-priority")).toBe("10")
     expect(header(seen, "apns-expiration")).toBe("1700000060")
+    expect(header(seen, "apns-collapse-id")).toBe("approval_waiting")
     expect(header(seen, "content-type")).toBe("application/json")
     expect(header(seen, "apns-id")).toMatch(/^[0-9a-f-]{36}$/)
     expect(seen.body).toBe(PAYLOAD)
@@ -173,7 +179,12 @@ describe("createApnsSender", () => {
     "reports status %i and its reason",
     async (status, body, reason) => {
       const fake = await serve(() => ({ status, body }))
-      const sent = await senderFor(fake, p256().pem).send(TOKEN, PAYLOAD, 100)
+      const sent = await senderFor(fake, p256().pem).send(
+        TOKEN,
+        PAYLOAD,
+        100,
+        "approval_waiting"
+      )
       expect(sent).toEqual({
         kind: "answered",
         response: reason === undefined ? { status } : { status, reason },
@@ -191,7 +202,12 @@ describe("createApnsSender", () => {
     "reports no reason for an answer body of %s",
     async (body) => {
       const fake = await serve(() => ({ status: 400, body }))
-      const sent = await senderFor(fake, p256().pem).send(TOKEN, PAYLOAD, 100)
+      const sent = await senderFor(fake, p256().pem).send(
+        TOKEN,
+        PAYLOAD,
+        100,
+        "approval_waiting"
+      )
       expect(sent).toEqual({ kind: "answered", response: { status: 400 } })
     },
     30_000
@@ -201,11 +217,11 @@ describe("createApnsSender", () => {
     let time = 1_700_000_000_000
     const fake = await serve(() => ({ status: 200 }))
     const sender = senderFor(fake, p256().pem, { now: () => time })
-    await sender.send(TOKEN, PAYLOAD, 100)
+    await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")
     time += 29 * 60_000
-    await sender.send(TOKEN, PAYLOAD, 100)
+    await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")
     time += 2 * 60_000
-    await sender.send(TOKEN, PAYLOAD, 100)
+    await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")
     const tokens = fake.requests.map((r) => header(r, "authorization"))
     expect(tokens[1]).toBe(tokens[0])
     expect(tokens[2]).not.toBe(tokens[0])
@@ -219,13 +235,13 @@ describe("createApnsSender", () => {
         : { status: 200 }
     )
     const sender = senderFor(fake, p256().pem, { now: () => time })
-    expect(await sender.send(TOKEN, PAYLOAD, 100)).toEqual({
+    expect(await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")).toEqual({
       kind: "answered",
       response: { status: 403, reason: "ExpiredProviderToken" },
     })
     expect(fake.requests.length).toBe(1)
     time += 1_000
-    await sender.send(TOKEN, PAYLOAD, 100)
+    await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")
     const [first, second] = fake.requests.map((r) => header(r, "authorization"))
     expect(second).not.toBe(first)
   }, 30_000)
@@ -238,9 +254,9 @@ describe("createApnsSender", () => {
         : { status: 200 }
     )
     const sender = senderFor(fake, p256().pem, { now: () => time })
-    await sender.send(TOKEN, PAYLOAD, 100)
+    await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")
     time += 1_000
-    await sender.send(TOKEN, PAYLOAD, 100)
+    await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")
     const [first, second] = fake.requests.map((r) => header(r, "authorization"))
     expect(second).toBe(first)
   }, 30_000)
@@ -248,12 +264,12 @@ describe("createApnsSender", () => {
   it("reuses one HTTP/2 session and opens another after the server drops it", async () => {
     const fake = await serve(() => ({ status: 200 }))
     const sender = senderFor(fake, p256().pem)
-    await sender.send(TOKEN, PAYLOAD, 100)
-    await sender.send(TOKEN, PAYLOAD, 100)
+    await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")
+    await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")
     expect(fake.sessionCount()).toBe(1)
     fake.dropSessions()
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(await sender.send(TOKEN, PAYLOAD, 100)).toEqual({
+    expect(await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")).toEqual({
       kind: "answered",
       response: { status: 200 },
     })
@@ -262,14 +278,22 @@ describe("createApnsSender", () => {
 
   it("sends nothing when the vault has no key or a key of the wrong kind", async () => {
     const fake = await serve(() => ({ status: 200 }))
-    expect(await senderFor(fake, undefined).send(TOKEN, PAYLOAD, 100)).toEqual({
+    expect(
+      await senderFor(fake, undefined).send(
+        TOKEN,
+        PAYLOAD,
+        100,
+        "approval_waiting"
+      )
+    ).toEqual({
       kind: "unavailable",
     })
     expect(
       await senderFor(fake, "-----BEGIN " + "PRIVATE KEY-----\nbad\n").send(
         TOKEN,
         PAYLOAD,
-        100
+        100,
+        "approval_waiting"
       )
     ).toEqual({ kind: "unavailable" })
     expect(fake.requests).toEqual([])
@@ -288,13 +312,17 @@ describe("createApnsSender", () => {
       connect: () => http2Connect(url),
     })
     cleanups.push(() => sender.close())
-    expect(await sender.send(TOKEN, PAYLOAD, 100)).toEqual({ kind: "failed" })
+    expect(await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")).toEqual({
+      kind: "failed",
+    })
   }, 30_000)
 
   it("gives up on a request APNs never answers", async () => {
     const fake = await serve(() => "hang")
     const sender = senderFor(fake, p256().pem, { timeoutMs: 100 })
-    expect(await sender.send(TOKEN, PAYLOAD, 100)).toEqual({ kind: "failed" })
+    expect(await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")).toEqual({
+      kind: "failed",
+    })
   }, 30_000)
 
   it("reports no answer when the vault read fails", async () => {
@@ -308,7 +336,9 @@ describe("createApnsSender", () => {
         throw new Error("must not connect")
       },
     })
-    expect(await sender.send(TOKEN, PAYLOAD, 100)).toEqual({ kind: "failed" })
+    expect(await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")).toEqual({
+      kind: "failed",
+    })
   })
 
   it.each([
@@ -331,7 +361,7 @@ describe("createApnsSender", () => {
         },
       })
       cleanups.push(() => sender.close())
-      await sender.send(TOKEN, PAYLOAD, 100)
+      await sender.send(TOKEN, PAYLOAD, 100, "approval_waiting")
       expect(dialled).toEqual([authority])
     },
     30_000

@@ -87,6 +87,19 @@ const tailscaleWarn: Check = {
   summary: "MagicDNS is off.",
 }
 
+const updateWaits: Check = {
+  id: "update",
+  status: "warn",
+  summary: "Pulled but not running yet.",
+  fix: { action: "update-stack", text: "pnpm stack:update" },
+}
+
+const portInUse = (port: string): Check => ({
+  id: "ports",
+  status: "fail",
+  summary: `${port} is in use.`,
+})
+
 const doctorMixed: StackDoctorReport = {
   checks: [
     okCheck("node", "Node 22 found."),
@@ -113,6 +126,7 @@ export {
   llamaFailed,
   llamaOnly,
   okCheck,
+  portInUse,
   running,
   stackAvailable,
   stackUnavailable,
@@ -120,4 +134,5 @@ export {
   stopped,
   stopping,
   tailscaleWarn,
+  updateWaits,
 }

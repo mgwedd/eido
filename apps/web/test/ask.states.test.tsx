@@ -24,6 +24,7 @@ function render(
       onInput={() => {}}
       onSubmit={() => {}}
       onRetry={() => {}}
+      onCheck={() => {}}
       onCancel={() => {}}
       onPropose={() => {}}
       onSign={() => {}}
@@ -32,6 +33,14 @@ function render(
     />
   )
 }
+const dropped = (
+  check: Extract<AskState, { status: "dropped" }>["check"]
+): AskState => ({
+  status: "dropped",
+  question: "Find invoice",
+  askedAt: 0,
+  check,
+})
 describeStates("Ask designed states", [
   {
     state: "idle",
@@ -92,10 +101,51 @@ describeStates("Ask designed states", [
       "The model may not have read all supplied context. Treat this answer with caution.",
   },
   {
-    state: "error / core unreachable",
-    render: () => render({ status: "error", question: "Find invoice" }),
+    state: "error: the model is not answering",
+    render: () =>
+      render({ status: "error", question: "Find invoice", reason: "busy" }),
     role: "alert",
     message: "The local model is not responding. Check the Mac.Retry",
+  },
+  {
+    state: "error: anything else",
+    render: () =>
+      render({ status: "error", question: "Find invoice", reason: "other" }),
+    role: "alert",
+    message: "Eido couldn't answer this. Try again.Retry",
+  },
+  {
+    state: "connection dropped: looking for the answer",
+    render: () => render(dropped("checking")),
+    role: "status",
+    message: "Connection dropped. Looking for the answer…",
+  },
+  {
+    state: "connection dropped: core still has the question",
+    render: () => render(dropped("working")),
+    role: "status",
+    message:
+      "Connection dropped. Eido is still working on this.Check againAsk again",
+  },
+  {
+    state: "connection dropped: core never got the question",
+    render: () => render(dropped("missing")),
+    role: "alert",
+    message: "Connection dropped. Eido didn't get this question.Ask again",
+  },
+  {
+    state: "connection dropped: no answer long after",
+    render: () => render(dropped("unanswered")),
+    role: "alert",
+    message:
+      "Connection dropped, and Eido hasn't answered this.Check againAsk again",
+  },
+  {
+    state: "connection dropped: the Mac cannot be reached",
+    render: () => render(dropped("unreachable")),
+    role: "alert",
+    message:
+      "Connection dropped. Can't reach the Mac to look for the answer.Check againAsk again",
   },
   {
     state: "follow-up proposing",

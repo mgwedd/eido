@@ -346,7 +346,7 @@ describe("Queue card", () => {
 
   test.each([
     ["refused", "Approved, but the gate refused it. Nothing was sent."],
-    ["failed", "Approved, but it failed. Nothing was sent."],
+    ["failed", "Approved, but it did not go through."],
     ["unknown", "Approved, but Eido can't tell whether it went through."],
   ] as const)(
     "approving an intent whose write is %s says so in an alert, not Approved, and links to Activity",

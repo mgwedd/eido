@@ -423,7 +423,7 @@ function route(
     case "/executions/:id/discard-draft":
       return discardDraft(state, request, matched.id)
     case "/executions/not-run":
-      return notRunList(state)
+      return notRunList(state, now)
     case "/push/key":
       return state.push === undefined
         ? apiError(503, "unavailable", "push is not configured")

@@ -7,6 +7,7 @@ import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { DueSoonSkeleton } from "@/components/skeletons"
 import { cn } from "@eido/ui/lib/utils"
+import { ledgerObligationUrl } from "@/lib/today-brief"
 import {
   documentSpanUrl,
   DUE_SOON_DESKTOP_LIMIT,
@@ -78,7 +79,7 @@ function EntityFilter({
       role="group"
       aria-label="Filter by entity"
       className={cn(
-        "inline-flex h-[30px] items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs text-muted-foreground",
+        "inline-flex h-11 items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs text-muted-foreground",
         className
       )}
     >
@@ -143,22 +144,31 @@ export function DueSoonCard({
 
   return (
     <Card role="region" aria-labelledby="due-soon-heading">
-      <CardHeader className="flex flex-col gap-3 space-y-0 pb-3 sm:flex-row sm:items-center sm:justify-between">
+      <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0 pb-3">
         <h2
           id="due-soon-heading"
           className="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
         >
           Due soon · next 90 days
         </h2>
-        {readyEntities.length > 0 ? (
-          <div className="hidden sm:block">
-            <EntityFilter
-              entities={readyEntities}
-              activeEntity={activeEntity}
-              onSelectEntity={onSelectEntity}
-            />
-          </div>
-        ) : null}
+        <div className="flex items-center gap-4">
+          {readyEntities.length > 0 ? (
+            <div className="hidden sm:block">
+              <EntityFilter
+                entities={readyEntities}
+                activeEntity={activeEntity}
+                onSelectEntity={onSelectEntity}
+                className="lg:h-[30px]"
+              />
+            </div>
+          ) : null}
+          <Link
+            href="/ledger"
+            className="inline-flex min-h-11 items-center text-xs underline lg:min-h-0"
+          >
+            Open Ledger
+          </Link>
+        </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {readyEntities.length > 0 ? (
@@ -235,15 +245,18 @@ export function DueSoonCard({
                         key={row.id}
                         className="transition-colors hover:bg-muted/40"
                       >
-                        <td className="px-4 py-3 font-medium text-foreground">
-                          <div className="flex flex-col">
+                        <td className="px-4 py-1 font-medium text-foreground">
+                          <Link
+                            href={ledgerObligationUrl(String(row.id))}
+                            className="flex min-h-11 flex-col justify-center hover:underline"
+                          >
                             <span>{row.action}</span>
                             {row.party ? (
                               <span className="text-xs font-normal text-muted-foreground">
                                 {row.party}
                               </span>
                             ) : null}
-                          </div>
+                          </Link>
                         </td>
                         <td className="px-4 py-3 text-muted-foreground">
                           {row.entity.name}
@@ -282,7 +295,7 @@ export function DueSoonCard({
               </table>
             </div>
 
-            {/* Phone List: up to 3 rows, min 44px tap targets */}
+            {/* Phone List: up to 3 rows; the row opens the Ledger item, Source its document */}
             <div className="block md:hidden">
               <ul className="flex flex-col divide-y divide-border">
                 {phoneRows.map((row) => {
@@ -295,27 +308,23 @@ export function DueSoonCard({
                   return (
                     <li
                       key={row.id}
-                      className="flex min-h-[44px] items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                      className="flex items-center gap-3 py-1 first:pt-0 last:pb-0"
                     >
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <span className="truncate text-sm leading-snug font-medium">
-                          {row.action}
+                      <Link
+                        href={ledgerObligationUrl(String(row.id))}
+                        className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3"
+                      >
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          <span className="truncate text-sm leading-snug font-medium">
+                            {row.action}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {row.entity.name}
+                          </span>
                         </span>
-                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                          <span>{row.entity.name}</span>
-                          <span>·</span>
-                          <Link
-                            href={sourceUrl}
-                            className="text-primary underline underline-offset-4"
-                          >
-                            Source
-                          </Link>
-                        </div>
-                      </div>
-                      <div className="shrink-0 text-right">
                         <span
                           className={cn(
-                            "text-xs",
+                            "shrink-0 text-right text-xs",
                             dueInfo.isOverdue
                               ? "font-medium text-destructive"
                               : "text-muted-foreground"
@@ -323,7 +332,14 @@ export function DueSoonCard({
                         >
                           {dueInfo.text}
                         </span>
-                      </div>
+                      </Link>
+                      <Link
+                        href={sourceUrl}
+                        aria-label={`View source for ${row.action}`}
+                        className="inline-flex min-h-11 shrink-0 items-center text-xs text-primary underline underline-offset-4"
+                      >
+                        Source
+                      </Link>
                     </li>
                   )
                 })}

@@ -6,6 +6,7 @@ import QueuePage from "../app/(shell)/queue/page"
 import { QueueWorkspace } from "../components/queue-workspace"
 import { RequestBox, refusedMessage } from "../components/request-box"
 import { takeAskSeed } from "../lib/ask-seed"
+import { clearTextDrafts, readTextDraft } from "../lib/text-draft"
 import {
   ambiguousReply,
   needsCalendarReply,
@@ -45,6 +46,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  clearTextDrafts()
   vi.unstubAllGlobals()
 })
 
@@ -80,6 +82,41 @@ async function submit() {
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
   })
 }
+
+describe("RequestBox draft", () => {
+  const open = () =>
+    flush(() => root.render(<RequestBox onProposed={() => undefined} />))
+  const leaveAndReturn = async () => {
+    act(() => root.unmount())
+    root = createRoot(container)
+    await open()
+  }
+
+  test("what was typed is still there after leaving the page", async () => {
+    await open()
+    await type("Remind me to call the plumber")
+    await leaveAndReturn()
+    expect(textarea().value).toBe("Remind me to call the plumber")
+  })
+
+  test("a request in flight is not offered again after leaving the page", async () => {
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => {}))
+    await open()
+    await type("Remind me to call the plumber")
+    await submit()
+    expect(textarea().value).toBe("Remind me to call the plumber")
+    await leaveAndReturn()
+    expect(textarea().value).toBe("")
+  })
+
+  test("a request that failed is kept again", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Load failed")))
+    await open()
+    await type("Remind me to call the plumber")
+    await submit()
+    expect(readTextDraft("request")).toBe("Remind me to call the plumber")
+  })
+})
 
 describe("RequestBox", () => {
   test("sends the request to /proposals, clears the box, lists each intent with its Activity link and tells the queue to reload", async () => {

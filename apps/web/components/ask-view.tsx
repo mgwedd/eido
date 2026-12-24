@@ -72,7 +72,13 @@ import {
   type AskRoute,
 } from "@/lib/ask-search"
 import { RetryRequest } from "@/components/retry-request"
+import {
+  checkDropped,
+  DROPPED_CHECK_MS,
+  type DroppedCheck,
+} from "@/lib/ask-dropped"
 import { takeAskSeed } from "@/lib/ask-seed"
+import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { ASK_INPUT_ID, consumeAskFocus } from "@/lib/shortcuts"
 import {
   actionableFollowUps,
@@ -101,6 +107,7 @@ import {
   type TranscriptLoad,
 } from "@/lib/ask-threads"
 import { REVIEW_EDITED_URL, saveDraft } from "@/lib/file-roots-draft"
+import { saveTextDraft, useTextDraft } from "@/lib/text-draft"
 
 export type { AskState }
 export type ProposalState = ProposalLoad | { status: "proposing" }
@@ -275,6 +282,58 @@ function FollowUp({
   )
 }
 
+const DROPPED_MESSAGE: Record<Exclude<DroppedCheck, "checking">, string> = {
+  unreachable:
+    "Connection dropped. Can't reach the Mac to look for the answer.",
+  working: "Connection dropped. Eido is still working on this.",
+  missing: "Connection dropped. Eido didn't get this question.",
+  unanswered: "Connection dropped, and Eido hasn't answered this.",
+}
+
+/** A question whose connection dropped: what core has of it, and a way to ask again only when wanted. */
+function Dropped({
+  check,
+  offline,
+  onCheck,
+  onAskAgain,
+}: {
+  check: DroppedCheck
+  offline: boolean
+  onCheck: () => void
+  onAskAgain: () => void
+}) {
+  const shown = offline ? "unreachable" : check
+  if (shown === "checking")
+    return <RunningLine label="Connection dropped. Looking for the answer…" />
+  return (
+    <Alert role={shown === "working" ? "status" : "alert"}>
+      <AlertDescription>
+        <p>{DROPPED_MESSAGE[shown]}</p>
+        <div className="flex flex-wrap gap-2">
+          {shown !== "missing" && (
+            <Button
+              variant="outline"
+              className="min-h-11"
+              disabled={offline}
+              onClick={onCheck}
+            >
+              Check again
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            className="min-h-11"
+            disabled={offline}
+            onClick={onAskAgain}
+          >
+            Ask again
+          </Button>
+        </div>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 const answerId = (index: number) => `answer-${String(index)}`
 
 /** The owner's turn, and the point a new question scrolls to. */
@@ -298,6 +357,7 @@ export function AskScreen({
   onInput,
   onSubmit,
   onRetry,
+  onCheck,
   onCancel,
   onPropose,
   onSign,
@@ -307,7 +367,7 @@ export function AskScreen({
   keyboardInset = 0,
   retry,
 }: {
-  /** The latest turn: idle, in flight, failed, or answered. */
+  /** The latest turn: idle, in flight, failed, dropped, or answered. */
   state: AskState
   /** The turns before the latest one, oldest first. They are read only. */
   history?: readonly AskTurn[]
@@ -322,7 +382,10 @@ export function AskScreen({
   inputRef?: React.Ref<HTMLTextAreaElement>
   onInput: (text: string) => void
   onSubmit: () => void
+  /** Asks the failed or dropped question again. */
   onRetry: () => void
+  /** Looks again for the answer to a question whose connection dropped. */
+  onCheck: () => void
   onCancel: () => void
   onPropose: (index: number) => void
   onSign: (index: number) => void
@@ -486,8 +549,9 @@ export function AskScreen({
                                 <Alert variant="destructive">
                                   <AlertDescription>
                                     <p>
-                                      The local model is not responding. Check
-                                      the Mac.
+                                      {state.reason === "busy"
+                                        ? "The local model is not responding. Check the Mac."
+                                        : "Eido couldn't answer this. Try again."}
                                     </p>
                                     <Button
                                       variant="outline"
@@ -498,6 +562,18 @@ export function AskScreen({
                                     </Button>
                                   </AlertDescription>
                                 </Alert>
+                              </MessageContent>
+                            </Message>
+                          )}
+                          {state.status === "dropped" && (
+                            <Message>
+                              <MessageContent>
+                                <Dropped
+                                  check={state.check}
+                                  offline={offline}
+                                  onCheck={onCheck}
+                                  onAskAgain={onRetry}
+                                />
                               </MessageContent>
                             </Message>
                           )}
@@ -660,7 +736,7 @@ function openedFromResults(): boolean {
 }
 
 export function AskView() {
-  const [input, setInput] = React.useState("")
+  const { text: input, setText: setInput } = useTextDraft("ask")
   const [keyboardInset, setKeyboardInset] = React.useState(0)
   const [turns, setTurns] = React.useState<readonly AskTurn[]>([])
   const [pending, setPending] = React.useState<PendingAsk>()
@@ -806,6 +882,41 @@ export function AskView() {
     })
     return () => controller.abort()
   }, [threadList, threadId, transcriptKey])
+  // The connection of the latest question dropped and core may still answer it: look for the
+  // answer now, again when the Mac is reachable, and while the page is open.
+  const droppedAt = pending?.status === "dropped" ? pending.askedAt : undefined
+  const givenUp =
+    pending?.status === "dropped" && pending.check === "unanswered"
+  const [checks, setChecks] = React.useState(0)
+  const lookForAnswer = React.useEffectEvent(async (signal: AbortSignal) => {
+    if (pending?.status !== "dropped") return
+    const found = await checkDropped(pending, threadId, signal)
+    if (signal.aborted) return
+    if (found.status !== "missing" && found.status !== "unreachable")
+      saveTextDraft("ask", input)
+    if (found.status !== "answered") {
+      setPending({ ...pending, check: found.status })
+      return
+    }
+    // Core's copy of the thread holds this session's turns too.
+    setStored({
+      key: transcriptKey,
+      value: { status: "ready", turns: found.turns },
+    })
+    setTurns([])
+    setPending(undefined)
+  })
+  React.useEffect(() => {
+    if (droppedAt === undefined || offline) return
+    const controller = new AbortController()
+    const look = () => void lookForAnswer(controller.signal)
+    look()
+    const timer = givenUp ? undefined : setInterval(look, DROPPED_CHECK_MS)
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+    }
+  }, [droppedAt, offline, givenUp, checks])
   const submitSeed = React.useEffectEvent((question: string) => {
     void submit(question)
   })
@@ -830,12 +941,14 @@ export function AskView() {
     if (lock.current || offline || question.trim() === "") return
     lock.current = true
     const asked = question.trim()
+    const askedAt = Date.now()
     const controller = new AbortController()
     controllers.current.add(controller)
     running.current = controller
     setProposals({})
     setSettings({})
-    setInput("")
+    // Asking an earlier question again leaves what is being typed.
+    setInput(question === input ? "" : input)
     setPending({ status: "running", question: asked })
     let streamed = ""
     const loaded = await loadAnswer(
@@ -858,7 +971,21 @@ export function AskView() {
         { question: asked, result: loaded.value },
       ])
       setPending(undefined)
-    } else setPending({ status: "error", question: asked })
+    } else if (loaded.reason === "unauthenticated") {
+      window.location.replace(
+        expiredUnlockUrl(window.location.pathname + window.location.search)
+      )
+    } else if (loaded.reason === "network") {
+      // Kept for a reload until core is known to have it; the box itself stays empty.
+      saveTextDraft("ask", asked)
+      setPending({
+        status: "dropped",
+        question: asked,
+        askedAt,
+        check: "checking",
+      })
+    } else
+      setPending({ status: "error", question: asked, reason: loaded.reason })
   }
   /** Stops the turn in flight and puts its question back in the box, so nothing typed is lost. */
   function cancel() {
@@ -966,7 +1093,13 @@ export function AskView() {
         void submit(input)
       }}
       onRetry={() => {
-        if (state.status === "error") void submit(state.question)
+        if (state.status === "error" || state.status === "dropped")
+          void submit(state.question)
+      }}
+      onCheck={() => {
+        if (pending?.status !== "dropped") return
+        setPending({ ...pending, check: "checking" })
+        setChecks((n) => n + 1)
       }}
       onCancel={cancel}
       onPropose={(index) => {

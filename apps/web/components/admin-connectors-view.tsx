@@ -68,6 +68,7 @@ import {
   type NoCredentialConnector,
   type SecretResult,
 } from "@/lib/admin/connectors"
+import { connectorProblem, failureWhy } from "@/lib/connector-problem"
 import {
   connectionStatus,
   connectorAnchor,
@@ -75,6 +76,7 @@ import {
   displayName,
   isSetUp,
   loadConnectors,
+  statusTime,
   type Connector,
 } from "@/lib/connectors"
 import type { GateConnectorSettings } from "@eido/schemas"
@@ -89,6 +91,8 @@ export type AdminConnectorsState =
       connectors: readonly Connector[]
       /** The allowed-folder count, or null when it could not be read. */
       folders: number | null
+      /** The gate's time of the answer. */
+      asOf?: string
       googleRedirectUri?: string
       googleTargets?: GateConnectorSettings["googleTargets"]
       messagesReader?: GateConnectorSettings["messagesReader"]
@@ -113,6 +117,9 @@ export type ConnectorActions = {
   /** Reads the connectors again after a re-pin. */
   repinned: () => void
 }
+
+/** When the gate's answer was made, for the cards' problem lines. */
+const StatusTime = React.createContext(statusTime(undefined))
 
 /** "gmail.modify" for a scope address, the part after its last slash. */
 export function scopeName(scope: string): string {
@@ -236,6 +243,37 @@ function ConnectorCard({
       </CardHeader>
       <CardContent className="flex flex-col gap-3">{children}</CardContent>
     </Card>
+  )
+}
+
+/** Why the card's connector is not working and what fixes it; the first one of several that has something. */
+function ProblemLine({
+  connectors,
+  link = false,
+}: {
+  connectors: readonly (Connector | undefined)[]
+  /** Set where the card itself has no control for the step. */
+  link?: boolean
+}) {
+  const now = React.useContext(StatusTime)
+  const problem = connectors
+    .map((connector) =>
+      connector === undefined ? null : connectorProblem(connector, now)
+    )
+    .find((found) => found !== null)
+  if (problem === undefined) return null
+  return (
+    <p className="text-sm text-status-warn" data-slot="connector-problem">
+      {problem.why} {problem.step}
+      {link && problem.href?.startsWith("/connectors") ? (
+        <>
+          {" "}
+          <Link href={problem.href} className="underline">
+            {problem.linkLabel}
+          </Link>
+        </>
+      ) : null}
+    </p>
   )
 }
 
@@ -530,6 +568,7 @@ function GoogleCard({
         )
       }
     >
+      <ProblemLine connectors={[connector]} />
       <Drift connectors={[connector]} onRepinned={actions.repinned} />
       {connector?.accountEmail !== undefined ? (
         <p className="font-mono text-sm break-all text-muted-foreground">
@@ -584,6 +623,7 @@ function BridgeCard({
       description="Proton Mail and Proton Calendar invitations · via Bridge on the Mac"
       badges={<StatusBadge connector={connector} />}
     >
+      <ProblemLine connectors={[connector, calendar]} />
       <Drift connectors={[connector, calendar]} onRepinned={actions.repinned} />
       <CredentialField
         setUp={isSetUp(connector)}
@@ -633,6 +673,7 @@ function SimpleFinCard({
       title="SimpleFIN"
       badges={<StatusBadge connector={connector} />}
     >
+      <ProblemLine connectors={[connector]} />
       <Drift connectors={[connector]} onRepinned={actions.repinned} />
       <CredentialField
         setUp={isSetUp(connector)}
@@ -662,7 +703,7 @@ export function connectNotice(
     return { role: "status", text: `${name} connected. Health: healthy.` }
   return {
     role: "alert",
-    text: `${name} is on, but its check failed${lastError === undefined ? "" : `: ${lastError}`}. Health: ${health}.`,
+    text: `${name} did not pass its check. ${failureWhy(id, lastError)}`,
   }
 }
 
@@ -693,6 +734,7 @@ function NoCredentialCard({
       title={displayName(id)}
       badges={<StatusBadge connector={connector} />}
     >
+      <ProblemLine connectors={[connector]} />
       <Drift connectors={[connector]} onRepinned={actions.repinned} />
       {connector !== undefined && disabledByDrift(connector) ? null : (
         <Button
@@ -764,12 +806,20 @@ function MessagesCard({
   connector: Connector | undefined
   reader: GateConnectorSettings["messagesReader"]
 }) {
+  const now = React.useContext(StatusTime)
   const access =
     reader === "ready"
       ? "Granted"
       : reader === "no_full_disk_access"
         ? "Missing"
         : null
+  // Without a reader configured nothing about the connector's own row can be fixed first.
+  const problem =
+    reader !== "not_configured" &&
+    connector !== undefined &&
+    connectorProblem(connector, now) !== null
+      ? connector
+      : undefined
   return (
     <ConnectorCard
       id="messages"
@@ -781,8 +831,13 @@ function MessagesCard({
         data-region="messages-reader"
         className="text-sm text-muted-foreground"
       >
-        {reader === undefined ? "" : MESSAGES_REASONS[reader]}
+        {reader === undefined || problem !== undefined
+          ? ""
+          : MESSAGES_REASONS[reader]}
       </p>
+      {problem === undefined ? null : (
+        <ProblemLine connectors={[problem]} link />
+      )}
       {access === null ? null : (
         <p className="flex items-center justify-between gap-2 text-sm">
           <span>Full Disk Access</span>
@@ -805,7 +860,13 @@ function MessagesCard({
   )
 }
 
-function FoldersCard({ folders }: { folders: number | null }) {
+function FoldersCard({
+  folders,
+  connector,
+}: {
+  folders: number | null
+  connector: Connector | undefined
+}) {
   return (
     <ConnectorCard
       id="files"
@@ -817,6 +878,7 @@ function FoldersCard({ folders }: { folders: number | null }) {
       }
       badges={null}
     >
+      <ProblemLine connectors={[connector]} link />
       <Link
         href="/settings/folders/edit"
         className={`${buttonVariants({ variant: "outline" })} min-h-11 self-start`}
@@ -891,7 +953,20 @@ function RemoveConfirm({
 }
 
 /** The page for a state; pure, so every designed state renders on its own. */
-export function AdminConnectorsBody({
+export function AdminConnectorsBody(
+  props: React.ComponentProps<typeof ConnectorCards>
+) {
+  const { state } = props
+  return (
+    <StatusTime
+      value={statusTime(state.status === "ready" ? state.asOf : undefined)}
+    >
+      <ConnectorCards {...props} />
+    </StatusTime>
+  )
+}
+
+function ConnectorCards({
   state,
   notice,
   actions,
@@ -973,7 +1048,7 @@ export function AdminConnectorsBody({
         onRemove={setRemoving}
       />
       <SimpleFinCard connector={find(SIMPLEFIN)} actions={actions} />
-      <FoldersCard folders={state.folders} />
+      <FoldersCard folders={state.folders} connector={find("files")} />
       <NoCredentialCard
         id={THINGS}
         connector={find(THINGS)}
@@ -1048,6 +1123,7 @@ export function AdminConnectorsView({
           status: "ready",
           connectors: connectors.connectors,
           folders: roots.status === "ready" ? roots.value.roots.length : null,
+          ...(connectors.asOf === undefined ? {} : { asOf: connectors.asOf }),
           ...(connectors.googleRedirectUri === undefined
             ? {}
             : { googleRedirectUri: connectors.googleRedirectUri }),
