@@ -76,12 +76,12 @@ describe("two hundred thousand characters of near-matches", () => {
     "a [at] b.",
     "a @ b . ",
     `${"a".repeat(64)}${GAP}`,
-    "18 Pier ",
+    "18 Fern ",
     `account${GAP}`,
     "$1 12345 ",
     "1 March ",
     `\nAb${GAP}x`,
-    `Tax Pier${"x".repeat(1_000)} `,
+    `Tax Fern${"x".repeat(1_000)} `,
   ])("are read quickly: %j", { timeout: 60_000 }, (piece) => {
     const text = long(piece)
     quickly(() => findPrivate(text, options))

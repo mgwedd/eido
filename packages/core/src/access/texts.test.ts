@@ -33,7 +33,7 @@ import type { UnitReader } from "./units"
 
 const NOW = Date.parse("2030-01-10T12:00:00.000Z")
 const never = new AbortController().signal
-const SAID = "The survey found a leak"
+const SAID = "The inspection found a leak"
 let db: DatabaseSync
 let reader: UnitReader
 let ahead: Ahead | undefined
@@ -44,7 +44,7 @@ beforeEach(async () => {
   reader = createUnitReader(db, () => new Set(), nothingUnasked)
   await syncTexts(db, fixture.property.id, [
     text("t1", "2030-01-10T09:00:00.000Z", SAID),
-    ownText("t2", "2030-01-10T09:01:00.000Z", "Which survey?"),
+    ownText("t2", "2030-01-10T09:01:00.000Z", "Which inspection?"),
   ])
 })
 afterEach(async () => {
@@ -54,15 +54,15 @@ afterEach(async () => {
 
 const mira = personGroup("mira", [MIRA])
 const written = senderGroup("written", ["written"])
-const boats = topicGroup("boats", "Boats", ["email", "texts"])
+const garden = topicGroup("garden", "Garden", ["email", "texts"])
 /** A model that finds every topic in everything, and repeats all it reads. */
 const model = (): FakeModel =>
   fakeModel({
-    topic: (topic) => (topic.includes("Boats") ? 1 : 0),
+    topic: (topic) => (topic.includes("Garden") ? 1 : 0),
     summary: (item) => item,
     reply: (request) =>
       request.kind === "ask.plan"
-        ? JSON.stringify({ terms: ["survey"], wants: "find" })
+        ? JSON.stringify({ terms: ["inspection"], wants: "find" })
         : request.kind === "ask.answer"
           ? "It found something."
           : undefined,
@@ -72,7 +72,7 @@ const model = (): FakeModel =>
 async function byAsking(rules: GateAccessRules, using: FakeModel) {
   return assistantAsk(
     {
-      question: "What did the survey find?",
+      question: "What did the inspection find?",
       party: "claude",
       rules: rulesOf(rules),
     },
@@ -141,10 +141,10 @@ describe("invariant: texts nobody opened", () => {
         [
           line("group:email/mira", 100),
           line("group:email/written", 100),
-          line("group:email/boats", 100),
-          line("group:email/boats+mira", 100),
+          line("group:email/garden", 100),
+          line("group:email/garden+mira", 100),
         ],
-        [mira, written, boats]
+        [mira, written, garden]
       ),
     ],
     [
@@ -215,7 +215,7 @@ describe("texts the owner opened", () => {
     ],
     [
       "for one topic with one person",
-      layer([line("group:texts/boats+mira", 100)], [mira, boats]),
+      layer([line("group:texts/garden+mira", 100)], [mira, garden]),
     ],
   ])("are read when that was %s", async (_, rules) => {
     const using = model()

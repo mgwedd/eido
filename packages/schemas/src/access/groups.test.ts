@@ -111,16 +111,16 @@ describe("groupsOf", () => {
 })
 
 describe("invariant: a topic nobody judged can only take away", () => {
-  const boats = group("boats", [], { kind: "topic", areas: ["email"] })
-  const yard = group("yard", ["example.com"])
+  const garden = group("garden", [], { kind: "topic", areas: ["email"] })
+  const greenhouse = group("greenhouse", ["example.com"])
 
   it("takes the model's answer for a topic", () => {
     expect(
-      groupsOf([rules(boats)], mail(), {
-        topics: [{ group: "boats", sure: 91 }],
+      groupsOf([rules(garden)], mail(), {
+        topics: [{ group: "garden", sure: 91 }],
         unjudged: [],
       })
-    ).toEqual([{ id: "boats", sure: 91 }])
+    ).toEqual([{ id: "garden", sure: 91 }])
   })
 
   it.each([
@@ -128,18 +128,18 @@ describe("invariant: a topic nobody judged can only take away", () => {
     ["is missing from the answer", { topics: [], unjudged: [] }],
     [
       "could not be judged",
-      { topics: [{ group: "boats", sure: 100 }], unjudged: ["boats"] },
+      { topics: [{ group: "garden", sure: 100 }], unjudged: ["garden"] },
     ],
   ])("counts one that %s as between closing and opening", (_, topics) => {
-    const [found] = groupsOf([rules(boats)], mail(), topics)
+    const [found] = groupsOf([rules(garden)], mail(), topics)
     expect(found?.sure).toBeGreaterThanOrEqual(40)
     expect(found?.sure).toBeLessThan(70)
   })
 
   it("does not let the model say that a person is on an item", () => {
     expect(
-      groupsOf([rules(yard)], mail("eve@example.org"), {
-        topics: [{ group: "yard", sure: 100 }],
+      groupsOf([rules(greenhouse)], mail("eve@example.org"), {
+        topics: [{ group: "greenhouse", sure: 100 }],
         unjudged: [],
       })
     ).toEqual([])

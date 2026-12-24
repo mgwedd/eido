@@ -56,19 +56,19 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["The passphrase is correct horse battery staple\nok", "staple"],
     ["The password is Maple7. Later I typed Maple7 again.", "Maple7"],
     ["password: Maple7 thanks\nMaple7 again", "Maple7"],
-    ["Wifi notes\u2028password: velvetharbor\u2028ok", "velvetharbor"],
+    ["Wifi notes\u2028password: velvetorchard\u2028ok", "velvetorchard"],
     ["The password is Blue Lagoon. Bye", "Lagoon"],
     ["The password is correct horse battery staple", "battery staple"],
     ["The password is Maple7 Lantern ok", "Lantern"],
-    ["My pw is VelvetHarbor", "VelvetHarbor"],
-    ["Here is a temp password VelvetHarbor for you", "VelvetHarbor"],
+    ["My pw is VelvetOrchard", "VelvetOrchard"],
+    ["Here is a temp password VelvetOrchard for you", "VelvetOrchard"],
     ["The pin: 738\nand again 738 there", "738"],
     ["WIFI_PASSWORD=lanternmoss", "lanternmoss"],
     ["db_password: lanternmoss", "lanternmoss"],
     ["MYSQL_PASS=lanternmoss", "lanternmoss"],
     ['{"userPassword":"lanternmoss"}', "lanternmoss"],
-    [`See https://${SIGN_IN}@yard.example/x`, "lanternmoss"],
-    [`postgres://${SIGN_IN}@more@yard.example/x`, "lanternmoss"],
+    [`See https://${SIGN_IN}@greenhouse.example/x`, "lanternmoss"],
+    [`postgres://${SIGN_IN}@more@greenhouse.example/x`, "lanternmoss"],
     ["Your new password will be lanternmoss", "lanternmoss"],
     ["The password should be lanternmoss", "lanternmoss"],
     ["I changed the password to lanternmoss", "lanternmoss"],
@@ -76,7 +76,7 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["My password's lanternmoss", "lanternmoss"],
     ["Passwords: lanternmoss", "lanternmoss"],
     ["The password you need is lanternmoss", "lanternmoss"],
-    ["wifi Harbor, password lanternmoss", "lanternmoss"],
+    ["wifi Orchard, password lanternmoss", "lanternmoss"],
     ["wifi key: lanternmoss", "lanternmoss"],
     ["| password | lanternmoss |", "lanternmoss"],
     ["cvv: 482", "482"],
@@ -161,7 +161,7 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
 
   it("leaves an ordinary text alone", () => {
     const text =
-      "Dinner on Sunday at 7? The boat needs 3 coats of paint, about $60."
+      "Dinner on Sunday at 7? The plot needs 3 coats of paint, about $60."
     expect(mask(text)).toBe(text)
   })
 })
@@ -172,7 +172,7 @@ describe("maskText hides what the owner chose, and only that", () => {
     ["numbers", "tracking 1Z999AA10123456784 is out", "[hidden] is out"],
     [
       "contact",
-      "Write to dana@yard.example or call 555-0142",
+      "Write to dana@greenhouse.example or call 555-0142",
       "Write to [hidden] or call [hidden]",
     ],
     [
@@ -180,10 +180,10 @@ describe("maskText hides what the owner chose, and only that", () => {
       "Call (518) 555-0142 or +44 20 7946 0958",
       "Call [hidden] or [hidden]",
     ],
-    ["contact", "Meet at 18 Pier Road, apt 4", "Meet at [hidden]"],
-    ["contact", "dana [at] yard [dot] example works", "[hidden] works"],
+    ["contact", "Meet at 18 Fern Road, apt 4", "Meet at [hidden]"],
+    ["contact", "dana [at] greenhouse [dot] example works", "[hidden] works"],
     ["contact", "dana (at) a.b.c.d.e.f.g.example works", "[hidden] works"],
-    ["contact", "dana at yard dot 4you works", "[hidden] works"],
+    ["contact", "dana at greenhouse dot 4you works", "[hidden] works"],
     ["contact", "Lunch at 3.30 on us", "Lunch at 3.30 on us"],
     ["numbers", `account${" ".repeat(30)}: 4471 2290.`, "[hidden]."],
     ["amounts", "It needs a $1,850 deposit", "It needs a [hidden] deposit"],
@@ -236,10 +236,10 @@ describe("maskText hides what the owner chose, and only that", () => {
   })
 
   it("gives places for what has a label too, and each place once", () => {
-    const raw = "Card 5555 5555 5555 4444, dana@yard.example"
+    const raw = "Card 5555 5555 5555 4444, dana@greenhouse.example"
     const found = privatePlaces(raw, { hide: ["numbers", "contact"], terms })
     const shown = found.map(({ kind, from, to }) => [kind, raw.slice(from, to)])
-    expect(shown).toContainEqual(["contact", "dana@yard.example"])
+    expect(shown).toContainEqual(["contact", "dana@greenhouse.example"])
     expect(shown).toContainEqual(["numbers", "5555 5555 5555 4444"])
     expect(new Set(shown.map(String)).size).toBe(shown.length)
   })
@@ -300,16 +300,16 @@ describe("a stretch with a label", () => {
     )
 
   it.each([
-    ["link", "https://yard.example/p"],
-    ["email", "dana@yard.example"],
-    ["email", "dana [at] yard [dot] example"],
+    ["link", "https://greenhouse.example/p"],
+    ["email", "dana@greenhouse.example"],
+    ["email", "dana [at] greenhouse [dot] example"],
     ["phone", "+44 20 7946 0958"],
-    ["address", "18 Pier Road, apt 4"],
+    ["address", "18 Fern Road, apt 4"],
     ["address", "PO Box 12"],
     ["number", "5555 5555 5555 4444"],
     ["number", "GB82 WEST 1234 5698 7654 32"],
     ["number", "12-3456-7890"],
-    ["link", "www.yard.example"],
+    ["link", "www.greenhouse.example"],
     ["code", "QX7R2P9"],
     ["name", "DANA REYES"],
     ["other", "ab-123"],
@@ -385,8 +385,8 @@ describe("sensitiveText", () => {
   })
 
   it("hides the sentence of such a word too", () => {
-    expect(mask("Boat day. My surgery\u00adsoon! Bye", ["sensitive"])).toBe(
-      "Boat day. [hidden] Bye"
+    expect(mask("Plot day. My surgery\u00adsoon! Bye", ["sensitive"])).toBe(
+      "Plot day. [hidden] Bye"
     )
   })
 })
@@ -421,7 +421,7 @@ describe("holdsPassword", () => {
     ["wifi pass\u200Bword: lanternmoss", true],
     ["The password for Dr. Ortiz: lanternmoss", true],
     ["The password is wrong.", false],
-    ["Reset your password here: https://yard.example/reset", false],
+    ["Reset your password here: https://greenhouse.example/reset", false],
     ["Your password was changed. Not you? Call: 555-0142", false],
   ])("%s: %s", (text, found) => {
     expect(holdsPassword(text)).toBe(found)

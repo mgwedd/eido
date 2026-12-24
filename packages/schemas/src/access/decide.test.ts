@@ -18,26 +18,26 @@ import {
   dialLevel,
 } from "./model"
 
-const boats = {
-  id: "boats",
+const garden = {
+  id: "garden",
   kind: "topic" as const,
-  name: "Boats",
+  name: "Garden",
   match: [],
-  about: "sailing",
+  about: "the community garden",
   areas: ["email", "docs"] as const,
 }
-const yard = {
-  id: "yard",
+const greenhouse = {
+  id: "greenhouse",
   kind: "company" as const,
-  name: "Harbor Yachts",
-  match: ["yard.example"],
+  name: "Greenhouse Supply",
+  match: ["greenhouse.example"],
   about: "",
   areas: [],
 }
-const kai = { ...yard, id: "kai", kind: "person" as const, name: "Kai" }
+const kai = { ...greenhouse, id: "kai", kind: "person" as const, name: "Kai" }
 
 const known = {
-  ...yard,
+  ...greenhouse,
   id: "known",
   kind: "sender" as const,
   name: "Any business",
@@ -48,7 +48,13 @@ const strangers = { ...known, id: "strangers", match: ["new"] }
 const rules = (lines: GateAccessLine[], dial = 3): GateAccessRules => ({
   edition: 1,
   dial,
-  groups: [{ ...boats, areas: [...boats.areas] }, yard, kai, known, strangers],
+  groups: [
+    { ...garden, areas: [...garden.areas] },
+    greenhouse,
+    kai,
+    known,
+    strangers,
+  ],
   lines,
 })
 const line = (
@@ -74,7 +80,7 @@ const levelOf = (one: ReturnType<typeof decide>) => ({
 describe("decide: the closest line wins", () => {
   const drawn = rules([
     line("area:email", { see: 25, hide: ["amounts"] }),
-    line("group:yard", { see: 100, hide: [], act: 2 }),
+    line("group:greenhouse", { see: 100, hide: [], act: 2 }),
     line("item:email:m1", { see: 0, hide: [] }),
   ])
 
@@ -99,23 +105,23 @@ describe("decide: the closest line wins", () => {
   })
 
   it("takes a company's line over the area's", () => {
-    expect(decide([drawn], at([["yard", 100]]), "claude")).toMatchObject({
+    expect(decide([drawn], at([["greenhouse", 100]]), "claude")).toMatchObject({
       see: 100,
       act: 2,
-      readFrom: "group:yard",
-      actFrom: "group:yard",
+      readFrom: "group:greenhouse",
+      actFrom: "group:greenhouse",
     })
   })
 
   it("takes one item's line over the company's", () => {
     expect(
-      decide([drawn], at([["yard", 100]], "email", "m1"), "claude")
+      decide([drawn], at([["greenhouse", 100]], "email", "m1"), "claude")
     ).toMatchObject({ see: 0, act: 2, readFrom: "item:email:m1" })
   })
 
   it("gives the more private of two lines that are equally close, half by half", () => {
     const both = rules([
-      line("group:yard", { see: 100, hide: ["amounts"], act: 2 }),
+      line("group:greenhouse", { see: 100, hide: ["amounts"], act: 2 }),
       line("group:kai", { see: 45, hide: ["people"], act: 1 }),
     ])
     expect(
@@ -123,7 +129,7 @@ describe("decide: the closest line wins", () => {
         decide(
           [both],
           at([
-            ["yard", 100],
+            ["greenhouse", 100],
             ["kai", 100],
           ]),
           "claude"
@@ -133,15 +139,21 @@ describe("decide: the closest line wins", () => {
   })
 
   it("counts a company that names areas only there, and one that names none everywhere", () => {
-    const drawn = rules([line("group:yard", { act: 2 })], 0)
+    const drawn = rules([line("group:greenhouse", { act: 2 })], 0)
     const mail = {
       ...drawn,
       groups: drawn.groups.map((group) =>
-        group.id === "yard" ? { ...group, areas: ["email" as const] } : group
+        group.id === "greenhouse"
+          ? { ...group, areas: ["email" as const] }
+          : group
       ),
     }
     const act = (one: GateAccessRules, area: "email" | "todos") =>
-      decide([one], { area, groups: [{ id: "yard", sure: 100 }] }, "claude").act
+      decide(
+        [one],
+        { area, groups: [{ id: "greenhouse", sure: 100 }] },
+        "claude"
+      ).act
     expect([act(drawn, "email"), act(drawn, "todos")]).toEqual([2, 2])
     expect([act(mail, "email"), act(mail, "todos")]).toEqual([2, 0])
     expect(opensAccess([mail], [drawn], ["claude"])).toBe(true)
@@ -163,9 +175,9 @@ describe("decide: the closest line wins", () => {
 
 describe("decide: a line with several blanks filled", () => {
   const drawn = rules([
-    line("group:boats", { see: 20, hide: [] }),
+    line("group:garden", { see: 20, hide: [] }),
     line("group:known", { see: 45, hide: [] }),
-    line("group:boats+known", { see: 100, hide: [] }),
+    line("group:garden+known", { see: 100, hide: [] }),
     line("group:kai", { see: 5, hide: [] }),
   ])
   const see = (groups: [string, number][]) =>
@@ -174,18 +186,18 @@ describe("decide: a line with several blanks filled", () => {
   it("takes a topic from a kind of sender over either alone", () => {
     expect(
       see([
-        ["boats", 90],
+        ["garden", 90],
         ["known", 100],
       ])
     ).toBe(100)
-    expect(see([["boats", 90]])).toBe(20)
+    expect(see([["garden", 90]])).toBe(20)
     expect(see([["known", 100]])).toBe(45)
   })
 
   it("does not open it on a weak guess at the topic", () => {
     expect(
       see([
-        ["boats", 55],
+        ["garden", 55],
         ["known", 100],
       ])
     ).toBe(20)
@@ -205,19 +217,19 @@ describe("decide: a line with several blanks filled", () => {
       see([
         ["kai", 100],
         ["known", 100],
-        ["boats", 90],
+        ["garden", 90],
       ])
     ).toBe(5)
   })
 
   it("takes a group's line for one area there, and its general one elsewhere", () => {
     const split = rules([
-      line("group:yard", { see: 100, hide: [] }),
-      line("group:email/yard", { see: 20, hide: [] }),
+      line("group:greenhouse", { see: 100, hide: [] }),
+      line("group:email/greenhouse", { see: 20, hide: [] }),
     ])
-    const yardIn = (area: AccessPlace["area"]) =>
-      decide([split], at([["yard", 100]], area), "claude").see
-    expect([yardIn("email"), yardIn("docs")]).toEqual([20, 100])
+    const greenhouseIn = (area: AccessPlace["area"]) =>
+      decide([split], at([["greenhouse", 100]], area), "claude").see
+    expect([greenhouseIn("email"), greenhouseIn("docs")]).toEqual([20, 100])
   })
 })
 
@@ -254,27 +266,27 @@ describe("decide: kinds of sender", () => {
 
 describe("decide: a topic is a guess", () => {
   const open = rules([
-    line("group:boats", { see: 100, hide: ["numbers"], act: 2 }),
+    line("group:garden", { see: 100, hide: ["numbers"], act: 2 }),
   ])
-  const closed = rules([line("group:boats", { see: 0, hide: [], act: 0 })])
+  const closed = rules([line("group:garden", { see: 0, hide: [], act: 0 })])
 
   it("opens only on a strong guess", () => {
-    expect(decide([open], at([["boats", 70]]), "claude").see).toBe(100)
-    expect(decide([open], at([["boats", 69]]), "claude").see).toBe(45)
+    expect(decide([open], at([["garden", 70]]), "claude").see).toBe(100)
+    expect(decide([open], at([["garden", 69]]), "claude").see).toBe(45)
   })
 
   it("closes on a fair one", () => {
-    expect(decide([closed], at([["boats", 40]]), "claude").see).toBe(0)
-    expect(decide([closed], at([["boats", 39]]), "claude").see).toBe(45)
+    expect(decide([closed], at([["garden", 40]]), "claude").see).toBe(0)
+    expect(decide([closed], at([["garden", 39]]), "claude").see).toBe(45)
   })
 
   it("counts only in the areas it names", () => {
-    expect(decide([open], at([["boats", 99]], "money"), "claude").see).toBe(25)
+    expect(decide([open], at([["garden", 99]], "money"), "claude").see).toBe(25)
   })
 
   it("invariant: never lets a step go without asking, and can hold one back", () => {
-    expect(decide([open], at([["boats", 100]]), "claude").act).toBe(1)
-    expect(decide([closed], at([["boats", 100]]), "claude").act).toBe(0)
+    expect(decide([open], at([["garden", 100]]), "claude").act).toBe(1)
+    expect(decide([closed], at([["garden", 100]]), "claude").act).toBe(0)
   })
 })
 
@@ -320,7 +332,13 @@ describe("decide: whatever the owner drew", () => {
   })
   const anyRules = (): GateAccessRules =>
     rules(
-      ["area:email", "group:boats", "group:yard", "group:kai", "item:email:m1"]
+      [
+        "area:email",
+        "group:garden",
+        "group:greenhouse",
+        "group:kai",
+        "item:email:m1",
+      ]
         .filter(() => next(3) > 0)
         .map((thing) =>
           line(thing, {
@@ -333,8 +351,8 @@ describe("decide: whatever the owner drew", () => {
   const anyPlace = () =>
     at(
       [
-        ["boats", next(101)],
-        ...(next(2) === 0 ? [["yard", 100] as [string, number]] : []),
+        ["garden", next(101)],
+        ...(next(2) === 0 ? [["greenhouse", 100] as [string, number]] : []),
         ...(next(2) === 0 ? [["kai", 100] as [string, number]] : []),
       ],
       "email",
@@ -356,11 +374,11 @@ describe("decide: whatever the owner drew", () => {
     for (let run = 0; run < 3_000; run++) {
       const drawn = anyRules()
       const place = anyPlace()
-      const others = place.groups.filter((group) => group.id !== "boats")
+      const others = place.groups.filter((group) => group.id !== "garden")
       const without = decide([drawn], { ...place, groups: others }, "claude")
       const with_ = decide(
         [drawn],
-        { ...place, groups: [...others, { id: "boats", sure: next(70) }] },
+        { ...place, groups: [...others, { id: "garden", sure: next(70) }] },
         "claude"
       )
       if (!noWider(with_, without) || with_.act > without.act)
@@ -412,7 +430,10 @@ describe("the main dial", () => {
 
 describe("widest", () => {
   it("finds what one company opens in an area that is closed", () => {
-    const drawn = rules([line("group:yard", { see: 25, hide: [], act: 1 })], 0)
+    const drawn = rules(
+      [line("group:greenhouse", { see: 25, hide: [], act: 1 })],
+      0
+    )
     expect(widest([drawn], "email", "claude")).toEqual({ see: 25, act: 1 })
     expect(widest([rules([], 0)], "email", "claude")).toEqual({
       see: 0,
@@ -427,7 +448,7 @@ describe("widest", () => {
   })
 
   it("does not count a topic outside its areas", () => {
-    const drawn = rules([line("group:boats", { see: 100, hide: [] })], 0)
+    const drawn = rules([line("group:garden", { see: 100, hide: [] })], 0)
     expect(widest([drawn], "money", "claude").see).toBe(0)
   })
 })
@@ -440,10 +461,10 @@ describe("accessChanges", () => {
   })
 
   it("names what a line opens, and that it is wider", () => {
-    const after = rules([line("group:yard", { see: 100, hide: [] })])
+    const after = rules([line("group:greenhouse", { see: 100, hide: [] })])
     const changes = accessChanges([rules([])], [after], parties)
     expect(new Set(changes.map((change) => change.thing))).toEqual(
-      new Set(["group:yard"])
+      new Set(["group:greenhouse"])
     )
     expect(changes.find((change) => change.area === "money")).toMatchObject({
       party: "claude",
@@ -477,14 +498,14 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
     const both = rules([
       line("area:email", { see: 45, hide: [] }),
       line("group:kai", { see: 45, hide: [] }),
-      line("group:yard", { see: 100, hide: [] }),
+      line("group:greenhouse", { see: 100, hide: [] }),
     ])
     const one = rules(both.lines.filter((l) => l.thing !== "group:kai"))
     expect(opensAccess([both], [one], parties)).toBe(true)
   })
 
   it("does not count a rule that is moved to fewer of the same items", () => {
-    const wide = rules([line("group:boats", { see: 100, hide: [] })])
+    const wide = rules([line("group:garden", { see: 100, hide: [] })])
     const to = (thing: string, ...others: GateAccessRules["lines"]) =>
       opensAccess(
         [{ ...wide, lines: [...wide.lines, ...others] }],
@@ -496,11 +517,11 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
         ],
         parties
       )
-    expect(to("group:boats+known")).toBe(false)
-    expect(to("group:email/boats")).toBe(false)
+    expect(to("group:garden+known")).toBe(false)
+    expect(to("group:email/garden")).toBe(false)
     // Closer than the kind of sender now, so it lets through what that one held back.
     expect(
-      to("group:boats+known", line("group:known", { see: 0, hide: [] }))
+      to("group:garden+known", line("group:known", { see: 0, hide: [] }))
     ).toBe(true)
     // Someone named is not known to be of that kind.
     expect(
@@ -543,15 +564,15 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
     }
     const things = [
       "area:email",
-      "group:boats",
-      "group:yard",
-      "group:email/yard",
+      "group:garden",
+      "group:greenhouse",
+      "group:email/greenhouse",
       "group:kai",
       "group:known",
       "group:strangers",
-      "group:boats+known",
-      "group:boats+kai",
-      "group:email/boats+strangers",
+      "group:garden+known",
+      "group:garden+kai",
+      "group:email/garden+strangers",
       "item:email:m1",
       "item:email:m2",
     ]
@@ -589,14 +610,14 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
           }
     const senders = [
       [],
-      ["yard"],
+      ["greenhouse"],
       ["kai"],
-      ["yard", "known"],
+      ["greenhouse", "known"],
       ["kai", "known"],
       ["kai", "strangers"],
       ["known"],
       ["strangers"],
-      ["yard", "kai", "known"],
+      ["greenhouse", "kai", "known"],
     ]
     let quiet = 0
     let needless = 0
@@ -609,7 +630,7 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
           for (const item of [undefined, "m1", "m2"]) {
             const place = at(
               [
-                ["boats", sure],
+                ["garden", sure],
                 ...people.map((id): [string, number] => [id, 100]),
               ],
               "email",
@@ -644,9 +665,9 @@ describe("accessRulesProblem", () => {
   })
 
   it.each([
-    ["listed twice", { groups: [yard, yard] }],
-    ["no area", { groups: [{ ...yard, kind: "topic" as const }] }],
-    ["no address", { groups: [{ ...yard, match: [] }] }],
+    ["listed twice", { groups: [greenhouse, greenhouse] }],
+    ["no area", { groups: [{ ...greenhouse, kind: "topic" as const }] }],
+    ["no address", { groups: [{ ...greenhouse, match: [] }] }],
     [
       "same two things",
       {
@@ -658,7 +679,7 @@ describe("accessRulesProblem", () => {
     ["not there", { lines: [line("group:nobody", { act: 1 })] }],
     ["does not have", { lines: [line("area:photos", { act: 1 })] }],
     ["does not have", { lines: [line("item:photos:1", { act: 1 })] }],
-    ["not a topic", { lines: [line("group:yard+kai", { act: 1 })] }],
+    ["not a topic", { lines: [line("group:greenhouse+kai", { act: 1 })] }],
     ["does not know", { groups: [{ ...known, match: ["vip"] }] }],
   ])("refuses one with %s", (words, change) => {
     expect(problem(change)).toContain(words)

@@ -41,7 +41,7 @@ const letters = (...specs: (Partial<MailSpec> & { id: string })[]): void => {
       ...mail({
         date: "2030-01-05T08:00:00.000Z",
         subject: `Note ${spec.id}`,
-        body: "The survey is booked.",
+        body: "The inspection is booked.",
         ...spec,
       }),
       entityId,
@@ -71,7 +71,7 @@ function modelFor(
 
 const ask = (model: FakeModel, rules: AccessRules, party = "claude") =>
   assistantAsk(
-    { question: "What about the survey?", party, rules },
+    { question: "What about the inspection?", party, rules },
     {
       db,
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
@@ -92,7 +92,7 @@ const every = (hide: AccessHide[] = []) => line("area:email", 100, hide)
 describe("a remote question", () => {
   it("names what the answer drew on, as facts", async () => {
     letters({ id: "a", from: "Cleo Varn" })
-    const reply = await ask(modelFor(["survey"]), rulesOf(layer([every()])))
+    const reply = await ask(modelFor(["inspection"]), rulesOf(layer([every()])))
     expect(validateGateAssistantAskAnswer(reply).ok).toBe(true)
     expect(reply.used).toEqual([
       {
@@ -108,10 +108,10 @@ describe("a remote question", () => {
   it("invariant: never reads a source the rules close, in its answer, its count or its facts", async () => {
     letters({ id: "a" })
     await syncTexts(db, entityId, [
-      text("t1", "2030-01-05T09:00:00.000Z", "The survey found a biopsy"),
+      text("t1", "2030-01-05T09:00:00.000Z", "The inspection found a biopsy"),
     ])
     const model = modelFor(
-      ["survey"],
+      ["inspection"],
       {},
       () => "Found {matches} of {searched}."
     )
@@ -121,7 +121,7 @@ describe("a remote question", () => {
     expect(model.prompts.join("\n")).not.toContain("biopsy")
     // The same question once texts are open does read them.
     const open = modelFor(
-      ["survey"],
+      ["inspection"],
       {},
       () => "Found {matches} of {searched}."
     )
@@ -145,7 +145,7 @@ describe("a remote question", () => {
     ],
   ])("answers no match without asking the model when %s", async (_, rules) => {
     letters({ id: "a" })
-    const model = modelFor(["survey"])
+    const model = modelFor(["inspection"])
     expect(await ask(model, rulesOf(rules))).toEqual({
       status: "no_match",
       answer: "",
@@ -156,7 +156,7 @@ describe("a remote question", () => {
 
   it("invariant: what the owner closed since the last signature closes it here too", async () => {
     letters({ id: "a" })
-    const model = modelFor(["survey"])
+    const model = modelFor(["inspection"])
     expect(
       await ask(
         model,
@@ -167,10 +167,10 @@ describe("a remote question", () => {
 
   it("leaves out a person's mail, and says nothing of it", async () => {
     letters(
-      { id: "a", from: "Cleo Varn", body: "The survey is off." },
-      { id: "b", body: "The survey is on." }
+      { id: "a", from: "Cleo Varn", body: "The inspection is off." },
+      { id: "b", body: "The inspection is on." }
     )
-    const model = modelFor(["survey"], {}, () => "{matches}")
+    const model = modelFor(["inspection"], {}, () => "{matches}")
     const reply = await ask(
       model,
       rulesOf(
@@ -181,7 +181,7 @@ describe("a remote question", () => {
       )
     )
     expect(reply.answer).toBe("1")
-    expect(shown(model)).not.toContain("The survey is off")
+    expect(shown(model)).not.toContain("The inspection is off")
   })
 
   const closedTopic = rulesOf(
@@ -193,10 +193,10 @@ describe("a remote question", () => {
 
   it("asks the model only about topics with a line to this party, and leaves those mails out", async () => {
     letters(
-      { id: "a", body: "The survey of my knee." },
-      { id: "b", body: "The survey of the boat." }
+      { id: "a", body: "The inspection of my knee." },
+      { id: "b", body: "The inspection of the plot." }
     )
-    const model = modelFor(["survey"], {
+    const model = modelFor(["inspection"], {
       topic: (_, item) => (item.includes("knee") ? 0.95 : 0.02),
     })
     const reply = await ask(model, closedTopic)
@@ -215,20 +215,22 @@ describe("a remote question", () => {
           ? "yes, all of it"
           : undefined,
     }
-    expect(await ask(modelFor(["survey"], odd), closedTopic)).toMatchObject({
-      status: "no_match",
-    })
+    expect(await ask(modelFor(["inspection"], odd), closedTopic)).toMatchObject(
+      {
+        status: "no_match",
+      }
+    )
     const opening = rulesOf(
       layer(
         [line("area:email", 0), line("group:health", 100)],
         [topicGroup("health", "Health", ["email"])]
       )
     )
-    expect(await ask(modelFor(["survey"], odd), opening)).toMatchObject({
+    expect(await ask(modelFor(["inspection"], odd), opening)).toMatchObject({
       status: "no_match",
     })
     expect(
-      await ask(modelFor(["survey"], { topic: () => 0.9 }), opening)
+      await ask(modelFor(["inspection"], { topic: () => 0.9 }), opening)
     ).toMatchObject({ status: "answered" })
   })
 
@@ -237,12 +239,12 @@ describe("a remote question", () => {
     const sensitive: Answers = { topic: () => 0.9 }
     expect(
       await ask(
-        modelFor(["survey"], sensitive),
+        modelFor(["inspection"], sensitive),
         rulesOf(layer([every(["sensitive"])]))
       )
     ).toMatchObject({ status: "no_match" })
     expect(
-      await ask(modelFor(["survey"], sensitive), rulesOf(layer([every()])))
+      await ask(modelFor(["inspection"], sensitive), rulesOf(layer([every()])))
     ).toMatchObject({ status: "answered" })
   })
 
@@ -250,10 +252,10 @@ describe("a remote question", () => {
     letters({
       id: "a",
       from: "Cleo Varn",
-      subject: "Survey for Cleo",
-      body: "The survey costs $1,200 on March 3. Call Cleo at 555-010-1234.",
+      subject: "Inspection for Cleo",
+      body: "The inspection costs $1,200 on March 3. Call Cleo at 555-010-1234.",
     })
-    const model = modelFor(["survey"])
+    const model = modelFor(["inspection"])
     const hide: AccessHide[] = [
       "numbers",
       "contact",
@@ -262,9 +264,9 @@ describe("a remote question", () => {
       "when",
     ]
     await ask(model, rulesOf(layer([every(hide)])))
-    expect(shown(model)).toContain("The survey costs [hidden]")
+    expect(shown(model)).toContain("The inspection costs [hidden]")
     expect(shown(model)).not.toMatch(/1,200|March|555|Cleo|cleo|2030-01-05/)
-    const open = modelFor(["survey"])
+    const open = modelFor(["inspection"])
     await ask(open, rulesOf(layer([every()])))
     expect(shown(open)).toMatch(/1,200[^]*March/)
     expect(shown(open)).toContain("cleo.varn@example.invalid")
@@ -282,11 +284,11 @@ describe("a remote question", () => {
     async (_, hide) => {
       letters({
         id: "a",
-        subject: "Survey",
-        body: `The survey is booked.\n${"Lorem ipsum dolor sit amet. ".repeat(60)}\nThe password is\nMaple7Lantern`,
+        subject: "Inspection",
+        body: `The inspection is booked.\n${"Lorem ipsum dolor sit amet. ".repeat(60)}\nThe password is\nMaple7Lantern`,
       })
       const model = modelFor(
-        ["survey"],
+        ["inspection"],
         { topic: () => 0.01 },
         (prompt) =>
           `The password is ${/Maple7Lantern/.exec(prompt)?.[0] ?? "Maple7Lantern"}.`
@@ -330,15 +332,15 @@ describe("a remote question", () => {
       ...Array.from({ length: 25 }, (_, i) => ({
         id: `c${String(i)}`,
         from: "Cleo Varn",
-        body: "survey survey survey",
+        body: "inspection inspection inspection",
       })),
       {
         id: "open",
-        body: `The survey is on. ${"Filler text here. ".repeat(20)}`,
+        body: `The inspection is on. ${"Filler text here. ".repeat(20)}`,
       }
     )
     const reply = await ask(
-      modelFor(["survey"]),
+      modelFor(["inspection"]),
       rulesOf(
         layer(
           [every(), line("group:cleo", 0)],
@@ -364,7 +366,7 @@ describe("judging for a question", () => {
     })
     const views = await access.open(
       [sha("a"), sha("b"), sha("c")],
-      ["survey"],
+      ["inspection"],
       1,
       model.client
     )
@@ -401,7 +403,7 @@ describe("judging for a question", () => {
       (
         await sources(never, 20).open(
           [sha("a"), sha("b")],
-          ["survey"],
+          ["inspection"],
           20,
           stuck.client
         )
@@ -413,7 +415,7 @@ describe("judging for a question", () => {
     const stop = new AbortController()
     const stopped = sources(stop.signal, 60_000).open(
       [sha("a")],
-      ["survey"],
+      ["inspection"],
       20,
       stuck.client
     )

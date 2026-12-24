@@ -45,7 +45,7 @@ const letters = (...specs: (Partial<MailSpec> & { id: string })[]): string[] =>
     specs.map((spec, i) => ({
       ...mail({
         date: new Date(NOW - (i + 1) * 60_000).toISOString(),
-        body: `The survey of boat ${spec.id} is booked.`,
+        body: `The inspection of plot ${spec.id} is booked.`,
         ...spec,
       }),
       entityId,
@@ -160,7 +160,7 @@ describe("createAhead", () => {
     })
     await settled(model)
     expect(model.prompts).toHaveLength(2)
-    expect(model.prompts.every((prompt) => prompt.includes("boat b"))).toBe(
+    expect(model.prompts.every((prompt) => prompt.includes("plot b"))).toBe(
       true
     )
   })
@@ -192,7 +192,7 @@ describe("createAhead", () => {
     ahead.schedule()
     await settled(model)
     expect([model.judged(), model.summarized()]).toEqual([1, 1])
-    expect(model.prompts.every((prompt) => prompt.includes("boat a"))).toBe(
+    expect(model.prompts.every((prompt) => prompt.includes("plot a"))).toBe(
       true
     )
   })
@@ -246,14 +246,14 @@ describe("createAhead", () => {
     const { ahead } = setUp(model)
     const rules = (about: string) => [
       layer(
-        [line("group:boats", 100)],
-        [topicGroup("boats", "Boats", ["email"], about)]
+        [line("group:garden", 100)],
+        [topicGroup("garden", "Garden", ["email"], about)]
       ),
     ]
-    ahead.learn({ layers: rules("sailing") })
+    ahead.learn({ layers: rules("the community garden") })
     await settled(model)
     expect(model.judged()).toBe(1)
-    ahead.learn({ layers: rules("buying one") })
+    ahead.learn({ layers: rules("renting a plot") })
     await settled(model)
     expect(model.judged()).toBe(2)
     expect(
@@ -291,7 +291,7 @@ describe("createAhead", () => {
     ahead.want(unit, [], { length: 120, hide: [] })
     await settled(model)
     expect(model.prompts).toHaveLength(3)
-    expect(model.prompts.every((prompt) => prompt.includes("boat old"))).toBe(
+    expect(model.prompts.every((prompt) => prompt.includes("plot old"))).toBe(
       true
     )
     expect(cachedText(db)).toMatch(/"cap":80[^]*"cap":120/)
@@ -299,7 +299,7 @@ describe("createAhead", () => {
   })
 
   it("invariant: writes one summary for each set of kinds hidden from someone, and never one of them for another", async () => {
-    letters({ id: "a", body: "The survey costs $1,200 on Tuesday." })
+    letters({ id: "a", body: "The inspection costs $1,200 on Tuesday." })
     const model = fakeModel({ summary: (item) => item.slice(-60) })
     const { ahead } = setUp(model)
     const rules = layer([
@@ -404,7 +404,7 @@ describe("createAhead", () => {
   })
 
   it("comes back for the one summary of two that the model did not give", async () => {
-    letters({ id: "a", body: "The survey is booked. ".repeat(40) })
+    letters({ id: "a", body: "The inspection is booked. ".repeat(40) })
     let silent = true
     const model = fakeModel({
       reply: (_, prompt) =>
@@ -473,7 +473,7 @@ describe("createAhead", () => {
   })
 
   it("logs that the model is away in fixed words, and tries again", async () => {
-    letters({ id: "a", body: "The biopsy is back. Bring rope." })
+    letters({ id: "a", body: "The biopsy is back. Bring gloves." })
     let away = true
     const model = fakeModel({
       before: () => {
@@ -558,7 +558,7 @@ describe("the caches", () => {
         mime: "text/markdown",
         entityId,
         title: "a.md",
-        body: "The survey is booked.",
+        body: "The inspection is booked.",
         occurredAt: "2030-01-09T08:00:00.000Z",
       },
     ])
@@ -570,14 +570,14 @@ describe("the caches", () => {
         )
         .run(sha256)
     head(id)
-    const model = fakeModel({ summary: () => "A booked survey." })
+    const model = fakeModel({ summary: () => "A booked inspection." })
     const { ahead } = setUp(model)
     ahead.learn({ layers: [layer([line("area:docs", 45)])] })
     await settled(model)
-    expect(cachedText(db)).toContain("A booked survey.")
+    expect(cachedText(db)).toContain("A booked inspection.")
     head(null)
     ahead.schedule()
     await settled(model)
-    expect(cachedText(db)).not.toContain("A booked survey.")
+    expect(cachedText(db)).not.toContain("A booked inspection.")
   })
 })

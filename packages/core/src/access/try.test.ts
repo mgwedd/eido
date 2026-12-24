@@ -47,8 +47,8 @@ const request = (
 ): AccessTryRequest => ({
   area: "email",
   who: "Dana Whitlock <dana@example.com>",
-  about: "Boat survey",
-  text: "The survey is on Tuesday at noon. Bring the papers.",
+  about: "Plot inspection",
+  text: "The inspection is on Tuesday at noon. Bring the papers.",
   rules,
   party: "claude",
   ...over,
@@ -141,33 +141,37 @@ const ingestMail = (): string[] =>
 describe("POST /access/try", () => {
   it("runs the real judging, summing up, deciding and hiding", async () => {
     const model = fakeModel({
-      topic: (topic) => (topic.includes("Boats") ? 0.93 : 0.02),
-      summary: () => "The survey is on Tuesday.",
+      topic: (topic) => (topic.includes("Garden") ? 0.93 : 0.02),
+      summary: () => "The inspection is on Tuesday.",
     })
     const got = await answer(
       model,
       request(
         layer(
-          [line("area:email", 5), line("group:boats", 60, ["when"])],
+          [line("area:email", 5), line("group:garden", 60, ["when"])],
           [
-            topicGroup("boats", "Boats", ["email"]),
+            topicGroup("garden", "Garden", ["email"]),
             topicGroup("tax", "Tax", ["docs"]),
           ]
         )
       )
     )
     expect(got).toMatchObject({
-      matches: { topics: [{ group: "boats", sure: 93 }], unjudged: [] },
+      matches: { topics: [{ group: "garden", sure: 93 }], unjudged: [] },
       sensitive: false,
       password: false,
       see: 60,
       hide: ["when"],
       act: 0,
-      readFrom: "group:boats",
+      readFrom: "group:garden",
       actFrom: "dial",
       gets: "view",
-      about: [{ text: "Boat survey" }],
-      text: [{ text: "The survey is on " }, { hidden: "when" }, { text: "." }],
+      about: [{ text: "Plot inspection" }],
+      text: [
+        { text: "The inspection is on " },
+        { hidden: "when" },
+        { text: "." },
+      ],
       summarized: true,
     })
     expect(new Set(model.requests.map(({ kind }) => kind))).toEqual(
@@ -231,13 +235,13 @@ describe("POST /access/try", () => {
   })
 
   it("cuts a summary to what the line allows, between words", async () => {
-    const model = fakeModel({ summary: () => "survey booked ".repeat(40) })
+    const model = fakeModel({ summary: () => "inspection booked ".repeat(40) })
     const got = await answer(
       model,
       request(layer([line("area:email", 30)]), { text: "word ".repeat(100) })
     )
     expect(said(got.text)).toBe(
-      "survey booked survey booked survey booked survey booked survey booked survey"
+      "inspection booked inspection booked inspection booked inspection booked"
     )
   })
 
@@ -246,13 +250,13 @@ describe("POST /access/try", () => {
     const got = await answer(
       model,
       request(layer([line("area:email", 60, ["numbers", "contact"])]), {
-        text: "The survey is paid to account 4471 2290. Write to eve@example.org.",
+        text: "The inspection is paid to account 4471 2290. Write to eve@example.org.",
       })
     )
     expect(model.summarized()).toBe(1)
     // The judging before it reads the whole item, and gives only how sure it is.
     const written = model.prompts.at(-1)
-    expect(written).toContain("The survey is paid to")
+    expect(written).toContain("The inspection is paid to")
     expect(written).not.toMatch(/4471|eve@example/)
     expect(got.summarized).toBe(true)
     expect(JSON.stringify(got)).not.toMatch(/4471|eve@example/)
@@ -285,11 +289,11 @@ describe("POST /access/try", () => {
     const odd = () => fakeModel({ reply: () => "yes" })
     const rules = (area: number, topic: number) =>
       layer(
-        [line("area:email", area), line("group:boats", topic)],
-        [topicGroup("boats", "Boats", ["email"])]
+        [line("area:email", area), line("group:garden", topic)],
+        [topicGroup("garden", "Garden", ["email"])]
       )
     expect(await answer(odd(), request(rules(10, 100)))).toMatchObject({
-      matches: { topics: [], unjudged: ["boats"] },
+      matches: { topics: [], unjudged: ["garden"] },
       see: 10,
     })
     expect(await answer(odd(), request(rules(100, 0)))).toMatchObject({
@@ -330,7 +334,7 @@ describe("POST /access/try", () => {
     expect((await post(fakeModel(), request(rules))).status).toBe(200)
     const failing = fakeModel({
       before: () => {
-        throw new Error("could not read: The survey is on Tuesday")
+        throw new Error("could not read: The inspection is on Tuesday")
       },
     })
     const failed = await post(failing, request(rules))

@@ -47,8 +47,8 @@ const letter = (id: string, over: Partial<IndexedDocument> = {}) => ({
   ...mail({
     id,
     date: "2030-01-05T08:00:00.000Z",
-    subject: "Boat survey",
-    body: "The survey is on Tuesday.",
+    subject: "Plot inspection",
+    body: "The inspection is on Tuesday.",
     from: "Ada Quill",
   }),
   names: [{ role: "from" as const, name: "Ada Quill" }],
@@ -106,10 +106,10 @@ describe("a mail", () => {
       area: "email",
       id,
       who: "Ada Quill",
-      about: "Boat survey",
+      about: "Plot inspection",
       when: "2030-01-05T08:00:00.000Z",
-      text: "The survey is on Tuesday.",
-      length: 25,
+      text: "The inspection is on Tuesday.",
+      length: 29,
       material: "mail",
     })
     expect([...(unit?.addresses ?? [])].sort()).toEqual([
@@ -166,7 +166,7 @@ describe("a mail", () => {
   it("gives an attachment the people of its mail, and none without the mail", () => {
     const [, file = "", stray = ""] = store(
       letter("m6"),
-      attachment("plan", "m6", "The hull plan."),
+      attachment("plan", "m6", "The shed roof plan."),
       attachment("stray", "gone", "Another plan.")
     )
     expect(reader.ofDocument(file)).toMatchObject({
@@ -248,13 +248,13 @@ describe("a conversation", () => {
 
 describe("a transaction", () => {
   it("is one line, under an id that is not the bank's", () => {
-    storeTransaction("TRN-1", -12050, "HARBOR YACHTS")
+    storeTransaction("TRN-1", -12050, "GREENHOUSE SUPPLY")
     const { units } = reader.list({ area: "money", since: SINCE, limit: 5 })
     expect(units).toHaveLength(1)
     expect(units[0]).toMatchObject({
-      who: "HARBOR YACHTS",
+      who: "GREENHOUSE SUPPLY",
       about: "Payment",
-      text: "Payment: 120.50 USD to HARBOR YACHTS. Account: Checking.",
+      text: "Payment: 120.50 USD to GREENHOUSE SUPPLY. Account: Checking.",
       addresses: [],
     })
     expect(JSON.stringify([units[0]?.id, units[0]?.version])).not.toContain(
@@ -267,7 +267,7 @@ describe("to-dos and events", () => {
   it("go by the id their own app gave them, as the gate knows them", () => {
     const plain = createUnitReader(db, () => new Set(), nothingUnasked)
     const documents = [
-      { spec: { id: "todo-1", title: "Call the yard" }, area: "todos" },
+      { spec: { id: "todo-1", title: "Call the greenhouse" }, area: "todos" },
     ]
     db.exec("DROP TRIGGER documents_entity_on_insert")
     indexTodos(
@@ -315,7 +315,7 @@ describe("list", () => {
       letter("a", { occurredAt: "2030-01-01T08:00:00.000Z" }),
       letter("b", { occurredAt: "2030-01-03T08:00:00.000Z" }),
       letter("c", { occurredAt: "2030-01-02T08:00:00.000Z" }),
-      attachment("plan", "b", "The hull plan.")
+      attachment("plan", "b", "The shed roof plan.")
     )
     const listed = reader.list({ area: "email", since: SINCE, limit: 2 })
     expect(listed.units.map((unit) => unit.id)).toEqual([sha("b"), sha("c")])
@@ -331,16 +331,19 @@ describe("list", () => {
 
   it("puts what holds every word before what holds some, and leaves out other areas", () => {
     store(
-      letter("both", { title: "Survey", body: "The boat survey is booked." }),
-      letter("one", { title: "Hello", body: "The boat is blue." }),
+      letter("both", {
+        title: "Inspection",
+        body: "The plot inspection is booked.",
+      }),
+      letter("one", { title: "Hello", body: "The plot is blue." }),
       letter("none", { title: "Hello", body: "Dinner on Sunday." })
     )
-    storeFile("f1", "A boat survey report.")
+    storeFile("f1", "A plot inspection report.")
     const { units } = reader.list({
       area: "email",
       since: SINCE,
       limit: 5,
-      about: "find my latest emails about the boat survey",
+      about: "find my latest emails about the plot inspection",
     })
     expect(units.map((unit) => unit.id)).toEqual([sha("both"), sha("one")])
   })
@@ -358,7 +361,7 @@ describe("list", () => {
   })
 
   it("finds transactions by what the bank wrote", () => {
-    storeTransaction("TRN-1", -12050, "HARBOR YACHTS")
+    storeTransaction("TRN-1", -12050, "GREENHOUSE SUPPLY")
     storeTransaction("TRN-2", 990, "BAKERY")
     const { units } = reader.list({
       area: "money",

@@ -314,7 +314,7 @@ export function joined(spans: readonly Found[]): Found[] {
   return out
 }
 
-// An address written out: dana [at] yard [dot] example, dana at yard dot com, dana @ yard . example.
+// An address written out: dana [at] greenhouse [dot] example, dana at greenhouse dot com, dana @ greenhouse . example.
 const HOST_WORD = String.raw`[\p{L}\p{N}][\p{L}\p{N}_-]{0,62}`
 /** A host with its own dots, where a bracket already says that this is an address. */
 const HOST = String.raw`[\p{L}\p{N}_.-]{0,99}[\p{L}\p{N}]`

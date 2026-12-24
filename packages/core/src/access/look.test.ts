@@ -23,7 +23,7 @@ import type { AccessUnit } from "./units"
 
 const NOW = Date.parse("2030-01-10T12:00:00.000Z")
 const never = new AbortController().signal
-const boats = { id: "boats", name: "Boats", about: "" }
+const garden = { id: "garden", name: "Garden", about: "" }
 let db: DatabaseSync
 let entityId: string
 
@@ -39,7 +39,7 @@ const letters = (...specs: (Partial<MailSpec> & { id: string })[]): string[] =>
     specs.map((spec, i) => ({
       ...mail({
         date: `2030-01-0${String(9 - i)}T08:00:00.000Z`,
-        body: `The survey of boat ${spec.id} is booked.`,
+        body: `The inspection of plot ${spec.id} is booked.`,
         subject: `Note ${spec.id}`,
         ...spec,
       }),
@@ -70,7 +70,7 @@ const ask = (
   area: "email" as const,
   days: 30,
   limit: 10,
-  topics: [boats],
+  topics: [garden],
   ...over,
 })
 const texts = (
@@ -108,7 +108,7 @@ describe("look", () => {
     )
     const model = fakeModel({
       topic: (line, item) =>
-        line.includes("Boats") && item.includes("boat")
+        line.includes("Garden") && item.includes("plot")
           ? 0.92
           : line.includes("Sensitive") && item.includes("surgery")
             ? 0.88
@@ -122,9 +122,9 @@ describe("look", () => {
         {
           id: a,
           addresses: ["ada.quill@example.invalid", "cleo.varn@example.invalid"],
-          matches: { topics: [{ group: "boats", sure: 92 }], unjudged: [] },
+          matches: { topics: [{ group: "garden", sure: 92 }], unjudged: [] },
           sensitive: false,
-          length: 31,
+          length: 35,
         },
         {
           id: b,
@@ -132,7 +132,7 @@ describe("look", () => {
             "ada.quill@example.invalid",
             "bram.oster@example.invalid",
           ],
-          matches: { topics: [{ group: "boats", sure: 3 }], unjudged: [] },
+          matches: { topics: [{ group: "garden", sure: 3 }], unjudged: [] },
           sensitive: true,
           length: 21,
         },
@@ -148,11 +148,11 @@ describe("look", () => {
     await look(ask(), never)
     expect(model.judged()).toBe(1)
     const facts = await look(
-      ask({ topics: [{ ...boats, about: "buying a boat" }] }),
+      ask({ topics: [{ ...garden, about: "renting a plot" }] }),
       never
     )
     expect(model.judged()).toBe(2)
-    expect(model.prompts[1]).toContain("t1: Boats (buying a boat)")
+    expect(model.prompts[1]).toContain("t1: Garden (renting a plot)")
     // Whether it is sensitive was known, so only the topic was asked about.
     expect(model.prompts[1]).not.toContain("Sensitive subjects")
     expect(facts.items[0]?.matches.unjudged).toEqual([])
@@ -166,7 +166,7 @@ describe("look", () => {
       facts.items.map(({ matches, sensitive }) => ({ matches, sensitive }))
     ).toEqual(
       Array.from({ length: 2 }, () => ({
-        matches: { topics: [], unjudged: ["boats"] },
+        matches: { topics: [], unjudged: ["garden"] },
         sensitive: true,
       }))
     )
@@ -179,7 +179,7 @@ describe("look", () => {
       model: () => Promise.reject(new Error("local model is not configured")),
     })
     expect((await look(ask(), never)).items[0]).toMatchObject({
-      matches: { topics: [], unjudged: ["boats"] },
+      matches: { topics: [], unjudged: ["garden"] },
       sensitive: true,
     })
   })
@@ -189,7 +189,7 @@ describe("look", () => {
     const model = fakeModel()
     const { look, wanted } = setUp(model, { worthJudging: () => false })
     const facts = await look(ask(), never)
-    expect(facts.items[0]?.matches.unjudged).toEqual(["boats"])
+    expect(facts.items[0]?.matches.unjudged).toEqual(["garden"])
     expect(model.requests).toEqual([])
     expect(wanted).toEqual([])
   })
@@ -237,7 +237,7 @@ describe("look", () => {
 })
 
 describe("look_texts", () => {
-  const BODY = "The survey of boat a is booked."
+  const BODY = "The inspection of plot a is booked."
 
   it("gives each part only what it names", async () => {
     const [a = "", b = "", c = "", d = ""] = letters(
@@ -247,7 +247,7 @@ describe("look_texts", () => {
       { id: "d" }
     )
     const { look, texts: read } = setUp(
-      fakeModel({ summary: () => "A survey is booked." })
+      fakeModel({ summary: () => "An inspection is booked." })
     )
     await look(ask(), never)
     const { items } = await read(
@@ -272,16 +272,16 @@ describe("look_texts", () => {
         ...who,
         when: "2030-01-07T08:00:00.000Z",
         about: "Note c",
-        length: 31,
-        summary: "A survey is booked.",
+        length: 35,
+        summary: "An inspection is booked.",
       },
       {
         id: d,
         ...who,
         when: "2030-01-06T08:00:00.000Z",
         about: "Note d",
-        length: 31,
-        text: "The survey of boat d is booked.",
+        length: 35,
+        text: "The inspection of plot d is booked.",
       },
     ])
   })
@@ -298,7 +298,7 @@ describe("look_texts", () => {
       never
     )
     expect(items).toEqual([expect.objectContaining({ id: a, later: true })])
-    expect(JSON.stringify(items)).not.toContain("survey")
+    expect(JSON.stringify(items)).not.toContain("inspection")
     expect(slow.wanted.at(-1)).toMatchObject({ unit: { id: a }, length: 180 })
   })
 
@@ -391,8 +391,8 @@ describe("look_texts", () => {
 
   it("invariant: takes out what is hidden from a reader before the model reads the item", async () => {
     const body =
-      "The survey costs $1,200. Call Ada at 555-010-1234 on March 3. Then a biopsy. Bring rope."
-    const [a = ""] = letters({ id: "a", subject: "Ada's survey", body })
+      "The inspection costs $1,200. Call Ada at 555-010-1234 on March 3. Then a biopsy. Bring gloves."
+    const [a = ""] = letters({ id: "a", subject: "Ada's inspection", body })
     const model = fakeModel()
     const { look, texts: read } = setUp(model)
     const shown = async (hide: AccessHide[]) => {
@@ -410,17 +410,17 @@ describe("look_texts", () => {
     for (const [hide, said] of parts) {
       const prompt = await shown([hide])
       expect(prompt, hide).not.toMatch(said)
-      expect(prompt, hide).toContain("Bring rope")
+      expect(prompt, hide).toContain("Bring gloves")
       for (const [, other] of parts.filter(([kind]) => kind !== hide))
         expect(prompt, hide).toMatch(other)
     }
     const everything = await shown(parts.map(([hide]) => hide))
-    expect(everything).toContain("Bring rope")
+    expect(everything).toContain("Bring gloves")
     for (const [, said] of parts) expect(everything).not.toMatch(said)
   })
 
   it("keeps what it wrote for one reader from another that more is hidden from", async () => {
-    const [a = ""] = letters({ id: "a", body: "The survey costs $1,200." })
+    const [a = ""] = letters({ id: "a", body: "The inspection costs $1,200." })
     const quick = setUp(fakeModel({ summary: () => "It is twelve hundred." }))
     await quick.look(ask(), never)
     await quick.texts(texts({ id: a, part: "summary", cap: 200 }), never)
