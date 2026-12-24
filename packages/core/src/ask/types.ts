@@ -158,4 +158,6 @@ export interface AskDeps {
    * citations cover only the collection's live members, and the direct notes lookup is skipped.
    */
   collectionId?: string
+  /** Set, only documents of these sources are searched, read, counted or cited. */
+  sources?: readonly string[]
 }
