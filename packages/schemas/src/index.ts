@@ -481,7 +481,7 @@ export type {
   MaskOptions,
   PrivateStretch,
 } from "./access/mask"
-export { readsAsAddress } from "./access/exact"
+export { readsAsAddress, wholeRun } from "./access/exact"
 export type { PrivateLabel } from "./access/exact"
 export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
 export type { AccessItem, AccessItemView, SeeZone } from "./access/view"

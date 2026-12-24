@@ -245,7 +245,7 @@ const joins = (text: string, index: number) =>
  * Widens a match that stops inside a word or a run of digits to the whole of it, so no part of
  * the number stays readable next to its label.
  */
-function wholeRun(text: string, start: number, end: number): Span {
+export function wholeRun(text: string, start: number, end: number): Span {
   for (;;) {
     if (at(text, start - 1, WORD_CHARACTER)) start -= 1
     else if (start > 1 && joins(text, start - 1)) start -= 2
