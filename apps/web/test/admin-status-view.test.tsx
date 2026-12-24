@@ -7,11 +7,13 @@ import {
   doctorAllOk,
   doctorMixed,
   job,
+  portInUse,
   running,
   stackAvailable,
   stackUnavailable,
   starting,
   stopped,
+  updateWaits,
 } from "./fixtures/admin-status"
 
 const admin = vi.hoisted(() => ({
@@ -396,4 +398,26 @@ test("a doctor read that fails says so in the Checks card", async () => {
   table["/admin/doctor"] = () => apiError(502, "supervisor_failed")
   await render()
   expect(container.textContent).toContain("Could not read the checks.")
+})
+
+test("a waiting update shows with its command, and every check that shares an id is listed", async () => {
+  const consoleError = vi.spyOn(console, "error")
+  const table = healthy()
+  table["/admin/doctor"] = () =>
+    Response.json({
+      checks: [updateWaits, portInUse("3000 (web)"), portInUse("8791 (gate)")],
+    })
+  gate(table)
+  await render()
+  const issues = [
+    ...container.querySelectorAll('[aria-label="Checks needing attention"] li'),
+  ].map((row) => row.textContent)
+  expect(issues).toEqual([
+    "portsFailed3000 (web) is in use.",
+    "portsFailed8791 (gate) is in use.",
+    "updateWarningPulled but not running yet.Fix: pnpm stack:update",
+  ])
+  // React reports two rows with one key.
+  expect(consoleError).not.toHaveBeenCalled()
+  consoleError.mockRestore()
 })

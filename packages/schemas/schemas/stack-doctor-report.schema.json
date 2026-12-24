@@ -27,6 +27,10 @@
               "llama-pin",
               "llama-health",
               "gmail",
+              "relay",
+              "disk",
+              "stack",
+              "update",
               "ports"
             ]
           },
@@ -63,7 +67,11 @@
                   "install-llama-build",
                   "download-model",
                   "start-llama",
-                  "free-port"
+                  "free-port",
+                  "check-relay",
+                  "free-disk",
+                  "restart-stack",
+                  "update-stack"
                 ]
               },
               "text": {

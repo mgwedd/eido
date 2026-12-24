@@ -27,8 +27,11 @@ import {
 import type { EditResult } from "../intents"
 import { proposeDraftDiscard } from "../draft-discard"
 import { resolveUnknownOutcome } from "../resolve-unknown"
+import { worstOutcome } from "../push-notify"
 import type { Clock } from "../sessions"
 import { notRunOutcome } from "./execution-outcome"
+import type { NotRunOutcome } from "./execution-outcome"
+import { unaskedNow } from "./retry-tier"
 import { jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
@@ -75,12 +78,12 @@ type ExecutionOutcome = NonNullable<GateDecisionResult["execution"]>
 
 /** How an approved write ended, from the executor's answer (#913); the rule for a non-success is `notRunOutcome`. */
 function executionOutcome(
-  state: PhoneState,
+  db: DatabaseSync,
   id: string,
   result: ExecutionResult
 ): ExecutionOutcome {
   if (result.ok) return "executed"
-  const row = state.db.prepare("SELECT state FROM intents WHERE id = ?").get(id)
+  const row = db.prepare("SELECT state FROM intents WHERE id = ?").get(id)
   return notRunOutcome(result.code, row?.["state"])
 }
 
@@ -99,15 +102,48 @@ function runningIn(db: DatabaseSync): Set<string> {
   return running
 }
 
-/** Whether an approved write is running, or waiting its turn in a batch. */
+function stopRunning(db: DatabaseSync, id: string): void {
+  const running = runningIn(db)
+  running.delete(id)
+  if (running.size === 0) executionInFlight.delete(db)
+}
+
+/** Whether a write is running, or waiting its turn in a batch. */
 export function isExecuting(db: DatabaseSync, id: string): boolean {
   return executionInFlight.get(db)?.has(id) ?? false
 }
 
 /**
+ * `execute` for the writes that run without asking: nobody is watching those, so one that does
+ * not run is reported to `notify`. The caller still gets the executor's answer, and a report
+ * that cannot be sent never changes it. The phone's own runs report from `runApproved`.
+ */
+export function executeUnasked(
+  db: DatabaseSync,
+  execute: (id: string) => Promise<ExecutionResult>,
+  notify: (outcome: NotRunOutcome) => Promise<void> | undefined
+): (id: string) => Promise<ExecutionResult> {
+  return async (id) => {
+    let outcome: ExecutionOutcome = "unknown"
+    runningIn(db).add(id)
+    try {
+      const result = await execute(id)
+      outcome = executionOutcome(db, id, result)
+      return result
+    } finally {
+      stopRunning(db, id)
+      if (outcome !== "executed") {
+        void notify(outcome)?.catch(() => undefined)
+      }
+    }
+  }
+}
+
+/**
  * Runs several approved writes one after another. All of them count as running from this call, so
  * neither a retry nor the not-run list touches one that is waiting its turn. A write that fails,
- * or throws, does not stop the rest. `done` never rejects; `outcomes` fills as they finish.
+ * or throws, does not stop the rest. `done` never rejects; `outcomes` fills as they finish. The
+ * owner approved them as one, so one alert at the end stands for all that did not run.
  */
 export function runInOrder(
   state: PhoneState,
@@ -120,36 +156,50 @@ export function runInOrder(
   const run = async () => {
     for (const id of ids) {
       try {
-        outcomes.set(id, await runApproved(state, id, execute))
+        outcomes.set(id, await runCounted(state, id, execute))
       } catch {
         // What the write did is not known, which is what the owner is told.
         outcomes.set(id, "unknown")
-        void state.push?.notifyExecution("unknown").catch(() => undefined)
       }
     }
+    const worst = worstOutcome(
+      [...outcomes.values()].filter((outcome) => outcome !== "executed")
+    )
+    if (worst !== undefined) tellNotRun(state, worst)
   }
   return { done: run(), outcomes }
 }
 
-/** Runs the approved write and maps the executor's answer; the intent counts as running until it answers. */
+/**
+ * The owner learns of a write that did not run even when the phone is closed (#952). A push that
+ * cannot be sent never changes the outcome the reply reports.
+ */
+function tellNotRun(state: PhoneState, outcome: NotRunOutcome): void {
+  void state.push?.notifyExecution(outcome).catch(() => undefined)
+}
+
+/** Runs one approved write and tells the owner when it did not run. */
 async function runApproved(
   state: PhoneState,
   id: string,
   execute: (id: string) => Promise<ExecutionResult>
 ): Promise<ExecutionOutcome> {
-  const running = runningIn(state.db)
-  running.add(id)
+  const outcome = await runCounted(state, id, execute)
+  if (outcome !== "executed") tellNotRun(state, outcome)
+  return outcome
+}
+
+/** Runs the approved write and maps the executor's answer; the intent counts as running until it answers. */
+async function runCounted(
+  state: PhoneState,
+  id: string,
+  execute: (id: string) => Promise<ExecutionResult>
+): Promise<ExecutionOutcome> {
+  runningIn(state.db).add(id)
   try {
-    const outcome = executionOutcome(state, id, await execute(id))
-    // The owner learns of a write that did not run even when the phone is closed (#952). A push
-    // that cannot be sent never changes the outcome the reply reports.
-    if (outcome !== "executed") {
-      void state.push?.notifyExecution(outcome).catch(() => undefined)
-    }
-    return outcome
+    return executionOutcome(state.db, id, await execute(id))
   } finally {
-    running.delete(id)
-    if (running.size === 0) executionInFlight.delete(state.db)
+    stopRunning(state.db, id)
   }
 }
 
@@ -393,6 +443,9 @@ export async function undo(
  * intent `approved` with no attempt claimed. The executor still checks the signed approval, the pin
  * and every other rule, and a write that was sent and has no recorded result answers
  * `outcome_unresolved`, so it is never run twice: that comes back as `unknown`.
+ *
+ * A write that ran without asking has no signed approval for the executor to check, so it runs again
+ * only while the owner's permissions still let it: after they tightened them it is refused.
  */
 export async function retry(
   state: PhoneState,
@@ -416,7 +469,9 @@ export async function retry(
   if (execute === undefined) {
     return apiError(503, "unavailable", "execution is not configured")
   }
-  const row = state.db.prepare("SELECT state FROM intents WHERE id = ?").get(id)
+  const row = state.db
+    .prepare("SELECT state, tier, payload_json FROM intents WHERE id = ?")
+    .get(id)
   if (row === undefined) return apiError(404, "not_found", "no such intent")
   if (row["state"] !== "approved") {
     return apiError(
@@ -427,6 +482,19 @@ export async function retry(
   }
   if (isExecuting(state.db, id)) {
     return apiError(409, "already_decided", "this write is already running")
+  }
+  if (row["tier"] === "auto") {
+    const now = unaskedNow(state, id, String(row["payload_json"]))
+    if (now === "asks")
+      return apiError(
+        409,
+        "tier_changed",
+        "your permissions no longer let this run without asking; ask for it again to approve it"
+      )
+    if (now === "off") {
+      const refused: GateRetryResult = { id, execution: "refused" }
+      return { status: 200, body: refused }
+    }
   }
   try {
     const response: GateRetryResult = {

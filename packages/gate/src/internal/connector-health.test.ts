@@ -1,14 +1,16 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ConnectorManifest } from "@eido/schemas"
 import { openControlDb } from "./control-db"
 import {
   beginConnectorRead,
   disableConnectorAfterAuthFailure,
   getConnectorHealth,
+  markConnectorSessionUnavailable,
   recordConnectorReadFailure,
   recordConnectorReadSuccess,
   releaseConnectorProbe,
 } from "./connector-health"
+import { onConnectorStopped } from "./connector-stopped"
 import { MAIL_OPS, manifest, signedPin } from "./test-fixtures"
 
 const databases: ReturnType<typeof openControlDb>[] = []
@@ -182,7 +184,27 @@ describe("gate-owned connector health", () => {
       allowed: false,
       reason: "connector_disabled",
     })
+  })
+
+  it("reports a connector that stopped for good once, and never a failure that heals", () => {
+    const db = setup()
+    const stopped = vi.fn()
+    onConnectorStopped(db, stopped)
+    for (const at of [1_000, 100_000, 200_000, 300_000])
+      recordConnectorReadFailure(
+        db,
+        "mail",
+        "unavailable",
+        beginConnectorRead(db, "mail", at),
+        at,
+        () => 0
+      )
+    markConnectorSessionUnavailable(db, "mail")
+    expect(getConnectorHealth(db)[0]?.health).toBe("open")
+    expect(stopped).not.toHaveBeenCalled()
     disableConnectorAfterAuthFailure(db, "mail")
+    disableConnectorAfterAuthFailure(db, "mail")
+    expect(stopped).toHaveBeenCalledTimes(1)
   })
 
   it("refuses missing connectors and permits healthy non-probe reads", () => {

@@ -343,6 +343,7 @@ describe("status", () => {
       "core: not started by the stack; 127.0.0.1:8789 nothing listening; health no answer",
       "web: stale pid file (pid 4242 is gone); 127.0.0.1:3000 nothing listening; health no answer",
       "login agent: not installed (pnpm stack:install starts the stack at login)",
+      "Next: pnpm stack:doctor",
     ])
   })
 
@@ -350,18 +351,18 @@ describe("status", () => {
     const loaded = world({ agentLoaded: true })
     loaded.files.set(PLIST, "<plist/>")
     await main(["status", "--no-serve"], loaded.deps)
-    expect(loaded.out.at(-1)).toBe(
+    expect(loaded.out.at(-2)).toBe(
       "login agent: loaded (running, pid 777, runs 2, last exit 1)"
     )
     const orphan = world({ agentLoaded: true })
     await main(["status", "--no-serve"], orphan.deps)
-    expect(orphan.out.at(-1)).toBe(
+    expect(orphan.out.at(-2)).toBe(
       "login agent: loaded (running, pid 777, runs 2, last exit 1); its plist is gone, so pnpm stack:uninstall it"
     )
     const unloaded = world()
     unloaded.files.set(PLIST, "<plist/>")
     await main(["status", "--no-serve"], unloaded.deps)
-    expect(unloaded.out.at(-1)).toBe(
+    expect(unloaded.out.at(-2)).toBe(
       "login agent: installed but not loaded; pnpm stack:install loads it"
     )
   })
@@ -374,7 +375,7 @@ describe("status", () => {
       },
     })
     await main(["status", "--no-serve"], w.deps)
-    expect(w.out.slice(-2)).toEqual([
+    expect(w.out.slice(-3, -1)).toEqual([
       "login agent: not installed (pnpm stack:install starts the stack at login)",
       "eventkit helper agent: not installed (pnpm install:eventkit-helper loads it)",
     ])
@@ -400,7 +401,7 @@ describe("status", () => {
     const w = world()
     w.deps.platform = "linux"
     await main(["status", "--no-serve"], w.deps)
-    expect(w.out.at(-1)).toBe(
+    expect(w.out.at(-2)).toBe(
       "login agent: launchd only; the host is a Mac (ADR 0013)"
     )
     expect(w.launchctlCalls).toEqual([])
@@ -1076,7 +1077,75 @@ describe("doctor", () => {
     expect(await main(["doctor", "--no-serve"], w.deps)).toBe(1)
     expect(w.out).toContain("FAIL dependencies: node_modules is not installed")
     expect(w.out).toContain("     fix: pnpm install --frozen-lockfile")
-    expect(w.out.at(-1)).toBe("doctor: 2 failures")
+    expect(w.out.slice(-2)).toEqual([
+      "doctor: 2 failures",
+      "Next: pnpm install --frozen-lockfile",
+    ])
+  })
+})
+
+describe("what the last start leaves for doctor and web", () => {
+  const COMMIT = "a".repeat(40)
+  const KEPT = [`${RUN}/running-commit`, `${RUN}/start-failed`]
+
+  it("records the commit, hands it to web, and stop removes it", async () => {
+    const w = world({ head: COMMIT })
+    await main(["prod", "--background"], w.deps)
+    expect(w.files.get(`${RUN}/running-commit`)).toBe(`${COMMIT}\n`)
+    expect(running(w, "web")?.spec.env["EIDO_RUNNING_COMMIT"]).toBe(COMMIT)
+    expect(running(w, "gate")?.spec.env).not.toHaveProperty(
+      "EIDO_RUNNING_COMMIT"
+    )
+    await main(["stop"], w.deps)
+    expect(KEPT.filter((path) => w.files.has(path))).toEqual([])
+  })
+
+  it("doctor fails with all three dead, and says what to run", async () => {
+    const w = world()
+    await main(["prod", "--background"], w.deps)
+    for (const p of w.procs) p.exit(1)
+    w.out.length = 0
+    expect(await main(["doctor"], w.deps)).toBe(1)
+    expect(w.out.slice(-2)).toEqual([
+      "doctor: 1 failure",
+      "Next: pnpm stack:update",
+    ])
+  })
+
+  it("doctor names a start that failed, until one works", async () => {
+    const options: Parameters<typeof world>[0] = { failToStart: "web" }
+    const w = world(options)
+    await main(["prod", "--background"], w.deps)
+    w.out.length = 0
+    expect(await main(["doctor"], w.deps)).toBe(1)
+    expect(w.out).toContain(
+      "FAIL stack: the last start failed: web exited with code 1 before it answered; see /home/u/Library/Logs/eido-dev/web.log"
+    )
+    delete options.failToStart
+    options.buildCode = 2
+    await main(["prod", "--background"], w.deps)
+    w.out.length = 0
+    expect(await main(["doctor"], w.deps)).toBe(1)
+    expect(w.out).toContain(
+      "FAIL stack: the last start failed: the build of the web app failed"
+    )
+    options.buildCode = 0
+    await main(["prod", "--background"], w.deps)
+    expect(await main(["doctor"], w.deps)).toBe(0)
+  })
+
+  it("status ends with one command only when something is wrong", async () => {
+    const w = world()
+    const last = async () => {
+      w.out.length = 0
+      await main(["status"], w.deps)
+      return w.out.at(-1)
+    }
+    expect(await last()).toBe("Next: pnpm stack:prod --background")
+    await main(["prod", "--background"], w.deps)
+    expect(await last()).toMatch(/^login agent/)
+    running(w, "core")?.exit(1)
+    expect(await last()).toBe("Next: pnpm stack:doctor")
   })
 })
 
@@ -1187,7 +1256,7 @@ describe("setup", () => {
     const w = world({ settings: { text: FILLED } })
     w.files.delete("/repo/node_modules/.modules.yaml")
     expect(await main(["setup"], w.deps)).toBe(1)
-    expect(w.out.at(-1)).toMatch(/^doctor: \d+ failures?$/)
+    expect(w.out.at(-1)).toBe("Next: pnpm install --frozen-lockfile")
     expect(w.out.join("\n")).not.toMatch(/enrol/)
   })
 
