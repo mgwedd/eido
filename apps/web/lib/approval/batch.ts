@@ -9,7 +9,7 @@ import {
   type GateBatchDecisionResult,
   type GatePrepareApproval,
 } from "@eido/schemas"
-import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
+import { getEnrolledPasskey } from "@/lib/auth/passkey"
 import { buildBatchChallenge } from "@/lib/approval/challenge"
 import {
   prepareApproval,

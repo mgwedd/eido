@@ -14,6 +14,7 @@ import { enrol, loadPasskeyCreatedAt } from "@/lib/enrol"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { AuthenticatorIcon } from "@/components/authenticator-icon"
 import { RecoveryKeyCard } from "@/components/recovery-key-card"
+import { passkeysSupported } from "@/lib/auth/passkey"
 import { checkEnvironment, loadCredentialStatus } from "@/lib/auth/unlock"
 import type { Environment } from "@/lib/auth/unlock"
 
@@ -265,8 +266,7 @@ const subscribeNever = () => () => undefined
 const readEnvironment = (): Environment =>
   checkEnvironment(
     window.location.hostname,
-    typeof PublicKeyCredential !== "undefined" &&
-      typeof navigator.credentials?.create === "function"
+    passkeysSupported("create")
   )
 const readHost = () => window.location.hostname
 

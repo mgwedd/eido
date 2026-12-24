@@ -9,6 +9,7 @@ import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { AuthenticatorIcon } from "@/components/authenticator-icon"
+import { passkeysSupported } from "@/lib/auth/passkey"
 import { enrolUrl } from "@/lib/enrol"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import {
@@ -187,8 +188,7 @@ const subscribeNever = () => () => undefined
 const readEnvironment = (): Environment =>
   checkEnvironment(
     window.location.hostname,
-    typeof PublicKeyCredential !== "undefined" &&
-      typeof navigator.credentials?.get === "function"
+    passkeysSupported("get")
   )
 const readHost = () => window.location.hostname
 

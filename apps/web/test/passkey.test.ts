@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/require-await -- stubs of promise-returning browser APIs */
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
+import { getEnrolledPasskey, passkeysSupported } from "@/lib/auth/passkey"
 import { ENROLLED_ID } from "./enrolled-credentials-stub"
 
 function stubGet(): ReturnType<typeof vi.fn> {
@@ -40,5 +40,16 @@ describe("getEnrolledPasskey", () => {
     await getEnrolledPasskey({ publicKey: { challenge, allowCredentials } })
     const options = get.mock.calls[0]?.[0] as CredentialRequestOptions
     expect(options.publicKey?.allowCredentials).toBe(allowCredentials)
+  })
+})
+
+describe("passkeysSupported", () => {
+  it("needs both WebAuthn and the call it is asked about", () => {
+    vi.stubGlobal("navigator", { credentials: { get: vi.fn() } })
+    vi.stubGlobal("PublicKeyCredential", undefined)
+    expect(passkeysSupported("get")).toBe(false)
+    vi.stubGlobal("PublicKeyCredential", class {})
+    expect(passkeysSupported("get")).toBe(true)
+    expect(passkeysSupported("create")).toBe(false)
   })
 })

@@ -1,4 +1,4 @@
-import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
+import { getEnrolledPasskey } from "@/lib/auth/passkey"
 import {
   validateGateControlPrepared,
   type GateControlPrepared,
