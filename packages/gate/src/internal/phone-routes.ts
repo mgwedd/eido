@@ -10,7 +10,6 @@ import { adminRoute } from "./admin-routes"
 import { apiError, NOT_FOUND } from "./http"
 import type { GateRequest, Handler, Reply } from "./http"
 import type { ExecutionResult } from "./executor"
-import { pendingIntents } from "./intents"
 import { verifyChain } from "./audit"
 import { controlStatusRoute } from "./control-status-route"
 import { prepareEnrolmentCodeIssue } from "./enrolment"
@@ -90,6 +89,7 @@ import {
   permissionList,
   passkeyList,
 } from "./phone/pages"
+import { namedPendingIntents } from "./phone/pending"
 import {
   repinPrepare,
   repinDecision,
@@ -377,7 +377,9 @@ function route(
     case "/passkey/recover/cancel":
       return recoverCancelRoute(state, request, now)
     case "/approvals": {
-      const list: GatePendingIntentList = { intents: pendingIntents(state.db) }
+      const list: GatePendingIntentList = {
+        intents: namedPendingIntents(state.db),
+      }
       return { status: 200, body: list }
     }
     case "/audit":

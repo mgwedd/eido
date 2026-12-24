@@ -160,7 +160,7 @@ describe("Queue with an ended session", () => {
   test("a 401 on reject goes to /unlock", async () => {
     await render({ decision: 401 })
     await press("Reject")
-    await press("Skip")
+    await press("Reject without a reason")
     expect(replace).toHaveBeenCalledWith(UNLOCK)
   })
 

@@ -66,7 +66,7 @@ describeStates("Request box designed states", [
     render: () => render(done({ status: "answered", response: proposedOne })),
     role: "status",
     selector: "li",
-    message: "approvalemail.sendpending · waiting in Queue belowActivity",
+    message: "approvalEmail · Sendpending · waiting in Queue belowActivity",
   },
   {
     state: "needs a mail connector",
@@ -112,7 +112,7 @@ describeStates("Request box designed states", [
     role: "status",
     selector: "li",
     message:
-      "approvalemail.sendrejectedEido couldn't tell which mail connector to use for this email.Activity",
+      "approvalEmail · SendrejectedEido couldn't tell which mail connector to use for this email.Activity",
   },
   {
     state: "empty",

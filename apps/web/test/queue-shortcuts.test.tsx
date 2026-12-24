@@ -55,14 +55,14 @@ function mount(): void {
   })
 }
 
-function stubGate() {
+function stubGate(waiting: unknown[]) {
   calls.length = 0
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? "GET"} ${url}`)
       if (url.endsWith("/approvals"))
-        return Promise.resolve(Response.json({ intents }))
+        return Promise.resolve(Response.json({ intents: waiting }))
       if (url.endsWith("/nonce"))
         return Promise.resolve(
           Response.json({
@@ -93,8 +93,8 @@ async function settle() {
     })
 }
 
-async function render() {
-  stubGate()
+async function render(waiting: unknown[] = intents) {
+  stubGate(waiting)
   mount()
   await settle()
 }
@@ -114,6 +114,15 @@ async function press(
       })
     )
   })
+  await settle()
+}
+
+async function click(label: string) {
+  const button = [...document.querySelectorAll("button")].find((b) =>
+    b.textContent?.startsWith(label)
+  )
+  if (!button) throw new Error(`no "${label}" button`)
+  act(() => button.click())
   await settle()
 }
 
@@ -187,13 +196,7 @@ describe("Queue shortcuts", () => {
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
       "Why? You can skip this."
     )
-    const skip = [...document.querySelectorAll("button")].find(
-      (b) => b.textContent === "Skip"
-    )
-    act(() => {
-      skip?.click()
-    })
-    await settle()
+    await click("Reject without a reason")
     expect(calls).toContain("POST /api/gate/approvals/intent-a/decision")
     expect(document.querySelector('[role="status"]')?.textContent).toBe(
       "Rejected"
@@ -207,6 +210,17 @@ describe("Queue shortcuts", () => {
     await press("j")
     expect(signApproval).not.toHaveBeenCalled()
     expect(position()).toBe("1 of 3")
+  })
+
+  test("s passes over the shown intent, and round to the first after the last", async () => {
+    await render()
+    await press("s")
+    expect(position()).toBe("2 of 3")
+    expect(document.activeElement?.id).toBe("card-intent-b")
+    await press("s")
+    await press("s")
+    expect(position()).toBe("1 of 3")
+    expect(calls).not.toContain("POST /api/gate/approvals/intent-a/decision")
   })
 
   test("Enter moves focus to the card", async () => {
@@ -236,7 +250,7 @@ describe("Queue shortcuts", () => {
     )
   })
 
-  test.each(["a", "r", "j", "k", "Enter"])(
+  test.each(["a", "r", "s", "j", "k", "Enter"])(
     "%s typed in an input does nothing",
     async (key) => {
       await render()
@@ -266,5 +280,40 @@ describe("Queue shortcuts", () => {
         ?.querySelector("kbd")?.textContent
     expect(keysOf("Approve")).toBe("a")
     expect(keysOf("Reject")).toBe("r")
+    expect(keysOf("Skip")).toBe("s")
+  })
+})
+
+describe("Working through the queue", () => {
+  test("Skip shows the next intent and leaves this one waiting", async () => {
+    await render()
+    await click("Skip")
+    expect(position()).toBe("2 of 3")
+    expect(selectedRow()).toBe("intent-b")
+    expect(document.activeElement?.id).toBe("card-intent-b")
+    expect(document.querySelectorAll("[data-queue-row]")).toHaveLength(3)
+  })
+
+  test("a decision goes on to the next intent, not back to the one skipped", async () => {
+    await render()
+    await click("Skip")
+    await click("Reject")
+    await click("Reject without a reason")
+    expect(selectedRow()).toBe("intent-c")
+    expect(position()).toBe("2 of 2")
+    expect(document.activeElement?.id).toBe("card-intent-c")
+    // Nothing follows the last one, so the one passed over comes back.
+    await click("Reject")
+    await click("Reject without a reason")
+    expect(selectedRow()).toBe("intent-a")
+    expect(position()).toBe("1 of 1")
+    expect(document.querySelector('button[aria-keyshortcuts="s"]')).toBeNull()
+  })
+
+  test("with one intent waiting, s does nothing", async () => {
+    await render([intents[0]])
+    await press("s")
+    expect(position()).toBe("1 of 1")
+    expect(document.activeElement?.id).not.toBe("card-intent-a")
   })
 })

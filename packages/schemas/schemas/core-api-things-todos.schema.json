@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiThingsTodos",
+  "description": "Response of GET /things/todos?ids=a,b: the current title and status of the named Things to-dos, as core's last Things sync read them. An id core has no current to-do for is left out, so a caller shows nothing for it. `title` is untrusted text from Things: the client renders it as escaped plain text. It is empty when the to-do has no title. `gone` is a to-do core once read and has since let go of, because Things cancelled or deleted it; its title is the last one read. The web app shows these beside an approval card for the owner to recognize the to-do by; they are never part of what is signed.",
+  "type": "object",
+  "properties": {
+    "todos": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "title": "CoreApiThingsTodo",
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "title": { "type": "string", "maxLength": 500 },
+          "status": { "enum": ["open", "completed", "canceled", "gone"] }
+        },
+        "required": ["id", "title", "status"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["todos"],
+  "additionalProperties": false
+}

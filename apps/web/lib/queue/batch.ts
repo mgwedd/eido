@@ -1,8 +1,9 @@
 // The words and rules of the Queue page's batch approval, apart from the component.
-import type { GateBatchDecisionResult } from "@eido/schemas"
+import type { GateBatchDecisionResult, Intent } from "@eido/schemas"
 import type { BatchReason } from "@/lib/approval/batch"
 import { OUTCOME_TEXT } from "@/lib/exec-outcome"
 import type { CardView } from "@/lib/queue/card"
+import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import type { PendingIntent } from "@/lib/today"
 
 /** The proposals the gate says may be approved together, in queue order. */
@@ -13,11 +14,72 @@ export function batchEligible(
 }
 
 /**
- * What a result or a refusal calls a proposal: its own title, so two of one kind can be told
- * apart, else the card's heading line.
+ * What "Select all" ticks: every proposal that may be approved together, oldest first, up to `max`.
+ * One whose to-do is already done or cancelled in Things is left for the owner to look at.
  */
-export function itemName(view: CardView): string {
-  return view.fields.find((f) => f.label === "Title")?.value ?? view.title
+export function selectable(
+  intents: readonly PendingIntent[],
+  todos: ThingsTodos,
+  max: number
+): string[] {
+  return batchEligible(intents)
+    .filter(
+      ({ thingsTodoId }) =>
+        thingsTodoId === undefined ||
+        settledNote(todos.get(thingsTodoId)) === undefined
+    )
+    .slice(0, max)
+    .map(({ id }) => id)
+}
+
+const OTHER_PERSON = "goes to another person"
+const INVITATION = "sends an invitation"
+const MAILBOX = "changes your mailbox"
+const FILES = "changes your files"
+
+/** Why each kind the gate never batches is on its own. */
+const ALONE: Readonly<Partial<Record<Intent["kind"], string>>> = {
+  "email.send": OTHER_PERSON,
+  "email.reply": OTHER_PERSON,
+  "email.forward": OTHER_PERSON,
+  "messages.send": OTHER_PERSON,
+  "calendar.create": INVITATION,
+  "calendar.edit": INVITATION,
+  "calendar.delete": INVITATION,
+  "email.draft": MAILBOX,
+  "email.label": MAILBOX,
+  "email.archive": MAILBOX,
+  "email.markRead": MAILBOX,
+  "email.trash": MAILBOX,
+  "email.untrash": MAILBOX,
+  "file.create": FILES,
+  "file.rename": FILES,
+  "file.move": FILES,
+  "file.delete": FILES,
+  "confirm.field": "needs you to check a value",
+}
+
+const REASONS: Readonly<Record<string, string | undefined>> = ALONE
+
+/** "One at a time: goes to another person". The gate decides; this only says why. */
+export function aloneText(intent: PendingIntent): string {
+  const why =
+    intent.injection === undefined
+      ? REASONS[intent.kind]
+      : "contains flagged text"
+  return why === undefined ? "One at a time" : `One at a time: ${why}`
+}
+
+/**
+ * What a result or a refusal calls a proposal: its own title, so two of one kind can be told
+ * apart, else what Things calls the to-do, else the card's heading line.
+ */
+export function itemName(view: CardView, todos: ThingsTodos): string {
+  const todo =
+    view.todoId === undefined ? undefined : todos.get(view.todoId)?.title
+  return (
+    view.fields.find((f) => f.label === "Title")?.value || todo || view.title
+  )
 }
 
 export type ItemExecution =

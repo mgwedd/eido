@@ -91,7 +91,7 @@ describeStates("Retry request designed states", [
     role: "status",
     selector: "li",
     message:
-      "approvalemail.sendrejectedEido couldn't tell which mail connector to use for this email.Activity",
+      "approvalEmail · SendrejectedEido couldn't tell which mail connector to use for this email.Activity",
   },
   {
     state: "rejected",
