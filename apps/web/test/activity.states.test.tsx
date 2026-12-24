@@ -23,6 +23,7 @@ const hist = (state: Hist) => () => <HistoryBody state={state} onRetry={noop} />
 const ready = (more: "idle" | "loading" | "error"): List => ({
   status: "ready",
   entries: [autoRow],
+  runs: [],
   cursor: 5,
   more,
 })
@@ -36,7 +37,13 @@ describeStates("Activity list", [
   },
   {
     state: "empty",
-    render: list({ status: "ready", entries: [], cursor: null, more: "idle" }),
+    render: list({
+      status: "ready",
+      entries: [],
+      runs: [],
+      cursor: null,
+      more: "idle",
+    }),
     role: "status",
     message: "Nothing done yet. Turn on Show reads to see what eido looked at.",
   },
@@ -44,7 +51,13 @@ describeStates("Activity list", [
     state: "empty with reads shown",
     render: () => (
       <ActivityBody
-        state={{ status: "ready", entries: [], cursor: null, more: "idle" }}
+        state={{
+          status: "ready",
+          entries: [],
+          runs: [],
+          cursor: null,
+          more: "idle",
+        }}
         view="all"
         onRetry={noop}
         onLoadMore={noop}

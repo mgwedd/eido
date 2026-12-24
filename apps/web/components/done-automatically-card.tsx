@@ -5,6 +5,7 @@ import Link from "next/link"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { DoneAutomaticallySkeleton } from "@/components/skeletons"
+import { UndoRun } from "@/components/activity-run"
 import { UndoControl } from "@/components/undo-control"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import {
@@ -12,15 +13,22 @@ import {
   entryTitle,
   formatDayTime,
   type AuditEntry,
+  type AuditRun,
 } from "@/lib/activity"
+import {
+  changesText,
+  kindsText,
+  partyName,
+  type ActivityLine,
+} from "@/lib/activity-runs"
 import { selectDoneAutomatically } from "@/lib/today-done"
 
 export type DoneAutomaticallyState =
   | { status: "loading" }
   | { status: "error" }
-  | { status: "ready"; entries: AuditEntry[] }
+  | { status: "ready"; entries: AuditEntry[]; runs: AuditRun[] }
 
-const NONE: AuditEntry[] = []
+const NONE: ActivityLine[] = []
 
 /**
  * The Done automatically card on Today: the latest automatic actions, each named by what it was
@@ -39,8 +47,10 @@ export function DoneAutomaticallyCard({
   onSignedOut: () => void
 }) {
   const rows =
-    state.status === "ready" ? selectDoneAutomatically(state.entries) : NONE
-  const todos = useThingsTodos(rows)
+    state.status === "ready"
+      ? selectDoneAutomatically(state.entries, state.runs)
+      : NONE
+  const todos = useThingsTodos(rows.map(({ entry }) => entry))
   return (
     <Card role="region" aria-labelledby="today-done-heading">
       <CardHeader>
@@ -82,7 +92,30 @@ export function DoneAutomaticallyCard({
         ) : null}
         {rows.length > 0 ? (
           <ul className="flex flex-col divide-y divide-border">
-            {rows.map((entry) => {
+            {rows.map(({ entry, run }) => {
+              if (run !== undefined)
+                return (
+                  <li
+                    key={run.of.id}
+                    className="flex flex-col gap-0.5 py-3 first:pt-0 last:pb-0"
+                  >
+                    <span className="text-sm font-medium">
+                      {partyName(run.of.party)} made{" "}
+                      {changesText(run.of.changes)}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {kindsText(run.of.kinds)} ·{" "}
+                      <time dateTime={run.of.to}>
+                        {formatDayTime(run.of.to)}
+                      </time>
+                    </span>
+                    <UndoRun
+                      run={run.of}
+                      onSettled={onUndoSettled}
+                      onSignedOut={onSignedOut}
+                    />
+                  </li>
+                )
               const name = entryName(entry, todos)
               return (
                 <li

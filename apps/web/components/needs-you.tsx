@@ -233,7 +233,11 @@ function useDoneAutomatically(): {
       setState(
         keepShown<DoneAutomaticallyState>(
           result.status === "ready"
-            ? { status: "ready", entries: result.entries }
+            ? {
+                status: "ready",
+                entries: result.entries,
+                runs: result.runs,
+              }
             : { status: "error" }
         )
       )
@@ -252,7 +256,11 @@ function useDoneAutomatically(): {
     void loadDoneAutomatically(new AbortController().signal).then((result) => {
       if (result.status === "unauthenticated") return signedOut()
       if (result.status === "ready")
-        setState({ status: "ready", entries: result.entries })
+        setState({
+          status: "ready",
+          entries: result.entries,
+          runs: result.runs,
+        })
     })
   }, [])
   return { state, retry, refresh }

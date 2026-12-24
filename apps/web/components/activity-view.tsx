@@ -27,6 +27,7 @@ import {
 } from "@eido/ui/components/trace"
 import { ActivityRowsSkeleton } from "@/components/skeletons"
 import { ActivityHistory } from "@/components/activity-history"
+import { ActivityRun } from "@/components/activity-run"
 import { ExecOutcomeSection } from "@/components/exec-outcome-section"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
@@ -55,10 +56,12 @@ import {
   nextCursor,
   rowKind,
   type AuditEntry,
+  type AuditRun,
   type AuditView,
   type ChainLoad,
   type RowKind,
 } from "@/lib/activity"
+import { activityLines, mergeRuns } from "@/lib/activity-runs"
 import type { ThingsTodos } from "@/lib/queue/todos"
 
 type ChainState =
@@ -71,6 +74,8 @@ type ListState =
   | {
       status: "ready"
       entries: AuditEntry[]
+      /** The runs those rows belong to, as last read. */
+      runs: AuditRun[]
       /** The lowest seq loaded when the gate has more; null on the last page. */
       cursor: number | null
       more: "idle" | "loading" | "error"
@@ -121,6 +126,7 @@ function useAuditList() {
       setState({
         status: "ready",
         entries: next.entries,
+        runs: next.runs,
         cursor: nextCursor(next.entries, next.nextBefore),
         more: "idle",
       })
@@ -159,6 +165,7 @@ function useAuditList() {
         setState({
           status: "ready",
           entries,
+          runs: mergeRuns(current.runs, next.runs),
           cursor: nextCursor(entries, next.nextBefore),
           more: "idle",
         })
@@ -176,6 +183,7 @@ function useAuditList() {
         current.status === "ready"
           ? {
               ...current,
+              runs: mergeRuns(current.runs, next.runs),
               ...mergeRefresh(
                 current.entries,
                 current.cursor,
@@ -364,13 +372,28 @@ function ActivityRow({
 
 function EntryGroups({
   entries,
+  runs,
   onUndoSettled,
 }: {
   entries: readonly AuditEntry[]
+  runs: readonly AuditRun[]
   onUndoSettled: () => void
 }) {
-  const groups = groupByDay(entries)
+  const lines = React.useMemo(
+    () => activityLines(entries, runs),
+    [entries, runs]
+  )
+  const runAt = new Map(lines.map(({ entry, run }) => [entry, run]))
+  const groups = groupByDay(lines.map(({ entry }) => entry))
   const todos = useThingsTodos(entries)
+  const row = (entry: AuditEntry) => (
+    <ActivityRow
+      key={entry.seq}
+      entry={entry}
+      todos={todos}
+      onUndoSettled={onUndoSettled}
+    />
+  )
   return (
     <div className="flex flex-col">
       {groups.map((group) => (
@@ -382,14 +405,21 @@ function EntryGroups({
             {group.label}
           </h2>
           <ul>
-            {group.entries.map((entry) => (
-              <ActivityRow
-                key={entry.seq}
-                entry={entry}
-                todos={todos}
-                onUndoSettled={onUndoSettled}
-              />
-            ))}
+            {group.entries.map((entry) => {
+              const run = runAt.get(entry)
+              return run === undefined ? (
+                row(entry)
+              ) : (
+                <ActivityRun
+                  key={run.of.id}
+                  run={run.of}
+                  onSettled={onUndoSettled}
+                  onSignedOut={signedOut}
+                >
+                  {run.entries.map(row)}
+                </ActivityRun>
+              )
+            })}
           </ul>
         </section>
       ))}
@@ -457,7 +487,11 @@ function ActivityBody({
           ? "1 entry loaded"
           : `${state.entries.length} entries loaded`}
       </p>
-      <EntryGroups entries={state.entries} onUndoSettled={onUndoSettled} />
+      <EntryGroups
+        entries={state.entries}
+        runs={state.runs}
+        onUndoSettled={onUndoSettled}
+      />
       {state.more === "error" ? (
         <OutcomeLine role="alert">Could not load more entries.</OutcomeLine>
       ) : null}
