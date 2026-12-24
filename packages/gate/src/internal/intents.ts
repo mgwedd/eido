@@ -86,8 +86,8 @@ export type ProposeResult =
       payloadHash: string
       /** A remote proposal identical to one already pending: nothing new was stored. */
       duplicate?: true
-      /** Why an `auto` mode proposal waits; absent for sensitive text, so it reveals nothing. */
-      autoHeld?: "limit" | "owner_rule" | "replaces_text"
+      /** Why an `auto` mode proposal waits; absent for any other reason than these two. */
+      autoHeld?: "limit" | "owner_rule"
     }
   | { ok: false; code: "invalid_payload"; errors: string[] }
   | {
@@ -664,14 +664,14 @@ export function propose(
       mode === "auto" && autoRunsInLastHour(db) >= AUTO_RUNS_PER_HOUR
     const decision: TierDecision =
       limited && escalated.tier === "auto" ? { tier: "approval" } : escalated
-    // The reasons the answer may give. They do not depend on the text being sensitive, which is
-    // never one of them, so the answer is no test of the sensitivity rules.
+    // The reasons the answer may give. Core's sensitivity mark is never one of them, so the
+    // answer does not reveal it.
     const hold =
       mode === "auto" ? assistantAutoHold(policy, checked.intent) : undefined
     const autoHeld =
       mode !== "auto" || decision.tier !== "approval"
         ? undefined
-        : hold === "owner_rule" || hold === "replaces_text"
+        : hold === "owner_rule"
           ? hold
           : limited
             ? ("limit" as const)
