@@ -204,7 +204,7 @@ final class FakeServer: @unchecked Sendable {
 
     func advance(by seconds: TimeInterval) { lock.withLock { _offset += seconds } }
 
-    /// Another enrolled device, or the web Admin page, cancels the pending recovery.
+    /// Another enrolled device, or Recovery on the web, cancels the pending recovery.
     func cancelRecovery() { lock.withLock { _recovery = nil } }
 
     func configure(

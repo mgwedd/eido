@@ -132,7 +132,7 @@ function PartRow({
             : `${STATE_LABEL[process.state]}. ${process.message}`
         }
       >
-        <span className="flex shrink-0 flex-wrap justify-end gap-2">
+        <span className="flex flex-wrap justify-end gap-2">
           {size === "full" && running.length > 0 ? (
             <ActButton
               verb="restart"

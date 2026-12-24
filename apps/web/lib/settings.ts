@@ -71,12 +71,6 @@ export const loadAuditChain = (signal: AbortSignal) =>
 export const loadFileRoots = (signal: AbortSignal) =>
   loadSection(FILE_ROOTS_URL, validateGateFileRoots, signal)
 
-/** "1 allowed folder", "3 allowed folders", "No allowed folders". */
-export function folderCount(count: number): string {
-  if (count === 0) return "No allowed folders"
-  return `${count} allowed ${count === 1 ? "folder" : "folders"}`
-}
-
 /** First eight hex characters of the credential fingerprint: enough to tell keys apart. */
 export function shortFingerprint(fingerprint: string): string {
   return fingerprint.slice(0, 8)

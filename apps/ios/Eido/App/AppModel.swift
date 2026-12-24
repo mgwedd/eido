@@ -307,7 +307,7 @@ final class AppModel {
     // MARK: Recovery
 
     /// Starts recovery with the owner's recovery key, or picks up the one already pending on the
-    /// gate. The gate holds it for 24 hours; any enrolled device or the web Admin page can cancel
+    /// gate. The gate holds it for 24 hours; any enrolled device or Recovery on the web can cancel
     /// it meanwhile. The key itself stays with the screen and is never stored.
     func startRecovery(server: String, recoveryKey: String) async {
         guard !isBusy else { return }

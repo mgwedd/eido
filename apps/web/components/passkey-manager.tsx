@@ -13,7 +13,6 @@ import { CodePanel, useEnrolmentCode } from "@/components/admin-devices-view"
 import { useAdmin } from "@/components/admin-step-up"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { prepareControl, submitControl } from "@/lib/admin/control"
-import { formatDateTime } from "@/lib/connectors"
 import {
   isRevoked,
   revocable,
@@ -35,6 +34,10 @@ const NOT_REACHED = "Not revoked: can't reach the gate on the host."
 const NOT_SIGNED = "Not revoked: the passkey signature was refused."
 const NOT_ANSWERED =
   "Not revoked: the gate did not answer as expected. Nothing changed."
+
+/** "Oct 2, 2026", in the owner's own locale. */
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" })
 
 /** What the owner calls a key: this browser, the iPhone app, or a passkey somewhere else. */
 function nameOf(passkey: Passkey): string {
@@ -70,7 +73,7 @@ function PasskeyRow({
           <>
             {revoked ? "Revoked " : "Added "}
             <time dateTime={passkey.revokedAt ?? passkey.createdAt}>
-              {formatDateTime(passkey.revokedAt ?? passkey.createdAt)}
+              {day(passkey.revokedAt ?? passkey.createdAt)}
             </time>
             , key <span className="font-mono">{short}</span>
           </>
