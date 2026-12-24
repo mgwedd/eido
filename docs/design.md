@@ -19,9 +19,12 @@ Phone navigation is a four-item bottom bar: Today, Queue (with count), Ledger, A
 
 ## Approval queue behavior
 
-- Phone: drag a card right past 110px to approve, left past 110px to reject. Buttons for approve, reject and edit do the same.
-- A progress label ("n of N") and a toast confirm each decision. An empty queue shows a "Queue clear" end state.
-- Badges: "Approval" (orange) for gated writes, "Confirm" (blue) for fields to confirm.
+- One row for each proposal, oldest first: what it is, who asked and when. A row opens in place, one at a time. Full size on a wide screen shows the list beside the open one.
+- The open one shows a dashed line to where it goes, every field of the signed payload, its files and text, then the action named by its verb, Edit, Turn down and Skip. Who asked, why it waits, what it is based on, the history and the payload hash are folded under it.
+- A long text shows its first lines and a list of people its first five. What is folded is named again beside the button ("Not shown above: Message, 12 more lines"). Full size shows texts whole.
+- Touch: drag the open one right past 110px to approve, left past 110px to turn down.
+- After a decision its row stays, with a solid or a stopped line and what happened, and Undo when the gate has one. The next one opens.
+- A kind of change gets a body of its own with one line in `BODIES` (`apps/web/components/queue-bodies.tsx`); any other kind shows all of its fields. `apps/web/test/queue-every-field.test.tsx` fails when a payload field does not reach the screen.
 - Card content comes only from the signed payload. One thing is added beside it: the name Things has for a to-do the payload gives only by id, worded as not part of what is signed.
 - A "Needs you" row on Today is one link, at least 44px tall, to its own card (`/queue?intent=<id>`). Changes that did not go through share one row above them, which opens Did not run on Activity. The card shows the five oldest; when more wait, a link under them says how many and opens the queue.
 

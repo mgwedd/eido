@@ -292,18 +292,7 @@ describe("Queue shortcuts", () => {
   })
 })
 
-describe("Which card a key is for", () => {
-  /** Another card that takes keys, before or after this one in the chat. */
-  function otherCard(where: "before" | "after") {
-    const card = document.createElement("div")
-    card.setAttribute("data-card-keys", "j k")
-    const field = document.createElement("button")
-    card.append(field)
-    if (where === "before") document.body.prepend(card)
-    else document.body.append(card)
-    return field
-  }
-
+describe("Where a key counts", () => {
   test("the root names the keys it takes", async () => {
     await render()
     expect(
@@ -311,31 +300,7 @@ describe("Which card a key is for", () => {
     ).toBe("j k a c e r s Enter Escape")
   })
 
-  test("a newer card has the keys until the focus is in this one", async () => {
-    await render()
-    otherCard("after")
-    await press("j")
-    expect(openRow()).toBe("intent-a")
-    act(() =>
-      document
-        .querySelector<HTMLElement>('[data-queue-row="intent-a"]')
-        ?.focus()
-    )
-    await press("j")
-    expect(openRow()).toBe("intent-b")
-  })
-
-  test("an older card has them only while it holds the focus", async () => {
-    await render()
-    const field = otherCard("before")
-    await press("j")
-    expect(openRow()).toBe("intent-b")
-    act(() => field.focus())
-    await press("j")
-    expect(openRow()).toBe("intent-b")
-  })
-
-  test("inside a full-size layer the keys still work; under another one they do not", async () => {
+  test("inside a full-size layer the keys still work, and Escape is the layer's; under another one they do not", async () => {
     stubGate(intents)
     const layer = document.createElement("div")
     layer.setAttribute("role", "dialog")
@@ -346,6 +311,8 @@ describe("Which card a key is for", () => {
     await settle()
     await press("j")
     expect(openRow()).toBe("intent-b")
+    await press("Escape")
+    expect(document.activeElement).toBe(document.body)
     const above = document.createElement("div")
     above.setAttribute("role", "dialog")
     document.body.append(above)

@@ -268,6 +268,13 @@ const CARD_ROWS = 5
 /** How many of the latest decisions stay in the list, so it does not grow with the work done. */
 const DECIDED_ROWS = 3
 
+/** Kinds whose title from the payload says what is done, not only to what: "Rename a.pdf". */
+const SAYS_ACTION = /^(?:email|file|messages|confirm)\./
+
+/** "9:12 AM" today, "Yesterday, 9:12 AM" before. */
+const askedAt = (iso: string, now: Date) =>
+  formatDayTime(iso, now).replace(/^Today, /, "")
+
 /** The gate's title, or the name Things has, or once it is open what its payload calls it. */
 function rowWords(
   intent: PendingIntent,
@@ -278,7 +285,7 @@ function rowWords(
   const action = describeKind(intent.kind)
   const listed = pendingLabel(intent, now, todos).title
   const title = listed === action ? (read.get(intent.id) ?? listed) : listed
-  const asked = `${whoAsked(intent)}, ${formatDayTime(intent.createdAt, now)}`
+  const asked = `${whoAsked(intent)}, ${askedAt(intent.createdAt, now)}`
   const todo =
     intent.thingsTodoId === undefined
       ? undefined
@@ -287,7 +294,10 @@ function rowWords(
     title,
     asked,
     detail: [
-      intent.subtitle ?? (title === action ? undefined : action),
+      intent.subtitle ??
+        (title === action || SAYS_ACTION.test(intent.kind)
+          ? undefined
+          : action),
       settledNote(todo),
       asked,
     ]
@@ -374,7 +384,12 @@ export function QueueView({
               Math.max(0, intents.indexOf(selected) + step)
             )
       setSelectedId(intents[next]?.id)
-    } else if (event.key === "Escape" && selected) {
+    } else if (
+      event.key === "Escape" &&
+      selected &&
+      // Full size, Escape closes the layer.
+      root.current?.closest('[role="dialog"]') === null
+    ) {
       root.current
         ?.querySelector<HTMLElement>(`[data-queue-row="${selected.id}"]`)
         ?.focus()

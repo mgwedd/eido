@@ -591,7 +591,7 @@ describe("Queue card", () => {
     vi.setSystemTime(new Date("2026-10-18T08:01:30.000Z"))
     const view = await render()
     expect(view.querySelector("[data-queue-row]")?.textContent).toMatch(
-      /^Reply to x@example\.invalidEmail · Reply · You asked, Yesterday, \d/
+      /^Reply to x@example\.invalidYou asked, Yesterday, \d/
     )
     expect(view.textContent).not.toMatch(/expir/i)
   })

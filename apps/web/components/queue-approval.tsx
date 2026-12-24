@@ -137,7 +137,7 @@ function TurnDownSheet({
   )
 }
 
-const ACTION = "min-h-11 px-4 text-base @md:text-sm"
+const ACTION = "min-h-11 px-3.5 text-base @md:px-4 @md:text-sm"
 
 /** Which way a touch drags the card. A mouse selects the text instead. */
 function useSwipe({
