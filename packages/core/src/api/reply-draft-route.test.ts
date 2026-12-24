@@ -133,9 +133,13 @@ function gateWith(script: GateAnswer[] = []): Gate {
       statusCalls.push(id)
       const state = states.get(id) ?? "approved"
       if (state instanceof GateRequestError) return Promise.reject(state)
+      const intent = base.proposals[Number(id.slice(4)) - 1]?.intent
       return Promise.resolve({
         id,
-        kind: "email.draft",
+        kind:
+          intent !== undefined && "kind" in intent
+            ? String(intent.kind)
+            : "email.draft",
         tier: "auto",
         state,
         edited_from: null,
@@ -226,6 +230,7 @@ describe("POST /replies/draft", () => {
     expect(validateCoreApiReplyDraftResponse(body).ok).toBe(true)
     expect(body).toEqual({
       intentId: "int_7",
+      kind: "email.draft",
       tier: "auto",
       state: "approved",
       activityHref: "/activity?intent=int_7",
@@ -274,6 +279,7 @@ describe("POST /replies/draft", () => {
     expect(again.status).toBe(200)
     expect(await again.json()).toEqual({
       intentId: "int_1",
+      kind: "email.draft",
       tier: "auto",
       state: "executed",
       activityHref: "/activity?intent=int_1",
@@ -887,6 +893,158 @@ describe("POST /replies/draft with the owner's text", () => {
     const response = await post(handle, { obligationId: id, body: TEXT })
     expect((await errorOf(response)).code).toBe("no_draft")
     expect(gate.proposals).toEqual([])
+  })
+})
+
+describe("POST /replies/draft to send the owner's text", () => {
+  const TEXT = "Yes, let us renew."
+  const OWNER = "owner@example.invalid"
+
+  /** A question to the owner, with its headers as given, and the reply owed on it. */
+  async function question(
+    addresses: { role: "from" | "to" | "cc" | "reply_to"; address: string }[],
+    over: { source?: string; mailboxId?: string } = {}
+  ): Promise<number> {
+    const spec = mail({
+      id: "m-q",
+      date: "2030-02-02T08:00:00.000Z",
+      subject: "Lease renewal",
+      body: "Can you renew?",
+      threadId: "t-q",
+    })
+    if ("mailboxId" in over) delete spec.mailboxId
+    const [anchor = ""] = addDocs(db, [
+      { ...spec, addresses, entityId, source: over.source ?? "gmail" },
+    ])
+    return insertObligation(db, {
+      entityId,
+      action: "Reply to Cleo Varn",
+      status: "open",
+      docId: anchor,
+      span: { start: 0, end: 5 },
+      direction: "owed",
+      threadId: "key-t-q",
+      anchorMessageId: "<q@example.invalid>",
+    })
+  }
+  const CLEO = [
+    { role: "from" as const, address: "cleo.varn@example.invalid" },
+    { role: "to" as const, address: OWNER },
+    { role: "cc" as const, address: "dov.pellam@example.invalid" },
+  ]
+  const setup = async (id: Promise<number>, script: GateAnswer[] = []) => {
+    const gate = gateWith(script)
+    return {
+      id: await id,
+      gate,
+      handle: handlerFor(await drafterDeps([], gate)),
+    }
+  }
+
+  test.each([
+    ["gmail", "gmail"],
+    ["proton", "proton-mail"],
+  ])(
+    "proposes one email.reply through %s, to the sender only, and asks no model",
+    async (source, connector) => {
+      const { id, gate, handle } = await setup(question(CLEO, { source }))
+      const response = await post(handle, {
+        obligationId: id,
+        body: TEXT,
+        send: true,
+      })
+      expect(response.status).toBe(201)
+      expect(await response.json()).toMatchObject({
+        intentId: "int_1",
+        kind: "email.reply",
+        tier: "approval",
+        state: "pending",
+        created: true,
+      })
+      expect(gate.proposals.map(({ intent }) => intent)).toEqual([
+        {
+          kind: "email.reply",
+          args: {
+            messageId: "m-q",
+            messageSha256: sha("m-q"),
+            replyAll: false,
+            to: ["cleo.varn@example.invalid"],
+            body: TEXT,
+          },
+          connector,
+        },
+      ])
+      expect(validateGateIntentProposal(gate.proposals[0]).ok).toBe(true)
+      expect(server?.completions()).toEqual([])
+    }
+  )
+
+  test("answers the Reply-To address, as the gate will work it out", async () => {
+    const { id, gate, handle } = await setup(
+      question([
+        ...CLEO,
+        { role: "reply_to", address: "office@example.invalid" },
+      ])
+    )
+    await post(handle, { obligationId: id, body: TEXT, send: true })
+    expect(gate.proposals[0]?.intent).toMatchObject({
+      args: { to: ["office@example.invalid"] },
+    })
+  })
+
+  test.each<[string, string | undefined]>([
+    ["a gap", "I can come on [[a day]]."],
+    ["no text", undefined],
+  ])("refuses to send %s", async (_name, body) => {
+    const { id, gate, handle } = await setup(question(CLEO))
+    const response = await post(handle, {
+      obligationId: id,
+      send: true,
+      ...(body === undefined ? {} : { body }),
+    })
+    expect(response.status).toBe(422)
+    expect(await response.json()).toMatchObject({
+      error: { code: "invalid", fields: [{ field: "body" }] },
+    })
+    expect(gate.proposals).toEqual([])
+    expect(server?.completions()).toEqual([])
+  })
+
+  test("refuses when the account the mail came to is not known", async () => {
+    const { id, gate, handle } = await setup(
+      question(CLEO, { mailboxId: "none" })
+    )
+    const response = await post(handle, {
+      obligationId: id,
+      body: TEXT,
+      send: true,
+    })
+    expect(await errorOf(response)).toEqual({
+      code: "no_draft",
+      message: "the account this mail came to is not known",
+    })
+    expect(gate.proposals).toEqual([])
+  })
+
+  test("names the draft the thread already has, so it can be signed or rejected", async () => {
+    const { id, gate, handle } = await setup(question(CLEO))
+    await post(handle, { obligationId: id, body: TEXT })
+    gate.states.set("int_1", "pending")
+    const response = await post(handle, {
+      obligationId: id,
+      body: TEXT,
+      send: true,
+    })
+    expect(response.status).toBe(409)
+    const body: unknown = await response.json()
+    expect(validateCoreApiError(body).ok).toBe(true)
+    expect(body).toMatchObject({
+      error: {
+        code: "draft_exists",
+        live: { intentId: "int_1", kind: "email.draft", state: "pending" },
+      },
+    })
+    expect(gate.proposals).toHaveLength(1)
   })
 })
 

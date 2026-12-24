@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMailSenderRequest",
+  "description": "Request body for PUT /mail/senders (#1425). Mail from a marked sender makes no owed reply, and its open ones are dismissed. Clearing the mark lets later mail count again; what was dismissed stays dismissed.",
+  "type": "object",
+  "properties": {
+    "address": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 320,
+      "description": "The address of a sender in GET /mail."
+    },
+    "notImportant": {
+      "type": "boolean",
+      "description": "True marks the sender as not important, false clears the mark."
+    }
+  },
+  "required": ["address", "notImportant"],
+  "additionalProperties": false
+}

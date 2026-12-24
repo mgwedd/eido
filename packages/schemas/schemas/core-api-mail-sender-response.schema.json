@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMailSenderResponse",
+  "description": "Response of PUT /mail/senders (#1425).",
+  "type": "object",
+  "properties": {
+    "address": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 320,
+      "description": "The address as stored, in lower case."
+    },
+    "notImportant": {
+      "type": "boolean"
+    },
+    "dismissed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many open owed replies the mark dismissed."
+    }
+  },
+  "required": ["address", "notImportant", "dismissed"],
+  "additionalProperties": false
+}

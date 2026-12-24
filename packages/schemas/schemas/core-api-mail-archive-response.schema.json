@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMailArchiveResponse",
+  "description": "Response (201) of POST /mail/archive (#1425). The intent waits for the owner's approval. A sender with nothing to archive answers not_found.",
+  "type": "object",
+  "properties": {
+    "intentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "tier": {
+      "$ref": "gate-tier.schema.json"
+    },
+    "state": {
+      "$ref": "gate-intent-state.schema.json"
+    },
+    "covered": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50,
+      "description": "How many messages the intent archives."
+    },
+    "left": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many more of the sender's messages are in the inbox. Archive again after this one."
+    }
+  },
+  "required": ["intentId", "tier", "state", "covered", "left"],
+  "additionalProperties": false
+}

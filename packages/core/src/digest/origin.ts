@@ -67,10 +67,11 @@ export function protonMailOrigin(
   const thread = threadOf(subject)
   if (thread?.source !== PROTON) return undefined
   const own = new Set(ownAddresses.map((address) => address.toLowerCase()))
+  // The + keeps SQLite off the entity index, which holds nearly every document (#1425).
   const messages = db
     .prepare(
       `SELECT d.sha256 FROM documents d JOIN document_text t ON t.sha256 = d.sha256
-       WHERE d.source = ? AND d.entity_id IS ? AND t.thread_id = ? AND d.mime = 'message/rfc822'`
+       WHERE d.source = ? AND +d.entity_id IS ? AND t.thread_id = ? AND d.mime = 'message/rfc822'`
     )
     .all(thread.source, thread.entityId, thread.threadId)
   if (messages.length === 0) return undefined

@@ -93,6 +93,7 @@ import type { InferenceGate } from "./inference/index"
 import { LedgerError } from "./ledger/errors"
 import { createObligationStateStore } from "./ledger/obligation-state"
 import type { ObligationStateStore } from "./ledger/obligation-state"
+import type { MailOwner } from "./mail/list"
 import { createConversationStore } from "./conversation/store"
 import type { ConversationStore } from "./conversation/store"
 import { openConversationIndex } from "./conversation/search-index"
@@ -739,6 +740,8 @@ export type DataPlane = {
   simplefinAccounts?: SimpleFinAccountsDeps
   /** Accounts the configured connectors have reported: Proton's at startup, Gmail's per run. */
   connectorAccounts: () => readonly KnownAccount[]
+  /** Who the owner is in mail, and which senders never count as people (#1425). */
+  mailOwner: () => MailOwner
   /** Each connector's last sync outcome since core started (#1249). */
   connectorSyncStatus: () => CoreApiConnectorSyncStatus["connectors"]
   /**
@@ -1475,6 +1478,10 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   /** The owner's addresses: the replies override, else the configured mail accounts. */
   const ownAccounts = (): readonly string[] =>
     (config.api.replies ?? derivedRepliesConfig(accounts.list()))?.me ?? []
+  const mailOwner = (): MailOwner => ({
+    addresses: ownAccounts(),
+    excludeSenders: config.api.replies?.excludeSenders ?? [],
+  })
   let replyScheduling = Promise.resolve()
   const scheduleReplies = (): void => {
     // The env is an override; otherwise the owner's addresses are the configured mail accounts.
@@ -2015,6 +2022,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           simplefinAccounts: { db, backfill: simplefin.backfill },
         }),
     connectorAccounts: accounts.list,
+    mailOwner,
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
     getDigestService,
@@ -2329,6 +2337,7 @@ export async function serveDataPlane(
     ...(ask === undefined ? {} : { ask }),
     ...(voiceTurn === undefined ? {} : { voiceTurn }),
     ...(draftReply === undefined ? {} : { draftReply }),
+    mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
     ...(proposeFromText === undefined
       ? {}
       : {

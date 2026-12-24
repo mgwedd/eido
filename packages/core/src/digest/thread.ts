@@ -47,11 +47,12 @@ export function loadThread(
   db: DatabaseSync,
   key: ThreadKey
 ): LoadedThread | undefined {
+  // The + keeps SQLite off the entity index, which holds nearly every document (#1425).
   const rows = db
     .prepare(
       `SELECT d.sha256, d.source_ref, t.message_id, t.body, t.in_reply_to FROM documents d
        JOIN document_text t ON t.sha256 = d.sha256
-       WHERE d.source = ? AND d.entity_id IS ? AND t.thread_id = ?
+       WHERE d.source = ? AND +d.entity_id IS ? AND t.thread_id = ?
          AND d.mime = 'message/rfc822'
        ORDER BY COALESCE(t.occurred_at, ''), d.ingested_at, d.sha256`
     )

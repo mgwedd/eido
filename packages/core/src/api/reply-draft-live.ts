@@ -56,12 +56,8 @@ export function storedDraftIntentIds(
   return ids
 }
 
-/**
- * The conversations among these whose stored text was made for an obligation that is closed by now.
- * A sent mail draft stays the thread's draft, but a sent text is over once it is answered for: the
- * conversation goes on, and the next question in it needs its own.
- */
-export function answeredConversations(
+/** The threads among these whose stored intent was made for an obligation that is closed by now. */
+function answeredThreads(
   db: DatabaseSync,
   threadKeys: readonly string[]
 ): Set<string> {
@@ -71,13 +67,80 @@ export function answeredConversations(
       .prepare(
         `SELECT r.thread_key FROM reply_drafts r
          JOIN obligations o ON o.id = r.obligation_id
-         JOIN documents d ON d.sha256 = o.doc_id
-         WHERE d.source = 'messages' AND o.status <> 'open'
+         WHERE o.status <> 'open'
            AND r.thread_key IN (SELECT value FROM json_each(?))`
       )
       .all(JSON.stringify(threadKeys))
       .map((row) => String(row["thread_key"]))
   )
+}
+
+/**
+ * Reads the live intent of a thread, or null. A saved mail draft stays its thread's draft, but a
+ * sent mail or text is over once it is answered for: the thread goes on, and the next question in
+ * it needs its own.
+ */
+function liveReader(
+  db: DatabaseSync,
+  gate: Pick<IntentClient, "status">,
+  threadKeys: readonly string[]
+): (threadKey: string) => Promise<IntentStatus | null> {
+  const stored = storedDraftIntentIds(db, threadKeys)
+  const answered = answeredThreads(db, threadKeys)
+  return async (threadKey) => {
+    const intentId = stored.get(threadKey)
+    if (intentId === undefined) return null
+    const status = await liveDraftStatus(gate, intentId)
+    return status?.state === "executed" &&
+      status.kind !== "email.draft" &&
+      answered.has(threadKey)
+      ? null
+      : status
+  }
+}
+
+/** The live intent of one thread. An error of the gate other than 404 is thrown. */
+export const liveIntent = (
+  db: DatabaseSync,
+  gate: Pick<IntentClient, "status">,
+  threadKey: string
+): Promise<IntentStatus | null> => liveReader(db, gate, [threadKey])(threadKey)
+
+/** How long a list waits for the gate, for all of its threads together. */
+const LIVE_WAIT_MS = 200
+
+/**
+ * The live intent of each thread that has one, asked of the gate in parallel. A thread the gate has
+ * not answered for within the wait is left out, so a slow gate never holds up a list.
+ */
+export async function liveIntents(
+  db: DatabaseSync,
+  gate: Pick<IntentClient, "status">,
+  threadKeys: readonly string[],
+  waitMs = LIVE_WAIT_MS
+): Promise<Map<string, IntentStatus>> {
+  const live = new Map<string, IntentStatus>()
+  const read = liveReader(db, gate, threadKeys)
+  const asked = [...storedDraftIntentIds(db, threadKeys).keys()]
+  if (asked.length === 0) return live
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, waitMs)
+  })
+  const answers = Promise.all(
+    asked.map(async (key) => {
+      try {
+        const status = await read(key)
+        if (status !== null) live.set(key, status)
+      } catch {
+        // Unknown for now, which the caller shows as no live intent.
+      }
+    })
+  )
+  await Promise.race([answers, limit])
+  clearTimeout(timer)
+  // A copy: an answer that comes in after the wait changes nothing already given out.
+  return new Map(live)
 }
 
 /**
@@ -90,20 +153,16 @@ export async function threadsWithLiveDraft(
   gate: Pick<IntentClient, "status">,
   threadKeys: readonly string[]
 ): Promise<Set<string>> {
-  const stored = [...storedDraftIntentIds(db, threadKeys)]
-  const answered = answeredConversations(db, threadKeys)
+  const stored = [...storedDraftIntentIds(db, threadKeys).keys()]
+  const read = liveReader(db, gate, threadKeys)
   const live = await Promise.all(
-    stored.map(async ([thread, intentId]) => {
+    stored.map(async (thread) => {
       try {
-        const status = await liveDraftStatus(gate, intentId)
-        return (
-          status !== null &&
-          !(status.state === "executed" && answered.has(thread))
-        )
+        return (await read(thread)) !== null
       } catch {
         return true
       }
     })
   )
-  return new Set(stored.filter((_, i) => live[i]).map(([thread]) => thread))
+  return new Set(stored.filter((_, i) => live[i]))
 }

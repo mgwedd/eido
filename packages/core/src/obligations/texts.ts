@@ -3,6 +3,7 @@ import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { threadSubjectId } from "../digest/thread"
 import { tokenize } from "../index/text"
 import { insertObligation } from "../ledger/store"
+import { markedSenders } from "../mail/marks"
 import { askPattern } from "./replies"
 import { looksLikeRoleSender } from "./senders"
 
@@ -163,7 +164,8 @@ function askingText(
   { chat, messages }: Chat,
   now: Date,
   cfg: TextRepliesConfig,
-  read: ReturnType<typeof chatReader>
+  read: ReturnType<typeof chatReader>,
+  marked: ReadonlySet<string>
 ): Asking | undefined {
   const arrived = messages.filter((message) => message.at <= now.getTime())
   const answered = Math.max(
@@ -187,6 +189,7 @@ function askingText(
       !AUTOMATED.test(body) &&
       looksLikePerson(sender) &&
       !excluded.some((pattern) => pattern.test(sender)) &&
+      !marked.has(sender.toLowerCase()) &&
       (direct || askedInGroup(message))
     )
       asking = { ...message, sender }
@@ -256,9 +259,10 @@ export async function syncTextObligations(
     new Date(now.getTime() - TEXT_RECENCY_DAYS * DAY_MS)
   )
   const read = chatReader(db)
+  const marked = markedSenders(db)
   const asking = new Map<string, Asking>()
   for (const [threadId, chat] of chats) {
-    const message = askingText(chat, now, cfg, read)
+    const message = askingText(chat, now, cfg, read, marked)
     if (message !== undefined) asking.set(threadId, message)
   }
 

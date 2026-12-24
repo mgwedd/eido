@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMailCount",
+  "description": "Response of GET /mail/count (#1425): how many threads and conversations have an open owed reply, for the navigation badge.",
+  "type": "object",
+  "properties": {
+    "needsReply": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": ["needsReply"],
+  "additionalProperties": false
+}

@@ -13,6 +13,10 @@
       "minLength": 1,
       "maxLength": 20000,
       "description": "The text of a prepared option from GET /replies/prepared, edited or not. Refused while it still holds a [[gap]], and with draft_exists while the thread has a live draft."
+    },
+    "send": {
+      "type": "boolean",
+      "description": "With body: send the text, not save it as a draft. Mail becomes one email.reply to the sender only, which waits for the owner's approval. A text conversation is always sent, so it makes no difference there. Refused without body."
     }
   },
   "required": ["obligationId"],
