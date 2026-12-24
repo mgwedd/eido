@@ -38,6 +38,7 @@ export const KIND_NAMES: Readonly<Record<InferenceTaskKind, string>> = {
   "ask.settings": "Questions about settings",
   "ask.route": "Reading what you ask",
   "ask.chat": "Small talk",
+  "ask.remember": "Keeping what you tell it",
   "choice.resolve": "Picking an account or calendar",
   "conversation.compact": "Shortening long chats",
   "digest.summarize": "Summaries",

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMemoryList",
+  "description": "Every memory, newest first, and how many eido keeps at most.",
+  "type": "object",
+  "properties": {
+    "memories": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "core-api-memory.schema.json"
+      }
+    },
+    "most": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "required": ["memories", "most"],
+  "additionalProperties": false
+}

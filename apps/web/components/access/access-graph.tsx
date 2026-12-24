@@ -11,6 +11,7 @@ import {
   FileText,
   Hash,
   Laptop,
+  Lightbulb,
   List,
   ListFilter,
   Mail,
@@ -56,6 +57,7 @@ const AREA_ICONS: Readonly<Record<AccessArea, LucideIcon>> = {
   docs: FileText,
   calendar: Calendar,
   todos: CircleCheck,
+  memories: Lightbulb,
 }
 
 const GROUP_ICONS = {

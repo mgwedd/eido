@@ -81,12 +81,14 @@ class RemoteTimeoutError extends Error {
  * holds the request's estimated prompt. `undefined` means local. The estimate is the router's own
  * conservative one; the gate checks the limit again with its own. A bucket with `sources` takes
  * only a Proton mail summary, and is the only bucket with a vendor that such a request reaches:
- * a request whose material came from anywhere else never matches it.
+ * a request whose material came from anywhere else never matches it. A request marked `onMac` has no
+ * bucket at all.
  */
 export function matchBucket(
   buckets: readonly InferenceBucket[],
   req: InferenceRequest
 ): InferenceBucket | undefined {
+  if (req.onMac === true) return undefined
   let inputTokens: number | undefined
   return buckets.find((bucket) => {
     if (!bucket.kinds.includes(req.kind)) return false

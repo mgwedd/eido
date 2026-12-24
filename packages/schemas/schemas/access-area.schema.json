@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AccessArea",
-  "description": "One part of the owner's life that eido holds: to-dos include Apple reminders.",
+  "description": "One part of the owner's life that eido holds: to-dos include Apple reminders, and memories are what the owner told eido about how they like things.",
   "type": "string",
-  "enum": ["email", "texts", "money", "docs", "calendar", "todos"]
+  "enum": ["email", "texts", "money", "docs", "calendar", "todos", "memories"]
 }

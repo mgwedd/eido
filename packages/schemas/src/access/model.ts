@@ -16,6 +16,7 @@ export const ACCESS_AREAS = [
   "docs",
   "calendar",
   "todos",
+  "memories",
 ] as const satisfies readonly AccessArea[]
 
 /** What can be hidden from a reader, most harmful first. */
@@ -75,7 +76,12 @@ const level = (
 export const NO_ACCESS: AccessLevel = level(0, ACCESS_HIDES, 0)
 const FULL_ACCESS: AccessLevel = level(100, [], 2)
 
-type DialRow = Readonly<Record<AccessArea, AccessLevel>>
+/**
+ * What a setting opens. No setting names memories: what the owner told eido about themselves goes
+ * to nobody until they draw a line for it.
+ */
+type DialRow = Readonly<Record<Exclude<AccessArea, "memories">, AccessLevel>> &
+  Readonly<Partial<Record<"memories", never>>>
 
 export type DialTick = {
   name: string

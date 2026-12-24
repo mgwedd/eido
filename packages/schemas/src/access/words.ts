@@ -18,6 +18,7 @@ export const AREA_WORDS: Readonly<Record<AccessArea, string>> = {
   docs: "Documents",
   calendar: "Calendar",
   todos: "To-dos",
+  memories: "Memories",
 }
 
 export const HIDE_WORDS: Readonly<Record<AccessHide, string>> = {
@@ -118,6 +119,7 @@ const AREA_IN_WORDS: Readonly<Record<AccessArea, string>> = {
   docs: "documents",
   calendar: "the calendar",
   todos: "to-dos",
+  memories: "memories",
 }
 
 function listInWords(items: readonly string[]): string {

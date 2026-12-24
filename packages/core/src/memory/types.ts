@@ -1,0 +1,65 @@
+import type { AskRemembered, CoreApiMemory } from "@eido/schemas"
+import type { InferenceQueue } from "../inference/queue"
+
+// What the owner told eido about how they like things (ADR 0026). A memory holds the owner's own
+// words, said in the chat or typed in the list, and nothing else ever writes one: no mail, text,
+// file, page, tool result or model reply. It shapes answers and drafts on this Mac. It is never a
+// rule: nothing that decides access or approval reads one.
+
+export type Memory = CoreApiMemory
+
+/** Why words were not kept. `secret`: they hold a password, a code or a card or account number. */
+export type MemoryRefusal = "full" | "secret" | "unusable"
+
+export type MemorySaved =
+  | {
+      ok: true
+      memory: Memory
+      /** What it said before, when these words changed one. */
+      before?: string
+      /** The same words were there already: nothing was written. */
+      known?: true
+    }
+  | { ok: false; reason: MemoryRefusal }
+
+export interface MemoryStore {
+  /** Newest first. */
+  list: () => Memory[]
+  /** `turn` is the owner's chat turn that said it. */
+  save: (
+    text: string,
+    from: { origin: Memory["origin"]; turn?: string }
+  ) => Promise<MemorySaved>
+  /** Undefined when there is no such memory. */
+  change: (
+    id: string,
+    text: string,
+    from?: { turn?: string }
+  ) => Promise<MemorySaved | undefined>
+  /** False when there was none. */
+  remove: (id: string) => Promise<boolean>
+  /** Notes which memories a stored turn was written with, so forgetting one reaches it too. */
+  used: (turn: string, memories: readonly string[]) => Promise<void>
+  /** The memories any of these turns was written with, or came from. */
+  usedBy: (turns: readonly string[]) => string[]
+}
+
+/** The memories one turn or draft is written with. */
+export interface KnownMemories {
+  memories: readonly Pick<Memory, "id" | "text">[]
+}
+
+/** What saving from one message came to. */
+export interface Captured {
+  remembered: AskRemembered[]
+  /** Words the owner asked eido to keep that it does not, and why. */
+  refused?: MemoryRefusal
+  /** The message asks for nothing else, so the turn ends with saying what was kept. */
+  only: boolean
+}
+
+/** Saves what the owner says about how they like things. Runs only on the owner's own chat turn. */
+export type Remember = (
+  message: string,
+  queue: InferenceQueue
+) => Promise<Captured | undefined>

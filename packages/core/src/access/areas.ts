@@ -11,6 +11,8 @@ const AREA_SOURCES: Readonly<Record<AccessArea, readonly string[]>> = {
   docs: ["drive", "files", "proton-drive", "upload"],
   calendar: ["apple-eventkit"],
   todos: ["things"],
+  // Rows of their own, so no search of the index ever finds one.
+  memories: [],
 }
 
 export const sourcesOf = (area: AccessArea): readonly string[] =>
