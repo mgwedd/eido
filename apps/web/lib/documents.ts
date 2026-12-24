@@ -19,10 +19,30 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
   "proton-mail": "Proton Mail",
   "google-drive": "Drive",
   "local-folder": "Files",
+  proton: "Proton Mail",
+  "apple-eventkit": "Apple Calendar",
+  things: "Things",
+  messages: "Messages",
 }
 
 export function formatSourceLabel(source: string): string {
   return SOURCE_LABELS[source] ?? source
+}
+
+/** What eido keeps from an app rather than a file, by the type it stores it under. */
+const TYPE_LABELS: Readonly<Record<string, string>> = {
+  "application/x-eido-things-todo": "To-do",
+  "application/x-eido-calendar-event": "Event",
+  "application/x-eido-message": "Text message",
+  "application/x-eido-proton-skipped": "Email, not read",
+  "message/rfc822": "Email",
+}
+
+/** The type column: what the document was read as or set to, else what kind of file it is. */
+export function formatDocumentType(
+  doc: Pick<DocumentItem, "type" | "mime">
+): string {
+  return doc.type || (TYPE_LABELS[doc.mime] ?? doc.mime)
 }
 
 /** Formats a document date (occurred or ingested) as short month and day (e.g. "Oct 12"). */

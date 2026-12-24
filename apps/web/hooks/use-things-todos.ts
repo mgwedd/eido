@@ -3,15 +3,14 @@
 import * as React from "react"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { NO_TODOS, loadTodos, type ThingsTodos } from "@/lib/queue/todos"
-import type { PendingIntent } from "@/lib/today"
 
 /**
- * The Things name and status of every to-do the waiting proposals are about, read again when the
+ * The Things name and status of every to-do the listed proposals are about, read again when the
  * owner comes back: they may have been in Things. Not while `held`, and a failed read keeps the
  * names already known.
  */
 export function useThingsTodos(
-  intents: readonly PendingIntent[],
+  intents: readonly { thingsTodoId?: string }[],
   held = false
 ): ThingsTodos {
   const [todos, setTodos] = React.useState(NO_TODOS)

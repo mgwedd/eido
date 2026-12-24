@@ -122,6 +122,16 @@ function toObligationEntry(
 }
 
 /**
+ * Leaves out the dismissed obligation of a Things to-do that was edited since: each version of a
+ * to-do is a document of its own, so an edit closes one row and opens the next, and the closed one
+ * says "dismissed" of a to-do nobody dismissed. The newest row of a to-do always shows.
+ */
+const NOT_REPLACED = `(o.status != 'dismissed' OR d.source != 'things' OR o.id IN (
+  SELECT max(latest.id) FROM obligations latest
+  JOIN documents todo ON todo.sha256 = latest.doc_id
+  WHERE todo.source = 'things' GROUP BY todo.source_ref))`
+
+/**
  * Serves GET /obligations?id=&entity=&status=&direction=&order=&limit=&offset= from the ledger,
  * earliest due first, or newest source mail first with `order=newest`. An owed
  * reply has `hasDraftIntent` when its thread has a live stored draft (#548); without the gate's
@@ -201,7 +211,7 @@ export async function listObligationsRoute(
     }
   }
 
-  const conditions: string[] = []
+  const conditions: string[] = [NOT_REPLACED]
   const values: SQLInputValue[] = []
 
   if (id !== undefined) {
@@ -225,7 +235,7 @@ export async function listObligationsRoute(
     values.push(direction)
   }
 
-  const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
+  const where = `WHERE ${conditions.join(" AND ")}`
 
   const rows = db
     .prepare(

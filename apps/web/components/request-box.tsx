@@ -25,6 +25,7 @@ import {
 import { Trace, TraceIcon, TraceLine } from "@eido/ui/components/trace"
 import { useRefreshQueueCount } from "@/components/queue-count"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { MODEL_DOWN_TEXT } from "@/lib/ask"
 import { rejectionSeed, setAskSeed } from "@/lib/ask-seed"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { useTextDraft } from "@/lib/text-draft"
@@ -187,6 +188,19 @@ export function Outcome({
     return (
       <OutcomeLine role="alert" icon={<TriangleAlert />}>
         Can&apos;t reach Eido on the Mac. Nothing was proposed.
+      </OutcomeLine>
+    )
+  if (outcome.status === "model_down")
+    return (
+      <OutcomeLine role="alert" icon={<TriangleAlert />}>
+        {MODEL_DOWN_TEXT} Nothing was proposed.
+      </OutcomeLine>
+    )
+  if (outcome.status === "limited")
+    return (
+      <OutcomeLine role="alert" icon={<TriangleAlert />}>
+        Eido has taken all the requests it can this hour. Nothing was proposed.
+        Try again later.
       </OutcomeLine>
     )
   if (outcome.status === "error")

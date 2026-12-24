@@ -36,6 +36,7 @@ import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { AdminProvider } from "@/components/admin-step-up"
 import { InfoTip } from "@/components/info-tip"
 import { PasskeyManager } from "@/components/passkey-manager"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import { expiredUnlockUrl, loadCredentialStatus } from "@/lib/auth/unlock"
 import { failureWhy } from "@/lib/connector-problem"
 import { formatDateTime } from "@/lib/connectors"
@@ -113,6 +114,17 @@ type SettingsData = {
 type SettingsState =
   { status: "loading" } | ({ status: "loaded" } & SettingsData)
 
+/** Whether any part of the page could not be read. */
+function anyFailed(data: SettingsData): boolean {
+  return [
+    data.passkeys,
+    data.permissions,
+    data.backup,
+    data.chain,
+    data.fileRoots,
+  ].some((part) => part.status === "offline" || part.status === "error")
+}
+
 function useSettings(): { state: SettingsState; retry: () => void } {
   const [state, setState] = React.useState<SettingsState>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
@@ -157,6 +169,10 @@ function useSettings(): { state: SettingsState; retry: () => void } {
     })
     return () => controller.abort()
   }, [attempt])
+  // What could be read stays on screen meanwhile.
+  useRetryOnReturn(state.status === "loaded" && anyFailed(state), () =>
+    setAttempt((n) => n + 1)
+  )
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
@@ -1076,13 +1092,7 @@ function SettingsBody({
         {about ? <AboutSection info={about} /> : null}
       </>
     )
-  const failed = [
-    state.passkeys,
-    state.permissions,
-    state.backup,
-    state.chain,
-    state.fileRoots,
-  ].some((s) => s.status === "offline" || s.status === "error")
+  const failed = anyFailed(state)
   return (
     <>
       <PhoneRows />

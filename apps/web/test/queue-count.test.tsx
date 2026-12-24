@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { SidebarProvider } from "@eido/ui/components/sidebar"
 import { AppSidebar } from "../components/app-sidebar"
 import { PhoneTabBar } from "../components/phone-tab-bar"
-import { QueueCountProvider } from "../components/queue-count"
+import ShellLayout from "../app/(shell)/layout"
+import {
+  QueueCountProvider,
+  useRefreshQueueCount,
+} from "../components/queue-count"
 import { queued } from "./fixtures/queue"
 
 ;(
@@ -13,7 +17,10 @@ import { queued } from "./fixtures/queue"
 ).IS_REACT_ACT_ENVIRONMENT = true
 
 const navigation = vi.hoisted(() => ({ pathname: "/" }))
-vi.mock("next/navigation", () => ({ usePathname: () => navigation.pathname }))
+vi.mock("next/navigation", () => ({
+  usePathname: () => navigation.pathname,
+  useRouter: () => ({ push: () => undefined }),
+}))
 vi.mock("next/link", () => ({
   default: ({
     href,
@@ -209,4 +216,45 @@ describe("Queue nav badge", () => {
     expect(gate).toHaveBeenCalledTimes(2)
     expect(queueLinks()[0]?.hasAttribute("aria-label")).toBe(false)
   })
+})
+
+/** A page that decides something, as the Queue does. */
+function Decide() {
+  const recount = useRefreshQueueCount()
+  return <button onClick={recount}>Decide</button>
+}
+
+test("a page in the shell recounts what the navigation shows", async () => {
+  let waiting = 3
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((input) =>
+      Promise.resolve(
+        input === "/api/gate/approvals"
+          ? Response.json({ intents: intents(waiting) })
+          : new Response(null, { status: 404 })
+      )
+    )
+  )
+  container = document.createElement("div")
+  document.body.appendChild(container)
+  root = createRoot(container)
+  await act(async () => {
+    root.render(
+      <ShellLayout>
+        <Decide />
+      </ShellLayout>
+    )
+    await flush()
+  })
+  expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 3 pending")
+  waiting = 2
+  const decide = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Decide"
+  )
+  await act(async () => {
+    decide?.click()
+    await flush()
+  })
+  expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 2 pending")
 })

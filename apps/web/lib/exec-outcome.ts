@@ -36,6 +36,57 @@ export async function loadNotRun(signal: AbortSignal): Promise<NotRunLoad> {
     : result
 }
 
+/** How long a write that did not go through asks for the owner on Today, after its last try. */
+const NEEDS_OWNER_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * The writes that still need the owner: one whose outcome only they can say, until they say it, and
+ * any other for a week after its last try. A failed write has no button that ends it, so time does;
+ * Activity keeps listing it.
+ */
+export function needsOwner(
+  items: readonly NotRunItem[],
+  now: Date
+): NotRunItem[] {
+  return items.filter(
+    (item) =>
+      canSettle(item) || now.getTime() - Date.parse(item.at) < NEEDS_OWNER_MS
+  )
+}
+
+/** Whether the owner can say if it happened. The gate closed `changed_during_execution` itself. */
+export function canSettle(
+  item: Pick<NotRunItem, "outcome"> & { code?: string }
+) {
+  return item.outcome === "unknown" && item.code !== "changed_during_execution"
+}
+
+/** Today's one line for them: what happened, and what it asks for when it is an answer. */
+export function notRunSummary(items: readonly NotRunItem[]): {
+  title: string
+  detail: string
+} {
+  const count = items.length
+  const unknown = items.filter((item) => item.outcome === "unknown").length
+  const answers = items.filter(canSettle).length
+  const changes = count === 1 ? "1 change" : `${count} changes`
+  return {
+    title:
+      unknown === count
+        ? `${changes} may not have gone through`
+        : `${changes} did not go through`,
+    detail:
+      answers === 0
+        ? "See why, and what to do"
+        : answers === count
+          ? "Say whether it happened"
+          : `See why. ${answers} ${answers === 1 ? "needs" : "need"} your answer`,
+  }
+}
+
+/** The "Did not run" section of Activity. */
+export const NOT_RUN_ANCHOR = "did-not-run"
+
 /** One line per outcome where the reply gives no reason; the Activity list says more (`not-run-copy.ts`). */
 export const OUTCOME_TEXT: Readonly<Record<NotRun, string>> = {
   refused: "The gate refused it. Nothing was sent.",

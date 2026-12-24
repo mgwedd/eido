@@ -245,6 +245,7 @@ const STATUS: Record<ErrorCode, number> = {
   method_not_allowed: 405,
   misdirected_request: 421,
   busy: 503,
+  rate_limited: 429,
   gate_unavailable: 503,
   gate_refused: 422,
   connector_paused: 409,
@@ -750,7 +751,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         return failure("busy", "proposing is temporarily unavailable")
       }
       if (outcome.limited)
-        return failure("busy", "too many proposals this hour")
+        return failure("rate_limited", "too many proposals this hour")
       if (outcome.unknownConnector)
         return failure("invalid", "invalid input", {
           fields: [

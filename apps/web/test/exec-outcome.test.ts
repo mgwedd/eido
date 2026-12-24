@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import {
   loadNotRun,
+  needsOwner,
+  notRunSummary,
   queueBanner,
   requestResolve,
   requestRetry,
@@ -10,6 +12,7 @@ import {
 import {
   FAILED_ID,
   REFUSED_ID,
+  failedRow,
   refusedRow,
   unknownRow,
 } from "./fixtures/exec-outcome"
@@ -232,5 +235,62 @@ describe("settling an unknown outcome", () => {
       settled: true,
       notice: "Saved as not done. Ask for it again if you still want it.",
     })
+  })
+})
+
+describe("needsOwner", () => {
+  const ids = (now: string) =>
+    needsOwner(
+      [
+        refusedRow,
+        failedRow,
+        unknownRow,
+        { ...unknownRow, id: "closed", code: "changed_during_execution" },
+      ],
+      new Date(now)
+    ).map((item) => item.id)
+
+  test("within a week, everything that did not go through", () => {
+    expect(ids("2026-10-24T09:00:00.000Z")).toEqual([
+      REFUSED_ID,
+      FAILED_ID,
+      unknownRow.id,
+      "closed",
+    ])
+  })
+
+  test("after a week, only what the owner can still answer", () => {
+    expect(ids("2026-11-20T09:00:00.000Z")).toEqual([unknownRow.id])
+  })
+})
+
+describe("notRunSummary", () => {
+  test.each([
+    [
+      "one that failed",
+      [failedRow],
+      "1 change did not go through",
+      "See why, and what to do",
+    ],
+    [
+      "several",
+      [failedRow, refusedRow],
+      "2 changes did not go through",
+      "See why, and what to do",
+    ],
+    [
+      "one whose outcome is unknown",
+      [unknownRow],
+      "1 change may not have gone through",
+      "Say whether it happened",
+    ],
+    [
+      "a mix",
+      [failedRow, refusedRow, unknownRow],
+      "3 changes did not go through",
+      "See why. 1 needs your answer",
+    ],
+  ])("%s", (_, items, title, detail) => {
+    expect(notRunSummary(items)).toEqual({ title, detail })
   })
 })

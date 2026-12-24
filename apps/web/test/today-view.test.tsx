@@ -67,6 +67,86 @@ test("lists pending intents from the gate, oldest first, and counts them in the 
   ).toContain("2 items need you")
 })
 
+test("changes that did not go through are one row to the Did not run section, counted once", async () => {
+  const at = new Date(Date.now() - 60_000).toISOString()
+  const items = [
+    { id: "w-1", kind: "things.add_todo", outcome: "failed", code: "x", at },
+    { id: "w-2", kind: "email.send", outcome: "refused", code: "x", at },
+  ]
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) => {
+      const urlStr = toUrlString(url)
+      if (urlStr.includes("/api/gate/approvals"))
+        return Promise.resolve(Response.json({ intents: [] }))
+      return Promise.resolve(
+        urlStr.includes("/executions/not-run")
+          ? Response.json({ items })
+          : new Response(null, { status: 404 })
+      )
+    })
+  )
+  await render()
+  const links = container.querySelectorAll(
+    '[aria-labelledby="needs-you-heading"] li a'
+  )
+  expect(links).toHaveLength(1)
+  expect(links[0]?.getAttribute("href")).toBe("/activity#did-not-run")
+  expect(links[0]?.textContent).toContain("2 changes did not go through")
+  expect(container.textContent).toContain("1 item needs you")
+  expect(container.textContent).not.toContain("Nothing")
+})
+
+test("abroad, the date and what is due follow the owner's own time zone", async () => {
+  // Already the 24th on this device, still the 23rd at home.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 24, 1) })
+  try {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>((url) =>
+        Promise.resolve(
+          toUrlString(url).includes("/today/due-soon")
+            ? Response.json({
+                timezone: "America/Denver",
+                fromDate: "2026-12-23",
+                throughDate: "2027-03-22",
+                entries: [
+                  {
+                    id: 1,
+                    action: "Lorem ipsum",
+                    party: null,
+                    dueAt: "2026-12-23",
+                    direction: null,
+                    entity: {
+                      id: "e-1",
+                      name: "Personal",
+                      kind: "personal",
+                      tag: "personal",
+                    },
+                    source: {
+                      documentId: "1".repeat(64),
+                      span: { start: 0, end: 5 },
+                    },
+                  },
+                ],
+                nextOffset: null,
+              })
+            : new Response(null, { status: 404 })
+        )
+      )
+    )
+    await render()
+    expect(
+      container.querySelector("h1")?.nextElementSibling?.textContent
+    ).toContain("Wednesday, December 23")
+    const due = container.querySelector('[aria-labelledby="due-soon-heading"]')
+    expect(due?.querySelector("ul li")?.textContent).toContain("Today")
+    expect(due?.textContent).not.toContain("overdue")
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test("a malformed response is an error, not a list", async () => {
   const fetchMock = vi.fn<typeof fetch>((url) => {
     const urlStr = toUrlString(url)

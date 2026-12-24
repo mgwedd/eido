@@ -136,16 +136,23 @@ describe("requestProposals", () => {
   })
 
   test.each([
-    [
-      "the hourly limit (busy)",
-      () =>
+    ["the local model gave no answer", "busy", 503, "model_down"],
+    ["this hour's requests are used up", "rate_limited", 429, "limited"],
+  ])("tells when %s", async (_, code, status, result) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
         Promise.resolve(
-          Response.json(
-            { error: { code: "busy", message: "limit" } },
-            { status: 503 }
-          )
-        ),
-    ],
+          Response.json({ error: { code, message: "no" } }, { status })
+        )
+      )
+    )
+    expect(await requestProposals("Call the plumber", signal())).toEqual({
+      status: result,
+    })
+  })
+
+  test.each([
     ["a bare 500", () => Promise.resolve(new Response(null, { status: 500 }))],
     [
       "a 200 that does not match the schema",

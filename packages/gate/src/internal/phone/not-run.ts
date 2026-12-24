@@ -7,6 +7,7 @@ import { RESOLVED_NOT_HAPPENED } from "../resolve-unknown"
 import type { Clock } from "../sessions"
 import { isExecuting } from "./approvals"
 import { notRunOutcome } from "./execution-outcome"
+import { displayOf } from "./pending"
 import type { PhoneState } from "./types"
 
 /** The most rows the list carries (the response schema's `maxItems`); the newest attempts win. */
@@ -80,7 +81,8 @@ function connectorOf(
  * An intent that later executed has `executed` as its state and is left out, as is any intent
  * that is neither waiting to run again (`approved`) nor `failed`. An intent the owner answered
  * "it did not happen" for (#981) is `failed` with that answer on its history, so it is left out
- * too: the question is settled and nothing is waiting to run.
+ * too: the question is settled and nothing is waiting to run. A to-do, reminder or event is named as
+ * the pending list names it, since the owner has to know which one to look for.
  */
 export function notRunList(state: PhoneState, now: Clock): Reply {
   const unaskedSince = new Date(now().getTime() - UNASKED_DAYS_MS)
@@ -107,11 +109,13 @@ export function notRunList(state: PhoneState, now: Clock): Reply {
     storedState: unknown
   ) => {
     const kind = String(row["kind"])
-    const connector = connectorOf(state.db, kind, String(row["payload_json"]))
+    const payloadJson = String(row["payload_json"])
+    const connector = connectorOf(state.db, kind, payloadJson)
     items.push({
       id: String(row["id"]),
       kind,
       ...(connector === undefined ? {} : { connector }),
+      ...displayOf(kind, payloadJson),
       outcome: notRunOutcome(code, storedState),
       code,
       at: String(row["ts"]),

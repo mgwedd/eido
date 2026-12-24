@@ -30,7 +30,10 @@ import { ActivityHistory } from "@/components/activity-history"
 import { ExecOutcomeSection } from "@/components/exec-outcome-section"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
-import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import {
+  useRefreshOnReturn,
+  useRetryOnReturn,
+} from "@/hooks/use-refresh-on-return"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   ACTOR_LABEL,
@@ -93,6 +96,10 @@ function useChain() {
     setState({ status: "loading" })
     setAttempt((n) => n + 1)
   }, [])
+  useRetryOnReturn(
+    state.status === "error" || state.status === "offline",
+    verify
+  )
   return { state, verify }
 }
 

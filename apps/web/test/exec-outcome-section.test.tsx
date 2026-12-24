@@ -419,3 +419,59 @@ test(
   },
   WAITING_TEST_TIMEOUT_MS
 )
+
+test("opened from Today's link, it scrolls to the rows once they arrive", async () => {
+  const scrolled: string[] = []
+  const scroll = vi
+    .spyOn(Element.prototype, "scrollIntoView")
+    .mockImplementation(function (this: Element) {
+      scrolled.push(this.id)
+    })
+  window.location.hash = "#did-not-run"
+  try {
+    serve({ list: [listing(failedRow)] })
+    await render()
+    expect(scrolled).toEqual(["did-not-run"])
+  } finally {
+    window.location.hash = ""
+    scroll.mockRestore()
+  }
+})
+
+test("a row says which item it is about, and what Things says became of it", async () => {
+  const impl = serve({
+    list: [
+      listing(
+        { ...failedRow, kind: "things.add_todo", title: "Buy stamps" },
+        { ...unknownRow, kind: "things.complete_todo", thingsTodoId: "t-1" },
+        refusedRow
+      ),
+    ],
+  })
+  const gate = impl.getMockImplementation()
+  impl.mockImplementation((input, init) =>
+    (input instanceof Request ? input.url : input.toString()).startsWith(
+      "/api/core/things/todos?ids=t-1"
+    )
+      ? Promise.resolve(
+          Response.json({
+            todos: [
+              { id: "t-1", title: "Water the ferns", status: "completed" },
+            ],
+          })
+        )
+      : (gate?.(input, init) ?? Promise.reject(new Error("no gate")))
+  )
+  await render()
+  await waitUntil(
+    () => text().includes("Water the ferns"),
+    "Things never named the to-do"
+  )
+  expect(
+    items().map((li) => li.querySelector("[data-name]")?.textContent)
+  ).toEqual([
+    "Buy stamps",
+    "Water the ferns · Already completed in Things",
+    undefined,
+  ])
+})

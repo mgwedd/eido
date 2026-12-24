@@ -56,6 +56,20 @@ describeStates("Request box designed states", [
     message: "Proposed 2 actions.",
   },
   {
+    state: "the local model is down, as Ask says it",
+    render: () => render(done({ status: "model_down" })),
+    role: "alert",
+    message:
+      "The local model is not responding. Check the Mac. Nothing was proposed.",
+  },
+  {
+    state: "this hour's requests are used up",
+    render: () => render(done({ status: "limited" })),
+    role: "alert",
+    message:
+      "Eido has taken all the requests it can this hour. Nothing was proposed. Try again later.",
+  },
+  {
     state: "proposed one action",
     render: () => render(done({ status: "answered", response: proposedOne })),
     role: "status",

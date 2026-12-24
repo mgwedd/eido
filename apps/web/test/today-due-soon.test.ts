@@ -3,7 +3,9 @@ import {
   filterDueSoon,
   formatDueText,
   limitDueSoon,
+  moreDueText,
   obligationStatusChip,
+  ownerDay,
   sortDueSoon,
   type DueSoonEntry,
 } from "../lib/today-due-soon"
@@ -207,7 +209,40 @@ describe("limitDueSoon", () => {
     const entries = [1, 2, 3, 4, 5, 6].map((i) =>
       makeEntry(i, `2026-11-0${i}`, "e1")
     )
-    expect(limitDueSoon(entries, 5)).toHaveLength(5)
-    expect(limitDueSoon(entries, 3)).toHaveLength(3)
+    const earlier = new Date(2026, 9, 20)
+    expect(limitDueSoon(entries, 5, earlier).map((e) => e.id)).toEqual([
+      1, 2, 3, 4, 5,
+    ])
+    expect(limitDueSoon(entries, 3, earlier).map((e) => e.id)).toEqual([
+      1, 2, 3,
+    ])
+  })
+
+  test("keeps what is due today and tomorrow behind older overdue rows", () => {
+    const entries = [1, 2, 3, 4, 5, 6, 7].map((i) =>
+      makeEntry(i, `2026-11-0${i}`, "e1")
+    )
+    expect(
+      limitDueSoon(entries, 3, new Date(2026, 10, 5, 23)).map((e) => e.id)
+    ).toEqual([1, 2, 3, 5, 6])
+  })
+})
+
+test("moreDueText counts the rows left out, and says when core had more", () => {
+  expect(moreDueText(6, false)).toBe("6 more")
+  expect(moreDueText(195, true)).toBe("195+ more")
+})
+
+describe("ownerDay", () => {
+  test("is the calendar date core counted from", () => {
+    expect(
+      ownerDay({ timezone: "America/Denver", fromDate: "2026-12-23" })
+    ).toEqual({ date: new Date(2026, 11, 23), timeZone: "America/Denver" })
+  })
+
+  test("is unknown without a time zone in the profile, where core counts in UTC", () => {
+    expect(
+      ownerDay({ timezone: "Etc/UTC", fromDate: "2026-12-24" })
+    ).toBeUndefined()
   })
 })
