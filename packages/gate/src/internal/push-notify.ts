@@ -5,6 +5,8 @@ import { apnsTokens, removeApnsToken } from "./apns-tokens"
 import type { ApnsToken } from "./apns-tokens"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
+import { MANY } from "./phone/many-changes"
+import type { ManyChanges } from "./phone/many-changes"
 import { apnsPayload } from "./push-apns"
 import type { ApnsCategory, ApnsSender } from "./push-apns"
 import { encryptPush, vapidAuthorization } from "./push-crypto"
@@ -50,13 +52,14 @@ function retryDelay(tries: number): number {
 }
 
 /** What an alert is about. A newer alert of one type replaces an undelivered older one. */
-type AlertType = "pending" | "recovery" | "execution" | "connector"
+type AlertType = "pending" | "recovery" | "execution" | "connector" | "changes"
 
 const APNS_CATEGORY: Readonly<Record<AlertType, ApnsCategory>> = {
   pending: "approval_waiting",
   recovery: "recovery_started",
   execution: "execution_not_run",
   connector: "connector_stopped",
+  changes: "many_changes",
 }
 
 /**
@@ -123,6 +126,20 @@ export function worstOutcome(
  */
 export function connectorStoppedPayload(): string {
   return JSON.stringify({ v: 1, connector: "stopped" })
+}
+
+/**
+ * The alert about many changes in one run: who made them, how many, in which area if it is one, and
+ * the run's opaque id, which the page it opens looks up. Never what was changed.
+ */
+export function manyChangesPayload({ party, area, run }: ManyChanges): string {
+  return JSON.stringify({
+    v: 1,
+    changes: MANY,
+    party,
+    ...(area === undefined ? {} : { area }),
+    run,
+  })
 }
 
 /** What one send came to. `status` is the push service's HTTP status, when it answered. */
@@ -304,7 +321,8 @@ export function createPushNotifier(options: PushOptions) {
   /**
    * Sends one event to one APNs device token. A 410, or a 400 `BadDeviceToken`, removes the
    * token (audited, `system`); any other answer or none is `failed`, as for Web Push. The payload is the id-and-category one and never anything else: `id`
-   * is the pending approval's id for `approval_waiting`, a fresh one for the other events.
+   * is the pending approval's id for `approval_waiting`, the run's for `many_changes`, a fresh one
+   * for the other events.
    */
   async function deliverApns(
     target: ApnsToken,
@@ -520,6 +538,16 @@ export function createPushNotifier(options: PushOptions) {
   }
 
   /**
+   * Alerts the owner that a party changed very much without asking. The caller says so once for
+   * each run (`manyChanges`), so nothing is held back here.
+   */
+  async function notifyManyChanges(change: ManyChanges): Promise<void> {
+    await alertUntilTaken("changes", 0, () =>
+      alert("changes", manyChangesPayload(change), { ...change }, change.run)
+    )
+  }
+
+  /**
    * Sends every verified subscription one measurement probe (#40): a fresh id and the send time,
    * nothing else. Each send is audited with the push service's status, and stored with its id so
    * the device's receipt for it can be matched when it uploads. Not coalesced.
@@ -607,6 +635,7 @@ export function createPushNotifier(options: PushOptions) {
     notifyExecution,
     notifyUnaskedExecution,
     notifyConnectorStopped,
+    notifyManyChanges,
     probe,
     flushDue,
     close: () => {

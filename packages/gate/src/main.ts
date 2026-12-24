@@ -77,6 +77,7 @@ import { createRemoteInference } from "./internal/inference/proxy"
 import { fileLog } from "./internal/log"
 import { defaultBackupStampPath } from "./internal/backup-status"
 import { executeUnasked } from "./internal/phone/approvals"
+import { manyChanges } from "./internal/phone/many-changes"
 import { phoneHandler } from "./internal/phone-routes"
 import {
   reconcileBridgePin,
@@ -1235,8 +1236,15 @@ export async function runGate(
       return execute(id)
     }
     // The data plane and the assistant run only what needs no approval, and drop its result.
-    const executeAlone = executeUnasked(db, execute, (outcome) =>
-      notifier?.notifyUnaskedExecution(outcome)
+    const many = manyChanges(db)
+    const executeAlone = executeUnasked(
+      db,
+      execute,
+      (outcome) => notifier?.notifyUnaskedExecution(outcome),
+      (id) => {
+        const changes = many(id)
+        return changes && notifier?.notifyManyChanges(changes)
+      }
     )
     onConnectorStopped(db, () => {
       void notifier?.notifyConnectorStopped().catch(() => undefined)

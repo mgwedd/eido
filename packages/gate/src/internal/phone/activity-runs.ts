@@ -13,6 +13,8 @@ export const RUN_GAP_MS = 5 * 60_000
 export const RUN_MOST = 200
 /** How many changes are read back to find where a run starts. */
 const MOST_READ = 1_000
+/** How many of the changes of one kind that cannot be undone are named. */
+const MOST_NAMED = 3
 
 type Undo = "available" | "done" | "none"
 
@@ -26,6 +28,8 @@ export type ChangeQuery = {
   after: string
   /** What a row of either query says of undoing its change, by the page's own rule. */
   undoOf: (row: Row) => Undo
+  /** What a row of either query says its change was made to. */
+  titleOf: (row: Row) => string | undefined
 }
 
 const changeOf = (row: Row): Change => ({
@@ -77,8 +81,14 @@ function counted(
 export function runFinder(
   db: DatabaseSync,
   query: ChangeQuery
-): { runOf: (seq: number) => AuditRun | undefined; runs: () => AuditRun[] } {
+): {
+  runOf: (seq: number) => AuditRun | undefined
+  runs: () => AuditRun[]
+  /** The changes in a run it told of, by intent id, oldest first. */
+  changesIn: (run: AuditRun) => string[]
+} {
   const known = new Map<number, AuditRun | undefined>()
+  const idsOf = new Map<AuditRun, string[]>()
   const older = db.prepare(query.before)
   const newer = db.prepare(query.after)
 
@@ -128,8 +138,20 @@ export function runFinder(
               .map(({ id }) => id)
               .reverse(),
             undone: as("done").length,
-            cannotUndo: counted(as("none")),
+            cannotUndo: counted(as("none")).map((one) => {
+              const titles = as("none")
+                .filter(({ kind }) => kind === one.kind)
+                .flatMap(({ row }) => query.titleOf(row) ?? [])
+              return titles.length === 0
+                ? one
+                : { ...one, titles: titles.slice(-MOST_NAMED).reverse() }
+            }),
           }
+    if (run !== undefined)
+      idsOf.set(
+        run,
+        changes.map(({ id }) => id)
+      )
     for (const one of changes) known.set(one.seq, run)
   }
 
@@ -141,5 +163,6 @@ export function runFinder(
     runs: () => [
       ...new Set([...known.values()].filter((run) => run !== undefined)),
     ],
+    changesIn: (run) => idsOf.get(run) ?? [],
   }
 }

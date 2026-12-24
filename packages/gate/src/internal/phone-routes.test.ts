@@ -3329,10 +3329,17 @@ describe("phoneHandler: approvals", () => {
             if (next === undefined) throw new Error("no answer left")
             return next()
           },
-          notify
+          notify,
+          (id) => {
+            made.push(id)
+            throw new Error("the alert could not be made")
+          }
         )
-        expect(await run(unaskedIntent())).toMatchObject({ ok: true })
+        const made: string[] = []
+        const first = unaskedIntent()
+        expect(await run(first)).toMatchObject({ ok: true })
         expect(notify).not.toHaveBeenCalled()
+        expect(made).toEqual([first])
         const second = await run(unaskedIntent())
         expect(second).toEqual({ ok: false, code: "session_unavailable" })
         await run(unaskedIntent())
@@ -3343,6 +3350,7 @@ describe("phoneHandler: approvals", () => {
           ["unknown"],
         ])
         expect(listed[0]).toEqual([])
+        expect(made).toEqual([first])
       })
     })
 

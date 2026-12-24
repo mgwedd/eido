@@ -64,12 +64,27 @@ var EXECUTION_TITLE = "Eido"
 var CONNECTORS_URL = "/connectors"
 var CONNECTOR_TITLE = "Eido"
 var CONNECTOR_BODY = "A connector stopped and needs you. Tap to fix it."
+// Many changes made without asking (ADR 0023): who made them, by the party's id, and where. The page
+// the alert opens shows that run in Activity, where Undo and Stop are.
+var CHANGES_TITLE = "Eido"
+var CHANGES_PARTIES = { eido: "Eido", claude: "Claude" }
+var CHANGES_AREAS = {
+  email: "emails",
+  texts: "texts",
+  money: "transactions",
+  docs: "documents",
+  calendar: "events",
+  todos: "to-dos",
+}
+var RUN_ID = /^[A-Za-z0-9-]{1,64}$/
+var ACTIVITY_RUN_URL = /^\/activity\?run=[A-Za-z0-9-]{1,64}$/
 // One tag per type of push, so a new alert takes the place of the last one of its type. The app
 // closes the queue's by its tag (lib/queue/app-badge.ts names the same one).
 var QUEUE_TAG = "eido-queue"
 var RECOVERY_TAG = "eido-recovery"
 var EXECUTION_TAG = "eido-execution"
 var CONNECTOR_TAG = "eido-connector"
+var CHANGES_TAG = "eido-changes"
 var PROBE_TAG = "eido-probe"
 // The measurement probe (#40) is a push like any other: iOS may revoke a subscription whose
 // pushes show nothing, so it shows this fixed line and logs a receipt.
@@ -130,7 +145,8 @@ function isCacheableResponse(response) {
  * Return only generic notification content from a versioned push payload: the
  * pending-count shape {v:1,pending}, the recovery alert {v:1,recovery:"started"}, the
  * execution alert {v:1,execution:"refused"|"failed"|"unknown"} or the stopped connector alert
- * {v:1,connector:"stopped"}. Any other shape returns null. The recovery alert has a fixed
+ * {v:1,connector:"stopped"}, or many changes {v:1,changes,party,area?,run}. Any other shape
+ * returns null. The recovery alert has a fixed
  * title, no body, and opens the sign-in page. The execution alert has fixed copy per outcome
  * and opens the activity page. The connector alert has fixed copy and opens the connectors
  * page. Only the pending count sets `badge`, the number for the app's icon.
@@ -155,6 +171,7 @@ function notificationForPush(payload) {
   if (!message || typeof message !== "object" || Array.isArray(message)) {
     return null
   }
+  if ("changes" in message) return notificationForChanges(message)
   var keys = Object.keys(message)
   if (keys.length !== 2 || keys.indexOf("v") === -1 || message.v !== 1) {
     return null
@@ -213,6 +230,37 @@ function notificationForPush(payload) {
     url: APPROVAL_QUEUE_URL,
     tag: QUEUE_TAG,
     badge: message.pending,
+  }
+}
+
+/** The alert about many changes in one run; null for any shape but the gate's own. */
+function notificationForChanges(message) {
+  var own = Object.prototype.hasOwnProperty
+  var known = ["v", "changes", "party", "area", "run"]
+  var keys = Object.keys(message)
+  if (
+    message.v !== 1 ||
+    keys.some(function (key) {
+      return known.indexOf(key) === -1
+    }) ||
+    !Number.isSafeInteger(message.changes) ||
+    message.changes < 1 ||
+    typeof message.run !== "string" ||
+    !RUN_ID.test(message.run) ||
+    !own.call(CHANGES_PARTIES, message.party) ||
+    ("area" in message && !own.call(CHANGES_AREAS, message.area))
+  ) {
+    return null
+  }
+  var did =
+    "area" in message
+      ? " changed " + message.changes + " " + CHANGES_AREAS[message.area]
+      : " made " + message.changes + " changes"
+  return {
+    title: CHANGES_TITLE,
+    body: CHANGES_PARTIES[message.party] + did + " in the last 10 minutes.",
+    url: ACTIVITY_URL + "?run=" + message.run,
+    tag: CHANGES_TAG,
   }
 }
 

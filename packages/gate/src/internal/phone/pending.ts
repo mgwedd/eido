@@ -3,6 +3,7 @@ import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
 import { pendingIntents } from "../intents"
+import { titleKept } from "../things/things-undo"
 
 type Summary = GatePendingIntentList["intents"][number]
 
@@ -12,9 +13,30 @@ const MAX_TITLE_CHARS = 300
 /** What the payload itself calls the item, on one line, or undefined when it names none. */
 function titleOf(args: Intent["args"]): string | undefined {
   const named = "title" in args ? args.title : undefined
-  const text = named ?? ("text" in args ? args.text : undefined) ?? ""
+  return oneLine(named ?? ("text" in args ? args.text : undefined) ?? "")
+}
+
+const oneLine = (text: string): string | undefined => {
   const line = text.trim().split(/[\r\n]/)[0] ?? ""
   return line.trim().slice(0, MAX_TITLE_CHARS) || undefined
+}
+
+/**
+ * `displayOf` for a change that was made. Where the payload names a to-do only by its id, it is
+ * called what it was when it was changed, as the state kept for its undo says.
+ */
+export function displayOfChange(
+  intentKind: string,
+  payloadJson: string,
+  inverseJson: unknown
+): Pick<Summary, "title" | "thingsTodoId"> {
+  const display = displayOf(intentKind, payloadJson)
+  if (display.title !== undefined || typeof inverseJson !== "string")
+    return display
+  const title = oneLine(titleKept(JSON.parse(inverseJson)) ?? "")
+  return title === undefined || !plansKind(intentKind)
+    ? display
+    : { ...display, title }
 }
 
 /**

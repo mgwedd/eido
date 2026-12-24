@@ -515,6 +515,12 @@ export function stillEidos(
 
 const TEXTS = ["title", "notes", "tags", "deadline"] as const
 
+/** What an item was called when it was changed, from the state kept for its undo. */
+export function titleKept(inverse: unknown): string | undefined {
+  const restore = validateThingsRestore(inverse)
+  return restore.ok ? stateFrom(restore.value.expected)?.name : undefined
+}
+
 /** What stood in the parts an undo left, for the owner to read. `parts` is as `partsOf` names them. */
 export function heldBefore(
   stored: unknown,
