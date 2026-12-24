@@ -31,6 +31,7 @@ import {
   validateGateMailFolderList,
   validateGateMailFolderState,
   validateGateMailMessagePage,
+  validateGateMessagesPeople,
   validateGateMessagesPresent,
   validateGateMessagesSyncPage,
   validateGatePasskeyList,
@@ -67,6 +68,7 @@ import type {
   GateIntentStatus,
   GateMailFlagList,
   GateMailFolderState,
+  GateMessagesPeople,
   GateMessagesPresent,
   GateMessagesPresentRequest,
   GateMessagesSyncPage,
@@ -155,6 +157,12 @@ export type AuditClient = {
 export type Answer = { status: number; body: unknown }
 
 const DEFAULT_TIMEOUT_MS = 2000
+/**
+ * A proposed text waits while the gate asks the Messages reader for the conversations (30 s) and
+ * the recipient's name (10 s). A client that gave up sooner would report a failure for a text that
+ * then waits in the queue, and the owner would ask for it twice.
+ */
+const PROPOSE_TEXT_TIMEOUT_MS = 45_000
 
 export function call(
   options: Required<IntentClientOptions> & { signal?: AbortSignal },
@@ -247,7 +255,20 @@ export function createIntentClient(options: IntentClientOptions): IntentClient {
   }
   return {
     propose: async (proposal) => {
-      const answer = await call(resolved, "POST", "/intents", proposal)
+      const answer = await call(
+        {
+          ...resolved,
+          timeoutMs:
+            options.timeoutMs ??
+            ("kind" in proposal.intent &&
+            proposal.intent.kind === "messages.send"
+              ? PROPOSE_TEXT_TIMEOUT_MS
+              : DEFAULT_TIMEOUT_MS),
+        },
+        "POST",
+        "/intents",
+        proposal
+      )
       if (answer.status === 422) {
         const refused = validateGateProposeRefusal(answer.body)
         if (!refused.ok) throw badResponse(422, "GateProposeRefusal")
@@ -503,25 +524,27 @@ export function createThingsClient(options: IntentClientOptions): ThingsClient {
 }
 
 export interface MessagesClient {
-  /** One page of the allowlisted conversations' messages since the request's cursor. */
+  /** One page of the open conversations' messages since the request's cursor. */
   sync: (
     request: GateMessagesSyncRequest,
     opts?: { timeoutMs?: number }
   ) => Promise<GateMessagesSyncPage>
-  /** The requested message guids that are still in an allowlisted conversation. */
+  /** The requested message guids that are still in an open conversation. */
   present: (request: GateMessagesPresentRequest) => Promise<GateMessagesPresent>
+  /** Who is in each open conversation, with their Contacts names. */
+  people: () => Promise<GateMessagesPeople>
 }
 
 /**
  * A client for the Messages read routes on the gate's data-plane listener at `socketPath`
- * (ADR 0017). The gate reads only conversations the owner signed into its allowlist.
+ * (ADR 0017). The gate reads only conversations that the owner's signed choice opens.
  */
 export function createMessagesClient(
   options: IntentClientOptions
 ): MessagesClient {
-  // Longer than the gate's 30 s wait on the reader, so the client never gives up on a read the
-  // gate is still waiting on (#914).
-  const timeoutMs = options.timeoutMs ?? 60_000
+  // Longer than the gate's waits on the reader, 30 s for the conversations and 30 s for the
+  // messages, so the client never gives up on a read the gate is still waiting on (#914).
+  const timeoutMs = options.timeoutMs ?? 75_000
   return {
     sync: async (request, opts) =>
       expect(
@@ -549,6 +572,18 @@ export function createMessagesClient(
         [200],
         validateGateMessagesPresent,
         "GateMessagesPresent"
+      ),
+    people: async () =>
+      expect(
+        await call(
+          { socketPath: options.socketPath, timeoutMs },
+          "POST",
+          "/messages/people",
+          {}
+        ),
+        [200],
+        validateGateMessagesPeople,
+        "GateMessagesPeople"
       ),
   }
 }

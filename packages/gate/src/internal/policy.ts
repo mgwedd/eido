@@ -19,8 +19,8 @@ import type {
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import { approvedFileRoot } from "./files/file-roots"
-import { approvedMessagesAllowlist } from "./messages/allowlist"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
+import { mayBeOpen } from "./messages/scope"
 import { withControlView } from "./control-checkpoint"
 import type { ControlView } from "./control-checkpoint"
 import {
@@ -394,15 +394,6 @@ function changesEventWithGuests(
     : decision
 }
 
-/** Whether `guid` is on the verified, owner-signed Messages allowlist; false when it is not or cannot be verified. */
-function onMessagesAllowlist(db: DatabaseSync, guid: string): boolean {
-  try {
-    return approvedMessagesAllowlist(db).conversations.includes(guid)
-  } catch {
-    return false
-  }
-}
-
 /** The tier of one validated intent: the kind's tier, then the payload rules in code. */
 export function intentTier(
   db: DatabaseSync,
@@ -431,9 +422,10 @@ export function intentTier(
       }
       break
     case "messages.send":
-      // The conversation must be on the owner-signed allowlist. An unverified list is as good as
-      // none: the send is refused, never allowed on a list the gate cannot trust.
-      if (!onMessagesAllowlist(db, intent.args.conversation))
+      // Policy cannot ask the reader, so this refuses what the owner's signed choice already
+      // closes, and everything when it does not verify. `propose` and the transport check the
+      // conversation itself.
+      if (!mayBeOpen(db, intent.args.conversation))
         return forbidden("conversation_not_allowed")
       break
     case "calendar.create":

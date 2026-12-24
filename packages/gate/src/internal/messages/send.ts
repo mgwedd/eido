@@ -1,5 +1,9 @@
 import { validateIntent } from "@eido/schemas"
-import type { MessagesMessage } from "@eido/schemas"
+import type {
+  GateMessagesAllowlist,
+  MessagesConversation,
+  MessagesMessage,
+} from "@eido/schemas"
 import { WriteRefusedError } from "../executor"
 import type {
   UpstreamResult,
@@ -16,16 +20,17 @@ import {
   bridgeTimeout,
 } from "../session-bridge/client"
 import type { SessionBridge } from "../session-bridge/client"
-import { MESSAGES_SEND_DESTINATION } from "./destinations"
+import { MESSAGES_CONNECTOR, MESSAGES_SEND_DESTINATION } from "./destinations"
 import { messagesSendRefusal } from "./refusal"
+import type { MessagesSendArgs } from "./refusal"
 import type { MessagesReader } from "./reader-client"
-import { MESSAGES_CONNECTOR } from "./routes"
+import { choiceMayOpen } from "./scope"
 
 // The send path of Messages (ADR 0017, decisions 8 to 12). The signed approval binds the exact
 // recipient and text: both are in the intent the approval's hash covers, so a change to either
 // is a different intent that no approval matches. This module adds the three checks an approval
 // cannot make, each run when the intent is proposed and again at execution, after the claim:
-// the conversation is on the owner-signed allowlist, it is a direct chat, and its participants
+// the owner's signed choice opens the conversation, it is a direct chat, and its participants
 // are still exactly the recipient the owner approved. A send then goes to the Messages app
 // through the pinned script, run by the session bridge or, on the login stack, by the gate
 // (direct-send.ts), and chat.db is read back, because `osascript` exits 0 for a message Messages
@@ -57,11 +62,20 @@ export const CONFIRM_POLL_MS = 500
 
 /**
  * The text as the reader reports it: it trims, and drops the object-replacement and replacement
- * characters. The read-back compares both sides in this form.
+ * characters. Line ends and composed characters may change on the way through Messages. The
+ * read-back compares both sides in this form.
  */
 export function readBackText(text: string): string {
-  return text.replace(/[￼�]/g, "").trim()
+  return text
+    .replace(/[\uFFFC\uFFFD]/g, "")
+    .replace(/\r\n?/g, "\n")
+    .normalize("NFC")
+    .trim()
 }
+
+/** Whether the reader could withhold `text` as a one-time code or a sign-in link. */
+const couldBeRedacted = (text: string): boolean =>
+  /\p{Nd}|:\/\/|www\./iu.test(text)
 
 /** Runs the pinned send script once; a failure says whether anything may have been sent. */
 export type MessagesScriptSender = (send: {
@@ -109,8 +123,8 @@ export type MessagesTransportDeps = {
   direct?: MessagesScriptSender | undefined
   /** Absent without the reader: a send then fails with nothing sent. */
   reader: MessagesReader | undefined
-  /** The conversations on the owner-signed allowlist now; throws when it cannot be verified. */
-  allowlist: () => readonly string[]
+  /** The owner's signed choice now; throws when it cannot be verified. */
+  allowlist: () => GateMessagesAllowlist
   confirmTimeoutMs?: number
   confirmPollMs?: number
   sleep?: (ms: number) => Promise<void>
@@ -120,22 +134,56 @@ export type MessagesTransportDeps = {
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms))
 
-/** The newest of `messages` that is the owner's own text equal to `text`, past `baseline`. */
+/**
+ * The owner's own message past `baseline` that is this send, once chat.db says how it ended.
+ *
+ * A text that holds a code never reads back: the reader withholds it. It is taken for this send
+ * only when it is the one own message since the watermark, and only for an approved text that the
+ * reader could have withheld; with any other own message there, nothing says which one it is.
+ *
+ * With several copies of the text, such as one the owner typed at the same moment, the send ended
+ * the way all of them did, or it is not known how.
+ */
 function ownCopy(
   messages: readonly MessagesMessage[],
   baseline: number,
   text: string
 ): MessagesMessage | undefined {
   const wanted = readBackText(text)
-  return messages
-    .filter(
-      (message) =>
-        message.fromMe &&
-        message.rowid > baseline &&
-        message.content.kind === "text" &&
-        readBackText(message.content.text) === wanted
-    )
-    .sort((a, b) => a.rowid - b.rowid)[0]
+  const own = messages
+    .filter((message) => message.fromMe && message.rowid > baseline)
+    .sort((a, b) => a.rowid - b.rowid)
+  const same = own.filter(
+    ({ content }) =>
+      content.kind === "text" && readBackText(content.text) === wanted
+  )
+  const withheld =
+    same.length === 0 &&
+    own.length === 1 &&
+    own[0]?.content.kind === "redacted" &&
+    couldBeRedacted(text)
+  const copies = withheld ? own : same
+  return new Set(copies.map((message) => message.delivery)).size === 1
+    ? copies[0]
+    : undefined
+}
+
+/** Runs the work of one conversation in turn: two sends there must not read back each other. */
+function inTurn(): <T>(
+  conversation: string,
+  work: () => Promise<T>
+) => Promise<T> {
+  const last = new Map<string, Promise<unknown>>()
+  return async (conversation, work) => {
+    const before = last.get(conversation) ?? Promise.resolve()
+    const mine = before.then(work, work)
+    last.set(conversation, mine)
+    try {
+      return await mine
+    } finally {
+      if (last.get(conversation) === mine) last.delete(conversation)
+    }
+  }
 }
 
 /**
@@ -152,8 +200,11 @@ export function createMessagesTransport(
   const now = deps.now ?? Date.now
   const confirmTimeoutMs = deps.confirmTimeoutMs ?? CONFIRM_TIMEOUT_MS
   const confirmPollMs = deps.confirmPollMs ?? CONFIRM_POLL_MS
+  const turns = inTurn()
 
-  return async (request: WriteRequest): Promise<UpstreamResult> => {
+  return transport
+
+  async function transport(request: WriteRequest): Promise<UpstreamResult> {
     if (request.connector !== MESSAGES_CONNECTOR)
       throw new Error(`unsupported connector "${request.connector}"`)
     const { bridge, reader } = deps
@@ -167,18 +218,42 @@ export function createMessagesTransport(
       throw new Error("invalid messages.send intent")
     const { args } = checked.value
 
-    // Second check of the allowlist and the conversation, at execution (decision 12).
-    let allowed: boolean
+    return turns(args.conversation, () =>
+      sendOnce(args, request.idempotencyKey, send, reader)
+    )
+  }
+
+  function choiceNow(): GateMessagesAllowlist {
     try {
-      allowed = deps.allowlist().includes(args.conversation)
+      return deps.allowlist()
     } catch {
-      allowed = false
+      throw new WriteRefusedError("conversation_not_allowed")
     }
-    if (!allowed) throw new WriteRefusedError("conversation_not_allowed")
+  }
+
+  function refuseUnlessOpen(
+    args: MessagesSendArgs,
+    conversations: readonly MessagesConversation[]
+  ): void {
+    const refusal = messagesSendRefusal(args, choiceNow(), conversations)
+    if (refusal !== undefined) throw new WriteRefusedError(refusal)
+  }
+
+  async function sendOnce(
+    args: MessagesSendArgs,
+    idempotencyKey: string,
+    send: MessagesScriptSender,
+    reader: MessagesReader
+  ): Promise<UpstreamResult> {
+    // Second check of the choice and the conversation, at execution (decision 12). A conversation
+    // that the choice alone closes is refused before the reader is asked anything.
+    if (!choiceMayOpen(choiceNow(), args.conversation))
+      throw new WriteRefusedError("conversation_not_allowed")
+    let conversations: readonly MessagesConversation[]
     let baseline: number
     try {
-      const refusal = messagesSendRefusal(args, await reader.conversations())
-      if (refusal !== undefined) throw new WriteRefusedError(refusal)
+      conversations = await reader.conversations()
+      refuseUnlessOpen(args, conversations)
       baseline = Math.max(
         0,
         ...(await reader.tail(args.conversation, TAIL_LIMIT)).map(
@@ -190,12 +265,14 @@ export function createMessagesTransport(
       // The reader did not answer, so nothing was sent and the approval stays usable.
       throw new SessionUnavailableError("the Messages reader is unavailable")
     }
+    // The owner may have closed the conversation while the reader answered.
+    refuseUnlessOpen(args, conversations)
 
     await send({
       to: args.to,
       service: args.service,
       text: args.text,
-      idempotencyKey: request.idempotencyKey,
+      idempotencyKey,
     })
 
     const deadline = now() + confirmTimeoutMs
@@ -216,7 +293,8 @@ export function createMessagesTransport(
       if (found?.delivery === "sent")
         return {
           upstreamRef: found.guid,
-          result: { delivered: true, service: args.service },
+          // Messages may have used another service than the approved one for the same handle.
+          result: { delivered: true, service: found.service },
         }
       if (now() >= deadline)
         throw new SessionBridgeOutcomeUnknownError(

@@ -36,7 +36,10 @@ export class MessagesAllowlistUnverified extends Error {
   }
 }
 
-/** Parses an allowlist: the schema, then each conversation guid named once. */
+/**
+ * Parses an allowlist: the schema, then each guid named once in the whole of it, and `except` only
+ * beside the rule it is an exception to.
+ */
 export function checkedMessagesAllowlist(
   value: unknown
 ): GateMessagesAllowlist {
@@ -45,18 +48,40 @@ export function checkedMessagesAllowlist(
     throw new MessagesAllowlistInvalid(
       `invalid Messages allowlist: ${parsed.errors.slice(0, 3).join("; ")}`
     )
-  const { conversations } = parsed.value
-  if (new Set(conversations).size !== conversations.length)
+  const { conversations, everyoneWrittenTo, except = [] } = parsed.value
+  if (except.length > 0 && everyoneWrittenTo !== true)
+    throw new MessagesAllowlistInvalid(
+      "invalid Messages allowlist: except needs everyoneWrittenTo"
+    )
+  if (
+    new Set([...conversations, ...except]).size !==
+    conversations.length + except.length
+  )
     throw new MessagesAllowlistInvalid(
       "invalid Messages allowlist: a conversation is listed twice"
     )
   return parsed.value
 }
 
+const guidsOf = (allowlist: GateMessagesAllowlist): string[] => [
+  ...allowlist.conversations,
+  ...(allowlist.except ?? []),
+]
+
+/** Every guid in the stored list; none when it does not verify, so it vouches for nothing. */
+function storedGuids(db: DatabaseSync): ReadonlySet<string> {
+  try {
+    return new Set(guidsOf(approvedMessagesAllowlist(db)))
+  } catch {
+    return new Set()
+  }
+}
+
 /**
  * Prepares the signed ceremony over exactly this list; the list is the whole replacement.
- * `known` is every conversation guid the reader reports now: a guid outside it is refused, so
- * the owner signs only conversations that exist.
+ * `known` is every conversation guid the reader reports now. A guid that is neither in it nor in
+ * the stored list is refused, so the owner signs only conversations that exist, and one that
+ * Messages no longer lists does not block a change to the rest.
  */
 export function prepareMessagesAllowlist(
   db: DatabaseSync,
@@ -64,7 +89,8 @@ export function prepareMessagesAllowlist(
   known: ReadonlySet<string>
 ) {
   const allowlist = checkedMessagesAllowlist(value)
-  if (allowlist.conversations.some((guid) => !known.has(guid)))
+  const stored = storedGuids(db)
+  if (guidsOf(allowlist).some((guid) => !known.has(guid) && !stored.has(guid)))
     throw new MessagesAllowlistInvalid(
       "invalid Messages allowlist: a conversation is not one Messages reports"
     )
