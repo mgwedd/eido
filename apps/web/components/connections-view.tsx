@@ -194,6 +194,11 @@ function askedFor(params: ThingParams): string | undefined {
   return params["google"] === "gmail-read" ? "gmail" : params["google"]
 }
 
+const FOLDERS_SAVED: Notice = {
+  role: "status",
+  text: "Allowed folders updated.",
+}
+
 /** What the connections look like in a state; no fetching here. */
 export function ConnectionsBody({
   state,
@@ -350,7 +355,11 @@ export function ConnectionsView({
       {size === "full" ? <ElevatedChip /> : null}
       <ConnectionsBody
         state={state}
-        notice={notice ?? landing}
+        notice={
+          notice ??
+          landing ??
+          (params["saved"] === "folders" ? FOLDERS_SAVED : null)
+        }
         actions={actions}
         size={size}
         asked={askedFor(params)}

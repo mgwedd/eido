@@ -40,6 +40,10 @@ type ThingRow = {
   /** More words the Everything list finds it by. */
   words?: string
   params?: readonly string[]
+  /** The parameters that say what just happened. They are shown once: no kept card has them. */
+  once?: readonly string[]
+  /** The things whose work is over when this one opens with `saved`: Back never returns to them. */
+  ends?: readonly string[]
   /** It has a full-size form. */
   full?: true
   /** The key after "g". */
@@ -137,7 +141,7 @@ export const THINGS = [
     kind: "document",
     title: "Document",
     icon: FileText,
-    params: ["id", "start", "end", "page", "line", "from"],
+    params: ["id", "start", "end", "page", "line"],
     full: true,
   },
   {
@@ -210,7 +214,9 @@ export const THINGS = [
     icon: Plug,
     phrases: ["connections", "connectors", "show my connections"],
     words: "connectors gmail calendar things bank sync sign in",
-    params: ["connector", "google", "connected", "error"],
+    params: ["connector", "google", "connected", "error", "saved"],
+    once: ["google", "connected", "error", "saved"],
+    ends: ["folders", "folders-review"],
     full: true,
   },
   {
@@ -231,6 +237,8 @@ export const THINGS = [
     title: "Messages",
     icon: MessageSquare,
     params: ["saved"],
+    once: ["saved"],
+    ends: ["messages-review"],
     full: true,
   },
   {
@@ -350,14 +358,30 @@ export function thingHref(
 
 export type OpenThing = { kind: ThingKind; params: ThingParams; full: boolean }
 
-/** Only the parameters the thing's row lists, from an address's query. */
+/**
+ * Only the parameters the thing's row lists, from an address's query. "." and ".." are none: they
+ * are the only values that change the path of a request when they are encoded into it.
+ */
 export function paramsOf(kind: ThingKind, query: URLSearchParams): ThingParams {
   const params: Record<string, string> = {}
   for (const name of thingOf(kind).params ?? []) {
     const value = query.get(name)
-    if (value !== null) params[name] = value
+    if (value !== null && value !== "." && value !== "..") params[name] = value
   }
   return params
+}
+
+/** The parameters that still hold later: what just happened is not one of them. */
+export function lastingParams(
+  kind: ThingKind,
+  params: ThingParams
+): ThingParams {
+  const once = thingOf(kind).once
+  return once === undefined
+    ? params
+    : Object.fromEntries(
+        Object.entries(params).filter(([name]) => !once.includes(name))
+      )
 }
 
 /** The thing an address opens, with only the parameters its row lists. */

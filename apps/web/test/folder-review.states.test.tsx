@@ -97,12 +97,6 @@ describeStates("Allowed folders review", [
     message: "Not signed. The allowed folders are unchanged.",
   },
   {
-    state: "saved",
-    render: body({ status: "saved" }),
-    role: "status",
-    message: "Allowed folders updated.",
-  },
-  {
     state: "no signed folders",
     render: body({ status: "empty", edited: false }),
     role: "status",

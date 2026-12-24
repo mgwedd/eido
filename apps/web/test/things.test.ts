@@ -30,6 +30,14 @@ describe("a thing's address", () => {
     })
   })
 
+  test.each([".", ".."])(
+    "%j is no value: put in the path of a request it would name another one",
+    (value) =>
+      expect(
+        openedThing(`?open=done&intent=${encodeURIComponent(value)}`)?.params
+      ).toEqual({})
+  )
+
   test.each(["", "?open=", "?open=toString", "?thread=x"])(
     "%j opens nothing",
     (search) => expect(openedThing(search)).toBeNull()

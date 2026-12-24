@@ -59,7 +59,6 @@ type FolderReviewState =
   | { status: "review"; folders: PreparedFolders; strength: AccessConfirm }
   | { status: "waiting"; folders: PreparedFolders; strength: AccessConfirm }
   | { status: "cancelled" }
-  | { status: "saved" }
   | { status: "failed"; message: string; unreachable: boolean }
 
 const toUnlock = () =>
@@ -74,7 +73,11 @@ const plural = (count: number, one: string, many: string) =>
  * Reads the list the editor kept, or the signed one, asks the host to identify each folder again,
  * then signs on request.
  */
-function useFolderReview(edited: boolean, device?: FileRootsDevice) {
+function useFolderReview(
+  edited: boolean,
+  onSaved: () => void,
+  device?: FileRootsDevice
+) {
   const [state, setState] = React.useState<FolderReviewState>({
     status: "preparing",
   })
@@ -150,6 +153,11 @@ function useFolderReview(edited: boolean, device?: FileRootsDevice) {
 
   const sign = React.useCallback(() => {
     if (state.status !== "review") return
+    const saved = () => {
+      clearDraft()
+      connectionsChanged()
+      onSaved()
+    }
     const { folders, strength } = state
     const controller = new AbortController()
     signing.current = controller
@@ -158,9 +166,7 @@ function useFolderReview(edited: boolean, device?: FileRootsDevice) {
       void closeSetting("file-roots", folders.prepared.roots).then(
         (outcome) => {
           if (outcome.status === "closed") {
-            clearDraft()
-            setState({ status: "saved" })
-            connectionsChanged()
+            saved()
           } else if (outcome.status === "opens")
             setState({ status: "review", folders, strength: "passkey" })
           else if (outcome.status === "expired") toUnlock()
@@ -180,9 +186,7 @@ function useFolderReview(edited: boolean, device?: FileRootsDevice) {
       controller.signal
     ).then((outcome) => {
       if (outcome.ok) {
-        clearDraft()
-        setState({ status: "saved" })
-        connectionsChanged()
+        saved()
       } else if (outcome.expired) toUnlock()
       else if ("cancelled" in outcome) setState({ status: "cancelled" })
       else
@@ -192,7 +196,7 @@ function useFolderReview(edited: boolean, device?: FileRootsDevice) {
           unreachable: outcome.unreachable,
         })
     })
-  }, [state, device])
+  }, [state, onSaved, device])
 
   const cancel = React.useCallback(() => {
     clearDraft()
@@ -366,12 +370,6 @@ function FolderReviewBody({
           Not signed. The allowed folders are unchanged.
         </p>
       )
-    case "saved":
-      return (
-        <p role="status" className="text-sm">
-          Allowed folders updated.
-        </p>
-      )
     case "failed":
       return (
         <p role="alert" className="flex items-center gap-2 text-sm">
@@ -441,7 +439,12 @@ function FolderReviewView({
   device?: FileRootsDevice
 }) {
   const open = useOpenThing()
-  const { state, sign, cancel } = useFolderReview(edited, device)
+  // The connection says it is done, and Back no longer leads to the steps before.
+  const saved = React.useCallback(
+    () => open("connections", { connector: "files", saved: "folders" }),
+    [open]
+  )
+  const { state, sign, cancel } = useFolderReview(edited, saved, device)
   const label = useAuthenticatorLabel()
   const reachable = useReachability() === "reachable"
   const over = !["preparing", "review", "waiting"].includes(state.status)
@@ -462,15 +465,13 @@ function FolderReviewView({
           >
             Done
           </Button>
-          {state.status === "saved" ? null : (
-            <Button
-              variant="outline"
-              className="min-h-11"
-              onClick={() => open("folders", {}, { full: true })}
-            >
-              Choose folders
-            </Button>
-          )}
+          <Button
+            variant="outline"
+            className="min-h-11"
+            onClick={() => open("folders", {}, { full: true })}
+          >
+            Choose folders
+          </Button>
         </div>
       ) : null}
     </div>
