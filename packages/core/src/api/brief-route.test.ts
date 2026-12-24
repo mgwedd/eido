@@ -5,12 +5,14 @@ import { beforeEach, describe, expect, test } from "vitest"
 import { generateBrief } from "../brief/index"
 import type { Brief } from "../brief/index"
 import { insertBrief } from "../brief/store"
+import { confirmExtraction } from "../ledger/index"
 import {
   CONFIG,
   NOW,
   fixture,
   putDoc,
   putObligation,
+  unconfirmedAmount,
 } from "../brief/brief.test-support"
 import { createApiHandler } from "./handler"
 import type { ApiHandler } from "./handler"
@@ -36,6 +38,10 @@ beforeEach(async () => {
 
 const get = (path: string, method = "GET"): Promise<Response> =>
   handle(new Request(`http://core.test/api/core/brief/${path}`, { method }))
+
+const settle = (id: number, status: "done" | "dismissed"): void => {
+  db.prepare("UPDATE obligations SET status = ? WHERE id = ?").run(status, id)
+}
 
 async function errorOf(response: Response): Promise<CoreApiError["error"]> {
   const body = (await response.json()) as CoreApiError
@@ -235,6 +241,72 @@ describe("GET /brief/latest", () => {
         ledger: { type: "ledger" },
       },
     ])
+  })
+
+  test("leaves out what was settled since the brief was made, and stores nothing", async () => {
+    const doc = putDoc(db, entityId, "old", "2026-10-20T05:00:00.000Z")
+    const due = (action: string, dueAt: string) =>
+      putObligation(db, entityId, doc, { action, dueAt })
+    const done = await due("Pay the water bill", "2026-10-30")
+    const open = await due("Pay the estimated tax", "2026-10-31")
+    const amount = await unconfirmedAmount(db, doc, 0.4)
+    const generated = await generateBrief(db, NOW, CONFIG)
+    expect(generated.lines).toHaveLength(3)
+
+    settle(done, "done")
+    await confirmExtraction(db, amount, "2026-11-02T13:00:00.000Z")
+
+    const body = (await (await get("latest")).json()) as CoreApiBrief
+    expect(body.lines.map((line) => line.text)).toEqual([
+      "Pay the estimated tax: 2 days overdue",
+    ])
+    expect(body.coverageLine).toBe(generated.coverageLine)
+    expect(body.lines[0]).toMatchObject({ ledger: { id: String(open) } })
+    // The day's record keeps every line.
+    const record = (await (await get("2026-11-02")).json()) as CoreApiBrief
+    expect(record.lines).toHaveLength(3)
+  })
+
+  test("counts only what is still open in the lines left out", async () => {
+    const doc = putDoc(db, entityId, "old", "2026-10-20T05:00:00.000Z")
+    const ids: number[] = []
+    for (const day of ["30", "29", "28", "27"])
+      ids.push(
+        await putObligation(db, entityId, doc, {
+          action: `Pay bill ${day}`,
+          dueAt: `2026-10-${day}`,
+        })
+      )
+    await generateBrief(db, NOW, { ...CONFIG, maxLines: 2 })
+    const texts = async () =>
+      ((await (await get("latest")).json()) as CoreApiBrief).lines.map(
+        (line) => [line.text, "count" in line ? line.count : null]
+      )
+    const first = ["Pay bill 30: 3 days overdue", null]
+    expect(await texts()).toEqual([first, ["3 more due soon", 3]])
+
+    settle(ids[3] ?? 0, "dismissed")
+    expect(await texts()).toEqual([first, ["2 more due soon", 2]])
+
+    settle(ids[1] ?? 0, "done")
+    settle(ids[2] ?? 0, "done")
+    expect(await texts()).toEqual([first])
+  })
+
+  test("says so when everything in the brief is settled", async () => {
+    const doc = putDoc(db, entityId, "old", "2026-10-20T05:00:00.000Z")
+    const id = await putObligation(db, entityId, doc, {
+      action: "Pay the water bill",
+      dueAt: "2026-10-30",
+    })
+    await generateBrief(db, NOW, CONFIG)
+    settle(id, "done")
+    const body = (await (await get("latest")).json()) as CoreApiBrief
+    expect(validateCoreApiBrief(body).ok).toBe(true)
+    expect(body.lines).toEqual([])
+    expect(body.coverageLine).toBe(
+      "Everything in this brief is settled. Read 0 new messages and 0 documents."
+    )
   })
 
   test("an empty brief is served with no lines", async () => {

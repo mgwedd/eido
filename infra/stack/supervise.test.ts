@@ -189,6 +189,7 @@ describe("stopRecord", () => {
     args?: string
     aliveFor?: number
     leaderGone?: boolean
+    bootedAt?: number
   }) {
     const signals: string[] = []
     const clock = fakeClock()
@@ -206,6 +207,7 @@ describe("stopRecord", () => {
           alive = false
         return alive
       },
+      bootedAt: () => options.bootedAt ?? 0,
       clock,
     }
     return { deps, signals, clock }
@@ -239,6 +241,28 @@ describe("stopRecord", () => {
   it("still stops the children when the leader is gone", async () => {
     const w = world({ aliveFor: 500 })
     expect(await stopRecord(record, w.deps)).toBe("stopped")
+    expect(w.signals).toEqual(["SIGTERM -500"])
+  })
+
+  it("leaves alone a group without its leader when the record is from before the last boot", async () => {
+    const before = { ...record, startedAt: 0 }
+    const rebooted = world({ aliveFor: 500, bootedAt: 60_001 })
+    expect(await stopRecord(before, rebooted.deps)).toBe("not ours")
+    expect(rebooted.signals).toEqual([])
+    // A minute is within what setting the clock just after a boot moves.
+    const same = world({ aliveFor: 500, bootedAt: 60_000 })
+    expect(await stopRecord(before, same.deps)).toBe("stopped")
+  })
+
+  it("stops a live process with the marker even when its record looks older than the last boot", async () => {
+    const w = world({
+      args: "node ./src/main.ts",
+      aliveFor: 500,
+      bootedAt: 600_000,
+    })
+    expect(await stopRecord({ ...record, startedAt: 0 }, w.deps)).toBe(
+      "stopped"
+    )
     expect(w.signals).toEqual(["SIGTERM -500"])
   })
 })

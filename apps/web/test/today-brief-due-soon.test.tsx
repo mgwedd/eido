@@ -258,6 +258,36 @@ test("DueSoonCard renders desktop table with 5 columns and phone list", () => {
   expect(container.textContent).toContain("Open")
 })
 
+test("DueSoonCard rows open their Ledger item, and the header opens the Ledger", () => {
+  act(() => {
+    root.render(
+      <DueSoonCard
+        state={{
+          status: "ready",
+          entries: [sampleDueEntries[0]!],
+          entities: sampleEntities,
+        }}
+        now={NOW}
+        activeEntity="all"
+        onSelectEntity={() => undefined}
+        onRetry={() => undefined}
+      />
+    )
+  })
+  const href = `/ledger?obligation=${sampleDueEntries[0]!.id}`
+  for (const row of [
+    container.querySelector("tbody tr"),
+    container.querySelector("li"),
+  ]) {
+    const link = row?.querySelector(`a[href="${href}"]`)
+    expect(link?.textContent).toContain("Pay electric bill")
+    expect(link?.className).toContain("min-h-11")
+  }
+  expect(container.querySelector('a[href="/ledger"]')?.textContent).toBe(
+    "Open Ledger"
+  )
+})
+
 test("DueSoonCard renders empty state with no table headers when empty", () => {
   act(() => {
     root.render(

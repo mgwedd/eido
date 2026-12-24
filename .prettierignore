@@ -1,6 +1,8 @@
 dist/
 node_modules/
 .next/
+.next-live/
+.next-staged/
 .turbo/
 coverage/
 pnpm-lock.yaml

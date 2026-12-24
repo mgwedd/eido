@@ -27,6 +27,21 @@ describeStates("Today: morning brief", [
     message: "No brief yet.",
   },
   {
+    state: "every line settled since the brief was made",
+    render: card({
+      status: "ready",
+      brief: {
+        ...briefWith([]),
+        lines: [],
+        coverageLine:
+          "Everything in this brief is settled. Read 4 new messages and 1 document.",
+      },
+    }),
+    role: "status",
+    message:
+      "Everything in this brief is settled. Read 4 new messages and 1 document.",
+  },
+  {
     state: "error",
     render: card({ status: "error" }),
     role: "alert",

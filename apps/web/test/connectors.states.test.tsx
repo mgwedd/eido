@@ -33,13 +33,13 @@ describeStates("Connectors", [
     state: "empty (nothing pinned yet)",
     render: body({ status: "ready", connectors: [], asOf: AS_OF }),
     role: "status",
-    message: "0 of 9 connectors pinned",
+    message: "0 of 9 connected",
   },
   {
     state: "healthy",
     render: body({ status: "ready", connectors: [gmail], asOf: AS_OF }),
     role: "status",
-    message: "1 of 9 connectors pinned",
+    message: "1 of 9 connected",
   },
   {
     state: "degraded",
@@ -49,7 +49,7 @@ describeStates("Connectors", [
       asOf: AS_OF,
     }),
     role: "status",
-    message: "2 of 9 connectors pinned",
+    message: "2 of 9 connected",
   },
   {
     state: "open (shared Bridge health)",
@@ -59,19 +59,19 @@ describeStates("Connectors", [
       asOf: AS_OF,
     }),
     role: "status",
-    message: "4 of 9 connectors pinned",
+    message: "4 of 9 connected",
   },
   {
     state: "disabled",
     render: body({ status: "ready", connectors: [driveDisabled], asOf: AS_OF }),
     role: "status",
-    message: "1 of 9 connectors pinned",
+    message: "1 of 9 connected",
   },
   {
     state: "disabled by manifest drift",
     render: body({ status: "ready", connectors: [driveDrifted], asOf: AS_OF }),
     role: "status",
-    message: "1 of 9 connectors pinned",
+    message: "1 of 9 connected",
   },
   {
     state: "unavailable (signed out on the Mac)",

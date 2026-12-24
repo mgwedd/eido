@@ -2,7 +2,7 @@
 // `--start-stack` (how the login agent com.eido.stack runs it, #629) it first runs `stack boot`,
 // which starts the prod stack unless a stack process already runs, and exits 1 when that fails,
 // so launchd tries again after its throttle. It then runs `stack heal` every minute, which starts
-// the stack again when the gate or web crashed (a stack stopped with `stack:stop` stays stopped).
+// again whatever crashed (a stack stopped with `stack:stop` stays stopped).
 import { unlinkSync } from "node:fs"
 import { join } from "node:path"
 
@@ -15,7 +15,7 @@ import { settingNames, supervisorLog } from "./log-lines.ts"
 import { createSupervisor, supervisorSocketPath } from "./supervisor.ts"
 import { serveSupervisor, writeAtomic } from "./supervisor-server.ts"
 
-/** How often the login agent's supervisor checks for a crashed gate or web. */
+/** How often the login agent's supervisor checks for a crashed process. */
 const HEAL_INTERVAL_MS = 60_000
 
 const uid = process.getuid?.()

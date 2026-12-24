@@ -15,6 +15,7 @@ import {
 } from "./control-approvals"
 import { propose } from "./intents"
 import {
+  connectorStoppedPayload,
   createPushNotifier,
   deliveryAction,
   executionPayload,
@@ -1067,6 +1068,140 @@ describe("execution alert push (#952)", () => {
   })
 })
 
+describe("alerts that wait for a phone out of reach", () => {
+  /** Every send, as the push service sees it, with what the phone decrypts. */
+  function recorded(names: string[], clock = { time: 5_000 }) {
+    const s = setup()
+    const targets = names.map((name) => subscribeWithKeys(s, name))
+    const sends: { endpoint: string; headers: Headers; text: string }[] = []
+    const answer = { status: 201 }
+    const notifier = createPushNotifier({
+      db: s.db,
+      now: () => clock.time,
+      subject: "mailto:ops@example.invalid",
+      privateKey: () => Promise.resolve(privateKey()),
+      fetch: (url, init) => {
+        const endpoint = requestUrl(url)
+        const target = targets.find((item) => item.endpoint === endpoint)
+        if (target === undefined) throw new Error("sent to a stranger")
+        sends.push({
+          endpoint,
+          headers: new Headers(init?.headers),
+          text: open(init?.body as Uint8Array, target.receiver, target.auth),
+        })
+        return Promise.resolve(new Response(null, { status: answer.status }))
+      },
+    })
+    return { s, targets, sends, notifier, clock, answer }
+  }
+
+  function proposeOne(s: ReturnType<typeof setup>): void {
+    const proposed = propose(s.db, s.policy, {
+      intent: sample("email.send"),
+      origin: "reactive",
+    })
+    if (!proposed.ok) throw new Error("the sample intent was refused")
+  }
+
+  it("keeps every alert for 12 hours, and lets a newer one of its type replace it", async () => {
+    const r = recorded(["one", "two"])
+    try {
+      proposeOne(r.s)
+      r.notifier.notifyPending()
+      r.clock.time += 60_000
+      await r.notifier.flushDue()
+      await r.notifier.notifyRecovery()
+      await r.notifier.notifyExecution("failed")
+      await r.notifier.notifyExecution("unknown")
+      await r.notifier.notifyConnectorStopped()
+      expect(r.sends).toHaveLength(10)
+      expect(new Set(r.sends.map((send) => send.headers.get("ttl")))).toEqual(
+        new Set(["43200"])
+      )
+      const topics = (endpoint: string | undefined) =>
+        r.sends
+          .filter((send) => send.endpoint === endpoint)
+          .map((send) => send.headers.get("topic") ?? "")
+      const [pending, recovery, failed, unknown, connector] = topics(
+        r.targets[0]?.endpoint
+      )
+      expect(failed).toBe(unknown)
+      expect(new Set([pending, recovery, failed, connector]).size).toBe(4)
+      // The push service reads this header: a valid topic, no type name, and not the same for
+      // two subscriptions.
+      for (const topic of topics(r.targets[0]?.endpoint)) {
+        expect(topic).toMatch(/^[A-Za-z0-9_-]{32}$/)
+        expect(topics(r.targets[1]?.endpoint)).not.toContain(topic)
+      }
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
+  it("says only that a connector stopped, once for several within the window", async () => {
+    const r = recorded(["one"])
+    try {
+      expect(connectorStoppedPayload()).toBe('{"v":1,"connector":"stopped"}')
+      await Promise.all([
+        r.notifier.notifyConnectorStopped(),
+        r.notifier.notifyConnectorStopped(),
+      ])
+      r.clock.time += 59_999
+      await r.notifier.notifyConnectorStopped()
+      expect(r.sends.map((send) => send.text)).toEqual([
+        '{"v":1,"connector":"stopped"}',
+      ])
+      r.clock.time += 1
+      await r.notifier.notifyConnectorStopped()
+      expect(r.sends).toHaveLength(2)
+      expect(
+        auditRows(r.s.db).filter(
+          (row) => row.action === "push.connector_sent.201"
+        )
+      ).toHaveLength(2)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
+  it("sends one alert for a run of writes that ran alone, and another only for a worse outcome", async () => {
+    const r = recorded(["one"])
+    try {
+      await r.notifier.notifyUnaskedExecution("refused")
+      await r.notifier.notifyUnaskedExecution("refused")
+      await r.notifier.notifyUnaskedExecution("unknown")
+      await r.notifier.notifyUnaskedExecution("failed")
+      expect(r.sends.map((send) => send.text)).toEqual([
+        '{"v":1,"execution":"refused"}',
+        '{"v":1,"execution":"unknown"}',
+      ])
+      // What the owner approved is never held back by them.
+      await r.notifier.notifyExecution("refused")
+      expect(r.sends).toHaveLength(3)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
+  it("tries again inside the window when no push service took the alert", async () => {
+    const r = recorded(["one"])
+    try {
+      r.answer.status = 503
+      await r.notifier.notifyConnectorStopped()
+      r.answer.status = 201
+      await r.notifier.notifyConnectorStopped()
+      await r.notifier.notifyConnectorStopped()
+      expect(r.sends).toHaveLength(2)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+})
+
 describe("push probe (#40)", () => {
   const sentAt = 5_000
 
@@ -1173,7 +1308,9 @@ describe("push probe (#40)", () => {
       expect(open(body, ok.receiver, ok.auth)).toBe(
         probePayload(byTarget.get(ok.id)?.id ?? "", sentAt)
       )
+      // The probe measures delivery inside 60 seconds, so a later one is dropped, never replaced.
       expect(headers.get(ok.endpoint)?.get("ttl")).toBe("60")
+      expect(headers.get(ok.endpoint)?.has("topic")).toBe(false)
       // The status survives in the hash-chained audit action, per subscription.
       expect(
         auditRows(s.db)

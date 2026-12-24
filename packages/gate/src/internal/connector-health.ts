@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { GateConnectorHealth } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
+import { reportConnectorStopped } from "./connector-stopped"
 import { getPinnedManifest } from "./connectors"
 import {
   dailyRequestLimit,
@@ -213,14 +214,23 @@ export function recordConnectorReadSuccess(
   }
 }
 
+/** Why a read failed; the connector's `lastError` while it backs off. */
+export type ReadFailureCode =
+  | "handshake_failed"
+  | "timeout"
+  | "unavailable"
+  | "rate_limited"
+  /** The upstream answered 402: SimpleFIN Bridge reads nothing until it is paid. */
+  | "payment_required"
+
 /**
- * Record a network/handshake failure, or a rate limit, using the manifest's breaker and backoff
- * policy. An upstream `Retry-After` (already capped by the caller) sets the floor of the wait.
+ * Record a network/handshake failure, a rate limit or a payment due, using the manifest's breaker
+ * and backoff policy. An upstream `Retry-After` (already capped by the caller) sets the floor of the wait.
  */
 export function recordConnectorReadFailure(
   db: DatabaseSync,
   name: string,
-  errorCode: "handshake_failed" | "timeout" | "unavailable" | "rate_limited",
+  errorCode: ReadFailureCode,
   attempt: ReadAttempt,
   now = Date.now(),
   random = Math.random,
@@ -324,6 +334,7 @@ export function disableConnectorAfterAuthFailure(
       target: name,
       detailHash: payloadHash({ errorClass: "auth_failed" }),
     })
+    reportConnectorStopped(db, name)
   }
 }
 
