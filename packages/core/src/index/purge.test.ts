@@ -1,9 +1,12 @@
-import type { DatabaseSync } from "node:sqlite"
-import { beforeEach, describe, expect, test } from "vitest"
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { afterEach, beforeEach, describe, expect, test } from "vitest"
 import { ingestBatch } from "./ingest"
 import type { IndexedDocument } from "./ingest"
 import { purgeSourceRef } from "./purge"
-import { openIndex } from "./schema"
+import { MIGRATIONS, openIndex } from "./schema"
 import { search } from "./search"
 
 const sha = (n: number): string => n.toString(16).padStart(64, "0")
@@ -186,5 +189,77 @@ describe("purgeSourceRef", () => {
     expect(() => purgeSourceRef(db, "messages", "g-1")).toThrow("boom")
     expect(hits("chervil")).toEqual([sha(1)])
     expect(db.isTransaction).toBe(false)
+  })
+})
+
+describe("the file after a purge", () => {
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "eido-purge-"))
+  })
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const path = (): string => join(dir, "eido-data.db")
+
+  /** Every tenth message is removed: enough of them that pages are split, merged and freed. */
+  const removed = (n: number): boolean => n % 10 === 7
+  const messages = (from: number, to: number): IndexedDocument[] =>
+    Array.from({ length: to - from }, (_, i) => {
+      const n = from + i
+      return removed(n)
+        ? {
+            ...doc(n, "messages", `g-${n}`, `Obsidian ${n} is under the mat`),
+            names: [{ role: "from", name: "Wendeline" }],
+          }
+        : doc(n, "messages", `g-${n}`, `Lanterns ${n} are in the hall`)
+    })
+  const purge = (from: number, to: number): void => {
+    for (let n = from; n < to; n++)
+      if (removed(n)) purgeSourceRef(db, "messages", `g-${n}`)
+  }
+  /** The words a closed database still holds, in its file or in any beside it. */
+  const left = (...words: string[]): string[] => {
+    db.close()
+    const bytes = readdirSync(dir)
+      .map((name) => readFileSync(join(dir, name), "latin1").toLowerCase())
+      .join("\n")
+    return words.filter((word) => bytes.includes(word))
+  }
+  // Without the first letters, which the search index stores apart.
+  const WORDS = ["bsidian", "under the mat", "endeline", "anterns"] as const
+
+  test("holds nothing of the removed texts", () => {
+    db = openIndex(path())
+    store(messages(0, 400))
+    store(messages(400, 600))
+    purge(0, 600)
+    expect(left(...WORDS)).toEqual(["anterns"])
+  })
+
+  test("holds nothing of them either when they were stored, or removed, by an older version", () => {
+    db = new DatabaseSync(path())
+    db.exec("PRAGMA secure_delete = OFF")
+    for (const migration of MIGRATIONS.slice(0, 28)) db.exec(migration)
+    db.exec("PRAGMA user_version = 28")
+    store(messages(0, 600))
+    purge(0, 300)
+    expect(left(...WORDS)).toEqual([...WORDS])
+
+    db = openIndex(path())
+    const indexed = (match: string): unknown[] =>
+      db
+        .prepare(
+          `SELECT t.sha256 FROM document_fts JOIN document_text t ON t.rowid = document_fts.rowid
+           WHERE document_fts MATCH ?`
+        )
+        .all(match)
+        .map((row) => row["sha256"])
+    // The index still points at the right rows.
+    expect(indexed("lanterns 599")).toEqual([sha(599)])
+    expect(indexed("obsidian")).toHaveLength(30)
+    purge(300, 600)
+    expect(indexed("obsidian")).toEqual([])
+    expect(left(...WORDS)).toEqual(["anterns"])
   })
 })

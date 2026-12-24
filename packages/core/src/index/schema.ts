@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 28
+export const SCHEMA_VERSION = 29
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -554,6 +554,13 @@ CREATE TABLE message_clears (
   dismissed_json TEXT NOT NULL CHECK (json_valid(dismissed_json))
 );
 `,
+  // v29: a removed text leaves the search index at once, where it otherwise stays readable in the
+  // file until its segment is merged. The option is stored in the index. The rebuild drops what was
+  // removed before it, and matches the index to the rows after the VACUUM in `openIndex`.
+  `
+INSERT INTO document_fts(document_fts, rank) VALUES ('secure-delete', 1);
+INSERT INTO document_fts(document_fts) VALUES ('rebuild');
+`,
 ]
 
 /** Open (or create) the index database and bring its schema to the current version. Idempotent. */
@@ -561,6 +568,8 @@ export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
   const db = new DatabaseSync(path)
   db.exec("PRAGMA foreign_keys = ON")
   db.exec("PRAGMA busy_timeout = 5000")
+  // What is deleted is overwritten with zeros, so a removed text cannot be read from the file.
+  db.exec("PRAGMA secure_delete = ON")
   const row = db.prepare("PRAGMA user_version").get()
   const version = Number(row?.["user_version"] ?? 0)
   if (version > SCHEMA_VERSION) {
@@ -569,6 +578,9 @@ export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
       `index schema version ${version} is newer than supported ${SCHEMA_VERSION}`
     )
   }
+  // Up to v28 it was not, and only a file written anew holds no trace of it. Outside a transaction,
+  // as VACUUM has to be; v29 follows, so a start that is stopped in between does it again.
+  if (version > 0 && version < 29) db.exec("VACUUM")
   // Each migration and its version bump commit together, so a failure leaves the previous version.
   for (let next = version + 1; next <= SCHEMA_VERSION; next++) {
     db.exec("BEGIN")
