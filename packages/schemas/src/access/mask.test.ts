@@ -209,6 +209,8 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
   })
 
   it.each([
+    ["Send this to Ada", "Use this as the password: ask me for it."],
+    ["Tidy the guest room", "The password is guest/velvetharbor."],
     ["Reset the password for Harbor", "Do it before Friday, then tell Ada."],
     ["Call the bank under a new name", "The password is under the mat."],
     ["Write to Dana", "The password was written on the wall."],
@@ -225,21 +227,41 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
   it.each([
     ["When is the code review?", "At 14:30 in B12."],
     ["What is the zip code of the cabin?", "It is 12565."],
-    ["Who has the wifi password?", "Dana."],
   ])("leaves the answer to %j alone", (question, answer) => {
     expect(
       maskText(answer, { hide: [], terms, under: askedFor(question) })
     ).toEqual([{ text: answer }])
   })
 
-  it.each(["What is the wifi password?", "Do you know the bank pin?"])(
-    "invariant: hides a bare word that answers %j",
-    (question) => {
-      expect(
-        maskText("october", { hide: [], terms, under: askedFor(question) })
-      ).toEqual([{ hidden: "secret" }])
-    }
-  )
+  it.each([
+    "What is the wifi password?",
+    "Do you know the bank pin?",
+    "When I get to the cabin, what is the wifi password?",
+    "Has the wifi password changed, and what is it now?",
+    "What is the zip code, and the login?",
+  ])("invariant: hides a bare word that answers %j", (question) => {
+    expect(
+      maskText("october", { hide: [], terms, under: askedFor(question) })
+    ).toEqual([{ hidden: "secret" }])
+  })
+
+  it.each([
+    "The secret of good bread is patience.",
+    "Forgot your password? It's easy to reset it here.",
+  ])("leaves %j alone", (text) => {
+    expect(maskText(text, { hide: [], terms })).toEqual([{ text }])
+  })
+
+  it.each([
+    "wifi password velvetharbor",
+    "login dana velvetharbor",
+    "password/velvetharbor",
+  ])("invariant: hides the title %j said again in the text", (title) => {
+    const item = [{ text: title }, { text: title, under: title }]
+    expect(
+      maskedText(maskText(title, { hide: [], terms, item, under: title }))
+    ).not.toContain("velvetharbor")
+  })
 
   it("hides a plain word under a title that says it is a password", () => {
     expect(
@@ -247,14 +269,14 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ).toEqual([{ hidden: "secret" }])
   })
 
-  it.each(["Yes.", "Yesterday.", "No", "March"])(
+  it.each(["Yes.", "No", "Never."])(
     "leaves the plain answer %j to a question about a password",
     (answer) => {
       expect(
         maskText(answer, {
           hide: [],
           terms,
-          under: askedFor("When did Dana change the wifi password?"),
+          under: askedFor("Did Dana change the wifi password?"),
         })
       ).toEqual([{ text: answer }])
     }
