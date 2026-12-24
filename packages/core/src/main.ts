@@ -1990,7 +1990,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         indexFailing: syncStatus.indexFailing,
         waitingFiles: () => (drive === undefined ? 0 : waitingFiles(db)),
         model: model.health,
-        defaultEntity: profile.getDefaultEntityId,
+        defaultEntity: () => profile.getDefaultEntityId(),
         reads: {
           calendars: config.appleCalendars !== undefined,
           folders: config.filesSync === true,
