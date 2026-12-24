@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, expect, test, vi } from "vitest"
 
-import { DoneAutomaticallyCard } from "../components/done-automatically-card"
+import { DoneAutomaticallySection } from "../components/done-automatically-card"
 import { entry } from "./fixtures/activity"
 
 ;(
@@ -16,7 +16,7 @@ afterEach(() => vi.unstubAllGlobals())
 const noop = () => undefined
 const html = (description?: string) =>
   renderToStaticMarkup(
-    <DoneAutomaticallyCard
+    <DoneAutomaticallySection
       state={{
         status: "ready",
         entries: [
@@ -31,7 +31,6 @@ const html = (description?: string) =>
       }}
       onRetry={noop}
       onUndoSettled={noop}
-      onSignedOut={noop}
     />
   )
 
@@ -74,7 +73,7 @@ test("two of the same change are told apart by name, on the row and on its Undo"
   const root = createRoot(container)
   await act(async () => {
     root.render(
-      <DoneAutomaticallyCard
+      <DoneAutomaticallySection
         state={{
           status: "ready",
           entries: [
@@ -94,15 +93,14 @@ test("two of the same change are told apart by name, on the row and on its Undo"
         }}
         onRetry={noop}
         onUndoSettled={noop}
-        onSignedOut={noop}
       />
     )
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
   const rows = [...container.querySelectorAll("li")]
-  expect(rows[0]?.textContent).toMatch(/^Buy stampsAdded a to-do in Things · /)
+  expect(rows[0]?.textContent).toMatch(/^Buy stampsAdded a to-do in Things, /)
   expect(rows[1]?.textContent).toMatch(
-    /^Water the fernsCompleted a to-do in Things · /
+    /^Water the fernsCompleted a to-do in Things, /
   )
   expect(
     [...container.querySelectorAll("button")].map((button) =>

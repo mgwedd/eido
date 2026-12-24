@@ -4,7 +4,10 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { ActivityView } from "../components/activity-view"
 import { ConnectorsView } from "../components/connectors-view"
-import { ExecOutcomeSection } from "../components/exec-outcome-section"
+import {
+  ExecOutcomeSection,
+  useNotRun,
+} from "../components/exec-outcome-section"
 import { autoRow, chainOk, intentRow } from "./fixtures/activity"
 import { drive, gmail } from "./fixtures/connectors"
 import { failedRow } from "./fixtures/exec-outcome"
@@ -12,6 +15,17 @@ import { failedRow } from "./fixtures/exec-outcome"
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
+
+const noop = () => undefined
+/** The section with the list it reads. */
+function Listed({
+  onSettled,
+  ...props
+}: Omit<Parameters<typeof ExecOutcomeSection>[0], "state"> & {
+  onSettled: () => void
+}) {
+  return <ExecOutcomeSection state={useNotRun(onSettled)} {...props} />
+}
 
 let container: HTMLElement
 let root: Root
@@ -94,9 +108,7 @@ test("Connectors shows a repair made elsewhere, and keeps the cards when the gat
 
 test("a write that failed meanwhile appears under Did not run", async () => {
   answers = { [NOT_RUN]: { items: [] } }
-  await settled(() =>
-    root.render(<ExecOutcomeSection onSettled={() => undefined} />)
-  )
+  await settled(() => root.render(<Listed onSettled={noop} />))
   expect(container.querySelectorAll("li[data-outcome]")).toHaveLength(0)
   answers = { [NOT_RUN]: { items: [failedRow] } }
   await comeBack()

@@ -1,14 +1,14 @@
 // @vitest-environment happy-dom
-import { NeedsYouCard } from "../components/needs-you"
+import { NeedsYouSection } from "../components/needs-you"
 import { failedRow, unknownRow } from "./fixtures/exec-outcome"
 import { NOW, pendingIntents } from "./fixtures/today"
 import { describeStates } from "./render-states"
 
-const card = (state: Parameters<typeof NeedsYouCard>[0]["state"]) => () => (
-  <NeedsYouCard state={state} now={NOW} onRetry={() => undefined} />
+const card = (state: Parameters<typeof NeedsYouSection>[0]["state"]) => () => (
+  <NeedsYouSection state={state} now={NOW} onRetry={() => undefined} />
 )
 
-describeStates("Today: needs you", [
+describeStates("My day: needs you", [
   {
     state: "loading",
     render: card({ status: "loading" }),

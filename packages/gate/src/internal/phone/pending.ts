@@ -44,10 +44,28 @@ export function displayOf(
   }
 }
 
+/** When a proposed new event would be; nothing for any other kind, or a payload that no longer checks out. */
+function eventOf(payloadJson: string): Pick<Summary, "event"> {
+  let checked: ReturnType<typeof validateIntent>
+  try {
+    checked = validateIntent(JSON.parse(payloadJson))
+  } catch {
+    return {}
+  }
+  if (
+    !checked.ok ||
+    (checked.value.kind !== "apple.event_create" &&
+      checked.value.kind !== "calendar.create")
+  )
+    return {}
+  const { start, end, allDay } = checked.value.args
+  return { event: { start, end, allDay } }
+}
+
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`BATCH_KINDS`), the title in the payload and the id of the to-do it is about, so a list says
- * what waits. Only the phone listener adds them: its session can already read each full payload.
+ * what waits, and when a new event would be. Only the phone listener adds them: its session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {
@@ -61,6 +79,10 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
     const payload = payloads.get(summary.id)
     return payload === undefined
       ? summary
-      : { ...summary, ...displayOf(summary.kind, payload) }
+      : {
+          ...summary,
+          ...displayOf(summary.kind, payload),
+          ...eventOf(payload),
+        }
   })
 }

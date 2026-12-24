@@ -74,6 +74,27 @@
             "maxLength": 64,
             "description": "Target mail message for reply and forward intents, projected from the stored payload for phishing signals."
           },
+          "event": {
+            "type": "object",
+            "description": "When a proposed new event would be, projected from the stored payload so the day can show it as proposed. Sent by the phone listener only.",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date-time",
+                "minLength": 20,
+                "maxLength": 40
+              },
+              "end": {
+                "type": "string",
+                "format": "date-time",
+                "minLength": 20,
+                "maxLength": 40
+              },
+              "allDay": { "type": "boolean" }
+            },
+            "required": ["start", "end", "allDay"],
+            "additionalProperties": false
+          },
           "thingsTodoId": {
             "type": "string",
             "minLength": 1,
