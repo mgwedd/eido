@@ -1,11 +1,17 @@
-import { maskedText, maskText, seeZone } from "@eido/schemas"
+import {
+  decide,
+  maskedText,
+  maskText,
+  parseThing,
+  seeZone,
+} from "@eido/schemas"
 import type {
   AccessArea,
   AccessDecision,
   AccessFacts,
   AccessTopicMatches,
 } from "@eido/schemas"
-import { decideItem } from "../decisions/places"
+import { decideItem, NOBODY } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
 import type { AssistantContext } from "./types"
 
@@ -88,6 +94,79 @@ export function showItem(
       value !== null && level.hide.includes("when") ? HIDDEN : value,
   }
 }
+
+/** The areas where an item has a sender, so where a line for someone can speak of it. */
+const SENT: readonly AccessArea[] = ["email", "texts"]
+
+/**
+ * Every reading the party could get in an area: of all of it first, then of what each line in
+ * force there is about. An item in several of these gets the more private of them.
+ */
+export function readings(
+  { access, party }: Pick<Access, "access" | "party">,
+  area: AccessArea
+): [AccessDecision, ...AccessDecision[]] {
+  const { layers } = access()
+  const topics = new Set(
+    layers
+      .flatMap((layer) => layer.groups)
+      .filter((group) => group.kind === "topic")
+      .map((group) => group.id)
+  )
+  const speaks = (ids: readonly string[]) =>
+    SENT.includes(area) || ids.every((id) => topics.has(id))
+  const lines = layers
+    .flatMap((layer) => layer.lines)
+    .filter((line) => line.party === party && line.see !== undefined)
+  return [
+    decideItem(layers, party, SENT.includes(area) ? { area } : ownItem(area)),
+    ...lines.flatMap(({ thing }): AccessDecision[] => {
+      const parsed = parseThing(thing)
+      if (parsed?.kind === "item" && parsed.area === area)
+        return [decideItem(layers, party, { ...ownItem(area), id: parsed.id })]
+      if (
+        parsed?.kind !== "group" ||
+        (parsed.area !== undefined && parsed.area !== area) ||
+        !speaks(parsed.ids)
+      )
+        return []
+      const groups = parsed.ids.map((id) => ({ id, sure: 100 }))
+      return [decide(layers, { area, groups }, party)]
+    }),
+  ]
+}
+
+const ownItem = (area: AccessArea) => ({ area, facts: NOBODY })
+
+/** Whether a party gets an item's date. What is only known to be there has none. */
+export const datesShown = ({
+  see,
+  hide,
+}: Pick<AccessDecision, "see" | "hide">): boolean =>
+  see > 0 && seeZone(see) !== "count" && !hide.includes("when")
+
+/**
+ * Whether the party gets the dates of all it is given in an area, of some, or of none. A search by
+ * date finds the date of anything it returns, so unless it is all, a tool looks as far as it can
+ * whatever it was asked, and leaves out how far.
+ */
+export function datesIn(
+  access: Pick<Access, "access" | "party">,
+  area: AccessArea
+): "all" | "some" | "none" {
+  const given = readings(access, area).filter(({ see }) => see > 0)
+  if (given.every(datesShown)) return "all"
+  return given.some(datesShown) ? "some" : "none"
+}
+
+/** The dated ones first, as they came: between two dates, one without would tell its own. */
+export const datedFirst = <T>(
+  items: readonly T[],
+  dated: (item: T) => boolean
+): T[] => [
+  ...items.filter((item) => dated(item)),
+  ...items.filter((item) => !dated(item)),
+]
 
 /** Views of a list: what may be given, how many are only known to be there, how many did not fit. */
 export function listed<T extends object>(

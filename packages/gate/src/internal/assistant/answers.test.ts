@@ -407,6 +407,50 @@ describe("what an answer drew on, against the owner's rules", () => {
     })
   })
 
+  it("is no longer than the shortest summary of anything it drew on, and ends with a whole word", async () => {
+    const long = "Tomatoes, beans and squash all came up. ".repeat(30).trim()
+    const lines = [open(100, [], "docs"), open(60), open(30, [], "todos")]
+    const length = async (...sources: Used[]) => {
+      const result = await askLocal(
+        { question: "q" },
+        asking(answering(answered(long, ...sources)).work, { lines })
+      )
+      if (result.outcome !== "ok") throw new Error(result.outcome)
+      const answer = String(result.value["answer"])
+      expect(long.startsWith(answer)).toBe(true)
+      expect(long.slice(answer.length)).toMatch(/^(\s|$)/)
+      return answer.length
+    }
+    const own = { senderKinds: [] }
+    const doc = mail({ area: "docs", id: "d1", length: 9000, ...own })
+    const letter = mail({ length: 900, ...own })
+    const todo = mail({ area: "todos", id: "t1", length: 900, ...own })
+    expect(await length(doc)).toBe(long.length)
+    expect(await length(doc, letter)).toBe(449)
+    expect(await length(letter, todo, doc)).toBe(150)
+    // Nobody knows how long the text is, so it counts as the shortest there is.
+    expect(await length(mail(own))).toBeLessThanOrEqual(80)
+  })
+
+  it("cuts one long word at the cap, and never inside a character", async () => {
+    const rules = { lines: [open(30)] }
+    const cut = async (answer: string) =>
+      askLocal(
+        { question: "q" },
+        asking(
+          answering(answered(answer, mail({ senderKinds: [], length: 9 })))
+            .work,
+          rules
+        )
+      )
+    expect(await cut("a".repeat(100))).toMatchObject({
+      value: { answer: "a".repeat(80) },
+    })
+    expect(await cut(`${"a".repeat(79)}\u{1F600}`)).toMatchObject({
+      value: { answer: "a".repeat(79) },
+    })
+  })
+
   it("withholds one when any single source is closed", async () => {
     const other = mail({ id: "m2", addresses: ["bea@example.org"] })
     expect(await ask(answered(text, other), closedToAda)).toMatchObject({

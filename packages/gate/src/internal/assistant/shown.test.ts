@@ -1,9 +1,22 @@
-import type { AccessHide, GateAccessRules } from "@eido/schemas"
+import type {
+  AccessArea,
+  AccessHide,
+  GateAccessGroup,
+  GateAccessRules,
+} from "@eido/schemas"
 import { afterEach, describe, expect, it } from "vitest"
 import { setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { contextOf } from "./rules.test-support"
-import { flagged, HIDDEN, listed, showItem } from "./shown"
+import {
+  datedFirst,
+  datesIn,
+  flagged,
+  HIDDEN,
+  listed,
+  readings,
+  showItem,
+} from "./shown"
 
 let current: Setup | undefined
 afterEach(() => {
@@ -72,6 +85,66 @@ describe("showItem", () => {
       showItem(context, "todos", { id, values: ["Buy stamps"] })
     expect(at("t1")).toBe("nothing")
     expect(at("t2")).toMatchObject({ every: true })
+  })
+})
+
+describe("dates", () => {
+  const group = (
+    id: string,
+    kind: GateAccessGroup["kind"],
+    areas: AccessArea[] = []
+  ): GateAccessGroup => ({
+    id,
+    kind,
+    name: id,
+    match: kind === "topic" ? [] : ["ada@example.com"],
+    about: "",
+    areas,
+  })
+  const line = (thing: string, see: number, hide: AccessHide[] = []) => ({
+    party: "claude",
+    thing,
+    see,
+    hide,
+  })
+  const at = (...lines: GateAccessRules["lines"]) =>
+    access(0, [], {
+      edition: 1,
+      dial: 0,
+      groups: [group("ada", "person"), group("beds", "topic", ["calendar"])],
+      lines,
+    })
+
+  it("are given of all, of some or of none, and what is closed does not count", () => {
+    const all = line("area:calendar", 80)
+    const context = (...lines: GateAccessRules["lines"]) =>
+      datesIn(at(...lines), "calendar")
+    expect(context(all)).toBe("all")
+    expect(context(line("area:calendar", 11))).toBe("all")
+    expect(context(line("area:calendar", 10))).toBe("none")
+    expect(context(line("area:calendar", 80, ["when"]))).toBe("none")
+    expect(context(all, line("item:calendar:e1", 80, ["when"]))).toBe("some")
+    // Nobody judges what an event is about, so a line for a topic closes them all.
+    expect(context(all, line("group:beds", 10))).toBe("none")
+    expect(context(all, line("item:calendar:e1", 0))).toBe("all")
+    expect(context(all, line("item:email:e1", 80, ["when"]))).toBe("all")
+  })
+
+  it("go by a line for someone only where an item has a sender", () => {
+    const lines = [
+      line("area:calendar", 80),
+      line("area:email", 80),
+      line("group:ada", 80, ["when"]),
+    ]
+    expect(datesIn(at(...lines), "calendar")).toBe("all")
+    expect(datesIn(at(...lines), "email")).toBe("some")
+    expect(readings(at(...lines), "email")).toHaveLength(2)
+  })
+
+  it("come first, each part in the order it was in", () => {
+    expect(datedFirst([1, 2, 3, 4, 5], (n) => n % 2 === 0)).toEqual([
+      2, 4, 1, 3, 5,
+    ])
   })
 })
 

@@ -250,7 +250,11 @@ describe("a tool that reads mail", () => {
   const asked: unknown[] = []
   const work = workOf((job) => {
     asked.push(job)
-    return Promise.resolve(tracking)
+    // Whether each is private is for the gate alone.
+    return Promise.resolve({
+      ...tracking,
+      threads: tracking.threads.map((one) => ({ ...one, sensitive: false })),
+    })
   })
   const listed = async (s: ReturnType<typeof server>["server"]) => {
     const tools = result(await s.handle(request(1, "tools/list")))["tools"]

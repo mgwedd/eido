@@ -388,6 +388,54 @@ describe("a tool the owner had switched off", () => {
   )
 })
 
+describe("an owner whose assistant had busy times and no other part of the calendar", () => {
+  it("invariant: keeps exactly that, until they sign rules", async () => {
+    const s = setup([APPLE])
+    signedAssistantAccess(s.db, {
+      tools: [
+        { name: "calendar_events", enabled: false },
+        { name: "calendar_list", enabled: false },
+      ],
+    })
+    const start = new Date(Date.now() + 3_600_000).toISOString()
+    const end = new Date(Date.now() + 7_200_000).toISOString()
+    const context = contextOf(s, {
+      dataPlane: ({ path }) => ({
+        status: 200,
+        body:
+          path === "/apple/calendars"
+            ? { calendars: [{ id: "c1", title: "Work", writable: true }] }
+            : {
+                events: [
+                  {
+                    id: "e1",
+                    calendarId: "c1",
+                    title: "Water the garden",
+                    start,
+                    end,
+                    allDay: false,
+                    location: null,
+                    notes: null,
+                    hasAttendees: true,
+                    recurring: false,
+                    modifiedAt: null,
+                  },
+                ],
+              },
+      }),
+    })
+    const calendar = offeredTools(s.db, ASSISTANT_SURFACES, context).filter(
+      ({ tool }) => tool.areas.includes("calendar") && tool.readOnly
+    )
+    expect(calendar.map(({ tool }) => tool.name)).toEqual(["calendar_busy"])
+    expect(await calendar[0]?.tool.run({}, context)).toMatchObject({
+      outcome: "ok",
+      value: { busy: [{ start, end }] },
+    })
+    s.cleanup()
+  })
+})
+
 describe("going back to an older eido", () => {
   it("is refused at the start, in words that say what to do, and changes nothing", async () => {
     guard.close()

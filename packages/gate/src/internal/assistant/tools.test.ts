@@ -7,7 +7,11 @@ import {
   validateConnectorManifest,
   takeOffers,
 } from "@eido/schemas"
-import type { AssistantSurface, ConnectorManifest } from "@eido/schemas"
+import type {
+  AccessHide,
+  AssistantSurface,
+  ConnectorManifest,
+} from "@eido/schemas"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import { append } from "../audit"
 import type { GateRequest, Reply } from "../http"
@@ -561,6 +565,54 @@ describe("Things detail reads", () => {
     expect(JSON.stringify(second)).not.toContain("biopsy")
   })
 
+  it("invariant: tells the day of no to-do whose dates are hidden, by a list or a window", async () => {
+    const items = [
+      todo("t1", "Water the beds", { dueDate: "2026-12-14" }),
+      todo("t2", "Mend the shed", { dueDate: "2026-12-15" }),
+    ]
+    const list = () => ({ status: 200, body: { items } })
+    const { context: ctx, requests } = context({
+      "/things/lists/Today": list,
+      "/things/lists/Inbox": list,
+      "/things/lists/deadline": list,
+    })
+    const rules = (thing: string, see: number, hide: AccessHide[]) => {
+      signedAccess(ctx.db, {
+        lines: [
+          { party: "claude", thing: "area:todos", see: 100, hide: [] },
+          { party: "claude", thing, see, hide },
+        ].slice(thing === "area:todos" ? 1 : 0),
+      })
+    }
+    const ids = async (name: string, args = {}) =>
+      (value(await run(name, args, ctx))["items"] as { id: string }[]).map(
+        ({ id }) => id
+      )
+    const ahead = () => requests.at(-1)?.query.get("daysAhead")
+
+    expect(await ids("things_list")).toEqual(["t1", "t2"])
+    expect(await ids("things_due", { days: 2 })).toEqual(["t1", "t2"])
+    expect(ahead()).toBe("2")
+
+    rules("item:todos:t1", 100, ["when"])
+    expect(await ids("things_list")).toEqual(["t2"])
+    expect(await ids("things_list", { list: "Inbox" })).toEqual(["t2", "t1"])
+    expect(await ids("things_due", { days: 2 })).toEqual(["t2", "t1"])
+    expect(ahead()).toBe("30")
+
+    for (const [see, hide] of [
+      [100, ["when"]],
+      [10, []],
+    ] as const) {
+      rules("area:todos", see, [...hide])
+      expect(await run("things_list", {}, ctx)).toMatchObject({
+        outcome: "refused",
+      })
+      value(await run("things_due", { days: 2 }, ctx))
+      expect(ahead()).toBe("30")
+    }
+  })
+
   it("lists open projects without notes and withholds flagged ones", async () => {
     const project = (id: string, name: string, status = "open") => ({
       id,
@@ -663,6 +715,61 @@ describe("calendar_busy", () => {
     expect(requests.filter((r) => r.path === "/apple/events")).toHaveLength(2)
   })
 
+  const oneCalendar = (...events: ReturnType<typeof event>[]) => ({
+    "/apple/calendars": () => ({
+      status: 200,
+      body: { calendars: [{ id: "c1", title: "Work", writable: true }] },
+    }),
+    "/apple/events": () => ({ status: 200, body: { events } }),
+  })
+  const drawn = (see: number, hide: AccessHide[], thing = "area:calendar") => ({
+    party: "claude",
+    thing,
+    see,
+    hide,
+  })
+
+  it("says nothing of times, and is not offered, where the owner gives only that something is there", async () => {
+    const { context: ctx, requests } = context(
+      oneCalendar(event(NOW + HOUR, NOW + 2 * HOUR)),
+      withApple()
+    )
+    const offered = () =>
+      offeredTools(ctx.db, ["calendar_busy"], ctx).map(({ tool }) => tool.name)
+    const at = async (rules: Parameters<typeof signedAccess>[1]) => {
+      signedAccess(ctx.db, rules)
+      return (await run("calendar_busy", {}, ctx)).outcome
+    }
+    for (const rules of [
+      { dial: 1 },
+      ...[1, 5, 10].map((see) => ({ lines: [drawn(see, [])] })),
+      { lines: [drawn(100, ["when"])] },
+    ]) {
+      expect(await at(rules)).toBe("refused")
+      expect(offered()).toEqual([])
+    }
+    expect(requests).toEqual([])
+    for (const rules of [{ dial: 2 }, { lines: [drawn(11, [])] }]) {
+      expect(await at(rules)).toBe("ok")
+      expect(offered()).toEqual(["calendar_busy"])
+    }
+  })
+
+  it("leaves out an event whose own line gives no time", async () => {
+    const first = event(NOW + HOUR, NOW + 2 * HOUR)
+    const second = event(NOW + 5 * HOUR, NOW + 6 * HOUR)
+    const { context: ctx } = context(oneCalendar(first, second))
+    for (const line of [
+      drawn(10, [], `item:calendar:${first.id}`),
+      drawn(100, ["when"], `item:calendar:${first.id}`),
+    ]) {
+      signedAccess(ctx.db, { lines: [drawn(80, []), line] })
+      expect(value(await run("calendar_busy", {}, ctx))["busy"]).toEqual([
+        { start: second.start, end: second.end },
+      ])
+    }
+  })
+
   it("refuses a window over 14 days", async () => {
     const { context: ctx } = context()
     await expect(run("calendar_busy", { days: 30 }, ctx)).rejects.toThrow(
@@ -725,6 +832,71 @@ describe("calendar_events", () => {
       },
     ])
     expect(JSON.stringify(result)).not.toContain("agenda notes")
+  })
+
+  const withRules = (
+    lines: { thing: string; see: number; hide: AccessHide[] }[],
+    ...events: ReturnType<typeof event>[]
+  ) => {
+    const made = context({
+      "/apple/calendars": () => ({
+        status: 200,
+        body: { calendars: [{ id: "c1", title: "Work", writable: true }] },
+      }),
+      "/apple/events": () => ({ status: 200, body: { events } }),
+    })
+    signedAccess(made.context.db, {
+      lines: lines.map((line) => ({ party: "claude", ...line })),
+    })
+    return made
+  }
+
+  it.each([
+    ["dates are hidden", 100, ["when" as const], 1, undefined],
+    ["only that something is there is given", 5, [], 0, 1],
+  ])(
+    "invariant: finds the day of nothing by a shorter window where %s",
+    async (_, see, hide, events, onlyCounted) => {
+      const { context: ctx, requests } = withRules(
+        [{ thing: "area:calendar", see, hide }],
+        event(NOW + 90 * HOUR, "Planning")
+      )
+      const all = await run("calendar_events", {}, ctx)
+      for (const days of [1, 3, 14])
+        expect(await run("calendar_events", { days }, ctx)).toEqual(all)
+      const ends = requests.flatMap((r) => r.query.get("end") ?? [])
+      expect(new Set(ends)).toEqual(
+        new Set([new Date(NOW + 14 * 24 * HOUR).toISOString()])
+      )
+      const answer = value(all)
+      expect(Object.keys(answer)).not.toContain("to")
+      expect(JSON.stringify(answer)).not.toContain("2026-12")
+      expect(answer["events"]).toHaveLength(events)
+      expect(answer["onlyCounted"]).toBe(onlyCounted)
+    }
+  )
+
+  it("puts an event whose time is hidden after all the others", async () => {
+    const [first, second, third] = [1, 2, 3].map((at) =>
+      event(NOW + at * HOUR, `Planning ${String(at)}`)
+    )
+    if (!first || !second || !third) throw new Error("three events")
+    const { context: ctx } = withRules(
+      [
+        { thing: "area:calendar", see: 100, hide: [] },
+        { thing: `item:calendar:${second.id}`, see: 100, hide: ["when"] },
+      ],
+      third,
+      second,
+      first
+    )
+    const answer = value(await run("calendar_events", {}, ctx))
+    expect(answer).not.toHaveProperty("from")
+    expect(answer["events"]).toMatchObject([
+      { title: "Planning 1" },
+      { title: "Planning 3" },
+      { title: "Planning 2", start: "[hidden]", end: "[hidden]" },
+    ])
   })
 
   it("leaves flagged calendars out before capping how many are read", async () => {

@@ -1,5 +1,6 @@
 import {
   ACCESS_AREAS,
+  ACCESS_HIDES,
   ACCESS_PARTIES,
   areaThing,
   decide,
@@ -169,10 +170,10 @@ describe("the first rules", () => {
     })
     const layers = accessLayers(db)
     expect(level(layers, "todos").see).toBe(0)
-    // Busy times stay, as a count of when and nothing else.
+    // Busy times stay, as when and nothing else.
     expect(level(layers, "calendar")).toMatchObject({
-      see: 10,
-      hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+      see: 11,
+      hide: ["numbers", "sensitive", "contact", "amounts", "people"],
     })
   })
 
@@ -401,10 +402,13 @@ describe("invariant: the update never lets anyone do or see what the owner had r
         }
         const state = accessState(s.db)
         expect(state).toMatchObject({ verified: true, chosen: false })
-        const { layers } = state
+        const { layers, off } = state
         const wrong = (what: string) =>
           new Error(`${what}: ${JSON.stringify({ old, written, layers })}`)
 
+        for (const name of [...READS.todos, ...READS.calendar])
+          if (oldOffered(old, name) === off?.has(name))
+            throw wrong(`${name} is not as it was`)
         // Reading, for the area and for anything with any of these people on it.
         for (const address of [undefined, ...POOL]) {
           for (const area of ACCESS_AREAS) {
@@ -412,14 +416,16 @@ describe("invariant: the update never lets anyone do or see what the owner had r
             const reads =
               area === "todos" || area === "calendar" ? READS[area] : undefined
             if (see > 0) {
-              const needed = see <= 10 ? ["calendar_busy"] : reads
-              if (needed === undefined || (see <= 10 && area !== "calendar"))
+              // Nothing but when: all that busy times said.
+              const busy = see <= 11 && hide.length === ACCESS_HIDES.length - 1
+              const needed = busy ? ["calendar_busy"] : reads
+              if (needed === undefined || (busy && area !== "calendar"))
                 throw wrong(`${area} was never readable`)
               if (!needed.every((name) => oldOffered(old, name)))
                 throw wrong(`${area} reads more than its tools did`)
               for (const kind of ["numbers", "sensitive", "contact"] as const)
                 if (!hide.includes(kind)) throw wrong(`${area} hides less`)
-              if (see > 10) seen.read++
+              if (!busy) seen.read++
               else seen.busy++
             }
             const steps =
