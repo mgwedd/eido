@@ -3,12 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  MIRA_CHAT,
-  syncTexts,
-  text,
-} from "../connectors/messages/messages.test-support"
-import { openDataDb } from "../ledger/db"
+import { syncTexts, text } from "../connectors/messages/messages.test-support"
 import { ledgerFixture, sha } from "../ledger/ledger.test-support"
 import { archiveBatch } from "../mail/archive"
 import { parseMailFilter } from "../mail/filter"

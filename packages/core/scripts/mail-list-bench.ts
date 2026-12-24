@@ -188,7 +188,7 @@ try {
 
   const owner = { addresses: MAILBOXES, excludeSenders: [] }
   const middle = (times: number[]): number =>
-    times.toSorted((a, b) => a - b)[Math.floor(times.length / 2)] ?? 0
+    [...times].sort((a, b) => a - b)[Math.floor(times.length / 2)] ?? 0
   const measure = (name: string, run: () => unknown): number => {
     const runs = Array.from({ length: RUNS }, () => {
       const [start, cpu] = [performance.now(), process.cpuUsage()]

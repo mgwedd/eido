@@ -207,7 +207,7 @@ describe("the groups", () => {
       last: "2030-04-30",
       after: "2030-05-01",
     }
-    for (const [id, day] of Object.entries(days).toReversed()) {
+    for (const [id, day] of Object.entries(days).reverse()) {
       store({ id, from: NEWS, bulk: true, day: "2029-01-01" })
       await due(db, entityId, id, day, `Do ${id}`)
     }
@@ -465,15 +465,15 @@ describe("filters", () => {
   })
 
   // Each message passes every filter but the one it is named for.
-  const MATCH = {
+  const NO_FILE = {
     from: ADA,
     name: "Ada Quill",
     subject: "Boiler",
     day: "2028-06-15",
     mailbox: SECOND,
     inbox: "unread",
-    file: "plan.txt",
   } satisfies Partial<Letter>
+  const MATCH = { ...NO_FILE, file: "plan.txt" }
   const FILTERS = {
     q: "boiler",
     person: "quill",
@@ -483,7 +483,6 @@ describe("filters", () => {
     unread: "1",
     attachment: "1",
   }
-  const { file: _file, ...noFile } = MATCH
   const misses: Record<keyof typeof FILTERS, Letter> = {
     q: { id: "no-q", ...MATCH, subject: "Garden" },
     person: { id: "no-person", ...MATCH, from: CLEO, name: "Cleo Varn" },
@@ -491,7 +490,7 @@ describe("filters", () => {
     to: { id: "no-to", ...MATCH, day: "2028-06-21" },
     account: { id: "no-account", ...MATCH, mailbox: ME },
     unread: { id: "no-unread", ...MATCH, inbox: "read" },
-    attachment: { id: "no-attachment", ...noFile },
+    attachment: { id: "no-attachment", ...NO_FILE },
   }
 
   test("every filter combines with every other", () => {
@@ -504,7 +503,10 @@ describe("filters", () => {
     expect(groups(query(names))).toEqual({ people: ["all"] })
     for (const [name, { id }] of Object.entries(misses)) {
       const rest = names.filter((key) => key !== name)
-      expect(groups(query(rest)).people?.toSorted()).toEqual(["all", id])
+      expect([...(groups(query(rest)).people ?? [])].sort()).toEqual([
+        "all",
+        id,
+      ])
     }
   })
 

@@ -319,12 +319,12 @@ describe("POST /mail/archive", () => {
       "connector_paused",
       {
         id: "int_1",
-        tier: "never",
+        tier: "forbidden",
         state: "rejected",
         reason: "connector_disabled",
       },
     ],
-    ["gate_refused", { id: "int_1", tier: "never", state: "rejected" }],
+    ["gate_refused", { id: "int_1", tier: "forbidden", state: "rejected" }],
     ["gate_refused", new GateRequestError(422, "invalid_payload", "refused")],
   ])("answers %s when the gate says so", async (code, answer) => {
     store([{ id: "a", from: NEWS, inbox: "read" }])

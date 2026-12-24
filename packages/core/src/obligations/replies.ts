@@ -518,9 +518,7 @@ export async function syncReplyObligations(
   // created, and only a row whose mail is too old is retired. What a reply already stored
   // settles is still settled.
   const pending = sentPassPending(cfg.db)
-  const found = pending
-    ? []
-    : candidates(now, cfg, threads, senders, tracked)
+  const found = pending ? [] : candidates(now, cfg, threads, senders, tracked)
   const threadOf = new Map<string, Message[]>()
   for (const group of threads.values())
     for (const message of group)

@@ -203,7 +203,7 @@ describe("liveIntents", () => {
     expect([...live].map(([key, { id }]) => [key, id])).toEqual([
       ["quick", "int_quick"],
     ])
-    expect(asked.toSorted()).toEqual([
+    expect([...asked].sort()).toEqual([
       "int_down",
       "int_gone",
       "int_quick",
