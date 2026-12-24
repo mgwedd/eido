@@ -30,6 +30,36 @@ export async function dailyBudgetSpent(
   return today !== undefined && today.used >= today.limit
 }
 
+/** Connectors the gate reads from an app on this Mac over a socket, not over the internet. */
+const APPS_ON_THIS_MAC: ReadonlySet<string> = new Set(["proton-mail"])
+
+/**
+ * Whether a connector's last read failed before it left this Mac: no internet, or Proton Bridge not
+ * answering. No service counted it, so it is worth trying again as soon as the gate allows.
+ */
+export function failedOnThisMac(
+  record: GateConnectorHealth["connectors"][number]
+): boolean {
+  return (
+    record.lastError === "unreachable" ||
+    (record.lastError === "handshake_failed" &&
+      APPS_ON_THIS_MAC.has(record.name))
+  )
+}
+
+/** When the gate allows the next read of `name`, if its last one failed on this Mac. */
+export async function macRetryAt(
+  gate: ConnectorHealthReader,
+  name: string
+): Promise<number | undefined> {
+  const record = (await gate.getConnectorHealth()).find(
+    (connector) => connector.name === name
+  )
+  return record?.nextAttemptAt === undefined || !failedOnThisMac(record)
+    ? undefined
+    : Date.parse(record.nextAttemptAt)
+}
+
 export type HealthAwareSyncResult<T> =
   { status: "skipped" } | { status: "synced"; result: T }
 

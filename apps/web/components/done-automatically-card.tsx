@@ -6,7 +6,13 @@ import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { DoneAutomaticallySkeleton } from "@/components/skeletons"
 import { UndoControl } from "@/components/undo-control"
-import { entryTitle, formatDayTime, type AuditEntry } from "@/lib/activity"
+import { useThingsTodos } from "@/hooks/use-things-todos"
+import {
+  entryName,
+  entryTitle,
+  formatDayTime,
+  type AuditEntry,
+} from "@/lib/activity"
 import { selectDoneAutomatically } from "@/lib/today-done"
 
 export type DoneAutomaticallyState =
@@ -14,7 +20,12 @@ export type DoneAutomaticallyState =
   | { status: "error" }
   | { status: "ready"; entries: AuditEntry[] }
 
-/** The Done automatically card on Today: the latest automatic actions, each with its undo. */
+const NONE: AuditEntry[] = []
+
+/**
+ * The Done automatically card on Today: the latest automatic actions, each named by what it was
+ * about, with its undo.
+ */
 export function DoneAutomaticallyCard({
   state,
   onRetry,
@@ -28,7 +39,8 @@ export function DoneAutomaticallyCard({
   onSignedOut: () => void
 }) {
   const rows =
-    state.status === "ready" ? selectDoneAutomatically(state.entries) : []
+    state.status === "ready" ? selectDoneAutomatically(state.entries) : NONE
+  const todos = useThingsTodos(rows)
   return (
     <Card role="region" aria-labelledby="today-done-heading">
       <CardHeader>
@@ -40,7 +52,7 @@ export function DoneAutomaticallyCard({
             Done automatically
           </h2>
           <Link href="/activity" className="text-xs underline">
-            Audit log
+            Open Activity
           </Link>
         </div>
       </CardHeader>
@@ -70,30 +82,32 @@ export function DoneAutomaticallyCard({
         ) : null}
         {rows.length > 0 ? (
           <ul className="flex flex-col divide-y divide-border">
-            {rows.map((entry) => (
-              <li
-                key={entry.seq}
-                className="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0 last:pb-0"
-              >
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-sm font-medium">
-                    {entryTitle(entry)}
-                  </span>
-                  <time
-                    dateTime={entry.ts}
-                    className="text-xs text-muted-foreground"
-                  >
-                    {formatDayTime(entry.ts)}
-                  </time>
-                </div>
-                <UndoControl
-                  executionId={entry.target}
-                  projection={entry.undo}
-                  onSettled={onUndoSettled}
-                  onSignedOut={onSignedOut}
-                />
-              </li>
-            ))}
+            {rows.map((entry) => {
+              const name = entryName(entry, todos)
+              return (
+                <li
+                  key={entry.seq}
+                  className="flex items-center justify-between gap-2 py-3 first:pt-0 last:pb-0"
+                >
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="text-sm font-medium break-words">
+                      {name ?? entryTitle(entry)}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {name === undefined ? null : `${entryTitle(entry)} · `}
+                      <time dateTime={entry.ts}>{formatDayTime(entry.ts)}</time>
+                    </span>
+                  </div>
+                  <UndoControl
+                    executionId={entry.target}
+                    name={name ?? entryTitle(entry)}
+                    projection={entry.undo}
+                    onSettled={onUndoSettled}
+                    onSignedOut={onSignedOut}
+                  />
+                </li>
+              )
+            })}
           </ul>
         ) : null}
       </CardContent>

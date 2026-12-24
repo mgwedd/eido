@@ -3,6 +3,7 @@ import {
   validateCoreApiError,
   validateCoreApiProposalRequest,
   validateCoreApiProposalResponse,
+  validateGateProposeResult,
   type CoreApiProposalResponse,
 } from "@eido/schemas"
 
@@ -89,9 +90,120 @@ export async function requestProposals(
   }
 }
 
-/** "Proposed 1 action." / "Proposed 2 actions." */
-export function proposedMessage(count: number): string {
-  return `Proposed ${String(count)} ${count === 1 ? "action" : "actions"}.`
+/** The longest title a to-do intent holds (ThingsAddTodoIntent). */
+const TODO_TITLE_MAX = 500
+
+/**
+ * The owner's words as a to-do, with nothing read into them: the first line is the title and the
+ * rest are the notes. A first line too long for a title is cut there and kept whole in the notes.
+ */
+export function todoAsWritten(text: string): {
+  kind: "things.add_todo"
+  args: { title: string; notes?: string }
+} {
+  const written = text.trim()
+  const [first = "", ...rest] = written.split(/\r?\n/)
+  const title = first.trim()
+  const notes = title.length > TODO_TITLE_MAX ? written : rest.join("\n").trim()
+  return {
+    kind: "things.add_todo",
+    args: {
+      title: title.slice(0, TODO_TITLE_MAX),
+      ...(notes === "" ? {} : { notes }),
+    },
+  }
+}
+
+/**
+ * Proposes the owner's words as a Things to-do without the model, for when it gave no answer or
+ * could not use them. It goes the way the document actions go (core's POST /intents), where every
+ * proposal waits for the owner's approval.
+ */
+export async function proposeTodo(
+  text: string,
+  signal: AbortSignal
+): Promise<ProposeResult> {
+  const intent = todoAsWritten(text)
+  let response: Response
+  try {
+    response = await tracedFetch("/api/core/intents", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({ intent, origin: "reactive" }),
+      signal,
+    })
+  } catch {
+    return { status: "unreachable" }
+  }
+  if (response.status === 401) return { status: "unauthenticated" }
+  const body: unknown = await response.json().catch(() => null)
+  if (!response.ok) {
+    const error = validateCoreApiError(body)
+    return {
+      status:
+        UNREACHABLE_STATUSES.has(response.status) ||
+        (error.ok && error.value.error.code === "gate_unavailable")
+          ? "unreachable"
+          : "error",
+    }
+  }
+  const stored = validateGateProposeResult(body)
+  if (!stored.ok) return { status: "error" }
+  const { id, tier, state } = stored.value
+  return {
+    status: "answered",
+    response: {
+      status: "proposed",
+      intents: [
+        {
+          intentId: id,
+          kind: intent.kind,
+          title: intent.args.title,
+          tier,
+          state,
+          activityHref: `/activity?intent=${encodeURIComponent(id)}`,
+        },
+      ],
+    },
+  }
+}
+
+type ProposedIntent = CoreApiProposalResponse["intents"][number]
+
+/** What became of one proposal, in the owner's words, with the next step when there is one. */
+export function proposalOutcome({ state, reason }: ProposedIntent): string {
+  switch (state) {
+    case "executed":
+      return "Done"
+    case "pending":
+      return "Sent to the Queue for your approval"
+    case "failed":
+      return "It did not go through. Activity says why."
+    case "rejected":
+      return rejectionMessage(reason) ?? "Not allowed, so nothing was done."
+    case "proposed":
+    case "approved":
+      return "Started. Activity says when it is done."
+  }
+}
+
+/** "1 done · 2 sent to the Queue": what the request came to, before the list of it. It stays on
+ * screen while the owner decides below, so it says what happened, not what is still waiting. */
+export function proposedMessage(intents: readonly ProposedIntent[]): string {
+  const count = (...states: ProposedIntent["state"][]) =>
+    intents.filter((intent) => states.includes(intent.state)).length
+  const parts: [number, string][] = [
+    [count("executed"), "done"],
+    [count("proposed", "approved"), "started"],
+    [count("pending"), "sent to the Queue"],
+    [count("failed"), "did not go through"],
+    [count("rejected"), "not allowed"],
+  ]
+  return parts
+    .filter(([n]) => n > 0)
+    .map(([n, words]) => `${String(n)} ${words}`)
+    .join(" · ")
 }
 
 /** Shown on a rejected intent whose reason has words of its own; any other reason shows none. */

@@ -1,6 +1,7 @@
 import { validateIntent } from "@eido/schemas"
 import type { GateAuditActor } from "@eido/schemas"
 import { RESOLVED_HAPPENED, RESOLVED_NOT_HAPPENED } from "./resolve-unknown"
+import { SETTLED_REASONS, isSettledReason } from "./settled-reasons"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
   gmail: "Gmail",
@@ -115,6 +116,7 @@ export function describeTransition(
     case "rejected":
       if (reason === "edited") return "Replaced by your edit"
       if (yours) return "You rejected it"
+      if (isSettledReason(reason)) return SETTLED_REASONS[reason]
       return actor === "policy"
         ? "Not allowed by eido's rules"
         : "Stopped, because it no longer matched what was shown"

@@ -772,7 +772,7 @@ function ApprovalCard({
                     confirmData.value.raw
                   ) ? (
                   <span className="font-mono text-sm text-muted-foreground">
-                    (raw: &ldquo;{confirmData.value.raw}&rdquo;)
+                    (written &ldquo;{confirmData.value.raw}&rdquo;)
                   </span>
                 ) : null}
               </div>
@@ -820,13 +820,11 @@ function ApprovalCard({
               </TraceLine>
             ) : null}
 
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-muted-foreground">Confidence:</span>
-              <span>
-                {Math.round(confirmData.confidence * 100)}% (threshold{" "}
-                {Math.round(confirmData.threshold * 100)}%)
-              </span>
-            </div>
+            <p className="text-sm text-muted-foreground">
+              Eido is {Math.round(confirmData.confidence * 100)}% sure it read
+              this right. It asks when it is less than{" "}
+              {Math.round(confirmData.threshold * 100)}% sure.
+            </p>
 
             {confirmData.contextSources &&
             confirmData.contextSources.length > 0 ? (
@@ -1184,7 +1182,14 @@ function QueueView({ initialId }: { initialId?: string }) {
     // An approval whose write did not run says so instead of "Approved".
     const banner = queueBanner(execution)
     setNotRun(banner)
-    setMessage(banner ? null : { text, settled: true })
+    setMessage(
+      banner
+        ? null
+        : {
+            text: execution === "executed" ? "Approved and done" : text,
+            settled: true,
+          }
+    )
     remove(id)
     refreshCount()
     setSelectedId(nextAfter(id))

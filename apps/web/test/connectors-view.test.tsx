@@ -17,6 +17,7 @@ import {
   gmailNoEntity,
   gmailSynced,
   personalEntity,
+  macOfflineConnectors,
   protonMailOpen,
   protonNoEntity,
   rentalEntity,
@@ -109,6 +110,22 @@ test("reads the gate's connector settings and merges them into the catalog", asy
   expect(cardFor("Gmail")!.textContent).toContain("None scheduled")
 })
 
+test("an offline Mac is said once, and the connectors it stops give no reason of their own", async () => {
+  respond({ connectors: [...macOfflineConnectors, protonMailOpen] })
+  await render()
+  const said = container.textContent?.split("Your Mac is offline.").length
+  expect(said).toBe(2)
+  for (const title of ["Gmail", "SimpleFIN"]) {
+    const card = cardFor(title)!
+    expect(card.textContent).toContain("Paused")
+    expect(card.querySelector('[data-slot="connector-problem"]')).toBeNull()
+  }
+  // Bridge is an app on the Mac, so it keeps its own.
+  expect(cardFor("Proton Mail (Bridge)")!.textContent).toContain(
+    "Open Proton Mail Bridge on the Mac."
+  )
+})
+
 test("stopping Bridge shows Proton Mail and Proton Calendar paused, the others healthy", async () => {
   respond({ connectors: sharedBridgeOpen })
   await render()
@@ -119,9 +136,7 @@ test("stopping Bridge shows Proton Mail and Proton Calendar paused, the others h
   ]) {
     const card = cardFor(title)!
     expect(card.textContent).toContain("Paused")
-    expect(card.textContent).toContain(
-      "Check that Proton Bridge is running on the Mac."
-    )
+    expect(card.textContent).toContain("Open Proton Mail Bridge on the Mac.")
     expect(card.textContent).toContain("Failures3")
     expect(card.textContent).toContain("Last error: handshake_failed")
   }
@@ -263,15 +278,29 @@ test("the page has no controls other than setup links, Details, Retry and re-pin
   expect(
     [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"))
   ).toEqual([
+    "/admin/connectors#connector-proton-mail",
+    "/admin/connectors#connector-proton-mail",
     "/admin/connectors#connector-gmail",
     "/admin/connectors#connector-drive",
-    "/admin/connectors#connector-proton-mail",
-    "/admin/connectors#connector-proton-mail",
     "/admin/connectors#connector-simplefin",
     "/admin/connectors#connector-files",
     "/admin/connectors#connector-things",
     "/admin/connectors#connector-apple-eventkit",
   ])
+})
+
+test("a connector that needs the owner is the first card, since its alert does not say which", async () => {
+  respond({
+    connectors: [gmail, { ...driveDisabled, lastError: "auth_failed" }],
+  })
+  await render()
+  expect(cards()[0]?.querySelector("h2")?.textContent).toBe("Drive")
+  expect(cards()[1]?.querySelector("h2")?.textContent).toBe("Gmail")
+  respond({ connectors: [gmail] })
+  act(() => root.unmount())
+  root = createRoot(container)
+  await render()
+  expect(cards()[0]?.querySelector("h2")?.textContent).toBe("Gmail")
 })
 
 test("a gate error shows the error message with Retry", async () => {

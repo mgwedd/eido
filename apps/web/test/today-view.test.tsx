@@ -67,6 +67,36 @@ test("lists pending intents from the gate, oldest first, and counts them in the 
   ).toContain("2 items need you")
 })
 
+test("says how many more wait when the card does not show them all", async () => {
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      ...pendingIntents[0],
+      id: `i-${String(i)}`,
+    }))
+  let intents = many(7)
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) =>
+      Promise.resolve(
+        toUrlString(url).includes("/api/gate/approvals")
+          ? Response.json({ intents })
+          : new Response(null, { status: 404 })
+      )
+    )
+  )
+  const card = () =>
+    container.querySelector('[aria-labelledby="needs-you-heading"]')
+  const more = () => card()?.querySelector('a[href="/queue"]')?.textContent
+  await render()
+  expect(card()?.querySelectorAll("li")).toHaveLength(5)
+  expect(more()).toBe("2 more in the Queue")
+  act(() => root.unmount())
+  root = createRoot(container)
+  intents = many(5)
+  await render()
+  expect(more()).toBeUndefined()
+})
+
 test("changes that did not go through are one row to the Did not run section, counted once", async () => {
   const at = new Date(Date.now() - 60_000).toISOString()
   const items = [
@@ -256,7 +286,7 @@ test("renders confirm.field row with title, confidence subtitle, blue Confirm ch
     origin: "proactive",
     createdAt: "2026-10-18T08:00:00.000Z",
     title: "Confirm Total: CHF 1,200.00",
-    subtitle: "Extracted from a scan · confidence 0.71",
+    subtitle: "Read from a scan · 71% sure",
   } as const
   const fetchMock = vi.fn<typeof fetch>((url) => {
     const urlStr = toUrlString(url)
@@ -272,7 +302,7 @@ test("renders confirm.field row with title, confidence subtitle, blue Confirm ch
   )
   expect(row).not.toBeNull()
   expect(row?.textContent).toContain("Confirm Total: CHF 1,200.00")
-  expect(row?.textContent).toContain("Extracted from a scan · confidence 0.71")
+  expect(row?.textContent).toContain("Read from a scan · 71% sure")
   expect(row?.textContent).toContain("Confirm")
   const reviewLink = row?.querySelector(
     'a[href="/queue?intent=intent-confirm-1"]'

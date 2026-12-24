@@ -1,4 +1,5 @@
 import { displayName } from "@/lib/connectors"
+import type { ThingsTodos } from "@/lib/queue/todos"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   gateAuditActionLabel,
@@ -68,6 +69,20 @@ export function entryConnector(entry: AuditEntry): string | null {
 /** What a row says happened: the gate's own sentence when it sent one, else the action's label. */
 export function entryTitle(entry: AuditEntry): string {
   return entry.description ?? formatAction(entry.action)
+}
+
+/**
+ * Which to-do, reminder or event a row is about: its own title, else what Things calls the to-do.
+ * Undefined for a row about anything else, mail included.
+ */
+export function entryName(
+  entry: AuditEntry,
+  todos: ThingsTodos
+): string | undefined {
+  if (entry.title !== undefined) return entry.title
+  return entry.thingsTodoId === undefined
+    ? undefined
+    : todos.get(entry.thingsTodoId)?.title || undefined
 }
 
 export const ACTOR_LABEL = { you: "you", auto: "auto", gate: "gate" } as const

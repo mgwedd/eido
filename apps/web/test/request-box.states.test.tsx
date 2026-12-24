@@ -34,6 +34,7 @@ function render(state: RequestState) {
       onText={() => {}}
       onSubmit={() => {}}
       onChoose={() => {}}
+      onKeepAsTodo={() => {}}
     />
   )
 }
@@ -53,7 +54,7 @@ describeStates("Request box designed states", [
     state: "proposed two actions",
     render: () => render(done({ status: "answered", response: proposedTwo })),
     role: "status",
-    message: "Proposed 2 actions.",
+    message: "1 done · 1 sent to the Queue",
   },
   {
     state: "the local model is down, as Ask says it",
@@ -73,14 +74,14 @@ describeStates("Request box designed states", [
     state: "proposed one action",
     render: () => render(done({ status: "answered", response: proposedOne })),
     role: "status",
-    message: "Proposed 1 action.",
+    message: "1 sent to the Queue",
   },
   {
     state: "proposed one action, its row",
     render: () => render(done({ status: "answered", response: proposedOne })),
     role: "status",
     selector: "li",
-    message: "approvalEmail · Sendpending · waiting in Queue belowActivity",
+    message: "Email · SendSent to the Queue for your approvalActivity",
   },
   {
     state: "needs a mail connector",
@@ -126,7 +127,7 @@ describeStates("Request box designed states", [
     role: "status",
     selector: "li",
     message:
-      "approvalEmail · SendrejectedEido couldn't tell which mail connector to use for this email.Activity",
+      "Email · SendEido couldn't tell which mail connector to use for this email.Activity",
   },
   {
     state: "empty",

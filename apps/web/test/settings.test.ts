@@ -144,7 +144,7 @@ describe("labels", () => {
   test("tiers and reasons", () => {
     expect(TIER_LABELS.approval).toBe("Needs approval")
     expect(reasonLabel(undefined)).toBeNull()
-    expect(reasonLabel("connector_disabled")).toBe("Its connector is disabled.")
+    expect(reasonLabel("connector_disabled")).toBe("Its connector is off.")
     expect(reasonLabel("something_new")).toBe("something_new")
   })
   test("chain summary and reason", () => {

@@ -154,6 +154,7 @@ describe("POST /proposals with the Apple connector configured", () => {
         {
           intentId: "int_1",
           kind: "apple.reminder_create",
+          title: "Call Cleo",
           tier: "approval",
           state: "pending",
           activityHref: "/activity?intent=int_1",

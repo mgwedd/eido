@@ -50,11 +50,6 @@ const permissions: GatePermissionList = {
   forbiddenKinds: ["file.delete"],
 }
 
-const permissionsNoForbidden: GatePermissionList = {
-  tiers: [{ kind: "email.send", tier: "approval", default: "approval" }],
-  forbiddenKinds: [],
-}
-
 const chainOk: GateAuditChainStatus = { ok: true, rows: 42 }
 const chainOneRow: GateAuditChainStatus = { ok: true, rows: 1 }
 const chainBroken: GateAuditChainStatus = {
@@ -89,6 +84,5 @@ export {
   deviceKey,
   chainOneRow,
   permissions,
-  permissionsNoForbidden,
   revokedPasskey,
 }

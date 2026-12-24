@@ -11,7 +11,7 @@ import {
   signIn,
   undoHandler,
 } from "../phone-undo-harness"
-import { MAIL_OPS, manifest, sample, setup } from "../test-fixtures"
+import { MAIL_OPS, THINGS_OPS, manifest, sample, setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { auditPageSql } from "./pages"
 
@@ -21,8 +21,8 @@ afterEach(() => {
   s = undefined
 })
 
-async function phone() {
-  s = setup([manifest("gmail", MAIL_OPS)])
+async function phone(others: ReturnType<typeof manifest>[] = []) {
+  s = setup([manifest("gmail", MAIL_OPS), ...others])
   const fixture = s
   const handler = undoHandler(fixture, () =>
     Promise.resolve({ ok: false, code: "unused" })
@@ -282,5 +282,29 @@ describe("what a row says", () => {
       "Asked for your approval",
       "Suggested a change",
     ])
+  })
+
+  it("names the owner's own to-do on every step about it, and never names mail", async () => {
+    const f = await phone([manifest("things", THINGS_OPS)])
+    const suggest = (intent: Intent): string => {
+      const stored = propose(f.db, f.policy, { intent, origin: "reactive" })
+      if (!stored.ok) throw new Error(stored.code)
+      return stored.intentId
+    }
+    const added = suggest({
+      kind: "things.add_todo",
+      args: { title: "Buy stamps", notes: "Two sheets" },
+    })
+    const mail = suggest(sample("email.send"))
+    const { entries } = await f.page("view=actions")
+    const about = (target: string) =>
+      entries.filter((entry) => entry.target === target)
+    expect(about(added).map((entry) => entry.title)).toEqual([
+      "Buy stamps",
+      "Buy stamps",
+    ])
+    expect(JSON.stringify(entries)).not.toContain("Two sheets")
+    expect(about(mail)).toHaveLength(2)
+    for (const entry of about(mail)) expect(entry.title).toBeUndefined()
   })
 })

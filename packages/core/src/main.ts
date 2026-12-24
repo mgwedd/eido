@@ -30,6 +30,7 @@ import {
 } from "./connectors/files/scheduled"
 import { createSimpleFinClient } from "./connectors/simplefin/client"
 import {
+  SIMPLEFIN_CONNECTOR,
   SIMPLEFIN_TICK_INTERVAL_MS,
   simplefinPlaneConfig,
 } from "./connectors/simplefin/config"
@@ -133,7 +134,9 @@ import type { GmailConfig } from "./connectors/gmail/config"
 import {
   dailyRequests,
   healthAwareSyncRunner,
+  macRetryAt,
 } from "./connectors/health-aware-sync"
+import { startSyncTimer } from "./connectors/sync-timer"
 import {
   createConnectorHealthLogger,
   withHealthChangeLog,
@@ -1183,26 +1186,6 @@ export const FIRST_ENTITY_RETRY_INTERVAL_MS = 60_000
 /** How often core asks which Proton Drive folders are signed; each is listed far less often. */
 const PROTON_DRIVE_TICK_INTERVAL_MS = 5 * 60_000
 
-/** Runs `sync` now and every `intervalMs`, unref'd, and tracks the run in flight. */
-function startSyncTimer(
-  sync: () => Promise<void>,
-  intervalMs: number
-): { stop: () => void; inFlight: () => Promise<void> | undefined } {
-  let current: Promise<void> | undefined
-  const run = (): void => {
-    const started = sync()
-    current = started
-    const clear = (): void => {
-      if (current === started) current = undefined
-    }
-    void started.then(clear, clear)
-  }
-  const timer = setInterval(run, intervalMs)
-  timer.unref()
-  run()
-  return { stop: () => clearInterval(timer), inFlight: () => current }
-}
-
 function gmailParser(
   dataDir: string | undefined,
   parserSocket: string | undefined
@@ -1769,7 +1752,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         }),
       log,
     })
-    gmailTimer = startSyncTimer(sync, GMAIL_SYNC_INTERVAL_MS)
+    gmailTimer = startSyncTimer(sync, GMAIL_SYNC_INTERVAL_MS, () =>
+      macRetryAt(syncGate, GMAIL_CONNECTOR)
+    )
   }
   let protonTimer: ReturnType<typeof startSyncTimer> | undefined
   if (config.api.protonUsername !== undefined) {
@@ -1791,7 +1776,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       syncStatus: syncStatus.recorder,
       log,
     })
-    protonTimer = startSyncTimer(sync, PROTON_SYNC_INTERVAL_MS)
+    protonTimer = startSyncTimer(sync, PROTON_SYNC_INTERVAL_MS, () =>
+      macRetryAt(syncGate, PROTON_HEALTH_NAME)
+    )
   }
   let appleCalendarTimer: ReturnType<typeof startSyncTimer> | undefined
   let apple: DataPlane["apple"]
@@ -1885,7 +1872,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   const simplefinTimer =
     simplefin === undefined
       ? undefined
-      : startSyncTimer(simplefin.sync, SIMPLEFIN_TICK_INTERVAL_MS)
+      : startSyncTimer(simplefin.sync, SIMPLEFIN_TICK_INTERVAL_MS, () =>
+          macRetryAt(syncGate, SIMPLEFIN_CONNECTOR)
+        )
   const fileTimer = config.filesSync
     ? startSyncTimer(
         createScheduledFiles({ files, onIngested, log }),

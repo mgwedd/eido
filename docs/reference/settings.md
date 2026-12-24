@@ -413,7 +413,7 @@ The daily request budget per Google connector (ADR 0014 Google).
 - Default: 5000 when unset. A connector manifest's `requestsPerDay` wins over it.
 - Values: a positive integer.
 - Change: shell environment only; restart.
-- Risk: medium. The count lives in the gate's control database, survives restarts, and counts failures and retries. A 429, 5xx or rate-limit 403 backs the connector off, honouring `Retry-After` up to one hour; `invalid_grant` disables the connector with `auth_failed`.
+- Risk: medium. The count lives in the gate's control database, survives restarts, and counts failures and retries, but not a read that never connected (no internet). A 429, 5xx or rate-limit 403 backs the connector off, honouring `Retry-After` up to one hour; `invalid_grant` disables the connector with `auth_failed`.
 
 ### `EIDO_GATE_EGRESS_PORT`
 
@@ -1137,7 +1137,7 @@ A read-only list of enrolled passkeys, shown by short fingerprint. Passkeys are 
 
 ### Assistant behaviour
 
-A read-only table of every kind of action and its tier: automatic, needs your approval, or forbidden. Only the Mac changes tiers, through a signed control change (`docs/gate-signed-control-changes.md`).
+What Eido may do by itself. First the way to Claude access, where you choose what Claude can see and suggest and which of its changes run without asking. Then a read-only list of every kind of action: runs without asking, needs approval, or not allowed, with the reason. Only the Mac changes tiers, through a signed control change (`docs/gate-signed-control-changes.md`).
 
 ### Data
 
