@@ -125,13 +125,16 @@ const IS_UNREAD = `+t.sha256 IN (SELECT d.sha256 FROM mail_inbox_state s
   CROSS JOIN mail_message_mailboxes m ON m.sha256 = d.sha256 AND m.mailbox_id = s.mailbox_id
   WHERE s.unread = 1)`
 
-/** Known to have left the inbox: each of its mailboxes was read back to its day, and has it not. */
+/**
+ * Known to have left the inbox: each of its mailboxes was read back to its day after core stored the
+ * message, and has it not. A message stored since that read is in no state yet, so nothing is known.
+ */
 export const LEFT_INBOX = `(${UNREAD} IS NULL
   AND EXISTS (SELECT 1 FROM mail_message_mailboxes m WHERE m.sha256 = t.sha256)
   AND NOT EXISTS (SELECT 1 FROM mail_message_mailboxes m WHERE m.sha256 = t.sha256
     AND NOT EXISTS (SELECT 1 FROM mail_inbox_reads r
       WHERE r.source = d.source AND r.mailbox_id = m.mailbox_id
-        AND t.occurred_at >= r.since)))`
+        AND t.occurred_at >= r.since AND d.ingested_at < r.read_at)))`
 
 export const HAS_ATTACHMENT =
   "EXISTS (SELECT 1 FROM document_text a WHERE a.attachment_of = d.source_ref)"

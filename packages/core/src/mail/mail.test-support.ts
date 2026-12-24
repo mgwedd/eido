@@ -98,16 +98,17 @@ export function letters(
       )
 }
 
-/** Says that the inbox of a mailbox was read back to a day. */
+/** Says that the inbox of a mailbox was read back to a day; by default after the mail was stored. */
 export function inboxRead(
   db: DatabaseSync,
   mailbox = ME,
   source = "gmail",
-  since = "2029-01-01"
+  since = "2029-01-01",
+  readAt = NOW.toISOString()
 ): void {
   db.prepare(
     "INSERT INTO mail_inbox_reads (source, mailbox_id, since, read_at) VALUES (?, ?, ?, ?)"
-  ).run(source, mailbox, since, NOW.toISOString())
+  ).run(source, mailbox, since, readAt)
 }
 
 /** An open owed reply on a letter; returns the obligation's id. */

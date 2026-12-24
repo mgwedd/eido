@@ -63,7 +63,7 @@ For a text conversation `body` is required, and becomes one `messages.send` that
 - People and sender groups are made from the newest 500 matching messages. `truncated` says that there were more.
 - `q` finds words in the subject, the body, the sender's name or address and the names of attachments.
 - `unread` is null when core does not know the state, which is not the same as read. `accounts[].unreadKnown` says for which mailboxes the filter can work.
-- Mail known to have left the inbox is not in `people`, `others` or `notImportant` unless a search or a day asks for it.
+- Mail known to have left the inbox is not in `people`, `others` or `notImportant` unless a search or a day asks for it. Mail stored since the last read of the inbox has no known state, so it is listed.
 
 `GET /mail/count` returns the number of threads that need a reply. `GET /mail/thread?doc=` returns the newest 100 messages of a thread or conversation, oldest first.
 

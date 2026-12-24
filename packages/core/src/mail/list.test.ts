@@ -291,6 +291,13 @@ describe("the inbox", () => {
     ])
   })
 
+  test("mail stored after the last read is not known to have left", () => {
+    store({ id: "new", from: ADA }, { id: "news", from: NEWS, bulk: true })
+    inboxRead(db, ME, "gmail", "2029-01-01", "2020-01-01T00:00:00.000Z")
+    expect(groups()).toEqual({ people: ["new"], others: ["news"] })
+    expect(list().people).toMatchObject([{ unread: null }])
+  })
+
   test("a thread is unread when any received mail is, and read only when that is known", () => {
     store(
       { id: "a-1", from: ADA, thread: "a", day: "2030-02-20", inbox: "unread" },
