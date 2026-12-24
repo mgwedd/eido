@@ -20,6 +20,7 @@ const FIX = "pnpm stack:doctor --fix"
 const PANES: Record<MacPane, string> = {
   automation: "Privacy & Security > Automation",
   calendars: "Privacy & Security > Calendars",
+  contacts: "Privacy & Security > Contacts",
   reminders: "Privacy & Security > Reminders",
   "full-disk-access": "Privacy & Security > Full Disk Access",
   "login-items": "General > Login Items & Extensions",

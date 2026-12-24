@@ -19,6 +19,7 @@ export type SetupGroup =
 export type MacPane =
   | "automation"
   | "calendars"
+  | "contacts"
   | "reminders"
   | "full-disk-access"
   | "login-items"

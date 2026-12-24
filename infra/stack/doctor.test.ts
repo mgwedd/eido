@@ -172,6 +172,16 @@ describe("stepLine", () => {
       "On this Mac, System Settings > Privacy & Security > Full Disk Access: turn on eido-messages-reader"
     )
     expect(
+      stepLine({
+        kind: "mac",
+        label: "Open Contacts",
+        pane: "contacts",
+        where: "eido-messages-reader",
+      })
+    ).toBe(
+      "On this Mac, System Settings > Privacy & Security > Contacts: turn on eido-messages-reader"
+    )
+    expect(
       stepLine({ kind: "link", label: "Get it", url: "https://example.com" })
     ).toBe("Get it: https://example.com")
   })

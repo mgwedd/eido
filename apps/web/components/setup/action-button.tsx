@@ -23,6 +23,7 @@ const PRIVACY = "Privacy & Security"
 const PANE: Record<Of<"mac">["pane"], readonly string[]> = {
   automation: [PRIVACY, "Automation"],
   calendars: [PRIVACY, "Calendars"],
+  contacts: [PRIVACY, "Contacts"],
   reminders: [PRIVACY, "Reminders"],
   "full-disk-access": [PRIVACY, "Full Disk Access"],
   "login-items": ["General", "Login Items & Extensions"],
