@@ -343,6 +343,25 @@ test("an update that went back is told on this page, and marked as seen once sho
   expect(card.button("Look for updates")).toBeDefined()
 })
 
+test("a version eido went back from comes back only when it is asked for", async () => {
+  const table: Table = {
+    "/update": json(
+      update({ wentBackFrom: NEWER, lookedAt: "2026-12-24T08:00:00.000Z" })
+    ),
+  }
+  table["/update/again"] = () => {
+    table["/update"] = json(offered())
+    return new Response("{}", { status: 200 })
+  }
+  const gate = await open(table)
+  expect(status()).toBe("The newest eido did not work on this Mac")
+  expect(card.text()).toContain("eido went back from version bbbbbbb")
+  expect(card.button("Install with passkey")).toBeUndefined()
+  await card.press("Try it again")
+  expect(gate.posted("/update/again")).toEqual([{}])
+  expect(card.button("Install with passkey")).toBeDefined()
+})
+
 test("a signed update that never starts gives the offer back", async () => {
   vi.useFakeTimers()
   stubPasskey(() => Promise.resolve(new FakeCredential()))

@@ -4601,6 +4601,10 @@ describe("phoneHandler: admin routes (#659)", () => {
       setLoginItem: answer("setLoginItem", { enabled: true }),
       update: answer("update", { daily: false, looking: false }),
       lookForUpdate: answer("lookForUpdate", { daily: false, looking: false }),
+      offerUpdateAgain: answer("offerUpdateAgain", {
+        daily: false,
+        looking: false,
+      }),
       updateSeen: answer("updateSeen", { daily: false, looking: false }),
       startUpdate: answer("startUpdate", { daily: false, looking: false }),
       setup: answer("setup", SETUP),

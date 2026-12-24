@@ -33,6 +33,7 @@ const WHY = {
   database_failed: "The new version could not read eido's data.",
   did_not_answer: "The new version started and did not answer.",
   disk_full: "The disk was full.",
+  stopped: "It was stopped.",
   unknown: "eido does not know why.",
 } as const satisfies Record<NonNullable<Last["why"]>, string>
 

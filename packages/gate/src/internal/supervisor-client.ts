@@ -74,6 +74,8 @@ export type SupervisorClient = {
   update: () => Promise<StackUpdate>
   /** Resolves on 202 while the supervisor asks GitHub; `update` has the answer. */
   lookForUpdate: () => Promise<StackUpdate>
+  /** The owner asks for the version eido went back from: it is offered once more. */
+  offerUpdateAgain: () => Promise<StackUpdate>
   /** The owner has seen how the last update ended. */
   updateSeen: () => Promise<StackUpdate>
   /** Resolves on 202 once the supervisor has checked the owner's signature itself and begun. */
@@ -277,6 +279,13 @@ export function createSupervisorClient(
       check(
         await call(resolved, "POST", "/update/look", {}),
         202,
+        validateStackUpdate,
+        "StackUpdate"
+      ),
+    offerUpdateAgain: async () =>
+      check(
+        await call(resolved, "POST", "/update/again", {}),
+        200,
         validateStackUpdate,
         "StackUpdate"
       ),

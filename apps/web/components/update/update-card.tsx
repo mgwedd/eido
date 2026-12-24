@@ -27,6 +27,7 @@ import { thingHref, type ThingProps } from "@/lib/setup/thing"
 import {
   approveUpdate,
   lookForUpdate,
+  offerAgain,
   type ApproveOutcome,
   type UpdateLast,
   type UpdateNews,
@@ -289,6 +290,11 @@ function standing(update: StackUpdate): { mark: Mark; text: string } | null {
   if (update.looking) return { mark: "busy", text: "Looking for updates…" }
   if (update.lookProblem !== undefined)
     return { mark: "off", text: LOOK_PROBLEM[update.lookProblem] }
+  if (update.wentBackFrom !== undefined)
+    return {
+      mark: "so",
+      text: "The newest eido did not work on this Mac",
+    }
   return update.lookedAt === undefined
     ? null
     : { mark: "so", text: "eido is up to date" }
@@ -326,6 +332,7 @@ function Standing({
   size,
   quiet,
   onLook,
+  onAgain,
   onSigned,
   onStale,
 }: {
@@ -334,12 +341,15 @@ function Standing({
   /** Something above already says how eido stands. */
   quiet: boolean
   onLook: () => Promise<string | null>
+  onAgain: () => Promise<string | null>
   onSigned: () => void
   /** What is on screen may not be so any more: ask the Mac again. */
   onStale: () => void
 }) {
-  const { offer, blocked } = update
-  const [busy, setBusy] = React.useState<"looking" | "signing" | null>(null)
+  const { offer, blocked, wentBackFrom } = update
+  const [busy, setBusy] = React.useState<
+    "looking" | "again" | "signing" | null
+  >(null)
   const [line, setLine] = React.useState<{
     role: "status" | "alert"
     text: string
@@ -351,10 +361,13 @@ function Standing({
   const now = standing(update)
   const looking = busy === "looking" || update.looking
 
-  async function look() {
-    setBusy("looking")
+  async function ask(
+    as: "looking" | "again",
+    request: () => Promise<string | null>
+  ) {
+    setBusy(as)
     setLine(null)
-    const refused = await onLook()
+    const refused = await request()
     setBusy(null)
     if (refused !== null) setLine({ role: "alert", text: refused })
   }
@@ -375,7 +388,7 @@ function Standing({
     <Button
       variant={primary ? "default" : "outline"}
       disabled={looking || busy !== null}
-      onClick={() => void look()}
+      onClick={() => void ask("looking", onLook)}
       className="h-11 self-start px-4"
     >
       {looking
@@ -399,6 +412,22 @@ function Standing({
         <>
           {blocked === undefined ? null : (
             <BlockedNote blocked={blocked} onAsked={onStale} />
+          )}
+          {wentBackFrom === undefined ? null : (
+            <div data-region="went-back" className="flex flex-col gap-3">
+              <p className="text-sm text-muted-foreground">
+                eido went back from version {shortVersion(wentBackFrom)}, so it
+                is not offered again by itself. A newer one will be.
+              </p>
+              <Button
+                variant="outline"
+                disabled={looking || busy !== null}
+                onClick={() => void ask("again", onAgain)}
+                className="h-11 self-start px-4"
+              >
+                Try it again
+              </Button>
+            </div>
           )}
           {lookButton(update.lookedAt === undefined && !quiet)}
         </>
@@ -482,6 +511,11 @@ export default function UpdateCard({ size }: ThingProps) {
             quiet={ending !== undefined}
             onLook={async () => {
               const refused = refusalLine(await lookForUpdate())
+              refresh()
+              return refused
+            }}
+            onAgain={async () => {
+              const refused = refusalLine(await offerAgain())
               refresh()
               return refused
             }}

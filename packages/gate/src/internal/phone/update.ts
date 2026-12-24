@@ -65,6 +65,10 @@ export const updateRoute = (state: PhoneState): Promise<Reply> =>
 export const lookForUpdateRoute = (state: PhoneState): Promise<Reply> =>
   relay(state, 202, (supervisor) => supervisor.lookForUpdate())
 
+/** `POST /update/again`: offers the version eido went back from once more, because the owner asks. */
+export const offerUpdateAgainRoute = (state: PhoneState): Promise<Reply> =>
+  relay(state, 200, (supervisor) => supervisor.offerUpdateAgain())
+
 /** `POST /update/seen`: the owner has seen how the last update ended. */
 export const updateSeenRoute = (state: PhoneState): Promise<Reply> =>
   relay(state, 200, (supervisor) => supervisor.updateSeen())
