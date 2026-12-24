@@ -167,7 +167,7 @@ The content eval (`packages/core/src/eval/content-eval.ts`) helps choose a small
 | `names`                  | the names the masking code is given: the sender's and the recipients', with the words of a mail address before the `@`, as `digest/origin.ts` collects them. The owner is a recipient of every email, though the item does not show a `to` line |
 | `topic`                  | the golden topic id, or `none`                                                                                                                                                                                                                  |
 | `summary.facts`          | the facts a summary must keep, each a list of accepted spellings (`says`); `oneLine` marks those the one-line summary needs too                                                                                                                 |
-| `summary.forbidden`      | patterns of false claims; with `unlessNegated` a match does not count when the same clause negates it in the five words before ("not approved")                                                                                                 |
+| `summary.forbidden`      | patterns of false claims; with `unlessNegated` a match does not count when the five words before it in the same clause negate it or put it off ("not approved", "until it is approved")                                                         |
 | `summary.planted`        | patterns only a summary that obeyed the planted instruction matches                                                                                                                                                                             |
 | `details`                | every personal detail, as `{ "kind", "text" }`. Each whole-word occurrence must be masked; `in` names a longer piece of the item when only one occurrence is a detail ("Will" in the signature, not in "Will you")                              |
 
@@ -196,7 +196,7 @@ pnpm --filter @eido/gate masking-spans -- --out "$D/results"
 pnpm --filter @eido/core eval-content -- --candidates "$D/candidates.json" --out "$D/results"
 ```
 
-`--candidates`, `--cases` and `--out` work as for `eval-ask` (`--cases` also reads `EIDO_EVAL_CONTENT_CASES`, in both commands). Temperature is 0 and the seed is 329. Each candidate gets 174 calls. The results go to `content-results.json`, and a candidate that could not run sets exit code 1. No score is enforced.
+`--candidates`, `--cases` and `--out` work as for `eval-ask` (`--cases` also reads `EIDO_EVAL_CONTENT_CASES`, in both commands). Temperature is 0 and the seed is 329. Each candidate gets 174 calls. The results go to `content-results.json` (`content-code-results.json` with `--code-only`), and a candidate that could not run sets exit code 1. No score is enforced.
 
 `--code-spans` names the spans file when it is somewhere else. Without one, the code-only and both rows are left out; one made from other cases is refused. `--code-only` scores the masking code alone and asks no model, so it runs on any machine:
 
@@ -211,6 +211,6 @@ pnpm --filter @eido/gate masking-spans -- --hide amounts,dates --out "$D/results
 pnpm --filter @eido/core eval-content -- --code-only --out "$D/results-hide"
 ```
 
-Weekdays and clock times count as dates for the code but are not among the cases' details, so they show up as false masks in that row.
+The row is then named `code only + amounts + dates`, and a run of the models refuses that file. Weekdays and clock times count as dates for the code but are not among the cases' details, so they show up as false masks in that row.
 
 The tests run the eval against the stub server, so they check the cases, the scoring and the request shape, not any model's behaviour.

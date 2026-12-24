@@ -76,6 +76,7 @@ describe("writeMaskingSpans", () => {
     expect(file).toBe(join(dir, CODE_SPANS_FILE))
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
       cases: createHash("sha256").update(readFileSync(cases)).digest("hex"),
+      hide: [],
       spans: {
         one: [
           { part: "from", start: 0, end: 10, label: "PERSON" },

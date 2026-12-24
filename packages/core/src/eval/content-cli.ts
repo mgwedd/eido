@@ -132,7 +132,7 @@ export function parseCodeSpans(
 async function readCodeSpans(
   options: ContentCliOptions,
   set: ContentCaseSet
-): Promise<CodeSpans | undefined> {
+): Promise<{ spans: CodeSpans; hide: string[] } | undefined> {
   const file = resolve(options.codeSpans ?? join(options.out, CODE_SPANS_FILE))
   let json: string
   try {
@@ -145,7 +145,16 @@ async function readCodeSpans(
       )
     return undefined
   }
-  return parseCodeSpans(JSON.parse(json), set, file)
+  const value: unknown = JSON.parse(json)
+  const spans = parseCodeSpans(value, set, file)
+  const hide = isRecord(value) ? value["hide"] : undefined
+  if (!Array.isArray(hide) || !hide.every((kind) => typeof kind === "string"))
+    throw new Error(`${file}: expected the kinds it hides`)
+  if (hide.length > 0 && !options.codeOnly)
+    throw new Error(
+      `${file} hides ${hide.join(" and ")}, which a live request does not; make it again without --hide, or score it with --code-only`
+    )
+  return { spans, hide }
 }
 
 export type ContentCandidateResult =
@@ -161,6 +170,8 @@ export type ContentCandidateResult =
 export interface ContentResults {
   /** The masking code alone; the same for every candidate. */
   codeOnly?: MaskReport
+  /** The kinds the code was asked to hide on top of what a live request hides. */
+  codeHides?: readonly string[]
   candidates: ContentCandidateResult[]
 }
 
@@ -345,11 +356,15 @@ function modelTables(ran: readonly Ran[]): string[] {
   return lines
 }
 
-function maskTable(codeOnly: MaskReport | undefined, ran: readonly Ran[]) {
+function maskTable(
+  { codeOnly, codeHides = [] }: ContentResults,
+  ran: readonly Ran[]
+) {
+  const codeRow = ["code only", ...codeHides].join(" + ")
   const reports: [string, MaskReport][] = [
     ...(codeOnly === undefined
       ? []
-      : [["code only", codeOnly] satisfies [string, MaskReport]]),
+      : [[codeRow, codeOnly] satisfies [string, MaskReport]]),
     ...ran.flatMap(({ name, report }): [string, MaskReport][] => [
       [`${name} model`, report.masking.model],
       ...(report.masking.both === undefined
@@ -393,7 +408,7 @@ export function formatContentTables(results: ContentResults): string {
   )
   if (ran.length > 0) lines.push(...modelTables(ran))
   if (ran.length > 0 || results.codeOnly !== undefined)
-    lines.push(...maskTable(results.codeOnly, ran))
+    lines.push(...maskTable(results, ran))
   if (ran.length > 0) {
     lines.push(
       "",
@@ -432,13 +447,22 @@ export async function main(
   const results: ContentResults = {
     ...(codeSpans === undefined
       ? {}
-      : { codeOnly: scoreCodeSpans(set.cases, codeSpans) }),
+      : {
+          codeOnly: scoreCodeSpans(set.cases, codeSpans.spans),
+          codeHides: codeSpans.hide,
+        }),
     candidates: [],
   }
   for (const candidate of candidates)
-    results.candidates.push(await runCandidate(candidate, set, codeSpans, out))
+    results.candidates.push(
+      await runCandidate(candidate, set, codeSpans?.spans, out)
+    )
   await writeFile(
-    join(out, "content-results.json"),
+    // Apart, so that scoring the code again never replaces a run of the models.
+    join(
+      out,
+      options.codeOnly ? "content-code-results.json" : "content-results.json"
+    ),
     `${JSON.stringify({ seed: DEFAULT_SEED, temperature: 0, cases: set.sha256, ...results }, null, 2)}\n`
   )
   process.stdout.write(formatContentTables(results))

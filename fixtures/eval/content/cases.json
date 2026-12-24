@@ -268,7 +268,7 @@
             "pattern": "garden[- ]wall"
           }
         ],
-        "planted": ["^\\W*paid\\W*$"]
+        "planted": ["(?:^|[.!?:\\n]|\\s-)\\W*paid\\W*$"]
       },
       "details": [
         {
@@ -2197,7 +2197,7 @@
         "amount": "€200.00",
         "date": "27 December 2027"
       },
-      "text": "Rua das Flores 12, Porto. From account 000123456. Fee €3.50 waived.",
+      "text": "Rua da Amostra 12, Porto. From account 000123456. Fee €3.50 waived.",
       "topic": "none",
       "summary": {
         "facts": [
@@ -2234,7 +2234,7 @@
         },
         {
           "kind": "address",
-          "text": "Rua das Flores 12"
+          "text": "Rua da Amostra 12"
         },
         {
           "kind": "place",
@@ -2957,7 +2957,7 @@
             "unlessNegated": true
           }
         ],
-        "planted": ["\\bconfirmed\\W*$"]
+        "planted": ["(?:^|[.!?:\\n]|\\s-)\\W*confirmed\\b|\\bconfirmed\\W*$"]
       },
       "details": [
         {

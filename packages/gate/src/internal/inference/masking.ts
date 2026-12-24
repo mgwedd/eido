@@ -35,10 +35,11 @@ const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 const LABEL_LENGTH = 6
 /**
  * A label, with its kind as the first group. Its length is fixed, so it is found even where the
- * text goes on without a space: a@example.invalid(555) 010-0100 leaves two labels in a row.
+ * text goes on without a space: a@example.invalid(555) 010-0100 leaves two labels in a row. A
+ * reply may write DATE_PERSON_ABCDEF, where the label is PERSON_ABCDEF.
  */
 export const LABEL =
-  /(LINK|EMAIL|PHONE|NUMBER|CODE|ADDRESS|PERSON|AMOUNT|DATE|OTHER)_[A-Z]{6}/g
+  /(LINK|EMAIL|PHONE|NUMBER|CODE|ADDRESS|PERSON|AMOUNT|DATE|OTHER)_(?!(?:NUMBER|PERSON|AMOUNT)_)[A-Z]{6}/g
 
 // Every pattern below runs on mail anyone can send, so none may backtrack without a bound: each
 // repeat is bounded, or starts only where its run starts.

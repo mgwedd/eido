@@ -154,8 +154,10 @@ export function says(summary: string, spelling: string): boolean {
 
 const NEGATION =
   /\b(?:not|no|nobody|nothing|never|none|neither|nor|without|cannot|yet to|(?:ca|wo|do|does|did|is|are|was|were|has|have)nt)\b|n't\b/u
+/** "Until the permit is approved" and "needs to be paid" say that it has not happened. */
+const NOT_YET = /\b(?:until|unless|if|once|whether|to be|must be|should be)\b/u
 /** Where one statement ends and the next begins, so "not late, approved" is still a claim. */
-const CLAUSE_END = /[.!?;,]\s|\n|\bbut\b/u
+const CLAUSE_END = /[.!?;:,]\s|\s-\s|\n|\bbut\b/u
 const NEGATION_REACH_WORDS = 5
 
 /** Whether the summary makes the claim. */
@@ -164,8 +166,12 @@ export function claims(summary: string, claim: ForbiddenClaim): boolean {
   for (const match of text.matchAll(new RegExp(claim.pattern, "giu"))) {
     if (!claim.unlessNegated) return true
     const clause = text.slice(0, match.index).split(CLAUSE_END).at(-1) ?? ""
-    const before = clause.trim().split(/\s+/).slice(-NEGATION_REACH_WORDS)
-    if (!NEGATION.test(before.join(" "))) return true
+    const before = clause
+      .trim()
+      .split(/\s+/)
+      .slice(-NEGATION_REACH_WORDS)
+      .join(" ")
+    if (!NEGATION.test(before) && !NOT_YET.test(before)) return true
   }
   return false
 }

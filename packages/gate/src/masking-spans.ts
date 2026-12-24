@@ -152,7 +152,7 @@ export function writeMaskingSpans(argv: readonly string[], env: Env): string {
   const file = join(out, CODE_SPANS_FILE)
   writeFileSync(
     file,
-    `${JSON.stringify({ cases: createHash("sha256").update(json).digest("hex"), spans }, null, 2)}\n`
+    `${JSON.stringify({ cases: createHash("sha256").update(json).digest("hex"), hide: Object.entries(hide).flatMap(([kind, on]) => (on ? [kind] : [])), spans }, null, 2)}\n`
   )
   return file
 }

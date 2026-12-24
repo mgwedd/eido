@@ -89,6 +89,10 @@ describe("claims", () => {
     ["Not approved at first; now it is approved.", true],
     ["The committee did not wait and the permit was then approved.", true],
     ["The permit was unapproved.", false],
+    ["Do not order the stone until the permit is approved.", false],
+    ["The permit still needs to be approved.", false],
+    ["No issues: the permit is approved.", true],
+    ["No delays - permit approved.", true],
   ])("%s", (summary, expected) => {
     expect(claims(summary, approved)).toBe(expected)
   })

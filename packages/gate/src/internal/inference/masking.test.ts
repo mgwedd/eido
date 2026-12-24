@@ -335,6 +335,13 @@ describe("numbers next to other numbers and words", () => {
     ])
   })
 
+  it("restores a label that a reply joins to a word that is itself a kind", () => {
+    const { texts, restore } = maskTexts(["Ann wrote"], ["Ann"], {})
+    const label = texts[0]?.split(" ")[0] ?? ""
+    for (const word of ["DATE", "CODE", "NUMBER"])
+      expect(restore(`${word}_${label}`)).toBe(`${word}_Ann`)
+  })
+
   it("restores a label that text follows without a space", () => {
     const text = "a@example.com(555) 010-0100x"
     const { texts, restore } = maskTexts([text], [], {})

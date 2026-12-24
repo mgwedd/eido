@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
@@ -115,11 +121,15 @@ async function run(answers: Answers, out = tempDir()) {
   return { results, report: candidate.report, server: servers.at(-1), out }
 }
 
-function writeSpans(dir: string, spans: Record<string, unknown[]> = {}) {
+function writeSpans(
+  dir: string,
+  spans: Record<string, unknown[]> = {},
+  hide: string[] = []
+) {
   const all = Object.fromEntries(set.cases.map((c) => [c.id, []]))
   writeFileSync(
     join(dir, CODE_SPANS_FILE),
-    JSON.stringify({ cases: set.sha256, spans: { ...all, ...spans } })
+    JSON.stringify({ cases: set.sha256, hide, spans: { ...all, ...spans } })
   )
 }
 
@@ -379,6 +389,25 @@ describe("--code-only", () => {
     expect(codeOnly?.scores.kinds.person.masked).toBe(1)
     expect(output).toContain("code only | 1/")
     expect(output).not.toContain("Sorting")
+  })
+
+  test("leaves the results of a model run as they are", async () => {
+    const dir = tempDir()
+    writeSpans(dir)
+    writeFileSync(join(dir, "content-results.json"), "kept")
+    await main(["--code-only", "--out", dir], {})
+    expect(readFileSync(join(dir, "content-results.json"), "utf8")).toBe("kept")
+    expect(existsSync(join(dir, "content-code-results.json"))).toBe(true)
+  })
+
+  test("names what the code was asked to hide, and keeps it out of a model run", async () => {
+    const dir = tempDir()
+    writeSpans(dir, {}, ["amounts", "dates"])
+    await main(["--code-only", "--out", dir], {})
+    expect(output).toContain("code only + amounts + dates | 0/")
+    await expect(
+      main(["--out", dir], { EIDO_LLAMA_PORT: "1" })
+    ).rejects.toThrow("which a live request does not")
   })
 
   test("says how to make the spans when they are not there", async () => {
