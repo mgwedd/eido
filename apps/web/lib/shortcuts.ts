@@ -20,8 +20,7 @@ export const GO_KEYS: readonly {
   key === undefined ? [] : [{ key, kind, label: title }]
 )
 
-/** The legend shown by `?`: only shortcuts that work. */
-export const LEGEND: readonly LegendGroup[] = [
+const LEGEND: readonly LegendGroup[] = [
   {
     title: "Open",
     items: [
@@ -63,6 +62,11 @@ export const LEGEND: readonly LegendGroup[] = [
     ],
   },
 ]
+
+/** The legend that `?` and the settings card show: only shortcuts that work. */
+export function legendGroups(): readonly LegendGroup[] {
+  return LEGEND
+}
 
 /** A field the user types into: a key there is text, never a shortcut. */
 export function isTypingTarget(target: EventTarget | null): boolean {

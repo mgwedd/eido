@@ -5,7 +5,7 @@ import {
   isInteractiveTarget,
   isShortcutEvent,
   isTypingTarget,
-  LEGEND,
+  legendGroups,
 } from "../lib/shortcuts"
 
 afterEach(() => {
@@ -114,7 +114,9 @@ describe("the key map", () => {
   })
 
   test("the legend lists the approval keys that are built, edit included", () => {
-    const waiting = LEGEND.find((group) => group.title === "Waiting for you")
+    const waiting = legendGroups().find(
+      (group) => group.title === "Waiting for you"
+    )
     expect(waiting?.items.map((item) => item.keys.join(" "))).toEqual([
       "j",
       "k",
@@ -129,7 +131,7 @@ describe("the key map", () => {
 })
 
 test("the legend lists the theme key under Anywhere", () => {
-  const anywhere = LEGEND.find((group) => group.title === "Anywhere")
+  const anywhere = legendGroups().find((group) => group.title === "Anywhere")
   expect(
     anywhere?.items.map((item) => `${item.keys.join(" ")}: ${item.label}`)
   ).toEqual([
@@ -143,7 +145,9 @@ test("the legend lists the theme key under Anywhere", () => {
 })
 
 test("the legend lists the Replies you owe keys", () => {
-  const replies = LEGEND.find((group) => group.title === "Replies you owe")
+  const replies = legendGroups().find(
+    (group) => group.title === "Replies you owe"
+  )
   expect(
     replies?.items.map((item) => `${item.keys.join(" ")}: ${item.label}`)
   ).toEqual([

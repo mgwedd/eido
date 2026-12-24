@@ -15,7 +15,7 @@ import {
   GO_KEYS,
   GO_TIMEOUT_MS,
   isShortcutEvent,
-  LEGEND,
+  legendGroups,
 } from "@/lib/shortcuts"
 import type { ThingKind } from "@/lib/things"
 
@@ -53,7 +53,7 @@ function ShortcutsLegend({
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 sm:grid-cols-2">
-          {LEGEND.map((group) => (
+          {legendGroups().map((group) => (
             <section key={group.title} aria-label={group.title}>
               <h3 className="mb-2 text-xs font-semibold text-muted-foreground uppercase">
                 {group.title}
