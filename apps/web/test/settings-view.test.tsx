@@ -20,6 +20,7 @@ import {
   chainOk,
   revokedPasskey,
 } from "./fixtures/settings"
+import { accessRules, accessView } from "./fixtures/access"
 import { signedRoots } from "./fixtures/file-roots"
 import { accountList, checking, household } from "./fixtures/simplefin-accounts"
 
@@ -248,6 +249,19 @@ test("the access row leads to the one page that says who gets what", async () =>
     ["Edit Proton Drive", "/settings/drive"],
   ])
   expect(section?.textContent).toContain("What Claude and Eido may see and do")
+})
+
+test("the access row is marked while new defaults wait for an answer", async () => {
+  const rules = accessRules({ dial: 0, groups: [], lines: [] })
+  gate({
+    ...healthy,
+    "/api/gate/access": ok(accessView({ rules, chosen: false, review: true })),
+  })
+  await render()
+  const mark = [...container.querySelectorAll("a")].find(
+    (link) => link.textContent === "New defaults to answer"
+  )
+  expect(mark?.getAttribute("href")).toBe("/settings/access?review=1")
 })
 
 test("security shows the chain result, including a broken chain", async () => {

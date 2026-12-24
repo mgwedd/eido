@@ -15,6 +15,7 @@ import {
   ItemContent,
   ItemTitle,
 } from "@eido/ui/components/item"
+import { AccessReviewLine } from "@/components/access-review-line"
 import { AlertsStoppedLine } from "@/components/alerts-stopped-line"
 import { NeedsYouSkeleton } from "@/components/skeletons"
 import {
@@ -70,6 +71,8 @@ type NeedsYouState =
   | {
       status: "ready"
       intents: PendingIntent[]
+      /** How many wait in all; more than are listed when the gate cuts the list. */
+      waiting?: number
       /** Changes that did not go through and need the owner; null when that could not be read. */
       notRun: NotRunItem[] | null
     }
@@ -91,6 +94,7 @@ async function loadPending(signal: AbortSignal): Promise<NeedsYouState> {
       ? {
           status: "ready",
           intents: parsed.value.intents,
+          waiting: parsed.value.total ?? parsed.value.intents.length,
           notRun:
             notRun.status === "ready"
               ? needsOwner(notRun.items, new Date())
@@ -362,11 +366,16 @@ function useEntityFilter() {
   return { activeEntity, setEntity }
 }
 
-/** Every waiting proposal, and one for all the changes that did not go through: they are one stop. */
+/** How many changes wait, listed or not. */
+const waitingCount = (
+  state: Extract<NeedsYouState, { status: "ready" }>
+): number => Math.max(state.waiting ?? 0, state.intents.length)
+
+/** Every waiting change, and one for all the changes that did not go through: they are one stop. */
 function needsYouCount(state: NeedsYouState): number {
   if (state.status !== "ready") return 0
   return (
-    state.intents.length +
+    waitingCount(state) +
     (state.notRun !== null && state.notRun.length > 0 ? 1 : 0)
   )
 }
@@ -406,7 +415,7 @@ function NeedsYouCard({
 }) {
   const shown = state.status === "ready" ? selectNeedsYou(state.intents) : []
   const hidden =
-    state.status === "ready" ? state.intents.length - shown.length : 0
+    state.status === "ready" ? waitingCount(state) - shown.length : 0
   const total = needsYouCount(state)
   const notRun = state.status === "ready" ? state.notRun : []
   const nothing = shown.length === 0 && notRun !== null && notRun.length === 0
@@ -620,6 +629,7 @@ function TodayView() {
             />
             <ConnectorNoticeLine state={connectorsState} now={loadedAt} />
             <AlertsStoppedLine />
+            <AccessReviewLine />
             <PasswordNoticeOnToday />
           </div>
           <div className="order-3">

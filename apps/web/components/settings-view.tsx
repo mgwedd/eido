@@ -32,6 +32,7 @@ import {
   SimpleFinRowsSkeleton,
 } from "@/components/skeletons"
 import { TooltipProvider } from "@eido/ui/components/tooltip"
+import { AccessReviewMark } from "@/components/access-review-line"
 import { AdminProvider } from "@/components/admin-step-up"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InfoTip } from "@/components/info-tip"
@@ -452,15 +453,16 @@ function AccessSection() {
         title="Who gets what"
         description="What Claude and Eido may see and do"
         href="/settings/access"
+        mark={<AccessReviewMark />}
       />
       <SignedPageRow
         title="Proton Pass"
-        description="Model API keys eido reads from your Proton Pass"
+        description="Model API keys Eido reads from your Proton Pass"
         href="/settings/pass"
       />
       <SignedPageRow
         title="Proton Drive"
-        description="Shared folders eido may read and search"
+        description="Shared folders Eido may read and search"
         href="/settings/drive"
       />
     </Section>
@@ -472,16 +474,20 @@ function SignedPageRow({
   title,
   description,
   href,
+  mark,
 }: {
   title: string
   description: string
   href: string
+  /** Something about it that waits for the owner. */
+  mark?: React.ReactNode
 }) {
   return (
     <div className="flex min-h-11 items-center justify-between gap-3">
       <span className="flex min-w-0 flex-col">
         <span className="text-sm">{title}</span>
         <span className="text-xs text-muted-foreground">{description}</span>
+        {mark}
       </span>
       <Link
         href={href}
@@ -537,7 +543,7 @@ function DataSection({
     <Section
       id="data"
       title="Data"
-      tip="Encrypted backups run on the Mac. The gate checks snapshot freshness; a backup older than 36 hours is marked stale."
+      tip="Encrypted backups run on the Mac. Eido checks how old the newest one is; a backup older than 36 hours is marked stale."
     >
       {load.status === "ready" ? (
         <div className="flex items-center justify-between gap-3">
@@ -927,7 +933,7 @@ function SecuritySection({ load }: { load: SettingsData["chain"] }) {
     <Section
       id="security"
       title="Security"
-      tip="The audit log links every row to the one before it. The gate checks the chain; a broken link means the log was changed."
+      tip="The audit log links every row to the one before it. Eido checks the chain; a broken link means the log was changed."
     >
       {load.status === "ready" ? (
         <div className="flex flex-col gap-1">
@@ -1024,7 +1030,7 @@ function SettingsBody({
         <AppearanceSection key="appearance" />
         <NotificationsSection key="notifications" device={pushDevice} />
         <SettingsSectionSkeleton section="passkeys" />
-        <AccessSection />
+        <AccessSection key="access" />
         <SettingsSectionSkeleton section="data" />
         <SimpleFinAccountsSection key="simplefin" />
         <SettingsSectionSkeleton section="security" />
@@ -1042,7 +1048,7 @@ function SettingsBody({
         recovery={state.recovery}
         now={now}
       />
-      <AccessSection />
+      <AccessSection key="access" />
       <DataSection load={state.backup} fileRoots={state.fileRoots} />
       <SimpleFinAccountsSection key="simplefin" />
       <SecuritySection load={state.chain} />
