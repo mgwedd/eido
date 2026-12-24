@@ -1,23 +1,25 @@
 "use client"
 
-import { Circle, CircleCheck, CircleDashed, RefreshCw } from "lucide-react"
 import * as React from "react"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
-import { cn } from "@eido/ui/lib/utils"
-import { CommandBlock, TOUCH, type AskState } from "@/components/messages-parts"
+import { InfoTip } from "@/components/info-tip"
+import { CommandBlock, type AskState } from "@/components/messages-parts"
+import type { ThingSize } from "@/components/things/context"
+import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { onConnectionsChanged } from "@/lib/connections"
 import {
   askForNames,
+  chats,
   checkSending,
   loadMessagesSetup,
   nextAction,
   readyText,
-  setupSteps,
+  type BroughtStep,
   type SetupAction,
   type SetupLoad,
-  type SetupStep,
 } from "@/lib/messages-setup"
 
 export type SetupState =
@@ -32,7 +34,10 @@ type SetupHandlers = {
   onAgain: () => void
 }
 
-/** Reads the setup, and again when the owner comes back from the Mac's settings. */
+/**
+ * Reads the setup, again when the owner comes back from the Mac's settings, and again when who
+ * eido reads was signed.
+ */
 export function useMessagesSetup(): {
   state: SetupState
   ask: AskState
@@ -65,7 +70,7 @@ export function useMessagesSetup(): {
   React.useEffect(() => {
     void loadMessagesSetup().then((load) =>
       take(load, () =>
-        // A read behind steps already on screen leaves them there.
+        // A read behind a step already on screen leaves it there.
         setState((current) =>
           current.status === "ready" ? current : { status: "failed" }
         )
@@ -74,6 +79,7 @@ export function useMessagesSetup(): {
   }, [attempt, take])
   const read = React.useCallback(() => setAttempt((n) => n + 1), [])
   useRefreshOnReturn(read, { paused: ask === "asking" })
+  React.useEffect(() => onConnectionsChanged(read), [read])
 
   const press = (request: () => Promise<SetupLoad>) => () => {
     setAsk("asking")
@@ -88,18 +94,11 @@ export function useMessagesSetup(): {
   }
 }
 
-const ICONS = {
-  done: <CircleCheck aria-hidden className="size-4 text-status-ok" />,
-  open: <Circle aria-hidden className="size-4 text-status-warn" />,
-  left: <CircleDashed aria-hidden className="size-4 text-muted-foreground" />,
-} as const
-
 /** The control of the next step. While the Mac waits for an answer it says so and cannot be pressed. */
 function ActionControl({
   control,
   ask,
   onChoose,
-  onSkipNames,
   onNames,
   onSending,
   onAgain,
@@ -107,13 +106,12 @@ function ActionControl({
   control: SetupAction["control"]
   ask: AskState
   onChoose: () => void
-  onSkipNames: () => void
 } & SetupHandlers) {
   const busy = ask === "asking"
   const press = (label: string, waiting: string, onClick: () => void) => (
     <Button
       type="button"
-      className={TOUCH}
+      className="min-h-11"
       disabled={busy}
       aria-busy={busy}
       onClick={onClick}
@@ -124,12 +122,12 @@ function ActionControl({
   switch (control.kind) {
     case "command":
       return (
-        <div className="flex flex-col items-start gap-2">
+        <>
           <div className="w-full">
             <CommandBlock command={control.command} />
           </div>
           {press("Check again", "Checking…", onAgain)}
-        </div>
+        </>
       )
     case "again":
       return press("Check again", "Checking…", onAgain)
@@ -138,68 +136,93 @@ function ActionControl({
     case "sending":
       return press("Check sending", "Answer on the Mac…", onSending)
     case "names":
-      return (
-        <div className="flex flex-wrap gap-2">
-          {press("Show names", "Answer on the Mac…", onNames)}
-          <Button
-            type="button"
-            variant="ghost"
-            className={TOUCH}
-            disabled={busy}
-            onClick={onSkipNames}
-          >
-            Not now
-          </Button>
-        </div>
-      )
+      return press("Show names", "Answer on the Mac…", onNames)
   }
 }
 
-function StepLine({
-  step,
-  current,
-  children,
+/** The one step that is missing: what it is and how it stands, what to do, and the button for it. */
+function NextStep({
+  action,
+  onSkipNames,
+  ...control
 }: {
-  step: SetupStep
-  current: boolean
-  children?: React.ReactNode
-}) {
+  action: SetupAction
+  ask: AskState
+  onChoose: () => void
+  onSkipNames: () => void
+} & SetupHandlers) {
   return (
-    <li
-      aria-current={current ? "step" : undefined}
-      className="flex flex-col gap-2 py-2"
-    >
-      <span className="flex items-center gap-2 text-sm">
-        {ICONS[step.state]}
-        <span className={cn("min-w-0 flex-1", current && "font-medium")}>
-          {step.label}
-        </span>
-        <span className="text-right text-muted-foreground">{step.detail}</span>
+    <div className="flex items-start gap-3 py-2">
+      <span className="flex h-6 items-center">
+        <Dot mark={action.mark} />
       </span>
-      {children}
-    </li>
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex items-center gap-2">
+          <p className="flex min-w-0 flex-1 items-center gap-1.5 font-medium">
+            {action.label}
+            {action.step === "reader" ? (
+              <InfoTip label="What the Messages reader is">
+                A small program on the Mac that looks texts up for eido. It
+                cannot send, change or delete anything.
+              </InfoTip>
+            ) : null}
+          </p>
+          <span className="text-right text-sm text-muted-foreground">
+            {action.detail}
+          </span>
+        </div>
+        <p role="status" data-region="messages-setup" className="text-sm">
+          {action.text}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <ActionControl control={action.control} {...control} />
+          {action.step === "names" ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="min-h-11"
+              disabled={control.ask === "asking"}
+              onClick={onSkipNames}
+            >
+              Not now
+            </Button>
+          ) : null}
+        </div>
+        {control.ask === "failed" ? (
+          <p role="alert" className="text-sm text-destructive">
+            That did not go through. Try again.
+          </p>
+        ) : null}
+      </div>
+    </div>
   )
 }
 
 /**
- * What texts need, in order, with one thing to do for the first that is missing. When nothing is
- * missing it is one line.
+ * Texts in one card: the one step that is still missing, and who eido reads once someone is
+ * chosen. When nothing is missing it is one line.
  */
 export function MessagesSetup({
   state,
   ask,
+  brought,
+  size,
   onChoose,
   ...handlers
 }: {
   state: SetupState
   ask: AskState
+  /** The step the owner came for; it is shown first while it is missing. */
+  brought?: BroughtStep | undefined
+  /** At full size whom eido reads stands under it, so it has no line here. */
+  size: ThingSize
   onChoose: () => void
 } & SetupHandlers) {
   const [namesSkipped, setNamesSkipped] = React.useState(false)
   if (state.status === "loading")
     return (
       <div role="status" aria-label="Checking texts" aria-busy="true">
-        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-12 w-full" />
       </div>
     )
   if (state.status === "failed")
@@ -211,77 +234,56 @@ export function MessagesSetup({
         <Button
           type="button"
           variant="outline"
-          className={TOUCH}
+          className="min-h-11"
           disabled={ask === "asking"}
           aria-busy={ask === "asking"}
           onClick={handlers.onAgain}
         >
-          <RefreshCw aria-hidden />
           Try again
         </Button>
       </div>
     )
   const { setup } = state
-  const next = nextAction(setup, namesSkipped)
-  const change = (
-    <Button
-      type="button"
-      variant="outline"
-      className={TOUCH}
-      onClick={onChoose}
-    >
-      Change who
-    </Button>
-  )
-  if (next === undefined)
-    return (
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        {ICONS.done}
-        <p
-          role="status"
-          data-region="messages-setup"
-          className="min-w-0 flex-1 basis-40"
-        >
-          {readyText(setup)}
-        </p>
-        {change}
-      </div>
-    )
+  const next = nextAction(setup, namesSkipped, brought)
+  const chosen = setup.open !== null && setup.open > 0
   return (
-    <div className="flex flex-col gap-2">
-      <ol aria-label="What texts need" className="flex flex-col divide-y">
-        {setupSteps(setup).map((step) => (
-          <StepLine key={step.id} step={step} current={step.id === next.step}>
-            {step.id === next.step ? (
-              <div className="flex flex-col items-start gap-2 pl-6">
-                <p
-                  role="status"
-                  data-region="messages-setup"
-                  className="text-sm"
-                >
-                  {next.text}
-                </p>
-                <div className="w-full">
-                  <ActionControl
-                    control={next.control}
-                    ask={ask}
-                    onChoose={onChoose}
-                    onSkipNames={() => setNamesSkipped(true)}
-                    {...handlers}
-                  />
-                </div>
-                {ask === "failed" ? (
-                  <p role="alert" className="text-sm text-destructive">
-                    That did not go through. Try again.
-                  </p>
-                ) : null}
-              </div>
-            ) : step.id === "people" && step.state === "done" ? (
-              <div className="pl-6">{change}</div>
-            ) : null}
-          </StepLine>
-        ))}
-      </ol>
-    </div>
+    <ThingRows>
+      {next === undefined ? null : (
+        <li>
+          <NextStep
+            action={next}
+            ask={ask}
+            onChoose={onChoose}
+            onSkipNames={() => setNamesSkipped(true)}
+            {...handlers}
+          />
+        </li>
+      )}
+      {chosen && size === "card" ? (
+        <li>
+          <ThingRow
+            mark={<Dot mark="so" />}
+            title={
+              next === undefined ? (
+                <span role="status" data-region="messages-setup">
+                  {readyText(setup)}
+                </span>
+              ) : (
+                chats(setup.open ?? 0)
+              )
+            }
+          >
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11"
+              onClick={onChoose}
+            >
+              Change who
+            </Button>
+          </ThingRow>
+        </li>
+      ) : null}
+    </ThingRows>
   )
 }

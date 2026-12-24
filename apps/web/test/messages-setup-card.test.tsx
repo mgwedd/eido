@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { GateMessagesSetup } from "@eido/schemas"
 import { MessagesSetup, useMessagesSetup } from "../components/messages-setup"
+import { connectionsChanged } from "@/lib/connections"
+import type { BroughtStep } from "@/lib/messages-setup"
 import { setup } from "./fixtures/messages"
 import { describeStates } from "./render-states"
 
@@ -25,6 +27,7 @@ const pure =
     <MessagesSetup
       state={{ status: "ready", setup: setup(over) }}
       ask={ask}
+      size="card"
       onChoose={noop}
       onNames={noop}
       onSending={noop}
@@ -32,9 +35,16 @@ const pure =
     />
   )
 
-/** The card wired to the gate, as the Connectors page and a chat card use it. */
-function Wired() {
-  return <MessagesSetup {...useMessagesSetup()} onChoose={choose} />
+/** The card wired to the gate. */
+function Wired({ brought }: { brought?: BroughtStep }) {
+  return (
+    <MessagesSetup
+      {...useMessagesSetup()}
+      size="card"
+      brought={brought}
+      onChoose={choose}
+    />
+  )
 }
 
 describeStates("Messages setup", [
@@ -57,21 +67,21 @@ describeStates("Messages setup", [
     render: pure({ reader: "not_installed" }),
     role: "status",
     selector: LINE,
-    message: "Run this on the Mac, in the Eido folder:",
+    message: "Run this on the Mac, in the eido folder:",
   },
   {
     state: "reader stopped",
     render: pure({ reader: "not_running" }),
     role: "status",
     selector: LINE,
-    message: "Start it again: run this on the Mac, in the Eido folder.",
+    message: "Run this on the Mac, in the eido folder:",
   },
   {
     state: "reader outdated",
     render: pure({ reader: "outdated" }),
     role: "status",
     selector: LINE,
-    message: "Update it: run this on the Mac, in the Eido folder.",
+    message: "Run this on the Mac, in the eido folder:",
   },
   {
     state: "macOS changed the database",
@@ -79,14 +89,14 @@ describeStates("Messages setup", [
     role: "status",
     selector: LINE,
     message:
-      "macOS changed how Messages keeps texts. Eido reads them again after an Eido update.",
+      "macOS changed how Messages keeps texts. They are read again after an eido update.",
   },
   {
     state: "reader failed",
     render: pure({ reader: "failed" }),
     role: "status",
     selector: LINE,
-    message: "The reader did not give a usable answer.",
+    message: "It did not give a usable answer.",
   },
   {
     state: "Full Disk Access missing",
@@ -101,35 +111,35 @@ describeStates("Messages setup", [
     render: pure({ connector: "off" }),
     role: "status",
     selector: LINE,
-    message: "Turn it on: run this on the Mac, in the Eido folder.",
+    message: "Run this on the Mac, in the eido folder:",
   },
   {
     state: "names not asked for",
     render: pure({ contacts: "not_asked", open: 0 }),
     role: "status",
     selector: LINE,
-    message: "The Mac will ask whether Eido may see the names in Contacts.",
+    message: "The Mac will ask whether eido may see the names in Contacts.",
   },
   {
     state: "nobody chosen",
     render: pure({ open: 0 }),
     role: "status",
     selector: LINE,
-    message: "Eido reads no texts until you choose who.",
+    message: "eido reads no texts until you choose who.",
   },
   {
     state: "choice unreadable",
     render: pure({ open: null }),
     role: "status",
     selector: LINE,
-    message: "Eido could not read your choice.",
+    message: "eido could not read your choice.",
   },
   {
     state: "sending not checked",
     render: pure({ sending: "not_checked" }),
     role: "status",
     selector: LINE,
-    message: "The Mac will ask to let Eido control Messages. Nothing is sent.",
+    message: "The Mac will ask to let eido control Messages. Nothing is sent.",
   },
   {
     state: "sending not allowed",
@@ -137,7 +147,7 @@ describeStates("Messages setup", [
     role: "status",
     selector: LINE,
     message:
-      "On the Mac, open System Settings › Privacy & Security › Automation and turn on Messages under “node”, the program that runs Eido.",
+      "On the Mac, open System Settings › Privacy & Security › Automation and turn on Messages under “node”, the program that runs eido.",
   },
   {
     state: "no account in Messages",
@@ -198,7 +208,10 @@ describe("using the card", () => {
   const line = () => container.querySelector(LINE)?.textContent
 
   /** Answers each address in turn from its list; the last answer repeats. */
-  async function render(answers: Record<string, (() => Response)[]>) {
+  async function render(
+    answers: Record<string, (() => Response)[]>,
+    brought?: BroughtStep
+  ) {
     const calls: string[] = []
     vi.stubGlobal(
       "fetch",
@@ -212,7 +225,7 @@ describe("using the card", () => {
       })
     )
     await act(async () => {
-      root.render(<Wired />)
+      root.render(<Wired brought={brought} />)
       await settle()
     })
     return calls
@@ -231,10 +244,8 @@ describe("using the card", () => {
     expect(container.querySelector("code")?.textContent).toBe(
       "pnpm install:messages-reader"
     )
-    expect(
-      container.querySelector('[aria-current="step"]')?.textContent
-    ).toContain("Reader on the Mac")
-    expect(names()).toEqual(["Copy", "Check again"])
+    expect(container.textContent).toContain("Messages readerNot installed")
+    expect(names()).toEqual(["", "Copy", "Check again"])
     await press("Check again")
     expect(names()).toEqual(["Show names", "Not now"])
     await press("Show names")
@@ -251,7 +262,7 @@ describe("using the card", () => {
   test("Not now goes past the names", async () => {
     await render({ [READ]: [say({ contacts: "not_asked", open: 0 })] })
     await press("Not now")
-    expect(line()).toBe("Eido reads no texts until you choose who.")
+    expect(line()).toBe("eido reads no texts until you choose who.")
   })
 
   test("Check sending waits for the Mac, then shows the result", async () => {
@@ -283,7 +294,56 @@ describe("using the card", () => {
     expect(line()).toBe("3 chats open · sends over iMessage and SMS")
   })
 
-  test("a check that fails leaves the steps on screen", async () => {
+  test("shows one step and, once someone is chosen, how many are open", async () => {
+    await render({
+      [READ]: [say({ sending: "no_account", contacts: "not_asked", open: 1 })],
+    })
+    expect(
+      [...container.querySelectorAll("li")].map((item) => item.textContent)
+    ).toEqual([
+      "SendingNo accountOn the Mac, open Messages and sign in under Settings › iMessage.Check sending",
+      "1 chat openChange who",
+    ])
+    expect(
+      [...container.querySelectorAll("[data-mark]")].map((dot) =>
+        dot.getAttribute("data-mark")
+      )
+    ).toEqual(["stopped", "so"])
+  })
+
+  test("the step the owner came for goes first, runs only on a press, then the rest follows", async () => {
+    const missing = { open: 0, sending: "not_checked" } as const
+    const calls = await render(
+      {
+        [READ]: [say(missing)],
+        [`${READ}/sending`]: [say({ open: 0 })],
+      },
+      "sending"
+    )
+    expect(calls).toEqual([`GET ${READ}`])
+    await press("Check sending")
+    expect(calls).toEqual([`GET ${READ}`, `POST ${READ}/sending`])
+    expect(names()).toEqual(["Choose who"])
+  })
+
+  test("names the owner came for can be left, also where macOS refused them", async () => {
+    await render({ [READ]: [say({ contacts: "denied" })] }, "names")
+    expect(line()).toContain("Privacy & Security › Contacts")
+    expect(names()).toEqual(["Check again", "Not now", "Change who"])
+    await press("Not now")
+    expect(line()).toBe("3 chats open · sends over iMessage and SMS")
+  })
+
+  test("a choice confirmed on another card is counted here", async () => {
+    await render({ [READ]: [say({ open: 3 }), say({ open: 1 })] })
+    await act(async () => {
+      connectionsChanged()
+      await settle()
+    })
+    expect(line()).toBe("1 chat open · sends over iMessage and SMS")
+  })
+
+  test("a check that fails leaves the step on screen", async () => {
     await render({
       [READ]: [
         say({ reader: "no_disk_access" }),
@@ -294,7 +354,7 @@ describe("using the card", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "That did not go through. Try again."
     )
-    expect(line()).toContain("Full Disk Access")
+    expect(line()).toContain("Privacy & Security › Full Disk Access")
   })
 
   test("an expired session sends the owner to unlock", async () => {
@@ -302,8 +362,8 @@ describe("using the card", () => {
     vi.stubGlobal("location", {
       ...window.location,
       replace,
-      pathname: "/admin/connectors",
-      search: "",
+      pathname: "/",
+      search: "?open=messages",
     })
     await render({ [READ]: [() => Response.json({}, { status: 401 })] })
     expect(String(replace.mock.calls[0]?.[0])).toContain("/unlock")
