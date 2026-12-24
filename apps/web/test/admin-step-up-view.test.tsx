@@ -118,6 +118,29 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it("a provider inside another shares its step-up and shows no prompt of its own", async () => {
+  const fetchMock = stubGate(null)
+  await act(async () => {
+    root.render(
+      <AdminProvider>
+        <p>outer</p>
+        <AdminProvider>
+          <Probe />
+        </AdminProvider>
+      </AdminProvider>
+    )
+  })
+  await settle()
+  expect(
+    fetchMock.mock.calls.filter(([url]) => url === "/api/gate/auth/step-up")
+  ).toHaveLength(1)
+  await act(async () => {
+    void admin().elevated("Use qwen", vi.fn())
+  })
+  expect(document.body.querySelectorAll("form")).toHaveLength(1)
+  await click("Cancel")
+})
+
 describe("AdminProvider elevated", () => {
   it("runs at once while the session is stepped up", async () => {
     stubGate(FUTURE)
