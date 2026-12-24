@@ -6,9 +6,12 @@ import { QueueEditForm } from "../components/queue-edit-sheet"
 import { buildEditedIntent } from "../lib/queue/edit"
 import {
   APPLE_TARGETS,
+  EMAIL_PAYLOAD,
   EVENT_PAYLOAD,
   FILE_FOLDERS,
+  GMAIL_ACCOUNT,
   MOVE_PAYLOAD,
+  PROTON_ACCOUNT,
   REMINDER_PAYLOAD,
 } from "./fixtures/edit-choices"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
@@ -236,8 +239,51 @@ describe("Folder picker", () => {
   )
 })
 
+describe("From picker", () => {
+  const settings = {
+    "/api/gate/connector-settings": {
+      connectors: [GMAIL_ACCOUNT, PROTON_ACCOUNT],
+    },
+  }
+
+  test(
+    "opens on the account the email is from, with nothing to sign",
+    async () => {
+      serve(settings)
+      await render(EMAIL_PAYLOAD)
+      await waitUntil(loaded("From"), "accounts did not load")
+      expect(optionTexts(select("From"))).toEqual([
+        "owner@example.invalid (Gmail)",
+        "owner@proton.example.invalid (Proton Mail)",
+      ])
+      expect(select("From")?.selectedIndex).toBe(0)
+      submit()
+      expect(submitted).toEqual([])
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "submits the picked account as its connector and address",
+    async () => {
+      serve(settings)
+      await render(EMAIL_PAYLOAD)
+      await waitUntil(loaded("From"), "accounts did not load")
+      pick(select("From"), "proton-mail:owner@proton.example.invalid")
+      submit()
+      expect(buildEditedIntent(EMAIL_PAYLOAD, submitted[0] ?? {})).toEqual({
+        kind: "email.send",
+        connector: "proton-mail",
+        from: "owner@proton.example.invalid",
+        args: { to: ["a@example.invalid"], subject: "Quote", body: "Hello" },
+      })
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+})
+
 describe("a form with no picker", () => {
-  test("makes no request for a kind without Calendar, List or Folder", async () => {
+  test("makes no request for a kind without Calendar, List, Folder or From", async () => {
     serve({})
     await render(
       JSON.stringify({
@@ -246,5 +292,30 @@ describe("a form with no picker", () => {
       })
     )
     expect(requested).toEqual([])
+  })
+})
+
+describe("how Eido counts a domain", () => {
+  test("offers Business or Personal for it, and submits the one picked", async () => {
+    serve({})
+    const payload = JSON.stringify({
+      ...(JSON.parse(EMAIL_PAYLOAD) as object),
+      recipientDomains: [
+        { domain: "example.invalid", kind: "business" },
+        { domain: "gmail.com", kind: "provider" },
+      ],
+    })
+    await render(payload)
+    expect(select("gmail.com")).toBeFalsy()
+    expect(optionTexts(select("example.invalid"))).toEqual([
+      "Business",
+      "Personal",
+    ])
+    expect(select("example.invalid")?.value).toBe("business")
+    pick(select("example.invalid"), "personal")
+    submit()
+    expect(buildEditedIntent(payload, submitted[0] ?? {})).toMatchObject({
+      recipientDomains: [{ domain: "example.invalid", kind: "personal" }],
+    })
   })
 })

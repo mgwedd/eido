@@ -18,6 +18,11 @@ function inConnector(connector: string | undefined): string {
   return name === undefined ? "" : ` in ${name}`
 }
 
+function fromConnector(connector: string | undefined): string {
+  const name = connector === undefined ? undefined : CONNECTOR_NAMES[connector]
+  return name === undefined ? "" : ` from ${name}`
+}
+
 /**
  * A short sentence for an executed change on Today and Activity (#696), built from the stored
  * intent's kind, counts and pinned connector. It never carries message bodies, subjects, names,
@@ -64,7 +69,7 @@ export function describeIntent(payloadJson: string): string | undefined {
     case "email.draft":
       return `Saved an email draft${inConnector(intent.connector)}`
     case "email.send":
-      return "Sent an email"
+      return `Sent an email${fromConnector(intent.connector)}`
     case "email.reply":
       return "Replied to an email"
     case "email.forward":

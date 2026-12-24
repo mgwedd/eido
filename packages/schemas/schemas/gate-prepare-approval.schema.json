@@ -66,6 +66,10 @@
       "maxLength": 2000,
       "description": "The agent's note on why it proposed the intent. Display-only: it is not part of the payload or its hash. Absent when the proposal had none."
     },
+    "rationaleFrom": {
+      "description": "`gate` when the gate wrote the rationale itself, as it does for everything a remote assistant proposes. Absent when the model wrote it.",
+      "const": "gate"
+    },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
     }

@@ -3,6 +3,11 @@
 import { IPHONE_UA } from "./platform"
 import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  manifestFacts,
+  REVIEWED_MANIFESTS,
+  validateConnectorManifest,
+} from "@eido/schemas"
 import type { GateRepinPrepared } from "@eido/schemas"
 import { repinConnector } from "@/lib/connector-repin"
 import { ENROLLED_ID, offeredIds } from "./enrolled-credentials-stub"
@@ -186,6 +191,78 @@ describe("repinConnector", () => {
     expect(get).not.toHaveBeenCalled()
   })
 
+  describe("a newer setup, checked by everything it allows", () => {
+    const checked = validateConnectorManifest(REVIEWED_MANIFESTS["gmail"])
+    if (!checked.ok) throw new Error("no Gmail manifest")
+    // Keys in RFC 8785 order, as the gate sends them.
+    const sorted = (value: unknown): unknown =>
+      Array.isArray(value)
+        ? value.map(sorted)
+        : value !== null && typeof value === "object"
+          ? Object.fromEntries(
+              Object.entries(value)
+                .sort(([a], [b]) => (a < b ? -1 : 1))
+                .map(([key, inner]) => [key, sorted(inner)])
+            )
+          : value
+    const payload = JSON.stringify(sorted(checked.value))
+    const payloadHash = createHash("sha256").update(payload).digest("hex")
+    const card = {
+      ...prepared,
+      target: "gmail",
+      payload,
+      payloadHash,
+      challenge: challengeFor("gmail", payloadHash),
+    }
+    const added = [
+      "send: POST gmail.googleapis.com/gmail/v1/users/me/messages/send",
+    ]
+
+    it("signs when the manifest allows every added line and no removed one", async () => {
+      expect(manifestFacts(checked.value)).toEqual(
+        expect.arrayContaining(added)
+      )
+      const get = stubWebAuthn(async () => new FakeCredential())
+      stubFetch(
+        json(200, card),
+        json(200, { connector: "gmail", manifestHash: payloadHash })
+      )
+      expect(
+        await repinConnector(
+          "gmail",
+          { added, removed: ["permanent_delete"] },
+          { shown: payloadHash }
+        )
+      ).toEqual({ ok: true })
+      expect(get).toHaveBeenCalledTimes(1)
+    })
+
+    it("never prompts for another manifest than the one the page listed", async () => {
+      const get = stubWebAuthn(async () => new FakeCredential())
+      stubFetch(json(200, card))
+      expect(
+        await repinConnector(
+          "gmail",
+          { added, removed: [] },
+          { shown: "e".repeat(64) }
+        )
+      ).toMatchObject({ ok: false })
+      expect(get).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ["lacks an added line", { added: ["send: POST x/y"], removed: [] }],
+      ["still allows a removed line", { added: [], removed: added }],
+    ])("never prompts when it %s", async (_name, change) => {
+      const get = stubWebAuthn(async () => new FakeCredential())
+      stubFetch(json(200, card))
+      expect(
+        await repinConnector("gmail", change, { shown: payloadHash })
+      ).toMatchObject({ ok: false })
+      expect(get).not.toHaveBeenCalled()
+    })
+  })
+
   it("reports a cancelled prompt and posts no decision", async () => {
     stubWebAuthn(async () => {
       throw new DOMException("cancelled", "NotAllowedError")
@@ -193,8 +270,7 @@ describe("repinConnector", () => {
     const fetchMock = stubFetch(json(200, prepared))
     expect(await repinConnector("drive", DRIFT)).toEqual({
       ok: false,
-      message:
-        "The passkey prompt did not complete. The connector stays disabled.",
+      message: "The passkey prompt did not complete. Nothing was changed.",
     })
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
@@ -206,7 +282,7 @@ describe("repinConnector", () => {
     stubFetch(json(200, prepared))
     expect(await repinConnector("drive", DRIFT)).toEqual({
       ok: false,
-      message: "Face ID did not complete. The connector stays disabled.",
+      message: "Face ID did not complete. Nothing was changed.",
     })
   })
 

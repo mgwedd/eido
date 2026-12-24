@@ -1,6 +1,6 @@
 {
   "name": "gmail",
-  "version": 2,
+  "version": 3,
   "description": "Gmail through the Gmail REST API: core reads through the gate's egress proxy and proposes intents; the gate's executor writes.",
   "auth": {
     "type": "oauth2",
@@ -98,6 +98,13 @@
       "reversibility": "reversible",
       "defaultTier": "auto",
       "intentKind": "email.draft",
+      "routes": [
+        {
+          "host": "gmail.googleapis.com",
+          "method": "POST",
+          "pathPattern": "/gmail/v1/users/me/drafts"
+        }
+      ],
       "sensitivity": "sensitive",
       "untrustedOutput": false,
       "authScopes": ["https://www.googleapis.com/auth/gmail.modify"]
@@ -159,6 +166,13 @@
       "reversibility": "irreversible",
       "defaultTier": "approval",
       "intentKind": "email.send",
+      "routes": [
+        {
+          "host": "gmail.googleapis.com",
+          "method": "POST",
+          "pathPattern": "/gmail/v1/users/me/messages/send"
+        }
+      ],
       "sensitivity": "sensitive",
       "untrustedOutput": false,
       "authScopes": ["https://www.googleapis.com/auth/gmail.modify"]

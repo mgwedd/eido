@@ -1,5 +1,7 @@
 import type { GateIntentHistory, GateRejectReason } from "@eido/schemas"
+import { mailAccountLabel } from "@/lib/connectors"
 import type { ChoiceSource } from "@/lib/queue/edit"
+import { DOMAIN_LABELS, recipientDomains } from "@/lib/queue/recipient-domains"
 import { describeKind, kindAction } from "@/lib/today"
 
 export type CardField = {
@@ -26,11 +28,19 @@ export type CardView = {
 
 type Args = Readonly<Record<string, unknown>>
 
+/** The parts of an intent payload the card shows; all but `args` stand beside it. */
+type Payload = {
+  args: Args
+  connector?: unknown
+  from?: unknown
+  recipientDomains?: unknown
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-/** The payload's `args`, or undefined when the text is not an intent payload. */
-function parseArgs(payload: string): Args | undefined {
+/** The payload's parts, or undefined when the text is not an intent payload. */
+function parsePayload(payload: string): Payload | undefined {
   let parsed: unknown
   try {
     parsed = JSON.parse(payload)
@@ -38,7 +48,12 @@ function parseArgs(payload: string): Args | undefined {
     return undefined
   }
   if (!isRecord(parsed)) return undefined
-  return isRecord(parsed["args"]) ? parsed["args"] : {}
+  return {
+    args: isRecord(parsed["args"]) ? parsed["args"] : {},
+    connector: parsed["connector"],
+    from: parsed["from"],
+    recipientDomains: parsed["recipientDomains"],
+  }
 }
 
 /** The target message, never a rationale or another contextual document. */
@@ -47,7 +62,7 @@ export function mailMessageSha256(
   payload: string
 ): string | undefined {
   if (kind !== "email.reply" && kind !== "email.forward") return undefined
-  const sha256 = parseArgs(payload)?.["messageSha256"]
+  const sha256 = parsePayload(payload)?.args["messageSha256"]
   return typeof sha256 === "string" && /^[a-f0-9]{64}$/.test(sha256)
     ? sha256
     : undefined
@@ -306,10 +321,42 @@ function titleFor(kind: string, args: Args): string {
   }
 }
 
+/** Kinds the owner reads as an email of theirs, so the card says which account it is from. */
+const NAMES_ACCOUNT = new Set([
+  "email.send",
+  "email.draft",
+  "email.reply",
+  "email.forward",
+])
+
 /**
- * The card as a pure function of the stored payload text: a fixed title per kind and one
- * labelled field per payload argument. Nothing is interpreted as markup and no argument
- * is hidden (apart from message hashes), so what is shown is what is signed.
+ * The account an email is sent from: its address when the payload names one, else the connector.
+ * A payload of any other kind that names an address shows it too. None when it names neither.
+ */
+function fromField(kind: string, payload: Payload): CardField[] {
+  const { connector, from } = payload
+  if (from === undefined && !NAMES_ACCOUNT.has(kind)) return []
+  const value = mailAccountLabel(
+    connector === undefined ? undefined : plain(connector),
+    from === undefined ? undefined : plain(from)
+  )
+  return value === "" ? [] : [{ label: "From", value }]
+}
+
+/** Who an email goes to: how Eido counts their domains is shown right after these. */
+const RECIPIENTS = ["to", "cc", "bcc"]
+
+/** One row for each domain an email from Claude goes to, with how Eido counts it. */
+const domainFields = (payload: Payload): CardField[] =>
+  recipientDomains(payload.recipientDomains).map(({ domain, kind }) => ({
+    label: "Domain",
+    value: `${domain}: ${DOMAIN_LABELS[kind]}`,
+  }))
+
+/**
+ * The card as a pure function of the stored payload text: a fixed title per kind, the account an
+ * email is from, and how Eido counts each domain it goes to, and one labelled field per payload argument. Nothing is interpreted as markup and
+ * no argument is hidden (apart from message hashes), so what is shown is what is signed.
  * Returns undefined when the payload cannot be read, so the card has no Approve.
  */
 export function buildCard(
@@ -317,8 +364,9 @@ export function buildCard(
   payload: string,
   now: Date = new Date()
 ): CardView | undefined {
-  const args = parseArgs(payload)
-  if (args === undefined) return undefined
+  const parsed = parsePayload(payload)
+  if (parsed === undefined) return undefined
+  const { args } = parsed
   const keys = Object.keys(args).filter((key) => !HIDDEN.has(key))
   keys.sort((a, b) => {
     const ia = ORDER.indexOf(a)
@@ -327,22 +375,28 @@ export function buildCard(
   })
   const id = args["id"]
   const todoId = isThings(kind) && typeof id === "string" ? id : undefined
+  const field = (key: string): CardField => {
+    const source = SOURCES[key]
+    const remark = passedRemark(kind, key, args[key], now)
+    return {
+      label: labelFor(kind, key),
+      value: fieldText(kind, key, args),
+      ...(BLOCK_FIELDS.has(key) ? { block: true } : {}),
+      ...(source ? { source } : {}),
+      ...(key === "id" && todoId !== undefined ? { todo: true } : {}),
+      ...(remark === undefined ? {} : { remark }),
+    }
+  }
   return {
     heading: describeKind(kind),
     title: titleFor(kind, args),
     ...(todoId === undefined ? {} : { todoId }),
-    fields: keys.map((key) => {
-      const source = SOURCES[key]
-      const remark = passedRemark(kind, key, args[key], now)
-      return {
-        label: labelFor(kind, key),
-        value: fieldText(kind, key, args),
-        ...(BLOCK_FIELDS.has(key) ? { block: true } : {}),
-        ...(source ? { source } : {}),
-        ...(key === "id" && todoId !== undefined ? { todo: true } : {}),
-        ...(remark === undefined ? {} : { remark }),
-      }
-    }),
+    fields: [
+      ...fromField(kind, parsed),
+      ...keys.filter((key) => RECIPIENTS.includes(key)).map(field),
+      ...domainFields(parsed),
+      ...keys.filter((key) => !RECIPIENTS.includes(key)).map(field),
+    ],
   }
 }
 

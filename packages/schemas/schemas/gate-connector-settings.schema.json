@@ -82,6 +82,29 @@
             },
             "required": ["added", "removed"],
             "additionalProperties": false
+          },
+          "update": {
+            "description": "Present on a connector that is on when eido's reviewed manifest is newer than its pin: what a signed re-pin would add to and take from what the connector may do, a line each (manifestFacts). The connector keeps running on its pin until the owner signs.",
+            "type": "object",
+            "properties": {
+              "manifestHash": {
+                "description": "SHA-256 of the canonical JSON of the newer manifest these lines describe. The device signs no other.",
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "added": {
+                "type": "array",
+                "maxItems": 1000,
+                "items": { "type": "string", "minLength": 1, "maxLength": 500 }
+              },
+              "removed": {
+                "type": "array",
+                "maxItems": 1000,
+                "items": { "type": "string", "minLength": 1, "maxLength": 500 }
+              }
+            },
+            "required": ["manifestHash", "added", "removed"],
+            "additionalProperties": false
           }
         },
         "required": [

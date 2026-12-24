@@ -3,6 +3,7 @@ import { validateGateAssistantAccess } from "@eido/schemas"
 import type {
   AssistantSurface,
   GateAssistantAccess,
+  GateAssistantEmailRules,
   GateAssistantAccessView,
 } from "@eido/schemas"
 import { append } from "../audit"
@@ -15,6 +16,7 @@ import {
   withControlApproval,
 } from "../control-approvals"
 import type { ControlAuthorization } from "../control-approvals"
+import { SUGGESTED_EMAIL_RULES, checkedEmailRules } from "./email-rules"
 import { ASSISTANT_TOOLS } from "./tools"
 import type { AssistantTool, ProposalApproval } from "./tools"
 
@@ -48,7 +50,12 @@ export class AssistantAccessUnverified extends Error {
 }
 
 /** One tool as the connector offers it now. */
-export type ToolGrant = { tool: AssistantTool; approval: ProposalApproval }
+export type ToolGrant = {
+  tool: AssistantTool
+  approval: ProposalApproval
+  /** The signed rules, only with `rules`. */
+  emailRules?: GateAssistantEmailRules
+}
 
 /** Whether the tool is on when the signed table does not name it. */
 export function defaultEnabled(tool: AssistantTool): boolean {
@@ -57,7 +64,8 @@ export function defaultEnabled(tool: AssistantTool): boolean {
 
 /**
  * Parses a table for storing: the schema, each tool named once, only tools this gate offers,
- * and an approval mode only on a tool that proposes.
+ * and an approval mode only on a tool that proposes. `rules` needs the email rules beside it, so
+ * the owner signs both together.
  */
 export function checkedAssistantAccess(
   value: unknown,
@@ -87,7 +95,27 @@ export function checkedAssistantAccess(
       throw new AssistantAccessInvalid(
         `invalid assistant access: ${entry.name} cannot run without asking`
       )
+    if (tool.emailRules === true && entry.approval === "policy")
+      throw new AssistantAccessInvalid(
+        `invalid assistant access: ${entry.name} takes only each or rules`
+      )
+    if (entry.approval === "rules" && tool.emailRules !== true)
+      throw new AssistantAccessInvalid(
+        `invalid assistant access: ${entry.name} has no email rules`
+      )
+    if (entry.approval === "rules" && parsed.value.email === undefined)
+      throw new AssistantAccessInvalid(
+        "invalid assistant access: the email rules are missing"
+      )
   }
+  if (parsed.value.email !== undefined)
+    try {
+      checkedEmailRules(parsed.value.email)
+    } catch (error) {
+      throw new AssistantAccessInvalid(
+        `invalid assistant access: ${error instanceof Error ? error.message : "bad email rules"}`
+      )
+    }
   return parsed.value
 }
 
@@ -233,7 +261,9 @@ function effective(
       enabled: allowed && ceiling.includes(tool.surface),
       approval:
         verified && !tool.readOnly ? (signed?.approval ?? "each") : "each",
-      connectorOff: tool.connector !== undefined && !on.has(tool.connector),
+      connectorOff:
+        tool.connector !== undefined &&
+        ![tool.connector].flat().some((name) => on.has(name)),
     }
   })
   return { verified, table, entries }
@@ -250,9 +280,16 @@ export function grantedTools(
   ceiling: readonly AssistantSurface[],
   tools: readonly AssistantTool[] = ASSISTANT_TOOLS
 ): readonly ToolGrant[] {
-  return effective(db, ceiling, tools)
-    .entries.filter((entry) => entry.enabled && !entry.connectorOff)
-    .map((entry) => ({ tool: entry.tool, approval: entry.approval }))
+  const { table, entries } = effective(db, ceiling, tools)
+  return entries
+    .filter((entry) => entry.enabled && !entry.connectorOff)
+    .map((entry) => ({
+      tool: entry.tool,
+      approval: entry.approval,
+      ...(entry.approval === "rules" && table.email !== undefined
+        ? { emailRules: table.email }
+        : {}),
+    }))
 }
 
 /** `GET /assistant/access`: every tool, its default and its effective access. No content. */
@@ -265,6 +302,7 @@ export function assistantAccessView(
   return {
     verified,
     table,
+    emailRules: table.email ?? SUGGESTED_EMAIL_RULES,
     tools: entries.map(({ tool, enabled, approval, connectorOff }) => ({
       name: tool.name,
       title: tool.title,
@@ -276,6 +314,7 @@ export function assistantAccessView(
       enabled,
       ...(tool.readOnly ? {} : { approval }),
       ...(tool.followsPolicy === true ? { autoAllowed: true } : {}),
+      ...(tool.emailRules === true ? { rulesAllowed: true } : {}),
       ...(connectorOff ? { connectorOff: true } : {}),
     })),
   }

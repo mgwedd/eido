@@ -8,11 +8,23 @@ import {
 import type {
   ConfirmFieldIntent,
   FileDeleteIntent,
+  GateAssistantEmailRules,
   GateAuditAction,
   GateIntentInjection,
   GateIntentStatus,
   Intent,
 } from "@eido/schemas"
+import {
+  decidedBefore,
+  HOLD_WORDS,
+  NEW_DOMAIN_NOTE,
+  domainsProblem,
+  hasNewDomain,
+  recipientDomains,
+  judgeEmail,
+  withoutHold,
+} from "./assistant/email-rules"
+import type { EmailRule, EmailVerdict } from "./assistant/email-rules"
 import { append } from "./audit"
 import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
 import { issueCurrentNonce } from "./nonces"
@@ -29,6 +41,7 @@ import {
 import { intentBindings } from "./connectors"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
+import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
 import { isSettledReason } from "./settled-reasons"
 import { atomically } from "./transaction"
 
@@ -73,9 +86,13 @@ export type ProposeInput = {
    * reversible kind the owner's signed permissions set to auto runs without a passkey; every
    * floor in `kindTier` and every other escalation still applies. `auto` also raises a kind in
    * `ASSISTANT_AUTO_KINDS` from approval to auto, within the limits of `assistantAutoHold` and
-   * `AUTO_RUNS_PER_HOUR`; for any other kind it is read as `each`.
+   * `AUTO_RUNS_PER_HOUR`; for any other kind it is read as `each`. `rules` lets an `email.send` go
+   * when `emailRules` allows it (ADR 0019, decision 9); for any other kind, or without the rules,
+   * it is read as `each`.
    */
-  remoteApproval?: "each" | "policy" | "auto"
+  remoteApproval?: "each" | "policy" | "auto" | "rules"
+  /** The owner-signed email rules, for `rules`. */
+  emailRules?: GateAssistantEmailRules
 }
 
 export type ProposeResult =
@@ -89,6 +106,8 @@ export type ProposeResult =
       duplicate?: true
       /** Why an `auto` mode proposal waits; absent for any other reason than these two. */
       autoHeld?: "limit" | "owner_rule"
+      /** The signed rule that lets this email go without the passkey. */
+      emailRule?: EmailRule
     }
   | { ok: false; code: "invalid_payload"; errors: string[] }
   | {
@@ -151,6 +170,8 @@ export type ApprovalCard = {
   documentIds: string[]
   editedFrom: string | null
   rationale: string | null
+  /** The gate wrote the rationale, as it does for everything a remote assistant proposes. */
+  gateRationale: boolean
   injection: GateIntentInjection | null
 }
 
@@ -251,23 +272,28 @@ function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
   }
 }
 
+/** What the intent stored under `id` holds; undefined when there is none or it cannot be read. */
+function storedPayload(db: DatabaseSync, id: string): Intent | undefined {
+  const row = db
+    .prepare("SELECT payload_json FROM intents WHERE id = ?")
+    .get(id)
+  if (row === undefined) return undefined
+  const checked = check(JSON.parse(String(row["payload_json"])))
+  return checked.ok ? checked.intent : undefined
+}
+
 /** Whether `next`, a messages.send, names the same conversation, recipient and service as intent `id`. */
 function sameRecipient(
   db: DatabaseSync,
   id: string,
   next: Extract<Intent, { kind: "messages.send" }>
 ): boolean {
-  const row = db
-    .prepare("SELECT payload_json FROM intents WHERE id = ?")
-    .get(id)
-  if (row === undefined) return false
-  const before = check(JSON.parse(String(row["payload_json"])))
+  const before = storedPayload(db, id)
   return (
-    before.ok &&
-    before.intent.kind === "messages.send" &&
-    before.intent.args.conversation === next.args.conversation &&
-    before.intent.args.to === next.args.to &&
-    before.intent.args.service === next.args.service
+    before?.kind === "messages.send" &&
+    before.args.conversation === next.args.conversation &&
+    before.args.to === next.args.to &&
+    before.args.service === next.args.service
   )
 }
 
@@ -560,17 +586,43 @@ export function remoteIntentStatus(
   }
 }
 
-/** The oldest pending remote intent with this payload hash. */
+/**
+ * What makes a proposal the same as another. How eido counts an email's domains is the owner's
+ * answer and not part of what was proposed, so a changed answer makes no second email of it.
+ */
+function proposalHash(intent: Intent): string {
+  if (intent.kind !== "email.send") return payloadHash(intent)
+  const { kind, connector, from, sensitivity, args } = intent
+  return payloadHash({
+    kind,
+    ...(connector === undefined ? {} : { connector }),
+    ...(from === undefined ? {} : { from }),
+    ...(sensitivity === undefined ? {} : { sensitivity }),
+    args,
+  })
+}
+
+/** Whether a row, with its payload, holds the same proposal. */
+const isSameProposal = (intent: Intent) => {
+  const hash = proposalHash(intent)
+  return (row: Record<string, unknown>) => {
+    const other = validateIntent(JSON.parse(String(row["payload_json"])))
+    return other.ok && proposalHash(other.value) === hash
+  }
+}
+
+/** The oldest pending remote intent that is the same proposal. */
 function pendingRemoteDuplicate(
   db: DatabaseSync,
-  hash: string
+  intent: Intent
 ): StoredIntent | undefined {
   const rows = db
     .prepare(
-      "SELECT id FROM intents WHERE state = 'pending' AND payload_hash = ? ORDER BY rowid ASC"
+      "SELECT id, payload_json FROM intents WHERE state = 'pending' AND kind = ? ORDER BY rowid ASC"
     )
-    .all(hash)
+    .all(intent.kind)
   const id = rows
+    .filter(isSameProposal(intent))
     .map((row) => String(row["id"]))
     .find((candidate) => isRemoteIntent(db, candidate))
   return id === undefined ? undefined : stored(db, id)
@@ -598,7 +650,33 @@ function escalationReason(mode: RemoteMode): "remote" | "proactive" {
   return mode === "each" ? "remote" : "proactive"
 }
 
-type RemoteMode = "each" | "policy" | "auto" | undefined
+type RemoteMode = "each" | "policy" | "auto" | "rules" | undefined
+
+/**
+ * Whether the owner's rules let this email go: their permissions first, then the signed rules, then
+ * the daily limit. Runs inside the transaction that stores the email.
+ */
+function emailVerdict(
+  db: DatabaseSync,
+  policy: Policy,
+  input: ProposeInput,
+  intent: Intent
+): EmailVerdict | undefined {
+  if (intent.kind !== "email.send" || input.emailRules === undefined)
+    return undefined
+  if (policy.overlay?.tiers["email.send"] === "approval")
+    return { go: false, hold: "owner_permission" }
+  if (intent.sensitivity !== undefined || input.injection !== undefined)
+    return { go: false, hold: "sensitive_text" }
+  const verdict = judgeEmail(db, input.emailRules, intent, policy.sensitivity)
+  // What the owner turned down, or what already went, needs them again, however long ago it was.
+  const decided = verdict.go ? decidedBefore(db, intent.args) : undefined
+  if (decided !== undefined) return { go: false, hold: decided }
+  const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
+  return verdict.go && emailsLetGoSince(db, dayAgo) >= input.emailRules.perDay
+    ? { go: false, hold: "daily_limit" }
+    : verdict
+}
 
 /**
  * How a remote proposal of `kind` is approved; undefined for a local one. `each` unless the owner
@@ -607,10 +685,60 @@ type RemoteMode = "each" | "policy" | "auto" | undefined
 function remoteMode(input: ProposeInput, kind: string): RemoteMode {
   if (input.remote !== true) return undefined
   if (input.remoteApproval === "policy") return "policy"
+  if (input.remoteApproval === "rules")
+    return kind === "email.send" && input.emailRules !== undefined
+      ? "rules"
+      : "each"
   return input.remoteApproval === "auto" &&
     [...ASSISTANT_AUTO_KINDS].some((allowed) => allowed === kind)
     ? "auto"
     : "each"
+}
+
+/**
+ * An email without its empty Cc, Bcc and domains: a message has no empty header, so one that was
+ * signed with them would not read back as what was signed, and would not be sent.
+ */
+function withoutEmptyLists(value: unknown): unknown {
+  if (
+    !isRecord(value) ||
+    (value["kind"] !== "email.send" && value["kind"] !== "email.draft") ||
+    !isRecord(value["args"])
+  )
+    return value
+  const kept = (record: Record<string, unknown>, names: readonly string[]) =>
+    Object.fromEntries(
+      Object.entries(record).filter(
+        ([name, held]) =>
+          !names.includes(name) || !Array.isArray(held) || held.length > 0
+      )
+    )
+  return {
+    ...kept(value, ["recipientDomains"]),
+    args: kept(value["args"], ["cc", "bcc"]),
+  }
+}
+
+/**
+ * How eido counts the domains is the gate's to say, and only on a remote assistant's email: what
+ * the owner approves there becomes a rule, so no caller may word it.
+ */
+function domainsAsCounted(
+  db: DatabaseSync,
+  input: ProposeInput,
+  checked: Checked
+): Checked {
+  if (
+    !checked.ok ||
+    checked.intent.kind !== "email.send" ||
+    checked.intent.recipientDomains === undefined
+  )
+    return checked
+  return input.remote === true &&
+    payloadHash(checked.intent.recipientDomains) ===
+      payloadHash(recipientDomains(db, checked.intent.args))
+    ? checked
+    : { ok: false, errors: ["$.recipientDomains: only the gate sets it"] }
 }
 
 /** Validates, hashes and tiers a proposal, stores it and applies the first transition. */
@@ -628,7 +756,11 @@ export function propose(
     !("sensitivity" in rawIntent)
       ? { ...rawIntent, sensitivity: "sensitive" }
       : rawIntent
-  const validated = check(intentToValidate)
+  const validated = domainsAsCounted(
+    db,
+    input,
+    check(withoutEmptyLists(intentToValidate))
+  )
   const checked = validated.ok ? bindConnector(db, validated) : validated
   if (!checked.ok) {
     append(db, {
@@ -645,7 +777,7 @@ export function propose(
     return { ok: false, code: "invalid_payload", errors: checked.errors }
   }
   const mode = remoteMode(input, checked.intent.kind)
-  const { id, decision, waiting, autoHeld } = atomically(db, () => {
+  const { id, decision, waiting, autoHeld, emailRule } = atomically(db, () => {
     const tiered = intentTier(db, policy, checked.intent, {
       assistantAuto: mode === "auto",
     })
@@ -665,8 +797,19 @@ export function propose(
     // Counted inside the transaction that stores the intent, so no two proposals share a slot.
     const limited =
       mode === "auto" && autoRunsInLastHour(db) >= AUTO_RUNS_PER_HOUR
+    // Only a proposal that would wait can be let go, never one that is forbidden or proactive.
+    const verdict =
+      mode === "rules" &&
+      input.origin === "reactive" &&
+      escalated.tier === "approval"
+        ? emailVerdict(db, policy, input, checked.intent)
+        : undefined
     const decision: TierDecision =
-      limited && escalated.tier === "auto" ? { tier: "approval" } : escalated
+      verdict?.go === true
+        ? { tier: "auto" }
+        : limited && escalated.tier === "auto"
+          ? { tier: "approval" }
+          : escalated
     // The reasons the answer may give. Core's sensitivity mark is never one of them, so the
     // answer does not reveal it.
     const hold =
@@ -683,7 +826,7 @@ export function propose(
     // notifying again.
     const waiting =
       input.remote === true && decision.tier !== "forbidden"
-        ? pendingRemoteDuplicate(db, checked.hash)
+        ? pendingRemoteDuplicate(db, checked.intent)
         : undefined
     if (waiting !== undefined) {
       append(db, {
@@ -692,7 +835,13 @@ export function propose(
         target: waiting.id,
         detailHash: payloadHash({ payload_hash: checked.hash }),
       })
-      return { id: waiting.id, decision, waiting: waiting.tier, autoHeld }
+      return {
+        id: waiting.id,
+        decision,
+        waiting: waiting.tier,
+        autoHeld,
+        emailRule: undefined,
+      }
     }
     const id = insert(db, {
       checked,
@@ -704,7 +853,20 @@ export function propose(
         input.documentIds === undefined
           ? null
           : JSON.stringify(input.documentIds),
-      rationale: input.rationale ?? null,
+      // The owner reads on the card why their rules did not let an email go. The assistant is not
+      // told: it would learn what to leave out.
+      rationale:
+        [
+          input.rationale,
+          verdict?.go !== true &&
+          checked.intent.kind === "email.send" &&
+          hasNewDomain(db, checked.intent)
+            ? NEW_DOMAIN_NOTE
+            : undefined,
+          verdict?.go === false ? HOLD_WORDS[verdict.hold] : undefined,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" ") || null,
       injectionJson:
         input.injection === undefined ? null : JSON.stringify(input.injection),
       editedFrom: null,
@@ -733,7 +895,7 @@ export function propose(
         target: id,
         detailHash: payloadHash({ payload_hash: checked.hash }),
       })
-    if (base.tier !== decision.tier) {
+    if (base.tier !== decision.tier && verdict?.go !== true) {
       append(db, {
         actor: "policy",
         action: "intent.tier_escalated",
@@ -757,6 +919,7 @@ export function propose(
         target: id,
         detailHash: payloadHash({ payload_hash: checked.hash }),
       })
+    if (verdict?.go === true) markEmailLetGo(db, id, checked.hash, verdict.rule)
     if (mode === "policy")
       // The owner signed `policy` for this tool: say so, so the audit shows why a remote
       // proposal kept its own tier.
@@ -770,7 +933,13 @@ export function propose(
         }),
       })
     applyTier(db, id, decision)
-    return { id, decision, waiting: undefined, autoHeld }
+    return {
+      id,
+      decision,
+      waiting: undefined,
+      autoHeld,
+      emailRule: verdict?.go === true ? verdict.rule : undefined,
+    }
   })
   if (decision.tier === "forbidden") {
     return {
@@ -794,7 +963,52 @@ export function propose(
     payloadHash: checked.hash,
     ...(waiting === undefined ? {} : { duplicate: true as const }),
     ...(autoHeld === undefined ? {} : { autoHeld }),
+    ...(emailRule === undefined ? {} : { emailRule }),
   }
+}
+
+/**
+ * The newest remote proposal that is the same as this one and was sent after `after`, or that was let go
+ * at any time and has no known end. A remote client that lost an answer asks again; for an email
+ * that would send it twice.
+ */
+export function recentRemoteTwin(
+  db: DatabaseSync,
+  intent: Intent,
+  after: string
+): { id: string; state: IntentState } | undefined {
+  const rows = db
+    .prepare(
+      `SELECT id, state, payload_json FROM intents i WHERE kind = ?
+         AND (state = 'approved' OR (state = 'executed' AND EXISTS (
+           SELECT 1 FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq
+           WHERE e.intent_id = i.id AND e.to_state = 'executed' AND a.ts > ?)))
+       ORDER BY rowid DESC`
+    )
+    .all(intent.kind, after)
+  const row = rows
+    .filter(isSameProposal(intent))
+    .find((candidate) => isRemoteIntent(db, String(candidate["id"])))
+  return row === undefined
+    ? undefined
+    : { id: String(row["id"]), state: toState(row["state"]) }
+}
+
+/**
+ * Fails each email a rule let go that no attempt was ever made for: the gate stopped between
+ * storing and sending it. Nothing was sent and nobody waits for it, so it must not look as if it
+ * is on its way. Runs before the gate serves anything.
+ */
+export function failUnstartedEmails(db: DatabaseSync): void {
+  const rows = db
+    .prepare(
+      `SELECT id FROM intents i
+       WHERE kind = 'email.send' AND tier = 'auto' AND state = 'approved'
+         AND NOT EXISTS (SELECT 1 FROM execution_attempts e WHERE e.intent_id = i.id)`
+    )
+    .all()
+  for (const row of rows)
+    transition(db, String(row["id"]), "failed", "executor", "not_started")
 }
 
 /**
@@ -837,7 +1051,7 @@ export function editIntent(
   actor: Actor
 ): EditResult {
   const original = stored(db, originalId)
-  const validated = check(newIntent)
+  const validated = check(withoutEmptyLists(newIntent))
   const checked = validated.ok ? bindConnector(db, validated) : validated
   const newHash = checked.ok ? checked.hash : null
   const refuse = (
@@ -872,6 +1086,11 @@ export function editIntent(
     !sameRecipient(db, originalId, checked.intent)
   )
     return refuse("forbidden", ["recipient_changed"])
+  const problem =
+    checked.intent.kind === "email.send"
+      ? domainsProblem(checked.intent, storedPayload(db, originalId))
+      : undefined
+  if (problem !== undefined) return refuse("invalid_payload", [problem])
   // A pending remote proposal stays approval, whatever its kind's own tier says.
   const decision = escalateRemote(
     escalateInjected(
@@ -896,7 +1115,10 @@ export function editIntent(
       taskId: original.taskId,
       contextPackId: original.contextPackId,
       documentIdsJson: original.documentIdsJson,
-      rationale: original.rationale,
+      rationale:
+        original.kind === "email.send"
+          ? withoutHold(original.rationale)
+          : original.rationale,
       injectionJson: original.injectionJson,
       editedFrom: originalId,
     })
@@ -1151,6 +1373,7 @@ export function approvalCard(
     documentIds: documentIds(optionalText(row["document_ids_json"])),
     editedFrom: optionalText(row["edited_from"]),
     rationale: optionalText(row["rationale"]),
+    gateRationale: isRemoteIntent(db, intentId),
     injection: injectionOf(optionalText(row["injection_reasons_json"])),
   }
 }

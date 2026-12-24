@@ -201,10 +201,19 @@ describe("manifest", () => {
         pathPattern: "/gmail/v1/users/me/messages/send",
       },
     ]
-    for (const name of ["reply", "forward"])
+    for (const name of ["send", "reply", "forward"])
       expect(
         manifest.operations.find((op) => op.name === name)?.routes
       ).toEqual(sendRoute)
+    expect(
+      manifest.operations.find((op) => op.name === "draft_create")?.routes
+    ).toEqual([
+      {
+        host: "gmail.googleapis.com",
+        method: "POST",
+        pathPattern: "/gmail/v1/users/me/drafts",
+      },
+    ])
   })
 
   test("does not pin any permanent delete route", () => {

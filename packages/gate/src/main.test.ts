@@ -749,6 +749,7 @@ describe("assistant relay configuration (#1186)", () => {
         "proposals",
         "replies",
         "answers",
+        "email",
       ],
     })
     expect(

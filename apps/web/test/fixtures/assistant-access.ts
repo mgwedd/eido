@@ -2,6 +2,7 @@ import type {
   GateAssistantAccess,
   GateAssistantAccessPrepared,
   GateAssistantAccessView,
+  GateAssistantEmailRules,
 } from "@eido/schemas"
 
 // Synthetic assistant access (ADR 0019): a status tool, two reads, a sensitive read that is off
@@ -62,6 +63,57 @@ export const accessView: GateAssistantAccessView = {
       enabled: true,
       approval: "each",
     },
+  ],
+}
+
+type AccessTool = GateAssistantAccessView["tools"][number]
+
+/** The tool that proposes emails, off until the owner turns it on. */
+export const emailTool: AccessTool = {
+  name: "propose_email",
+  title: "Propose an email",
+  description: "Proposes a new plain-text email for the owner to approve.",
+  group: "proposals",
+  sensitivity: "sensitive",
+  readOnly: false,
+  defaultEnabled: false,
+  enabled: false,
+  approval: "each",
+  rulesAllowed: true,
+}
+
+/** What the gate suggests while no email rules are signed. */
+export const suggestedEmailRules: GateAssistantEmailRules = {
+  business: "known_address",
+  holdSensitive: true,
+  perDay: 10,
+  allow: [],
+  ask: [],
+}
+
+/** The email tool offered, with no rules signed yet. */
+export const emailView: GateAssistantAccessView = {
+  ...accessView,
+  emailRules: suggestedEmailRules,
+  tools: [...accessView.tools, emailTool],
+}
+
+export const signedEmailRules: GateAssistantEmailRules = {
+  business: "ask",
+  holdSensitive: false,
+  perDay: 5,
+  allow: ["billing@example.invalid"],
+  ask: ["rival.example.invalid"],
+}
+
+/** The email tool on under rules the owner signed. */
+export const signedEmailView: GateAssistantAccessView = {
+  ...accessView,
+  emailRules: signedEmailRules,
+  table: { tools: [], email: signedEmailRules },
+  tools: [
+    ...accessView.tools,
+    { ...emailTool, enabled: true, approval: "rules" },
   ],
 }
 

@@ -52,6 +52,7 @@ describe("row view-model", () => {
     ["intent.transition", "normal"],
     ["audit.access.document_open", "normal"],
     ["audit.access.inference_use", "normal"],
+    ["intent.email_rule.known_address", "normal"],
   ])("%s is %s", (action, kind) => expect(rowKind(action)).toBe(kind))
 
   test("formatAction says what a gate action means, and reads out one it does not know", () => {
@@ -59,6 +60,9 @@ describe("row view-model", () => {
     expect(formatAction("things.read.lists")).toBe("Read Things lists")
     expect(formatAction("undo.refused.item_changed")).toBe(
       "Not undone: the item changed in Things since eido changed it"
+    )
+    expect(formatAction("intent.email_rule.known_address")).toBe(
+      "An email from Claude was let go without asking: you have approved email to this address before"
     )
     expect(formatAction("some_new.thing_done")).toBe("Some new thing done")
   })

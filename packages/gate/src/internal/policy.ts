@@ -343,6 +343,13 @@ export function kindTier(
   if (kind === "file.delete") return { tier: "approval" }
   // A sent message cannot be recalled, so it is signed every time (ADR 0017, decision 9).
   if (kind === "messages.send") return { tier: "approval" }
+  // Nor can a sent email. Only the owner's signed email rules let one go (intents.ts `propose`).
+  if (
+    kind === "email.send" ||
+    kind === "email.reply" ||
+    kind === "email.forward"
+  )
+    return { tier: "approval" }
   if (configured === "auto" && operation.reversibility !== "reversible") {
     return { tier: "approval" }
   }

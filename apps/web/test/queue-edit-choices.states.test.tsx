@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
 import { QueueEditForm } from "../components/queue-edit-sheet"
-import { EVENT_PAYLOAD, MOVE_PAYLOAD } from "./fixtures/edit-choices"
+import {
+  EMAIL_PAYLOAD,
+  EVENT_PAYLOAD,
+  MOVE_PAYLOAD,
+} from "./fixtures/edit-choices"
 import { describeStates } from "./render-states"
 import { waitUntil } from "./wait-until"
 
@@ -37,6 +41,24 @@ describeStates("queue edit pickers", [
       ),
     role: "alert",
     message: "Could not load the calendar options. The current value is kept.",
+  },
+  {
+    state: "accounts loading",
+    render: form(EMAIL_PAYLOAD),
+    role: "status",
+    message: "Loading account options",
+  },
+  {
+    state: "accounts unreachable",
+    render: form(EMAIL_PAYLOAD),
+    fetch: { kind: "network-failure" },
+    settle: (container) =>
+      waitUntil(
+        () => container.querySelector('[role="alert"]') !== null,
+        "the account error did not show"
+      ),
+    role: "alert",
+    message: "Could not load the account options. The current value is kept.",
   },
   {
     state: "folders refused",

@@ -27,6 +27,7 @@ export const READ_PATHS = {
 export const WRITE_PATHS = {
   batchModify: `${USER}/messages/batchModify`,
   messageSend: `${USER}/messages/send`,
+  drafts: `${USER}/drafts`,
 } as const
 
 export const GMAIL_PATH_PREFIX = USER

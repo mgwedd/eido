@@ -20,7 +20,13 @@ import {
   parseRetryAfter,
   retryDelayMs,
 } from "./google-rest"
+import { WriteRefusedError } from "./executor"
 import type { UpstreamResult, WriteRequest, WriteTransport } from "./executor"
+import {
+  neverConnected,
+  sendOutcomeUnknown,
+  sentFromApproved,
+} from "./mail-send"
 import { authorizedCall } from "./vault/authorized-call"
 import { connectorRevocationDeps, refreshGoogleToken } from "./oauth-refresh"
 import { ConnectorDisabledError, GrantRevokedError } from "./vault/revocation"
@@ -120,13 +126,14 @@ function profileReadUrl(db: DatabaseSync, connector: string): string {
  * retry. A rate limit (429, or a 403 with a rate-limit reason) is retried up to MAX_WRITE_RETRIES
  * times after the longer of `Retry-After` and an exponential wait, and a wait over MAX_INLINE_WAIT_MS
  * fails the call instead of holding the executor. A 5xx is not retried: a send that reached Gmail
- * before it failed would go out twice.
+ * before it failed would go out twice. For the same reason a send (`sends`) that ends in a 5xx, or
+ * whose connection broke once it was open, is an unknown outcome and not a failure.
  */
 async function call(
   options: Options,
   url: string,
   connector: string,
-  init: { method: string; body?: string }
+  init: { method: string; body?: string; sends?: boolean }
 ): Promise<Response> {
   const send = options.fetch ?? fetch
   const now = options.now ?? Date.now
@@ -159,6 +166,10 @@ async function call(
           },
           ...(init.body === undefined ? {} : { body: init.body }),
           redirect: "manual",
+        }).catch((error: unknown) => {
+          throw init.sends === true && !neverConnected(error)
+            ? sendOutcomeUnknown("the connection to Gmail broke during a send")
+            : error
         })
         if (upstream.status === 401)
           void upstream.body?.cancel().catch(() => undefined)
@@ -179,6 +190,10 @@ async function call(
         continue
       }
     }
+    if (init.sends === true && response.status >= 500)
+      throw sendOutcomeUnknown(
+        `gmail send ended with ${String(response.status)}`
+      )
     throw new Error(`gmail ${init.method} failed with ${response.status}`)
   }
 }
@@ -233,6 +248,14 @@ async function requestedIds(request: WriteRequest): Promise<string[]> {
   return ids
 }
 
+/** Gmail's answer to a send. It took the message, so an answer with no id is an unknown outcome. */
+async function sentAnswer(response: Response): Promise<{ id: string }> {
+  const result: unknown = await response.json().catch(() => undefined)
+  if (!isRecord(result) || typeof result["id"] !== "string")
+    throw sendOutcomeUnknown("Gmail's answer has no message id")
+  return { id: result["id"] }
+}
+
 async function sendMail(
   options: Options,
   request: WriteRequest
@@ -259,6 +282,12 @@ async function sendMail(
     throw new Error("not a Gmail mail write")
   const args = checked.value.args
   const emailAddress = await authenticatedSender(options, request.connector)
+  // The owner signed the sender too, so an account that changed since sends nothing.
+  if (
+    checked.value.kind === "email.send" &&
+    !sentFromApproved(checked.value.from, emailAddress)
+  )
+    throw new WriteRefusedError("sender_changed")
   const composer = new MailComposer({
     from: emailAddress,
     to: args.to,
@@ -289,9 +318,11 @@ async function sendMail(
     options,
     `https://${GMAIL_HOST}${path}`,
     request.connector,
-    { method: "POST", body: JSON.stringify(body) }
+    { method: "POST", body: JSON.stringify(body), sends: !isDraft }
   )
-  const result: unknown = await response.json()
+  const result: unknown = isDraft
+    ? await response.json()
+    : await sentAnswer(response)
   if (!isRecord(result) || typeof result["id"] !== "string")
     throw new Error("Gmail response has no message id")
   const createdDraftId = isDraft ? result["id"] : undefined
@@ -522,12 +553,10 @@ async function sendReplyOrForward(
     options,
     `https://${GMAIL_HOST}${GMAIL_SEND_PATH}`,
     request.connector,
-    { method: "POST", body: JSON.stringify(body) }
+    { method: "POST", body: JSON.stringify(body), sends: true }
   )
-  const result: unknown = await response.json()
-  if (!isRecord(result) || typeof result["id"] !== "string")
-    throw new Error("Gmail response has no message id")
-  return { upstreamRef: result["id"], result: { id: result["id"] } }
+  const result = await sentAnswer(response)
+  return { upstreamRef: result.id, result: { id: result.id } }
 }
 
 /**

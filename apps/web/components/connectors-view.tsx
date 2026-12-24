@@ -13,7 +13,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@eido/ui/components/collapsible"
-import { DriftReview } from "@/components/connector-drift-review"
+import { DriftReview, UpdateReview } from "@/components/connector-drift-review"
 import { EntityQuestion } from "@/components/connector-entity-question"
 import { ConnectorCardsSkeleton } from "@/components/skeletons"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
@@ -28,6 +28,7 @@ import {
   catalogRows,
   bridgeNotice,
   breakerLabel,
+  awaitsUpdate,
   disabledByDrift,
   displayName,
   formatDate,
@@ -296,6 +297,8 @@ function ConnectorCard({
         ) : null}
         {disabledByDrift(connector) ? (
           <DriftReview connector={connector} onRepinned={onRepinned} />
+        ) : awaitsUpdate(connector) ? (
+          <UpdateReview connector={connector} onRepinned={onRepinned} />
         ) : null}
         {setup === null ? null : (
           <SetupLink href={setup.href} label={setup.connectedLabel} />

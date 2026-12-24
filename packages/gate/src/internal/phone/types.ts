@@ -42,7 +42,12 @@ export type PhoneState = {
   /** The gate vault the Admin page's signed secret routes seal into (#661); undefined without one. */
   vault?: Vault
   /** The Bridge pin the gate runs with and its certificate file (#661); undefined without Bridge. */
-  bridge?: { certificateSha256: string; certificatePath: string }
+  bridge?: {
+    certificateSha256: string
+    certificatePath: string
+    /** The address Proton mail is sent from: the Bridge username. */
+    address?: string
+  }
   /** Each connector's health probe, run after a new secret is sealed (#661). */
   probes?: ConnectorProbes
   /** How the gate claims a SimpleFIN access URL (#661); the global fetch by default. */

@@ -12,22 +12,31 @@ import {
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
 import { Switch } from "@eido/ui/components/switch"
+import { EmailRulesEditor } from "@/components/email-rules-editor"
 import {
   ACCESS_GROUPS,
   ACCESS_MESSAGES,
   APPROVAL_LABELS,
+  EMPTY_DRAFT,
+  approvalModes,
+  choiceOf,
   draftChanged,
   draftFromView,
+  followsEmailRules,
   loadAssistantAccess,
   signAssistantAccess,
   tableFromDraft,
+  withApproval,
+  withToggle,
   type AccessApproval,
+  type AccessChoice,
   type AccessDraft,
   type AccessLoad,
   type AccessTool,
 } from "@/lib/assistant-access"
 import { outcomeMessage, type SettingsProposalState } from "@/lib/ask-settings"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import type { EmailRulesDraft } from "@/lib/email-rules"
 
 type ScreenLoad = AccessLoad | { status: "loading" }
 
@@ -37,15 +46,19 @@ const isApproval = (value: string): value is AccessApproval =>
 function ToolRow({
   tool,
   choice,
+  emailRules,
   disabled,
   onToggle,
   onApproval,
+  onEmailRules,
 }: {
   tool: AccessTool
-  choice: { enabled: boolean; approval: AccessApproval }
+  choice: AccessChoice
+  emailRules?: EmailRulesDraft
   disabled: boolean
   onToggle: (name: string, enabled: boolean) => void
   onApproval: (name: string, approval: AccessApproval) => void
+  onEmailRules: (rules: EmailRulesDraft) => void
 }) {
   const titleId = `access-${tool.name}`
   return (
@@ -87,18 +100,20 @@ function ToolRow({
             if (isApproval(value)) onApproval(tool.name, value)
           }}
         >
-          <NativeSelectOption value="each">
-            {APPROVAL_LABELS.each}
-          </NativeSelectOption>
-          <NativeSelectOption value="policy">
-            {APPROVAL_LABELS.policy}
-          </NativeSelectOption>
-          {tool.autoAllowed === true ? (
-            <NativeSelectOption value="auto">
-              {APPROVAL_LABELS.auto}
+          {approvalModes(tool).map((mode) => (
+            <NativeSelectOption key={mode} value={mode}>
+              {APPROVAL_LABELS[mode]}
             </NativeSelectOption>
-          ) : null}
+          ))}
         </NativeSelect>
+      ) : null}
+      {emailRules !== undefined && followsEmailRules(choice) ? (
+        <EmailRulesEditor
+          id={`${titleId}-rules`}
+          rules={emailRules}
+          disabled={disabled}
+          onChange={onEmailRules}
+        />
       ) : null}
     </li>
   )
@@ -111,6 +126,7 @@ function AssistantAccessScreen({
   signing,
   onToggle,
   onApproval,
+  onEmailRules,
   onSave,
   onRetry,
 }: {
@@ -119,6 +135,7 @@ function AssistantAccessScreen({
   signing?: SettingsProposalState
   onToggle: (name: string, enabled: boolean) => void
   onApproval: (name: string, approval: AccessApproval) => void
+  onEmailRules: (rules: EmailRulesDraft) => void
   onSave: () => void
   onRetry: () => void
 }) {
@@ -181,15 +198,12 @@ function AssistantAccessScreen({
                   <ToolRow
                     key={tool.name}
                     tool={tool}
-                    choice={
-                      draft[tool.name] ?? {
-                        enabled: tool.enabled,
-                        approval: tool.approval ?? "each",
-                      }
-                    }
+                    choice={choiceOf(tool, draft)}
+                    emailRules={draft.emailRules}
                     disabled={busy}
                     onToggle={onToggle}
                     onApproval={onApproval}
+                    onEmailRules={onEmailRules}
                   />
                 ))}
               </ul>
@@ -226,10 +240,10 @@ function AssistantAccessScreen({
   )
 }
 
-/** Loads the view, keeps the owner's switches, and signs the whole table on Save. */
+/** Loads the view, keeps the owner's switches and email rules, and signs the whole table on Save. */
 function useAssistantAccess() {
   const [load, setLoad] = React.useState<ScreenLoad>({ status: "loading" })
-  const [draft, setDraft] = React.useState<AccessDraft>({})
+  const [draft, setDraft] = React.useState<AccessDraft>(EMPTY_DRAFT)
   const [signing, setSigning] = React.useState<SettingsProposalState>()
   const [attempt, setAttempt] = React.useState(0)
 
@@ -251,22 +265,22 @@ function useAssistantAccess() {
   }, [attempt])
 
   const onToggle = (name: string, enabled: boolean) => {
+    if (load.status !== "ready") return
+    const { view } = load
     setSigning(undefined)
-    setDraft((current) => ({
-      ...current,
-      [name]: { approval: current[name]?.approval ?? "each", enabled },
-    }))
+    setDraft((current) => withToggle(view, current, name, enabled))
   }
   const onApproval = (name: string, approval: AccessApproval) => {
     setSigning(undefined)
-    setDraft((current) => ({
-      ...current,
-      [name]: { enabled: current[name]?.enabled ?? true, approval },
-    }))
+    setDraft((current) => withApproval(current, name, approval))
+  }
+  const onEmailRules = (emailRules: EmailRulesDraft) => {
+    setSigning(undefined)
+    setDraft((current) => ({ ...current, emailRules }))
   }
   const onSave = () => {
     if (load.status !== "ready") return
-    const table = tableFromDraft(load.view.tools, draft)
+    const table = tableFromDraft(load.view, draft)
     setSigning({ status: "signing" })
     void signAssistantAccess(table).then((outcome) => {
       setSigning(outcome)
@@ -279,6 +293,7 @@ function useAssistantAccess() {
     signing,
     onToggle,
     onApproval,
+    onEmailRules,
     onSave,
     onRetry: () => {
       setLoad({ status: "loading" })

@@ -20,10 +20,17 @@ import { Switch } from "@eido/ui/components/switch"
 import { Textarea } from "@eido/ui/components/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { ALL_DAY_KEY, type EditField, isChanged } from "@/lib/queue/edit"
-import { type ChoiceLoad, shownOptions } from "@/lib/queue/edit-choices"
+import {
+  type ChoiceLoad,
+  choiceNoun,
+  shownOptions,
+} from "@/lib/queue/edit-choices"
+import { DOMAIN_LABELS } from "@/lib/queue/recipient-domains"
 
 /** A changed field gets the confirm colour's border, the design's blue outline. */
 const CHANGED = "data-[changed=true]:border-confirm-foreground"
+const SELECT =
+  "w-full [&_select]:min-h-11 [&_select]:data-[changed=true]:border-confirm-foreground"
 /** The same outline around a control made of several parts. */
 const CHANGED_BOX =
   "rounded-lg border border-transparent data-[changed=true]:border-confirm-foreground"
@@ -48,7 +55,7 @@ type ControlProps = {
 }
 
 /**
- * A calendar, reminder list or folder, picked from what core lists. The current value stays
+ * A calendar, reminder list, folder or sending account, picked from what is listed. The current value stays
  * selectable whatever the listing holds; while the options load or when they cannot be read the
  * picker is locked on it, and the other fields stay editable.
  */
@@ -70,7 +77,7 @@ function ChoiceControl({
         value={value}
         disabled={disabled || load.status !== "ready"}
         data-changed={changed}
-        className="w-full [&_select]:min-h-11 [&_select]:data-[changed=true]:border-confirm-foreground"
+        className={SELECT}
         onChange={(event) => onChange(event.target.value)}
       >
         {options.map((option) => (
@@ -81,13 +88,13 @@ function ChoiceControl({
       </NativeSelect>
       {load.status === "loading" ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Loading {field.label.toLowerCase()} options
+          Loading {choiceNoun(field)} options
         </p>
       ) : null}
       {load.status === "error" ? (
         <p role="alert" className="text-sm text-destructive">
-          Could not load the {field.label.toLowerCase()} options. The current
-          value is kept.
+          Could not load the {choiceNoun(field)} options. The current value is
+          kept.
         </p>
       ) : null}
       {load.status === "ready" && load.truncated ? (
@@ -353,6 +360,20 @@ function FieldControl(props: ControlProps) {
       )
     case "choice":
       return <ChoiceControl {...props} />
+    case "domain":
+      return (
+        <NativeSelect
+          {...shared}
+          className={SELECT}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {(["business", "personal"] as const).map((kind) => (
+            <NativeSelectOption key={kind} value={kind}>
+              {DOMAIN_LABELS[kind]}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      )
     case "when":
       return <WhenControl {...props} />
     case "tags":
@@ -436,7 +457,11 @@ export function QueueEditField({
   const shown: EditField = dateOnly ? { ...field, type: "date" } : field
   return (
     <Field>
-      <FieldLabel id={`${id}-label`} htmlFor={id}>
+      <FieldLabel
+        id={`${id}-label`}
+        htmlFor={id}
+        className={field.type === "domain" ? "break-all" : undefined}
+      >
         {field.label}
       </FieldLabel>
       <FieldControl

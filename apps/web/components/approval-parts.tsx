@@ -90,8 +90,19 @@ export function PayloadFields({
   )
 }
 
-/** Why the model proposed it, set apart from the payload: text the model wrote is never what gets signed. */
-export function ModelNote({ id, note }: { id: string; note: string }) {
+/**
+ * Why it was proposed, set apart from the payload: the note is never what gets signed. The gate
+ * writes the one on a remote assistant's proposal, and says there why the owner is asked.
+ */
+export function ModelNote({
+  id,
+  note,
+  from,
+}: {
+  id: string
+  note: string
+  from?: "gate"
+}) {
   return (
     <section aria-labelledby={id} className="border-t border-dashed pt-3">
       <Trace>
@@ -103,7 +114,8 @@ export function ModelNote({ id, note }: { id: string; note: string }) {
                   <Brain />
                 </TraceIcon>
                 <TraceTitle id={id}>
-                  Model&apos;s note · not part of the action
+                  {from === "gate" ? "Note from Eido" : "Model's note"} · not
+                  part of the action
                 </TraceTitle>
               </TraceLine>
             </TraceCollapsibleTrigger>

@@ -121,6 +121,22 @@ export interface PromptInput {
   appleTargets?: readonly PromptPart[]
 }
 
+/** What only the gate sets on an email: the sending address, and how it counts each domain. */
+const GATE_SETS = ["from", "recipientDomains"]
+
+/** An intent's schema without what the gate sets, so the model never writes it. */
+function withoutGateFields(branch: JsonSchema): JsonSchema {
+  if (branch.properties === undefined) return branch
+  return {
+    ...branch,
+    properties: Object.fromEntries(
+      Object.entries(branch.properties).filter(
+        ([name]) => !GATE_SETS.includes(name)
+      )
+    ),
+  }
+}
+
 /**
  * The reply grammar for one request: `INTENT_RESULT_JSON_SCHEMA` with the intent kinds cut down to
  * the offered ones, so the model cannot name a kind it was not offered (#759). With no kind offered
@@ -141,9 +157,11 @@ export function replySchemaFor(kinds: readonly string[]): JsonSchema {
         ...intentsBranch.properties?.["intents"],
         items: {
           ...intentSchema,
-          oneOf: (intentSchema.oneOf ?? []).filter((branch) =>
-            offered.has(String(branch.properties?.["kind"]?.const))
-          ),
+          oneOf: (intentSchema.oneOf ?? [])
+            .filter((branch) =>
+              offered.has(String(branch.properties?.["kind"]?.const))
+            )
+            .map(withoutGateFields),
         },
       },
     },
