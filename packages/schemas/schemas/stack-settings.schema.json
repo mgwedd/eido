@@ -312,6 +312,10 @@
           "type": "string",
           "maxLength": 4096
         },
+        "EIDO_THINGS_SYNC_MINUTES": {
+          "type": "string",
+          "maxLength": 4096
+        },
         "EIDO_TRIAGE_CONFIG": {
           "type": "string",
           "maxLength": 4096
