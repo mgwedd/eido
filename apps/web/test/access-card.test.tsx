@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import {
   opensAccess,
   takeOffers,
@@ -10,8 +10,14 @@ import {
   type GateAccessView,
 } from "@eido/schemas"
 import AccessCard from "../components/access/access-card"
+import { OpenThingProvider } from "../components/things/context"
 import { REFRESH_MESSAGE } from "../hooks/use-refresh-on-return"
-import { ACCESS_HASH, accessRules, accessView } from "./fixtures/access"
+import {
+  ACCESS_HASH,
+  accessRules,
+  accessView,
+  suggestion,
+} from "./fixtures/access"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
   json,
@@ -252,7 +258,7 @@ test("coming back reads the rules again, and a draft stays over them", async () 
   const worker = new EventTarget()
   vi.stubGlobal("navigator", { serviceWorker: worker, userAgent: "" })
   stubOwnerGate({ "/access": json(200, accessView()) })
-  await show()
+  await show({}, "full")
   let later = Date.now()
   const back = async () => {
     later += 60_000
@@ -298,10 +304,75 @@ test("a card draws fewer groups than the full size", async () => {
   }))
   openGate(accessView({ rules: accessRules({ groups, lines: [] }) }))
   await show({}, "card")
-  expect(button("17 more")).toBeDefined()
+  expect(button("19 more")).toBeDefined()
   act(() => root.render(null))
   await show({}, "full")
   expect(button("15 more")).toBeDefined()
+})
+
+describe("in a card", () => {
+  const relax = (id: string) => suggestion({ id: id.repeat(64) })
+  const has = (name: string) =>
+    [...container.querySelectorAll("button")].some(
+      (one) => one.textContent === name
+    )
+
+  test("the dial, the graph and the rule are there, and the rest is one press away over the same draft", async () => {
+    openGate(accessView({ suggestions: [relax("b"), relax("c")] }))
+    const open = vi.fn()
+    const draw = (size: "card" | "full") => {
+      act(() =>
+        root.render(
+          <OpenThingProvider value={open}>
+            <AccessCard params={{}} size={size} />
+          </OpenThingProvider>
+        )
+      )
+      return settle()
+    }
+    await draw("card")
+    expect(container.querySelector('input[type="range"]')).not.toBeNull()
+    expect(
+      container.querySelector('[aria-label="Access graph"]')
+    ).not.toBeNull()
+    expect(sentence()).toMatch(/^Claude gets a short summary of email/)
+    expect(
+      container.querySelectorAll('[aria-label="Suggestions"] li')
+    ).toHaveLength(1)
+    for (const name of ["Guide me", "Undo", "Close access"])
+      expect(has(name), name).toBe(false)
+    expect(container.textContent).not.toContain("Always, whatever you set")
+    expect(container.textContent).not.toContain("What Claude gets")
+
+    // A change made in the card is still waiting at full size.
+    await press("Change it")
+    expect(container.querySelector("[aria-label=Changes]")).not.toBeNull()
+    await press("All controls, people and topics")
+    expect(open).toHaveBeenCalledWith("access", {}, { full: true })
+    await draw("full")
+    expect(button("Close access")).toBeDefined()
+    expect(container.textContent).toContain("Always, whatever you set")
+    expect(container.querySelector("[aria-label=Changes]")).not.toBeNull()
+  })
+
+  test("invariant: what a passkey would open is said beside the button", async () => {
+    openGate(accessView({ suggestions: [relax("b")] }))
+    await show()
+    await press("Change it")
+    const changes = container.querySelector("[aria-label=Changes]")
+    expect(changes?.textContent).toContain("More for Claude in Email")
+    expect(
+      changes?.querySelector("[data-strength]")?.getAttribute("data-strength")
+    ).toBe("passkey")
+  })
+
+  test("rules that could not be checked say so", async () => {
+    openGate(accessView({ verified: false }))
+    await show()
+    expect(container.querySelector("[role=alert]")?.textContent).toContain(
+      "Eido could not check these rules"
+    )
+  })
 })
 
 test("what still does as an earlier setting said is on the screen, with what ends it", async () => {
@@ -335,10 +406,10 @@ test("closing goes to the gate in one request, over the rules on screen", async 
     "/access": json(200, accessView()),
     "/access/close": json(200, closed),
   })
-  await show()
+  await show({}, "full")
   await press("Close access")
   await press("Close now")
-  expect(container.textContent).toContain("Done. It took effect at once.")
+  expect(container.textContent).toContain("Done.")
   const [close] = calls.filter((call) => call.path === "/access/close")
   expect(close?.body).toEqual({
     replaces: ACCESS_HASH,

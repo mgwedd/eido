@@ -413,9 +413,7 @@ describe("archiving a collection", () => {
       await press(container, "Archive")
       await press(container, "Archive")
       await waitUntil(
-        () =>
-          textOf(container, '[role="status"]') ===
-          "Rental taxes archived. Its chats stay readable.",
+        () => textOf(container, '[role="status"]') === "Rental taxes archived.",
         "not archived"
       )
       expect(sent(core, "PATCH")).toEqual([

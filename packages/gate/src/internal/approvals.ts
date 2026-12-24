@@ -8,7 +8,7 @@ import type {
 import { append } from "./audit"
 import { hashCanonicalString, payloadHash } from "./canonical"
 import { confirmStep } from "./decisions/run"
-import { decidePending, expireClosed } from "./intents"
+import { decidePending, expireAgain, expireClosed } from "./intents"
 import { issueCurrentNonce } from "./nonces"
 import { atomically } from "./transaction"
 import {
@@ -58,6 +58,7 @@ export type RefusalReason =
   | "sign_count"
   | "approval_mismatch"
   | "closed"
+  | "already_again"
   | "lost_race"
 
 export type ApprovalResult =
@@ -474,6 +475,10 @@ export function verifyApproval(
   // What the owner has since closed for its proposer is let go, not run, however it is answered.
   if (expireClosed(db, request.intentId)) {
     auditRefusal(db, request, "closed")
+    return { ok: false, error: "approval_refused" }
+  }
+  if (expireAgain(db, request.intentId)) {
+    auditRefusal(db, request, "already_again")
     return { ok: false, error: "approval_refused" }
   }
   const checked = checkApproval(db, config, request)

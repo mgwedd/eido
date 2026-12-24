@@ -220,9 +220,12 @@ test("a running question is locked against duplicate submits and aborts on unmou
   stubFetch(fetcher)
   await render()
   const input = await fill()
+  act(() => input.focus())
   await send(true)
   expect(fetcher).toHaveBeenCalledTimes(1)
-  expect(input.disabled).toBe(true)
+  // Locked, not off: turned off, it would drop the keyboard onto the page.
+  expect([input.readOnly, input.disabled]).toEqual([true, false])
+  expect(document.activeElement).toBe(input)
   expect(
     container.querySelector('[role="log"] [role="status"]')?.textContent
   ).toBe("Thinking…")
@@ -443,14 +446,14 @@ test("pending proposals lock every control and cannot be submitted twice", async
   expect(fetcher).toHaveBeenCalledTimes(2)
   expect(button.disabled).toBe(true)
   expect(
-    container.querySelector<HTMLTextAreaElement>("#ask-question")?.disabled
+    container.querySelector<HTMLTextAreaElement>("#ask-question")?.readOnly
   ).toBe(true)
   expect(container.textContent).toContain("Proposing…")
   await flush(() => {
     complete(Response.json({ id: "p", tier: "approval", state: "pending" }))
   })
   expect(
-    container.querySelector<HTMLTextAreaElement>("#ask-question")?.disabled
+    container.querySelector<HTMLTextAreaElement>("#ask-question")?.readOnly
   ).toBe(false)
   expect(
     container.querySelector('[aria-label="Follow-up proposals"]')?.textContent
@@ -682,9 +685,7 @@ test(
     )
     await click("Turn off")
     await waitUntil(
-      () =>
-        cards()?.querySelector('[role="status"]')?.textContent ===
-        "Done. It took effect at once.",
+      () => cards()?.querySelector('[role="status"]')?.textContent === "Done.",
       "the card never said it was done"
     )
     expect(get).not.toHaveBeenCalled()
@@ -807,8 +808,13 @@ test("Cancel stops the turn, puts the question back in the box and sends no answ
   await render()
   const input = await fill("Find invoice")
   await send()
-  expect(input.disabled).toBe(true)
+  expect(input.readOnly).toBe(true)
+  vi.useFakeTimers({ toFake: ["setTimeout"] })
   await click("Cancel")
+  // What had already reached the gate would still be told, for a moment.
+  expect(requestSignal?.aborted).toBe(false)
+  await flush(() => void vi.advanceTimersByTime(3000))
+  vi.useRealTimers()
   expect(requestSignal?.aborted).toBe(true)
   // A closed connection alone stops nothing in core: the stop names the question.
   const askId: unknown = expect.stringMatching(/^[0-9a-f-]{36}$/)
@@ -821,7 +827,7 @@ test("Cancel stops the turn, puts the question back in the box and sends no answ
   )
   expect(stopped).toBe(asked)
   expect(input.value).toBe("Find invoice")
-  expect(input.disabled).toBe(false)
+  expect(input.readOnly).toBe(false)
   expect(container.querySelector('[aria-label="Your question"]')).toBeNull()
 })
 

@@ -117,6 +117,10 @@ async function press(
   await settle()
 }
 
+/** As a click on the card leaves it: the keys that decide need the focus in it. */
+const takeInHand = () =>
+  act(() => document.querySelector<HTMLElement>("article")?.focus())
+
 async function click(label: string) {
   const button = [...document.querySelectorAll("button")].find((b) =>
     b.textContent?.startsWith(label)
@@ -155,6 +159,7 @@ describe("Queue shortcuts", () => {
 
   test("a starts the passkey signing for the shown intent and nothing else signs", async () => {
     await render()
+    takeInHand()
     signApproval.mockResolvedValue({
       ok: false,
       error: { code: "cancelled", message: "x" },
@@ -166,6 +171,36 @@ describe("Queue shortcuts", () => {
       payloadHash: HASH,
     })
     expect(document.body.textContent).toContain("Cancelled. Nothing was sent.")
+  })
+
+  test("typed ahead while the card came up by itself, no key decides or opens anything", async () => {
+    await render()
+    for (const key of ["a", "c", "r", "e", "s", "Enter", "Escape"])
+      await press(key)
+    expect(signApproval).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(openRow()).toBe("intent-a")
+    // Moving through it does not take the keyboard either, so the next key decides nothing.
+    await press("j")
+    expect(openRow()).toBe("intent-b")
+    expect(document.activeElement).toBe(document.body)
+    await press("a")
+    expect(signApproval).not.toHaveBeenCalled()
+  })
+
+  test("an answer that comes while the owner types elsewhere leaves the keyboard there", async () => {
+    await render()
+    let answer: (value: unknown) => void = () => undefined
+    signApproval.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    takeInHand()
+    await press("a")
+    const box = document.createElement("textarea")
+    document.body.append(box)
+    act(() => box.focus())
+    answer({ ok: true, value: { intentId: "intent-a", state: "approved" } })
+    await settle()
+    expect(openRow()).toBe("intent-b")
+    expect(document.activeElement).toBe(box)
   })
 
   test("a does not sign while the payload has not loaded", async () => {
@@ -181,15 +216,17 @@ describe("Queue shortcuts", () => {
     )
     mount()
     await settle()
+    takeInHand()
     await press("a")
     expect(signApproval).not.toHaveBeenCalled()
   })
 
   test("r asks why, and no reason still turns it down", async () => {
     await render()
+    takeInHand()
     await press("r")
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-      "Why? You can skip this."
+      "Why?"
     )
     await click("No reason")
     expect(calls).toContain("POST /api/gate/approvals/intent-a/decision")
@@ -200,6 +237,7 @@ describe("Queue shortcuts", () => {
 
   test("while it asks why, a signs nothing and j does not move", async () => {
     await render()
+    takeInHand()
     await press("r")
     await press("a")
     await press("j")
@@ -209,6 +247,7 @@ describe("Queue shortcuts", () => {
 
   test("s passes over the shown intent, and round to the first after the last", async () => {
     await render()
+    takeInHand()
     await press("s")
     expect(openRow()).toBe("intent-b")
     expect(document.activeElement?.id).toBe("card-intent-b")
@@ -218,8 +257,12 @@ describe("Queue shortcuts", () => {
     expect(calls).not.toContain("POST /api/gate/approvals/intent-a/decision")
   })
 
-  test("Enter moves focus to the card", async () => {
+  test("Enter moves focus from the frame of the card, which has it once opened, to what waits", async () => {
     await render()
+    const frame = document.querySelector("div")
+    frame?.setAttribute("data-thing", "waiting")
+    frame?.setAttribute("tabindex", "-1")
+    act(() => frame?.focus())
     await press("Enter")
     expect(document.activeElement?.id).toBe("card-intent-a")
   })
@@ -236,8 +279,9 @@ describe("Queue shortcuts", () => {
 
   test("Escape returns focus to the selected row in the list", async () => {
     await render()
+    takeInHand()
     await press("j")
-    await press("Enter")
+    // The card in hand went away, and the hand went on to the next.
     expect(document.activeElement?.id).toBe("card-intent-b")
     await press("Escape", document.activeElement as HTMLElement)
     expect(document.activeElement?.getAttribute("data-queue-row")).toBe(
@@ -263,6 +307,7 @@ describe("Queue shortcuts", () => {
 
   test("a held modifier, as in the browser's own shortcuts, is ignored", async () => {
     await render()
+    takeInHand()
     await press("a", document.body, { metaKey: true })
     expect(signApproval).not.toHaveBeenCalled()
   })

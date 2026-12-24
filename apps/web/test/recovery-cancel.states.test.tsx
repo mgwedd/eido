@@ -86,13 +86,7 @@ describeStates("Recovery cancel states", [
 describeStates("Recovery key card states", [
   {
     state: "shown once, nothing copied yet",
-    render: () => (
-      <RecoveryKeyCard
-        recoveryKey={KEY}
-        overline="Recovery cancelled"
-        onContinue={noop}
-      />
-    ),
+    render: () => <RecoveryKeyCard recoveryKey={KEY} onContinue={noop} />,
     role: "status",
     message: null,
   },

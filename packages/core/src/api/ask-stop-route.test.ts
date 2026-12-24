@@ -93,6 +93,39 @@ describe("POST /ask/stop", () => {
     )
   })
 
+  test("sends the answer of a question that ends all the same, since it is stored", async () => {
+    let end: () => void = () => undefined
+    const signals: AbortSignal[] = []
+    const handler = handlerWith((_question, { signal, onText }) => {
+      signals.push(signal)
+      return new Promise<AskResult>((resolve) => {
+        end = () => {
+          onText?.("late")
+          resolve(RESULT)
+        }
+      })
+    })
+    // An id stands for one question, so each round asks under its own.
+    for (const [askId, headers] of [
+      [ID, STREAM],
+      [ID.replace(/^./, "1"), {}],
+    ] as const) {
+      const response = send(
+        handler,
+        "/ask",
+        { question: "Add milk", askId },
+        headers
+      )
+      await vi.waitFor(() => expect(signals.at(-1)?.aborted).toBe(false))
+      await send(handler, "/ask/stop", { askId })
+      expect(signals.at(-1)?.aborted).toBe(true)
+      end()
+      const text = await (await response).text()
+      expect(text).toContain(JSON.stringify(RESULT))
+      expect(text).not.toContain("late")
+    }
+  })
+
   test("leaves every other question running", async () => {
     const held = heldAsk()
     const handler = handlerWith(held.ask)

@@ -126,9 +126,15 @@ async function render(edit: Edit) {
   await settle()
 }
 
-async function press(key: string, target: HTMLElement = document.body) {
+/** On the card, where a click on it leaves the focus, unless a field is named. */
+async function press(key: string, target?: HTMLElement) {
+  if (
+    target === undefined &&
+    document.querySelector('[role="dialog"]') === null
+  )
+    act(() => document.querySelector<HTMLElement>("article")?.focus())
   act(() => {
-    target.dispatchEvent(
+    ;(target ?? document.activeElement ?? document.body).dispatchEvent(
       new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
     )
   })
@@ -294,7 +300,7 @@ describe("Edit before approving", () => {
     await press("e")
     await press("r")
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
-    expect(dialog()?.textContent).not.toContain("Why? You can skip this.")
+    expect(dialog()?.textContent).not.toContain("Why?")
   })
 
   test("Approve stays off until a value changes", async () => {

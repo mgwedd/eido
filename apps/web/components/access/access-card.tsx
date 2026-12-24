@@ -9,6 +9,7 @@ import { AccessEditor } from "@/components/access/access-editor"
 import { AccessReview } from "@/components/access/access-review"
 import { PasswordRemindersOff } from "@/components/password-notice"
 import { AccessEditorSkeleton } from "@/components/skeletons"
+import { useOpenThing } from "@/components/things/context"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   declineSuggestion,
@@ -44,6 +45,7 @@ export default function AccessCard({
   params: Readonly<Record<string, string>>
   size: "card" | "full"
 }) {
+  const open = useOpenThing()
   const [load, setLoad] = React.useState<Load>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
   /** The list was answered or put off, so the rules show. */
@@ -83,7 +85,7 @@ export default function AccessCard({
           <p role="status" className="sr-only">
             Loading who gets what…
           </p>
-          <AccessEditorSkeleton />
+          <AccessEditorSkeleton compact={size === "card"} />
         </>
       )
     case "expired":
@@ -132,14 +134,17 @@ export default function AccessCard({
           <AccessEditor
             view={view}
             size={size}
+            onOpenFull={() => open("access", params, { full: true })}
             {...(start === undefined ? {} : { start })}
             onSave={save}
             onDecline={declineSuggestion}
             onTry={tryAccess}
           />
-          <div className="px-4 empty:hidden">
-            <PasswordRemindersOff />
-          </div>
+          {size === "full" ? (
+            <div className="px-4 empty:hidden">
+              <PasswordRemindersOff />
+            </div>
+          ) : null}
         </div>
       )
     }

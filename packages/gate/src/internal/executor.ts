@@ -28,7 +28,7 @@ import {
 } from "./connectors"
 import { UNDOABLE_KINDS } from "./decisions/places"
 import { ownerApproved, runProblem } from "./decisions/run"
-import { CLOSED_REASON } from "./intents"
+import { AGAIN_REASON, CLOSED_REASON } from "./intents"
 import { atomically } from "./transaction"
 import {
   clearConnectorSessionUnavailable,
@@ -709,7 +709,7 @@ export function createExecutor(
 
   /**
    * The answer for a step that may not run now. One whose proposer the owner has since closed ends
-   * there; any other stays as it is.
+   * there, and so does a resend whose change was asked for again; any other stays as it is.
    */
   const notAllowed = (
     id: string,
@@ -718,7 +718,7 @@ export function createExecutor(
   ): ExecutionResult | undefined => {
     const problem = runProblem(db, { id, ...stored }, intent)
     if (problem === undefined) return undefined
-    return problem === CLOSED_REASON
+    return problem === CLOSED_REASON || problem === AGAIN_REASON
       ? fail(id, "execute", problem)
       : refuse(id, "execute", problem)
   }

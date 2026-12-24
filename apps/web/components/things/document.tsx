@@ -17,7 +17,6 @@ export default function DocumentCard({ params, size }: ThingProps) {
       end={whole(params["end"])}
       page={whole(params["page"])}
       line={whole(params["line"])}
-      from={params["from"]}
       size={size}
     />
   )

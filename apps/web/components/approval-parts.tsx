@@ -11,6 +11,7 @@ import {
   CollapsibleTrigger,
 } from "@eido/ui/components/collapsible"
 import { Skeleton } from "@eido/ui/components/skeleton"
+import { Exact } from "@/components/exact"
 import { QueueContextUsed } from "@/components/queue-context-used"
 import { useOpenThing } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
@@ -24,6 +25,7 @@ import type { ChoiceSource } from "@/lib/queue/edit"
 import { fileSize, foldList, foldText } from "@/lib/queue/fold"
 import { loadChoices, type ChoiceLoad } from "@/lib/queue/edit-choices"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
+import { exact } from "@/lib/replies/plain"
 
 /** The session ended: sign in again and come back to this page. */
 export function goToUnlock() {
@@ -77,7 +79,10 @@ export function useFolded(text: string | null): void {
   }, [id, text, setFold])
 }
 
-/** "Not shown above: Message, 12 more lines". Nothing when everything is on screen. */
+/**
+ * "Not shown above: Message, 12 more lines". Nothing when everything is on screen. It is the one
+ * place that counts, since it stands beside the button; a fold only offers to show the rest.
+ */
 export function NotShown() {
   const folds = [...React.useContext(FoldsContext).values()]
   if (folds.length === 0) return null
@@ -88,28 +93,27 @@ export function NotShown() {
   )
 }
 
-/** A fold's button: what it holds, or the way back. */
+/** Opens a fold, or closes it. */
 function FoldButton({
   label,
-  rest,
   open,
   onToggle,
 }: {
   label: string
-  rest: string
   open: boolean
   onToggle: () => void
 }) {
+  const says = open ? "Show less" : "Show all"
   return (
     <Button
       type="button"
       variant="ghost"
       className="-ml-3 min-h-11 self-start text-muted-foreground @md:min-h-8"
       aria-expanded={open}
-      aria-label={`${label}: ${open ? "show less" : rest}`}
+      aria-label={`${says}: ${label}`}
       onClick={onToggle}
     >
-      {open ? "Show less" : rest}
+      {says}
     </Button>
   )
 }
@@ -118,7 +122,8 @@ function FoldButton({
 function LongText({ label, text }: { label: string; text: string }) {
   const { whole, openFull } = React.useContext(RoomContext)
   const [open, setOpen] = React.useState(whole)
-  const fold = foldText(text)
+  const shown = exact(text)
+  const fold = foldText(shown)
   const folded = fold !== null && !open
   useFolded(folded ? `${label}, ${fold.rest}` : null)
   return (
@@ -130,13 +135,12 @@ function LongText({ label, text }: { label: string; text: string }) {
       )}
       <div className="flex flex-col rounded-xl bg-muted/50 px-3.5 py-3 text-base">
         <p data-slot="long-text" className="break-words whitespace-pre-wrap">
-          {folded ? fold.head : text}
+          <bdi>{folded ? fold.head : shown}</bdi>
         </p>
         {fold === null ? null : (
           <div className="flex flex-wrap items-center gap-x-4">
             <FoldButton
               label={label}
-              rest={fold.rest}
               open={open}
               onToggle={() => setOpen((value) => !value)}
             />
@@ -174,14 +178,13 @@ function ItemList({
       <ul className="flex flex-col">
         {(folded ? fold.head : items).map((item, index) => (
           <li key={`${item}-${String(index)}`} className="break-words">
-            {item}
+            <Exact>{item}</Exact>
           </li>
         ))}
       </ul>
       {fold === null ? null : (
         <FoldButton
           label={label}
-          rest={fold.rest}
           open={open}
           onToggle={() => setOpen((value) => !value)}
         />
@@ -208,14 +211,21 @@ function Files({ files, to }: { files: readonly CardFile[]; to?: string }) {
                     className="size-4 shrink-0 text-muted-foreground"
                   />
                 }
-                title={file.name}
+                title={<Exact>{file.name}</Exact>}
                 detail={
-                  [
-                    file.mime,
-                    file.size === undefined ? undefined : fileSize(file.size),
-                  ]
-                    .filter((part) => part !== undefined)
-                    .join(", ") || undefined
+                  file.mime === undefined &&
+                  file.size === undefined ? undefined : (
+                    <Exact>
+                      {[
+                        file.mime,
+                        file.size === undefined
+                          ? undefined
+                          : fileSize(file.size),
+                      ]
+                        .filter((part) => part !== undefined)
+                        .join(", ")}
+                    </Exact>
+                  )
                 }
               >
                 {documentId === undefined ? null : (
@@ -223,7 +233,7 @@ function Files({ files, to }: { files: readonly CardFile[]; to?: string }) {
                     type="button"
                     variant="outline"
                     className="min-h-11 @md:min-h-9"
-                    aria-label={`Look at ${file.name}`}
+                    aria-label={`Look at ${exact(file.name)}`}
                     onClick={() => openThing("document", { id: documentId })}
                   >
                     Look
@@ -239,7 +249,7 @@ function Files({ files, to }: { files: readonly CardFile[]; to?: string }) {
           {one
             ? "1 file leaves your Mac"
             : `${String(files.length)} files leave your Mac`}
-          , to {to}
+          , to <Exact>{to}</Exact>
         </p>
       )}
     </section>
@@ -262,7 +272,7 @@ function TargetName({ source, id }: { source: ChoiceSource; id: string }) {
     load.status === "ready"
       ? load.options.find((option) => option.value === id)?.label
       : undefined
-  return named ? named : id
+  return <Exact>{named || id}</Exact>
 }
 
 /** What Things calls the to-do behind an id; nothing when Things has no name for it. */
@@ -270,7 +280,9 @@ function TodoName({ name }: { name: string | undefined }) {
   if (!name) return null
   return (
     <span data-todo-name className="mt-1 block">
-      <span className="font-medium">{name}</span>
+      <span className="font-medium">
+        <Exact>{name}</Exact>
+      </span>
       <span className="block text-xs text-muted-foreground">
         Its name in Things now · not part of what you sign
       </span>
@@ -278,7 +290,7 @@ function TodoName({ name }: { name: string | undefined }) {
   )
 }
 
-/** One label and value, as every approval's facts stand. */
+/** One label and value, as every approval's facts stand. A plain text is shown as it is signed. */
 export function Fact({
   label,
   children,
@@ -288,8 +300,10 @@ export function Fact({
 }) {
   return (
     <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
+      <dt className="text-muted-foreground">{exact(label)}</dt>
+      <dd className="min-w-0 break-words">
+        {typeof children === "string" ? <Exact>{children}</Exact> : children}
+      </dd>
     </>
   )
 }
@@ -330,7 +344,7 @@ export function PayloadFields({
               ) : field.source ? (
                 <TargetName source={field.source} id={field.value} />
               ) : (
-                field.value
+                <Exact>{field.value}</Exact>
               )}
               {field.todo ? (
                 <TodoName name={todos.get(field.value)?.title} />
@@ -475,7 +489,9 @@ export function AskedBy({
           <Fact label="Waits because">{gateNote ?? waitsBecause(of.kind)}</Fact>
           {of.rationale !== undefined && gateNote === undefined ? (
             <Fact label="Model's note">
-              <span className="whitespace-pre-wrap">{of.rationale}</span>
+              <span className="whitespace-pre-wrap">
+                <Exact>{of.rationale}</Exact>
+              </span>
               <span className="block text-sm text-muted-foreground">
                 Not part of what you sign
               </span>

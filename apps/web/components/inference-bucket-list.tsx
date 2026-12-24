@@ -10,6 +10,8 @@ import { InfoTip } from "@/components/info-tip"
 import {
   fallThroughKinds,
   keyFlag,
+  KIND_NAMES,
+  kindNames,
   providerLabel,
   type DraftBucket,
   type DraftProvider,
@@ -109,14 +111,14 @@ function BucketCard({
             </span>
             <span className="flex flex-wrap gap-1">
               {bucket.kinds.map((kind) => (
-                <Badge key={kind} variant="outline" className="font-mono">
-                  {kind}
+                <Badge key={kind} variant="outline">
+                  {KIND_NAMES[kind]}
                 </Badge>
               ))}
             </span>
             {fallThrough.length === 0 ? null : (
               <span className="text-xs text-muted-foreground">
-                An earlier bucket also takes {fallThrough.join(", ")}
+                An earlier bucket also takes {kindNames(fallThrough)}
               </span>
             )}
             <Chain bucket={bucket} />

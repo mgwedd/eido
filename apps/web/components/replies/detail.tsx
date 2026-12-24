@@ -19,7 +19,13 @@ import {
 import type { Replies } from "@/components/replies/use-replies"
 import type { ObligationItem } from "@/lib/ledger"
 import { oneLine } from "@/lib/replies/plain"
-import { answerBy, count, partyName, type Waiter } from "@/lib/replies/waiter"
+import {
+  answerBy,
+  count,
+  partyName,
+  sendsFrom,
+  type Waiter,
+} from "@/lib/replies/waiter"
 
 /** Everything the list can open, by the group it is in. */
 export type Item =
@@ -197,6 +203,8 @@ export function Detail({
           signing={signing}
           full={full}
           now={now}
+          from={sendsFrom(item.waiter, list.accounts)}
+          namesFrom={list.accounts.length > 1}
           done={done}
         >
           {conversation}

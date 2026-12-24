@@ -8,7 +8,7 @@ import { Button } from "@eido/ui/components/button"
 import { Dot, ThingRow } from "@/components/things/marks"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { answerPasswordNotice, loadPasswordNotice } from "@/lib/access/api"
-import { displayName } from "@/lib/connectors"
+import { formatSourceLabel } from "@/lib/documents"
 import { thingHref } from "@/lib/things"
 
 type Answer = PasswordNoticeAnswer["answer"]
@@ -53,7 +53,7 @@ export function PasswordNoticeSection({
             >
               <span className="truncate">
                 {item.title === undefined || item.title === ""
-                  ? displayName(item.source)
+                  ? formatSourceLabel(item.source)
                   : item.title}
               </span>
             </Link>

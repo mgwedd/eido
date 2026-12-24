@@ -212,10 +212,9 @@ describe("EnrollView", () => {
     })
     await render("/queue")
     expect(container.querySelector("[role=status]")?.textContent).toBe(
-      "This phone can now approve actions."
+      "This device can now approve actions."
     )
     expect(container.textContent).toContain("Passkey created")
-    expect(container.textContent).toContain("revoked from the Mac")
     expect(container.querySelector("input")).toBeNull()
   })
 

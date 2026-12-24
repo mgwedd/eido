@@ -134,6 +134,37 @@ describe("a change altered after it was approved", slow, () => {
     expect(buttons()).toEqual([SEND, "Discard"])
   })
 
+  test("what is folded in the part that did not change is said beside the button", async () => {
+    const to = Array.from(
+      { length: 9 },
+      (_, n) => `person-${String(n)}@example.invalid`
+    )
+    const payload = (body: string) =>
+      JSON.stringify({
+        args: { body, subject: "Slip 22", to },
+        connector: "gmail",
+        kind: "email.send",
+      })
+    gate({
+      [GET]: [
+        ready({
+          approved: { payload: payload("Yes to $412.80"), cut: false },
+          became: { payload: payload("Yes to\u200b $912.80"), cut: false },
+        }),
+      ],
+    })
+    await render("It changed after you approved it")
+    const beside = container.querySelector("[data-slot=not-shown]")
+    expect(beside?.textContent).toBe("Not shown above: To, 4 more")
+    expect(beside?.nextElementSibling?.textContent).toContain(SEND)
+    expect(page()).not.toContain("person-8@example.invalid,")
+    press("Show all")
+    expect(container.querySelector("[data-slot=not-shown]")).toBeNull()
+    expect(container.querySelectorAll("dd li")).toHaveLength(9)
+    // A character nobody can see is what changed, so it is made visible.
+    expect(page()).toContain("\ufffd")
+  })
+
   test("draws markup in an altered text as text", async () => {
     gate({
       [GET]: [

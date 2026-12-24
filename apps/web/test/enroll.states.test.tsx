@@ -72,7 +72,7 @@ describeStates("Enroll states", [
     state: "enrolled",
     render: card({ status: "enrolled", createdAt: null, signedIn: true }),
     role: "status",
-    message: "This phone can now approve actions.",
+    message: "This device can now approve actions.",
   },
   {
     state: "passkey prompt cancelled",

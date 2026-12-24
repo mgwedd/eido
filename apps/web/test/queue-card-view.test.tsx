@@ -244,8 +244,8 @@ describe("Queue card", () => {
     expect(
       view.querySelector("article [data-mark]")?.getAttribute("data-mark")
     ).toBe("waits")
+    // Whom it goes to stands whole on the line above, so no row says it again.
     expect([...view.querySelectorAll("dt")].map((n) => n.textContent)).toEqual([
-      "To",
       "Subject",
     ])
     expect(
@@ -318,9 +318,19 @@ describe("Queue card", () => {
       "Not shown above: Cc, 7 more; Message, 22 more lines"
     )
 
-    await click("7 more")
+    const showAll = async (label: string) => {
+      act(() =>
+        view
+          .querySelector<HTMLElement>(`[aria-label="Show all: ${label}"]`)
+          ?.click()
+      )
+      await settle()
+    }
+    // How much is folded is said once, beside the button.
+    expect(view.textContent?.match(/7 more/g)).toHaveLength(1)
+    await showAll("Cc")
     expect(people("Cc")).toEqual(many.slice(5, 17))
-    await click("22 more lines")
+    await showAll("Message")
     expect(letter()).toBe(body)
     expect(view.querySelector("[data-slot=not-shown]")).toBeNull()
 
@@ -617,14 +627,12 @@ describe("Queue card", () => {
     expect(button("Send")?.disabled).toBe(true)
   })
 
-  test("the row says who asked and when, and nothing mentions expiry", async () => {
+  test("who asked and when is said once, and nothing mentions expiry", async () => {
     routed()
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date("2026-10-18T08:01:30.000Z"))
     const view = await render()
-    expect(view.querySelector("[data-queue-row]")?.textContent).toMatch(
-      /^Reply to x@example\.invalidYou asked, Yesterday, \d/
-    )
+    expect(view.textContent.match(/You asked, Yesterday, \d/g)).toHaveLength(1)
     expect(view.textContent).not.toMatch(/expir/i)
   })
 
@@ -764,6 +772,28 @@ describe("Queue card", () => {
     )
   })
 
+  test("after a refusal it is read again and shown, and signed only on a new press", async () => {
+    const calls = routed()
+    const nonces = () =>
+      calls.filter(({ url }) => url.endsWith("/nonce")).length
+    signApproval.mockResolvedValue({
+      ok: false,
+      error: { code: "verification_failed", message: "x" },
+    })
+    const view = await render()
+    await click("Send")
+    expect(nonces()).toBe(1)
+    // The nonce it was read with is spent: pressing again could only be refused again.
+    expect(button("Send")?.disabled).toBe(true)
+    await click("Read it again")
+    expect(nonces()).toBe(2)
+    expect(view.textContent).not.toContain("Signature refused")
+    expect(view.textContent).toContain("Hello there")
+    expect(signApproval).toHaveBeenCalledTimes(1)
+    await click("Send")
+    expect(signApproval).toHaveBeenCalledTimes(2)
+  })
+
   test("a step the rules have since closed is let go, not left as an error", async () => {
     routed()
     signApproval.mockResolvedValue({
@@ -823,14 +853,14 @@ describe("Queue swipe", () => {
     const view = await render()
     await drag(view.querySelector("article")!, 0, 60)
     expect(signApproval).not.toHaveBeenCalled()
-    expect(document.body.textContent).not.toContain("Why? You can skip this.")
+    expect(document.body.textContent).not.toContain("Why?")
   })
 
   test("a swipe left past the threshold asks why", async () => {
     routed()
     const view = await render()
     await drag(view.querySelector("article")!, 200, 50)
-    expect(document.body.textContent).toContain("Why? You can skip this.")
+    expect(document.body.textContent).toContain("Why?")
   })
 
   test("a swipe past the threshold signs the same prepared approval as the button", async () => {
@@ -845,6 +875,39 @@ describe("Queue swipe", () => {
     expect(signApproval).toHaveBeenCalledWith(
       expect.objectContaining({ nonce: NONCE, payloadHash: HASH })
     )
+  })
+})
+
+describe("A swipe that is not on the card", () => {
+  const approves = () =>
+    signApproval.mockResolvedValue({
+      ok: true,
+      value: { intentId: "intent-a", state: "approved" },
+    })
+
+  test.each(["Edit", "Turn down"])(
+    "inside the %s sheet decides nothing",
+    async (opener) => {
+      routed()
+      approves()
+      await render()
+      await click(opener)
+      const sheet = document.querySelector('[role="dialog"]')
+      if (sheet === null) throw new Error("no sheet")
+      await drag(sheet, 0, 200)
+      await drag(sheet, 200, 0)
+      expect(signApproval).not.toHaveBeenCalled()
+      expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
+    }
+  )
+
+  test("nor on the card itself while a sheet is open over it", async () => {
+    routed()
+    approves()
+    const view = await render()
+    await click("Turn down")
+    await drag(view.querySelector("article")!, 0, 200)
+    expect(signApproval).not.toHaveBeenCalled()
   })
 })
 

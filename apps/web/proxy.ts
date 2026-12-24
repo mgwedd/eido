@@ -5,9 +5,9 @@ import {
   clearedCoreRoleCookie,
   coreRoleCookie,
   coreRoleKeyFromEnv,
-  CORE_ROLE_REFRESH_PATH,
   issueCoreRole,
 } from "@/lib/auth/core-role"
+import { CORE_ROLE_REFRESH_PATH } from "@/lib/auth/core-role-path"
 import { AllowListError, roleFor, type Role } from "@/lib/auth/roles"
 import { auth0, isAuth0Enabled } from "@/lib/auth0"
 import {

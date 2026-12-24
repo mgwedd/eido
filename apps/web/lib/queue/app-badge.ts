@@ -1,3 +1,4 @@
+import { serviceWorkers } from "@/lib/service-worker"
 /** The tag the service worker gives the queue's alerts (`QUEUE_TAG` in public/sw-routing.js). */
 export const QUEUE_TAG = "eido-queue"
 
@@ -19,8 +20,7 @@ async function setBadge(count: number): Promise<void> {
 }
 
 async function closeQueueAlerts(): Promise<void> {
-  if (!("serviceWorker" in navigator)) return
-  const registration = await navigator.serviceWorker.getRegistration()
+  const registration = await serviceWorkers()?.getRegistration()
   const alerts = await registration?.getNotifications({ tag: QUEUE_TAG })
   alerts?.forEach((alert) => alert.close())
 }

@@ -217,7 +217,7 @@ describe("signing", () => {
     const { device, approve } = prompt()
     await render(device)
     await click(button(/Sign with/))
-    expect(status()).toBe("Waiting for your passkey…")
+    expect(status()).toContain("Waiting for your passkey…")
     expect(button(/Waiting for/).disabled).toBe(true)
     await act(async () => {
       approve()
@@ -225,13 +225,13 @@ describe("signing", () => {
     })
     await vi.waitFor(async () => {
       await act(settle)
-      expect(status()).toBe("Allowed folders updated.")
+      expect(open.mock.calls).toEqual([
+        ["connections", { connector: "files", saved: "folders" }],
+      ])
     })
     expect(urls).toEqual([LIST, PREPARE, COMPLETE])
     expect(changed).toHaveBeenCalledOnce()
     stop()
-    await click(button(/^Done$/))
-    expect(open).toHaveBeenCalledWith("connections", { connector: "files" })
   })
 
   test("a refused signature says the folders are unchanged", async () => {
@@ -323,7 +323,9 @@ describe("a list that only got shorter", () => {
     const { urls, getCredential } = await openShorter({ [NARROW]: json({}) })
     expect(container.textContent).not.toContain("Challenge")
     await click(button(/^Save$/))
-    expect(status()).toBe("Allowed folders updated.")
+    expect(open.mock.calls).toEqual([
+      ["connections", { connector: "files", saved: "folders" }],
+    ])
     expect(urls).toEqual([LIST, PREPARE, NARROW])
     const sent = vi.mocked(fetch).mock.calls[2]?.[1]?.body
     expect(JSON.parse(typeof sent === "string" ? sent : "")).toEqual({
@@ -386,9 +388,7 @@ describe("an edited list", () => {
     expect(typeof sent === "string" ? JSON.parse(sent) : sent).toEqual(
       firstFolderRequest
     )
-    expect(status()).toBe(
-      "1 folder · check each one as the host sees it, then sign."
-    )
+    expect(status()).toBe("1 folder will be allowed, and no others.")
     await click(button(/Sign with/))
     await act(async () => {
       approve()
@@ -396,7 +396,10 @@ describe("an edited list", () => {
     })
     await vi.waitFor(async () => {
       await act(settle)
-      expect(status()).toBe("Allowed folders updated.")
+      expect(open).toHaveBeenCalledWith("connections", {
+        connector: "files",
+        saved: "folders",
+      })
     })
     expect(urls).toEqual([LIST, PREPARE, COMPLETE])
     expect(readDraft()).toBeUndefined()

@@ -39,8 +39,7 @@ describeStates("Transactions", [
     state: "empty",
     render: body(ready([])),
     role: "status",
-    message:
-      "No transactions yet. They come in once a bank is connected. Connections",
+    message: "No transactions yet. Connect a bank",
   },
   {
     state: "no results",

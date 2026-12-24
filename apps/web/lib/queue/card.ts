@@ -379,8 +379,9 @@ function titleFor(kind: string, args: Args): string {
   const to = firstOf(args["to"])
   switch (kind) {
     case "email.send":
-    case "email.draft":
       return to ? `Email to ${to}` : "Email"
+    case "email.draft":
+      return to ? `Draft to ${to}` : "Draft"
     case "email.reply":
       return to ? `Reply to ${to}` : "Reply"
     case "email.forward":
@@ -456,12 +457,25 @@ function accountField(kind: string, beside: Args): CardField[] {
 /** Who an email goes to: how Eido counts their domains is shown right after these. */
 const RECIPIENTS = ["to", "cc", "bcc"]
 
-/** One row for each domain an email from Claude goes to, with how Eido counts it. */
-const domainFields = (beside: Args): CardField[] =>
-  recipientDomains(beside["recipientDomains"]).map(({ domain, kind }) => ({
-    label: "Domain",
-    value: `${domain}: ${DOMAIN_LABELS[kind]}`,
-  }))
+/**
+ * One row for the domains an email from Claude goes to, with how Eido counts each. All of it stays
+ * in view, since the owner's answer becomes a rule; what makes an email wait comes first.
+ */
+function domainFields(beside: Args): CardField[] {
+  const domains = recipientDomains(beside["recipientDomains"])
+  const said = [
+    ...domains.filter(({ kind }) => kind !== "business"),
+    ...domains.filter(({ kind }) => kind === "business"),
+  ].map(({ domain, kind }) => `${domain}: ${DOMAIN_LABELS[kind]}`)
+  return said.length === 0
+    ? []
+    : [
+        {
+          label: said.length === 1 ? "Domain" : "Domains",
+          value: said.join(", "),
+        },
+      ]
+}
 
 /** What stands beside `args` that no other field says; what has no words here, under its own name. */
 export function otherFields(kind: string, beside: Args): CardField[] {
@@ -485,26 +499,21 @@ export function otherFields(kind: string, beside: Args): CardField[] {
   ]
 }
 
-/**
- * The card as a pure function of the stored payload text: a fixed title per kind and one labelled
- * field per part of the payload, the ones beside `args` included. Nothing is interpreted as markup
- * and nothing is left out but `NOT_SHOWN`, so what is shown is what is signed. A kind or a field
- * this version does not know is shown under the name the payload gives it.
- * Returns undefined when the payload cannot be read, so the card cannot be approved.
- */
-export function buildCard(
+/** One field per part of a payload, but for the arguments in `drawn`, which stand elsewhere. */
+function fieldsOf(
   kind: string,
-  payload: string,
-  now: Date = new Date()
-): CardView | undefined {
-  const parsed = parsePayload(payload)
-  if (parsed === undefined) return undefined
-  const { args, beside } = parsed
+  { args, beside }: Payload,
+  now: Date,
+  drawn: readonly string[] = []
+): CardField[] {
   const when = whenText(kind, args)
   // One line stands for the three.
   const inWhen = when === undefined ? [] : ["end", "allDay"]
   const keys = Object.keys(args).filter(
-    (key) => !Object.hasOwn(NOT_SHOWN, key) && !inWhen.includes(key)
+    (key) =>
+      !Object.hasOwn(NOT_SHOWN, key) &&
+      !inWhen.includes(key) &&
+      !drawn.includes(key)
   )
   keys.sort((a, b) => {
     const ia = ORDER.indexOf(a)
@@ -540,17 +549,51 @@ export function buildCard(
       ...(remark === undefined ? {} : { remark }),
     }
   }
+  return [
+    ...keys.filter((key) => RECIPIENTS.includes(key)).map(field),
+    ...domainFields(beside),
+    ...accountField(kind, beside),
+    ...keys.filter((key) => !RECIPIENTS.includes(key)).map(field),
+    ...otherFields(kind, beside),
+  ]
+}
+
+/** What a view with a form of its own, such as a reply, still has to list: all but `drawn`. */
+export function restOfFields(
+  kind: string,
+  payload: string,
+  drawn: readonly string[]
+): CardField[] {
+  const parsed = parsePayload(payload)
+  return parsed === undefined ? [] : fieldsOf(kind, parsed, new Date(), drawn)
+}
+
+/** "Gmail": the account a payload is carried out by; null when it names none. */
+export const accountIn = (kind: string, payload: string): string | null =>
+  accountField(kind, parsePayload(payload)?.beside ?? {})[0]?.value ?? null
+
+/**
+ * The card as a pure function of the stored payload text: a fixed title per kind and one labelled
+ * field per part of the payload, the ones beside `args` included. Nothing is interpreted as markup
+ * and nothing is left out but `NOT_SHOWN`, so what is shown is what is signed. A kind or a field
+ * this version does not know is shown under the name the payload gives it.
+ * Returns undefined when the payload cannot be read, so the card cannot be approved.
+ */
+export function buildCard(
+  kind: string,
+  payload: string,
+  now: Date = new Date()
+): CardView | undefined {
+  const parsed = parsePayload(payload)
+  if (parsed === undefined) return undefined
+  const { args } = parsed
+  const id = args["id"]
+  const todoId = isThings(kind) && typeof id === "string" ? id : undefined
   return {
     heading: describeKind(kind),
     title: titleFor(kind, args),
     ...(todoId === undefined ? {} : { todoId }),
-    fields: [
-      ...keys.filter((key) => RECIPIENTS.includes(key)).map(field),
-      ...domainFields(beside),
-      ...accountField(kind, beside),
-      ...keys.filter((key) => !RECIPIENTS.includes(key)).map(field),
-      ...otherFields(kind, beside),
-    ],
+    fields: fieldsOf(kind, parsed, now),
   }
 }
 

@@ -67,7 +67,7 @@ export function DoneAutomaticallySection({
       ) : null}
       {state.status === "ready" && rows.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Nothing done on its own yet.
+          Nothing yet.
         </p>
       ) : null}
       {rows.length > 0 ? (

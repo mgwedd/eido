@@ -36,13 +36,8 @@ import { thingHref } from "@/lib/things"
 import { tracedFetch } from "@/lib/traced-fetch"
 import { documentParams } from "@/lib/viewer-url"
 
-/** The address to go back to, when the document was opened from one on this origin. */
-export function validateFromParam(from: string | undefined): string | null {
-  if (!from) return null
-  if (!from.startsWith("/") || from.startsWith("//") || from.includes("\\"))
-    return null
-  return (from.split("?")[0] ?? "").includes(":") ? null : from
-}
+/** What names a stored document. Nothing else goes into the path of a request. */
+const DOCUMENT_ID = /^[0-9a-f]{64}$/
 
 export interface DocumentViewerProps {
   sha256: string
@@ -50,7 +45,6 @@ export interface DocumentViewerProps {
   end?: number
   page?: number
   line?: number
-  from?: string
   size?: ThingSize
 }
 
@@ -73,6 +67,7 @@ async function loadDocument(
   span: { start: number; end: number } | null,
   signal: AbortSignal
 ): Promise<DocumentLoad> {
+  if (!DOCUMENT_ID.test(sha256)) return { status: "not_found" }
   const read = (query: string) =>
     tracedFetch(`/api/core/documents/${sha256}${query}`, {
       cache: "no-store",
@@ -257,7 +252,7 @@ function DocumentFacts({
           <dt>Business</dt>
           <dd>{doc.entity.name}</dd>
           <dt>From</dt>
-          <dd>{formatDocumentSource(doc.source, undefined, doc.mime)}</dd>
+          <dd>{formatDocumentSource(doc.source, doc.mime)}</dd>
           <dt>Added</dt>
           <dd>{formatIngestedDate(doc.ingestedAt)}</dd>
         </>
@@ -388,7 +383,6 @@ export function DocumentViewer({
   end,
   page,
   line,
-  from,
   size = "full",
 }: DocumentViewerProps) {
   const full = size === "full"
@@ -466,22 +460,10 @@ export function DocumentViewer({
   const { view, spanNotFound } = state
   const { document: doc, lines } = view
   const passage = passageOf(view, line)
-  const backHref = validateFromParam(from)
   const place =
     page === undefined ? "Referenced passage" : `Page ${String(page)}`
   return (
     <div className="@container flex flex-col gap-4">
-      {full && backHref !== null ? (
-        <Link
-          href={backHref}
-          className={buttonVariants({
-            variant: "ghost",
-            className: "-ml-3 min-h-11 self-start",
-          })}
-        >
-          Back
-        </Link>
-      ) : null}
       {doc.mime === "message/rfc822" ? (
         <MailSignals sha256={doc.sha256} defaultExpanded={full} />
       ) : null}

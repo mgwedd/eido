@@ -167,6 +167,28 @@ describe("cardDay", () => {
       said(cardDay(day("A 08:00 09:00", "B 14:00 15:00"), NOON, 6).items)
     ).toEqual(["A", "B"])
   })
+
+  test("one thing that is over never hides one that is coming", () => {
+    const { items, more } = cardDay(
+      day("A 08:00 09:00", "B 14:00 15:00", "C 16:00 17:00"),
+      NOON,
+      2
+    )
+    expect(said(items)).toEqual(["A", "B", "C"])
+    expect(more).toBe(0)
+  })
+
+  test("lines stay in the order of the day around a proposed event that has passed", () => {
+    expect(
+      said(
+        cardDay(
+          day("A? 08:00 09:00", "B 09:00 10:00", "C 14:00 15:00"),
+          NOON,
+          6
+        ).items
+      )
+    ).toEqual(["A", "B", "C"])
+  })
 })
 
 describe("drawDay", () => {

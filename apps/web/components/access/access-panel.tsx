@@ -137,6 +137,38 @@ function PairControls({
   )
 }
 
+/** The line in a card: the rule in words, and what eido recommends about one just drawn. */
+export function AccessLine({
+  draft,
+  selection,
+  party,
+  parties,
+  advice,
+  onFill,
+  onAdd,
+}: PanelProps) {
+  return (
+    <>
+      <h2 className="sr-only">
+        {nameOf(draft, selection.thing)} → {party.name}
+      </h2>
+      <AccessSentence
+        rules={draft}
+        at={{
+          ...selection,
+          area: placeOf(draft, selection.thing, selection.area).area,
+        }}
+        parties={parties}
+        onFill={onFill}
+        onAdd={onAdd}
+      />
+      <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        {advice}
+      </p>
+    </>
+  )
+}
+
 /** The panel beside the graph: one thing, one party, and everything about the line between them. */
 export function AccessPanel({
   onChangeGroup,

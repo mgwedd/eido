@@ -152,8 +152,9 @@ export interface AskDeps {
   settings?: AskSettingsDeps
   /**
    * Stops the turn: a queued job is dropped, a running model call is cut off, nothing more is
-   * proposed, and `ask` rejects with the signal's reason. A stop is not a model failure, so no
-   * other provider is tried.
+   * proposed, and `ask` rejects with the signal's reason. A turn whose proposal the gate had
+   * accepted by then cannot be taken back, so it ends as any other, with what was proposed. A stop
+   * is not a model failure, so no other provider is tried.
    */
   signal?: AbortSignal
   /**

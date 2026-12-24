@@ -19,6 +19,7 @@ import type { ExecutionResult } from "../executor"
 import {
   approvalCard,
   editIntent,
+  expireAgain,
   expireClosed,
   intentHistory,
   intentSummary,
@@ -219,6 +220,12 @@ const CLOSED = apiError(
   "your access rules no longer let this be done, so it was let go"
 )
 
+const AGAIN = apiError(
+  409,
+  "already_decided",
+  "the same change was asked for again, so this one was let go"
+)
+
 /**
  * Runs what the owner just approved. Confirming a field is their answer itself, and core reads it:
  * there is nothing to run.
@@ -320,6 +327,7 @@ export async function decision(
       return apiError(409, "already_decided", "the intent is no longer pending")
     }
     if (expireClosed(state.db, id)) return CLOSED
+    if (expireAgain(state.db, id)) return AGAIN
     // With no signature it is a tap, and is held to what a tap may approve.
     if (!("assertion" in decided) || !("nonce" in decided))
       return approveByTap(state, id, now, execute)
