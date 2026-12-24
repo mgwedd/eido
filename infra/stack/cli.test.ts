@@ -576,6 +576,17 @@ const names = (w: ReturnType<typeof world>) =>
 const running = (w: ReturnType<typeof world>, name: string) =>
   w.procs.find((p) => p.alive && p.spec.name === name)
 const HEAL = `${RUN}/heal.json`
+/** The power goes while a start waits for the gate: no other part has a pid file yet. */
+async function cutOff(w: ReturnType<typeof world>) {
+  const { launch } = w.deps
+  w.deps.launch = (spec, options) => {
+    if (spec.name === "core") throw new Error("the power went")
+    return launch(spec, options)
+  }
+  expect(await main(["boot"], w.deps)).toBe(1)
+  w.deps.launch = launch
+  return w
+}
 
 describe("heal", () => {
   /** A stack started in the background, with its output cleared. */
@@ -613,6 +624,17 @@ describe("heal", () => {
       ).toContain(HOST)
     }
   )
+
+  it("finishes a start that was cut off after the gate", async () => {
+    const w = await cutOff(world())
+    expect(names(w)).toEqual(["gate"])
+    // A start still under way has all three running before this.
+    await main(["heal"], w.deps)
+    expect(names(w)).toEqual(["gate"])
+    await w.deps.clock.sleep(MINUTE)
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(names(w)).toEqual(["gate", "core", "web"])
+  })
 
   it("starts all three again when all three died", async () => {
     const w = await started()
@@ -1482,6 +1504,25 @@ describe("bootstrap (#648)", () => {
     w.stats.set(MODEL, { isFile: true, mode: 0o100644, size: 12 })
     expect(await main(["boot"], w.deps)).toBe(1)
     expect(w.procs).toEqual([])
+  })
+
+  it("goes on from a start that was cut off after the gate", async () => {
+    const w = await cutOff(fresh())
+    expect(await main(["bootstrap"], w.deps)).toBe(0)
+    expect(w.out).toContain(
+      "An earlier start did not finish. Starting eido again."
+    )
+    expect(names(w)).toEqual(["gate", "core", "web"])
+    expect(w.out.at(-1)).toBe(PHONE)
+  })
+
+  it("leaves core stopped when the owner stopped it", async () => {
+    const w = fresh()
+    await main(["bootstrap"], w.deps)
+    running(w, "core")?.exit(0)
+    w.files.delete(`${RUN}/core.pid`)
+    expect(await main(["bootstrap"], w.deps)).toBe(0)
+    expect(names(w)).toEqual(["gate", "web"])
   })
 
   it("issues no code once a passkey exists", async () => {

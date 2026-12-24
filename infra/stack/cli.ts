@@ -844,6 +844,8 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
     return 1
   }
 
+  // A start that is cut off between two parts leaves no pid file for the rest, as a stop does.
+  if (flags.background) oweStart(deps)
   const { started, failure } = await launchAll(
     deps,
     config,
@@ -1038,11 +1040,27 @@ async function uninstall(deps: Deps): Promise<number> {
   return 0
 }
 
-/** The agent's first step: start prod in the background, unless any stack process runs. */
-async function boot(deps: Deps): Promise<number> {
+/**
+ * The agent's first step: start prod in the background, unless any stack process runs. `asked` is
+ * a person who runs the first setup again: a start that was cut off is made again now, which the
+ * agent leaves to `heal`.
+ */
+async function boot(deps: Deps, asked = false): Promise<number> {
   const config = configFor(deps, "prod", "localhost")
   const running = await runningNames(deps, config)
-  if (running.length > 0) {
+  if (
+    asked &&
+    running.length > 0 &&
+    running.length < config.processes.length &&
+    readHeal(deps, config)?.pending === true
+  ) {
+    deps.out("An earlier start did not finish. Starting eido again.")
+    await stopAll(
+      deps,
+      config,
+      config.processes.map((spec) => spec.name)
+    )
+  } else if (running.length > 0) {
     deps.out(
       `boot: ${running.join(", ")} already running; the stack is left as it is`
     )
@@ -1208,7 +1226,9 @@ async function startReplacement(
       "Starting eido without the login agent, so it will not start at login or after a crash until pnpm stack:install works."
     )
   }
+  oweStart(deps)
   const { failure } = await launchAll(deps, config, "prod", true)
+  forgetHeal(deps, config)
   if (failure !== undefined) {
     await reportDown(deps, config, undefined)
     return 1
@@ -1287,9 +1307,14 @@ export async function restartParts(
   return (await launchInOrder(deps, config, specs, mode, true)).failure
 }
 
-/** Leaves a start owed, so `heal` tries it again: used when a process could not be brought back. */
+/**
+ * Leaves a start owed, so `heal` tries it again: when a process could not be brought back, and while
+ * a start runs that may be cut off. A start has all three parts running before `heal` would look.
+ */
 export function oweStart(deps: Deps): void {
-  writeHeal(deps, configFor(deps, "prod", "localhost"), {
+  const config = configFor(deps, "prod", "localhost")
+  deps.files.ensurePrivateDir(config.runDir)
+  writeHeal(deps, config, {
     attempts: 1,
     at: deps.clock.now(),
     pending: true,
@@ -1673,7 +1698,7 @@ async function bootstrap(
     ),
   }
   step("Start eido (the first time takes a few minutes)")
-  code = await boot(setUp)
+  code = await boot(setUp, true)
   if (code !== 0) {
     deps.err(GO_ON)
     return code
