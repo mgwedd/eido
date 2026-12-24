@@ -2,7 +2,19 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  MIRA_CHAT,
+  syncTexts,
+  text,
+} from "../connectors/messages/messages.test-support"
+import { openDataDb } from "../ledger/db"
+import { ledgerFixture, sha } from "../ledger/ledger.test-support"
+import { archiveBatch } from "../mail/archive"
+import { parseMailFilter } from "../mail/filter"
+import { mailList } from "../mail/list"
+import { due, letters, NOW, owed, OWNER } from "../mail/mail.test-support"
+import { mailThread } from "../mail/view"
 import { MIGRATIONS, openIndex } from "./schema"
 
 // The lookups mail sync and extraction run once per message, as they are written there. Each must
@@ -89,6 +101,81 @@ describe("per-message lookups", () => {
         .all("<a@example.invalid>")
     ).toEqual([{ sha256: "aa", body: "hello" }])
     for (const { sql, step } of LOOKUPS) expect(plan(db, sql)).toContain(step)
+    db.close()
+  })
+})
+
+// The Mail page reads on core's only thread, over the whole mailbox (#1425). Every statement it runs
+// has to start from an index that narrows it: a step below that reads a whole table, or the entity
+// index, which holds nearly every document, made one list take seconds on 30,000 messages.
+describe("the Mail page", () => {
+  const FILTERS = [
+    "",
+    "q=plan",
+    "person=ada",
+    "from=2029-01-01&to=2030-02-01",
+    "account=me@example.invalid",
+    "unread=1",
+    "texts=1",
+    "attachment=1",
+    "q=plan&person=ada&from=2029-01-01&account=me@example.invalid&unread=1&attachment=1",
+  ]
+
+  /** A mail or document table read whole, a table SQLite indexes as it goes, or the entity index. */
+  const SLOW =
+    /^SCAN (documents|document_text|mail_addresses|[da]) <-|^SCAN t (?!USING INDEX document_text_by_date)|AUTOMATIC|documents_entity/
+
+  /** The plan steps of every statement `run` prepares, each with its statement. */
+  function steps(db: DatabaseSync, run: () => void): string[] {
+    const prepare = vi.spyOn(db, "prepare")
+    run()
+    const statements = new Set(prepare.mock.calls.map(([sql]) => sql))
+    prepare.mockRestore()
+    return [...statements].flatMap((sql) =>
+      plan(db, sql)
+        .split("\n")
+        .map((step) => `${step} <- ${sql}`)
+    )
+  }
+
+  it("reads no large table whole, whatever the filter", async () => {
+    // The ledger's database: it has the entity index, which the index alone does not.
+    const { db, property } = await ledgerFixture()
+    letters(db, property.id, [
+      {
+        id: "a",
+        from: "ada@example.invalid",
+        subject: "Plan",
+        file: "x.txt",
+        inbox: "unread",
+      },
+      { id: "b", from: "news@example.invalid", bulk: true, inbox: "read" },
+    ])
+    await syncTexts(db, property.id, [
+      text("t", "2030-02-20T10:00:00Z", "Plan?"),
+    ])
+    await owed(db, property.id, "a")
+    await due(db, property.id, "b", "2030-03-02")
+    const taken = steps(db, () => {
+      for (const query of FILTERS) {
+        const parsed = parseMailFilter(
+          new URLSearchParams(query),
+          NOW,
+          "Etc/UTC"
+        )
+        if (parsed.ok) mailList(db, parsed.filter, OWNER, NOW, "Etc/UTC")
+      }
+      mailThread(db, sha("a"), OWNER.addresses)
+      archiveBatch(db, "news@example.invalid")
+    })
+
+    expect(taken.filter((step) => SLOW.test(step))).toEqual([])
+    // The list walks the messages by date and stops at its last row.
+    expect(
+      taken.some((step) =>
+        step.startsWith("SCAN t USING INDEX document_text_by_date <- ")
+      )
+    ).toBe(true)
     db.close()
   })
 })
