@@ -29,11 +29,11 @@ const GROUPS: GateAccessRules["groups"] = [
     areas: [],
   },
   {
-    id: "boats",
+    id: "garden",
     kind: "topic",
-    name: "Boats",
+    name: "Garden",
     match: [],
-    about: "buying a boat",
+    about: "the plot and what grows there",
     areas: [...ACCESS_AREAS],
   },
 ]
@@ -151,7 +151,7 @@ describe("decideStep", () => {
         step(
           rules(
             { thing: "area:todos", act: area },
-            { thing: "group:boats", act }
+            { thing: "group:garden", act }
           ),
           sample("things.add_todo")
         ).act
@@ -183,7 +183,7 @@ describe("decideStep", () => {
                     ? [
                         {
                           party: REMOTE_ASSISTANT,
-                          thing: "group:boats",
+                          thing: "group:garden",
                           act,
                         },
                       ]

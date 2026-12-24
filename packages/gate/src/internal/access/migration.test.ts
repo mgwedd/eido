@@ -205,7 +205,7 @@ const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
   // Contact details are hidden, and a street address is one.
   calendar_events: (before): unknown =>
     JSON.parse(
-      JSON.stringify(before).replaceAll('"12 Harbor Street"', '"[hidden]"')
+      JSON.stringify(before).replaceAll('"12 Garden Street"', '"[hidden]"')
     ),
 }
 

@@ -100,15 +100,15 @@ describe("invariant: opening access takes the owner's passkey", () => {
       rules(
         [
           line("area:email", { see: 0, hide: [], act: 0 }),
-          line("group:yard", { see: 100, hide: [] }),
+          line("group:greenhouse", { see: 100, hide: [] }),
         ],
         {
           groups: [
             {
-              id: "yard",
+              id: "greenhouse",
               kind: "company",
-              name: "Yard",
-              match: ["yard.example"],
+              name: "Greenhouse",
+              match: ["greenhouse.example"],
               about: "",
               areas: [],
             },

@@ -45,9 +45,9 @@ const item = (
   text: {
     who: "Ada Byron",
     when: "2026-12-20T10:00:00Z",
-    about: "The survey",
-    text: "The survey is done. The hull is sound.",
-    summary: "The survey went well.",
+    about: "The roof",
+    text: "The roof is done. The shed is dry.",
+    summary: "The roof went well.",
     names: ["Ada Byron"],
     ...text,
   },
@@ -165,18 +165,18 @@ describe("what core is asked", () => {
 describe("look along the scale", () => {
   it("gives as much of an item as its place on the scale lets through, never its id", async () => {
     const who = { who: "Ada Byron", when: "2026-12-20T10:00:00Z" }
-    const about = { ...who, about: "The survey" }
+    const about = { ...who, about: "The roof" }
     const at = (see: number) => looked(mail(see), [item("m1")])
     expect(await at(10)).toEqual({ area: "email", items: [], onlyCounted: 1 })
     expect(await at(20)).toEqual({ area: "email", items: [who] })
     expect(await at(29)).toEqual({ area: "email", items: [about] })
     expect(await at(60)).toEqual({
       area: "email",
-      items: [{ ...about, text: "The survey went well.", summarized: true }],
+      items: [{ ...about, text: "The roof went well.", summarized: true }],
     })
     expect(await at(100)).toEqual({
       area: "email",
-      items: [{ ...about, text: "The survey is done. The hull is sound." }],
+      items: [{ ...about, text: "The roof is done. The shed is dry." }],
     })
   })
 
@@ -214,7 +214,7 @@ describe("look along the scale", () => {
       {
         who: "Ada Byron",
         when: "2026-12-20T10:00:00Z",
-        about: "The survey",
+        about: "The roof",
         summaryNotReady: true,
       },
     ])
@@ -271,7 +271,7 @@ describe("what the owner closed or hides", () => {
   })
 
   it("invariant: a topic the model did not judge can close an item and never open one", async () => {
-    const topic = group({ kind: "topic", match: [], name: "Boats" })
+    const topic = group({ kind: "topic", match: [], name: "Garden" })
     const about = (sure?: number) =>
       item(
         "m1",
@@ -307,8 +307,8 @@ describe("what the owner closed or hides", () => {
     const topic = group({
       kind: "topic",
       match: [],
-      name: "Boats",
-      about: "a boat",
+      name: "Garden",
+      about: "the plot",
     })
     const { jobs, context } = made(
       {
@@ -324,7 +324,7 @@ describe("what the owner closed or hides", () => {
         area: "email",
         days: 30,
         limit: 30,
-        topics: [{ id: "g", name: "Boats", about: "a boat" }],
+        topics: [{ id: "g", name: "Garden", about: "the plot" }],
       },
     ])
   })
@@ -346,13 +346,13 @@ describe("what the owner closed or hides", () => {
       "or ada\uff20example.com",
       "or a d a @ example.com",
       "or ada&#64;example.com",
-      "The hull is sound.",
+      "The shed is dry.",
     ].join("\n")
     const answer = JSON.stringify(
       await looked(mail(100, ["contact"]), [item("m1", { text })])
     )
     expect(answer).not.toMatch(/example\.com|&#64;/)
-    expect(answer).toContain("The hull is sound.")
+    expect(answer).toContain("The shed is dry.")
   })
 
   it("drops an item the owner closed while core was reading it", async () => {
@@ -409,37 +409,37 @@ describe("looking for something", () => {
 
   it("finds an item by the words the reader is given of it, and by no others", async () => {
     const one = item("m1", {
-      text: "It is on Tuesday. The hull is sound.",
+      text: "It is on Tuesday. The shed is dry.",
       summary: "It is on Tuesday.",
     })
     const found = async (see: number, about: string, hide?: AccessHide[]) =>
       ((await looked(mail(see, hide), [one], { about }))["items"] as unknown[])
         .length
-    expect(await found(100, "the hull")).toBe(1)
+    expect(await found(100, "the shed")).toBe(1)
     expect(await found(60, "tuesday")).toBe(1)
-    expect(await found(25, "survey")).toBe(1)
+    expect(await found(25, "roof")).toBe(1)
     expect(await found(15, "Byron")).toBe(1)
     // Each is there, further along the scale or behind what is hidden.
-    expect(await found(60, "the hull")).toBe(0)
+    expect(await found(60, "the shed")).toBe(0)
     expect(await found(25, "tuesday")).toBe(0)
-    expect(await found(15, "survey")).toBe(0)
+    expect(await found(15, "roof")).toBe(0)
     expect(await found(10, "Byron")).toBe(0)
     expect(await found(100, "Byron", ["people"])).toBe(0)
   })
 
   it("asks core for the words, as far back as was asked, and what holds the most of them comes first", async () => {
     const { jobs, context } = made(mail(100), [
-      item("one", { about: "The keel" }),
-      item("both", { about: "The keel and the mast" }),
+      item("one", { about: "The beans" }),
+      item("both", { about: "The beans and the peas" }),
     ])
     const answer = value(
-      await look({ area: "email", about: "keel or mast", days: 7 }, context)
+      await look({ area: "email", about: "beans or peas", days: 7 }, context)
     )
     expect(answer["items"]).toMatchObject([
-      { about: "The keel and the mast" },
-      { about: "The keel" },
+      { about: "The beans and the peas" },
+      { about: "The beans" },
     ])
-    expect(jobs[0]).toMatchObject({ about: "keel or mast", days: 7 })
+    expect(jobs[0]).toMatchObject({ about: "beans or peas", days: 7 })
     expect(jobs[1]).toMatchObject({
       kind: "look_find",
       items: [
@@ -474,7 +474,7 @@ describe("looking for something", () => {
     expect(await ask("Byron")).toEqual([])
     // The word that stands for what was taken out is no match either.
     expect(await ask("hidden")).toEqual([])
-    expect(await ask("hull")).toHaveLength(1)
+    expect(await ask("shed")).toHaveLength(1)
   })
 
   it("fails when core cannot say what holds the words", async () => {
@@ -487,14 +487,14 @@ describe("looking for something", () => {
       )
     )
     expect(
-      await look({ area: "email", about: "hull" }, contextOf(s, { work }))
+      await look({ area: "email", about: "shed" }, contextOf(s, { work }))
     ).toMatchObject({ outcome: "failed" })
   })
 
   it.each([
-    ["only counted", mail(10), "the hull", {}],
-    ["shown as who and when", mail(20), "the hull", {}],
-    ["private", mail(100, ["sensitive"]), "the hull", { sensitive: true }],
+    ["only counted", mail(10), "the shed", {}],
+    ["shown as who and when", mail(20), "the shed", {}],
+    ["private", mail(100, ["sensitive"]), "the shed", { sensitive: true }],
     ["found by a hidden name", mail(100, ["people"]), "Ada", {}],
     ["found by a hidden amount", mail(100, ["amounts"]), "$4,200", {}],
     ["found by a private word", mail(100, ["sensitive"]), "therapy", {}],
@@ -525,7 +525,7 @@ describe("what is left out", () => {
   const many = (count: number, make: (id: string) => CoreItem, name: string) =>
     Array.from({ length: count }, (_, i) => make(`${name}${String(i)}`))
 
-  it.each([{}, { about: "survey" }])(
+  it.each([{}, { about: "roof" }])(
     "invariant: a closed newer item changes nothing in the answer, at any limit (%j)",
     async (search) => {
       const theirs = many(6, open, "o")
@@ -754,11 +754,11 @@ describe("limits, and core's answers", () => {
 
   it("logs how many items went out, and nothing of them", async () => {
     const { s, context } = made(mail(100), [item("m1")])
-    await look({ area: "email", about: "hull" }, context)
+    await look({ area: "email", about: "shed" }, context)
     expect(auditRows(s.db).at(-1)).toMatchObject({
       action: "assistant.looked.email",
       target: "items:1",
     })
-    expect(loggedText(s.db)).not.toMatch(/survey|hull|Ada/)
+    expect(loggedText(s.db)).not.toMatch(/roof|shed|Ada/)
   })
 })

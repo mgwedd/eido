@@ -168,12 +168,12 @@ function dataPlane(request: GateRequest): Reply {
 }
 
 const MAIL = [
-  { who: `Your code: ${CODE}`, about: "Sign in to Harbor", text: "Hello" },
+  { who: `Your code: ${CODE}`, about: "Sign in to Greenhouse", text: "Hello" },
   {
-    who: "Harbor",
+    who: "Greenhouse",
     about: `${CODE} is your verification code`,
     text: `Use ${CODE} to sign in.`,
-    summary: `Harbor sent the code ${CODE}.`,
+    summary: `Greenhouse sent the code ${CODE}.`,
   },
   {
     who: "Ada",
