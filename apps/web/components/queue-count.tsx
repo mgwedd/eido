@@ -13,6 +13,7 @@ import {
 import { Badge } from "@eido/ui/components/badge"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { loadQueue } from "@/lib/queue/api"
+import { syncQueueAlerts } from "@/lib/queue/app-badge"
 import { badgeText, type QueueCount } from "@/lib/queue/badge"
 
 // Outside the provider nothing is known, so nothing is shown.
@@ -22,7 +23,8 @@ const RefreshQueueCountContext = createContext<() => void>(() => {})
 
 /**
  * Counts the pending intents on mount, on every navigation, when the window
- * regains focus and when `useRefreshQueueCount()`'s function is called.
+ * regains focus and when `useRefreshQueueCount()`'s function is called. Each count also goes to
+ * the app's icon and closes the queue's alerts once nothing waits.
  */
 function QueueCountProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
@@ -35,6 +37,7 @@ function QueueCountProvider({ children }: { children: React.ReactNode }) {
     controller.current = next
     void loadQueue(next.signal).then((result) => {
       if (next.signal.aborted) return
+      if (result.ok) void syncQueueAlerts(result.value.length)
       setQueue(
         result.ok
           ? { status: "ready", count: result.value.length }

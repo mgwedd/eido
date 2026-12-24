@@ -1,4 +1,4 @@
-/* global ACTIVITY_URL, APPROVAL_QUEUE_URL, RECEIPTS_URL, SIGN_IN_URL, TRACE_HEADER, classifyRequest, isCacheableResponse, newTraceId, notificationForPush, recordProbeReceipt, uploadProbeReceipts */
+/* global ACTIVITY_URL, APPROVAL_QUEUE_URL, CONNECTORS_URL, RECEIPTS_URL, SIGN_IN_URL, TRACE_HEADER, classifyRequest, isCacheableResponse, newTraceId, notificationForPush, recordProbeReceipt, uploadProbeReceipts */
 /* Eido service worker. Routing and push rules live in sw-routing.js. */
 importScripts("/sw-routing.js")
 
@@ -168,6 +168,19 @@ self.addEventListener("fetch", function (event) {
   } else if (kind === "api-read") event.respondWith(networkFirst(event, null))
 })
 
+/** Puts the count of waiting approvals on the app's icon, where the browser can; 0 clears it. */
+function setBadge(count) {
+  var navigator = self.navigator
+  if (
+    count === undefined ||
+    !navigator ||
+    typeof navigator.setAppBadge !== "function"
+  ) {
+    return Promise.resolve()
+  }
+  return navigator.setAppBadge(count).catch(function () {})
+}
+
 self.addEventListener("push", function (event) {
   if (!event.data) return
   var payload = event.data.text()
@@ -182,8 +195,14 @@ self.addEventListener("push", function (event) {
       .then(function () {
         return self.registration.showNotification(notification.title, {
           body: notification.body,
+          // A new alert replaces the last one of its type, and still makes itself heard.
+          tag: notification.tag,
+          renotify: true,
           data: { url: notification.url },
         })
+      })
+      .then(function () {
+        return setBadge(notification.badge)
       })
       .then(uploadReceipts)
   )
@@ -193,7 +212,12 @@ self.addEventListener("notificationclick", function (event) {
   event.notification.close()
   var data = event.notification.data
   var path = APPROVAL_QUEUE_URL
-  if (data && (data.url === SIGN_IN_URL || data.url === ACTIVITY_URL)) {
+  if (
+    data &&
+    (data.url === SIGN_IN_URL ||
+      data.url === ACTIVITY_URL ||
+      data.url === CONNECTORS_URL)
+  ) {
     path = data.url
   }
   var target = new URL(path, self.location.origin).href

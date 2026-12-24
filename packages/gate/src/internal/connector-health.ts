@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { GateConnectorHealth } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
+import { reportConnectorStopped } from "./connector-stopped"
 import { getPinnedManifest } from "./connectors"
 import {
   dailyRequestLimit,
@@ -324,6 +325,7 @@ export function disableConnectorAfterAuthFailure(
       target: name,
       detailHash: payloadHash({ errorClass: "auth_failed" }),
     })
+    reportConnectorStopped(db, name)
   }
 }
 
