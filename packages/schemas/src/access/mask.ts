@@ -45,6 +45,11 @@ export type MaskOptions = {
   under?: string
   /** The owner's own patterns, by name. */
   patterns?: Readonly<Record<string, string>>
+  /**
+   * A hidden amount or date gets its label only where this asks for it: those are mostly left out,
+   * and a reader who needs them back asks.
+   */
+  label?: readonly ("amount" | "date")[]
 }
 
 /** The owner's words for sensitive subjects as one pattern, or undefined when there are none. */
@@ -325,10 +330,21 @@ function findAll(raw: string, options: MaskOptions) {
       : read(text).concat(
           read(raw).map((each) => ({ ...each, ...folded.fold(each) }))
         )
-  const exact = both(find)
+  const found = both(find)
+  const unasked = ({ label }: Found): boolean =>
+    (label === "amount" || label === "date") &&
+    options.label?.includes(label) !== true
+  const exact = found.filter((each) => !unasked(each))
   return {
     folded,
-    guesses: both((form) => guessesIn(form, options)),
+    guesses: [
+      ...both((form) => guessesIn(form, options)),
+      ...found.filter(unasked).map(({ label, start, end }) => ({
+        kind: LABEL_KIND[label],
+        start,
+        end,
+      })),
+    ],
     secrets: both((form) => findSecrets(form, under)),
     /** What has a label, whole; `more` is joined with what it overlaps. */
     exact: (more: readonly Found[] = []) =>

@@ -494,6 +494,55 @@ describe("a stretch with a label", () => {
   })
 })
 
+describe("amounts and dates with their ends", () => {
+  const shown = (text: string, label?: MaskOptions["label"]) =>
+    findPrivate(`It was ${text} in all.`, {
+      hide: ["amounts", "when"],
+      terms: {},
+      ...(label === undefined ? {} : { label }),
+    }).stretches.map((each) => [each.label, each.value])
+
+  it.each([
+    ["amount", "1 234 \u20AC"],
+    ["amount", "CHF 1'250.50"],
+    ["amount", "\u20A912500"],
+    ["amount", "7,654.32"],
+    ["amount", "$20-30"],
+    ["amount", "50 pence"],
+    ["amount", "3 bn yen"],
+    ["date", "2027/8/2"],
+    ["date", "02-08-2027"],
+    ["date", "12-Aug-2027"],
+    ["date", "2 to 5 August 2027"],
+    ["date", "9.30pm"],
+    ["date", "10-11am"],
+    ["date", "14h30"],
+  ] as const)("hides the %s %s whole", (label, value) => {
+    expect(shown(value)).toEqual([[undefined, value]])
+    expect(shown(value, [label])).toEqual([[label, value]])
+    expect(shown(value, [label === "date" ? "amount" : "date"])).toEqual([
+      [undefined, value],
+    ])
+  })
+
+  it("still hides what only the broader guesses find", () => {
+    expect(shown("1/2, 12 may and 12%", ["amount", "date"])).toEqual([
+      [undefined, "1/2"],
+      [undefined, "12 may"],
+      [undefined, "12%"],
+    ])
+  })
+
+  it("hides neither where it is not asked to", () => {
+    const text = "Paid 7,654.32 on 02-08-2027 at 14h30."
+    expect(mask(text, ["people"])).toBe(text)
+    expect(mask(text, ["amounts"])).toBe(
+      "Paid [hidden] on 02-08-2027 at 14h30."
+    )
+    expect(mask(text, ["when"])).toBe("Paid 7,654.32 on [hidden] at [hidden].")
+  })
+})
+
 describe("sensitiveText", () => {
   it("reads a word beside another script or an invisible character", () => {
     for (const text of ["\u624bsurgery", "surgery\u00adsoon", "s\u200burgery"])
