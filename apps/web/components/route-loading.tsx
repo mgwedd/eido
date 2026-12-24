@@ -82,6 +82,16 @@ export function AskLoading() {
   )
 }
 
+export function MailLoading() {
+  return (
+    <RouteSkeleton className="lg:max-w-[27rem]">
+      <PageHeaderSkeleton />
+      <Skeleton className="h-11 w-full md:h-10" />
+      <ListSkeleton />
+    </RouteSkeleton>
+  )
+}
+
 export function QueueLoading() {
   return (
     <RouteSkeleton>

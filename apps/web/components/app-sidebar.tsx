@@ -15,6 +15,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@eido/ui/components/sidebar"
+import { useMailCount } from "@/components/mail-count"
 import { QueuePill, useQueueCount } from "@/components/queue-count"
 import { ShortcutKeys, useOpenLegend } from "@/components/shortcuts-provider"
 import { interceptSignOut } from "@/lib/auth/sign-out"
@@ -39,6 +40,7 @@ function BrandBlock() {
 function AppSidebar() {
   const pathname = usePathname()
   const queue = useQueueCount()
+  const mail = useMailCount()
   const openLegend = useOpenLegend()
 
   return (
@@ -69,7 +71,9 @@ function AppSidebar() {
                               aria-label={
                                 badge === "queue"
                                   ? queueLinkName(label, queue)
-                                  : undefined
+                                  : badge === "mail"
+                                    ? queueLinkName(label, mail, "to answer")
+                                    : undefined
                               }
                             />
                           }
@@ -77,6 +81,7 @@ function AppSidebar() {
                           <Icon aria-hidden />
                           <span>{label}</span>
                           {badge === "queue" && <QueuePill queue={queue} />}
+                          {badge === "mail" && <QueuePill queue={mail} />}
                           {shortcut ? (
                             <span className={badge ? "ml-2" : "ml-auto"}>
                               <ShortcutKeys keys={keysOf(shortcut)} />

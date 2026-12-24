@@ -1,6 +1,7 @@
 import { SidebarProvider } from "@eido/ui/components/sidebar"
 import { AppSidebar } from "@/components/app-sidebar"
 import { ConnectionBanner } from "@/components/connection-banner"
+import { MailCountProvider } from "@/components/mail-count"
 import { PhoneTabBar } from "@/components/phone-tab-bar"
 import { RecoveryBanner } from "@/components/recovery-banner"
 import { QueueCountProvider } from "@/components/queue-count"
@@ -23,21 +24,23 @@ export default function ShellLayout({
         Skip to content
       </a>
       <ShortcutsProvider>
-        <QueueCountProvider>
-          <AppSidebar />
-          <PhoneTabBar />
-        </QueueCountProvider>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <ConnectionBanner />
-          <RecoveryBanner />
-          <main
-            id="main"
-            tabIndex={-1}
-            className="flex flex-1 flex-col gap-5 p-4 pb-[calc(52px+env(safe-area-inset-bottom)+1rem)] outline-none md:px-8 md:pt-6 md:pb-12"
-          >
-            {children}
-          </main>
-        </div>
+        <MailCountProvider>
+          <QueueCountProvider>
+            <AppSidebar />
+            <PhoneTabBar />
+          </QueueCountProvider>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <ConnectionBanner />
+            <RecoveryBanner />
+            <main
+              id="main"
+              tabIndex={-1}
+              className="flex flex-1 flex-col gap-5 p-4 pb-[calc(52px+env(safe-area-inset-bottom)+1rem)] outline-none md:px-8 md:pt-6 md:pb-12"
+            >
+              {children}
+            </main>
+          </div>
+        </MailCountProvider>
       </ShortcutsProvider>
     </SidebarProvider>
   )

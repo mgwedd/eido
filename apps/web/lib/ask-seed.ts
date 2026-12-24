@@ -9,8 +9,8 @@ const SEED_INTENTS_MAX = 5
 /** A question Ask is sent on the owner's behalf, and the request it is about. */
 export interface AskSeed {
   question: string
-  /** The owner's request as they typed it, for the retry in the Ask conversation. */
-  request: string
+  /** The refused request as the owner typed it, for its retry in Ask. Absent for a plain question. */
+  request?: string
 }
 
 type ProposedIntent = CoreApiProposalResponse["intents"][number]

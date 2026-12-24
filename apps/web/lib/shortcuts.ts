@@ -49,6 +49,16 @@ export function legendGroups(
       ],
     },
     {
+      title: "Mail",
+      items: [
+        { keys: ["j"], label: "Next message" },
+        { keys: ["k"], label: "Previous message" },
+        { keys: ["Enter"], label: "Open the message" },
+        { keys: ["Esc"], label: "Back to the list" },
+        { keys: ["⌘", "↵"], label: "Ask Eido the search" },
+      ],
+    },
+    {
       title: "Queue",
       items: [
         { keys: ["j"], label: "Next intent" },

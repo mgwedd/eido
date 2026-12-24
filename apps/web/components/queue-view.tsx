@@ -59,11 +59,12 @@ import { MailSignals } from "@/components/mail-signals"
 import { useReachability } from "@/components/reachability"
 import { ShortcutKeys } from "@/components/shortcuts-provider"
 import { useKeydown } from "@/hooks/use-keydown"
+import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { BATCH_MIN } from "@/lib/approval/batch"
 import { shortHash } from "@/lib/approval/challenge"
 import { prepareApproval, signApproval } from "@/lib/approval/sign"
-import { expiredUnlockUrl, loadCredentialStatus } from "@/lib/auth/unlock"
+import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { enrolUrl } from "@/lib/enrol"
 import { queueBanner } from "@/lib/exec-outcome"
 import {
@@ -1014,20 +1015,6 @@ function QueueRow({
 
 const clockTime = (date: Date) =>
   `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
-
-/** Whether the gate has a passkey for this device; undefined until it answers, and when it cannot. */
-function usePasskeyEnrolled(): boolean | undefined {
-  const [enrolled, setEnrolled] = React.useState<boolean>()
-  React.useEffect(() => {
-    const controller = new AbortController()
-    void loadCredentialStatus(controller.signal).then((result) => {
-      if (controller.signal.aborted) return
-      setEnrolled(result.ok ? result.status.enrolled : undefined)
-    })
-    return () => controller.abort()
-  }, [])
-  return enrolled
-}
 
 function QueueView({ initialId }: { initialId?: string }) {
   const { state, reload, remove } = useQueue()

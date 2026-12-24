@@ -4,6 +4,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 
 import { cn } from "@eido/ui/lib/utils"
+import { useMailCount } from "@/components/mail-count"
 import { QueueTabCount, useQueueCount } from "@/components/queue-count"
 import { isActive, phoneItems } from "@/lib/nav"
 import { queueLinkName } from "@/lib/queue/badge"
@@ -11,6 +12,7 @@ import { queueLinkName } from "@/lib/queue/badge"
 function PhoneTabBar() {
   const pathname = usePathname()
   const queue = useQueueCount()
+  const mail = useMailCount()
 
   return (
     <nav
@@ -26,7 +28,11 @@ function PhoneTabBar() {
                 href={href}
                 aria-current={active ? "page" : undefined}
                 aria-label={
-                  badge === "queue" ? queueLinkName(label, queue) : undefined
+                  badge === "queue"
+                    ? queueLinkName(label, queue)
+                    : badge === "mail"
+                      ? queueLinkName(label, mail, "to answer")
+                      : undefined
                 }
                 className={cn(
                   "flex min-h-[52px] flex-col items-center justify-center gap-1 outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 focus-visible:ring-inset",
@@ -37,6 +43,7 @@ function PhoneTabBar() {
                 <span className="flex items-center gap-1 text-[11px] leading-none">
                   {label}
                   {badge === "queue" && <QueueTabCount queue={queue} />}
+                  {badge === "mail" && <QueueTabCount queue={mail} />}
                 </span>
               </Link>
             </li>

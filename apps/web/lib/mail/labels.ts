@@ -23,14 +23,19 @@ function daysSince(date: Date, now: Date): number {
   return Math.round((midnight(now) - midnight(date)) / DAY_MS)
 }
 
-/** "Nov 28", with the year when it is not this one. */
+/** Past this many days a day needs its year: before it, "Jan 4" can only be the nearest one. */
+const YEAR_AFTER_DAYS = 180
+
+/** "Nov 28", with the year when the day is far away. */
 export function shortDay(value: string, now: Date): string {
   const date = localDay(value)
   if (date === null) return ""
   return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
-    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    ...(Math.abs(daysSince(date, now)) > YEAR_AFTER_DAYS
+      ? { year: "numeric" }
+      : {}),
   })
 }
 

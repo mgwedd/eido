@@ -48,6 +48,11 @@ describe("nav registry", () => {
     }
   })
 
+  test("Mail is second, in the sidebar and on the phone bar", () => {
+    expect(NAV_ITEMS[1]?.href).toBe("/mail")
+    expect(phoneItems()[1]?.href).toBe("/mail")
+  })
+
   test("Today comes first and the phone bar holds at most 5 entries", () => {
     expect(NAV_ITEMS[0]?.href).toBe("/")
     expect(phoneItems().length).toBeLessThanOrEqual(MAX_PHONE_TABS)
@@ -68,6 +73,7 @@ describe("nav registry", () => {
 
   test("every page outside the phone tab bar is still linked on phones", () => {
     expect(phoneOverflowItems().map((item) => item.href)).toEqual([
+      "/activity",
       "/connectors",
       "/settings",
       "/profile",

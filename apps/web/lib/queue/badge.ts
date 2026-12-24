@@ -15,8 +15,9 @@ export function badgeText(count: number): string | null {
 /** The nav link's accessible name, or undefined when the label alone is the name. */
 export function queueLinkName(
   label: string,
-  queue: QueueCount
+  queue: QueueCount,
+  what = "pending"
 ): string | undefined {
   if (queue.status !== "ready" || queue.count <= 0) return undefined
-  return `${label}, ${queue.count} pending`
+  return `${label}, ${queue.count} ${what}`
 }

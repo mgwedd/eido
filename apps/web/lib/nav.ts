@@ -3,6 +3,7 @@ import {
   History,
   Inbox,
   List,
+  Mail,
   MessageSquare,
   Plug,
   Settings,
@@ -19,7 +20,7 @@ export type NavItem = {
   /** Shown in the phone tab bar. Entries without it appear only in the desktop sidebar. */
   phone: boolean
   /** Carries the live pending count next to its label. */
-  badge?: "queue"
+  badge?: "queue" | "mail"
   /** Shown in phone header overflow links. False excludes it from phone header more links. */
   phoneHeader?: boolean
   /** The keyboard shortcut from the design: "g t" is a go-to sequence, "/" a single key. */
@@ -29,10 +30,18 @@ export type NavItem = {
 /**
  * Ordered navigation. An entry is added by the PR that ships its page, so there is
  * never a nav item without a working route (nav.test.ts checks every href).
- * Today's page is #34, Queue #33, Ask #35, Ledger #55, Activity #36, Documents #55, Profile #81, Admin issue 663.
+ * Today's page is #34, Queue #33, Ask #35, Ledger #55, Activity #36, Documents #55, Profile #81, Mail issue 1426, Admin issue 663.
  */
 export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/", label: "Today", icon: Sun, phone: true, shortcut: "g t" },
+  {
+    href: "/mail",
+    label: "Mail",
+    icon: Mail,
+    phone: true,
+    badge: "mail",
+    shortcut: "g m",
+  },
   {
     href: "/queue",
     label: "Queue",
@@ -59,7 +68,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     href: "/activity",
     label: "Activity",
     icon: History,
-    phone: true,
+    phone: false,
     shortcut: "g a",
   },
   {

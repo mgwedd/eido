@@ -112,6 +112,7 @@ describe("the key map", () => {
   test("go-to keys match the design's sidebar", () => {
     expect(goShortcuts()).toEqual([
       { key: "t", href: "/", label: "Today" },
+      { key: "m", href: "/mail", label: "Mail" },
       { key: "q", href: "/queue", label: "Queue" },
       { key: "l", href: "/ledger", label: "Ledger" },
       { key: "a", href: "/activity", label: "Activity" },

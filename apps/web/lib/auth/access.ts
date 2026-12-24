@@ -17,6 +17,7 @@ export type RouteRule = {
  */
 export const ROUTE_RULES: readonly RouteRule[] = [
   { path: "/", roles: ["owner"] },
+  { path: "/mail", roles: ["owner"] },
   { path: "/queue", roles: ["owner"] },
   { path: "/ask", roles: ["owner"] },
   { path: "/ledger", roles: ["owner"] },

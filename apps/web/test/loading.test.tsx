@@ -25,6 +25,7 @@ import LedgerLoading from "../app/(shell)/ledger/loading"
 import RepliesLoading from "../app/(shell)/ledger/replies/loading"
 import TransactionsLoading from "../app/(shell)/ledger/transactions/loading"
 import TodayLoading from "../app/(shell)/loading"
+import MailLoading from "../app/(shell)/mail/loading"
 import ProfileLoading from "../app/(shell)/profile/loading"
 import QueueLoading from "../app/(shell)/queue/loading"
 import AssistantAccessLoading from "../app/(shell)/settings/assistant/loading"
@@ -68,6 +69,7 @@ const ROUTES = {
   ledger: LedgerLoading,
   "ledger/replies": RepliesLoading,
   "ledger/transactions": TransactionsLoading,
+  mail: MailLoading,
   profile: ProfileLoading,
   queue: QueueLoading,
   settings: SettingsLoading,
