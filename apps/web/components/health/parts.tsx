@@ -103,10 +103,11 @@ function PartRow({
       <ThingRow
         mark={<Dot mark={PART_MARK[part.state]} />}
         title={PART_NAMES[part.name]}
+        // The Mac's own message is for its log; what to do about it is under "Needs you".
         detail={
-          part.message === undefined
-            ? STATE_LABEL[part.state]
-            : `${STATE_LABEL[part.state]}. ${part.message}`
+          part.state === "stopped" && part.message !== undefined
+            ? `${STATE_LABEL[part.state]}. The last try did not work.`
+            : STATE_LABEL[part.state]
         }
       >
         {names.length === 0 ? null : (
@@ -283,11 +284,11 @@ export function Parts({
     (isStopped(parts) ? "eido cannot answer or sync until these are on." : null)
   return (
     <Section
-      // A part that stops, or the full size, opens the section by itself.
+      // A part that can be turned on here, or the full size, opens the section by itself.
       key={`${String(well)} ${size}`}
       title={partsLine(parts)}
       mark={well ? "so" : onTheWay ? "busy" : "stopped"}
-      open={size === "full" || !well}
+      open={size === "full" || onTheWay || actable("start", parts).length > 0}
     >
       <div className="flex flex-col gap-2">
         <p

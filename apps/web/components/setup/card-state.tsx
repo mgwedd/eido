@@ -3,7 +3,8 @@
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
-import { TerminalCommand } from "@/components/setup/terminal-command"
+import { PRESS } from "@/components/setup/marks"
+import { CheckInTerminal } from "@/components/setup/terminal-command"
 import { useLate, type LiveFailure } from "@/hooks/use-live"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 
@@ -28,16 +29,6 @@ const SAYS: Record<LiveFailure, string> = {
   error: "eido sent an answer this page cannot read.",
 }
 
-/** The Terminal way on, for when the part that would help is the part that is down. */
-function CheckInTerminal() {
-  return (
-    <TerminalCommand
-      label="Find out why, on the Mac:"
-      command="pnpm stack:doctor"
-    />
-  )
-}
-
 /** A card that has nothing to show, and the one way on. */
 function CardFailed({
   why,
@@ -56,18 +47,14 @@ function CardFailed({
           href={expiredUnlockUrl(
             window.location.pathname + window.location.search
           )}
-          className={cn(buttonVariants(), "h-11 self-start px-4")}
+          className={cn(buttonVariants(), PRESS)}
         >
           Sign in
         </a>
       ) : (
         <>
           <CheckInTerminal />
-          <Button
-            variant="outline"
-            onClick={onRetry}
-            className="h-11 self-start px-4"
-          >
+          <Button variant="outline" onClick={onRetry} className={PRESS}>
             Try again
           </Button>
         </>
@@ -91,4 +78,4 @@ function NotHeard({ since }: { since: number | null }) {
   ) : null
 }
 
-export { CardFailed, CardLoading, CheckInTerminal, NotHeard }
+export { CardFailed, CardLoading, NotHeard }

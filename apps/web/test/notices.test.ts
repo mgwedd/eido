@@ -57,8 +57,9 @@ test("without the part that runs eido, silence is not taken for health", () => {
 })
 
 test("after an update: what to look at, else that it is in", () => {
+  // What was left before the update is not the update's doing.
   expect(notices(fresh, update({ last: last() }))?.text).toBe(
-    "Four things to look at after the update"
+    "eido is updated. See what's new"
   )
   expect(notices(changed, update({ last: last({ seen: true }) }))).toEqual({
     text: "One thing to look at after the update",

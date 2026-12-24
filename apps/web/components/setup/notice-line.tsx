@@ -2,40 +2,60 @@
 
 import { ChevronRight } from "lucide-react"
 import Link from "next/link"
+import * as React from "react"
 
 import { Dot } from "@/components/things/marks"
-import { useLive, type Live } from "@/hooks/use-live"
+import { useLate, useLive, type Live } from "@/hooks/use-live"
 import { notices } from "@/lib/setup/notices"
-import { forPerson, loadSetup, sortProblems } from "@/lib/setup/setup"
+import { broken, forPerson, loadSetup } from "@/lib/setup/setup"
 import { thingHref, type ThingKind } from "@/lib/things"
 import { loadUpdate } from "@/lib/update/update"
 
 const SOON_MS = 5_000
 const LATER_MS = 60_000
+/** A restart or an update is over by then; before that, silence is no news. */
+const QUIET_MS = 2 * 60_000
 
 const valueOf = <T,>(live: Live<T>): T | undefined =>
   live.status === "ready" ? live.value : undefined
 
 /**
  * At most one calm line at the chat's start: what stops eido, what an update left to look at, a
- * newer version, or what is left to set up. It opens the card that has the rest.
+ * newer version, or what is left to set up. It opens the card that has the rest. It waits for both
+ * answers, so it never says one thing and then another.
  */
 export function NoticeLine({ active }: { active: ThingKind | undefined }) {
+  /** Since when the part that keeps eido running does not answer. */
+  const [quietSince, setQuietSince] = React.useState<number | null>(null)
   // Read again while it has something to say, so the line goes once that is done.
-  const setup = useLive(loadSetup, (now) =>
-    now.status === "ready" &&
-    (forPerson(now.value).length > 0 ||
-      sortProblems(now.value).wrong.length > 0)
-      ? LATER_MS
-      : null
+  const setup = useLive(
+    loadSetup,
+    (now) => {
+      if (now.status !== "ready") return null
+      if (now.value.mac === "not-answering") return SOON_MS
+      return forPerson(now.value).length > 0 || broken(now.value).length > 0
+        ? LATER_MS
+        : null
+    },
+    ({ mac }) =>
+      setQuietSince((since) =>
+        mac === "answering" ? null : (since ?? Date.now())
+      )
   )
+  const quiet = useLate(quietSince, QUIET_MS)
   const update = useLive(loadUpdate, (now) => {
     if (now.status !== "ready") return null
     const { run, last, offer } = now.value
     if (run !== undefined) return SOON_MS
     return offer !== undefined || last?.seen === false ? LATER_MS : null
   })
-  const notice = notices(valueOf(setup.live), valueOf(update.live))
+  if (setup.live.status === "loading" || update.live.status === "loading")
+    return null
+  const known = valueOf(setup.live)
+  const notice = notices(
+    known?.mac === "answering" || quiet ? known : undefined,
+    valueOf(update.live)
+  )
   // The card the owner is looking at says it already.
   if (notice === null || notice.thing === active) return null
   return (

@@ -58,9 +58,8 @@ test("a new install opens on the first step eido needs, with what it allows in s
   expect(
     card.all('[aria-label="What this allows"] li').map((li) => li.textContent)
   ).toEqual(["Your phone can approve things."])
-  expect(
-    card.box().querySelector('[role="img"]')?.getAttribute("aria-label")
-  ).toBe("Step 1 of 2")
+  // Counted over everything that needs this person, not over one feature.
+  expect(card.text()).toContain("Step 1 of 4")
 })
 
 test("after an update it opens on what changed, and Done writes the new version down", async () => {
@@ -72,7 +71,7 @@ test("after an update it opens on what changed, and Done writes the new version 
   expect(gate.posted("/setup/records")).toEqual([
     { step: "mail/connect", version: 2, state: "done" },
   ])
-  expect(heading()).toEqual(["All set"])
+  expect(heading()).toEqual(["Setup is done"])
   expect(card.region("setup")).toBe("Done. Nothing left here.")
 })
 
@@ -97,8 +96,8 @@ test("Later is kept on the Mac and the next step comes; Back returns to it", asy
   card.button("Continue")?.focus()
   await card.press("Continue")
   expect(heading()).toEqual(["Do phone"])
-  // The button that had the focus is gone; Tab goes on inside the card.
-  expect(document.activeElement).toBe(card.box().firstElementChild)
+  // The button that had the focus is gone; the new step's title has it.
+  expect(document.activeElement).toBe(card.all("h3")[0])
 })
 
 test("a Later the Mac did not take keeps the step and says so", async () => {
@@ -296,7 +295,7 @@ test("a restart after saving is not shown as a fault until it is one", async () 
   table["/setup"] = json(settledStep(only(form)))
   await card.pass(20_000)
   expect(card.alert()).toBeUndefined()
-  expect(heading()).toEqual(["All set"])
+  expect(heading()).toEqual(["Setup is done"])
 })
 
 test("a fixed setting is one button", async () => {
@@ -370,14 +369,16 @@ test("making room on the Mac says where, not what to switch on", async () => {
   expect(card.text().match(/Storage/g)).toHaveLength(1)
 })
 
-test("when all is set the list offers what is part on or off, and folds what is on", async () => {
+test("when setup is done the list offers what is part on or off, and folds what is on", async () => {
   await open({
     "/setup": json({ ...settled, problems: [problem()] }),
   })
-  expect(heading()).toEqual(["All set"])
+  expect(heading()).toEqual(["Setup is done"])
   expect(
     card.all('[aria-label="Not done yet"] li').map((li) => li.textContent)
   ).toEqual(["Example mail1 of 2"])
+  expect(card.button("Set up Example calendar, Off")).toBeUndefined()
+  await card.press("1 more you could use")
   expect(card.button("Set up Example calendar, Off")).toBeDefined()
   expect(card.box().querySelector('[aria-label="On"]')).toBeNull()
   await card.press("1 on")
@@ -505,4 +506,130 @@ test("an answer that never comes counts as none, and is asked for again", async 
   table["/setup"] = json(fresh)
   await card.pass(4_000)
   expect(heading()).toEqual(["Do phone"])
+})
+
+test("what was left for later is never called done, and can be taken up again", async () => {
+  await open({
+    "/setup": json(
+      setup({
+        features: [
+          feature(
+            "basics",
+            "on",
+            [
+              step("phone", { state: "done" }),
+              step("key", { state: "skipped" }),
+            ],
+            { needed: true }
+          ),
+        ],
+      })
+    ),
+  })
+  expect(heading()).toEqual(["One step left for later"])
+  await card.press("Continue")
+  expect(heading()).toEqual(["Do key"])
+})
+
+test("Later keeps its place whether or not the step has a Done button", async () => {
+  await open({
+    "/setup": json(only(form, true)),
+    "/setup/records": json({}),
+  })
+  const buttons = () =>
+    card
+      .all("button")
+      .map((b) => b.textContent)
+      .filter((name) => ["Back", "Later", "Done"].includes(name ?? ""))
+  expect(buttons()).toEqual(["Back", "Later", "Done"])
+  stubGate({ "/setup": json(fresh) })
+  await card.render(<SetupCard key="b" params={none} size="card" />)
+  expect(buttons()).toEqual(["Back", "Later"])
+})
+
+test("a step that finishes by itself hands the keyboard on, but never takes it from the chat", async () => {
+  vi.useFakeTimers()
+  const outside = document.createElement("input")
+  document.body.append(outside)
+  const next = {
+    ...fresh,
+    features: fresh.features.map((one) => ({
+      ...one,
+      steps: one.steps.map((s) =>
+        s.id === "phone" ? { ...s, state: "done" as const } : s
+      ),
+    })),
+  } satisfies GateSetup
+  const table: Table = { "/setup": json(fresh) }
+  await open(table)
+  card.button("Copy the command")?.focus()
+  table["/setup"] = json(next)
+  await card.pass(4_000)
+  expect(heading()).toEqual(["Do start"])
+  expect(document.activeElement).toBe(card.all("h3")[0])
+
+  table["/setup"] = json(fresh)
+  await card.render(<SetupCard key="b" params={none} size="card" />)
+  card.button("Copy the command")?.focus()
+  outside.focus()
+  table["/setup"] = json(next)
+  await card.pass(4_000)
+  expect(heading()).toEqual(["Do start"])
+  expect(document.activeElement).toBe(outside)
+  outside.remove()
+})
+
+test("a repair that did not help says so, and where to look next", async () => {
+  vi.useFakeTimers()
+  await open({
+    "/setup": json(
+      only({ kind: "repair", label: "Restart it", repair: "restart-core" })
+    ),
+    "/setup/repairs": json({}, 202),
+  })
+  await card.press("Restart it with passkey")
+  expect(card.region("repair")).toBe("On it.")
+  expect(card.all("code")).toEqual([])
+  await card.pass(2 * 60_000)
+  expect(card.region("repair")).toBe("That did not put it right.")
+  expect(card.all("code").map((c) => c.textContent)).toEqual([
+    "pnpm stack:doctor",
+  ])
+})
+
+test("a setting the Mac put back is told where it was typed", async () => {
+  const back = problem({
+    check: "mac.settings",
+    code: "put-back",
+    level: "note",
+    says: "eido put the old one back.",
+    means: "Check what you typed.",
+  })
+  await open({ "/setup": json({ ...only(form), problems: [back] }) })
+  expect(card.alert()).toBe("eido put the old one back. Check what you typed.")
+})
+
+test("a value the Mac refuses gives its field the keyboard", async () => {
+  await open({
+    "/setup": json(only(form)),
+    "/setup/settings": () =>
+      refusal(400, "invalid_request", "EIDO_BRIDGE_IMAP_PORT must be a port"),
+  })
+  card.type("Username", "someone")
+  card.type("IMAP port", "mail")
+  await card.press("Save with passkey")
+  expect(document.activeElement?.getAttribute("name")).toBe(
+    "EIDO_BRIDGE_IMAP_PORT"
+  )
+})
+
+test.each([
+  ["pnpm stack:doctor", true],
+  ["d=1; pnpm --silent stack:setup && open -a Example", true],
+  ["brew install example", false],
+])("%s says where it is typed", async (command, inFolder) => {
+  await open({
+    "/setup": json(only({ kind: "terminal", label: "Run it", command })),
+  })
+  expect(card.text().includes("in eido's folder")).toBe(inFolder)
 })

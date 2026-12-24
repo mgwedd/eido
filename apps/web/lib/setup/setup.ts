@@ -65,14 +65,24 @@ const stepsOf = (feature: SetupFeature): StepAt[] =>
 export const findStep = (setup: GateSetup, key: string): StepAt | undefined =>
   setup.features.flatMap(stepsOf).find((at) => at.key === key)
 
-/** What this person has to look at: what eido needs first, then the order of the features. */
+/**
+ * What this person has to look at: first what an update changed, which the line in the chat
+ * promises, then what eido needs, then the order of the features.
+ */
 export function forPerson(setup: GateSetup): StepAt[] {
-  const all = setup.forYou.flatMap((key) => findStep(setup, key) ?? [])
-  return [
-    ...all.filter((at) => at.feature.needed),
-    ...all.filter((at) => !at.feature.needed),
-  ]
+  const order = ({ feature, step }: StepAt): number =>
+    step.state === "changed" ? 0 : feature.needed ? 1 : 2
+  return setup.forYou
+    .flatMap((key) => findStep(setup, key) ?? [])
+    .sort((a, b) => order(a) - order(b))
 }
+
+/** What eido needs and the person left for later: nothing asks for it again, so it is not done. */
+export const leftForLater = (setup: GateSetup): StepAt[] =>
+  setup.features
+    .filter(({ needed }) => needed)
+    .flatMap(stepsOf)
+    .filter(({ step }) => step.state === "skipped" && !step.optional)
 
 /** The order a feature's open steps are done in; a step left for later comes back last. */
 const RANK = { changed: 0, todo: 1, skipped: 3, done: 4 } as const
@@ -87,7 +97,7 @@ export function openSteps(feature: SetupFeature): StepAt[] {
 
 /**
  * Where the person is. `within` is what they are working through: "you" for what the Mac says
- * needs them, or one feature. `key` is the step on screen, or null for the list.
+ * needs them, "later" for what they left, or one feature. `key` is the step on screen, or null for the list.
  */
 export type Position = {
   within: string
@@ -103,18 +113,26 @@ export type Position = {
 }
 
 const YOU = "you"
+const LATER = "later"
 
-function nextKey(
+function openWithin(setup: GateSetup, within: string): StepAt[] {
+  const feature = setup.features.find(({ id }) => id === within)
+  if (feature !== undefined) return openSteps(feature)
+  return within === LATER ? leftForLater(setup) : forPerson(setup)
+}
+
+const nextKey = (
   setup: GateSetup,
   within: string,
   passed: readonly string[]
-): string | null {
-  const feature = setup.features.find(({ id }) => id === within)
-  const left = feature === undefined ? forPerson(setup) : openSteps(feature)
-  return left.find(({ key }) => !passed.includes(key))?.key ?? null
-}
+): string | null =>
+  openWithin(setup, within).find(({ key }) => !passed.includes(key))?.key ??
+  null
 
-/** Opens one feature at its next step, or, with none named, what needs this person. */
+/**
+ * Opens one feature at its next step, or, with none named, what needs this person: when nothing
+ * does, what they left for later once they ask for it.
+ */
 export function startAt(setup: GateSetup, feature?: string): Position {
   const known = setup.features.some(({ id }) => id === feature)
   const within = feature !== undefined && known ? feature : YOU
@@ -126,6 +144,35 @@ export function startAt(setup: GateSetup, feature?: string): Position {
     trail: [],
     said: "",
   }
+}
+
+/** Opens what was left for later. */
+export const startLater = (setup: GateSetup): Position => ({
+  ...startAt(setup),
+  within: LATER,
+  key: nextKey(setup, LATER, []),
+})
+
+/**
+ * How far along the person is: in one feature its own steps, otherwise everything they are working
+ * through, so the count does not start again with each feature.
+ */
+export function progress(
+  setup: GateSetup,
+  at: Position
+): { place: number; steps: readonly StepAt[] } {
+  const feature = setup.features.find(({ id }) => id === at.within)
+  const steps =
+    feature !== undefined
+      ? stepsOf(feature)
+      : [
+          ...new Set([
+            ...at.trail,
+            ...(at.key === null ? [] : [at.key]),
+            ...openWithin(setup, at.within).map(({ key }) => key),
+          ]),
+        ].flatMap((key) => findStep(setup, key) ?? [])
+  return { place: steps.findIndex(({ key }) => key === at.key) + 1, steps }
 }
 
 const titleAt = (setup: GateSetup, key: string | null): string =>
@@ -179,26 +226,51 @@ export function takeIn(setup: GateSetup, at: Position): Position {
   return shown.step.state === "done" ? goOn(setup, at, "done") : at
 }
 
-/** The value typed for each field, checked for being there at all; the Mac checks the rest. */
+/** An address starts with its kind, which a person need not know: "mailto:" in the field's hint. */
+const MAILTO = "mailto:"
+
+/** What stands in an empty field: the hint as a person would type it. */
+export const typedHint = (hint: string | undefined): string | undefined =>
+  hint?.startsWith(MAILTO) ? hint.slice(MAILTO.length) : hint
+
+const asSetting = (hint: string | undefined, typed: string): string =>
+  hint?.startsWith(MAILTO) && typed !== "" && !/^(mailto|https):/i.test(typed)
+    ? MAILTO + typed
+    : typed
+
+const ADDRESS = /^(mailto:)?[^\s@:]+@[^\s@]+\.[^\s@.]+$/
+
+const fieldProblem = (
+  value: string,
+  hint: string | undefined
+): string | undefined =>
+  value === ""
+    ? "Fill this in."
+    : hint?.includes("@") && !value.startsWith("https:") && !ADDRESS.test(value)
+      ? "Type a whole email address."
+      : undefined
+
+/**
+ * The value typed for each field, checked for being there and for being an email address where one
+ * is asked for; the Mac checks the rest.
+ */
 export function readFields(
   fields: SettingAction["settings"],
   typed: Readonly<Record<string, string>>
 ):
   | { ok: true; set: { key: string; value: string }[] }
   | { ok: false; problems: Record<string, string> } {
-  const set = fields.map(({ key, value }) => ({
+  const set = fields.map(({ key, value, hint }) => ({
     key,
-    value: value ?? (typed[key] ?? "").trim(),
+    value: value ?? asSetting(hint, (typed[key] ?? "").trim()),
   }))
-  const empty = set.filter(({ value }) => value === "")
-  return empty.length === 0
+  const problems = fields.flatMap(({ key, hint }, index) => {
+    const problem = fieldProblem(set[index]?.value ?? "", hint)
+    return problem === undefined ? [] : [[key, problem] as const]
+  })
+  return problems.length === 0
     ? { ok: true, set }
-    : {
-        ok: false,
-        problems: Object.fromEntries(
-          empty.map(({ key }) => [key, "Fill this in."])
-        ),
-      }
+    : { ok: false, problems: Object.fromEntries(problems) }
 }
 
 /**
@@ -253,4 +325,25 @@ export function sortProblems(setup: GateSetup): {
     ],
     notes: setup.problems.filter(({ level }) => level === "note"),
   }
+}
+
+/** What a person does for a step or a fix, whatever the button says. */
+const actOf = (action: SetupActionView): string =>
+  JSON.stringify({ ...action, label: "" })
+
+/**
+ * What is wrong, without what is only not set up yet: while the next step of a problem is a step
+ * that waits in the setup, the setup asks for it, and nobody is told twice. What stops eido always
+ * counts.
+ */
+export function broken(setup: GateSetup): SetupProblem[] {
+  const waiting = new Set(
+    forPerson(setup)
+      .filter(({ step }) => step.state === "todo")
+      .map(({ step }) => actOf(step.action))
+  )
+  return sortProblems(setup).wrong.filter(
+    ({ level, fix }) =>
+      level === "stop" || fix === undefined || !waiting.has(actOf(fix))
+  )
 }

@@ -132,7 +132,7 @@ export const STATE_LABEL: Record<StackProcess["state"], string> = {
   starting: "Starting…",
   stopping: "Stopping…",
   stopped: "Off",
-  unavailable: "Not running",
+  unavailable: "Not set up",
 }
 
 /** "All parts are running", or how many are not. */
@@ -146,7 +146,7 @@ export function partsLine(processes: readonly StackProcess[]): string {
     starting: "is starting",
     stopping: "is stopping",
     stopped: "is off",
-    unavailable: "is not running",
+    unavailable: "is not set up",
   }[only.state]
   return `${PART_NAMES[only.name]} ${state}`
 }
@@ -171,13 +171,17 @@ export function healthTitle(
   processes: readonly StackProcess[],
   record: { backup?: BackupStatus; chain?: ChainStatus }
 ): string {
+  // A part that was never set up is not off: it is one of the things that need a look.
   if (
     setup.mac === "not-answering" ||
-    processes.some((part) => part.state !== "running")
+    processes.some(
+      ({ state }) => state !== "running" && state !== "unavailable"
+    )
   )
     return "Part of eido is off"
   // The doctor knows whether a backup is asked for at all, so only a stale one counts here.
   const wrong =
+    processes.some(({ state }) => state === "unavailable") ||
     setup.problems.some(({ level }) => level !== "note") ||
     record.backup?.status === "stale" ||
     record.chain?.ok === false

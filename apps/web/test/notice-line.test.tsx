@@ -58,6 +58,39 @@ describe("the line at the chat's start", () => {
     expect(card.region("notice")).toBe("A newer eido is ready")
   })
 
+  test("waits for both answers, so it never says one thing and then another", async () => {
+    let answer: (response: Response) => void = () => undefined
+    await show({
+      "/setup": () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve
+        }),
+      "/update": json(update({ offer: offer() })),
+    })
+    expect(card.box().innerHTML).toBe("")
+    answer(Response.json(setup({ problems: [problem()] })))
+    await card.until(() => card.region("notice") !== undefined, "no line came")
+    expect(card.region("notice")).toBe(
+      "Example mail: The bridge is not running."
+    )
+  })
+
+  test("a part that is away for a restart is no news; one that stays away is", async () => {
+    vi.useFakeTimers()
+    const table: Table = {
+      "/setup": json({ ...fresh, mac: "not-answering" }),
+      "/update": json(update()),
+    }
+    await show(table)
+    await card.pass(60_000)
+    expect(card.box().innerHTML).toBe("")
+    await card.pass(60_000)
+    expect(card.region("notice")).toBe("Part of eido is not answering")
+    table["/setup"] = json(settled)
+    await card.pass(5_000)
+    expect(card.box().innerHTML).toBe("")
+  })
+
   test("goes by itself once what it said is over", async () => {
     vi.useFakeTimers()
     const table: Table = {

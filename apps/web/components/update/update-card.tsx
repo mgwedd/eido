@@ -12,19 +12,17 @@ import { Button } from "@eido/ui/components/button"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InfoTip } from "@/components/info-tip"
 import { ActionButton } from "@/components/setup/action-button"
-import {
-  CardFailed,
-  CardLoading,
-  CheckInTerminal,
-} from "@/components/setup/card-state"
+import { CardFailed, CardLoading } from "@/components/setup/card-state"
 import { Fold } from "@/components/setup/fold"
-import { Headline, StepLine } from "@/components/setup/marks"
+import { Headline, PRESS, StepLine } from "@/components/setup/marks"
+import { CheckInTerminal } from "@/components/setup/terminal-command"
 import {
   useThingTitle,
   type ThingProps,
   type ThingSize,
 } from "@/components/things/context"
 import { Dot, type Mark } from "@/components/things/marks"
+import { useKeptFocus } from "@/hooks/use-kept-focus"
 import { useLate } from "@/hooks/use-live"
 import { useUpdate } from "@/hooks/use-update"
 import { formatDateTime } from "@/lib/connectors"
@@ -41,6 +39,8 @@ import {
 } from "@/lib/update/update"
 import { endingOf, LONG_AWAY_MS, type Watch } from "@/lib/update/watch"
 import {
+  KEEPS_WORKING,
+  LOOK_MEANS,
   LOOK_PROBLEM,
   newsGroups,
   PHASE_WORDS,
@@ -49,6 +49,7 @@ import {
 } from "@/lib/update/words"
 
 type Problem = GateSetup["problems"][number]
+type HeadingRef = React.Ref<HTMLHeadingElement>
 
 function NewsList({
   news,
@@ -113,34 +114,64 @@ function News({
   )
 }
 
+/** What an update is doing, and what it means for the person; only what is known to be so. */
+function following(
+  watch: Extract<Watch, { kind: "asked" | "running" }>,
+  away: boolean,
+  late: boolean
+): { title: string; text: string } {
+  const phase = watch.kind === "running" ? watch.run?.phase : undefined
+  if (late)
+    return {
+      title: "This takes longer than it should",
+      text: "The Mac goes on by itself, and back to the old version if the new one does not work.",
+    }
+  // The last thing heard is over by now.
+  if (away || (watch.kind === "running" && phase === undefined))
+    return {
+      title: "eido is away for a moment",
+      text: "It restarts during an update, for about a minute. This page comes back by itself.",
+    }
+  if (phase === undefined || KEEPS_WORKING.has(phase))
+    return {
+      title:
+        phase === undefined
+          ? "The Mac is starting the update"
+          : PHASE_WORDS[phase],
+      text: "This takes a few minutes. eido keeps working, and you can leave this page.",
+    }
+  return {
+    title: PHASE_WORDS[phase],
+    text: "eido is away for about a minute. This page comes back by itself.",
+  }
+}
+
 /** Following an update: where it is, and that being away is part of it. */
 function Following({
   watch,
   awaySince,
+  heading,
 }: {
   watch: Extract<Watch, { kind: "asked" | "running" }>
   awaySince: number | null
+  heading: HeadingRef
 }) {
   const late = useLate(awaySince, LONG_AWAY_MS)
   const phase = watch.kind === "running" ? watch.run?.phase : undefined
-  const place = PHASES.findIndex((name) => name === phase)
-  const text =
-    phase !== undefined
-      ? PHASE_WORDS[phase]
-      : watch.kind === "asked"
-        ? "The Mac is starting the update"
-        : "eido is updating"
+  const { title, text } = following(watch, awaySince !== null, late)
+  const heard = PHASES.findIndex((name) => name === phase)
+  // Away means that it has come to the part eido is stopped for.
+  const place =
+    heard < 0 || awaySince === null
+      ? heard
+      : Math.max(heard, PHASES.indexOf("stopping"))
   return (
     <div className="flex flex-col gap-3">
       <div role="status" className="flex flex-col gap-1">
-        <Headline mark="busy">{text}</Headline>
-        {awaySince === null ? null : (
-          <p className="text-sm text-muted-foreground">
-            {late
-              ? "This takes longer than it should."
-              : "eido is away for about a minute. This comes back by itself."}
-          </p>
-        )}
+        <Headline ref={heading} mark="busy">
+          {title}
+        </Headline>
+        <p className="text-sm text-muted-foreground">{text}</p>
       </div>
       {place < 0 ? null : (
         <StepLine
@@ -162,10 +193,12 @@ const elsewhere = (fix: Problem["fix"]): Problem["fix"] =>
 function Ending({
   last,
   size,
+  heading,
   onAsked,
 }: {
   last: UpdateLast
   size: ThingSize
+  heading: HeadingRef | undefined
   onAsked: () => void
 }) {
   const problem = lastUpdateProblem(last)
@@ -173,7 +206,10 @@ function Ending({
   return (
     <div className="flex flex-col gap-3">
       <div role="status" className="flex flex-col gap-1">
-        <Headline mark={last.result === "stuck" ? "stopped" : "so"}>
+        <Headline
+          ref={heading}
+          mark={last.result === "stuck" ? "stopped" : "so"}
+        >
           {problem?.says ?? "eido is updated"}
         </Headline>
         {problem?.means === undefined ? null : (
@@ -235,17 +271,30 @@ function outcomeLine(outcome: Exclude<ApproveOutcome, { status: "sent" }>): {
   }
 }
 
+/** That this very version did not work here before, and why. */
+function lastTime(
+  offer: UpdateOffer,
+  last: UpdateLast | undefined
+): string | null {
+  if (last?.commit !== offer.commit || last.result !== "went_back") return null
+  const means = lastUpdateProblem(last)?.means
+  return `eido went back from this version last time.${means === undefined ? "" : ` ${means}`}`
+}
+
 function Offer({
   offer,
+  last,
   size,
   children,
 }: {
   offer: UpdateOffer
+  last: UpdateLast | undefined
   size: ThingSize
   /** The button, or why there is none. */
   children: React.ReactNode
 }) {
   const smaller = offer.details.length + offer.more
+  const before = lastTime(offer, last)
   return (
     <div className="flex flex-col gap-4">
       <News news={offer.news} size={size} />
@@ -284,7 +333,8 @@ function Offer({
         aria-label="Before you install"
         className="flex flex-col gap-1.5 border-l-2 border-flow pl-3 text-sm"
       >
-        <li>eido is away for about a minute while it restarts.</li>
+        {before === null ? null : <li>{before}</li>}
+        <li>It takes a few minutes. eido is away for about one of them.</li>
         {offer.databaseChanges ? (
           <li>
             This version stores your data in a new form. A copy is made first,
@@ -292,7 +342,13 @@ function Offer({
           </li>
         ) : null}
         {offer.testsNotRun.length === 0 ? null : (
-          <li>Tests not run: {offer.testsNotRun.join(", ")}.</li>
+          <li>
+            Tests not run: {offer.testsNotRun.join(", ")}.{" "}
+            <InfoTip label="About tests not run">
+              GitHub leaves a test out when a change does not touch what it
+              tests, or stops it when a newer change comes in.
+            </InfoTip>
+          </li>
         )}
       </ul>
       {children}
@@ -301,12 +357,18 @@ function Offer({
 }
 
 /** The version that runs and what looking for a newer one came to. */
-function standing(update: StackUpdate): { mark: Mark; text: string } | null {
+function standing(
+  update: StackUpdate
+): { mark: Mark; text: string; means?: string } | null {
   if (update.offer !== undefined)
     return { mark: "waits", text: "A newer eido is ready" }
   if (update.looking) return { mark: "busy", text: "Looking for updates…" }
   if (update.lookProblem !== undefined)
-    return { mark: "past", text: LOOK_PROBLEM[update.lookProblem] }
+    return {
+      mark: "past",
+      text: LOOK_PROBLEM[update.lookProblem],
+      means: LOOK_MEANS[update.lookProblem],
+    }
   if (update.wentBackFrom !== undefined)
     return {
       mark: "so",
@@ -348,6 +410,7 @@ function Standing({
   update,
   size,
   quiet,
+  heading,
   onLook,
   onAgain,
   onSigned,
@@ -357,6 +420,7 @@ function Standing({
   size: ThingSize
   /** Something above already says how eido stands. */
   quiet: boolean
+  heading: HeadingRef | undefined
   onLook: () => Promise<string | null>
   onAgain: () => Promise<string | null>
   onSigned: () => void
@@ -405,12 +469,13 @@ function Standing({
     <Button
       variant={primary ? "default" : "outline"}
       disabled={looking || busy !== null}
+      focusableWhenDisabled
       onClick={() => void ask("looking", onLook)}
-      className="h-11 self-start px-4"
+      className={PRESS}
     >
       {looking
         ? "Looking…"
-        : update.lookedAt === undefined
+        : update.lookedAt === undefined && update.lookProblem === undefined
           ? "Look for updates"
           : "Look again"}
     </Button>
@@ -418,9 +483,20 @@ function Standing({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
-        <div role="status" data-region="standing">
+        <div
+          role="status"
+          data-region="standing"
+          className="flex flex-col gap-1"
+        >
           {now === null || (quiet && offer === undefined) ? null : (
-            <Headline mark={now.mark}>{now.text}</Headline>
+            <>
+              <Headline ref={heading} mark={now.mark}>
+                {now.text}
+              </Headline>
+              {now.means === undefined ? null : (
+                <p className="text-sm">{now.means}</p>
+              )}
+            </>
           )}
         </div>
         <VersionLine update={update} />
@@ -433,14 +509,17 @@ function Standing({
           {wentBackFrom === undefined ? null : (
             <div data-region="went-back" className="flex flex-col gap-3">
               <p className="text-sm text-muted-foreground">
-                eido went back from version {shortVersion(wentBackFrom)}, so it
+                {quiet
+                  ? "That version"
+                  : `eido went back from version ${shortVersion(wentBackFrom)}, so it`}{" "}
                 is not offered again by itself. A newer one will be.
               </p>
               <Button
                 variant="outline"
                 disabled={looking || busy !== null}
+                focusableWhenDisabled
                 onClick={() => void ask("again", onAgain)}
-                className="h-11 self-start px-4"
+                className={PRESS}
               >
                 Try it again
               </Button>
@@ -449,7 +528,7 @@ function Standing({
           {lookButton(update.lookedAt === undefined && !quiet)}
         </>
       ) : (
-        <Offer offer={offer} size={size}>
+        <Offer offer={offer} last={update.last} size={size}>
           {blocked !== undefined ? (
             <>
               <BlockedNote blocked={blocked} onAsked={onStale} />
@@ -468,8 +547,9 @@ function Standing({
               action="Install"
               busy={busy === "signing"}
               disabled={busy !== null}
+              focusableWhenDisabled
               onConfirm={() => install(offer)}
-              className="h-11 self-start px-4"
+              className={PRESS}
             />
           )}
         </Offer>
@@ -496,27 +576,40 @@ export default function UpdateCard({ size }: ThingProps) {
   const { live, watch, refresh, follow } = useUpdate(() =>
     window.location.replace(thingHref("update", {}, { full: size === "full" }))
   )
-  const following = watch.kind === "asked" || watch.kind === "running"
-  useThingTitle(following ? "eido is updating" : null)
+  const runs = watch.kind === "asked" || watch.kind === "running"
+  useThingTitle(runs ? "eido is updating" : null)
+  const known = live.status === "ready" ? live.value : undefined
+  const ending = known === undefined ? undefined : endingOf(watch, known)
+  const offered = known?.offer !== undefined
+  const { box, heading, tell } = useKeptFocus(
+    runs ? "runs" : offered ? "offer" : ending === undefined ? "" : "ending"
+  )
   if (live.status === "loading") return <CardLoading label="Loading updates…" />
   if (live.status === "failed" && live.why === "expired")
     return <CardFailed why="expired" onRetry={refresh} />
   if (watch.kind === "asked" || watch.kind === "running")
     return (
-      <Following
-        watch={watch}
-        awaySince={live.status === "failed" ? live.since : live.missedSince}
-      />
+      <div {...box}>
+        <Following
+          watch={watch}
+          awaySince={live.status === "failed" ? live.since : live.missedSince}
+          heading={heading}
+        />
+      </div>
     )
   if (live.status === "failed")
     return <CardFailed why={live.why} onRetry={refresh} />
 
   const update = live.value
-  const ending = endingOf(watch, update)
   return (
-    <div className="flex flex-col gap-4">
+    <div {...box} className="flex flex-col gap-4">
       {ending === undefined ? null : (
-        <Ending last={ending} size={size} onAsked={refresh} />
+        <Ending
+          last={ending}
+          size={size}
+          heading={offered ? undefined : heading}
+          onAsked={refresh}
+        />
       )}
       {ending?.result === "stuck" ? null : (
         <div className={ending === undefined ? "" : "border-t pt-4"}>
@@ -524,17 +617,23 @@ export default function UpdateCard({ size }: ThingProps) {
             update={update}
             size={size}
             quiet={ending !== undefined}
+            heading={ending === undefined || offered ? heading : undefined}
             onLook={async () => {
+              tell("asked")
               const refused = refusalLine(await lookForUpdate())
               refresh()
               return refused
             }}
             onAgain={async () => {
+              tell("asked")
               const refused = refusalLine(await offerAgain())
               refresh()
               return refused
             }}
-            onSigned={() => follow(update)}
+            onSigned={() => {
+              tell("moved")
+              follow(update)
+            }}
             onStale={refresh}
           />
         </div>

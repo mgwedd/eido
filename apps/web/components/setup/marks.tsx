@@ -1,3 +1,5 @@
+import type * as React from "react"
+
 import { cn } from "@eido/ui/lib/utils"
 import { Dot, type Mark } from "@/components/things/marks"
 
@@ -11,10 +13,21 @@ const LINE: Record<Mark, string> = {
   past: "border-t-2 border-border",
 }
 
-/** A quiet line in pieces, one for each step. `label` says where it stands. */
-function StepLine({ marks, label }: { marks: readonly Mark[]; label: string }) {
+/** A quiet line in pieces, one for each step. `label` says where it stands, unless words beside it do. */
+function StepLine({
+  marks,
+  label,
+}: {
+  marks: readonly Mark[]
+  label?: string
+}) {
   return (
-    <div role="img" aria-label={label} className="flex gap-1">
+    <div
+      {...(label === undefined
+        ? { "aria-hidden": true }
+        : { role: "img", "aria-label": label })}
+      className="flex gap-1"
+    >
       {marks.map((mark, index) => (
         <span
           key={index}
@@ -26,14 +39,33 @@ function StepLine({ marks, label }: { marks: readonly Mark[]; label: string }) {
   )
 }
 
-/** The one sentence a card is about, with its mark. */
-function Headline({ mark, children }: { mark: Mark; children: string }) {
+/** The one sentence a card is about, with its mark. With a `ref` it can be given the keyboard. */
+function Headline({
+  mark,
+  children,
+  ref,
+}: {
+  mark: Mark
+  children: string
+  ref?: React.Ref<HTMLHeadingElement>
+}) {
   return (
-    <h3 className="flex items-center gap-2.5 font-heading text-base font-medium">
+    <h3
+      ref={ref}
+      tabIndex={-1}
+      className="flex min-w-0 items-center gap-2.5 font-heading text-base font-medium outline-none"
+    >
       <Dot mark={mark} />
-      {children}
+      <span className="min-w-0">{children}</span>
     </h3>
   )
 }
 
-export { Headline, StepLine }
+/**
+ * A button as wide as its words, and higher when they need a second line: on a narrow phone, or
+ * with large text.
+ */
+const PRESS =
+  "h-auto min-h-11 max-w-full shrink self-start px-4 py-2 text-left whitespace-normal aria-disabled:opacity-50"
+
+export { Headline, PRESS, StepLine }

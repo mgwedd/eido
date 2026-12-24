@@ -1,14 +1,19 @@
 import { describe, expect, test } from "vitest"
 import {
+  broken,
   forPerson,
   goBack,
   goOn,
+  leftForLater,
   openSteps,
+  progress,
   readFields,
   refusedField,
   sortProblems,
   startAt,
+  startLater,
   takeIn,
+  typedHint,
   type SetupFeature,
 } from "@/lib/setup/setup"
 import { feature, fresh, problem, setup, step } from "./fixtures/setup"
@@ -40,6 +45,20 @@ describe("which step comes", () => {
     ])
   })
 
+  test("what an update changed comes before all of it", () => {
+    const again = {
+      ...fresh,
+      features: fresh.features.map((one) => ({
+        ...one,
+        steps: one.steps.map((s) =>
+          s.id === "name" ? { ...s, state: "changed" as const } : s
+        ),
+      })),
+    }
+    expect(keys(forPerson(again))[0]).toBe("mail/name")
+    expect(startAt(again).key).toBe("mail/name")
+  })
+
   test("a step this page does not know is left out", () => {
     expect(forPerson(setup({ forYou: ["gone/step"] }))).toEqual([])
   })
@@ -65,6 +84,46 @@ describe("which step comes", () => {
     expect(startAt(fresh, "calendar").key).toBe("calendar/allow")
     expect(startAt(fresh, "unknown").key).toBe("basics/phone")
     expect(startAt(setup()).key).toBeNull()
+  })
+})
+
+describe("how far along", () => {
+  const at = (position: Parameters<typeof progress>[1], value = fresh) => {
+    const { place, steps } = progress(value, position)
+    return [place, ...keys([...steps])]
+  }
+  const all = ["basics/phone", "basics/start", "mail/connect", "mail/name"]
+
+  test("counts everything that needs this person, across features", () => {
+    const first = startAt(fresh)
+    expect(at(first)).toEqual([1, ...all])
+    const second = goOn(fresh, first, "later")
+    expect(at(second)).toEqual([2, ...all])
+    // The Mac has written it down, so it no longer asks for it; the count stays.
+    const kept = withStep("basics/phone", "skipped")
+    expect(at(second, kept)).toEqual([2, ...all])
+    expect(at(goBack(kept, second), kept)).toEqual([1, ...all])
+  })
+
+  test("in one feature it counts that feature's steps, the done ones too", () => {
+    expect(at(startAt(fresh, "mail"))).toEqual([
+      2,
+      "mail/install",
+      "mail/connect",
+      "mail/name",
+    ])
+  })
+})
+
+describe("left for later", () => {
+  const put = withStep("basics/start", "skipped")
+
+  test("only what eido needs counts, and it can be taken up again", () => {
+    expect(keys(leftForLater(put))).toEqual(["basics/start"])
+    expect(leftForLater(withStep("mail/name", "skipped"))).toEqual([])
+    const at = startLater(put)
+    expect(at.key).toBe("basics/start")
+    expect(goOn(put, at, "later").key).toBeNull()
   })
 })
 
@@ -143,6 +202,30 @@ describe("setting fields", () => {
     })
   })
 
+  test("an email address is asked for as people write one", () => {
+    const [contact] = [
+      { key: "EIDO_CONTACT", ask: "Email", hint: "mailto:you@example.com" },
+    ]
+    const read = (typed: string) =>
+      readFields([contact], { EIDO_CONTACT: typed })
+    expect(typedHint(contact.hint)).toBe("you@example.com")
+    for (const typed of ["sam@example.com", "mailto:sam@example.com"])
+      expect(read(typed)).toEqual({
+        ok: true,
+        set: [{ key: "EIDO_CONTACT", value: "mailto:sam@example.com" }],
+      })
+    expect(read("https://example.com/contact")).toMatchObject({ ok: true })
+    expect(read("sam@example")).toEqual({
+      ok: false,
+      problems: { EIDO_CONTACT: "Type a whole email address." },
+    })
+    expect(
+      readFields([{ ...contact, hint: "you@example.com" }], {
+        EIDO_CONTACT: "sam@example.com",
+      })
+    ).toMatchObject({ set: [{ value: "sam@example.com" }] })
+  })
+
   test("puts the Mac's reason under its own field, in the field's words", () => {
     expect(
       refusedField(fields, "Not done: EIDO_BRIDGE_PORT must be a port.")
@@ -162,4 +245,20 @@ test("problems: what blocks comes first, what is only worth knowing apart", () =
     wrong: [stop, warn],
     notes: [note],
   })
+})
+
+test("a problem whose next step waits in the setup is the setup's to tell", () => {
+  const [mail] = fresh.features
+  const action = mail?.steps[1]?.action
+  const same = problem({ code: "missing" })
+  expect(same.fix).toEqual(action)
+  const other = problem({
+    code: "other",
+    fix: { kind: "open", label: "Look", thing: "model" },
+  })
+  const dead = problem({ code: "dead", level: "stop" })
+  const value = { ...fresh, problems: [same, other, dead] }
+  expect(broken(value).map(({ code }) => code)).toEqual(["dead", "other"])
+  // Once nothing is left to set up, it counts.
+  expect(broken({ ...value, forYou: [] })).toHaveLength(3)
 })

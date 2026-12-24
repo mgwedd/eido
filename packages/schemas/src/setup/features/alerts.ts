@@ -12,7 +12,7 @@ const contact = {
   settings: [
     {
       key: "EIDO_PUSH_VAPID_SUBJECT",
-      ask: "Your email, with mailto: in front",
+      ask: "Your email address",
       hint: "mailto:you@example.com",
     },
   ],
