@@ -255,7 +255,8 @@ function EscalationChain({
               </span>
               <Button
                 type="button"
-                size="icon-sm"
+                size="icon"
+                className="size-11"
                 variant="ghost"
                 aria-label={`Move step ${index + 1} up`}
                 disabled={index === 0}
@@ -265,7 +266,8 @@ function EscalationChain({
               </Button>
               <Button
                 type="button"
-                size="icon-sm"
+                size="icon"
+                className="size-11"
                 variant="ghost"
                 aria-label={`Move step ${index + 1} down`}
                 disabled={index === bucket.steps.length - 1}
@@ -275,7 +277,8 @@ function EscalationChain({
               </Button>
               <Button
                 type="button"
-                size="icon-sm"
+                size="icon"
+                className="size-11"
                 variant="ghost"
                 aria-label={`Remove step ${index + 1}`}
                 onClick={() => onChange(removeAt(bucket.steps, index))}
@@ -308,8 +311,7 @@ function EscalationChain({
       <Button
         type="button"
         variant="outline"
-        size="sm"
-        className="self-start"
+        className="min-h-11 self-start"
         disabled={full}
         title={
           full
@@ -355,7 +357,7 @@ function KeyMissing({
       </span>
       <Button
         type="button"
-        size="sm"
+        className="min-h-11"
         variant="outline"
         onClick={() => onSetKey(vendor)}
       >
@@ -417,9 +419,9 @@ function BucketEditor({
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-3">
-        <h2 className="text-base font-semibold">
+        <h3 className="font-medium">
           {bucket.name === "" ? "New bucket" : bucket.name}
-        </h2>
+        </h3>
         <Badge variant="outline" className="tabular-nums">
           Bucket {position} of {total}
         </Badge>
