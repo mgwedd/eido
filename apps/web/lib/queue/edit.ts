@@ -509,7 +509,7 @@ export function editRefusal(failure: {
     case "tier_changed":
       return {
         message:
-          "This change moves the request to a different approval tier, so it was not saved. Reject it and ask again instead.",
+          "This change moves the request to a different approval tier, so it was not saved. Turn it down and ask again instead.",
         locked: false,
         retry: false,
       }

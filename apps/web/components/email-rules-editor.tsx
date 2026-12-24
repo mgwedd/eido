@@ -83,7 +83,7 @@ export function EmailRulesEditor({
           {rules.business === "any" ? (
             <p
               id={`${id}-business-warning`}
-              className="text-sm text-status-warn"
+              className="text-sm text-destructive"
             >
               This lets an email go to anyone at a business you&apos;ve
               confirmed, so it&apos;s the least safe choice.

@@ -95,7 +95,7 @@ async function step(action: () => void) {
 async function open() {
   await step(() => root.render(<QueueView />))
   await waitUntil(
-    () => ready(container, "Approve with passkey"),
+    () => ready(container, "with passkey"),
     "the card never became ready"
   )
 }
@@ -111,8 +111,7 @@ const rows = () =>
   [...container.querySelectorAll("[data-queue-row]")].map((row) =>
     row.getAttribute("data-queue-row")
   )
-const openCard = () => container.querySelector("article h2")?.id
-const position = () => container.querySelector("header p")?.textContent
+const openCard = () => container.querySelector("article")?.id
 
 describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
   test("shows what waits now and keeps the card that was open, with no skeleton between", async () => {
@@ -122,7 +121,7 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     list = () => new Promise((resolve) => (answer = resolve))
     await comeBack()
     expect(rows()).toEqual(["reminder-2"])
-    expect(container.textContent).not.toContain("Loading the queue")
+    expect(container.textContent).not.toContain("Loading what waits")
     // An older proposal now stands first in the list.
     await step(() => answer(Response.json({ intents: [todo, reminder] })))
     expect(rows()).toEqual(["todo-1", "reminder-2"])
@@ -136,9 +135,7 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     holds(reminder)
     await comeBack()
     expect(openCard()).toBe("card-reminder-2")
-    expect(container.textContent).toContain(
-      "That request is no longer waiting. Showing the oldest one that is."
-    )
+    expect(container.textContent).toContain("That one is no longer waiting.")
   })
 
   test("the card reached by Skip stays open, also when Skip is pressed while the list is read", async () => {
@@ -155,11 +152,11 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       answer(Response.json({ intents: [older, todo, reminder, mail] }))
     )
     expect(openCard()).toBe("card-mail-3")
-    expect(position()).toBe("4 of 4")
+    expect(rows()).toEqual(["todo-0", "todo-1", "reminder-2", "mail-3"])
     holds(older, mail)
     await comeBack()
     expect(openCard()).toBe("card-mail-3")
-    expect(position()).toBe("2 of 2")
+    expect(rows()).toEqual(["todo-0", "mail-3"])
   })
 
   test("the card shown after a decision stays open", async () => {
@@ -168,12 +165,12 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     await open()
     await step(() => press(container, "Skip"))
     await waitUntil(
-      () => ready(container, "Approve with passkey"),
+      () => ready(container, "with passkey"),
       "the next card never became ready"
     )
-    await step(() => press(container, "Approve with passkey"))
+    await step(() => press(container, "with passkey"))
     expect(openCard()).toBe("card-mail-3")
-    expect(position()).toBe("2 of 2")
+    expect(rows()).toEqual(["todo-1", "mail-3"])
     holds(todo, mail)
     await comeBack()
     expect(listReads).toBe(2)
@@ -188,7 +185,9 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     await comeBack()
     expect(listReads).toBe(2)
     expect(rows()).toEqual(["todo-1", "reminder-2"])
-    expect(container.textContent).not.toContain("Couldn't load the queue.")
+    expect(container.textContent).not.toContain(
+      "Couldn't load what waits for you."
+    )
   })
 
   test("a focus while the passkey sheet is up reads nothing, and the list is read after it", async () => {
@@ -196,7 +195,7 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     let answer: (result: unknown) => void = () => undefined
     signApproval.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await open()
-    await step(() => press(container, "Approve with passkey"))
+    await step(() => press(container, "with passkey"))
     await comeBack()
     expect(listReads).toBe(1)
     expect(container.textContent).toContain("Waiting for your passkey")
@@ -206,7 +205,7 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     await comeBack()
     expect(listReads).toBe(2)
     expect(openCard()).toBe("card-todo-1")
-    expect(container.textContent).toContain("Signing cancelled")
+    expect(container.textContent).toContain("Cancelled. Nothing was sent.")
   })
 
   test("a list read before a decision cannot bring the decided card back", async () => {
@@ -216,14 +215,14 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     let answer: (response: Response) => void = () => undefined
     list = () => new Promise((resolve) => (answer = resolve))
     await comeBack()
-    await step(() => press(container, "Approve with passkey"))
+    await step(() => press(container, "with passkey"))
     expect(rows()).toEqual(["reminder-2"])
     await step(() => answer(Response.json({ intents: [todo, reminder] })))
     expect(rows()).toEqual(["reminder-2"])
   })
 
   test.each([
-    ["choosing why to reject", "Reject"],
+    ["choosing why to turn it down", "Turn down"],
     ["editing", "Edit"],
     ["choosing several", "Approve several"],
   ])("reads nothing while %s", async (_name, button) => {
