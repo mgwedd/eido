@@ -172,13 +172,16 @@ function RecoverCard({
             </h1>
           </header>
 
-          <div role="status" className="flex items-center gap-2 text-sm">
+          <div
+            role="status"
+            className="flex items-center gap-2 text-sm empty:sr-only"
+          >
             {progress !== "" ? (
               <>
                 {state.status === "checking" || starting || creating ? (
                   <Loader2
                     aria-hidden
-                    className="size-4 animate-spin text-muted-foreground"
+                    className="size-4 text-muted-foreground motion-safe:animate-spin"
                   />
                 ) : null}
                 <span>{progress}</span>

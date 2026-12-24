@@ -7,6 +7,7 @@ import { Loader2 } from "lucide-react"
 
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
+import { cn } from "@eido/ui/lib/utils"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { ProblemLine } from "@/components/trace-lines"
 import { passkeysSupported } from "@/lib/auth/passkey"
@@ -33,6 +34,8 @@ type UnlockState =
   | { status: "offline" }
   | { status: "wrong-origin" }
   | { status: "unsupported" }
+
+const CHECKING = "Checking this device…"
 
 const MESSAGES = {
   "not-enrolled": "This device has no passkey yet.",
@@ -87,15 +90,16 @@ function UnlockCard({
     state.status === "cancelled" ||
     state.status === "rejected" ||
     state.status === "offline"
+  const checking = state.status === "checking"
   const waiting = state.status === "waiting"
-  const progress =
-    state.status === "checking"
-      ? "Checking this device…"
-      : waiting
-        ? `Waiting for ${copy.waitingFor}…`
-        : state.status === "expired"
-          ? "Your session expired. Unlock to continue."
-          : ""
+  const expired = state.status === "expired"
+  const progress = checking
+    ? CHECKING
+    : waiting
+      ? `Waiting for ${copy.waitingFor}…`
+      : expired
+        ? "Your session expired. Unlock to continue."
+        : ""
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
@@ -104,26 +108,18 @@ function UnlockCard({
         <CardContent className="flex flex-col gap-5">
           <h1 className="text-xl font-semibold tracking-tight">Unlock Eido</h1>
 
-          {host !== null ? (
-            <div className="flex flex-col gap-1 rounded-lg border p-3">
-              <span className="text-xs text-muted-foreground">
-                Passkey will be used on
-              </span>
-              <span className="font-mono text-sm break-all">{host}</span>
-            </div>
-          ) : null}
-
-          <div role="status" className="flex items-center gap-2 text-sm">
-            {progress !== "" ? (
-              <>
-                <Loader2
-                  aria-hidden
-                  className="size-4 animate-spin text-muted-foreground"
-                />
-                <span>{progress}</span>
-              </>
-            ) : null}
+          <div className="flex flex-col gap-1 rounded-lg border p-3">
+            <span className="text-xs text-muted-foreground">
+              Passkey will be used on
+            </span>
+            {/* Known only in the browser, so the page from the server holds its line open. */}
+            <span className="min-h-5 font-mono text-sm break-all">{host}</span>
           </div>
+
+          {/* The button shows what it waits for; this line only reads it out. */}
+          <p role="status" className={expired ? "text-sm" : "sr-only"}>
+            {progress}
+          </p>
 
           {error !== null ? <ProblemLine>{error}</ProblemLine> : null}
 
@@ -147,24 +143,35 @@ function UnlockCard({
             </Link>
           ) : null}
 
-          {canUnlock ? (
-            <Link
-              href="/recover"
-              className={buttonVariants({ variant: "ghost", size: "lg" })}
-            >
-              Lost your passkey?
-            </Link>
-          ) : null}
-
-          {canUnlock || waiting ? (
-            <ConfirmButton
-              strength="passkey"
-              action="Unlock"
-              size="lg"
-              onConfirm={onUnlock}
-              busy={waiting}
-              className="h-12 rounded-xl"
-            />
+          {canUnlock || checking || waiting ? (
+            <div className="flex flex-col gap-2">
+              {checking ? (
+                <Button size="lg" disabled className="h-12 rounded-xl">
+                  <Loader2 aria-hidden className="motion-safe:animate-spin" />
+                  {CHECKING}
+                </Button>
+              ) : (
+                <ConfirmButton
+                  strength="passkey"
+                  action="Unlock"
+                  size="lg"
+                  onConfirm={onUnlock}
+                  busy={waiting}
+                  className="h-12 rounded-xl"
+                />
+              )}
+              {/* It keeps its place while it cannot be pressed, so the button above never moves. */}
+              <Link
+                href="/recover"
+                className={cn(
+                  buttonVariants({ variant: "ghost", size: "lg" }),
+                  "min-h-11 text-muted-foreground",
+                  !canUnlock && "invisible"
+                )}
+              >
+                Lost your passkey?
+              </Link>
+            </div>
           ) : null}
         </CardContent>
       </Card>
