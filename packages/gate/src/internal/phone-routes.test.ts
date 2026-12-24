@@ -43,7 +43,7 @@ import {
   validateGateRetryResult,
   validateGateUndoResult,
 } from "@eido/schemas"
-import type { GateIntentInjection } from "@eido/schemas"
+import type { GateIntentInjection, Intent } from "@eido/schemas"
 import type { Body, GateRequest, Handler, Reply } from "./http"
 import { append } from "./audit"
 import { APPLE_CONNECTOR } from "./apple/apple-routes"
@@ -64,7 +64,7 @@ import {
 import { GoogleFlows } from "./google-connect"
 import { InMemoryVault } from "./vault/vault"
 import { loadPolicy, SHIPPED_DEFAULT_PATH } from "./policy"
-import { propose } from "./intents"
+import { pendingIntents, propose } from "./intents"
 import { recordProbe } from "./push-reliability"
 import { revokeCredential } from "./credentials"
 import { checkEnrolmentCode, issueEnrolmentCode } from "./enrolment"
@@ -1925,6 +1925,53 @@ describe("phoneHandler: approvals", () => {
         subtitle: "Extracted from a scan · confidence 0.71",
       }),
     ])
+  })
+
+  it("names the owner's own to-dos, reminders and events in the list", async () => {
+    const apple = validateConnectorManifest(
+      structuredClone(REVIEWED_MANIFESTS[APPLE_CONNECTOR])
+    )
+    if (!apple.ok) throw new Error(apple.errors.join("; "))
+    signedPin(s.db, apple.value)
+    const proposed = (intent: Intent) => {
+      const result = propose(s.db, s.policy, { intent, origin: "proactive" })
+      if (!result.ok || result.state !== "pending")
+        throw new Error("not pending")
+      return result.intentId
+    }
+    const complete = proposed(sample("things.complete_todo", { id: "todo-7" }))
+    const rename = proposed(
+      sample("things.update_todo", { id: "todo-8", title: "Buy blue paint" })
+    )
+    const capture = proposed({
+      kind: "things.add_todo",
+      args: { text: "  Order seeds\nfor spring" },
+    })
+    const reminder = proposed(
+      sample("apple.reminder_create", { title: "Return the ladder" })
+    )
+    const mail = pendingSend({ subject: "Not in the list" })
+    const reply = await call("GET", "/approvals", { cookie })
+    const parsed = validateGatePendingIntentList(reply.body)
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+    expect(
+      Object.fromEntries(
+        parsed.value.intents.map(({ id, title, thingsTodoId }) => [
+          id,
+          { title, thingsTodoId },
+        ])
+      )
+    ).toEqual({
+      [complete]: { title: undefined, thingsTodoId: "todo-7" },
+      [rename]: { title: "Buy blue paint", thingsTodoId: "todo-8" },
+      [capture]: { title: "Order seeds", thingsTodoId: undefined },
+      [reminder]: { title: "Return the ladder", thingsTodoId: undefined },
+      [mail]: { title: undefined, thingsTodoId: undefined },
+    })
+    // Core's list, over the data socket, carries none of it.
+    expect(JSON.stringify(pendingIntents(s.db))).not.toMatch(
+      /todo-7|blue paint|Order seeds|ladder/
+    )
   })
 
   it("prepares the card: payload, its hash, a nonce, the sources and the rationale", async () => {
