@@ -143,7 +143,7 @@ struct ActivityComparisonTests {
             let copy = try #require(KeptCopy(kept(current: current)))
             #expect(copy.current == nil)
             #expect(copy.fields.contains { $0.label == "To" && $0.was == "office@example.com" })
-            #expect(!copy.fields.contains(where: \.isChanged))
+            #expect(!copy.fields.contains { $0.isChanged })
         }
     }
 }
