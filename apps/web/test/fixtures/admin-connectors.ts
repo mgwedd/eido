@@ -61,7 +61,6 @@ export const simplefinDrifted: Connector = {
   enabled: false,
   drift: { added: ["simplefin.listAccounts"], removed: [] },
 }
-export const driveDisabled: Connector = { ...drive, enabled: false }
 
 /** A 64-hex certificate pin, and a second one for a change. */
 export const PIN = "ab12".repeat(16)
