@@ -4748,7 +4748,6 @@ describe("phoneHandler: admin routes (#659)", () => {
 
   it.each([
     ["/admin/stack/start", { names: ["core"] }],
-    ["/admin/stack/stop", { names: ["core"] }],
     ["/admin/stack/restart", { names: ["llama"] }],
     ["/admin/models/small/use", {}],
     ["/admin/models/small/fetch", {}],
@@ -4775,7 +4774,29 @@ describe("phoneHandler: admin routes (#659)", () => {
     expect(seen).toEqual(['stop [["core","llama"]]', 'fetchModel ["large"]'])
   })
 
-  it("reads start at login with a session and changes it after a step-up (#664)", async () => {
+  it("stops the stack and turns start at login off with the session alone", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    const stopped = await call("POST", "/admin/stack/stop", {
+      cookie,
+      body: { names: ["core"] },
+    })
+    const off = await call("POST", "/admin/login-item", {
+      cookie,
+      body: { enabled: false },
+    })
+    expect([stopped.status, off.status]).toEqual([202, 200])
+    expect(seen).toEqual(['stop [["core"]]', "setLoginItem [false]"])
+    // Only what the body says turns it off: anything else is refused before it is passed on.
+    const odd = await call("POST", "/admin/login-item", {
+      cookie,
+      body: { enabled: "true" },
+    })
+    expect(odd.status).toBe(400)
+    expect(seen).toHaveLength(2)
+  })
+
+  it("reads start at login with a session and turns it on after a step-up (#664)", async () => {
     enrol(auth)
     const cookie = await signIn()
     const read = await call("GET", "/admin/login-item", { cookie })

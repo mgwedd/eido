@@ -170,7 +170,9 @@ export type PhoneRoute = {
  * What a route needs (ADR 0009). `public`: nothing. `session`: the passkey session. `elevated`:
  * a step-up within the last ELEVATION_TTL_MS. `signed`: the session, plus a per-action passkey
  * assertion over the payload hash that the route itself verifies (ADR 0005); elevation never
- * replaces it. A new route picks one of these; there is no other check.
+ * replaces it. A new route picks one of these; there is no other check, but for the login item,
+ * which asks for a step-up to turn it on and not to turn it off. What only takes something away is
+ * a session route (ADR 0023), except revoking a passkey: that could lock the owner out.
  */
 export type RouteTier = "public" | "session" | "elevated" | "signed"
 
@@ -241,7 +243,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/inference/routes/complete", tier: "signed" },
   { method: "POST", path: "/inference/keys/prepare", tier: "session" },
   { method: "POST", path: "/inference/keys/set", tier: "signed" },
-  { method: "POST", path: "/inference/keys/remove", tier: "signed" },
+  { method: "POST", path: "/inference/keys/remove", tier: "session" },
   { method: "GET", path: "/messages/conversations", tier: "session" },
   { method: "POST", path: "/messages/conversations/prepare", tier: "session" },
   { method: "POST", path: "/messages/conversations/complete", tier: "signed" },
@@ -266,13 +268,14 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
-  { method: "POST", path: "/admin/stack/stop", tier: "elevated" },
+  { method: "POST", path: "/admin/stack/stop", tier: "session" },
   { method: "POST", path: "/admin/stack/restart", tier: "elevated" },
   { method: "GET", path: "/admin/models", tier: "session" },
   { method: "POST", path: "/admin/models/:id/use", tier: "elevated" },
   { method: "POST", path: "/admin/models/:id/fetch", tier: "elevated" },
   { method: "GET", path: "/admin/login-item", tier: "session" },
-  { method: "POST", path: "/admin/login-item", tier: "elevated" },
+  // Turning it off closes something; turning it on asks for a step-up in admin-routes.ts.
+  { method: "POST", path: "/admin/login-item", tier: "session" },
   { method: "POST", path: "/admin/enrolment-codes/prepare", tier: "session" },
   { method: "POST", path: "/admin/enrolment-codes", tier: "signed" },
   { method: "POST", path: "/admin/secrets/bridge/prepare", tier: "session" },
@@ -285,7 +288,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/admin/secrets/bridge-pin", tier: "signed" },
   { method: "POST", path: "/admin/secrets/simplefin/prepare", tier: "session" },
   { method: "POST", path: "/admin/secrets/simplefin", tier: "signed" },
-  { method: "POST", path: "/admin/connectors/:id/remove", tier: "elevated" },
+  { method: "POST", path: "/admin/connectors/:id/remove", tier: "session" },
   {
     method: "POST",
     path: "/admin/connectors/:id/connect/prepare",
@@ -585,7 +588,22 @@ function route(
     case "/admin/models/:id/use":
     case "/admin/models/:id/fetch":
     case "/admin/login-item":
-      return adminRoute(state.supervisor, path, matched.id, request, jsonBody)
+      return adminRoute(
+        state.supervisor,
+        path,
+        matched.id,
+        request,
+        jsonBody,
+        () =>
+          tierRefusal(
+            "elevated",
+            path,
+            state.db,
+            elevations,
+            sessionToken(request.headers.cookie),
+            now
+          )
+      )
   }
 }
 
