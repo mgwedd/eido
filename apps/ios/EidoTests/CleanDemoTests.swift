@@ -4,7 +4,7 @@ import Testing
 @testable import Eido
 
 @MainActor
-private final class CleanDemoPasteboard: CleanPasteboard {
+private final class CleanDemoPasteboard: Pasteboard {
     private(set) var last = ""
     func put(_ text: String, isPrivate: Bool) { last = text }
 }
@@ -29,6 +29,14 @@ struct CleanDemoTests {
         }
         let detail = try #require(model.found?.details.first { $0.value == "Ada Moreau" })
         let letters = try #require(model.found?.letters)
+        // The answer is to the text on the screen; what an earlier saved one hid waits for a press.
+        model.answer = "Tell [Person KRT1] that [Person \(letters)\(detail.n)] agreed."
+        #expect(await waitUntil { model.restored != nil })
+        #expect(model.restored.map { CleanModel.text(of: $0) } == "Tell [Person KRT1] that Ada Moreau agreed.")
+        #expect(model.restored?.others.map(\.letters) == ["KRT"])
+        model.putBack("KRT")
+        #expect(await waitUntil { model.restored != nil })
+        #expect(model.restored.map { CleanModel.text(of: $0) } == "Tell Kai Mercer that Ada Moreau agreed.")
         model.paste("")
         model.answer = "Thank [Person \(letters)\(detail.n)] for me."
         #expect(await waitUntil { model.restored != nil })

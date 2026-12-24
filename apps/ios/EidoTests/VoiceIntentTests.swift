@@ -57,6 +57,16 @@ struct VoiceIntentTests {
         #expect(transport.requests.isEmpty)
     }
 
+    @Test("after the owner locked the app, Siri sends nothing until Face ID opened it")
+    func lockedByOwner() async throws {
+        let transport = FakeTransport { _ in (200, Data(#"{"status":"answered","spoken":"Yes."}"#.utf8)) }
+        let store = try enrolled()
+        store.isLockedByOwner = true
+        let spoken = await VoiceReply.spoken(for: "Anything due?", store: store, transport: transport)
+        #expect(spoken == "Open Eido to sign in, then ask again.")
+        #expect(transport.requests.isEmpty)
+    }
+
     @Test("a blank question sends nothing")
     func blank() async throws {
         let transport = FakeTransport { _ in (200, Data()) }

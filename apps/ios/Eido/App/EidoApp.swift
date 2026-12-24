@@ -32,6 +32,8 @@ struct EidoApp: App {
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
+                        // Before the cover goes, so a session that ended meanwhile never shows.
+                        model.lockIfEnded()
                         Task {
                             await model.refreshSession()
                             model.session?.changed()

@@ -141,7 +141,6 @@ private struct CleanCheckNote: View {
 private struct CleanWordField: View {
     let model: CleanModel
     @State private var word = ""
-    @State private var isMissing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -155,19 +154,19 @@ private struct CleanWordField: View {
                     .padding(.horizontal, 14)
                     .background(Palette.control, in: RoundedRectangle(cornerRadius: 12))
                     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.controlBorder) }
-                    .onChange(of: word) { isMissing = false }
+                    .onChange(of: word) { if !word.isEmpty { model.wordProblem = nil } }
                 Button("Hide") { hide() }
                     .buttonStyle(.outline)
                     .disabled(word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            if isMissing {
-                Text("That isn't in your text.").font(.subheadline).foregroundStyle(Palette.muted)
+            if let problem = model.wordProblem {
+                Text(verbatim: problem).font(.subheadline).foregroundStyle(Palette.stopped)
             }
         }
     }
 
     private func hide() {
-        if model.hide(word) { word = "" } else { isMissing = true }
+        if model.hide(word) { word = "" }
     }
 }
 
@@ -200,7 +199,7 @@ private struct CleanCopy: View {
             case .yes(let days):
                 Text(verbatim: Self.note(days)).font(.subheadline).foregroundStyle(Palette.muted)
             case .failed(let reason):
-                ProblemNote(text: reason, action: ("Try again", { Task { await model.copy() } }))
+                ProblemNote(text: reason, action: ("Copy again", { Task { await model.copy() } }))
             case nil:
                 EmptyView()
             }

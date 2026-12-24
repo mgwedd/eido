@@ -121,6 +121,8 @@ struct CleanRestoreRequest: Encodable, Sendable {
 
     let text: String
     let picked: String?
+    /// Other saved texts the owner said may come back too.
+    let also: [String]?
     let open: Open?
 }
 
@@ -162,6 +164,8 @@ struct CleanRestored: Decodable, Equatable, Sendable {
 
     let pieces: [Piece]
     let found: [Text]
+    /// Other saved texts the answer names. Their details stay out until the owner lets them in.
+    let others: [CleanShare]
     let gone: [Gone]
     let unused: [String]
     /// Stand-ins are there, but none says which text it belongs to.

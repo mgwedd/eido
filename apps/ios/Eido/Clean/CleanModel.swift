@@ -11,7 +11,9 @@ import Observation
 @Observable
 final class CleanModel {
     static let maximumLength = 40_000
-    static let mostItems = 2000
+    static let mostItems = 9999
+    /// The longest clean text that goes along with an answer.
+    static let mostShared = 400_000
     static let mostWords = 100
     static let dialEnd: Double = 600
 
@@ -57,6 +59,8 @@ final class CleanModel {
     private(set) var isChecking = false
     private(set) var isCopying = false
     private(set) var copied: Copied?
+    /// Why the last word the owner wanted hidden is not. It goes when the next one is typed.
+    var wordProblem: String?
 
     private(set) var restored: CleanRestored?
     private(set) var isRestoring = false
@@ -73,6 +77,8 @@ final class CleanModel {
     private var taps: [String: Bool] = [:]
     /// Words the owner added.
     private(set) var words: [String] = []
+    /// Words whose check has not come back, so whether they are hidden is not known yet.
+    private var unchecked: [String] = []
     private var letters: String?
     /// Every number given out under `letters`, also for details that have left the text since, so
     /// that no number ever stands for two things.
@@ -83,6 +89,8 @@ final class CleanModel {
     /// The clean text the owner last copied.
     private var shared: String?
     private var picked: String?
+    /// Other saved texts whose details may come back in this answer too.
+    private var also: [String] = []
     private var checking: Task<Void, Never>?
     private var restoring: Task<Void, Never>?
     /// Bumped by every check and whenever the text goes, so a late answer never speaks for a newer
@@ -90,13 +98,13 @@ final class CleanModel {
     private var round = 0
 
     private let client: CleanClient
-    private let pasteboard: any CleanPasteboard
+    private let pasteboard: any Pasteboard
     private let pause: Duration
     private let onRefused: @MainActor () async -> Bool
     private let changed: @MainActor () -> Void
 
     init(
-        client: CleanClient, pasteboard: any CleanPasteboard, pause: Duration = .milliseconds(600),
+        client: CleanClient, pasteboard: any Pasteboard, pause: Duration = .milliseconds(600),
         onRefused: @escaping @MainActor () async -> Bool, changed: @escaping @MainActor () -> Void
     ) {
         self.client = client
@@ -167,6 +175,8 @@ final class CleanModel {
         names = .looking
         taps = [:]
         words = []
+        unchecked = []
+        wordProblem = nil
         letters = nil
         numbered = [:]
         known = []
@@ -194,6 +204,7 @@ final class CleanModel {
             do {
                 try await run(text)
                 checkedText = text
+                judgeWords()
             } catch {
                 guard !Task.isCancelled else { return }
                 await failed(error) { self.problem = $0 }
@@ -298,24 +309,57 @@ final class CleanModel {
         add(source.slice(from, to))
     }
 
-    /// Hides words the owner typed. False when they are not in the text.
+    /// Hides words the owner typed. False when they can't be, and `wordProblem` says why.
     func hide(_ typed: String) -> Bool {
         let word = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isCurrent, !word.isEmpty, word.unicodeScalars.count <= 200,
-              text.range(of: word, options: .caseInsensitive) != nil
-        else { return false }
-        add(word)
-        return true
+        guard isCurrent, !word.isEmpty else { return false }
+        guard word.unicodeScalars.count <= 200 else {
+            wordProblem = "That is too long, so it was not hidden. Hide it in parts."
+            return false
+        }
+        guard !source.places(of: word).isEmpty else {
+            wordProblem = "That isn't in your text."
+            return false
+        }
+        return add(word)
     }
 
-    private func add(_ word: String) {
+    /// False when there are too many words already.
+    @discardableResult
+    private func add(_ word: String) -> Bool {
+        wordProblem = nil
         // Added before and shown again since: hiding it needs no new check.
         let same = found?.details.first { $0.kind == .own && $0.value.caseInsensitiveCompare(word) == .orderedSame }
         if let same, !isHidden(same) { toggle(same) }
-        guard !words.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }), words.count < Self.mostWords
-        else { return }
+        guard !words.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }) else { return true }
+        guard words.count < Self.mostWords else {
+            wordProblem = "“\(word)” was not hidden. You can add \(Self.mostWords) words at most."
+            return false
+        }
         words.append(word)
+        unchecked.append(word)
         check()
+        return true
+    }
+
+    /// The text was checked with the words the owner added. One that the Mac did not hide is taken
+    /// back, and the owner is told, because it still stands in the text.
+    private func judgeWords() {
+        let open = unchecked.filter { !isCovered($0) }
+        unchecked = []
+        guard !open.isEmpty else { return }
+        words.removeAll { open.contains($0) }
+        let names = open.map { "“\($0)”" }.joined(separator: ", ")
+        wordProblem = "Not hidden: \(names). Your Mac did not find it as a word of its own."
+    }
+
+    /// The Mac hides whole words, so a part of one, such as "Al" in "Also", may stay in the open.
+    private func isCovered(_ word: String) -> Bool {
+        let places = source.places(of: word)
+        func isTouched(_ from: Int, _ to: Int) -> Bool { places.contains { $0.from < to && $0.to > from } }
+        let own = (found?.details ?? []).filter { $0.kind == .own }
+        if own.contains(where: { $0.spans.contains { isTouched($0.from, $0.to) } }) { return true }
+        return !pieces.contains { $0.hidden == nil && isTouched($0.from, $0.to) }
     }
 
     func undoTaps() {
@@ -323,45 +367,53 @@ final class CleanModel {
         copied = nil
         guard !words.isEmpty else { return }
         words = []
+        unchecked = []
+        wordProblem = nil
         check()
     }
 
     // MARK: Copying
 
     /// Saves the way back for exactly what is hidden, then copies the clean text. When that
-    /// save fails nothing is copied, because the owner counts on the way back.
+    /// save fails nothing is copied, because the owner counts on the way back. Nothing is copied
+    /// either when the text, the dial, a tap or the days changed meanwhile: what is on the clipboard,
+    /// what is saved and what is on the screen are always the same.
     func copy() async {
         guard canCopy else { return }
         isCopying = true
         copied = nil
         defer { isCopying = false }
         let text = text
+        let days = days
         do {
             var clean = joined()
-            if let days, !clean.items.isEmpty {
+            let keeps = days != nil && !clean.items.isEmpty
+            if let days, keeps {
                 do {
                     try await save(clean, days: days)
-                } catch APIError.http(let status, _) where status == 409 {
+                } catch APIError.http(409, "clean_letters_taken") {
                     // Another text has these letters. New ones, then once more.
                     forgetNumbers()
                     try await find(text)
                     guard checkedText == text else {
-                        copied = .failed(Self.textMoved)
+                        copied = .failed(Self.moved)
                         return
                     }
                     clean = joined()
                     try await save(clean, days: days)
                 }
             }
-            guard checkedText == text else {
-                copied = .failed(Self.textMoved)
+            guard checkedText == text, joined() == clean, self.days == days else {
+                copied = .failed(Self.moved)
                 return
             }
             pasteboard.put(clean.text, isPrivate: false)
             shared = clean.text
-            copied = .yes(days: clean.items.isEmpty ? nil : days)
+            copied = .yes(days: keeps ? days : nil)
         } catch where checkedText != text {
-            copied = .failed(Self.textMoved)
+            copied = .failed(Self.moved)
+        } catch APIError.http(409, "clean_full") {
+            copied = .failed("Your Mac keeps no more saved texts, so nothing was copied. Delete one below first.")
         } catch {
             await failed(error) { _ in
                 copied = .failed("The way back could not be saved, so nothing was copied.")
@@ -369,9 +421,9 @@ final class CleanModel {
         }
     }
 
-    static let textMoved = "The text changed, so nothing was copied."
+    static let moved = "The text or a setting changed meanwhile, so nothing was copied."
 
-    private struct Clean {
+    private struct Clean: Equatable {
         let text: String
         let letters: String
         /// What the stand-ins in the text stand for. A password is never among them.
@@ -401,6 +453,7 @@ final class CleanModel {
         isAnswerCopied = false
         isRestoring = false
         picked = nil
+        also = []
         guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isAnswerTooLong else { return }
         restore(after: pause)
     }
@@ -415,6 +468,12 @@ final class CleanModel {
         restore()
     }
 
+    /// The owner lets the details of another saved text come back in this answer too.
+    func putBack(_ letters: String) {
+        also.append(letters)
+        restore()
+    }
+
     /// A near miss is the detail it seemed to mean: its stand-in goes into the answer, which is then
     /// restored again.
     func accept(_ index: Int) {
@@ -422,8 +481,10 @@ final class CleanModel {
               pieces[index].kind == .ask, let standIn = pieces[index].standIn
         else { return }
         let choice = picked
+        let others = also
         answer = pieces.indices.map { $0 == index ? standIn : pieces[$0].raw }.joined()
         picked = choice
+        also = others
         restore()
     }
 
@@ -438,7 +499,8 @@ final class CleanModel {
             if pause > .zero { try? await Task.sleep(for: pause) }
             guard !Task.isCancelled else { return }
             do {
-                let result = try await client.restore(CleanRestoreRequest(text: answer, picked: picked, open: openText))
+                let result = try await client.restore(CleanRestoreRequest(
+                    text: answer, picked: picked, also: also.isEmpty ? nil : also, open: openText))
                 guard !Task.isCancelled else { return }
                 restored = result
             } catch {
@@ -456,7 +518,7 @@ final class CleanModel {
         let clean = shared ?? joined().text
         return CleanRestoreRequest.Open(
             letters: letters, items: Array(numbered.values.sorted { $0.n < $1.n }.prefix(Self.mostItems)),
-            shared: String(String.UnicodeScalarView(clean.unicodeScalars.prefix(Self.maximumLength))))
+            shared: String(String.UnicodeScalarView(clean.unicodeScalars.prefix(Self.mostShared))))
     }
 
     /// The answer with the details in it. A near miss nobody confirmed stays as it was pasted.

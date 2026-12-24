@@ -127,6 +127,8 @@ final class MemorySettings: SettingsStore, @unchecked Sendable {
     private var _origin: ServerOrigin?
     private var _isEnrolled = false
     private var _loss: EnrolmentLoss?
+    private var _unsettled: UnsettledSetup?
+    private var _isLockedByOwner = false
     private var _appearance = Appearance.system
 
     init(origin: ServerOrigin? = nil, isEnrolled: Bool = false, loss: EnrolmentLoss? = nil) {
@@ -146,6 +148,14 @@ final class MemorySettings: SettingsStore, @unchecked Sendable {
     var loss: EnrolmentLoss? {
         get { lock.withLock { _loss } }
         set { lock.withLock { _loss = newValue } }
+    }
+    var unsettled: UnsettledSetup? {
+        get { lock.withLock { _unsettled } }
+        set { lock.withLock { _unsettled = newValue } }
+    }
+    var isLockedByOwner: Bool {
+        get { lock.withLock { _isLockedByOwner } }
+        set { lock.withLock { _isLockedByOwner = newValue } }
     }
     var appearance: Appearance {
         get { lock.withLock { _appearance } }
@@ -183,6 +193,10 @@ final class FakeServer: @unchecked Sendable {
     private var _reachable = true
     private var _askStatus = 200
     private var _askBody = FakeServer.answeredBody
+    private var _setupLoss: SetupLoss?
+    private var _otherKeys = 0
+    /// Answers held back, by path, until the test lets them go.
+    private var held: [String: AsyncGate] = [:]
     /// The owner's recovery key the gate holds now, and the pending recovery's window.
     private var _activeRecoveryKey = "RK-OLD-0001"
     private var _recovery: (startedAt: Date, maturesAt: Date, expiresAt: Date)?
@@ -194,15 +208,38 @@ final class FakeServer: @unchecked Sendable {
     private var _verifiedTypes: [String] = []
     private var _violations: [String] = []
     private var _askQuestions: [String] = []
+    private var _spokenFlags: [Bool?] = []
     private var challengeCounter = 0
 
     init(origin: ServerOrigin, now: Date) {
         self.origin = origin
     }
 
+    /// What becomes of the request that sends a new device key.
+    enum SetupLoss: Sendable {
+        /// The gate takes the key, and its answer is lost, replaced by a proxy's, or cut short.
+        case noAnswer, badGateway, unreadable
+        /// The gate takes the key and can't be reached from then on.
+        case thenOffline
+        /// The gate never sees it.
+        case neverArrived
+    }
+
+    /// Loses the next request that sends a new key, once.
+    func loseSetup(_ loss: SetupLoss) { lock.withLock { _setupLoss = loss } }
+
+    /// Holds back the next answer at `path`: the server has given it, and it is still on its way.
+    func hold(_ path: String, until gate: AsyncGate) { lock.withLock { held[path] = gate } }
+    /// Whether that answer was given and now waits.
+    func isHolding(_ path: String) -> Bool { lock.withLock { held[path] == nil } }
+
+    func count(_ path: String) -> Int { transport.requests.filter { $0.url?.path == path }.count }
+
     var verifiedTypes: [String] { lock.withLock { _verifiedTypes } }
     var violations: [String] { lock.withLock { _violations } }
     var askQuestions: [String] { lock.withLock { _askQuestions } }
+    /// What each question said about being spoken. Nil: nothing.
+    var spokenFlags: [Bool?] { lock.withLock { _spokenFlags } }
     var now: Date { lock.withLock { Date().addingTimeInterval(_offset) } }
     var recoveryPending: Bool { lock.withLock { _recovery != nil } }
     var activeRecoveryKey: String { lock.withLock { _activeRecoveryKey } }
@@ -215,7 +252,7 @@ final class FakeServer: @unchecked Sendable {
     func configure(
         sessionEndsAt: Date?? = nil, revoked: Bool? = nil, rejectEnrolment: Bool? = nil,
         rejectLogin: Bool? = nil, recoveryKey: String?? = nil, reachable: Bool? = nil,
-        askStatus: Int? = nil, askBody: String? = nil, registeredSPKI spki: Data?? = nil
+        askStatus: Int? = nil, askBody: String? = nil, registeredSPKI spki: Data?? = nil, otherKeys: Int? = nil
     ) {
         lock.withLock {
             if let sessionEndsAt { _sessionEndsAt = sessionEndsAt }
@@ -227,6 +264,7 @@ final class FakeServer: @unchecked Sendable {
             if let askStatus { _askStatus = askStatus }
             if let askBody { _askBody = askBody }
             if let spki { registeredSPKI = spki }
+            if let otherKeys { _otherKeys = otherKeys }
         }
     }
 
@@ -240,6 +278,28 @@ final class FakeServer: @unchecked Sendable {
     lazy var transport = FakeTransport { [self] request in try handle(request) }
 
     private func handle(_ request: URLRequest) throws -> (status: Int, body: Data) {
+        let path = request.url?.path ?? ""
+        let sendsKey = path == "/api/gate/device/enroll" || path == "/api/gate/passkey/recover/complete"
+        let loss: SetupLoss? = lock.withLock {
+            guard sendsKey else { return nil }
+            defer { _setupLoss = nil }
+            return _setupLoss
+        }
+        if loss == .neverArrived { throw URLError(.networkConnectionLost) }
+        let reply = try answer(request)
+        lock.withLock { held.removeValue(forKey: path) }?.wait()
+        switch loss {
+        case nil, .neverArrived: return reply
+        case .noAnswer: throw URLError(.networkConnectionLost)
+        case .badGateway: return json(502, ["error": ["code": "verification_failed", "message": "Bad gateway."]])
+        case .unreadable: return (200, Data("{}".utf8))
+        case .thenOffline:
+            configure(reachable: false)
+            throw URLError(.networkConnectionLost)
+        }
+    }
+
+    private func answer(_ request: URLRequest) throws -> (status: Int, body: Data) {
         guard lock.withLock({ _reachable }) else { throw URLError(.notConnectedToInternet) }
         guard let url = request.url, url.host == origin.host else { return (404, Data()) }
         if request.httpMethod == "POST", request.value(forHTTPHeaderField: "Content-Type") != "application/json" {
@@ -248,6 +308,7 @@ final class FakeServer: @unchecked Sendable {
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         switch (request.httpMethod ?? "", url.path) {
         case ("GET", "/api/gate/passkey/status"): return status()
+        case ("GET", "/api/gate/passkeys"): return passkeys()
         case ("POST", "/api/gate/passkey/enroll/options"): return challenge()
         case ("POST", "/api/gate/device/enroll"): return enrol(body)
         case ("POST", "/api/gate/auth/login/options"): return challenge()
@@ -281,6 +342,17 @@ final class FakeServer: @unchecked Sendable {
             }
             return json(200, object)
         }
+    }
+
+    private func passkeys() -> (status: Int, body: Data) {
+        let count = lock.withLock { _otherKeys + (registeredSPKI == nil ? 0 : 1) }
+        let keys = (0..<count).map { index -> [String: Any] in
+            [
+                "fingerprint": String(repeating: "\(index)", count: 64), "createdAt": "2026-05-03T09:00:00Z",
+                "revokedAt": NSNull(), "current": index == 0, "kind": "device",
+            ]
+        }
+        return json(200, ["passkeys": keys])
     }
 
     private var currentChallenge: String {
@@ -372,15 +444,18 @@ final class FakeServer: @unchecked Sendable {
               let assertion = body["assertion"] as? [String: String],
               let spki = lock.withLock({ registeredSPKI })
         else { return refuse() }
-        guard check(type: "eido.device.get", fields: assertion, spki: spki) else { return refuse() }
-        let sessionEnds = Date().addingTimeInterval(12 * 3600)
+        guard check(type: "eido.device.login", fields: assertion, spki: spki) else { return refuse() }
+        let sessionEnds = now.addingTimeInterval(12 * 3600)
         lock.withLock { _sessionEndsAt = sessionEnds }
         return json(200, ["expiresAt": Self.iso(sessionEnds)])
     }
 
     private func ask(_ body: [String: Any]) -> (status: Int, body: Data) {
         let (status, reply) = lock.withLock { (_askStatus, _askBody) }
-        lock.withLock { _askQuestions.append(body["question"] as? String ?? "") }
+        lock.withLock {
+            _askQuestions.append(body["question"] as? String ?? "")
+            _spokenFlags.append(body["spoken"] as? Bool)
+        }
         return (status, Data(reply.utf8))
     }
 

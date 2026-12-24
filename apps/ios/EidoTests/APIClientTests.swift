@@ -77,6 +77,80 @@ struct APIClientTests {
     }
 }
 
+/// Answers every request with a 307 to `target`, as a server that wants the request sent elsewhere
+/// does, and keeps the addresses that were asked for.
+private final class RedirectingServer: URLProtocol, @unchecked Sendable {
+    static let target = "https://eido.example.invalid/api/gate/intents/i-1/tap"
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var asked: [String] = []
+    static var addresses: [String] { lock.withLock { asked } }
+
+    private let state = NSLock()
+    private var isStopped = false
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() { state.withLock { isStopped = true } }
+
+    override func startLoading() {
+        guard let url = request.url, let target = URL(string: Self.target) else { return }
+        Self.lock.withLock { Self.asked.append(url.absoluteString) }
+        guard url != target, let redirect = HTTPURLResponse(
+            url: url, statusCode: 307, httpVersion: "HTTP/1.1", headerFields: ["Location": Self.target])
+        else {
+            finish(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:]))
+            return
+        }
+        client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: redirect)
+        // A redirect that is not followed is the answer. The loading system has stopped this by then
+        // if it took it as one, or if it followed.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { [self] in
+            if !state.withLock({ isStopped }) { finish(redirect) }
+        }
+    }
+
+    private func finish(_ response: HTTPURLResponse?) {
+        guard let response else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"ok":true}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// The real transport against a server that redirects.
+@Suite(.serialized)
+struct RedirectTests {
+    private struct Echo: Decodable { let ok: Bool }
+
+    private func api() throws -> APIClient {
+        let configuration = URLSessionTransport.defaultConfiguration()
+        configuration.protocolClasses = [RedirectingServer.self]
+        return APIClient(
+            origin: try #require(ServerOrigin(parsing: "https://eido.example.invalid")),
+            transport: URLSessionTransport(configuration: configuration))
+    }
+
+    @Test("a redirect is not followed: the change it names is never asked for, and the 307 is the answer")
+    func post() async throws {
+        let api = try api()
+        await #expect(throws: APIError.http(status: 307, code: nil)) {
+            let _: Echo = try await api.post("/api/gate/auth/logout", body: NoFields())
+        }
+        #expect(RedirectingServer.addresses.contains("https://eido.example.invalid/api/gate/auth/logout"))
+        #expect(!RedirectingServer.addresses.contains(RedirectingServer.target))
+    }
+
+    @Test("a streamed request follows none either")
+    func stream() async throws {
+        let api = try api()
+        await #expect(throws: APIError.http(status: 307, code: nil)) {
+            _ = try await api.postEventStream("/api/core/ask", body: NoFields())
+        }
+        #expect(!RedirectingServer.addresses.contains(RedirectingServer.target))
+    }
+}
+
 struct CoreClientTests {
     @Test("a query is percent-encoded so it cannot change the request", arguments: [
         ("a b&c", "a%20b%26c"), ("1+1=2", "1%2B1%3D2"), ("x/y", "x%2Fy"), ("café", "caf%C3%A9"), ("a-b_c.d~e", "a-b_c.d~e"),
@@ -106,5 +180,14 @@ struct CoreClientTests {
         #expect(answer.coverage.matched == 4)
         #expect(server.askQuestions == ["When is the invoice due?"])
         #expect(server.transport.requests.first?.timeoutInterval == 180)
+    }
+
+    @Test("only a 4xx says that a change did not happen", arguments: [
+        (APIError.http(status: 400, code: nil), false), (.http(status: 409, code: "already_decided"), false),
+        (.http(status: 307, code: nil), true), (.http(status: 500, code: "already_decided"), true),
+        (.http(status: 503, code: nil), true), (.unreachable, true), (.invalidResponse, true),
+    ])
+    func unclear(error: APIError, isUnclear: Bool) {
+        #expect(APIError.isUnclear(error) == isUnclear)
     }
 }

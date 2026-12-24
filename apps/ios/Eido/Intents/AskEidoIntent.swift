@@ -42,6 +42,7 @@ enum VoiceReply {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return empty }
         guard store.isEnrolled, let origin = store.origin else { return notSetUp }
+        guard !store.isLockedByOwner else { return signIn }
         let client = VoiceTurnClient(api: APIClient(origin: origin, transport: transport))
         do {
             return try await client.ask(String(trimmed.prefix(2000))).spoken
