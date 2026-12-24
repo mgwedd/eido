@@ -51,6 +51,6 @@ export async function loadWaiting(
   | { status: "unauthenticated" }
 > {
   const result = await loadQueue(signal)
-  if (result.ok) return { status: "ready", count: result.value.length }
+  if (result.ok) return { status: "ready", count: result.value.intents.length }
   return { status: result.status === 401 ? "unauthenticated" : "error" }
 }

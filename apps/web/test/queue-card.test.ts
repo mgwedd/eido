@@ -401,6 +401,36 @@ describe("historyRows", () => {
   })
 })
 
+test("a lapse and a new start have words in the history, not codes", () => {
+  const at = "2026-10-01T10:00:00.000Z"
+  const rows = historyRows(
+    {
+      intentId: "i",
+      entries: [
+        {
+          at,
+          from: null,
+          to: "proposed",
+          actor: "approver",
+          reason: "renewed",
+        },
+        {
+          at,
+          from: "pending",
+          to: "rejected",
+          actor: "system",
+          reason: "lapsed_moved_on",
+        },
+      ],
+    },
+    () => ""
+  )
+  expect(rows.map((r) => [r.change, r.reason])).toEqual([
+    ["proposed", "You asked for it again"],
+    ["lapsed", "The conversation moved on"],
+  ])
+})
+
 describe("historyRows edited from", () => {
   const entries = [
     {

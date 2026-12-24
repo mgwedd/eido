@@ -178,6 +178,23 @@ describe("confirmFieldIntent API", () => {
     })
   })
 
+  test("a question that lapsed after core took the value is answered all the same", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          url.startsWith("/api/core/")
+            ? Response.json({ ok: true })
+            : Response.json(
+                { code: "lapsed", message: "It waited too long." },
+                { status: 409 }
+              )
+        )
+      )
+    )
+    expect((await confirmFieldIntent("i1", 1, "f1")).ok).toBe(true)
+  })
+
   test("handles gate decision failing with 500", async () => {
     let call = 0
     vi.stubGlobal(

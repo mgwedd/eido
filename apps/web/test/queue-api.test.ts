@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { loadHistory, loadQueue } from "../lib/queue/api"
+import { loadHistory, loadQueue, rejectIntent } from "../lib/queue/api"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -22,6 +22,12 @@ const intent = (id: string, createdAt: string) => ({
   createdAt,
 })
 
+const lapsedAnswer = () =>
+  Response.json(
+    { code: "lapsed", message: "It waited too long." },
+    { status: 409 }
+  )
+
 describe("queue api", () => {
   test("the queue is ordered oldest first", async () => {
     stub(
@@ -33,7 +39,12 @@ describe("queue api", () => {
       })
     )
     const result = await loadQueue()
-    expect(result.ok && result.value.map((i) => i.id)).toEqual(["old", "new"])
+    expect(result.ok && result.value.intents.map((i) => i.id)).toEqual([
+      "old",
+      "new",
+    ])
+    // A gate from before lapses sends no list of them.
+    expect(result.ok && result.value.lapsed).toEqual([])
   })
 
   test("an unreadable list is a failure, not an empty queue", async () => {
@@ -49,5 +60,20 @@ describe("queue api", () => {
   test("a network error is reported as such", async () => {
     stub(new TypeError("down"))
     expect(await loadQueue()).toEqual({ ok: false, status: "network" })
+  })
+
+  test("turning down one that lapsed says so, and one that was decided does not", async () => {
+    stub(lapsedAnswer())
+    expect(await rejectIntent("i")).toEqual({
+      ok: false,
+      error: { code: "lapsed", message: "It waited too long." },
+    })
+    stub(
+      Response.json({ code: "already_decided", message: "x" }, { status: 409 })
+    )
+    expect(await rejectIntent("i")).toMatchObject({
+      ok: false,
+      error: { code: "already_decided" },
+    })
   })
 })

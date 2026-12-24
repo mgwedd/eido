@@ -34,10 +34,10 @@ function QueueCountProvider({ children }: { children: React.ReactNode }) {
     controller.current = next
     void loadQueue(next.signal).then((result) => {
       if (next.signal.aborted) return
-      if (result.ok) void syncQueueAlerts(result.value.length)
+      if (result.ok) void syncQueueAlerts(result.value.intents.length)
       setQueue(
         result.ok
-          ? { status: "ready", count: result.value.length }
+          ? { status: "ready", count: result.value.intents.length }
           : { status: "unreachable" }
       )
     })

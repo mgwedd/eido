@@ -1,5 +1,11 @@
-import type { CoreApiMailLiveIntent, GateIntentHistory } from "@eido/schemas"
+import {
+  LAPSE_REASONS,
+  isLapseReason,
+  type CoreApiMailLiveIntent,
+  type GateIntentHistory,
+} from "@eido/schemas"
 import type { Mark } from "@/components/things/marks"
+import { lapsedText } from "@/lib/queue/lapsed"
 import type { Execution, Held, Message } from "@/lib/replies/approve"
 
 /** How an approved reply ended. `unconfirmed`: approved, with no word yet that it ran. */
@@ -116,14 +122,20 @@ export function phaseFromHistory(
   phase: Done,
   history: GateIntentHistory
 ): Phase {
-  const state = history.entries.at(-1)?.to
-  switch (state) {
+  const last = history.entries.at(-1)
+  switch (last?.to) {
     case "executed":
       return { ...phase, end: endOfKind(phase.kind) }
     case "failed":
       return { ...phase, end: "failed" }
     case "rejected":
-      return { ...WRITE, over: phase.intentId }
+      return {
+        step: "write",
+        note: isLapseReason(last.reason)
+          ? lapsedText(LAPSE_REASONS[last.reason])
+          : null,
+        over: phase.intentId,
+      }
     default:
       return phase
   }

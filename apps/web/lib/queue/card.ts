@@ -1,4 +1,5 @@
 import {
+  isLapseReason,
   validateIntent,
   type ConfirmFieldIntent,
   type GateIntentHistory,
@@ -6,6 +7,7 @@ import {
 } from "@eido/schemas"
 import { mailAccountLabel } from "@/lib/connectors"
 import type { ChoiceSource } from "@/lib/queue/edit"
+import { lapseStepText } from "@/lib/queue/lapsed"
 import { DOMAIN_LABELS, recipientDomains } from "@/lib/queue/recipient-domains"
 import { describeKind, kindAction } from "@/lib/today"
 
@@ -628,16 +630,20 @@ export function historyRows(
     const undo = entry.from === "executed" && entry.to === "executed"
     const creation = entry.from === null && entry.reason === "edited"
     const reason =
-      creation && editedFrom ? `edited from ${editedFrom}` : entry.reason
+      creation && editedFrom
+        ? `edited from ${editedFrom}`
+        : (lapseStepText(entry.reason) ?? entry.reason)
     return {
       key: `${entry.at}-${index}`,
       time: formatTime(entry.at),
       iso: entry.at,
       change: undo
         ? "undone"
-        : entry.from === null
-          ? entry.to
-          : `${entry.from} to ${entry.to}`,
+        : entry.to === "rejected" && isLapseReason(entry.reason)
+          ? "lapsed"
+          : entry.from === null
+            ? entry.to
+            : `${entry.from} to ${entry.to}`,
       actor: ACTORS[entry.actor] ?? entry.actor,
       ...(reason ? { reason } : {}),
     }
