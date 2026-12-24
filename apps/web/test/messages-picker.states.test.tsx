@@ -17,8 +17,6 @@ import {
 import { describeStates } from "./render-states"
 import { waitUntil } from "./wait-until"
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
-
 const noop = () => undefined
 
 const picker =
@@ -80,7 +78,7 @@ describeStates("Messages picker", [
     settle: loaded,
     role: "alert",
     message:
-      "Full Disk Access is missing The Messages reader cannot open the Messages database. Grant it on the Mac in System Settings › Privacy & Security.",
+      "Full Disk Access is missing Turn on eido-messages-reader on the Mac, in System Settings › Privacy & Security.",
   },
   {
     state: "reader unreachable",
@@ -130,7 +128,7 @@ describeStates("Messages picker", [
     message: "Only the rule changes",
   },
   {
-    state: "more people than Eido reads at once",
+    state: "more people than eido reads at once",
     render: picker({
       data: everyone,
       draft: { conversations: [], everyoneWrittenTo: true },

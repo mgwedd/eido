@@ -338,33 +338,33 @@ describe("the rule in one sentence", () => {
       "on, with one exception named with the handle",
       { ...ruleDraft, except: ["chat-sam", "chat-sam-sms"] },
       signedList,
-      "Eido reads everyone you have written to or write to later, except Sam Rivera +15555550101, and only the groups you pick. An exception covers one number or address. Another one of the same person is a conversation of its own.",
+      "eido reads everyone you have written to or write to later, except Sam Rivera +15555550101, and only the groups you pick. An exception covers one number or address, not the person's others.",
     ],
     [
       "on, with more exceptions counted",
       { ...ruleDraft, except: ["chat-sam", "chat-friend"] },
       signedList,
-      "Eido reads everyone you have written to or write to later, except 2 people, and only the groups you pick. An exception covers one number or address. Another one of the same person is a conversation of its own.",
+      "eido reads everyone you have written to or write to later, except 2 people, and only the groups you pick. An exception covers one number or address, not the person's others.",
     ],
     [
       "on for everyone",
       { conversations: [], everyoneWrittenTo: true },
       signedList,
-      "Eido reads everyone you have written to or write to later, and only the groups you pick.",
+      "eido reads everyone you have written to or write to later, and only the groups you pick.",
     ],
     [
       "turned off",
       signedList,
       ruleDraft,
-      "Eido reads only the ones you picked, and nobody you write to later.",
+      "eido reads only the ones you picked, and nobody you write to later.",
     ],
     [
       "never on",
       signedList,
       signedList,
-      "Eido reads only the ones you picked.",
+      "eido reads only the ones you picked.",
     ],
-    ["nothing open", { conversations: [] }, signedList, "Eido reads no texts."],
+    ["nothing open", { conversations: [] }, signedList, "eido reads no texts."],
   ])("%s", (_name, next, from, text) => {
     expect(sentence(next, from)).toBe(text)
   })
