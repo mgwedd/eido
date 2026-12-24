@@ -97,6 +97,7 @@ export {
   validateGateAccessSuggestionAnswer,
   validateGateAccessValue,
   validateGateAccessView,
+  validateGateAssistantChanges,
   validateGateAssistantLookFacts,
   validateGateAssistantLookTexts,
   validatePasswordNotice,

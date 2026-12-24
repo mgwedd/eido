@@ -19,7 +19,14 @@ import { containsAddress } from "../address"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { decideItem } from "../decisions/places"
-import { onlyKeys, optionalInteger, oneOf, optionalText } from "./args"
+import {
+  ArgumentError,
+  onlyKeys,
+  oneOf,
+  optionalBoolean,
+  optionalInteger,
+  optionalText,
+} from "./args"
 import type { Args } from "./args"
 import { factsOf, HIDDEN } from "./shown"
 import type { AssistantContext, ToolResult } from "./types"
@@ -32,9 +39,11 @@ import type { WorkJob } from "./work"
 // the rules close is dropped, and nothing in the answer says that one was.
 
 export const LOOK_AREAS = ["email", "texts", "money", "docs"] as const
-type LookArea = (typeof LOOK_AREAS)[number]
-type Fact = GateAssistantLookFacts["items"][number]
-type Text = GateAssistantLookTexts["items"][number]
+export type LookArea = (typeof LOOK_AREAS)[number]
+export type Fact = GateAssistantLookFacts["items"][number]
+export type Text = GateAssistantLookTexts["items"][number]
+/** Where core knows who waits for the owner's reply. */
+const OWED_AREAS: readonly LookArea[] = ["email", "texts"]
 
 export const LOOK_PER_HOUR = 60
 export const LOOK_MOST = 20
@@ -47,7 +56,9 @@ const SPARE = 3
 const MOST_TOPICS = 300
 /** One item's text, and all of an answer's, in characters. */
 export const TEXT_MOST = 8_000
-const ANSWER_MOST = 60_000
+export const ANSWER_MOST = 60_000
+/** The most items one `look_texts` job may name. */
+export const TEXTS_PER_JOB = 20
 /** Under the relay's 60 s for a whole call. */
 export const FACTS_TIMEOUT_MS = 20_000
 export const TEXTS_TIMEOUT_MS = 30_000
@@ -64,6 +75,12 @@ export const LOOK_INPUT_SCHEMA = {
         "A few words on what to look for. Items whose match would give away something hidden from you are left out",
     },
     days: { type: "integer", minimum: 1, maximum: 365, default: DEFAULT_DAYS },
+    owed: {
+      type: "boolean",
+      default: false,
+      description:
+        "Only what someone still waits for the owner's reply to. For email and texts",
+    },
     limit: {
       type: "integer",
       minimum: 1,
@@ -75,9 +92,9 @@ export const LOOK_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-const UNAVAILABLE = "eido cannot answer this right now"
+export const UNAVAILABLE = "eido cannot answer this right now"
 
-type Decided = { fact: Fact; level: AccessDecision }
+export type Decided = { fact: Fact; level: AccessDecision }
 
 const PARTS = {
   who: "who",
@@ -86,7 +103,8 @@ const PARTS = {
   every: "every",
 } as const
 
-async function ask(
+/** Core's answer to a job, unchecked; undefined when it gave none. */
+export async function ask(
   context: AssistantContext,
   job: WorkJob,
   timeoutMs: number
@@ -99,7 +117,7 @@ async function ask(
   }
 }
 
-function decideFact(
+export function decideFact(
   context: AssistantContext,
   area: LookArea,
   fact: Fact
@@ -203,11 +221,80 @@ function itemView(
   return plain
 }
 
+/**
+ * The topics of these areas for core to judge. An item no topic was judged for only closes, so
+ * leaving some out opens nothing.
+ */
+export function topicsIn(
+  context: AssistantContext,
+  areas: readonly LookArea[]
+) {
+  const topics = new Map(
+    context
+      .access()
+      .layers.flatMap((layer) => layer.groups)
+      .reverse()
+      .filter(
+        (group) =>
+          group.kind === "topic" &&
+          group.areas.some((area) => areas.some((own) => own === area))
+      )
+      .map(({ id, name, about }) => [id, { id, name, about }])
+  )
+  return [...topics.values()].slice(0, MOST_TOPICS)
+}
+
+/** The parts of these items their levels let through, or undefined when core gave no answer. */
+export async function textsOf(
+  context: AssistantContext,
+  decided: readonly Decided[],
+  timeoutMs: number
+): Promise<readonly Text[] | undefined> {
+  if (decided.length === 0) return []
+  const texts = validateGateAssistantLookTexts(
+    await ask(
+      context,
+      {
+        kind: "look_texts",
+        items: decided.map(({ fact, level }) => {
+          const zone = seeZone(level.see)
+          return {
+            id: fact.id,
+            part:
+              zone === "nothing" || zone === "count" ? PARTS.who : PARTS[zone],
+            cap: summaryCap(level.see, fact.length),
+            hide: [...level.hide],
+          }
+        }),
+      },
+      timeoutMs
+    )
+  )
+  return texts.ok ? texts.value.items : undefined
+}
+
+/** The item as the party gets it, decided again: the owner may have closed it while core wrote. */
+export function givenView(
+  context: AssistantContext,
+  area: LookArea,
+  { fact, level: asked }: Decided,
+  found: Text,
+  about?: string
+): Record<string, string | boolean> | undefined {
+  const level = decideFact(context, area, fact)
+  if (level.see <= 10) return undefined
+  // What the model wrote was hidden from as the rules were when it was asked.
+  const text = level.hide.every((hide) => asked.hide.includes(hide))
+    ? found
+    : withoutModelText(area, found)
+  return itemView(context, { fact, level }, text, about)
+}
+
 export async function look(
   args: Args,
   context: AssistantContext
 ): Promise<ToolResult> {
-  onlyKeys(args, ["area", "about", "days", "limit"])
+  onlyKeys(args, ["area", "about", "days", "limit", "owed"])
   const area = oneOf(args, "area", LOOK_AREAS, undefined)
   const about = optionalText(args, "about", {
     min: 1,
@@ -217,19 +304,15 @@ export async function look(
   })
   const days = optionalInteger(args, "days", 1, 365) ?? DEFAULT_DAYS
   const limit = optionalInteger(args, "limit", 1, LOOK_MOST) ?? DEFAULT_LIMIT
+  const owed = optionalBoolean(args, "owed") ?? false
+  if (owed && !OWED_AREAS.includes(area))
+    throw new ArgumentError(`owed is only for ${OWED_AREAS.join(" and ")}`)
   const { layers } = context.access()
   if (widest(layers, area, context.party).see === 0)
     return {
       outcome: "refused",
       message: `the owner's rules do not open this to you: ${AREA_WORDS[area]}`,
     }
-  const topics = new Map(
-    layers
-      .flatMap((layer) => layer.groups)
-      .reverse()
-      .filter((group) => group.kind === "topic" && group.areas.includes(area))
-      .map(({ id, name, about }) => [id, { id, name, about }])
-  )
   const facts = validateGateAssistantLookFacts(
     await ask(
       context,
@@ -239,8 +322,8 @@ export async function look(
         ...(about === undefined ? {} : { about }),
         days,
         limit: Math.min(50, limit * SPARE),
-        // An item no topic was judged for only closes, so leaving some out opens nothing.
-        topics: [...topics.values()].slice(0, MOST_TOPICS),
+        topics: topicsIn(context, [area]),
+        ...(owed ? { owed } : {}),
       },
       FACTS_TIMEOUT_MS
     )
@@ -258,46 +341,15 @@ export async function look(
   })
   const given = decided.slice(0, limit)
   const readable = given.filter(({ level }) => seeZone(level.see) !== "count")
-  const texts =
-    readable.length === 0
-      ? undefined
-      : validateGateAssistantLookTexts(
-          await ask(
-            context,
-            {
-              kind: "look_texts",
-              items: readable.map(({ fact, level }) => {
-                const zone = seeZone(level.see)
-                return {
-                  id: fact.id,
-                  part:
-                    zone === "nothing" || zone === "count"
-                      ? PARTS.who
-                      : PARTS[zone],
-                  cap: summaryCap(level.see, fact.length),
-                  hide: [...level.hide],
-                }
-              }),
-            },
-            TEXTS_TIMEOUT_MS
-          )
-        )
-  if (texts !== undefined && !texts.ok)
-    return { outcome: "failed", message: UNAVAILABLE }
+  const texts = await textsOf(context, readable, TEXTS_TIMEOUT_MS)
+  if (texts === undefined) return { outcome: "failed", message: UNAVAILABLE }
 
   const items: Record<string, string | boolean>[] = []
   let length = 0
   let more = decided.length > given.length
-  for (const { fact, level: asked } of readable) {
-    const found = texts?.value.items.find((entry) => entry.id === fact.id)
-    // Decided again: the owner may have closed it while core was writing.
-    const level = decideFact(context, area, fact)
-    if (found === undefined || level.see <= 10) continue
-    // What the model wrote was hidden from as the rules were when it was asked.
-    const text = level.hide.every((hide) => asked.hide.includes(hide))
-      ? found
-      : withoutModelText(area, found)
-    const view = itemView(context, { fact, level }, text, about)
+  for (const one of readable) {
+    const found = texts.find((entry) => entry.id === one.fact.id)
+    const view = found && givenView(context, area, one, found, about)
     if (view === undefined) continue
     length += JSON.stringify(view).length
     if (length > ANSWER_MOST) {

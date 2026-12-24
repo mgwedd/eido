@@ -223,22 +223,53 @@ const work = (answer: string) =>
             })),
             more: false,
           }
-        : job.kind === "look_texts"
+        : job.kind === "changes"
           ? {
-              items: MAIL.map((text, i) => ({ id: `m${String(i)}`, ...text })),
+              feed: "11111111-1111-4111-8111-111111111111",
+              sources: [],
+              areas: job.areas.map(({ area }) => ({
+                area,
+                upTo: 99,
+                more: false,
+                items:
+                  area === "todos"
+                    ? TODOS.map((item, i) => ({
+                        seq: i + 1,
+                        id: item.id,
+                        todo: item,
+                      }))
+                    : MAIL.map((_, i) => ({
+                        seq: i + 1,
+                        id: `m${String(i)}`,
+                        fact: {
+                          id: `m${String(i)}`,
+                          addresses: ["ada@example.com"],
+                          matches: { topics: [], unjudged: [] },
+                          sensitive: false,
+                          length: 9000,
+                        },
+                      })),
+              })),
             }
-          : job.kind === "ask"
-            ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
-            : {
-                owed: { count: 1, oldestDays: 2 },
-                waiting: { count: 0, oldestDays: null },
-                threads: MAIL.map(({ who, about }) => ({
-                  direction: "owed",
-                  counterparty: who,
-                  subject: about,
-                  days: 1,
+          : job.kind === "look_texts"
+            ? {
+                items: MAIL.map((text, i) => ({
+                  id: `m${String(i)}`,
+                  ...text,
                 })),
               }
+            : job.kind === "ask"
+              ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
+              : {
+                  owed: { count: 1, oldestDays: 2 },
+                  waiting: { count: 0, oldestDays: null },
+                  threads: MAIL.map(({ who, about }) => ({
+                    direction: "owed",
+                    counterparty: who,
+                    subject: about,
+                    days: 1,
+                  })),
+                }
     )
   )
 
@@ -252,6 +283,7 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
     { area, about: "password" },
     { area, about: CODE },
   ]),
+  changes_since: [{}, { bookmark: "unknown" }],
   things_list: [{ list: "Inbox" }],
   things_due: [{}],
   things_todo: TODOS.map(({ id }) => ({ id })),
@@ -447,7 +479,13 @@ describe("invariant: a password or a sign-in code never appears in any tool answ
     )
     expect(names.sort()).toEqual(Object.keys(CALLS).sort())
     // The items themselves do go out, so what is missing from them was taken out.
-    for (const name of ["look", "things_list", "things_todo", "reminders_list"])
+    for (const name of [
+      "look",
+      "changes_since",
+      "things_list",
+      "things_todo",
+      "reminders_list",
+    ])
       expect(answers.get(name)?.join(), name).toContain("[hidden]")
     expect(answers.get("ask_local")?.join()).toContain("[hidden]")
   })

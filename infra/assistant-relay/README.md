@@ -56,6 +56,7 @@ A tool is offered while your rules let Claude do something with it, its connecto
 | `calendar_events`                                                  | `calendar`      | calendar open to "who and when"                                                             | events of up to 14 days, without notes or guests                                                                   |
 | `calendar_list`                                                    | `calendar`      | calendar open to "who and when", or Claude may change it                                    | the calendars, and which can be written to                                                                         |
 | `look`                                                             | `look`          | email, texts, money or documents open to a count                                            | the newest items of one area, perhaps about something: a count, who and when, the subject, a summary or every word |
+| `changes_since`                                                    | none of its own | you have saved rules, and `look` or a list of to-dos, reminders or events gives anything    | what changed since its last call, each item once, in the shape of the tool for it, and a bookmark                  |
 | `ask_local`                                                        | `answers`       | you have saved rules, and email, texts, documents, calendar or to-dos are open to a summary | an answer the local model wrote from what is open to Claude; never the items themselves, and never from money      |
 | `reply_tracking`                                                   | `replies`       | email open as a whole                                                                       | how many replies you owe and wait for, the oldest age of each, and the oldest threads by name and subject          |
 | `propose_things_*`, `propose_reminder*`, `propose_calendar_event*` | `proposals`     | Claude may act in to-dos, or in the calendar                                                | the proposal's id, and whether it waits or ran                                                                     |
@@ -67,11 +68,12 @@ For every item in an answer:
 - What you hide reads `[hidden]`. Passwords and sign-in codes are always hidden, as far as eido finds them.
 - An item on a sensitive subject, while you hide those, says only that something private is there. For an event it also gives the time, unless you hide places and dates.
 - `look` leaves out an item when the words Claude searched for would themselves tell what is hidden in it. It says `summaryNotReady` while the model on the Mac is still writing one.
+- `changes_since` names an item by a `ref` that says nothing else, and says `gone` only of one it gave before. What your rules close is left out without a word: no count, no gap and no mention of the source it came from.
 - `ask_local` answers with one fixed text when it finds nothing, or when the answer is too long, quotes an address or a mail, repeats its sources word for word, or used something that is not open to Claude.
 
 A proposal is refused, waits for you, or runs, as your rules say. Claude cannot replace a title, notes or a place it was not shown whole. Which changes take a tap and which your passkey is in [behavior.md](../../docs/reference/behavior.md#approvals-taps-and-passkeys).
 
-Limits: 60 calls a minute in all; in an hour, 60 of `look`, 20 of `ask_local` and 10 of `propose_email`. `look` gives at most 20 items, 8,000 characters each. There is no limit on how many to-dos may change in an hour.
+Limits: 60 calls a minute in all; in an hour, 60 of `look`, 60 of `changes_since`, 20 of `ask_local` and 10 of `propose_email`. `look` gives at most 20 items, 8,000 characters each, and `changes_since` 50. There is no limit on how many to-dos may change in an hour.
 
 Claude's provider sees what these tools return, and what it has seen cannot be taken back.
 

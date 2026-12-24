@@ -1,0 +1,1290 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  ASSISTANT_SURFACES,
+  REVIEWED_MANIFESTS,
+  validateConnectorManifest,
+  validateGateAssistantChanges,
+  validateGateAssistantWorkPoll,
+} from "@eido/schemas"
+import type {
+  AccessHide,
+  AssistantSurface,
+  GateAccessGroup,
+  GateAccessLine,
+  GateAccessRules,
+  GateAssistantChanges,
+  GateAssistantLookTexts,
+} from "@eido/schemas"
+import { accessHash, accessState, closeAccess } from "../access/layers"
+import { APPLE_CONNECTOR } from "../apple/apple-routes"
+import type { GateRequest, Reply } from "../http"
+import {
+  auditRows,
+  loggedText,
+  manifest,
+  setup,
+  signedAccess,
+  THINGS_OPS,
+} from "../test-fixtures"
+import type { Setup } from "../test-fixtures"
+import { ArgumentError } from "./args"
+import { BOOKMARKS_KEPT, SHOWN_DAYS } from "./bookmarks"
+import type { FeedArea } from "./bookmarks"
+import { CHANGES_MOST, FIRST_DAYS, LIVE_TIMEOUT_MS } from "./changes"
+import { ANSWER_MOST } from "./look"
+import { contextOf, workOf } from "./rules.test-support"
+import { offeredTools } from "./tools"
+import type { AssistantContext, ToolResult } from "./types"
+import { WorkUnavailable } from "./work"
+import type { WorkJob } from "./work"
+
+const NOW = Date.parse("2026-12-24T10:00:00.000Z")
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+const FEED = "11111111-1111-4111-8111-111111111111"
+const OTHER_FEED = "22222222-2222-4222-8222-222222222222"
+const iso = (ms: number) => new Date(ms).toISOString()
+
+type AreaAnswer = GateAssistantChanges["areas"][number]
+type Entry = AreaAnswer["items"][number]
+type Text = Omit<GateAssistantLookTexts["items"][number], "id">
+type ChangesJob = Extract<WorkJob, { kind: "changes" }>
+type TextsJob = Extract<WorkJob, { kind: "look_texts" }>
+
+let current: Setup | undefined
+afterEach(() => {
+  current?.cleanup()
+  current = undefined
+})
+
+/** The rows of a list of changes, as core keeps it: an item is on it once, where it last changed. */
+type Row = {
+  area: FeedArea
+  id: string
+  seq: number
+  at: number
+  from: string
+  text: Text
+  sensitive: boolean
+}
+
+const event = (id: string, start: number, extra = {}) => ({
+  id,
+  calendarId: "c1",
+  title: `Event ${id}`,
+  start: iso(start),
+  end: iso(start + HOUR),
+  allDay: false,
+  location: null,
+  notes: "Bring the key",
+  hasAttendees: false,
+  recurring: false,
+  modifiedAt: iso(NOW - 40 * DAY),
+  ...extra,
+})
+const reminder = (id: string, title: string, extra = {}) => ({
+  id,
+  listId: "l1",
+  title,
+  notes: "Not for others",
+  due: null,
+  completed: false,
+  completedAt: null,
+  modifiedAt: null,
+  ...extra,
+})
+const todo = (id: string, name: string, extra = {}) => ({
+  id,
+  name,
+  status: "open" as const,
+  notes: "The long story",
+  tags: [],
+  area: null,
+  project: null,
+  dueDate: null,
+  activationDate: null,
+  modificationDate: null,
+  creationDate: null,
+  ...extra,
+})
+
+const line = (
+  thing: string,
+  see: number,
+  hide: AccessHide[] = [],
+  party = "claude"
+): GateAccessLine => ({ party, thing, see, hide })
+const person = (id: string, address: string): GateAccessGroup => ({
+  id,
+  kind: "person",
+  name: id,
+  match: [address],
+  about: "",
+  areas: [],
+})
+const only = (...areas: string[]): Partial<GateAccessRules> => ({
+  lines: areas.map((area) => line(`area:${area}`, 100)),
+})
+const EVERY = only("email", "texts", "money", "docs", "calendar", "todos")
+
+/** A Mac: core with its list of changes, and what Things, Calendar and Reminders hold. */
+function mac(rules: Partial<GateAccessRules>) {
+  current?.cleanup()
+  const apple = validateConnectorManifest(
+    structuredClone(REVIEWED_MANIFESTS[APPLE_CONNECTOR])
+  )
+  if (!apple.ok) throw new Error(apple.errors.join("; "))
+  const s = setup([manifest("things", THINGS_OPS), apple.value])
+  current = s
+  signedAccess(s.db, rules)
+  // The names of items come from this key, so two Macs with the same one can be compared.
+  s.db
+    .prepare("INSERT INTO assistant_change_key (id, key) VALUES (1, ?)")
+    .run(Buffer.alloc(32, 7))
+
+  let seq = 0
+  const rows = new Map<string, Row>()
+  const todos = new Map<string, ReturnType<typeof todo>>()
+  const jobs: WorkJob[] = []
+  const m = {
+    s,
+    now: NOW,
+    feed: FEED,
+    jobs,
+    sources: [] as GateAssistantChanges["sources"],
+    calendars: [{ id: "c1", title: "Home", writable: true }],
+    events: [] as ReturnType<typeof event>[],
+    reminders: [] as ReturnType<typeof reminder>[],
+    skipped: 0,
+    appleAway: false,
+    /** What happens after core gave its facts, and before it gives the texts. */
+    between: (): void => undefined,
+    reply: undefined as ((job: WorkJob) => Promise<unknown>) | undefined,
+    /** Puts an item on the list of changes, or moves it to the end. */
+    change(area: FeedArea, id: string, extra: Partial<Row> = {}): void {
+      seq += 1
+      rows.set(`${area} ${id}`, {
+        area,
+        id,
+        at: m.now,
+        from: "ada@example.com",
+        text: { who: "Ada", about: `About ${id}`, text: `Every word of ${id}` },
+        sensitive: false,
+        ...extra,
+        seq,
+      })
+    },
+    todo(id: string, name: string, extra = {}): void {
+      todos.set(id, todo(id, name, extra))
+      m.change("todos", id)
+    },
+    remove(area: FeedArea, id: string): void {
+      m.change(area, id, { from: "" })
+      todos.delete(id)
+    },
+  }
+
+  /** Core's side of the job, as its schema and the issue describe it. */
+  function changes(job: ChangesJob): GateAssistantChanges {
+    const same = job.feed === m.feed
+    const head = seq
+    return {
+      feed: m.feed,
+      sources: m.sources,
+      areas: job.areas.map(({ area, ...place }): AreaAnswer => {
+        const after = same ? place.after : undefined
+        const window =
+          after === undefined
+            ? { upTo: head, since: iso(m.now - job.days * DAY) }
+            : same
+              ? place.window
+              : undefined
+        const page = [...rows.values()]
+          .filter((row) => row.area === area && row.seq > (after ?? 0))
+          .sort((a, b) => a.seq - b.seq)
+        const scanned: Row[] = []
+        const items: Entry[] = []
+        for (const row of page) {
+          if (items.length === job.limit) break
+          scanned.push(row)
+          const old =
+            window !== undefined &&
+            row.seq <= window.upTo &&
+            row.at < Date.parse(window.since)
+          if (old) continue
+          const { seq: at, id } = row
+          const own = todos.get(id)
+          if (row.from === "") items.push({ seq: at, id, gone: true })
+          else if (area === "todos")
+            items.push(
+              own === undefined
+                ? { seq: at, id, gone: true }
+                : { seq: at, id, todo: own }
+            )
+          else
+            items.push({
+              seq: at,
+              id,
+              fact: {
+                id,
+                addresses: [row.from],
+                matches: { topics: [], unjudged: [] },
+                sensitive: row.sensitive,
+                length: 900,
+              },
+            })
+        }
+        const more = scanned.length < page.length
+        const upTo = more ? (scanned.at(-1)?.seq ?? 0) : head
+        return {
+          area,
+          upTo,
+          more,
+          items,
+          ...(window !== undefined && upTo < window.upTo ? { window } : {}),
+        }
+      }),
+    }
+  }
+
+  const textsOf = (job: TextsJob): GateAssistantLookTexts => ({
+    items: job.items.flatMap(({ id }) => {
+      const row = [...rows.values()].find((one) => one.id === id)
+      return row === undefined || row.from === "" ? [] : [{ id, ...row.text }]
+    }),
+  })
+
+  const work = workOf((job) => {
+    jobs.push(job)
+    // Core takes no job its schema does not know.
+    const poll = validateGateAssistantWorkPoll({
+      jobs: [{ id: "33333333-3333-4333-8333-333333333333", job }],
+    })
+    if (!poll.ok) throw new Error(poll.errors.join("; "))
+    if (m.reply !== undefined) return m.reply(job)
+    if (job.kind === "look_texts") {
+      m.between()
+      return Promise.resolve(textsOf(job))
+    }
+    if (job.kind !== "changes") throw new Error(job.kind)
+    const answer = changes(job)
+    const checked = validateGateAssistantChanges(answer)
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    return Promise.resolve(answer)
+  })
+
+  const appleReads: string[] = []
+  function dataPlane({ path, query }: GateRequest): Reply {
+    appleReads.push(path)
+    if (m.appleAway) return { status: 502, body: { message: "away" } }
+    if (path === "/apple/calendars")
+      return { status: 200, body: { calendars: m.calendars } }
+    if (path === "/apple/reminder-lists")
+      return {
+        status: 200,
+        body: { calendars: [{ id: "l1", title: "Errands", writable: true }] },
+      }
+    if (path === "/apple/reminders")
+      return {
+        status: 200,
+        body: { reminders: m.reminders, skipped: m.skipped },
+      }
+    const from = Date.parse(query.get("start") ?? "")
+    const to = Date.parse(query.get("end") ?? "")
+    if (!(to > from)) return { status: 400, body: {} }
+    return {
+      status: 200,
+      body: {
+        events: m.events.filter(
+          (one) =>
+            one.calendarId === query.get("calendarId") &&
+            Date.parse(one.end) > from &&
+            Date.parse(one.start) < to
+        ),
+        skipped: m.skipped,
+      },
+    }
+  }
+
+  const context = (extra: Partial<AssistantContext> = {}): AssistantContext =>
+    contextOf(s, { dataPlane, work, now: () => m.now, ...extra })
+  const run = (
+    bookmark?: string,
+    extra: Partial<AssistantContext> = {},
+    surfaces: readonly AssistantSurface[] = ASSISTANT_SURFACES
+  ): Promise<ToolResult> => {
+    const own = context(extra)
+    const tool = offeredTools(s.db, surfaces, own).find(
+      (offer) => offer.tool.name === "changes_since"
+    )?.tool
+    if (tool === undefined) throw new Error("not offered")
+    return tool.run(bookmark === undefined ? {} : { bookmark }, own)
+  }
+  return { ...m, m, context, run, appleReads, rows }
+}
+
+type Answer = {
+  items: Record<string, unknown>[]
+  bookmark: string
+  more?: true
+  startedOver?: true
+  days?: number
+  onlyCounted?: number
+  stillSyncing?: { connector: string; lastSyncedAt?: string }[]
+}
+
+function value(result: ToolResult): Answer {
+  if (result.outcome !== "ok") throw new Error(JSON.stringify(result))
+  return result.value as Answer
+}
+const said = ({ items }: Answer): unknown[] =>
+  items.map(
+    (item) =>
+      item["about"] ?? item["title"] ?? (item["gone"] === true ? "gone" : item)
+  )
+/** All of an answer but the bookmark, which is drawn anew each time. */
+const apart = (answer: Answer): string =>
+  JSON.stringify({ ...answer, bookmark: "" })
+
+const PRIVATE: Partial<GateAccessRules> = {
+  groups: [person("bea", "bea@example.org")],
+  lines: [...(EVERY.lines ?? []), line("group:bea", 0)],
+}
+
+describe("after an outage", () => {
+  it("gives each item that changed once, as it is now, and then nothing more", async () => {
+    const { m, run } = mac(EVERY)
+    m.change("email", "m1")
+    m.change("docs", "d1")
+    m.todo("t1", "Buy stamps")
+    m.todo("t2", "Paint the shed")
+    m.events = [event("e1", NOW + DAY), event("e2", NOW + 2 * DAY)]
+    m.reminders = [reminder("r1", "Call Ada"), reminder("r2", "Water plants")]
+    const first = value(await run())
+    expect(first.days).toBe(FIRST_DAYS)
+    expect(first).not.toHaveProperty("startedOver")
+    expect(said(first)).toEqual([
+      "Event e1",
+      "Event e2",
+      "Call Ada",
+      "Water plants",
+      "About m1",
+      "About d1",
+      "Buy stamps",
+      "Paint the shed",
+    ])
+
+    // Two days away: some of it changed, and one item several times.
+    m.now = NOW + 2 * DAY
+    m.change("email", "m1", { text: { about: "First correction" } })
+    m.change("texts", "c1", { text: { who: "Bea", about: "Supper" } })
+    m.change("email", "m1", { text: { about: "Second correction" } })
+    m.change("money", "p1", { text: { about: "Lumber" } })
+    m.todo("t1", "Buy stamps", { status: "completed" })
+    m.remove("todos", "t2")
+    m.events = [
+      event("e2", NOW + 2 * DAY + 5 * HOUR),
+      event("e3", NOW + 6 * DAY),
+    ]
+    m.reminders = [reminder("r2", "Water plants")]
+    const second = value(await run(first.bookmark))
+    expect(second).not.toHaveProperty("days")
+    expect(second.items).toMatchObject([
+      { area: "calendar", id: "e2", start: iso(NOW + 2 * DAY + 5 * HOUR) },
+      { area: "calendar", id: "e3" },
+      { area: "calendar", gone: true },
+      { area: "todos", gone: true },
+      { area: "email", about: "Second correction" },
+      { area: "texts", about: "Supper" },
+      { area: "money", about: "Lumber" },
+      { area: "todos", id: "t1", status: "completed" },
+      { area: "todos", gone: true },
+    ])
+    const { bookmark, ...rest } = value(await run(second.bookmark))
+    expect(rest).toEqual({ items: [] })
+    expect(bookmark).not.toBe(second.bookmark)
+  })
+
+  it("names an item the same in every answer, never by its id, and another party's differently", async () => {
+    const { m, run } = mac({
+      lines: [
+        ...(only("email", "texts").lines ?? []),
+        line("area:email", 100, [], "other"),
+      ],
+    })
+    m.change("texts", "+15550101234", { text: { who: "Bea" } })
+    m.change("email", "m1")
+    const first = value(await run())
+    m.change("email", "m1")
+    m.remove("texts", "+15550101234")
+    const second = value(await run(first.bookmark))
+    const refs = (answer: Answer) =>
+      new Map(answer.items.map((item) => [item["area"], item["ref"]]))
+    expect(refs(second)).toEqual(refs(first))
+    expect(refs(first).get("email")).toMatch(/^[A-Za-z0-9_-]{22}$/)
+    expect(JSON.stringify([first, second])).not.toContain("5550101234")
+    // `gone` holds no more than which one it is.
+    expect(second.items.at(-1)).toEqual({
+      area: "texts",
+      ref: refs(first).get("texts"),
+      gone: true,
+    })
+    const other = value(await run(undefined, { party: "other" }))
+    expect(other.items).toHaveLength(1)
+    expect(refs(other).get("email")).not.toBe(refs(first).get("email"))
+  })
+
+  it("answers the same bookmark again, for an answer that was lost", async () => {
+    const { m, run } = mac(EVERY)
+    m.change("email", "m1")
+    m.events = [event("e1", NOW + DAY), event("e2", NOW + 2 * DAY)]
+    const { bookmark } = value(await run())
+    m.change("email", "m2")
+    m.remove("email", "m1")
+    m.events = [event("e2", NOW + 3 * DAY)]
+    const lost = value(await run(bookmark))
+    expect(said(lost)).toEqual(["Event e2", "gone", "About m2", "gone"])
+    const again = value(await run(bookmark))
+    expect(apart(again)).toBe(apart(lost))
+    expect(value(await run(again.bookmark)).items).toEqual([])
+    expect(value(await run(lost.bookmark)).items).toEqual([])
+  })
+
+  it("keeps a bookmark that is sent over and over, and forgets the oldest of the others", async () => {
+    const { m, run } = mac(only("email"))
+    const old = value(await run()).bookmark
+    const { bookmark } = value(await run())
+    for (let i = 0; i < BOOKMARKS_KEPT + 5; i += 1) {
+      m.now += 1000
+      await run(bookmark)
+    }
+    expect(value(await run(bookmark))).not.toHaveProperty("startedOver")
+    expect(value(await run(old)).startedOver).toBe(true)
+    const kept = m.s.db
+      .prepare("SELECT count(*) AS n FROM assistant_bookmarks")
+      .get()
+    expect(kept?.["n"]).toBe(BOOKMARKS_KEPT)
+  })
+
+  it("starts over in the same way whatever is wrong with a bookmark", async () => {
+    const make = () => {
+      const made = mac({
+        lines: [
+          ...(EVERY.lines ?? []),
+          line("area:email", 100, [], "other"),
+          line("area:calendar", 100, [], "other"),
+        ],
+      })
+      made.m.change("email", "m0", { at: NOW - 40 * DAY })
+      made.m.change("email", "m1")
+      made.m.events = [event("e1", NOW + DAY)]
+      return made
+    }
+    const unknown = value(await make().run("no-such-bookmark"))
+    expect(unknown).toMatchObject({ startedOver: true, days: FIRST_DAYS })
+    expect(said(unknown)).toEqual(["Event e1", "About m1"])
+
+    const others = make()
+    const theirs = value(await others.run(undefined, { party: "other" }))
+    expect(apart(value(await others.run(theirs.bookmark)))).toBe(apart(unknown))
+
+    const rebuilt = make()
+    const { bookmark } = value(await rebuilt.run())
+    rebuilt.m.feed = OTHER_FEED
+    const over = value(await rebuilt.run(bookmark))
+    expect(apart(over)).toBe(apart(unknown))
+    expect(value(await rebuilt.run(over.bookmark)).items).toEqual([])
+  })
+})
+
+describe("what the owner closed", () => {
+  /** The same Mac with and without the items the rules close: the answers must not differ. */
+  const both = async (
+    rules: Partial<GateAccessRules>,
+    fill: (made: ReturnType<typeof mac>, hidden: boolean) => void,
+    change: (made: ReturnType<typeof mac>, hidden: boolean) => void
+  ): Promise<{ withHidden: string[]; without: string[]; first: Answer }> => {
+    const ask = async (hidden: boolean) => {
+      const made = mac(rules)
+      fill(made, hidden)
+      const first = value(await made.run())
+      made.m.now += HOUR
+      change(made, hidden)
+      const second = value(await made.run(first.bookmark))
+      return { first, texts: [apart(first), apart(second)] }
+    }
+    const { texts: without } = await ask(false)
+    const { texts: withHidden, first } = await ask(true)
+    return { withHidden, without, first }
+  }
+
+  it("invariant: an area that is closed leaves no trace in an answer", async () => {
+    const { withHidden, without, first } = await both(
+      only("email", "calendar"),
+      ({ m }, hidden) => {
+        m.change("email", "m1")
+        m.events = [event("e1", NOW + DAY)]
+        if (!hidden) return
+        for (let i = 0; i < CHANGES_MOST * 2; i += 1)
+          m.change("texts", `c${String(i)}`)
+        m.change("docs", "d1")
+        m.todo("t1", "Buy stamps")
+        m.reminders = [reminder("r1", "Call Ada")]
+        m.sources = [
+          { connector: "messages", areas: ["texts"], syncing: true },
+          { connector: "drive", areas: ["docs"], syncing: true },
+        ]
+      },
+      ({ m }, hidden) => {
+        m.change("email", "m1")
+        if (!hidden) return
+        m.remove("texts", "c1")
+        m.remove("docs", "d1")
+        m.remove("todos", "t1")
+        m.reminders = []
+      }
+    )
+    expect(withHidden).toEqual(without)
+    expect(said(first)).toEqual(["Event e1", "About m1"])
+  })
+
+  it("never asks core for an area that is closed, nor reads its lists", async () => {
+    const { m, run, appleReads } = mac(only("email"))
+    m.change("email", "m1")
+    await run()
+    expect(
+      m.jobs.flatMap((job) => (job.kind === "changes" ? job.areas : []))
+    ).toEqual([{ area: "email" }])
+    expect(appleReads).toEqual([])
+  })
+
+  it("invariant: one person who is closed leaves no trace, however many pages of theirs there are", async () => {
+    const theirs = { from: "bea@example.org" }
+    const { withHidden, without, first } = await both(
+      PRIVATE,
+      ({ m }, hidden) => {
+        m.change("email", "m1")
+        if (hidden)
+          for (let i = 0; i < CHANGES_MOST * 3; i += 1)
+            m.change("email", `b${String(i)}`, theirs)
+        m.change("email", "m2")
+      },
+      ({ m }, hidden) => {
+        if (hidden)
+          for (let i = 0; i < CHANGES_MOST; i += 1)
+            m.remove("email", `b${String(i)}`)
+        for (let i = 0; i < CHANGES_MOST; i += 1)
+          m.change("email", `n${String(i)}`)
+        if (hidden)
+          for (let i = 0; i < CHANGES_MOST; i += 1)
+            m.change("email", `b${String(i)}`, theirs)
+      }
+    )
+    expect(withHidden).toEqual(without)
+    expect(said(first)).toEqual(["About m1", "About m2"])
+    // Just as many as fit, with only hidden ones after them: there is no more to ask for.
+    expect(withHidden[1]).not.toContain('"more"')
+  })
+
+  it("invariant: an event or a to-do that is closed leaves no trace, gone or not", async () => {
+    const rules = {
+      lines: [
+        ...(only("calendar", "todos").lines ?? []),
+        line("item:calendar:e9", 0),
+        line("item:todos:t9", 0),
+        line("item:todos:r9", 0),
+      ],
+    }
+    const { withHidden, without } = await both(
+      rules,
+      ({ m }, hidden) => {
+        m.todo("t1", "Buy stamps")
+        m.events = [event("e1", NOW + DAY)]
+        if (!hidden) return
+        m.todo("t9", "A surprise")
+        m.events.push(event("e9", NOW + DAY))
+        m.reminders = [reminder("r9", "A secret")]
+      },
+      ({ m }, hidden) => {
+        m.events = [event("e1", NOW + 2 * DAY)]
+        if (hidden) m.remove("todos", "t9")
+        m.reminders = []
+      }
+    )
+    expect(withHidden).toEqual(without)
+  })
+
+  it("does not say that an item is gone when the party was never given it", async () => {
+    const { m, run } = mac(only("email", "calendar"))
+    m.change("email", "m1")
+    const { bookmark } = value(await run())
+    m.change("email", "m2")
+    m.remove("email", "m2")
+    expect(value(await run(bookmark)).items).toEqual([])
+  })
+
+  it("does not say that an item is gone once the owner closed it", async () => {
+    const { m, run } = mac(only("email", "calendar"))
+    m.change("email", "m1")
+    m.change("email", "m2")
+    m.events = [event("e1", NOW + DAY), event("e2", NOW + DAY)]
+    const first = value(await run())
+    expect(first.items).toHaveLength(4)
+    signedAccess(m.s.db, {
+      lines: [
+        ...(only("email", "calendar").lines ?? []),
+        line("item:email:m1", 0),
+        line("item:calendar:e1", 0),
+      ],
+    })
+    // e1 is still there, so nothing says otherwise; then it goes, and nothing says that either.
+    const second = value(await run(first.bookmark))
+    expect(second.items).toEqual([])
+    m.remove("email", "m1")
+    m.remove("email", "m2")
+    m.events = []
+    const third = value(await run(second.bookmark))
+    const refOf = (id: number) => first.items[id]?.["ref"]
+    expect(third.items).toEqual([
+      { area: "calendar", ref: refOf(1), gone: true },
+      { area: "email", ref: refOf(3), gone: true },
+    ])
+  })
+
+  it("does not say that an item is gone which changed after its sender was closed", async () => {
+    const { m, run } = mac(EVERY)
+    m.change("email", "m1", { from: "bea@example.org" })
+    const first = value(await run())
+    expect(first.items).toHaveLength(1)
+    signedAccess(m.s.db, PRIVATE)
+    m.change("email", "m1", { from: "bea@example.org" })
+    const second = value(await run(first.bookmark))
+    m.remove("email", "m1")
+    expect(value(await run(second.bookmark)).items).toEqual([])
+  })
+
+  it("keeps the place of an area while it is closed, and starts one afresh that is opened", async () => {
+    const { m, run } = mac(only("email"))
+    m.change("texts", "c0", { at: NOW - 40 * DAY })
+    m.change("texts", "c1")
+    m.change("email", "m1")
+    const first = value(await run())
+    expect(said(first)).toEqual(["About m1"])
+    signedAccess(m.s.db, only("texts", "calendar"))
+    m.change("email", "m2")
+    m.events = [event("e1", NOW + DAY)]
+    const second = value(await run(first.bookmark))
+    // The texts of the last days, as in a first call, and nothing of the mail that is closed.
+    expect(said(second)).toEqual(["Event e1", "About c1"])
+    expect(second).not.toHaveProperty("startedOver")
+    signedAccess(m.s.db, only("email", "texts", "calendar"))
+    expect(said(value(await run(second.bookmark)))).toEqual(["About m2"])
+  })
+
+  it("covers only the tools within the Mac's own ceiling", async () => {
+    const { m, run } = mac(EVERY)
+    m.change("email", "m1")
+    m.todo("t1", "Buy stamps")
+    m.events = [event("e1", NOW + DAY)]
+    m.reminders = [reminder("r1", "Call Ada")]
+    expect(said(value(await run(undefined, {}, ["things"])))).toEqual([
+      "Buy stamps",
+    ])
+    expect(said(value(await run(undefined, {}, ["reminders"])))).toEqual([
+      "Call Ada",
+    ])
+    expect(said(value(await run(undefined, {}, ["look", "calendar"])))).toEqual(
+      ["Event e1", "About m1"]
+    )
+  })
+
+  it("invariant: decides again after the texts, and keeps the place of an area closed meanwhile", async () => {
+    const { m, run } = mac(EVERY)
+    m.events = [event("e0", NOW + DAY)]
+    const start = value(await run()).bookmark
+    m.sources = [{ connector: "gmail", areas: ["email"], syncing: true }]
+    m.change("email", "m1")
+    m.change("docs", "d1")
+    m.todo("t1", "Buy stamps")
+    m.events.push(event("e1", NOW + DAY))
+    m.between = () => signedAccess(m.s.db, only("docs"))
+    const during = value(await run(start))
+    expect(said(during)).toEqual(["About d1"])
+    expect(during).not.toHaveProperty("more")
+    expect(during).not.toHaveProperty("stillSyncing")
+    m.between = () => undefined
+    signedAccess(m.s.db, EVERY)
+    expect(said(value(await run(during.bookmark)))).toEqual([
+      "Event e1",
+      "About m1",
+      "Buy stamps",
+    ])
+  })
+
+  it("invariant: drops what the model wrote when the owner hid more while it was writing", async () => {
+    const { m, run } = mac({ lines: [line("area:email", 45)] })
+    m.change("email", "m1", {
+      text: { about: "The price", summary: "It is twelve hundred." },
+    })
+    m.between = () => {
+      const { layers } = accessState(m.s.db)
+      closeAccess(m.s.db, {
+        rules: {
+          edition: 1,
+          dial: 0,
+          groups: [],
+          lines: [line("area:email", 45, ["amounts"])],
+        },
+        replaces: accessHash(layers),
+      })
+    }
+    expect(value(await run()).items).toMatchObject([
+      { about: "The price", summaryNotReady: true },
+    ])
+  })
+})
+
+describe("how much of an item", () => {
+  it("is what the list tools give of it, and never the notes", async () => {
+    const { m, run } = mac({
+      lines: [
+        line("area:email", 100, ["sensitive"]),
+        line("area:todos", 100, ["contact"]),
+        line("area:calendar", 100, ["when"]),
+      ],
+    })
+    m.change("email", "m1", { sensitive: true })
+    m.todo("t1", "Write to ada@example.com", { area: "Home", tags: ["mail"] })
+    m.events = [event("e1", NOW + DAY)]
+    m.reminders = [reminder("r1", "Call Ada")]
+    const { items } = value(await run())
+    const own = items.map(({ ref, ...item }) => {
+      expect(ref).toMatch(/^[A-Za-z0-9_-]{22}$/)
+      return item
+    })
+    expect(own).toEqual([
+      {
+        area: "calendar",
+        id: "e1",
+        calendarId: "c1",
+        start: "[hidden]",
+        end: "[hidden]",
+        allDay: false,
+        title: "Event e1",
+        place: null,
+        calendar: "Home",
+      },
+      {
+        area: "todos",
+        id: "r1",
+        due: null,
+        listId: "l1",
+        title: "Call Ada",
+        list: "Errands",
+      },
+      { area: "email", withheld: true },
+      {
+        area: "todos",
+        thingsArea: "Home",
+        id: "t1",
+        status: "open",
+        deadline: null,
+        title: "Write to [hidden]",
+        project: null,
+        tags: ["mail"],
+      },
+    ])
+  })
+
+  it("is only a number where the owner opened only that, once for an event", async () => {
+    const { m, run } = mac({
+      lines: [
+        line("area:email", 10),
+        line("area:calendar", 100),
+        line("item:calendar:e1", 10),
+      ],
+    })
+    m.change("email", "m1")
+    m.change("email", "m2")
+    m.events = [event("e1", NOW + DAY)]
+    const first = value(await run())
+    expect(first).toMatchObject({ items: [], onlyCounted: 3 })
+    m.events = [event("e1", NOW + 2 * DAY)]
+    m.change("email", "m1")
+    expect(value(await run(first.bookmark))).toMatchObject({
+      items: [],
+      onlyCounted: 1,
+    })
+    expect(m.jobs.map(({ kind }) => kind)).toEqual(["changes", "changes"])
+  })
+
+  it("comes again when its summary is ready", async () => {
+    const { m, run } = mac({ lines: [line("area:email", 60)] })
+    m.change("email", "m1", { text: { about: "The survey", later: true } })
+    const first = value(await run())
+    expect(first.items).toMatchObject([{ summaryNotReady: true }])
+    m.change("email", "m1", {
+      text: { about: "The survey", summary: "It went well." },
+    })
+    expect(value(await run(first.bookmark)).items).toMatchObject([
+      { text: "It went well.", summarized: true },
+    ])
+  })
+})
+
+describe("pages", () => {
+  it("gives at most 50 at a time, across all areas, and each once", async () => {
+    const { m, run } = mac(EVERY)
+    m.reminders = Array.from({ length: 30 }, (_, i) =>
+      reminder(`r${String(i)}`, `Reminder ${String(i)}`)
+    )
+    for (let i = 0; i < 60; i += 1) m.change("email", `m${String(i)}`)
+    for (let i = 0; i < 20; i += 1) m.todo(`t${String(i)}`, `Do ${String(i)}`)
+    // Old mail is not news, wherever the first read stops.
+    m.change("email", "old", { at: NOW - 40 * DAY })
+    const pages: Answer[] = []
+    let bookmark: string | undefined
+    do {
+      const page = value(await run(bookmark))
+      pages.push(page)
+      ;({ bookmark } = page)
+    } while (pages.at(-1)?.more === true)
+    expect(pages.map(({ items }) => items.length)).toEqual([50, 50, 10])
+    expect(pages.map(({ days }) => days)).toEqual([
+      FIRST_DAYS,
+      undefined,
+      undefined,
+    ])
+    const all = pages.flatMap(said)
+    expect(new Set(all).size).toBe(110)
+    expect(all).not.toContain("About old")
+    expect(value(await run(bookmark)).items).toEqual([])
+  })
+
+  it("keeps old items out of a first read that stops before the end of what core gave", async () => {
+    const { m, run } = mac(only("email", "todos"))
+    m.reminders = Array.from({ length: 30 }, (_, i) =>
+      reminder(`r${String(i)}`, `Reminder ${String(i)}`)
+    )
+    for (let i = 0; i < 25; i += 1) m.change("email", `m${String(i)}`)
+    m.change("email", "old", { at: NOW - 40 * DAY })
+    const first = value(await run())
+    expect(first.items).toHaveLength(CHANGES_MOST)
+    // One that is old by its date, and changed since, is news all the same.
+    m.change("email", "older", { at: NOW - 50 * DAY })
+    const second = value(await run(first.bookmark))
+    expect(said(second)).toEqual([
+      ...Array.from({ length: 5 }, (_, i) => `About m${String(i + 20)}`),
+      "About older",
+    ])
+  })
+
+  it("says of each reminder that is gone, however many there are", async () => {
+    const { m, run } = mac(only("todos"))
+    m.reminders = Array.from({ length: 80 }, (_, i) =>
+      reminder(`r${String(i)}`, `Reminder ${String(i)}`)
+    )
+    const first = value(await run())
+    const second = value(await run(first.bookmark))
+    m.reminders = [reminder("r0", "Reminder 0")]
+    const third = value(await run(second.bookmark))
+    const fourth = value(await run(third.bookmark))
+    expect(
+      [first, second, third, fourth].map((one) => one.items.length)
+    ).toEqual([50, 30, 50, 29])
+    const gone = [...third.items, ...fourth.items]
+    expect(gone.every((item) => item["gone"] === true)).toBe(true)
+    expect(new Set(gone.map((item) => item["ref"])).size).toBe(79)
+    expect([third.more, fourth.more]).toEqual([true, undefined])
+  })
+
+  it("asks for texts in jobs of at most 20, together", async () => {
+    const { m, run } = mac(only("email"))
+    for (let i = 0; i < 55; i += 1) m.change("email", `m${String(i)}`)
+    expect(value(await run()).items).toHaveLength(CHANGES_MOST)
+    const asked = m.jobs.flatMap((job) =>
+      job.kind === "look_texts" ? [job.items.length] : []
+    )
+    expect(asked).toEqual([20, 20, 10])
+  })
+
+  it("stops before an answer grows too long, just before the first it left out", async () => {
+    const { m, run } = mac(only("email"))
+    const long = { text: "word ".repeat(2000) }
+    for (let i = 0; i < 12; i += 1)
+      m.change("email", `m${String(i)}`, {
+        text: { about: `Letter ${String(i)}`, ...long },
+      })
+    const first = value(await run())
+    expect(JSON.stringify(first).length).toBeLessThan(ANSWER_MOST + 2000)
+    expect(first.more).toBe(true)
+    const second = value(await run(first.bookmark))
+    expect(second).not.toHaveProperty("more")
+    expect([...said(first), ...said(second)]).toEqual(
+      Array.from({ length: 12 }, (_, i) => `Letter ${String(i)}`)
+    )
+  })
+
+  it("gives an item once that changed again between two pages of one call", async () => {
+    const { m, run, context } = mac(PRIVATE)
+    m.change("email", "m1", { text: { about: "Before" } })
+    for (let i = 0; i < CHANGES_MOST; i += 1)
+      m.change("email", `b${String(i)}`, { from: "bea@example.org" })
+    const { work } = context()
+    const moved = workOf((job, options) => {
+      if (job.kind === "changes" && m.jobs.length === 1)
+        m.change("email", "m1", { text: { about: "After" } })
+      return work?.ask(job, options) ?? Promise.reject(new Error("no core"))
+    })
+    const first = value(await run(undefined, { work: moved }))
+    expect(said(first)).toEqual(["After"])
+    expect(value(await run(first.bookmark)).items).toEqual([])
+  })
+
+  it("stops in time with what it has when core is slow, and goes on from there", async () => {
+    const { m, run, context } = mac(PRIVATE)
+    m.change("email", "m1")
+    for (let i = 0; i < CHANGES_MOST * 2; i += 1)
+      m.change("email", `b${String(i)}`, { from: "bea@example.org" })
+    m.change("email", "m2")
+    const { work } = context()
+    const waits: number[] = []
+    const slow = workOf((job, options) => {
+      waits.push(options?.timeoutMs ?? 0)
+      m.now += 18_000
+      return work?.ask(job, options) ?? Promise.reject(new Error("no core"))
+    })
+    const first = value(await run(undefined, { work: slow }))
+    expect(said(first)).toEqual(["About m1"])
+    expect(first.more).toBe(true)
+    // Facts, facts again, and texts, each within what is left of the call's 50 seconds.
+    expect(waits).toEqual([20_000, 20_000, 14_000])
+    expect(said(value(await run(first.bookmark)))).toEqual(["About m2"])
+  })
+})
+
+describe("events and reminders", () => {
+  it("does not call an event new because the days moved on, unless it was made since", async () => {
+    const { m, run } = mac(only("calendar"))
+    const later = event("e2", NOW + 14 * DAY + HOUR)
+    m.events = [event("e1", NOW + 13 * DAY), later]
+    const first = value(await run())
+    expect(said(first)).toEqual(["Event e1"])
+    m.now = NOW + DAY
+    m.events.push(
+      event("e3", NOW + 14 * DAY + 2 * HOUR, { modifiedAt: iso(NOW + HOUR) }),
+      event("e4", NOW + 14 * DAY + 3 * HOUR, { modifiedAt: null })
+    )
+    const second = value(await run(first.bookmark))
+    expect(said(second)).toEqual(["Event e3"])
+    // It is known from then on, so a change to it is news.
+    later.title = "Moved upstairs"
+    const third = value(await run(second.bookmark))
+    expect(said(third)).toEqual(["Moved upstairs"])
+    // One that only came nearer was never given, so nobody is told that it went.
+    m.events = m.events.filter(({ id }) => id !== "e4")
+    expect(value(await run(third.bookmark)).items).toEqual([])
+  })
+
+  it("does not call an event gone that ended, only one that was taken away", async () => {
+    const { m, run } = mac(only("calendar"))
+    m.events = [
+      event("e1", NOW + HOUR),
+      event("e2", NOW + 16 * HOUR),
+      event("e3", NOW + 3 * HOUR),
+    ]
+    const first = value(await run())
+    const refs = new Map(first.items.map((item) => [item["id"], item["ref"]]))
+    m.now = NOW + 13 * DAY
+    m.events = m.events.filter(({ id }) => id !== "e2")
+    const second = value(await run(first.bookmark))
+    expect(second.items).toEqual([
+      { area: "calendar", ref: refs.get("e2"), gone: true },
+    ])
+    expect(value(await run(second.bookmark)).items).toEqual([])
+  })
+
+  it("does not guess what became of an event after four weeks away, or when a read is not whole", async () => {
+    const { m, run } = mac(only("calendar", "todos"))
+    m.events = [event("e1", NOW + HOUR), event("e2", NOW + 2 * DAY)]
+    m.reminders = [reminder("r1", "Call Ada")]
+    const { bookmark } = value(await run())
+    m.events = []
+    m.reminders = []
+    m.skipped = 1
+    expect(value(await run(bookmark)).items).toEqual([])
+    m.skipped = 0
+    expect(value(await run(bookmark)).items).toHaveLength(3)
+    m.now = NOW + 29 * DAY
+    expect(value(await run(bookmark)).items).toMatchObject([
+      { area: "todos", gone: true },
+    ])
+  })
+
+  it("invariant: says nothing when a whole calendar is hidden, nor when one of its events goes", async () => {
+    const { m, run } = mac({
+      lines: [line("area:calendar", 100, ["sensitive"])],
+    })
+    m.events = [event("e1", NOW + DAY), event("e2", NOW + DAY)]
+    const first = value(await run())
+    expect(first.items).toHaveLength(2)
+    m.calendars = [{ id: "c1", title: "Therapy", writable: true }]
+    const second = value(await run(first.bookmark))
+    m.events = [event("e1", NOW + DAY)]
+    const third = value(await run(second.bookmark))
+    expect([second, third].map(apart)).toEqual([
+      '{"items":[],"bookmark":""}',
+      '{"items":[],"bookmark":""}',
+    ])
+  })
+
+  it("says nothing of a change in a part that is hidden", async () => {
+    const { m, run } = mac({ lines: [line("area:calendar", 100, ["when"])] })
+    m.events = [event("e1", NOW + DAY)]
+    const { bookmark } = value(await run())
+    m.events = [event("e1", NOW + 2 * DAY, { notes: "Bring a hat" })]
+    expect(value(await run(bookmark)).items).toEqual([])
+    m.events = [event("e1", NOW + 2 * DAY, { title: "Lunch" })]
+    expect(said(value(await run(bookmark)))).toEqual(["Lunch"])
+  })
+
+  it("names Calendar and Reminders when they cannot be read, and misses nothing for it", async () => {
+    const { m, run } = mac(EVERY)
+    m.events = [event("e1", NOW + DAY)]
+    m.reminders = [reminder("r1", "Call Ada")]
+    const first = value(await run())
+    m.now = NOW + HOUR
+    m.appleAway = true
+    m.events = []
+    m.reminders = [reminder("r1", "Call Bea")]
+    m.change("email", "m1")
+    const second = value(await run(first.bookmark))
+    expect(said(second)).toEqual(["About m1"])
+    expect(second.stillSyncing).toEqual([
+      { connector: APPLE_CONNECTOR, lastSyncedAt: iso(NOW) },
+    ])
+    m.appleAway = false
+    const third = value(await run(second.bookmark))
+    expect(said(third)).toEqual(["gone", "Call Bea"])
+    expect(third).not.toHaveProperty("stillSyncing")
+    m.appleAway = true
+    expect(value(await run()).stillSyncing).toEqual([
+      { connector: APPLE_CONNECTOR },
+    ])
+  })
+
+  it("goes on without them when they do not answer in time", async () => {
+    const { m, run } = mac(only("calendar", "email"))
+    m.change("email", "m1")
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const asked = run(undefined, {
+        dataPlane: () => new Promise<Reply>(() => undefined),
+      })
+      await vi.advanceTimersByTimeAsync(LIVE_TIMEOUT_MS)
+      const answer = value(await asked)
+      expect(said(answer)).toEqual(["About m1"])
+      expect(answer.stillSyncing).toEqual([{ connector: APPLE_CONNECTOR }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe("what eido has not caught up with", () => {
+  it("is named with when it was last read, only for what is open", async () => {
+    const { m, run } = mac(only("email", "calendar"))
+    m.sources = [
+      {
+        connector: "gmail",
+        areas: ["email"],
+        syncing: true,
+        lastSyncedAt: iso(NOW - DAY),
+      },
+      { connector: "proton-mail-bridge", areas: ["email"], syncing: false },
+      { connector: "messages", areas: ["texts"], syncing: true },
+      // The gate reads events itself, so what core has of them says nothing here.
+      { connector: APPLE_CONNECTOR, areas: ["calendar"], syncing: true },
+    ]
+    expect(value(await run()).stillSyncing).toEqual([
+      { connector: "gmail", lastSyncedAt: iso(NOW - DAY) },
+    ])
+  })
+})
+
+describe("when core does not answer", () => {
+  const FAILED = {
+    outcome: "failed",
+    message: "eido cannot answer this right now",
+  }
+
+  it("says so, and the bookmark still holds", async () => {
+    const { m, run, rows } = mac(EVERY)
+    const { bookmark } = value(await run())
+    m.change("email", "m1")
+    const away = () => Promise.reject(new WorkUnavailable("late"))
+    m.reply = away
+    expect(await run(bookmark)).toEqual(FAILED)
+    m.reply = (job) =>
+      job.kind === "changes" ? Promise.resolve({ failed: true }) : away()
+    expect(await run(bookmark)).toEqual(FAILED)
+    m.reply = undefined
+    // It gave its facts, then started again and knows of none of the items.
+    m.between = () => rows.clear()
+    m.change("email", "m1")
+    expect(await run(bookmark)).toEqual(FAILED)
+    m.between = () => undefined
+    m.change("email", "m1")
+    expect(said(value(await run(bookmark)))).toEqual(["About m1"])
+  })
+
+  it("does not matter to a party that is given only events", async () => {
+    const { m, run } = mac(only("calendar"))
+    m.events = [event("e1", NOW + DAY)]
+    m.reply = () => Promise.reject(new WorkUnavailable("late"))
+    expect(said(value(await run()))).toEqual(["Event e1"])
+  })
+
+  it("keeps what it had when only a later page fails, or the list was made again meanwhile", async () => {
+    for (const fail of [
+      (m: { reply?: unknown; feed: string }) => {
+        m.feed = OTHER_FEED
+      },
+      (m: { reply?: unknown }) => {
+        m.reply = (job: WorkJob) =>
+          Promise.resolve(
+            job.kind === "look_texts"
+              ? { items: [{ id: "m1", about: "About m1" }] }
+              : { failed: true }
+          )
+      },
+    ]) {
+      const { m, run, context } = mac(PRIVATE)
+      m.change("email", "m1")
+      for (let i = 0; i < CHANGES_MOST; i += 1)
+        m.change("email", `b${String(i)}`, { from: "bea@example.org" })
+      const { work } = context()
+      const broken = workOf(async (job, options) => {
+        const answer = await work?.ask(job, options)
+        if (m.jobs.length === 1) fail(m)
+        return answer
+      })
+      const first = value(await run(undefined, { work: broken }))
+      expect(said(first)).toEqual(["About m1"])
+      expect(first.more).toBe(true)
+    }
+  })
+
+  it("keeps the place of an area core leaves out of its answer", async () => {
+    const { m, run } = mac(only("email", "texts"))
+    m.change("texts", "c0", { at: NOW - 40 * DAY })
+    m.reply = () => Promise.resolve({ feed: FEED, areas: [], sources: [] })
+    const first = value(await run())
+    expect(first.items).toEqual([])
+    m.reply = undefined
+    m.change("email", "m1")
+    // Nothing was read of either, so both start afresh, without what is old.
+    expect(said(value(await run(first.bookmark)))).toEqual(["About m1"])
+  })
+})
+
+describe("what is kept", () => {
+  it("invariant: holds no bookmark, id or word of an item in the database or the log", async () => {
+    const { m, run } = mac(EVERY)
+    m.change("email", "msg-id-1", {
+      text: {
+        who: "Ada Byron",
+        about: "The survey",
+        text: "The hull is sound",
+      },
+    })
+    m.todo("todo-id-1", "Buy stamps")
+    m.events = [event("event-id-1", NOW + DAY, { title: "Dentist" })]
+    m.reminders = [reminder("reminder-id-1", "Water plants")]
+    const first = value(await run())
+    expect(first.items).toHaveLength(4)
+    const second = value(await run(first.bookmark))
+    const tables = ["bookmarks", "shown", "change_key"].map((name) =>
+      m.s.db.prepare(`SELECT * FROM assistant_${name}`).all()
+    )
+    const kept = JSON.stringify(tables) + loggedText(m.s.db)
+    // What stands there in place of each, so that an empty table does not pass for a clean one.
+    for (const { ref } of first.items) expect(kept).toContain(ref)
+    expect(kept).not.toMatch(
+      /-id-1|Ada|Byron|survey|hull|stamps|Dentist|plants|Errands|Home/
+    )
+    for (const { bookmark } of [first, second])
+      expect(kept).not.toContain(bookmark)
+    for (const when of [NOW + DAY, NOW + DAY + HOUR])
+      expect(kept).not.toContain(iso(when))
+  })
+
+  it("logs one look, with how many items went out", async () => {
+    const { m, run } = mac(only("email"))
+    m.change("email", "m1")
+    m.change("email", "m2")
+    const before = auditRows(m.s.db).length
+    await run()
+    expect(auditRows(m.s.db).slice(before)).toMatchObject([
+      { actor: "gate", action: "assistant.looked.changes", target: "items:2" },
+    ])
+  })
+
+  it("forgets after three months that a party was given an item", async () => {
+    const { m, run } = mac(only("email"))
+    m.change("email", "m1")
+    let { bookmark } = value(await run())
+    m.now = NOW + 60 * DAY
+    m.change("email", "m2")
+    ;({ bookmark } = value(await run(bookmark)))
+    m.now = NOW + (SHOWN_DAYS + 1) * DAY
+    ;({ bookmark } = value(await run(bookmark)))
+    m.remove("email", "m1")
+    m.remove("email", "m2")
+    expect(said(value(await run(bookmark)))).toEqual(["gone"])
+  })
+})
+
+describe("the call", () => {
+  it.each([[{ bookmark: 7 }], [{ bookmark: "" }], [{ since: "today" }]])(
+    "refuses %j before it reads anything",
+    async (args) => {
+      const { m, context } = mac(EVERY)
+      const own = context()
+      const [offer] = offeredTools(m.s.db, ASSISTANT_SURFACES, own).filter(
+        ({ tool }) => tool.name === "changes_since"
+      )
+      await expect(offer?.tool.run(args, own)).rejects.toThrow(ArgumentError)
+      expect(m.jobs).toEqual([])
+    }
+  )
+
+  it("has core judge the topics of the areas it asks for, each once", async () => {
+    const topic = (id: string, areas: GateAccessGroup["areas"]) => ({
+      id,
+      kind: "topic" as const,
+      name: id,
+      match: [],
+      about: `about ${id}`,
+      areas,
+    })
+    const { m, run } = mac({
+      groups: [
+        topic("boats", ["email", "docs"]),
+        topic("loans", ["money"]),
+        topic("chores", ["todos"]),
+      ],
+      ...only("email", "docs", "todos"),
+    })
+    await run()
+    expect(m.jobs).toEqual([
+      {
+        kind: "changes",
+        areas: [{ area: "email" }, { area: "docs" }, { area: "todos" }],
+        days: FIRST_DAYS,
+        limit: CHANGES_MOST,
+        topics: [{ id: "boats", name: "boats", about: "about boats" }],
+      },
+    ])
+  })
+})

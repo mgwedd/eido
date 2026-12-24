@@ -1,0 +1,722 @@
+import {
+  itemThing,
+  seeZone,
+  validateGateAssistantChanges,
+  widest,
+} from "@eido/schemas"
+import type {
+  AccessArea,
+  GateAssistantChanges,
+  GateAssistantChangesWindow,
+  GateThingsTodoItem,
+} from "@eido/schemas"
+import { APPLE_CONNECTOR } from "../apple/apple-routes"
+import { append } from "../audit"
+import { payloadHash } from "../canonical"
+import { decideItem, NOBODY } from "../decisions/places"
+import { atomically } from "../transaction"
+import { onlyKeys, optionalText } from "./args"
+import type { Args } from "./args"
+import {
+  itemRefs,
+  keepBookmark,
+  keepShown,
+  readBookmark,
+  wasShown,
+} from "./bookmarks"
+import type {
+  BookmarkState,
+  FeedArea,
+  ItemRefs,
+  Place,
+  Seen,
+} from "./bookmarks"
+import {
+  ANSWER_MOST,
+  ask,
+  decideFact,
+  FACTS_TIMEOUT_MS,
+  givenView,
+  LOOK_AREAS,
+  TEXTS_PER_JOB,
+  TEXTS_TIMEOUT_MS,
+  textsOf,
+  topicsIn,
+  UNAVAILABLE,
+} from "./look"
+import type { Decided, LookArea, Text } from "./look"
+import type { AssistantContext, ToolResult } from "./types"
+
+// `changes_since` (#1477): one call after a break that gives each item that changed since the last
+// one, once and as it is now, in place of a call to every tool. Core keeps the list of what changed
+// in mail, texts, money, documents and to-dos, and answers with facts, never content: the gate
+// decides on each item and asks for its text exactly as `look` does. Events and reminders the gate
+// reads itself and compares with what it saw. What the rules close is left out, and the answer is
+// the one a Mac without it would give: the page is filled past it, and no count or place tells.
+
+/** The tools it answers for, each only while it is on offer itself. */
+export const GATHERED_TOOLS = [
+  "look",
+  "things_list",
+  "reminders_list",
+  "calendar_events",
+] as const
+
+export const CHANGES_PER_HOUR = 60
+/** The most items in one answer. */
+export const CHANGES_MOST = 50
+/** How far back a first read of what core keeps goes. */
+export const FIRST_DAYS = 30
+const DAY_MS = 86_400_000
+/** How far ahead events are read, as far as calendar_events can. */
+export const EVENTS_AHEAD_MS = 14 * DAY_MS
+/** Beyond this, events that ended since the last read are no longer told from deleted ones. */
+export const EVENTS_BACK_MS = 28 * DAY_MS
+const TOKEN_MAX = 200
+
+/** For the whole call, under the relay's 60 s. */
+export const TIME_MOST_MS = 50_000
+export const LIVE_TIMEOUT_MS = 20_000
+/** What another page of facts, and the texts after it, need at least to be worth starting. */
+const PAGE_LEAST_MS = 10_000
+const TEXTS_LEAST_MS = 12_000
+
+export const CHANGES_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    bookmark: {
+      type: "string",
+      minLength: 1,
+      maxLength: TOKEN_MAX,
+      description:
+        "The bookmark of the last answer. Leave it out only the first time",
+    },
+  },
+  additionalProperties: false,
+}
+
+/** One item as a list tool gives it, that it is only known to be there, or nothing. */
+export type View = Record<string, unknown> | "nothing" | "count"
+
+/** One item of a list the gate reads itself. */
+export type LiveItem = {
+  id: string
+  /** As the rules of this context are: they can change while core writes. */
+  view: (context: AssistantContext) => View
+  /** For an event: when it begins, and when it was last changed (NaN when nobody says). */
+  start?: number
+  modifiedAt?: number
+}
+export type LiveRead = {
+  items: readonly LiveItem[]
+  /** Something was left out of it, so what is missing may still be there. */
+  incomplete: boolean
+}
+
+/** How the list tools read and show their items, so a change reads as it does there. */
+export type LiveTools = {
+  todo: (context: AssistantContext, item: GateThingsTodoItem) => View
+  /** Undefined when they could not be read. */
+  events: (
+    context: AssistantContext,
+    from: number,
+    to: number
+  ) => Promise<LiveRead | undefined>
+  reminders: (context: AssistantContext) => Promise<LiveRead | undefined>
+}
+
+type Entry = GateAssistantChanges["areas"][number]["items"][number]
+type Source = GateAssistantChanges["sources"][number]
+
+/** What core reported of one area in this call. */
+type AreaRead = {
+  area: FeedArea
+  /** Where the next page begins; undefined when the area starts afresh. */
+  next: Place | undefined
+  /** The span in which only recent items count, while the first read is not through it. */
+  window: GateAssistantChangesWindow | undefined
+  /** By id: an item that changed again between two pages counts where it is last. */
+  entries: Map<string, Entry>
+  more: boolean
+}
+
+type CoreRead = {
+  feed: string | undefined
+  /** The bookmark was made in another list of changes. */
+  otherFeed: boolean
+  areas: AreaRead[]
+  syncing: Map<string, Source>
+}
+
+/** What a list the gate reads itself holds now, and which items of the bookmark it lost. */
+type ListRead = { items: readonly LiveItem[]; gone: readonly string[] }
+
+/** What one entry gives the party, before its text is read. */
+type Sight = "nothing" | "count" | { given: Record<string, unknown> } | Decided
+type Sights = (area: FeedArea, entry: Entry) => Sight
+
+const placeOf = (
+  after: number,
+  window: GateAssistantChangesWindow | undefined
+): Place => ({
+  after,
+  ...(window !== undefined && after < window.upTo ? { window } : {}),
+})
+
+const inOrder = ({ entries }: AreaRead): Entry[] =>
+  [...entries.values()].sort((a, b) => a.seq - b.seq)
+
+/**
+ * The context with the rules as they are now, for a stretch of work that waits for nothing: to read
+ * them is to verify the whole signed record, which is too much for each item.
+ */
+export function asNow(context: AssistantContext): AssistantContext {
+  const rules = context.access()
+  return { ...context, access: () => rules }
+}
+
+const opens = (context: AssistantContext, area: AccessArea): boolean =>
+  widest(context.access().layers, area, context.party).see > 0
+
+const isLookArea = (area: AccessArea): area is LookArea =>
+  LOOK_AREAS.some((own) => own === area)
+
+/** `work`, or undefined when it takes longer than `ms`. */
+async function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms)
+  })
+  try {
+    return await Promise.race([work, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function changesSince(
+  args: Args,
+  context: AssistantContext,
+  live: LiveTools
+): Promise<ToolResult> {
+  onlyKeys(args, ["bookmark"])
+  const token = optionalText(args, "bookmark", { min: 1, max: TOKEN_MAX })
+  const { db, party } = context
+  const began = context.now()
+  const left = (): number => began + TIME_MOST_MS - context.now()
+  const start = asNow(context)
+  const reads = (tool: (typeof GATHERED_TOOLS)[number], area: AccessArea) =>
+    context.gathers?.includes(tool) === true && opens(start, area)
+  const refs = itemRefs(db, party)
+  const stored =
+    token === undefined ? undefined : readBookmark(db, party, token)
+
+  const areas: FeedArea[] = [
+    ...LOOK_AREAS.filter((area) => reads("look", area)),
+    ...(reads("things_list", "todos") ? (["todos"] as const) : []),
+  ]
+  const readsEvents = reads("calendar_events", "calendar")
+  const readsReminders = reads("reminders_list", "todos")
+  const [core, events, reminders] = await Promise.all([
+    readCore(context, areas, stored, began),
+    readsEvents
+      ? within(LIVE_TIMEOUT_MS, readEvents(context, live, refs, stored, began))
+      : undefined,
+    readsReminders
+      ? within(LIVE_TIMEOUT_MS, readReminders(context, live, refs, stored))
+      : undefined,
+  ])
+  if (core === undefined) return { outcome: "failed", message: UNAVAILABLE }
+
+  // Whatever the reason a bookmark cannot be used, the answer is the same one: everything afresh.
+  const known = core.otherFeed ? undefined : stored
+  const lists = [
+    {
+      list: "calendar",
+      area: "calendar",
+      wanted: readsEvents,
+      read: events,
+      before: known?.calendar,
+    },
+    {
+      list: "reminders",
+      area: "todos",
+      wanted: readsReminders,
+      read: reminders,
+      before: known?.reminders,
+    },
+  ] as const
+
+  const sights = (at: AssistantContext): Sights => {
+    return (area, entry) => sightOf(at, live, refs, area, entry)
+  }
+  await readFurther(context, core, left, sights)
+
+  const before = asNow(context)
+  const listed = lists.reduce(
+    (sum, { area, read, before: seen }) =>
+      read === undefined
+        ? sum
+        : sum + compare(before, refs, area, read, seen).changes.length,
+    0
+  )
+  const texts = await readTexts(
+    context,
+    core,
+    sights(before),
+    CHANGES_MOST - listed,
+    left()
+  )
+  if (texts === undefined) return { outcome: "failed", message: UNAVAILABLE }
+
+  // Decided again: core and the lists took a while. From here on nothing waits.
+  const now = asNow(context)
+  const isOpen = (area: AccessArea): boolean => opens(now, area)
+  const sight = sights(now)
+  const items: Record<string, unknown>[] = []
+  const shown = new Set<string>()
+  const closed = new Set<string>()
+  let length = 0
+  let onlyCounted = 0
+  let more = false
+  /** Puts an item in the answer, unless it is full. */
+  const give = (
+    area: AccessArea,
+    ref: string,
+    { area: thingsArea, ...view }: Record<string, unknown>
+  ): boolean => {
+    const item = {
+      area,
+      ref,
+      ...view,
+      // Things has areas of its own, and a to-do says which it is in.
+      ...(thingsArea === undefined ? {} : { thingsArea }),
+    }
+    const size = JSON.stringify(item).length
+    if (
+      items.length === CHANGES_MOST ||
+      (items.length > 0 && length + size > ANSWER_MOST)
+    ) {
+      more = true
+      return false
+    }
+    length += size
+    items.push(item)
+    if (view["gone"] !== true) shown.add(ref)
+    return true
+  }
+
+  const next: BookmarkState = {
+    ...known,
+    ...(core.feed === undefined ? {} : { feed: core.feed }),
+    places: { ...known?.places },
+  }
+  for (const { list, area, read, before } of lists) {
+    // One the owner closed meanwhile keeps its place, like one that was closed before.
+    if (read === undefined || !isOpen(area)) continue
+    const { digests, changes } = compare(now, refs, area, read, before)
+    for (const { ref, view, digest, was } of changes) {
+      if (view === "count") onlyCounted += 1
+      else if (!give(area, ref, view)) {
+        // As it was, so that the next call finds the same change.
+        if (was !== undefined) digests[ref] = was
+        continue
+      }
+      if (digest !== undefined) digests[ref] = digest
+    }
+    next[list] = { digests, at: began, until: began + EVENTS_AHEAD_MS }
+  }
+  for (const read of core.areas) {
+    if (read.next === undefined || !isOpen(read.area)) continue
+    let { after } = read.next
+    for (const entry of inOrder(read)) {
+      const ref = refs.ref(read.area, entry.id)
+      const seen = sight(read.area, entry)
+      if (seen === "nothing") {
+        if (entry.gone !== true) closed.add(ref)
+        continue
+      }
+      if (seen === "count") {
+        onlyCounted += 1
+        continue
+      }
+      let view: Record<string, unknown> | undefined
+      if ("given" in seen) view = seen.given
+      else {
+        const asked = texts.asked.get(seen.fact.id)
+        if (asked === undefined) {
+          more = true
+          after = entry.seq - 1
+          break
+        }
+        // Without its text it is gone since, which core's list says in a later place.
+        const text = texts.found.get(seen.fact.id)
+        view =
+          text && isLookArea(read.area)
+            ? givenView(now, read.area, asked, text)
+            : undefined
+        if (view === undefined) continue
+      }
+      if (!give(read.area, ref, view)) {
+        after = entry.seq - 1
+        break
+      }
+    }
+    more ||= read.more
+    next.places[read.area] = placeOf(Math.max(0, after), read.window)
+  }
+
+  const stillSyncing = behind(
+    [...core.syncing.values()].filter((source) =>
+      areas.some((area) => source.areas.includes(area) && isOpen(area))
+    ),
+    lists
+      .filter(
+        ({ area, wanted, read }) => wanted && read === undefined && isOpen(area)
+      )
+      .map(({ before }) => before?.at)
+  )
+
+  const bookmark = atomically(db, () => {
+    keepShown(db, party, { shown, closed }, began)
+    append(db, {
+      actor: "gate",
+      action: "assistant.looked.changes",
+      target: `items:${String(items.length + onlyCounted)}`,
+      detailHash: payloadHash({
+        party,
+        areas: items.map((item) => String(item["area"])),
+        onlyCounted,
+      }),
+    })
+    return keepBookmark(db, party, next, began, token)
+  })
+  return {
+    outcome: "ok",
+    value: {
+      items,
+      ...(onlyCounted > 0 ? { onlyCounted } : {}),
+      bookmark,
+      ...(more ? { more: true } : {}),
+      ...(token !== undefined && known === undefined
+        ? { startedOver: true }
+        : {}),
+      ...(known === undefined ? { days: FIRST_DAYS } : {}),
+      ...(stillSyncing.length > 0 ? { stillSyncing } : {}),
+    },
+  }
+}
+
+/**
+ * What eido has not caught up with: the sources core is still reading, and Apple's lists when one
+ * could not be read now, with when each of those was read last.
+ */
+function behind(
+  sources: readonly Source[],
+  unread: readonly (number | undefined)[]
+): { connector: string; lastSyncedAt?: string }[] {
+  const named = sources.map(({ connector, lastSyncedAt }) => ({
+    connector,
+    ...(lastSyncedAt === undefined ? {} : { lastSyncedAt }),
+  }))
+  if (
+    unread.length === 0 ||
+    named.some(({ connector }) => connector === APPLE_CONNECTOR)
+  )
+    return named
+  const times = unread.filter((time) => time !== undefined)
+  return [
+    ...named,
+    {
+      connector: APPLE_CONNECTOR,
+      ...(times.length < unread.length
+        ? {}
+        : { lastSyncedAt: new Date(Math.min(...times)).toISOString() }),
+    },
+  ]
+}
+
+/** What the rules, as they are now, give of one entry in core's list of changes. */
+function sightOf(
+  context: AssistantContext,
+  live: LiveTools,
+  refs: ItemRefs,
+  area: FeedArea,
+  entry: Entry
+): Sight {
+  if (entry.gone === true) {
+    // There is nothing left to decide by but its id, and that it was the party's to know.
+    const { see, readFrom } = decideItem(
+      context.access().layers,
+      context.party,
+      { area, id: entry.id, facts: NOBODY }
+    )
+    const shut = see === 0 && readFrom === itemThing(area, entry.id)
+    return !shut &&
+      wasShown(context.db, context.party, refs.ref(area, entry.id))
+      ? { given: { gone: true } }
+      : "nothing"
+  }
+  if (area === "todos") {
+    const view =
+      entry.todo === undefined ? "nothing" : live.todo(context, entry.todo)
+    return typeof view === "string" ? view : { given: view }
+  }
+  if (entry.fact === undefined) return "nothing"
+  const level = decideFact(context, area, entry.fact)
+  const zone = seeZone(level.see)
+  return zone === "nothing" || zone === "count"
+    ? zone
+    : { fact: entry.fact, level }
+}
+
+/**
+ * Asks core for the next page of these areas; false when it gave none that can be used. Only the
+ * first page can come from another list of changes than the bookmark.
+ */
+async function readPage(
+  context: AssistantContext,
+  core: CoreRead,
+  asked: readonly AreaRead[],
+  timeoutMs: number,
+  first = false
+): Promise<boolean> {
+  const since = new Date(context.now() - FIRST_DAYS * DAY_MS).toISOString()
+  const answer = validateGateAssistantChanges(
+    await ask(
+      context,
+      {
+        kind: "changes",
+        ...(core.feed === undefined ? {} : { feed: core.feed }),
+        areas: asked.map(({ area, next }) => ({ area, ...next })),
+        days: FIRST_DAYS,
+        limit: CHANGES_MOST,
+        topics: topicsIn(
+          context,
+          asked.map(({ area }) => area).filter(isLookArea)
+        ),
+      },
+      timeoutMs
+    )
+  )
+  if (!answer.ok) return false
+  const { feed, sources } = answer.value
+  if (core.feed !== undefined && core.feed !== feed) {
+    if (!first) return false
+    core.otherFeed = true
+    for (const read of core.areas) {
+      read.next = undefined
+      read.window = undefined
+    }
+  }
+  core.feed = feed
+  for (const source of sources)
+    if (source.syncing) core.syncing.set(source.connector, source)
+  for (const read of asked) {
+    const found = answer.value.areas.find(({ area }) => area === read.area)
+    read.more = found?.more ?? false
+    if (found === undefined) continue
+    // A page can be cut before the end of what core scanned, so the span is kept here as well.
+    read.window ??=
+      found.window ??
+      (read.next === undefined ? { upTo: found.upTo, since } : undefined)
+    for (const entry of found.items) read.entries.set(entry.id, entry)
+    read.next = placeOf(found.upTo, read.window)
+  }
+  return true
+}
+
+/** The first page of every open area core has. */
+async function readCore(
+  context: AssistantContext,
+  areas: readonly FeedArea[],
+  stored: BookmarkState | undefined,
+  began: number
+): Promise<CoreRead | undefined> {
+  const core: CoreRead = {
+    feed: stored?.feed,
+    otherFeed: false,
+    areas: areas.map((area) => ({
+      area,
+      next: stored?.places[area],
+      window: stored?.places[area]?.window,
+      entries: new Map(),
+      more: false,
+    })),
+    syncing: new Map(),
+  }
+  if (areas.length === 0) return core
+  const timeout = began + FACTS_TIMEOUT_MS - context.now()
+  const read = await readPage(context, core, core.areas, timeout, true)
+  return read ? core : undefined
+}
+
+/**
+ * Reads on until the answer is full, with one to spare: a short page would tell that something on
+ * it was left out. It stops early only for want of time.
+ */
+async function readFurther(
+  context: AssistantContext,
+  core: CoreRead,
+  left: () => number,
+  sights: (at: AssistantContext) => Sights
+): Promise<void> {
+  const enough = (): boolean => {
+    const sight = sights(asNow(context))
+    const seen = core.areas.flatMap((read) =>
+      [...read.entries.values()].map((entry) => sight(read.area, entry))
+    )
+    return seen.filter((one) => typeof one === "object").length > CHANGES_MOST
+  }
+  let asked = core.areas.filter(({ more }) => more)
+  while (
+    asked.length > 0 &&
+    !enough() &&
+    left() >= PAGE_LEAST_MS + TEXTS_LEAST_MS
+  ) {
+    const before = new Map(asked.map((read) => [read, read.next?.after]))
+    const timeout = Math.min(FACTS_TIMEOUT_MS, left() - TEXTS_LEAST_MS)
+    if (!(await readPage(context, core, asked, timeout))) return
+    asked = asked.filter(
+      (read) => read.more && read.next?.after !== before.get(read)
+    )
+  }
+}
+
+/** The texts of as many items as the answer has room for; undefined when core did not give them. */
+async function readTexts(
+  context: AssistantContext,
+  core: CoreRead,
+  sight: Sights,
+  room: number,
+  timeLeft: number
+): Promise<
+  { asked: Map<string, Decided>; found: Map<string, Text> } | undefined
+> {
+  const wanted = core.areas
+    .flatMap((read) => inOrder(read).map((entry) => sight(read.area, entry)))
+    .filter((seen) => typeof seen === "object")
+    .slice(0, Math.max(0, room))
+    .filter((seen) => "fact" in seen)
+  const jobs: Promise<readonly Text[] | undefined>[] = []
+  for (let at = 0; at < wanted.length; at += TEXTS_PER_JOB)
+    jobs.push(
+      textsOf(
+        context,
+        wanted.slice(at, at + TEXTS_PER_JOB),
+        Math.min(TEXTS_TIMEOUT_MS, timeLeft)
+      )
+    )
+  const found = new Map<string, Text>()
+  for (const texts of await Promise.all(jobs)) {
+    // None of what was asked: core started again since and knows of no item. To go on would pass
+    // over all of them for good.
+    if (texts === undefined || texts.length === 0) return undefined
+    for (const text of texts) found.set(text.id, text)
+  }
+  return { asked: new Map(wanted.map((one) => [one.fact.id, one])), found }
+}
+
+/** The refs of a bookmark that a read did not find and the party knows of. */
+const missing = (
+  { db, party }: AssistantContext,
+  before: Seen | undefined,
+  found: ReadonlySet<string>
+): string[] =>
+  Object.keys(before?.digests ?? {}).filter(
+    (ref) => !found.has(ref) && wasShown(db, party, ref)
+  )
+
+async function readEvents(
+  context: AssistantContext,
+  live: LiveTools,
+  refs: ItemRefs,
+  stored: BookmarkState | undefined,
+  now: number
+): Promise<ListRead | undefined> {
+  const read = await live.events(context, now, now + EVENTS_AHEAD_MS)
+  if (read === undefined) return undefined
+  const before = stored?.calendar
+  const { items } = read
+  const found = new Set(items.map(({ id }) => refs.ref("calendar", id)))
+  const lost = missing(context, before, found)
+  const nobodyKnows =
+    read.incomplete || now - (before?.at ?? now) > EVENTS_BACK_MS
+  if (before === undefined || lost.length === 0 || nobodyKnows)
+    return { items, gone: [] }
+  // One that ended since then is not gone: it is still in the calendar.
+  for (let from = before.at; from < now; from += EVENTS_AHEAD_MS) {
+    const to = Math.min(now, from + EVENTS_AHEAD_MS)
+    const past = await live.events(context, from, to)
+    if (past === undefined) return undefined
+    if (past.incomplete) return { items, gone: [] }
+    for (const { id } of past.items) found.add(refs.ref("calendar", id))
+  }
+  return { items, gone: lost.filter((ref) => !found.has(ref)) }
+}
+
+async function readReminders(
+  context: AssistantContext,
+  live: LiveTools,
+  refs: ItemRefs,
+  stored: BookmarkState | undefined
+): Promise<ListRead | undefined> {
+  const read = await live.reminders(context)
+  if (read === undefined) return undefined
+  const found = new Set(read.items.map(({ id }) => refs.ref("todos", id)))
+  return {
+    items: read.items,
+    gone: read.incomplete ? [] : missing(context, stored?.reminders, found),
+  }
+}
+
+type Change = {
+  ref: string
+  view: Record<string, unknown> | "count"
+  /** Its digest now, and in the bookmark; without one now it is gone. */
+  digest?: string
+  was?: string
+}
+
+/**
+ * What of a list reads differently than at the bookmark. The digest is of what the party gets of
+ * an item, so a change in a part that is hidden from it is none.
+ */
+function compare(
+  context: AssistantContext,
+  refs: ItemRefs,
+  area: AccessArea,
+  { items, gone }: ListRead,
+  before: Seen | undefined
+): { digests: Record<string, string>; changes: Change[] } {
+  const digests: Record<string, string> = {}
+  const changes: Change[] = []
+  const met = new Set<string>()
+  for (const item of items) {
+    const ref = refs.ref(area, item.id)
+    if (met.has(ref)) continue
+    met.add(ref)
+    const view = item.view(context)
+    // Forgotten with it: nobody is told that one is gone which they no longer get.
+    if (view === "nothing") continue
+    const digest = refs.digest(ref, view)
+    const was = before?.digests[ref]
+    // The days moved on and it came into view. Nobody changed it.
+    const onlyNearer =
+      was === undefined &&
+      before !== undefined &&
+      item.start !== undefined &&
+      item.start >= before.until &&
+      !((item.modifiedAt ?? NaN) > before.at)
+    // One that is only counted is counted once.
+    if (was === digest || onlyNearer || (view === "count" && was !== undefined))
+      digests[ref] = digest
+    else
+      changes.push({ ref, view, digest, ...(was === undefined ? {} : { was }) })
+  }
+  for (const ref of gone) {
+    const was = before?.digests[ref]
+    if (was !== undefined) changes.push({ ref, view: { gone: true }, was })
+  }
+  return { digests, changes }
+}

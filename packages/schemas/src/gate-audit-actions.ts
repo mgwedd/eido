@@ -135,6 +135,7 @@ const LABELS = {
   "assistant.tool_call.busy": "Claude was told to try again later",
   "assistant.tool_call.rate_limited": "Claude made too many requests",
   "assistant.tool_call.invalid_arguments": "Claude made a request wrongly",
+  "assistant.looked.changes": "Claude asked what changed since it last looked",
   // Signing in, passkeys and recovery.
   "session.created": "You signed in",
   "session.logged_out": "You signed out",

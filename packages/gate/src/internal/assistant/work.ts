@@ -47,22 +47,38 @@ export type WorkOptions = {
   answerTimeoutMs?: number
 }
 
-/** Jobs waiting at once; a remote client cannot queue more than this. */
-export const MAX_PENDING = 8
+/**
+ * Jobs waiting at once; a remote client cannot queue more than this. It leaves room for what the
+ * tools may ask together: two questions, two looks, the three texts jobs of a catch-up call, and
+ * the short jobs beside them.
+ */
+export const MAX_PENDING = 12
 /**
  * Ask jobs waiting at once. Each holds the local model for up to a minute, so a remote client's
  * questions cannot fill MAX_PENDING and starve the quicker jobs.
  */
 export const MAX_PENDING_ASKS = 2
+/**
+ * Changes jobs waiting at once. Each can have the local model judge many items, so they cannot
+ * hold it from everything else either.
+ */
+export const MAX_PENDING_CHANGES = 2
+/** The most of one kind that may wait, and what one more is told. */
+const MOST_WAITING: Partial<Record<WorkJob["kind"], [number, string]>> = {
+  ask: [MAX_PENDING_ASKS, "too many questions wait"],
+  changes: [MAX_PENDING_CHANGES, "too many catch-up requests wait"],
+}
 /** Jobs handed to core in one poll answer (the poll schema's maxItems). */
 export const MAX_PER_POLL = 4
 /** Core's answer body is aggregates and short subjects; anything larger is refused unread. */
 export const MAX_ANSWER_BYTES = 64 * 1024
 /**
- * The answer that holds the text of up to 20 items, which only the gate reads. It fits the longest
- * answer the schema allows: about 57,000 characters an item, each at most six bytes as JSON.
+ * The answers that hold many items, which only the gate reads: the text of up to 20, or what
+ * changed, where a to-do comes whole. It fits the longest texts answer the schema allows: about
+ * 57,000 characters an item, each at most six bytes as JSON.
  */
 export const MAX_TEXTS_BYTES = 8 * 1024 * 1024
+const LONG_ANSWERS: readonly WorkJob["kind"][] = ["look_texts", "changes"]
 
 export type WorkAccess = NonNullable<GateAssistantWorkPoll["access"]>
 
@@ -177,12 +193,12 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
       return Promise.reject(new WorkUnavailable("the gate is stopping"))
     if (pending.size >= MAX_PENDING)
       return Promise.reject(new WorkUnavailable("too many requests wait"))
+    const [most, tooMany] = MOST_WAITING[job.kind] ?? [MAX_PENDING, ""]
     if (
-      job.kind === "ask" &&
-      [...pending.values()].filter((entry) => entry.job.kind === "ask")
-        .length >= MAX_PENDING_ASKS
+      [...pending.values()].filter((entry) => entry.job.kind === job.kind)
+        .length >= most
     )
-      return Promise.reject(new WorkUnavailable("too many questions wait"))
+      return Promise.reject(new WorkUnavailable(tooMany))
     return new Promise((resolve, reject) => {
       const id = randomUUID()
       const timer = setTimeout(() => {
@@ -220,8 +236,9 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
   async function answer(request: GateRequest, id: string): Promise<Reply> {
     const entry = pending.get(id)
     if (entry === undefined || entry.handedTo === null) return NOT_FOUND
-    const most =
-      entry.job.kind === "look_texts" ? MAX_TEXTS_BYTES : MAX_ANSWER_BYTES
+    const most = LONG_ANSWERS.includes(entry.job.kind)
+      ? MAX_TEXTS_BYTES
+      : MAX_ANSWER_BYTES
     const body = await request.body(most)
     if (!body.ok || Buffer.byteLength(body.text) > most)
       return apiError(413, "invalid_request", "answer too large")
