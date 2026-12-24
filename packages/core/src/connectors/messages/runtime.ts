@@ -58,7 +58,8 @@ export function createMessagesSyncRuntime(
             return { ...synced, swept: swept.removed }
           }
         )
-        if (run.status === "skipped") return syncStatus?.idle(MESSAGES_CONNECTOR)
+        if (run.status === "skipped")
+          return syncStatus?.idle(MESSAGES_CONNECTOR)
         syncStatus?.synced(MESSAGES_CONNECTOR)
         const { ingested, removed, swept } = run.result
         if (ingested === 0 && removed === 0 && swept === 0) return

@@ -2,7 +2,6 @@ import { validateSetupFacts } from "@eido/schemas"
 import type { Fact, GateInferenceRoutes, InferenceVendor } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { prepareAssistantAccess, setAssistantAccess } from "../assistant/access"
-import type { AssistantLinkState } from "../assistant/agent"
 import { ASSISTANT_TOOLS } from "../assistant/tools"
 import { canonicalize } from "../canonical"
 import {
@@ -24,7 +23,7 @@ import type { Setup } from "../test-fixtures"
 import { InMemoryVault } from "../vault/vault"
 import type { Vault } from "../vault/vault"
 import { createSeen } from "./seen"
-import type { DriveSeen, Seen } from "./seen"
+import type { AssistantLinkState, DriveSeen, Seen } from "./seen"
 import {
   claudeFacts,
   companyFacts,

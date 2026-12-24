@@ -1,6 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { InferenceVendor } from "@eido/schemas"
-import type { AssistantStatus } from "../assistant/agent"
 import { verifyChain } from "../audit"
 import type { VerifyResult } from "../audit"
 import type { PassFailure } from "../pass/pass-cli"
@@ -10,6 +9,21 @@ import type { AlertResult } from "../push-notify"
 // What the gate has met since it started and nothing stores: how the last call to each outside
 // thing went. The parts write here where it happens, so the doctor can say it without calling
 // anyone. Fixed words and times only, never content, and gone with the process.
+
+/** How the link to the relay stands; the same words as in the log. */
+export type AssistantLinkState =
+  | "starting"
+  | "connected"
+  | "no_token"
+  | "token_unreadable"
+  | "token_refused"
+  | "relay_unreachable"
+
+export type AssistantStatus = {
+  state: AssistantLinkState
+  /** When the assistant last asked for anything; absent when it never has. */
+  lastCallAt?: number
+}
 
 /** How a model vendor answered the last call. */
 export type VendorAnswer = "ok" | "key_refused" | "no_credit" | "failed"
