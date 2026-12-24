@@ -2,7 +2,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { ASSISTANT_SURFACES, INTENT_KINDS } from "@eido/schemas"
+import {
+  ASSISTANT_SURFACES,
+  INTENT_KINDS,
+  REVIEWED_MANIFESTS,
+  takeOffers,
+  validateConnectorManifest,
+} from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CONTROL_DB_FILE, gateConfig, runGate } from "../../main"
@@ -20,8 +26,18 @@ import type { GateRequest, Reply } from "../http"
 import { expireAllClosed, partyOf, propose } from "../intents"
 import { mailsSentUnasked } from "../mail-unasked"
 import { loadPolicy } from "../policy"
-import { sample, socketAddress, WEBAUTHN } from "../test-fixtures"
+import {
+  MAIL_OPS,
+  manifest,
+  sample,
+  setup,
+  signedAccess,
+  socketAddress,
+  THINGS_OPS,
+  WEBAUTHN,
+} from "../test-fixtures"
 import { accessHash, accessLayers, accessState, closeAccess } from "./layers"
+import { signedAssistantAccess } from "./old-settings.test-support"
 
 // The day an owner's Mac gets the access rules. The database in fixtures/access was made by the
 // gate as it was the commit before them, and so was the list of what each party could do with it:
@@ -59,6 +75,12 @@ const OWN = Object.entries(fields(BEFORE["eido"])).map(([name, before]) => {
   if (kind === undefined) throw new Error(`no kind ${name}`)
   return { kind, before }
 })
+
+const checkedApple = validateConnectorManifest(
+  structuredClone(REVIEWED_MANIFESTS["apple-eventkit"])
+)
+if (!checkedApple.ok) throw new Error("no Apple manifest")
+const APPLE = checkedApple.value
 
 let dir: string
 let db: DatabaseSync
@@ -293,6 +315,77 @@ describe("what the owner had set", () => {
     // Nothing was ever sent in this database: the gate stopped before the email went.
     expect(mailsSentUnasked(db)).toEqual([])
   })
+})
+
+describe("a tool the owner had switched off", () => {
+  /** Every tool the assistant had before there were rules. */
+  const OLD_TOOLS = [
+    "approvals_waiting",
+    "connector_health",
+    "reply_tracking",
+    "ask_local",
+    "things_list",
+    "things_due",
+    "calendar_busy",
+    "reminders_list",
+    "things_todo",
+    "things_projects",
+    "things_areas_tags",
+    "calendar_events",
+    "calendar_list",
+    "propose_email",
+    "propose_things_todo",
+    "propose_things_schedule",
+    "propose_things_complete",
+    "propose_things_update",
+    "propose_things_cancel",
+    "propose_things_project",
+    "propose_reminder",
+    "propose_reminder_complete",
+    "propose_calendar_event",
+    "propose_calendar_event_update",
+  ]
+  /** The two that read mail, which stays closed whatever their switch said. */
+  const MAIL = ["reply_tracking", "ask_local"]
+
+  it.each(OLD_TOOLS)(
+    "invariant: %s stays off until the owner signs rules, and nothing but that brings it back",
+    (name) => {
+      const s = setup([
+        APPLE,
+        manifest("things", THINGS_OPS),
+        manifest("gmail", MAIL_OPS),
+      ])
+      const context = contextOf(s)
+      const offered = () =>
+        offeredTools(s.db, ASSISTANT_SURFACES, context).some(
+          ({ tool }) => tool.name === name
+        )
+      const table = (enabled: boolean) => {
+        signedAssistantAccess(s.db, {
+          tools: OLD_TOOLS.map((one) => ({
+            name: one,
+            enabled: one === name ? enabled : true,
+          })),
+        })
+      }
+      table(true)
+      expect(offered()).toBe(!MAIL.includes(name))
+      table(false)
+      expect(offered()).toBe(false)
+      const layers = accessLayers(s.db)
+      const [rules] = layers
+      if (rules === undefined) throw new Error("no rules")
+      closeAccess(s.db, {
+        rules: takeOffers(rules, false, ["eido", "claude"], new Set()),
+        replaces: accessHash(layers),
+      })
+      expect(offered()).toBe(false)
+      signedAccess(s.db, { dial: 5 })
+      expect(offered()).toBe(true)
+      s.cleanup()
+    }
+  )
 })
 
 describe("going back to an older eido", () => {

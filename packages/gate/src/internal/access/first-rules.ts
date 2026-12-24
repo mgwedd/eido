@@ -181,6 +181,8 @@ export type FirstRules = {
    * every tool apart, and none of that is lost before they sign rules (`decisions/places.ts`).
    */
   carried: CarriedActs
+  /** The assistant's tools the owner had switched off. An area cannot say that of one tool. */
+  off: ReadonlySet<string>
 }
 
 /** What the owner's earlier settings amount to. Throws when those do not verify. */
@@ -230,5 +232,8 @@ export function firstRules(db: DatabaseSync): FirstRules {
   return {
     rules,
     carried: new Map([...todos.tools].filter(([, act]) => act > todos.act)),
+    off: new Set(
+      access.tools.filter((tool) => !tool.enabled).map((tool) => tool.name)
+    ),
   }
 }

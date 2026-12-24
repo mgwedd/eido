@@ -108,6 +108,8 @@ export type AccessState = {
    * closes anything about to-dos (`linesOnly`).
    */
   carried?: CarriedActs
+  /** Tools of the assistant that the owner had switched off, which stay off until they sign rules. */
+  off?: ReadonlySet<string>
 }
 
 function checkedRules(value: unknown): GateAccessRules {
@@ -136,6 +138,9 @@ function verifiedState(db: DatabaseSync): AccessState {
       chosen,
       layers: closed === undefined ? [base] : [base, closed],
       ...(first === undefined ? {} : { carriedOver: true as const }),
+      ...(first === undefined || first.off.size === 0
+        ? {}
+        : { off: first.off }),
       // Taking nothing from the defaults changes nothing, so it does not end this either.
       ...(first === undefined ||
       first.carried.size === 0 ||

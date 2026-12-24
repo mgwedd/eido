@@ -10,7 +10,7 @@ import type { AssistantWork } from "./work"
 
 /** The owner's rules in force: the layers every reading and step is decided by. */
 export type AccessNow = Pick<StepRules, "layers" | "carried"> &
-  Pick<AccessState, "carriedOver">
+  Pick<AccessState, "carriedOver" | "off">
 
 export type AssistantContext = {
   db: DatabaseSync

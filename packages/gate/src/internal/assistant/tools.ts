@@ -1911,8 +1911,8 @@ function connectorsOn(db: DatabaseSync): ReadonlySet<string> {
 
 /**
  * The tools a party is offered right now, in catalogue order. The owner's rules have to let it do
- * something with the tool somewhere, the tool's own connector has to be on (every call would fail
- * otherwise), and the Mac-local ceiling (EIDO_ASSISTANT_SURFACES) has to hold its surface. Rules
+ * something with the tool somewhere, the tool must not be one they had switched off before they had
+ * rules, its own connector has to be on (every call would fail otherwise), and the Mac-local ceiling (EIDO_ASSISTANT_SURFACES) has to hold its surface. Rules
  * that cannot be read offer only the status tools, to a party eido knows.
  */
 export function offeredTools(
@@ -1936,6 +1936,7 @@ export function offeredTools(
       tool.connector === undefined ||
       [tool.connector].flat().some((name) => on.has(name))
     if (!connected || !ceiling.includes(tool.surface)) return []
+    if (now.off?.has(tool.name) === true) return []
     if (tool.afterOwnRules === true && now.carriedOver === true) return []
     if (tool.areas === "status")
       return known ? [{ tool, unasked: undefined }] : []
