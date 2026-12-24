@@ -562,8 +562,7 @@ describe("the sentence", () => {
   test("a kind anyone can be says so, and never gets more than the area", async () => {
     render(undefined, { start: { thing: "area:email", party: "claude" } })
     await pickIn("who", "Someone I’ve never written to")
-    click(button("About this kind of sender"))
-    await settle()
+    await click(button("About this kind of sender"))
     expect(
       document.querySelector('[data-slot="popover-content"]')?.textContent
     ).toBe(
