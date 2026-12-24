@@ -13,6 +13,7 @@ import {
   recordConnectorReadSuccess,
   releaseConnectorProbe,
 } from "./connector-health"
+import { withoutStoppedAlert } from "./connector-stopped"
 import { autoPinManifest, disableOutdatedPin } from "./connectors"
 import { apiError } from "./http"
 import type { GateRequest, Reply } from "./http"
@@ -154,14 +155,18 @@ export async function checkConnector(
   // The row is now enabled with no backoff and no lease, and nothing ran in between (these
   // statements are synchronous), so the read is admitted as a probe or a plain read.
   const attempt = beginConnectorRead(db, name, started)
-  const outcome = await runProbe(probe)
+  const outcome = await withoutStoppedAlert(db, name, async () => {
+    const probed = await runProbe(probe)
+    if (probed === "auth_failed") disableConnectorAfterAuthFailure(db, name)
+    return probed
+  })
   const finished = now()
   if (outcome === "ok") recordConnectorReadSuccess(db, name, attempt, finished)
-  else if (outcome === "auth_failed") disableConnectorAfterAuthFailure(db, name)
   else if (outcome === "session_unavailable") {
     markConnectorSessionUnavailable(db, name)
     releaseConnectorProbe(db, name, attempt)
-  } else recordConnectorReadFailure(db, name, outcome, attempt, finished)
+  } else if (outcome !== "auth_failed")
+    recordConnectorReadFailure(db, name, outcome, attempt, finished)
   append(db, {
     actor: "admin",
     action: "connector.connected",

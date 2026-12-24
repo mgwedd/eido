@@ -1,5 +1,6 @@
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
+  validateGateApiError,
   validateGateNotRunList,
   validateGateRetryResult,
   type GateDecisionResult,
@@ -80,11 +81,14 @@ export function queueBanner(
 }
 
 /** Why a retry did not produce an outcome. */
-export type RetryFailure = "unreachable" | "not_retryable" | "error"
+export type RetryFailure =
+  "unreachable" | "not_retryable" | "asks_now" | "error"
 
 export const RETRY_FAILURE_TEXT: Readonly<Record<RetryFailure, string>> = {
   unreachable: "Can't reach the gate. Nothing was retried.",
   not_retryable: "Not retried. It is no longer waiting to run.",
+  asks_now:
+    "Not retried. Your permissions no longer let this run without asking. Ask for it again, then approve it.",
   error: "The gate could not run the retry. Reload to see where it stands.",
 }
 
@@ -98,7 +102,8 @@ export type RetryOutcome =
 /**
  * POSTs the empty retry request for one intent. Only a 200 whose body is a GateRetryResult for
  * this id is an answer; a 409 means the intent is not an approved write waiting to run (or it is
- * running now); a TypeError is fetch's network failure.
+ * running now), or with `tier_changed` that the owner's permissions now ask first; a TypeError is
+ * fetch's network failure.
  */
 export async function requestRetry(intentId: string): Promise<RetryOutcome> {
   let response: Response
@@ -116,8 +121,18 @@ export async function requestRetry(intentId: string): Promise<RetryOutcome> {
     }
   }
   if (response.status === 401) return { status: "unauthenticated" }
-  if (response.status === 409)
-    return { status: "failed", reason: "not_retryable" }
+  if (response.status === 409) {
+    const refusal = validateGateApiError(
+      await response.json().catch(() => undefined)
+    )
+    return {
+      status: "failed",
+      reason:
+        refusal.ok && refusal.value.code === "tier_changed"
+          ? "asks_now"
+          : "not_retryable",
+    }
+  }
   if (!response.ok) return { status: "failed", reason: "error" }
   try {
     const parsed = validateGateRetryResult(await response.json())

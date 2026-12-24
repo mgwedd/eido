@@ -148,6 +148,49 @@ describe("Queue nav badge", () => {
     expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 2 pending")
   })
 
+  describe("the app icon and the alerts on the lock screen", () => {
+    const setAppBadge = vi.fn<(count: number) => Promise<void>>()
+    const close = vi.fn()
+    const getNotifications = vi.fn<(filter: object) => Promise<object[]>>()
+
+    beforeEach(() => {
+      vi.resetAllMocks()
+      setAppBadge.mockResolvedValue()
+      getNotifications.mockResolvedValue([{ close }, { close }])
+      vi.stubGlobal("navigator", {
+        ...navigator,
+        setAppBadge,
+        serviceWorker: {
+          getRegistration: () => Promise.resolve({ getNotifications }),
+        },
+      })
+    })
+
+    test("the icon carries the count while approvals wait, and their alerts stay", async () => {
+      stubGate(Response.json({ intents: intents(3) }))
+      await mount()
+      expect(setAppBadge.mock.calls).toEqual([[3]])
+      expect(getNotifications).not.toHaveBeenCalled()
+    })
+
+    test("an empty queue clears the icon and closes only the queue's alerts", async () => {
+      // A refused badge does not keep the old alerts open.
+      setAppBadge.mockRejectedValue(new Error("not allowed"))
+      stubGate(Response.json({ intents: [] }))
+      await mount()
+      expect(setAppBadge.mock.calls).toEqual([[0]])
+      expect(getNotifications.mock.calls).toEqual([[{ tag: "eido-queue" }]])
+      expect(close).toHaveBeenCalledTimes(2)
+    })
+
+    test("an unreachable gate leaves both as they were", async () => {
+      stubGate(new TypeError("network"))
+      await mount()
+      expect(setAppBadge).not.toHaveBeenCalled()
+      expect(getNotifications).not.toHaveBeenCalled()
+    })
+  })
+
   test("recounts on navigation", async () => {
     const gate = stubGate(
       Response.json({ intents: intents(1) }),

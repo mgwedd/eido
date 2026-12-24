@@ -11,6 +11,7 @@
 - Every change ships with tests.
 - Never log token values or payload bodies.
 - Everything outside `src/index.ts` is internal; do not export it.
+- Code that turns a connector off because its access was refused reports it through `reportConnectorStopped` (`src/internal/connector-stopped.ts`), so the owner is told once. A failure that can heal by itself never does.
 - The admin routes (`src/internal/admin-routes.ts`) only relay the stack supervisor over its socket (`EIDO_GATE_SUPERVISOR_SOCKET`). Reads need a session, changes need a step-up (`elevated`), and no supervisor text reaches a reply unchecked. Start at login (`/admin/login-item`, #664) follows the same rule; off macOS it answers 501 `unsupported_platform`.
 - The connector secret routes (`src/internal/connector-secrets.ts`, #661) take a secret only with a signed `policy.set` ceremony whose payload never holds it. The secret goes to the vault and nowhere else: not into a reply, a log line or an audit row.
 - Proton Pass (`src/internal/pass/`, ADR 0021): the gate runs a pinned copy of Proton's `pass-cli` to read a model vendor's API key for one call, only for a vendor the owner signed. Nothing returns a value read from Pass: no route, reply, log line, error or audit row holds it, or a hash of it. The access token is given to the CLI in the environment of its `login` call and nowhere else. A vendor read from Pass never falls back to the key in the vault. Do not add a use of a Pass secret without its own signed setting and an ADR.

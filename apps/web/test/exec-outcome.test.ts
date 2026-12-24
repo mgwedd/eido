@@ -121,6 +121,19 @@ describe("requestRetry", () => {
     })
   })
 
+  test("a 409 tier_changed means the permissions now ask first", async () => {
+    answer(
+      Response.json(
+        { code: "tier_changed", message: "synthetic" },
+        { status: 409 }
+      )
+    )
+    expect(await requestRetry(REFUSED_ID)).toEqual({
+      status: "failed",
+      reason: "asks_now",
+    })
+  })
+
   test.each([400, 404, 500, 503])("a %i is an error", async (status) => {
     answer(new Response(null, { status }))
     expect(await requestRetry(REFUSED_ID)).toEqual({
