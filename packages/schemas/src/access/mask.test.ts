@@ -121,6 +121,14 @@ describe("maskText hides what the owner chose, and only that", () => {
     ).toBe("ask [hidden] about [hidden] keys")
   })
 
+  it.each([
+    ["J. Marsh", "J. Marsh: at six"],
+    ["Kit \u{1F43B}", "Kit \u{1F43B}: at six"],
+    ["\u{1F43B}", "\u{1F43B}: at six"],
+  ])("leaves no initial or emoji of %s readable", (name, text) => {
+    expect(mask(text, ["people"], [name])).toBe("[hidden]: at six")
+  })
+
   it("drops the whole sentence of a sensitive subject, not only the word", () => {
     expect(
       mask("Mom had knee surgery on Monday. Bring the cooler.", ["sensitive"])

@@ -228,10 +228,12 @@ const PEOPLE: readonly RegExp[] = [
 function nameParts(names: readonly string[], text: string): RegExp[] {
   const folded = foldCase(text)
   const forms = names.flatMap((name) => {
-    const parts = foldText(name)
+    const whole = foldText(name).trim()
+    const parts = whole
       .split(/[^\p{L}\p{M}\p{N}'\u2019-]+/u)
       .filter((part) => [...part].length >= 2)
-    return [parts.join(" "), ...parts]
+    // As it is written too: an initial or an emoji in it would tell as much as the rest.
+    return [whole.replace(/\s+/gu, " "), parts.join(" "), ...parts]
   })
   const held = (part: string): boolean =>
     part !== "" &&
