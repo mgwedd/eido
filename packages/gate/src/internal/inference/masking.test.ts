@@ -418,6 +418,19 @@ describe("many names", () => {
     expect(performance.now() - start).toBeLessThan(3_000)
     expect(texts[0]).not.toContain("Qba")
   })
+
+  it("takes a name repeated all through a mail, written in many ways", () => {
+    const names = Array.from({ length: 48 }, (_, i) =>
+      [...i.toString(2).padStart(6, "0")]
+        .map((bit, j) => (bit === "1" ? "AL" : "al").charAt(j % 2))
+        .join("")
+        .replace(/(..)(?=.)/g, "$1 ")
+    )
+    const text = "Al ".repeat(8_000)
+    const { texts, restore } = maskTexts([text], names, PATTERNS)
+    expect(texts[0]).not.toContain("Al")
+    expect(restore(texts[0] ?? "")).toBe(text)
+  })
 })
 
 describe("what is not an identifying number", () => {

@@ -416,14 +416,14 @@ export function maskTexts(
   // mail addresses are taken out before that: a number must not start inside one and leave the end
   // of the next number readable.
   const mask = (text: string): string => {
-    const spans: Span[] = []
+    let spans: Span[] = []
     let rest = text
     for (const rule of LINKS) {
       const links = spansOf(rest, rule)
       rest = replaceSpans(rest, links, (link) => "<".repeat(link.length))
-      spans.push(...links)
+      spans = spans.concat(links)
     }
-    spans.push(...rules.flatMap((rule) => spansOf(rest, rule)))
+    spans = spans.concat(rules.flatMap((rule) => spansOf(rest, rule)))
     return replaceSpans(text, joined(spans), (part, kind) =>
       labelFor(kind, part)
     )
