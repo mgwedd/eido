@@ -5,6 +5,7 @@ import Link from "next/link"
 import { Inbox, Receipt } from "lucide-react"
 
 import { buttonVariants } from "@eido/ui/components/button"
+import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
 import { AccessReviewLine } from "@/components/access-review-line"
 import { AlertsStoppedLine } from "@/components/alerts-stopped-line"
@@ -107,7 +108,10 @@ function Chip({
   )
 }
 
-/** What the day asks of the owner, each opening where it is settled. Nothing when it asks nothing. */
+/**
+ * What the day asks of the owner, each opening where it is settled. Nothing when it asks nothing.
+ * The first time they come together: one that came late would push the others from under a finger.
+ */
 export function DayChips({
   needs,
   due,
@@ -123,6 +127,16 @@ export function DayChips({
   day: Date
 }) {
   const notPaid = useNotPaid()
+  const [read, setRead] = React.useState(false)
+  if (!read) {
+    if ([needs, due, connectors].some(({ status }) => status === "loading"))
+      return (
+        <div aria-hidden className="flex gap-2">
+          <Skeleton className="h-11 w-40 rounded-full" />
+        </div>
+      )
+    setRead(true)
+  }
   const waiting = needs.status === "ready" ? needs.waiting : 0
   const notRun = needs.status === "ready" ? (needs.notRun ?? []) : []
   const bill =
@@ -327,7 +341,11 @@ export function TodayView({
         <MorningBriefLines state={brief.state} now={day} />
         {failed.length > 0 ? (
           <ReadProblem
-            text={`Couldn't load ${listed.format(failed.map(({ name }) => name))}.`}
+            text={
+              failed.length === parts.length
+                ? "Couldn't load your day."
+                : `Couldn't load ${listed.format(failed.map(({ name }) => name))}.`
+            }
             onRetry={() => failed.forEach(({ read }) => read.retry())}
           />
         ) : null}
