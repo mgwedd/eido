@@ -92,8 +92,9 @@ export function useLive<T>(
     const settle = (outcome: GateOutcome<T>) => {
       if (over) return
       over = true
+      const now = Date.now()
       if (outcome.kind === "ok") heard.current?.(outcome.value)
-      setLive((before) => afterOutcome(before, outcome, Date.now()))
+      setLive((before) => afterOutcome(before, outcome, now))
       setSettled(round.n)
     }
     const limit = setTimeout(() => {

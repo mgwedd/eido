@@ -1,0 +1,74 @@
+import { expect, test } from "vitest"
+import { notices } from "@/lib/setup/notices"
+import {
+  changed,
+  fresh,
+  last,
+  offer,
+  problem,
+  run,
+  settled,
+  setup,
+  update,
+} from "./fixtures/setup"
+
+const warned = setup({ problems: [problem()] })
+const stopped = setup({
+  problems: [problem(), problem({ level: "stop", says: "It is down." })],
+})
+
+test("says nothing when all is well, or nothing could be read", () => {
+  expect(notices(settled, update())).toBeNull()
+  expect(notices(undefined, undefined)).toBeNull()
+})
+
+test("an update that runs comes before anything else", () => {
+  expect(notices(stopped, update({ run: run("building") }))).toEqual({
+    text: "eido is updating",
+    thing: "update",
+  })
+})
+
+test("an update that did not go in is told once", () => {
+  const went = last({ result: "went_back", why: "did_not_start" })
+  expect(notices(stopped, update({ last: went }))).toEqual({
+    text: "The last update did not go in",
+    thing: "update",
+  })
+  expect(notices(settled, update({ last: { ...went, seen: true } }))).toBeNull()
+})
+
+test("what stops eido, with how much else is wrong", () => {
+  expect(notices(stopped, update({ last: last() }))).toEqual({
+    text: "Example mail: It is down. (1 more)",
+    thing: "health",
+  })
+})
+
+test("after an update: what to look at, else that it is in", () => {
+  expect(notices(fresh, update({ last: last() }))?.text).toBe(
+    "Four things to look at after the update"
+  )
+  expect(notices(changed, update({ last: last({ seen: true }) }))).toEqual({
+    text: "One thing to look at after the update",
+    thing: "setup",
+  })
+  expect(notices(warned, update({ last: last() }))).toEqual({
+    text: "eido is updated. See what's new",
+    thing: "update",
+  })
+})
+
+test("then what is broken, a newer version, and what is left to set up", () => {
+  expect(notices(warned, update({ offer: offer() }))?.text).toBe(
+    "Example mail: The bridge is not running."
+  )
+  expect(notices(fresh, update({ offer: offer() }))).toEqual({
+    text: "A newer eido is ready",
+    thing: "update",
+  })
+  expect(notices(fresh, undefined)).toEqual({
+    text: "Four steps left to set up",
+    thing: "setup",
+  })
+})
