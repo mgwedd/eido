@@ -3,7 +3,7 @@ import type {
   AccessHide,
   GateAccessGroup,
 } from "../generated/types"
-import { parseThing } from "./decide"
+import { groupAreas, parseThing } from "./decide"
 import { ACCESS_AREAS, ACCESS_HIDES, ACCESS_PARTIES, mostAct } from "./model"
 import type { AccessAct, AccessLevel } from "./model"
 import { seeZone } from "./view"
@@ -173,26 +173,11 @@ export function levelWords(
     .join(" · ")
 }
 
-/** Eido knows who an email or a text is from. It does not look for people anywhere else. */
-export const PEOPLE_AREAS: readonly AccessArea[] = ["email", "texts"]
-
-/** The areas a group can count in at all. */
+/** The areas a group can count in at all: for a topic, every one it could be looked for in. */
 export const possibleAreas = (
-  group: Pick<GateAccessGroup, "kind">
+  group: Pick<GateAccessGroup, "kind" | "match">
 ): readonly AccessArea[] =>
-  group.kind === "person" || group.kind === "company"
-    ? PEOPLE_AREAS
-    : ACCESS_AREAS
-
-/** The areas a group counts in: the ones it names, or all it can for one that names none. */
-export const groupAreas = (
-  group: Pick<GateAccessGroup, "kind" | "areas">
-): readonly AccessArea[] =>
-  possibleAreas(group).filter(
-    (area) =>
-      group.areas.includes(area) ||
-      (group.kind !== "topic" && group.areas.length === 0)
-  )
+  group.kind === "topic" ? ACCESS_AREAS : groupAreas({ ...group, areas: [] })
 
 /** What the owner can change in a rule's sentence. */
 export type RuleBlank =

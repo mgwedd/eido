@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest"
 import type { GateAccessGroup } from "../generated/types"
+import { groupAreas } from "./decide"
 import { ACCESS_AREAS, dialLevel, KIND_ACCESS, mostAct } from "./model"
 import {
   actInWords,
   actTip,
   actWords,
-  groupAreas,
   hideWords,
   levelWords,
   ruleSentence,
@@ -122,12 +122,20 @@ describe("ruleSentence", () => {
 })
 
 describe("where a group counts", () => {
-  it("is email and texts at most for a person or a company", () => {
+  it("is only where eido knows who an item is from, but for a topic", () => {
     expect(groupAreas(group("a", "person", "A"))).toEqual(["email", "texts"])
     expect(groupAreas(group("a", "company", "A", ["docs", "texts"]))).toEqual([
       "texts",
     ])
-    expect(groupAreas(group("a", "sender", "A"))).toEqual(ACCESS_AREAS)
+    // An event with guests may be anyone's, so a kind anybody can be closes there too.
+    expect(
+      groupAreas({ kind: "sender", match: ["written"], areas: [] })
+    ).toEqual(["email", "texts"])
+    expect(groupAreas({ kind: "sender", match: ["new"], areas: [] })).toEqual([
+      "email",
+      "texts",
+      "calendar",
+    ])
     expect(groupAreas(group("a", "topic", "A"))).toEqual([])
   })
 

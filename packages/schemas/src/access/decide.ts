@@ -127,9 +127,30 @@ type Drawn = {
   closes: boolean
 }
 
-const senderOpens = (group: GateAccessGroup): boolean =>
+const senderOpens = (group: Pick<GateAccessGroup, "kind" | "match">): boolean =>
   group.kind !== "sender" ||
   SENDER_KINDS.some((kind) => kind.opens && group.match.includes(kind.id))
+
+/** The areas whose items say who they are from. */
+const FROM_SOMEONE: readonly AccessArea[] = ["email", "texts"]
+
+/**
+ * The areas a group does something in. An event, a to-do, a payment or a file names nobody, so a
+ * person or a company is only ever found in email and texts. An event with guests may be anyone's,
+ * so there a kind of sender that closes counts too.
+ */
+export function groupAreas(
+  group: Pick<GateAccessGroup, "kind" | "match" | "areas">
+): AccessArea[] {
+  if (group.kind === "topic")
+    return ACCESS_AREAS.filter((area) => group.areas.includes(area))
+  return ACCESS_AREAS.filter(
+    (area) =>
+      (group.areas.length === 0 || group.areas.includes(area)) &&
+      (FROM_SOMEONE.includes(area) ||
+        (area === "calendar" && !senderOpens(group)))
+  )
+}
 
 /** A topic counts only in the areas it names; a person or company that names none, everywhere. */
 const countsIn = (group: GateAccessGroup, area: AccessArea): boolean =>
