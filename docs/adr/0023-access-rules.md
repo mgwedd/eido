@@ -198,7 +198,7 @@ No engine was adopted. An engine answers yes or no, and eido needs how much, wit
 - **The gate decides on facts that core reports**: who an item is from, what kind of sender that is, and how sure the model is of a topic. Core reads all of this material anyway, so it is trusted with it. A core that was taken over could give an item a sender that the rules let through.
 - **Reply tracking cannot tell whose thread is whose**, because core sends names and no addresses. The most private line for anyone holds for every thread, and the two counts cover all mail.
 - **A private item still leaves an outline.** To hide a sensitive event, the answer says that a private one is there and when. Whether an email went or waited hints at whether the owner wrote to that address before.
-- **One item is one day of a text conversation**, one mail, one file or one transaction. A mail that names more people than eido can check is left out. In a group conversation eido knows only the people who ever wrote there, so a line for someone who only reads along does not apply.
+- **One item is one day of a text conversation**, one mail, one file or one transaction. A mail that names more people than eido can check is left out. For a text, the people are everyone in the conversation, also those who never wrote, and their names from Contacts are hidden with them. A conversation with more people or names than eido can check is left out.
 - **A line for one item beats every other line**, the more private ones too. The owner drew it for that item.
 - **On a database without the protected record** (the development vault), a closing is checked against the audit chain alone (ADR 0005).
 

@@ -84,7 +84,7 @@ Not confirmed, and not relied on: the `chat.style` values for direct (45) and gr
 
 - **Decision 7 changes.** Texts still never go to a remote model. They can now reach a party outside the Mac when the owner's access rules open the area "texts" to it: a count, who and when, a summary, or every word. The area is closed until the owner opens it, and these are other people's words, so the screen says so once when the line is drawn. One item is one day of one conversation. Passwords and codes are hidden in it whatever the rules say, on top of what the reader already leaves out (decision 4).
 - **The signed list still comes first (5).** Only conversations on it are read at all, so no access rule can open one that is not. Taking a conversation off the list takes a tap; adding one is signed.
-- **Sending stands (8, 9, 10).** `messages.send` always needs the passkey, for every party and at every setting. The remote assistant has no tool that proposes one.
+- **Sending stands (8, 9, 10).** `messages.send` always needs the passkey, for every party and at every setting. The remote assistant may propose one with `propose_text` where a line lets it act on that person's texts, or on all of them; no setting of the dial does. It names an item that `look` gave and the words, never who gets them.
 - **The remote assistant.** `reply_tracking` still counts mail only. `look` and `ask_local` can draw on texts, as far as the rules open them.
 
 ## Amendment: names, a rule for people, and catching up
