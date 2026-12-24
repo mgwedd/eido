@@ -36,6 +36,19 @@ describe("proposeAnswer", () => {
     })
   })
 
+  test("a part that did not pass is said beside the one that did", () => {
+    expect(
+      proposeAnswer(
+        body("proposed", {
+          intents: [stored("i1", "things.add_todo")],
+          reason: "part_failed",
+        })
+      ).answer
+    ).toBe(
+      "Proposed 1 change for your approval: things.add_todo. The rest did not pass its checks and was not proposed."
+    )
+  })
+
   test("several intents are counted, and each kind is named once", () => {
     expect(
       proposeAnswer(

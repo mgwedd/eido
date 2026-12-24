@@ -640,8 +640,9 @@ export async function ask(question: string, deps: AskDeps): Promise<AskResult> {
     ...deps,
     queue: abortable(deps.queue, signal),
   })
-  // Stopped in the last moment, or in a step that settles for less when its model call fails.
-  signal.throwIfAborted()
+  // Stopped in the last moment, or in a step that settles for less when its model call fails. What
+  // was proposed is said all the same: it may be done, and a repeat must find this answer.
+  if (result.route !== "propose") signal.throwIfAborted()
   return result
 }
 

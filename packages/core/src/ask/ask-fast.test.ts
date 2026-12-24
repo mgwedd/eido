@@ -381,4 +381,39 @@ describe("stopping a question", () => {
     expect((await run()).answer).toContain("Proposed 1 change")
     expect(gate.proposals).toHaveLength(1)
   })
+
+  test("a stop that comes while the gate has the change does not hide that it was proposed", async () => {
+    const stop = new AbortController()
+    const result = await ask(
+      "Add a to-do: buy milk",
+      deps([], {
+        queue: createInferenceQueue(
+          model([JSON.stringify({ route: "propose" })])
+        ),
+        settings: OWNER,
+        routing: {
+          propose: () => {
+            stop.abort()
+            return Promise.resolve({
+              limited: false,
+              body: {
+                status: "proposed" as const,
+                intents: [
+                  {
+                    intentId: "i1",
+                    kind: "things.add_todo",
+                    tier: "auto" as const,
+                    state: "executed" as const,
+                    activityHref: "/?open=done&intent=i1",
+                  },
+                ],
+              },
+            })
+          },
+        },
+        signal: stop.signal,
+      })
+    )
+    expect(result.answer).toContain("Proposed 1 change")
+  })
 })

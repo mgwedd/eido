@@ -1,6 +1,7 @@
 import type { ProposalOutcome } from "../api/proposal-route"
 import { formatCount } from "./answer"
 import { CHAT_COVERAGE_LABEL } from "./chat"
+import { PART_FAILED } from "../propose/propose"
 import type { AskProposer, AskResult } from "./types"
 
 // The propose route of a routed Ask turn (#1295): the owner asked for a change. The turn hands the
@@ -33,9 +34,13 @@ export function proposeAnswer(outcome: ProposalOutcome): {
       const intents = body.intents ?? []
       const kinds = [...new Set(intents.map((i) => i.kind))].join(", ")
       const n = intents.length
+      const rest =
+        body.reason === PART_FAILED
+          ? " The rest did not pass its checks and was not proposed."
+          : ""
       return {
         status: "answered",
-        answer: `Proposed ${formatCount(n)} ${n === 1 ? "change" : "changes"} for your approval: ${kinds}.`,
+        answer: `Proposed ${formatCount(n)} ${n === 1 ? "change" : "changes"} for your approval: ${kinds}.${rest}`,
       }
     }
     case "empty":

@@ -99,6 +99,10 @@ export function refusedMessage(reason: string | undefined): string {
     : "Eido couldn't work on that request. Try again."
 }
 
+/** Some of a request reached the gate and the rest did not pass its checks. */
+export const PART_FAILED_TEXT =
+  "The rest of your request was not proposed. Ask for it again."
+
 type PickOption = { value: string; label: string }
 
 /** One tap on an option sends the request again with that pick; the options are core's own list. */
@@ -247,6 +251,11 @@ function OutcomeBody({
               </span>
             </OutcomeLine>
             <IntentList intents={response.intents} />
+            {response.reason === "part_failed" ? (
+              <OutcomeLine role="status" icon={<TriangleAlert />}>
+                {PART_FAILED_TEXT}
+              </OutcomeLine>
+            ) : null}
           </Trace>
         </section>
       )
