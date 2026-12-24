@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { ownerAddresses, sentPassPending } from "../connectors/mail/sent"
 import { insertObligation } from "../ledger/store"
 import type { ObligationDirection } from "../ledger/types"
+import { markedSenders } from "../mail/marks"
 import { looksLikeRoleSender } from "./senders"
 
 export type ReplyCandidate = {
@@ -25,6 +26,13 @@ export type RepliesConfig = {
 
 type Row = Record<string, unknown>
 type Address = { role: string; address: string }
+/** What the rules read of a mail's headers. The three delivery facts are null when unknown. */
+export type MailHeaders = {
+  addresses: readonly Address[]
+  listUnsubscribe: boolean | null
+  autoSubmitted: string | null
+  precedence: string | null
+}
 /** A candidate with the subject of its anchor mail, for the obligation's action. */
 type Candidate = ReplyCandidate & { title: string }
 type Message = {
@@ -270,7 +278,7 @@ function party(
   )
 }
 
-function automated(message: Message, sender: string): boolean {
+function automated(message: MailHeaders, sender: string): boolean {
   return (
     message.listUnsubscribe === true ||
     (message.autoSubmitted !== null && lower(message.autoSubmitted) !== "no") ||
@@ -279,8 +287,33 @@ function automated(message: Message, sender: string): boolean {
   )
 }
 
-const fromOf = (message: Message): string | undefined =>
+const fromOf = (message: MailHeaders): string | undefined =>
   message.addresses.find((address) => address.role === "from")?.address
+
+/**
+ * Whether a received mail is from a person to the owner: `known` when the owner has written to the
+ * sender, `stranger` when not, and null when it is bulk or automatic mail, is not addressed to the
+ * owner, or comes from what looks like a service. `own` and `written` are in lower case.
+ */
+export function personSender(
+  message: MailHeaders,
+  own: ReadonlySet<string>,
+  written: ReadonlySet<string>
+): "known" | "stranger" | null {
+  const sender = fromOf(message)
+  if (sender === undefined || own.has(lower(sender))) return null
+  // Legacy records have no facts row. Unknown delivery headers never count as clean mail.
+  if (message.listUnsubscribe === null || automated(message, sender))
+    return null
+  const addressed = message.addresses.some(
+    (address) =>
+      (address.role === "to" || address.role === "cc") &&
+      own.has(lower(address.address))
+  )
+  if (!addressed) return null
+  if (written.has(lower(sender))) return "known"
+  return looksLikeRoleSender(sender) ? null : "stranger"
+}
 
 /** Every address the owner has written to. */
 function writtenTo(
@@ -309,6 +342,15 @@ type Expectation = {
   asks: boolean
 }
 
+/** What the rules know about addresses, all in lower case. */
+type Senders = {
+  own: ReadonlySet<string>
+  /** Every address the owner has written to. */
+  written: ReadonlySet<string>
+  /** The senders the owner marked as not important. */
+  marked: ReadonlySet<string>
+}
+
 const tooOld = (message: Message, now: Date): boolean =>
   now.getTime() - message.occurred > REPLY_RECENCY_DAYS * dayMs
 
@@ -316,8 +358,7 @@ function expectation(
   message: Message,
   now: Date,
   cfg: RepliesConfig,
-  own: ReadonlySet<string>,
-  written: ReadonlySet<string>
+  { own, written, marked }: Senders
 ): Expectation | null {
   const sender = fromOf(message)
   if (sender === undefined) return null
@@ -330,21 +371,12 @@ function expectation(
     if (message.autoSubmitted !== null && lower(message.autoSubmitted) !== "no")
       return null
   } else {
-    // Legacy records have no facts row. Unknown delivery headers never count as clean mail.
-    if (message.listUnsubscribe === null || automated(message, sender))
-      return null
-    const addressed = message.addresses.some(
-      (address) =>
-        (address.role === "to" || address.role === "cc") &&
-        own.has(lower(address.address))
-    )
-    if (!addressed) return null
-    // Someone the owner has written to is a person. A stranger must not look like a service
-    // and must be asking for something.
-    if (!written.has(lower(sender))) {
-      if (looksLikeRoleSender(sender)) return null
-      asks = true
-    }
+    // The owner marked this sender as not important, so nothing of theirs waits for an answer.
+    if (marked.has(lower(sender))) return null
+    const person = personSender(message, own, written)
+    if (person === null) return null
+    // A stranger must be asking for something.
+    asks = person === "stranger"
   }
   const other = party(message.addresses, direction, own)
   if (
@@ -389,8 +421,7 @@ function candidates(
   now: Date,
   cfg: RepliesConfig,
   grouped: ReadonlyMap<string, Message[]>,
-  own: ReadonlySet<string>,
-  written: ReadonlySet<string>,
+  senders: Senders,
   /** Anchors that already have an obligation, by `anchorKey`; their mail is not read again. */
   tracked: ReadonlySet<string>
 ): Candidate[] {
@@ -407,7 +438,7 @@ function candidates(
     )
     const last = eligible.at(-1)
     if (last === undefined) continue
-    const expected = expectation(last, now, cfg, own, written)
+    const expected = expectation(last, now, cfg, senders)
     if (expected === null) continue
     if (tracked.has(anchorKey(last.entity, expected.direction, last.messageId)))
       continue
@@ -440,17 +471,21 @@ function candidates(
   return result
 }
 
+function sendersOf(
+  cfg: RepliesConfig,
+  threads: ReadonlyMap<string, Message[]>
+): Senders {
+  const own = ownerAddresses(cfg.db, cfg.me)
+  return {
+    own,
+    written: writtenTo([...threads.values()].flat(), own),
+    marked: markedSenders(cfg.db),
+  }
+}
+
 export function detectReplies(now: Date, cfg: RepliesConfig): ReplyCandidate[] {
   const threads = groupedMessages(getMessages(cfg))
-  const own = ownerAddresses(cfg.db, cfg.me)
-  return candidates(
-    now,
-    cfg,
-    threads,
-    own,
-    writtenTo([...threads.values()].flat(), own),
-    new Set()
-  )
+  return candidates(now, cfg, threads, sendersOf(cfg, threads), new Set())
 }
 
 export async function syncReplyObligations(
@@ -477,15 +512,15 @@ export async function syncReplyObligations(
         )
       )
   )
-  const own = ownerAddresses(cfg.db, cfg.me)
-  const written = writtenTo([...threads.values()].flat(), own)
+  const senders = sendersOf(cfg, threads)
+  const { own } = senders
   // Until sent mail has been read through, an answered thread looks unanswered: nothing is
   // created, and only a row whose mail is too old is retired. What a reply already stored
   // settles is still settled.
   const pending = sentPassPending(cfg.db)
   const found = pending
     ? []
-    : candidates(now, cfg, threads, own, written, tracked)
+    : candidates(now, cfg, threads, senders, tracked)
   const threadOf = new Map<string, Message[]>()
   for (const group of threads.values())
     for (const message of group)
@@ -554,7 +589,7 @@ export async function syncReplyObligations(
     .filter(({ anchor }) => !pending || tooOld(anchor, now))
     .map((row) => ({
       ...row,
-      expected: expectation(row.anchor, now, cfg, own, written),
+      expected: expectation(row.anchor, now, cfg, senders),
     }))
   const texts = textsOf(
     cfg.db,
