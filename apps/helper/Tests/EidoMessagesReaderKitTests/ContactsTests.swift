@@ -101,6 +101,8 @@ final class ContactNamesTests: XCTestCase {
     XCTAssertEqual(savedName("1 555 555 0101", handle: "+15555550101", callingCode: "1"), "Sam")
     XCTAssertEqual(savedName("0155 5550101", handle: "+491555550101", callingCode: "49"), "Sam")
     XCTAssertEqual(savedName("0155 5550101", handle: "+3901555550101", callingCode: "39"), "Sam")
+    XCTAssertNil(
+      savedName("0555-555-0101", handle: "+15555550101", callingCode: "1"), "no trunk 0 in +1")
     XCTAssertNil(savedName("(555) 555-0101", handle: "+15555550101", callingCode: "49"))
     XCTAssertNil(savedName("(555) 555-0101", handle: "+15555550101", callingCode: nil))
     XCTAssertNil(savedName("555-0101", handle: "+15555550101", callingCode: "1"), "a bare suffix")
@@ -136,6 +138,16 @@ final class ContactNamesTests: XCTestCase {
       cards: [card("Sam", ["+15555550101"]), card(" Sam\u{200B}", ["555-555-0101"])],
       callingCode: "1")
     XCTAssertEqual(twice.name(for: "+15555550101"), "Sam")
+  }
+
+  func testANameThatMayNotBeShownStillSharesItsNumber() {
+    let refused = card("sam@example.org", ["+15555550101"], emails: ["sam@example.org"])
+    let names = ContactNames(
+      cards: [card("Alex", ["+15555550101"]), refused, card("", ["+15555550102"]),
+        card("Kim", ["+15555550102"])], callingCode: "1")
+    XCTAssertNil(names.name(for: "+15555550101"))
+    XCTAssertNil(names.name(for: "sam@example.org"))
+    XCTAssertEqual(names.name(for: "+15555550102"), "Kim", "a card without a name says nothing")
   }
 
   func testMatchesKeepTheAskedOrderAndHandleText() {

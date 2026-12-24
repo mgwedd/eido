@@ -31,14 +31,16 @@ public struct ContactNames: Sendable {
   /// A shorter number is a short code or an extension, never one person's phone.
   static let fewestDigits = 7
 
-  /// The names saved for each phone number or address, by `key`.
-  private var names: [String: Set<String>] = [:]
+  /// The names saved for each phone number or address, by `key`. Nil stands for a name that may not
+  /// be shown: its number is shared all the same.
+  private var names: [String: Set<String?>] = [:]
 
   /// `callingCode` is the Mac's own country calling code ("1", "49"), or nil when it is not known.
   /// A number saved without a country code then matches only a handle without one.
   public init(cards: [ContactCard], callingCode: String?) {
     for card in cards {
-      guard let name = Self.cleaned(card.name) else { continue }
+      guard !card.name.isEmpty else { continue }
+      let name = Self.cleaned(card.name)
       for email in card.emails {
         if let key = Self.emailKey(email) { names[key, default: []].insert(name) }
       }
@@ -62,9 +64,9 @@ public struct ContactNames: Sendable {
 
   func name(for handle: String) -> String? {
     guard let key = Self.emailKey(handle) ?? PhoneNumber(handle)?.key, let found = names[key],
-      found.count == 1
+      found.count == 1, let name = found.first
     else { return nil }
-    return found.first
+    return name
   }
 
   private static func emailKey(_ value: String) -> String? {
@@ -150,12 +152,16 @@ struct PhoneNumber: Equatable {
 
   /// Every handle this number, as saved in Contacts, stands for. With a `+` only itself. Without
   /// one, the same digits without a country code, and the number in the Mac's own country, less a
-  /// leading trunk 0 (in the +1 countries the prefix people write is the 1 itself).
+  /// leading trunk 0. The +1 countries have no trunk 0: the prefix people write there is the 1
+  /// itself, and a number with a leading 0 is a foreign one.
   func savedKeys(callingCode: String?) -> Set<String> {
     guard !international, let callingCode else { return [key] }
     var keys: Set<String> = [key, "+\(callingCode)\(digits)"]
-    if digits.hasPrefix("0") { keys.insert("+\(callingCode)\(digits.dropFirst())") }
-    if callingCode == "1", digits.count == 11, digits.hasPrefix("1") { keys.insert("+" + digits) }
+    if callingCode == "1" {
+      if digits.count == 11, digits.hasPrefix("1") { keys.insert("+" + digits) }
+    } else if digits.hasPrefix("0") {
+      keys.insert("+\(callingCode)\(digits.dropFirst())")
+    }
     return keys
   }
 }

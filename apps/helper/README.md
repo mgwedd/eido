@@ -960,11 +960,13 @@ it. It keeps them in memory until Contacts changes or five minutes pass.
 - A number saved with a `+` matches only a handle with the same digits.
 - A number saved without a country code matches in the country of the Mac's region
   (System Settings, Language & Region), less a leading 0, or an equal handle that has no
-  country code either. The end of a longer number never matches.
+  country code either. The +1 countries dial no leading 0, so there it is kept and such a
+  number matches no +1 handle. The end of a longer number never matches.
 - A number under seven digits, or with letters or an extension, matches nothing.
 - Two contacts with different names on one number give no name.
 - A name loses control, invisible and direction characters and is cut to 100
-  characters. One that holds an address or a phone number is not used.
+  characters. One that holds an address or a phone number is not shown, but its number still
+  counts as shared.
 
 ### What it reads
 
