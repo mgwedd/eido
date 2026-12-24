@@ -198,6 +198,7 @@ describe("the password notice", () => {
       "access_summaries",
       "access_sources",
       "access_items",
+      "mail_sent",
     ])
       db.exec(`DROP TABLE ${table}`)
     db.exec(MIGRATIONS.at(-1) ?? "")

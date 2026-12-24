@@ -10,6 +10,7 @@ import { pdfAttachmentText } from "../mail/pdf-text"
 import {
   GMAIL_SENT_LABEL,
   markSentComplete,
+  recordSentMail,
   recordSentSenders,
 } from "../mail/sent"
 import { refreshInboxState } from "../mail/inbox-state"
@@ -197,9 +198,10 @@ async function commitBatch(
   ids: readonly string[],
   nextCursor: StreamCursor
 ): Promise<void> {
-  const known = db.prepare(
-    `SELECT 1 FROM documents d JOIN mail_message_mailboxes m ON m.sha256 = d.sha256
-     WHERE d.source = ? AND d.source_ref = ? AND m.mailbox_id = ? LIMIT 1`
+  const mailbox = mailboxId.trim().toLowerCase()
+  const stored = db.prepare(
+    `SELECT d.sha256 FROM documents d JOIN mail_message_mailboxes m ON m.sha256 = d.sha256
+     WHERE d.source = ? AND d.source_ref = ? AND m.mailbox_id = ?`
   )
   // A PDF attachment indexed before PDF parsing has no pages, or has pages from an earlier reparse
   // but still no text. Pages that are all empty give a reparse nothing to fill.
@@ -219,8 +221,7 @@ async function commitBatch(
   const documents: IndexedDocument[] = []
   for (const id of new Set(ids)) {
     if (
-      known.get(GMAIL_SOURCE, id, mailboxId.trim().toLowerCase()) !==
-        undefined &&
+      stored.get(GMAIL_SOURCE, id, mailbox) !== undefined &&
       (parser === undefined ||
         missingPdfPages.get(GMAIL_SOURCE, id) === undefined)
     ) {
@@ -248,8 +249,18 @@ async function commitBatch(
       nextCursor: JSON.stringify(nextCursor),
       ...(label === GMAIL_SENT_LABEL
         ? {
-            beforeCommit: () =>
-              recordSentSenders(db, GMAIL_CONNECTOR, documents),
+            beforeCommit: () => {
+              recordSentSenders(db, GMAIL_CONNECTOR, documents)
+              // The ones already stored too: a mail to oneself is read from the inbox first.
+              recordSentMail(
+                db,
+                [...new Set(ids)].flatMap((id) =>
+                  stored
+                    .all(GMAIL_SOURCE, id, mailbox)
+                    .map((row) => String(row["sha256"]))
+                )
+              )
+            },
           }
         : {}),
     })

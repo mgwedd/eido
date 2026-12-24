@@ -125,6 +125,38 @@ describe("schema", () => {
     migrated.close()
   })
 
+  test("migration reads sent mail through again, and nothing else", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "sent.db")
+    const before = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 27)) before.exec(migration)
+    before.exec("PRAGMA user_version = 27")
+    const put = before.prepare(
+      "INSERT INTO cursors (connector, stream, cursor, updated_at) VALUES (?, ?, '9', 'now')"
+    )
+    const kept = [
+      ["gmail", "INBOX"],
+      ["gmail", "sent-complete"],
+      ["proton", "INBOX"],
+      ["proton", "sent-from:owner@example.net"],
+    ]
+    for (const [connector = "", stream = ""] of [
+      ...kept,
+      ["gmail", "SENT"],
+      ["proton", "Sent"],
+    ])
+      put.run(connector, stream)
+    before.close()
+
+    const after = openIndex(path)
+    expect(
+      after
+        .prepare("SELECT connector, stream FROM cursors ORDER BY 1, 2")
+        .all()
+        .map((row) => [row["connector"], row["stream"]])
+    ).toEqual(kept)
+    after.close()
+  })
+
   test("current Drive heads and tombstones survive restart", () => {
     const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "heads.db")
     const first = openIndex(path)
