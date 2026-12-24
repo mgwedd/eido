@@ -154,4 +154,24 @@ struct AskPresentationTests {
         #expect(conversation.turns.map(\.text) == ["hi", "Hello."])
         #expect(conversation.turns.map(\.role) == [.user, .assistant])
     }
+
+    @Test("VoiceOver hears the answer without its tags, and nothing for one the voice reads aloud")
+    func announcesAnswer() {
+        var entry = AskModel.Entry(question: "When is it due?", state: .streaming("Due"))
+        #expect(AskPresentation.announcement(for: entry) == nil)
+        entry.state = .answered(answer(text: "Due Friday [M1]."))
+        #expect(AskPresentation.announcement(for: entry) == "Due Friday.")
+        entry.isSpoken = true
+        #expect(AskPresentation.announcement(for: entry) == nil)
+    }
+
+    @Test("VoiceOver hears what became of a request, not that nothing matched")
+    func announcesRequest() {
+        var entry = AskModel.Entry(question: "Call the marina tomorrow", state: .answered(answer(text: "", tags: [])))
+        let intent = ProposalResult.Intent(
+            intentId: "i", kind: "things.add_todo", title: "Call the marina", state: "pending", reason: nil)
+        entry.request = AskModel.Request(step: .answered(ProposalResult(
+            status: "proposed", intents: [intent], reason: nil, connectors: nil, choice: nil)))
+        #expect(AskPresentation.announcement(for: entry) == "1 sent for your approval")
+    }
 }

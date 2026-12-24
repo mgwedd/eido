@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// eido with a line to every connection. The marks are real buttons, and the lines find them
-/// wherever the text puts them. At the largest text sizes it is a plain list with the same words.
+/// wherever the text puts them. At the largest text sizes only the marks are left, as a list.
 struct ConnectionPicture: View {
     let nodes: [ConnectionNode]
     let selected: ConnectionNode.ID?
@@ -10,35 +10,18 @@ struct ConnectionPicture: View {
     @ScaledMetric(relativeTo: .body) private var hub: CGFloat = 48
 
     var body: some View {
-        if typeSize.isAccessibilitySize { list } else { picture }
-    }
-
-    private var list: some View {
-        ThingRows {
-            ForEach(nodes) { node in
-                ThingRow(
-                    title: node.name, detail: ([node.status] + node.memberNames).joined(separator: ", "),
-                    detailColor: node.state == .done ? Palette.muted : node.state.color,
-                    spokenState: node.state.spokenForConnection, action: { choose(node.id) }
-                ) {
-                    StateDot(state: node.state)
-                }
-                .accessibilityAddTraits(node.id == selected ? .isSelected : [])
-            }
-        }
-    }
-
-    private var picture: some View {
         HStack(alignment: .center, spacing: 0) {
-            Text("eido")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Palette.background)
-                .minimumScaleFactor(0.7)
-                .frame(width: hub, height: hub)
-                .background(Palette.ink, in: Circle())
-                .anchorPreference(key: MarkBounds.self, value: .bounds) { [MarkBounds.hub: $0] }
-                .accessibilityHidden(true)
-            Color.clear.frame(width: 64, height: 1)
+            if !typeSize.isAccessibilitySize {
+                Text("eido")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.background)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: hub, height: hub)
+                    .background(Palette.ink, in: Circle())
+                    .anchorPreference(key: MarkBounds.self, value: .bounds) { [MarkBounds.hub: $0] }
+                    .accessibilityHidden(true)
+                Color.clear.frame(width: 64, height: 1)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(nodes) { node in
                     ConnectionNodeRow(node: node, isSelected: node.id == selected) { choose(node.id) }
@@ -83,12 +66,17 @@ private struct ConnectionNodeRow: View {
     let node: ConnectionNode
     let isSelected: Bool
     let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 10) {
-                FlowNode(symbol: node.symbol, state: node.state)
-                    .anchorPreference(key: MarkBounds.self, value: .bounds) { [node.id: $0] }
+                if typeSize.isAccessibilitySize {
+                    StateDot(state: node.state).padding(.leading, 8)
+                } else {
+                    FlowNode(symbol: node.symbol, state: node.state)
+                        .anchorPreference(key: MarkBounds.self, value: .bounds) { [node.id: $0] }
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: node.name).font(.body.weight(.medium)).foregroundStyle(Palette.ink)
                     Text(verbatim: node.status)
@@ -103,7 +91,13 @@ private struct ConnectionNodeRow: View {
             .padding(.trailing, 8)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .background {
-                if isSelected { RoundedRectangle(cornerRadius: 12).fill(Palette.well).padding(.leading, 16) }
+                // Not a tinted fill: the orange and the red would be too faint to read on it.
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Palette.control)
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.controlBorder) }
+                        .padding(.leading, typeSize.isAccessibilitySize ? 0 : 16)
+                }
             }
             .contentShape(Rectangle())
         }

@@ -74,6 +74,9 @@ struct EnrolmentView: View {
                 }
             }
             .onAppear { if server.isEmpty, let origin = model.origin { server = origin.string } }
+            .onChange(of: model.enrolmentFailure) { _, failure in
+                if let said = Self.failureMessage(failure) { AccessibilityNotification.Announcement(said).post() }
+            }
         }
     }
 

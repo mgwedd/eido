@@ -141,9 +141,11 @@ private struct CleanCheckNote: View {
 private struct CleanWordField: View {
     let model: CleanModel
     @State private var word = ""
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if typeSize.isAccessibilitySize { FieldPrompt(text: "Hide another word") }
             HStack(spacing: 8) {
                 TextField("Hide another word", text: $word)
                     .foregroundStyle(Palette.ink)
@@ -258,9 +260,6 @@ struct CleanButtons<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { content }
-            VStack(alignment: .leading, spacing: 10) { content }
-        }
+        RowOrStack { content }
     }
 }

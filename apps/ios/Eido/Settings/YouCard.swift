@@ -157,6 +157,7 @@ struct YouCard: View {
                     ForEach(page.businesses) { Text(verbatim: $0.name).tag(String?.some($0.id)) }
                 }
                 .labelsHidden()
+                .frame(minHeight: 44)
                 .disabled(model.isSaving)
             }
         }
@@ -188,20 +189,12 @@ struct Stacked<Words: View, Control: View>: View {
     @ViewBuilder let control: Control
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                words
-                Spacer(minLength: 12)
-                control
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                words
-                control
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        RowOrStack(spacing: 36, stackSpacing: 4, spreads: true) {
+            words
+            control
         }
         .padding(.vertical, 8)
-        .frame(minHeight: 52)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
     }
 }
 

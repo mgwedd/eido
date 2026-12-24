@@ -4,40 +4,40 @@ struct UnlockView: View {
     let model: AppModel
 
     var body: some View {
+        // In the middle while it fits, and it scrolls when large text needs more than the screen.
+        GeometryReader { space in
+            ScrollView {
+                content.frame(maxWidth: .infinity, minHeight: space.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .onChange(of: model.lockNotice) { _, notice in
+            if let said = Self.message(notice) { AccessibilityNotification.Announcement(said).post() }
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 24) {
-            Spacer()
-            Text("Unlock Eido").font(.largeTitle.bold())
+            Text("Unlock Eido").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
             if let origin = model.origin {
-                LabeledContent("Origin", value: origin.string)
-                    .font(.footnote)
-                    .padding(.horizontal)
+                LabeledContent("Origin", value: origin.string).font(.footnote)
             }
             if let message = Self.message(model.lockNotice) {
                 Text(message)
                     .foregroundStyle(Palette.stopped)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal)
             }
-            Button {
-                Task { await model.unlock() }
-            } label: {
-                Label("Unlock with Face ID", systemImage: "faceid")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(model.isBusy)
-            .padding(.horizontal)
+            Button("Unlock with Face ID", systemImage: "faceid") { Task { await model.unlock() } }
+                .buttonStyle(.primaryWide)
+                .disabled(model.isBusy)
             if model.isKeyRefused {
-                Text(Self.keyRefused)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
+                Text(Self.keyRefused).multilineTextAlignment(.center)
                 Button("Set up this iPhone again", action: model.setUpAgain)
                     .buttonStyle(.outline)
                     .disabled(model.isBusy)
             }
-            Spacer()
         }
+        .padding()
     }
 
     static let keyRefused =

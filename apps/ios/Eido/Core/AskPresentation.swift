@@ -74,6 +74,27 @@ enum AskPresentation {
         }
     }
 
+    /// What VoiceOver says once a question has its answer. Nil while it is on its way, for an answer read
+    /// back from before, and for one the voice reads aloud itself.
+    static func announcement(for entry: AskModel.Entry) -> String? {
+        guard !entry.isSpoken else { return nil }
+        if let request = entry.request {
+            switch request.step {
+            case .sending: return nil
+            case .failed(let text): return text
+            case .unclear: return ProposalWords.unclear
+            case .answered(let result):
+                return ProposalQuestion(result)?.text ?? ProposalWords.nothing(result)
+                    ?? ProposalWords.summary(result.intents)
+            }
+        }
+        switch entry.state {
+        case .answered(let answer): return SpokenText.make(from: answer)
+        case .failed(let failure): return message(for: failure)
+        case .pending, .streaming, .restored, .stopped: return nil
+        }
+    }
+
     static func label(for key: AskAnswer.Figure.Key) -> String {
         switch key {
         case .matched: "Matched"

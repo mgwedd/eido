@@ -91,21 +91,11 @@ struct ConnectionReviewView: View {
     }
 
     private var buttons: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                keepButton(.outline)
-                allowButton
-            }
-            VStack(spacing: 10) {
-                allowButton
-                keepButton(.outlineWide)
-            }
+        RowOrStack(lastOnTop: true) {
+            Button(review.isPaused ? "Keep paused" : "Keep it as it is", action: keep).buttonStyle(.outlineWide)
+            allowButton
         }
         .disabled(isAllowing)
-    }
-
-    private func keepButton(_ style: EidoButtonStyle) -> some View {
-        Button(review.isPaused ? "Keep paused" : "Keep it as it is", action: keep).buttonStyle(style)
     }
 
     private var allowButton: some View {

@@ -34,12 +34,9 @@ struct RecoveryKeyView: View {
             .padding()
         }
         .safeAreaInset(edge: .bottom) {
-            Button(action: onSaved) {
-                Text(recoveryKey == nil ? "Continue" : "I have stored it").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .padding()
+            Button(recoveryKey == nil ? "Continue" : "I have stored it", action: onSaved)
+                .buttonStyle(.primaryWide)
+                .padding()
         }
     }
 }

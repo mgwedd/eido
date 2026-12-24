@@ -62,8 +62,13 @@ struct ChatView: View {
             .onChange(of: session.chat.cards.last?.id) { _, id in
                 if let id { proxy.scrollTo(ChatModel.Item.ID.card(id), anchor: .top) }
             }
-            .onChange(of: session.ask.entries.last) { _, entry in
-                if let entry { proxy.scrollTo(ChatModel.Item.ID.entry(entry.id), anchor: .bottom) }
+            .onChange(of: session.ask.entries.last) { old, entry in
+                guard let entry else { return }
+                proxy.scrollTo(ChatModel.Item.ID.entry(entry.id), anchor: .bottom)
+                if let said = AskPresentation.announcement(for: entry),
+                   old?.id != entry.id || old.flatMap(AskPresentation.announcement) != said {
+                    AccessibilityNotification.Announcement(AttributedString(said)).post()
+                }
             }
         }
     }
@@ -123,7 +128,8 @@ struct MyMessage: View {
             .background(Palette.well, in: RoundedRectangle(cornerRadius: 18))
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 40)
-            .accessibilityLabel("You: \(text)")
+            .accessibilityLabel("You")
+            .accessibilityValue(text)
     }
 }
 
@@ -163,6 +169,8 @@ private struct Composer: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
+                // The largest symbol its circle holds. A long press shows it large.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(Palette.background)
                 .frame(width: 36, height: 36)
                 .background(Palette.ink, in: Circle())
@@ -172,5 +180,6 @@ private struct Composer: View {
         .buttonStyle(.plain)
         .opacity(session.ask.canSend || session.ask.isPending ? 1 : 0.35)
         .accessibilityLabel(title)
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
     }
 }

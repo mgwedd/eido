@@ -321,10 +321,7 @@ private struct RowActions<Actions: View>: View {
     }
 
     private var buttons: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { actions }
-            VStack(alignment: .leading, spacing: 8) { actions }
-        }
+        RowOrStack(spacing: 8, stackSpacing: 8) { actions }
     }
 
     private func busy(_ words: String) -> some View {

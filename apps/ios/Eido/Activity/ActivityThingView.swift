@@ -164,10 +164,7 @@ struct ActivityChoices<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { content }
-            VStack(spacing: 10) { content }
-        }
+        RowOrStack { content }
     }
 }
 

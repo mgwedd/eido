@@ -11,6 +11,7 @@ struct VoiceButton: View {
         } label: {
             Image(systemName: voice.isActive ? "waveform" : "mic")
                 .font(.body.weight(.medium))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(voice.isActive ? Palette.background : Palette.ink)
                 .frame(width: 36, height: 36)
                 .background(voice.isActive ? Palette.ink : .clear, in: Circle())
@@ -19,6 +20,9 @@ struct VoiceButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(voice.isActive ? "Stop talking" : "Talk")
+        .accessibilityShowsLargeContentViewer {
+            Label(voice.isActive ? "Stop talking" : "Talk", systemImage: voice.isActive ? "waveform" : "mic")
+        }
     }
 }
 
@@ -35,6 +39,7 @@ struct VoiceStatus: View {
                     Button("Open Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
+                    .buttonStyle(.outline)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -44,15 +49,19 @@ struct VoiceStatus: View {
             HStack {
                 if voice.state == .thinking { ProgressView() }
                 Text(Self.label(voice.state, hearsOverSpeech: voice.hearsOverSpeech))
-                    .lineLimit(3)
+                    // Of a long question the newest words show. The chat has all of it once it is asked.
+                    .lineLimit(isHearing ? 3 : nil)
+                    .truncationMode(.head)
                 Spacer()
-                Button("Stop", action: voice.stop)
+                Button("Stop", action: voice.stop).buttonStyle(.quiet)
             }
             .accessibilityElement(children: .combine)
             .padding(.horizontal)
             .padding(.top, 8)
         }
     }
+
+    private var isHearing: Bool { if case .listening = voice.state { true } else { false } }
 
     static func label(_ state: VoiceState, hearsOverSpeech: Bool) -> String {
         switch state {

@@ -17,11 +17,11 @@ struct BatchScreen: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                page.padding(20).frame(maxWidth: .infinity, alignment: .topLeading)
+            FootedPage(place: "\(place) \(reading?.id ?? "")") {
+                page
+            } foot: {
+                foot
             }
-            .id("\(place) \(reading?.id ?? "")")
-            .safeAreaInset(edge: .bottom, spacing: 0) { foot }
             .background(Palette.background)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -78,10 +78,7 @@ struct BatchScreen: View {
             ThingRows {
                 ForEach(items) { item in choice(item) }
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { chooseAll }
-                VStack(alignment: .leading, spacing: 10) { chooseAll }
-            }
+            RowOrStack { chooseAll }
         }
         .disabled(model.phase == .preparing)
     }
@@ -218,15 +215,9 @@ struct BatchScreen: View {
     }
 
     private var approveButtons: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                backButton
-                approveButton
-            }
-            VStack(spacing: 10) {
-                approveButton
-                backButton
-            }
+        RowOrStack(stackAlignment: .center, lastOnTop: true) {
+            backButton
+            approveButton
         }
     }
 

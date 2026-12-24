@@ -218,10 +218,7 @@ private struct EditDateView: View {
             Button(hasTime ? "Add a time" : "Add a day", systemImage: "plus") { model.startDate(field) }
                 .buttonStyle(.quiet)
         } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) { picker; remove }
-                VStack(alignment: .leading, spacing: 4) { picker; remove }
-            }
+            RowOrStack(spacing: 4, stackSpacing: 4) { picker; remove }
         }
     }
 
