@@ -249,22 +249,13 @@ export const confirmRow = (row: Record<string, unknown>): StoredConfirm => ({
   edited_from: row["edited_from"],
 })
 
-/**
- * Whether a tap is still enough for a step whose words came from the owner's session and not from
- * what was proposed. Only for what nobody but the owner sees and eido can undo: their own to-dos,
- * and a draft in their own mail. Otherwise a stolen session could turn any waiting step into one of
- * its own and approve that.
- */
-const tapsWhenEdited = (kind: string): boolean =>
-  kind.startsWith("things.") || kind === "email.draft"
-
 /** How a waiting step is confirmed, from its stored row. */
-export function confirmStored(row: StoredConfirm): AccessConfirm {
-  const kind = String(row.kind)
-  return row.edited_from !== null && !tapsWhenEdited(kind)
-    ? "passkey"
-    : confirmFor(kind, row.injection_reasons_json !== null)
-}
+export const confirmStored = (row: StoredConfirm): AccessConfirm =>
+  confirmFor(
+    String(row.kind),
+    row.injection_reasons_json !== null,
+    row.edited_from !== null
+  )
 
 /**
  * Whether a tap approves this step only by itself: the owner has to have read this very one, since
