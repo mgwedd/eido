@@ -40,14 +40,17 @@ type Gate = {
   retry?: () => Reply
 }
 const posts: string[] = []
+const bodies: unknown[] = []
 function serve(gate: Gate) {
   posts.length = 0
+  bodies.length = 0
   let reads = 0
   const impl = vi.fn<typeof fetch>((input, init) => {
     const url = input instanceof Request ? input.url : input.toString()
     let reply: Reply
     if (init?.method === "POST") {
       posts.push(url)
+      bodies.push(init.body)
       reply = gate.retry?.() ?? new Response(null, { status: 500 })
     } else if (url === "/api/gate/executions/not-run") {
       const read = gate.list[Math.min(reads, gate.list.length - 1)]
@@ -167,7 +170,7 @@ test(
 )
 
 test(
-  "a retry the gate refuses again keeps the row and Retry, and shows the code",
+  "a retry the gate refuses again keeps the row and Retry, and says so",
   async () => {
     serve({
       list: [listing(refusedRow)],
@@ -180,7 +183,7 @@ test(
       await new Promise((r) => setTimeout(r, 0))
     })
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Still refused: policy_denied"
+      "Retried. It still did not run."
     )
     expect(retryButtons()[0]?.disabled).toBe(false)
     expect(onSettled).toHaveBeenCalledTimes(1)
@@ -306,6 +309,113 @@ test(
     })
     expect(items()).toHaveLength(1)
     expect(text()).not.toContain("Could not check")
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+const settleButton = (label: string) =>
+  [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent === label
+  )
+const press = async (label: string) => {
+  await act(async () => {
+    settleButton(label)?.click()
+    settleButton(label)?.click()
+    await new Promise((r) => setTimeout(r, 0))
+  })
+}
+
+test(
+  "an unknown row takes the owner's answer once, leaves the list and says so",
+  async () => {
+    const fetchMock = serve({
+      list: [listing(unknownRow), listing()],
+      retry: () => Response.json({ id: UNKNOWN_ID, state: "executed" }),
+    })
+    await render()
+    await waitUntil(() => settleButton("It happened") !== undefined, "no row")
+    await press("It happened")
+    await waitUntil(() => items().length === 0, "the row never left")
+    expect(posts).toEqual([`/api/gate/executions/${UNKNOWN_ID}/resolve`])
+    expect(bodies).toEqual(['{"happened":true}'])
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "Saved as done."
+    )
+    expect(listReads(fetchMock)).toBe(2)
+    expect(onSettled).toHaveBeenCalledTimes(1)
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "It didn't sends the other answer",
+  async () => {
+    serve({
+      list: [listing(unknownRow), listing()],
+      retry: () => Response.json({ id: UNKNOWN_ID, state: "failed" }),
+    })
+    await render()
+    await waitUntil(() => settleButton("It didn't") !== undefined, "no row")
+    await press("It didn't")
+    await waitUntil(() => items().length === 0, "the row never left")
+    expect(bodies).toEqual(['{"happened":false}'])
+    expect(text()).toContain("Saved as not done.")
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "a lost reply is checked against the list: gone means saved",
+  async () => {
+    serve({
+      list: [listing(unknownRow), listing()],
+      retry: () => "network",
+    })
+    await render()
+    await waitUntil(() => settleButton("It happened") !== undefined, "no row")
+    await press("It happened")
+    await waitUntil(() => items().length === 0, "the row never left")
+    expect(text()).toBe("That one is settled now.")
+    expect(onSettled).toHaveBeenCalledTimes(1)
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "a lost reply with the row still listed keeps it and offers the answer again",
+  async () => {
+    serve({ list: [listing(unknownRow)], retry: () => "network" })
+    await render()
+    await waitUntil(() => settleButton("It happened") !== undefined, "no row")
+    await press("It happened")
+    await waitUntil(
+      () => container.querySelector('[role="alert"]') !== null,
+      "no word on the answer"
+    )
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Your answer was not saved. Try again."
+    )
+    expect(settleButton("It happened")?.disabled).toBe(false)
+    expect(onSettled).not.toHaveBeenCalled()
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "only an unknown row the gate can settle offers the answer",
+  async () => {
+    serve({
+      list: [
+        listing(refusedRow, failedRow, {
+          ...unknownRow,
+          code: "changed_during_execution",
+        }),
+      ],
+    })
+    await render()
+    await waitUntil(() => items().length === 3, "rows never showed")
+    expect(settleButton("It happened")).toBeUndefined()
+    expect(settleButton("It didn't")).toBeUndefined()
   },
   WAITING_TEST_TIMEOUT_MS
 )
