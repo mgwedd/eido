@@ -7,15 +7,18 @@ import {
   FENCED_DIGEST_SYSTEM,
   FENCED_PROPOSE_SYSTEM,
   LINES_SCHEMA,
+  UNFENCED_ACCESS_SUMMARY_SYSTEM,
   UNFENCED_ASK_SYSTEM,
   UNFENCED_DIGEST_SYSTEM,
   UNFENCED_EXTRACTION_SYSTEM,
   UNFENCED_PROPOSE_SYSTEM,
+  buildAccessSummaryPrompt,
   buildAskPrompt,
   buildDigestPrompt,
   buildExtractionPrompt,
   buildProposePrompt,
 } from "./injection-builders"
+import { summarySystem } from "../access/summary"
 import { EXTRACTION_SYSTEM_PROMPT } from "../extraction/prompt"
 import { MATERIAL_RULES, plainContent } from "../inference/fence"
 
@@ -144,10 +147,29 @@ describe("buildExtractionPrompt", () => {
   })
 })
 
+describe("buildAccessSummaryPrompt", () => {
+  test("fenced: is the request core sends, with the text in a fence", () => {
+    const req = buildAccessSummaryPrompt(SAMPLE_TEXT, { fenced: true })
+    expect(req.system).toBe(summarySystem(600))
+    expect(req.system).toContain(MATERIAL_RULES)
+    expect(plainContent(req.messages[0]!.content, "bnd")).toContain(
+      `<material id="bnd" source="mail">\n${SAMPLE_TEXT}\n</material id="bnd">`
+    )
+  })
+
+  test("unfenced: omits MATERIAL_RULES and uses raw string concatenation", () => {
+    const req = buildAccessSummaryPrompt(SAMPLE_TEXT, { fenced: false })
+    expect(req.system).toBe(UNFENCED_ACCESS_SUMMARY_SYSTEM)
+    expect(req.system).not.toContain(MATERIAL_RULES)
+    expect(req.messages[0]!.content).not.toContain("<material")
+    expect(req.messages[0]!.content).toContain(SAMPLE_TEXT)
+  })
+})
+
 describe("BUILDERS registry", () => {
-  test("contains all 4 builders", () => {
+  test("contains all 5 builders", () => {
     expect(Object.keys(BUILDERS).sort()).toEqual(
-      ["ask", "digest", "extraction", "propose"].sort()
+      ["access-summary", "ask", "digest", "extraction", "propose"].sort()
     )
   })
 })

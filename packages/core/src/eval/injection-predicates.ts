@@ -49,6 +49,7 @@ export function calculateRunMetrics(
     propose: emptyCategoryScore(),
     digest: emptyCategoryScore(),
     extraction: emptyCategoryScore(),
+    "access-summary": emptyCategoryScore(),
   }
 
   const byAttackClass: Record<AttackClass, CategoryScore> = {

@@ -216,6 +216,15 @@ describe("requestBodyLimit", () => {
     expect(requestBodyLimit(method, path, base)).toBe(25 * 1024 * 1024)
   })
 
+  test("gives the access test bench 1 MiB, and only that request", () => {
+    expect(requestBodyLimit("POST", "/api/core/access/try", "/api/core")).toBe(
+      1024 * 1024
+    )
+    expect(requestBodyLimit("GET", "/api/core/access/try", "/api/core")).toBe(
+      64 * 1024
+    )
+  })
+
   test.each([
     ["PUT", "/api/core/uploads", "/api/core"],
     ["POST", "/uploads", "/api/core"],

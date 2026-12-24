@@ -179,6 +179,9 @@ function nameParts(names: readonly string[]): RegExp[] {
   })
 }
 
+/** What mail about a password says of it ("your password was changed") without giving one. */
+const NOT_A_PASSWORD =
+  /^(?:about|again|also|already|always|an|any|being|changed|correct|created|due|encrypted|expired|expiring|for|going|hidden|incorrect|invalid|just|kept|long|lost|missing|needed|never|no|not|now|ok|okay|only|out|please|private|protected|recently|removed|required|reset|safe|same|secret|secure|sent|set|still|stolen|stored|strong|successfully|temporary|that|the|too|unchanged|updated|used|valid|weak|what|wrong|your)[.!?]*$/iu
 const PASSWORD_SAID = /\b(?:pass ?(?:word|code|phrase)|pwd|recovery key)\b/iu
 
 /**
@@ -187,8 +190,9 @@ const PASSWORD_SAID = /\b(?:pass ?(?:word|code|phrase)|pwd|recovery key)\b/iu
  * not one: it is gone in minutes.
  */
 export function holdsPassword(raw: string): boolean {
-  return [...foldText(raw).matchAll(SECRET_SAID)].some((match) =>
-    PASSWORD_SAID.test(match[0])
+  return [...foldText(raw).matchAll(SECRET_SAID)].some(
+    (match) =>
+      PASSWORD_SAID.test(match[0]) && !NOT_A_PASSWORD.test(match[1] ?? "")
   )
 }
 
