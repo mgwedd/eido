@@ -11,19 +11,30 @@ import { foldText } from "./mask"
 // other would not. A person or company is matched exactly, on what the item itself says. A kind of
 // sender is a fact eido holds. A topic is a guess the model on the Mac made.
 
-/** Who an item is from and with, as facts. */
+/**
+ * Who an item is from and with, as facts. Anyone can write a mail, copy someone in on it, or start a
+ * group chat, so only whoever eido is sure an item is from may open it.
+ */
 export type AccessFacts = {
-  /** Mail addresses. One in angle brackets counts as what the brackets hold. */
+  /**
+   * The mail address an item is from, or for mail the owner sent, those it is to. One in angle
+   * brackets counts as what the brackets hold.
+   */
   addresses?: readonly string[]
-  /** Phone numbers, or the mail address of a chat account. */
+  /** The phone number a chat is with, or the mail address of a chat account. */
   handles?: readonly string[]
+  /**
+   * Everyone else on it, by mail address or number: copied in, named to answer to, in the same
+   * group chat, or a sender nobody can vouch for. They only ever close.
+   */
+  others?: readonly string[]
   /** The kinds of sender whoever sent it is, by id. Left out when eido cannot tell. */
   senderKinds?: readonly string[]
 }
 
 /**
- * How sure something nobody judged counts, a topic or a kind of sender: enough to close something,
- * never enough to open it.
+ * How sure something counts that nobody can vouch for: a topic or a kind of sender nobody judged,
+ * or someone on an item who did not send it. Enough to close something, never enough to open it.
  */
 export const TOPIC_UNJUDGED = 55
 
@@ -45,10 +56,12 @@ function addressOf(text: string): string | undefined {
     : undefined
 }
 
+const PHONE = /^\+?[\d\s().\-/]+$/
+
 /** A number in full, digits only. Ten digits with no country code are a North American number. */
 function phoneOf(text: string): string | undefined {
   const plain = text.normalize("NFKC").trim()
-  if (!/^\+?[\d\s().\-/]+$/.test(plain)) return undefined
+  if (!PHONE.test(plain)) return undefined
   const digits = plain.replace(/\D/g, "")
   if (plain.startsWith("+")) return digits.length >= 7 ? digits : undefined
   if (digits.startsWith("00") && digits.length >= 9) return digits.slice(2)
@@ -70,10 +83,40 @@ export function matchEntry(text: string): Entry | undefined {
   return LABELS.test(plain) ? { domain: plain } : undefined
 }
 
+/** The most digits of a short code, which has no country code to leave out. */
+const SHORT_CODE = 6
+
+/**
+ * Whether an entry is a phone number as it is dialled inside one country. eido does not know which
+ * country that is, and a text names the number in full, so such an entry would match nobody, or
+ * somebody else.
+ */
+export function lacksCountryCode(entry: string): boolean {
+  const plain = entry.normalize("NFKC").trim()
+  const digits = plain.replace(/\D/g, "")
+  return (
+    PHONE.test(plain) && !/^(?:\+|00)/.test(plain) && digits.length > SHORT_CODE
+  )
+}
+
+type People = { addresses: readonly string[]; phones: ReadonlySet<string> }
+
+const peopleOf = (
+  addresses: readonly string[],
+  handles: readonly string[]
+): People => ({
+  addresses: [...addresses, ...handles].flatMap(
+    (text) => addressOf(text) ?? []
+  ),
+  phones: new Set(handles.flatMap((text) => phoneOf(text) ?? [])),
+})
+
+/** `name+tag@` reaches the same mailbox as `name@`. */
+const withoutTag = (address: string): string => address.replace(/\+[^@]*@/, "@")
+
 function belongs(
   group: GateAccessGroup,
-  addresses: readonly string[],
-  phones: ReadonlySet<string>
+  { addresses, phones }: People
 ): boolean {
   return group.match.some((text) => {
     const entry = matchEntry(text)
@@ -89,7 +132,9 @@ function belongs(
 }
 
 /**
- * Every group in the rules that an item belongs to, for `decide`. Where two layers define one
+ * Every group in the rules that an item belongs to, for `decide`. A group of whoever sent it is
+ * certain. One of anybody else on it only closes, and so does one that names the plain form of a
+ * tagged address: what `name@` was given is not given to `name+tag@`. Where two layers define one
  * group, the first, which the owner signed, says who is in it. A topic the model did not answer
  * for, or was not asked about, counts as one it could not judge.
  */
@@ -98,11 +143,16 @@ export function groupsOf(
   facts: AccessFacts,
   topics?: AccessTopicMatches
 ): AccessMatch[] {
-  const handles = facts.handles ?? []
-  const addresses = [...(facts.addresses ?? []), ...handles].flatMap(
-    (text) => addressOf(text) ?? []
-  )
-  const phones = new Set(handles.flatMap((text) => phoneOf(text) ?? []))
+  const from = peopleOf(facts.addresses ?? [], facts.handles ?? [])
+  const others = facts.others ?? []
+  const named = peopleOf(others, others)
+  const rest: People = {
+    phones: named.phones,
+    addresses: [
+      ...named.addresses,
+      ...[...from.addresses, ...named.addresses].map(withoutTag),
+    ],
+  }
   const judged = new Map(
     topics?.topics.map((topic) => [topic.group, topic.sure] as const)
   )
@@ -122,7 +172,14 @@ export function groupsOf(
             : undefined
       )
     else
-      found.set(group.id, belongs(group, addresses, phones) ? 100 : undefined)
+      found.set(
+        group.id,
+        belongs(group, from)
+          ? 100
+          : belongs(group, rest)
+            ? TOPIC_UNJUDGED
+            : undefined
+      )
   }
   return [...found].flatMap(([id, sure]) =>
     sure === undefined ? [] : [{ id, sure }]

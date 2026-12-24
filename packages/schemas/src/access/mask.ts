@@ -75,6 +75,29 @@ export function sensitiveText(
   )
 }
 
+/**
+ * Whether a short text, such as the title of an event or a to-do, counts as sensitive by the
+ * owner's own words and patterns, which need no model. The tools that list those go by this alone.
+ */
+export function flaggedText(
+  text: string,
+  by: { patterns: readonly string[]; terms: MaskOptions["terms"] }
+): boolean {
+  if (text === "") return false
+  const forms = [text, foldText(text)]
+  return (
+    by.patterns.some((source) => {
+      try {
+        const pattern = new RegExp(source, "i")
+        return forms.some((form) => pattern.test(form))
+      } catch {
+        // A malformed pattern of the owner's finds nothing.
+        return false
+      }
+    }) || sensitiveText(text, by.terms)
+  )
+}
+
 const NUMBERS: readonly RegExp[] = [
   /\b(?:account|acct|card|policy|case|booking|order|invoice|reference|ref|confirmation|member|membership|routing|iban|passport|licen[cs]e|vin|tracking|ending(?: in)?)\b(?:\s+(?:number|no\.?|id|code|ending(?: in)?|#))?\s*(?:[:#]\s*)?[A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}(?:[ ][A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}){0,8}/giu,
   /\b[A-Z]{2}\d{2}[ ]?(?:[A-Z0-9]{4}[ ]?){2,7}[A-Z0-9]{0,4}\b/g,

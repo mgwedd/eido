@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import type { GateAccessLine, GateAccessRules } from "../generated/types"
+import type {
+  GateAccessGroup,
+  GateAccessLine,
+  GateAccessRules,
+} from "../generated/types"
 import {
   accessChanges,
   accessRulesProblem,
   decide,
+  groupAreas,
   noWider,
   opensAccess,
   widest,
@@ -24,8 +29,8 @@ const garden = {
   name: "Garden",
   match: [],
   about: "the community garden",
-  areas: ["email", "docs"] as const,
-}
+  areas: ["email", "docs"],
+} satisfies GateAccessGroup
 const greenhouse = {
   id: "greenhouse",
   kind: "company" as const,
@@ -138,7 +143,7 @@ describe("decide: the closest line wins", () => {
     ).toEqual({ see: 45, hide: ["amounts", "people"], act: 1 })
   })
 
-  it("counts a company that names areas only there, and one that names none everywhere", () => {
+  it("counts a company that names areas only there, and one that names none in email and texts", () => {
     const drawn = rules([line("group:greenhouse", { act: 2 })], 0)
     const mail = {
       ...drawn,
@@ -148,16 +153,52 @@ describe("decide: the closest line wins", () => {
           : group
       ),
     }
-    const act = (one: GateAccessRules, area: "email" | "todos") =>
+    const act = (one: GateAccessRules, area: "email" | "texts") =>
       decide(
         [one],
         { area, groups: [{ id: "greenhouse", sure: 100 }] },
         "claude"
       ).act
-    expect([act(drawn, "email"), act(drawn, "todos")]).toEqual([2, 2])
-    expect([act(mail, "email"), act(mail, "todos")]).toEqual([2, 0])
+    expect([act(drawn, "email"), act(drawn, "texts")]).toEqual([2, 2])
+    expect([act(mail, "email"), act(mail, "texts")]).toEqual([2, 0])
     expect(opensAccess([mail], [drawn], ["claude"])).toBe(true)
     expect(opensAccess([drawn], [mail], ["claude"])).toBe(false)
+  })
+
+  it("gives a part of an item no more than the item or itself", () => {
+    const drawn = (own: number, whole: number) =>
+      decide(
+        [
+          rules([
+            line("area:email", { see: 45, hide: [] }),
+            line("item:email:a1", { see: own, hide: [], act: 2 }),
+            line("item:email:m1", { see: whole, hide: ["amounts"], act: 1 }),
+          ]),
+        ],
+        { area: "email", groups: [], item: "a1", partOf: "m1" },
+        "claude"
+      )
+    expect(drawn(100, 5)).toMatchObject({
+      see: 5,
+      hide: ["amounts"],
+      act: 1,
+      readFrom: "item:email:m1",
+      actFrom: "item:email:m1",
+    })
+    expect(drawn(0, 100)).toMatchObject({ see: 0, readFrom: "item:email:a1" })
+    // A line for either alone is held to what the other gets.
+    const one = (thing: string) =>
+      decide(
+        [
+          rules([
+            line("area:email", { see: 45, hide: [] }),
+            line(thing, { see: 100, hide: [] }),
+          ]),
+        ],
+        { area: "email", groups: [], item: "a1", partOf: "m1" },
+        "claude"
+      ).see
+    expect([one("item:email:a1"), one("item:email:m1")]).toEqual([45, 45])
   })
 
   it("gives a party with no line and no place on the dial nothing, at every setting", () => {
@@ -229,7 +270,7 @@ describe("decide: a line with several blanks filled", () => {
     ])
     const greenhouseIn = (area: AccessPlace["area"]) =>
       decide([split], at([["greenhouse", 100]], area), "claude").see
-    expect([greenhouseIn("email"), greenhouseIn("docs")]).toEqual([20, 100])
+    expect([greenhouseIn("email"), greenhouseIn("texts")]).toEqual([20, 100])
   })
 })
 
@@ -466,7 +507,7 @@ describe("accessChanges", () => {
     expect(new Set(changes.map((change) => change.thing))).toEqual(
       new Set(["group:greenhouse"])
     )
-    expect(changes.find((change) => change.area === "money")).toMatchObject({
+    expect(changes.find((change) => change.area === "texts")).toMatchObject({
       party: "claude",
       wider: true,
       before: { see: 25 },
@@ -486,6 +527,67 @@ describe("accessChanges", () => {
     const after = rules([line("area:email", { see: 0, hide: [], act: 0 })])
     expect(accessChanges([rules([])], [after], parties)).toMatchObject([
       { thing: "area:email", wider: false },
+    ])
+  })
+})
+
+describe("a person or a company where nothing says who it is from", () => {
+  const parties = ["claude"]
+  const AREAS = ["money", "docs", "calendar", "todos"] as const
+  const place = (area: AccessPlace["area"]) =>
+    at(
+      [
+        ["kai", 100],
+        ["strangers", 55],
+      ],
+      area
+    )
+
+  it("invariant: opens nothing there, and still closes what stored rules closed", () => {
+    for (const area of AREAS) {
+      const drawn = (level: number, act: 0 | 2) => {
+        const { see, act: may } = decide(
+          [
+            rules([
+              line(`area:${area}`, { see: 45, hide: [], act: 1 }),
+              line(`group:${area}/kai`, { see: level, hide: [], act }),
+            ]),
+          ],
+          place(area),
+          "claude"
+        )
+        return [see, may]
+      }
+      expect(drawn(100, 2)).toEqual([45, 1])
+      expect(drawn(0, 0)).toEqual([0, 0])
+    }
+  })
+
+  it("does not count towards what a tool could give, or show as a change", () => {
+    const drawn = rules([line("group:kai", { see: 100, hide: [] })], 0)
+    expect(AREAS.map((area) => widest([drawn], area, "claude").see)).toEqual([
+      0, 0, 0, 0,
+    ])
+    expect(
+      accessChanges([rules([], 0)], [drawn], parties).map(({ area }) => area)
+    ).toEqual(["email", "texts"])
+  })
+
+  it("invariant: ending a stored line that closed there is still opening", () => {
+    const stored = rules([line("group:calendar/kai", { act: 0 })])
+    expect(accessChanges([stored], [rules([])], parties)).toEqual([])
+    expect(opensAccess([stored], [rules([])], parties)).toBe(true)
+  })
+
+  it("says where each kind of group does something", () => {
+    expect(groupAreas(kai)).toEqual(["email", "texts"])
+    expect(groupAreas({ ...kai, areas: ["texts", "money"] })).toEqual(["texts"])
+    expect(groupAreas(known)).toEqual(["email", "texts"])
+    // An event with guests may be anyone's.
+    expect(groupAreas(strangers)).toEqual(["email", "texts", "calendar"])
+    expect(groupAreas({ ...garden, areas: ["docs", "email"] })).toEqual([
+      "email",
+      "docs",
     ])
   })
 })
@@ -626,16 +728,25 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
       const after = draw(before)
       let wider: unknown
       for (const sure of [0, 55, 100])
-        for (const people of senders)
-          for (const item of [undefined, "m1", "m2"]) {
+        for (const [people, from] of senders.flatMap((ids) =>
+          // Whoever is only copied in counts for less than who sent it.
+          [100, 55].map((from) => [ids, from] as const)
+        ))
+          for (const [item, partOf] of [
+            [undefined, undefined],
+            ["m1", undefined],
+            ["m2", undefined],
+            ["m1", "m2"],
+          ] as const) {
             const place = at(
               [
                 ["garden", sure],
-                ...people.map((id): [string, number] => [id, 100]),
+                ...people.map((id): [string, number] => [id, from]),
               ],
               "email",
               item
             )
+            if (partOf !== undefined) place.partOf = partOf
             const was = decide([before], place, "claude")
             const is = decide([after], place, "claude")
             if (!noWider(is, was) || is.act > was.act)
@@ -683,5 +794,59 @@ describe("accessRulesProblem", () => {
     ["does not know", { groups: [{ ...known, match: ["vip"] }] }],
   ])("refuses one with %s", (words, change) => {
     expect(problem(change)).toContain(words)
+  })
+
+  describe("for rules about to be saved", () => {
+    const saved = (
+      change: Partial<GateAccessRules>,
+      inForce: GateAccessRules[] = [rules([])]
+    ) => accessRulesProblem({ ...rules([]), ...change }, inForce)
+    const national = { ...kai, match: ["020 7946 0958"] }
+
+    it.each([
+      [
+        "a line for a person where nobody is named",
+        "Kai can only be found in email and texts",
+        { lines: [line("group:calendar/kai", { act: 0 })] },
+      ],
+      [
+        "one for a topic from them",
+        "Kai can only be found in email and texts",
+        { lines: [line("group:docs/garden+kai", { act: 0 })] },
+      ],
+      [
+        "a kind of sender in files",
+        "email, texts and the calendar",
+        { lines: [line("group:docs/strangers", { act: 0 })] },
+      ],
+      [
+        "a person who counts only in money",
+        "Kai can only be found in email and texts",
+        { groups: [{ ...kai, areas: ["money" as const] }] },
+      ],
+      [
+        "a number without its country",
+        "020 7946 0958 has no country code",
+        { groups: [national] },
+      ],
+    ])("refuses %s", (_, words, change) => {
+      expect(problem(change)).toBeUndefined()
+      expect(saved(change)).toContain(words)
+      // What is stored already loads, and stays when another line is closed.
+      expect(saved(change, [{ ...rules([]), ...change }])).toBeUndefined()
+    })
+
+    it("takes what does something", () => {
+      expect(
+        saved({
+          groups: [{ ...kai, match: ["+44 20 7946 0958"] }, garden, strangers],
+          lines: [
+            line("group:texts/kai", { act: 0 }),
+            line("group:kai", { see: 0, hide: [] }),
+            line("group:calendar/strangers", { see: 5, hide: [] }),
+          ],
+        })
+      ).toBeUndefined()
+    })
   })
 })

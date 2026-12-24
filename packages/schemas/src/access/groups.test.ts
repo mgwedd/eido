@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest"
 import type { GateAccessGroup, GateAccessRules } from "../generated/types"
 import { decide } from "./decide"
-import { groupsOf, matchEntry } from "./groups"
+import {
+  TOPIC_UNJUDGED,
+  groupsOf,
+  lacksCountryCode,
+  matchEntry,
+} from "./groups"
 
 const group = (
   id: string,
@@ -41,7 +46,6 @@ describe("groupsOf", () => {
   })
 
   it.each([
-    ["a tagged address", "ada@example.com", "ada+shop@example.com"],
     ["a domain that only ends alike", "example.com", "ada@notexample.com"],
     ["a parent domain", "mail.example.com", "ada@example.com"],
     [
@@ -91,6 +95,15 @@ describe("groupsOf", () => {
     expect(ids("ada@example.com", mail("ad\u200Ba@example.com"))).toEqual([
       "one",
     ])
+  })
+
+  it("lets the line for a plain address only close for a tagged one", () => {
+    const found = (address: string) =>
+      groupsOf([rules(group("one", ["ada@example.com"]))], mail(address))
+    expect(found("ada+shop@example.com")).toEqual([
+      { id: "one", sure: TOPIC_UNJUDGED },
+    ])
+    expect(found("eve+ada@example.com")).toEqual([])
   })
 
   it("invariant: a layer nobody signed cannot put more people in a group", () => {
@@ -173,6 +186,78 @@ describe("a kind of sender", () => {
       ).see
     expect(seen({ senderKinds: ["written"] })).toBe(100)
     expect(seen({})).toBe(0)
+  })
+})
+
+describe("invariant: someone on an item who did not send it only closes", () => {
+  const garden = group("garden", [], { kind: "topic", areas: ["email"] })
+  const about = { topics: [{ group: "garden", sure: 100 }], unjudged: [] }
+  const see = (
+    thing: string,
+    level: number,
+    area: number,
+    facts: Parameters<typeof groupsOf>[1],
+    match = "ada@example.com"
+  ) => {
+    const drawn: GateAccessRules = {
+      ...rules(group("one", [match]), garden),
+      lines: [
+        { party: "claude", thing: "area:email", see: area, hide: [] },
+        { party: "claude", thing, see: level, hide: [] },
+      ],
+    }
+    return decide(
+      [drawn],
+      { area: "email", groups: groupsOf([drawn], facts, about) },
+      "claude"
+    ).see
+  }
+  const copied = {
+    addresses: ["eve@example.org"],
+    others: ["Ada <ada@example.com>"],
+  }
+
+  it.each([
+    ["a person", "group:one", "ada@example.com"],
+    ["a company", "group:one", "example.com"],
+    ["a topic from a person", "group:garden+one", "ada@example.com"],
+  ])("in a line about %s", (_, thing, match) => {
+    const from = { addresses: ["ada@example.com"] }
+    expect(see(thing, 100, 5, from, match)).toBe(100)
+    expect(see(thing, 100, 5, copied, match)).toBe(5)
+    expect(see(thing, 0, 45, copied, match)).toBe(0)
+  })
+
+  it("by phone number and by tagged address as well", () => {
+    const by = (others: string[], match: string) =>
+      groupsOf([rules(group("one", [match]))], { others })
+    const closes = [{ id: "one", sure: TOPIC_UNJUDGED }]
+    expect(by(["+15550100123"], "+1 555 010 0123")).toEqual(closes)
+    expect(by(["ada+x@example.com"], "ada@example.com")).toEqual(closes)
+    expect(by(["eve@example.org"], "ada@example.com")).toEqual([])
+  })
+
+  it("unless they sent it too", () => {
+    expect(
+      see("group:one", 100, 5, {
+        addresses: ["ada@example.com"],
+        others: ["ada@example.com"],
+      })
+    ).toBe(100)
+  })
+})
+
+describe("lacksCountryCode", () => {
+  it.each([
+    ["020 7946 0958", true],
+    ["(555) 010-0123", true],
+    ["15550100123", true],
+    ["+44 20 7946 0958", false],
+    ["0044 20 7946 0958", false],
+    ["55501", false],
+    ["ada@example.com", false],
+  ])("%s", (entry, lacks) => {
+    expect(lacksCountryCode(entry)).toBe(lacks)
   })
 })
 
